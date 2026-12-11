@@ -47,7 +47,12 @@ def report(data):
                     key=f'{c:02x}/{d:02x}';out['rates'][key]=rate;out['tables'][phase][key]=rate
             if (g,m)==(1,0x20) and size>=8 and size==8+12*p[4]:
                 flags=[(p[8+12*j+3],p[8+12*j+2]) for j in range(p[4])]
-                out['gps_controls'].append(dict(phase=phase,listed=p[4],used=p[5],valid=sum(1 for a,_ in flags if a&1),with_orbit=sum(1 for a,b in flags if a&1 and b&0xd0==0xc0)))
+                residuals=[]
+                for j,(tracking,orbit) in enumerate(flags):
+                    residual=struct.unpack_from('<f',p,16+j*12)[0]
+                    if tracking&1 and orbit&0xd0==0xc0 and isfinite(residual):
+                        residuals.append(dict(sv=p[9+j*12],residual_m=round(residual,2)))
+                out['gps_controls'].append(dict(phase=phase,listed=p[4],used=p[5],valid=sum(1 for a,_ in flags if a&1),with_orbit=sum(1 for a,b in flags if a&1 and b&0xd0==0xc0),residuals=residuals))
             if g==10 and m==4 and size==64:
                 v=p[:32].split(b'\0')[0].decode('ascii','ignore');out['software'].append(re.sub('[^ -~]','',v))
             if g==3 and m==0x11:out['svpos_frames']+=1

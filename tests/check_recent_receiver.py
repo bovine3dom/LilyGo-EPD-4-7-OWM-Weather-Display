@@ -24,6 +24,12 @@ def check(path):
     assert r['nav']['ranges']['results']=={'timeout':1} and r['raw_packets']=={'gps':1} and '12345678' not in str(r)
     assert r['channel_counts_by_nearby_gga_quality']['gps']['1']=={'reports':1,'two_ranges_with_orbits':1,'max_ranges_with_orbits':3}
     assert summary(records(path,35),35)['rf_samples']==0
+    assert summary(records(path,3,end=11),11)['rf_samples']==2
+    timeout=lambda t:(t,f'RXNAV ms={t} part=ranges result=timeout ack=1 values=0,0,0,0')
+    stable=[(t,rf(t)) for t in (5000,10000,15000,20000)]
+    assert summary(stable+[timeout(12000),timeout(23000)],35)['range_timeouts']=={'acknowledged':2,'bracketed_by_measured_fix':1}
+    edges=[(8000,'RFEDGE ms=8000 q=0 used=0'),(9000,'RFEDGE ms=9000 q=1 used=5')]
+    assert summary(stable+edges+[timeout(12000)],35)['range_timeouts']['bracketed_by_measured_fix']==0
     rows=[(50,rf(50100)),(51,rf(50,0))];assert summary(rows,52)['fixed_samples']==0
 
 if __name__=='__main__':

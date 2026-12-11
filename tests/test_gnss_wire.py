@@ -22,6 +22,10 @@ class Wire(unittest.TestCase):
         offsets=[0]*4+[len(ack),len(ack)+1,len(ack)+len(bad)+1]+[len(raw)]*2
         v=c.report(wire(raw,offsets));self.assertEqual(v['casic_bad_checksum'],1);self.assertEqual(v['ranges'][0],{'reported':2,'values':[dict(system=0,sv=18,metres=22890001.8)]});self.assertEqual(v['phases']['once-geometry']['03/10'],1)
         self.assertRaises(ValueError,c.report,wire(raw,offsets)[:-3])
+    def test_channel_residual_is_not_a_pseudorange(self):
+        channel=struct.pack('<IBBBB',4000,1,0,0,0)+struct.pack('<BBBBBbhf',0,1,0xc0,1,15,20,110,-83.07)
+        raw=cas(1,0x20,channel);v=c.report(wire(raw,[len(raw)]*9))
+        self.assertEqual(v['gps_controls'][0]['residuals'],[{'sv':1,'residual_m':-83.07}]);self.assertEqual(v['ranges'],[])
     def test_rates_and_private_sentences(self):
         def table(gsv):return b''.join(cas(6,1,struct.pack('<BBH',a,b,k)) for a,b,k in [(3,16,0),(3,17,0),(1,32,0),(78,3,gsv)])
         def nmea(s):
