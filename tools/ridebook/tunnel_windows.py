@@ -117,15 +117,28 @@ def main():
     p.add_argument('--line',action='append',default=[],help='restrict to a confirmed field section; repeat for through journeys')
     p.add_argument('--delay-seconds',type=int,default=0);p.add_argument('--guard-seconds',type=int,default=60)
     p.add_argument('--map',type=Path,default=ROOT/'swiss.bin');p.add_argument('--book',type=Path,default=ROOT/'travel.bin')
+    p.add_argument('--at',help='show the estimate at HH:MM[:SS] local time, or now')
     p.add_argument('--serial-jsonl',type=Path,help='laptop device-logs capture of one boot on live GPS')
     a=p.parse_args();tz=ZoneInfo('Europe/Zurich');clock=lambda t:datetime.fromtimestamp(t,tz).strftime('%H:%M:%S')
     if a.guard_seconds<0:p.error('Select a positive guard or zero')
     legs=timetable(a.book,a.map,a.day,a.service,a.line,a.delay_seconds)
     if not legs:p.error('No dated calls for that service in the selected field sections')
-    for start,end,rows in legs:
-        for l,r,s in rows:print(f'{clock(round(l))}–{clock(round(r))}  {s:14}  {start} → {end}')
+    spans=timeline(legs)
+    if a.at:
+        if a.at=='now':
+            observed=datetime.now(tz)
+            if observed.date()!=a.day:p.error('Select the current service date for --at now')
+        else:
+            try:observed=datetime.combine(a.day,time.fromisoformat(a.at),tz)
+            except ValueError:p.error('Supply local time as HH:MM or HH:MM:SS')
+        when=observed.timestamp();print(f'{clock(when)}  {exposure(spans,when,a.guard_seconds)} (±{a.guard_seconds} s)')
+        for l,r,s in spans:
+            if l<=when<r:print(f'{clock(round(l))}–{clock(round(r))}  {s} on the selected timetable path')
+    else:
+        for start,end,rows in legs:
+            for l,r,s in rows:print(f'{clock(round(l))}–{clock(round(r))}  {s:14}  {start} → {end}')
     if a.serial_jsonl:
-        counts=defaultdict(Counter);spans=timeline(legs)
+        counts=defaultdict(Counter)
         for t,(rail,_,_,_,q) in receiver_reports(a.serial_jsonl):
             if rail:counts[exposure(spans,t,a.guard_seconds)][q]+=1
         print('Receiver status snapshots, grouped by GGA quality:',json.dumps(counts,sort_keys=True))

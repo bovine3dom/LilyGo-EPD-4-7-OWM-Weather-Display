@@ -31,6 +31,8 @@ python3 tools/ridebook/tunnel_windows.py 2026-12-11 'IR26 2319' \
 
 The tool joins the dated timetable paths to the **exact endpoints** of each OSM rail edge in the field map. This keeps the mountain railway separate from the base tunnel. It estimates time at a portal from distance between the scheduled departure and the next arrival. Apply a known delay with `--delay-seconds`. On parallel lines the train can use a different bore from the selected field path. Use long continuous sections for comparisons. A conflicting edge, an unmatched path or a gap gives an uncertain result. *Mapped surface* means the rail edge has no tunnel tag. A train roof, coated window or surrounding mountain can still limit reception.
 
+Use `--at now` to see the current estimate and the surrounding interval. Use `--at 12:15:23` to check a past observation on the selected service date.
+
 To compare one live-GPS boot, add `--serial-jsonl FILE`. Use a laptop capture from `device-logs --since SECONDS --tail LINES --json`. The output gives counts of receiver reports sampled by the logger, grouped by GGA quality. Samples within 60 seconds of a predicted portal or a coverage boundary form a separate group. Select a wider guard when the train has a variable delay. A direct observation at a station supplies a stronger location reference than interpolation.
 
 For IR26 2319 on this date, Schwyz → Brunnen and Flüelen → Altdorf UR → Erstfeld have mapped surface track. The line between Brunnen and Flüelen has several tunnels. The long summit tunnel is between Göschenen and Airolo, scheduled from about 12:51 to 13:01 CET.
