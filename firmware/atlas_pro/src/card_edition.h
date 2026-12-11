@@ -5,7 +5,7 @@
 #include <cstring>
 namespace badge::card {
 struct ObjectRef {uint32_t bytes=0;char hash[65]{};};
-struct TerrainRef: ObjectRef {uint32_t gen=0;ObjectRef track{};};
+struct TerrainRef: ObjectRef {uint32_t gen=0;ObjectRef track{},regions{};};
 // Read the canonical, sorted JSON emitted by field_atlas/card.py. The hash covers the exact edition bytes.
 template<class Verify> bool terrainRef(const char* body,size_t n,Verify verify,TerrainRef& result){
     if(!body || !n || n>16384)return false;
@@ -22,7 +22,7 @@ template<class Verify> bool terrainRef(const char* body,size_t n,Verify verify,T
         if(strcmp(prev,key)>=0)return false;
         strcpy(prev,key);uint32_t bytes;if(!eat("\":{\"bytes\":") || !number(bytes,1u<<30) || !eat(",\"sha256\":\""))return false;
         const char* h=p;if(!hash() || !eat("\"}"))return false;
-        ObjectRef* layer=!strcmp(key,"europe-terrain")?static_cast<ObjectRef*>(&r):!strcmp(key,"europe-track")?&r.track:nullptr;
+        ObjectRef* layer=!strcmp(key,"europe-terrain")?static_cast<ObjectRef*>(&r):!strcmp(key,"europe-track")?&r.track:!strcmp(key,"field-detail-regions")?&r.regions:nullptr;
         if(layer){memcpy(layer->hash,h,64);layer->bytes=bytes;}
     }while(eat(","));
     if(!eat("}}"))return false;

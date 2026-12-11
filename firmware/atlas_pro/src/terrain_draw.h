@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "close_relief.h"
+#include "regional_relief.h"
 #include "map_camera.h"
 namespace badge {
 inline int fmodi(int n,int m){int v=n%m;return v<0?v+m:v;}
@@ -10,6 +11,7 @@ template<class Ink> unsigned drawGround(Terrain& dem,Ink& ink,const Page& p,floa
     int X=int(floorf((p.x*p.uy-p.y*p.ux)/p.scale))-270,Y=int(floorf(-(p.x*p.ux+p.y*p.uy)/p.scale))-MapRows/2;
     float west=p.x-rx,east=p.x+rx,south=p.y-ry,north=p.y+ry,dx=p.scale*p.uy,dy=-p.scale*p.ux;
     close=p.scale<10?close:nullptr;if(close)close->window(west,south,east,north);
+    auto regional=dem.regional;bool closeRegion=regional && p.scale<10 && dem.grid.alloc();if(closeRegion)regional->window(west,south,east,north);
     unsigned segments=0;
     for(int ty=int(floorf(south/side));ty<=int(floorf(north/side));++ty)for(int tx=int(floorf(west/side));tx<=int(floorf(east/side));++tx){
         float x0=tx*side,y0=ty*side;auto centre=p.pixel({x0+side*.5f,y0+side*.5f});float half=side*.5f*(fabsf(p.ux)+fabsf(p.uy))/p.scale;
@@ -21,11 +23,14 @@ template<class Ink> unsigned drawGround(Terrain& dem,Ink& ink,const Page& p,floa
             auto strokes=[&](int origin,int mod,int threshold){int first=fmodi(origin-left,mod);float i=a+first*dx*inv,j=b+first*dy*inv,di=mod*dx*inv,dj=mod*dy*inv;
                 for(int x=left+first;x<right;x+=mod,i+=di,j+=dj)if(i>=0 && j>=0 && i<g.n && j<g.n){
                     int v=close?close->tone(x0+i*g.cell,y0+j*g.cell):-1;
+                    if(v<0 && closeRegion)v=regional->tone(x0+i*g.cell,y0+j*g.cell);
                     if((v<0?g.tone(int(i),int(j)):v)>=threshold)ink.dot(x,y);
                 }};
             strokes(-X-Y-y,pitch,1);strokes(-X-Y-y+pitch/2,pitch,2);strokes(y-X+Y,p.scale>=12?12:10,3);
         }
         if(p.scale<10)continue; // At station scale the target uses hatching and shorelines.
+        if(regional && regional->owns(g) && regional->contours(tx,ty,p.scale>=36,west-x0,south-y0,east-x0,north-y0,
+            [&](int a,int b,int c,int d){ink.segment(p.pixel({x0+a,y0+b}),p.pixel({x0+c,y0+d}));++segments;}))continue;
         int i0=std::max(0,int(floorf((west-x0)*inv))),i1=std::min(g.n,int(ceilf((east-x0)*inv)));
         int j0=std::max(0,int(floorf((south-y0)*inv))),j1=std::min(g.n,int(ceilf((north-y0)*inv)));
         for(int j=j0;j<j1;++j)for(int i=i0;i<i1;++i){int z[]={g.height(i,j),g.height(i+1,j),g.height(i+1,j+1),g.height(i,j+1)};

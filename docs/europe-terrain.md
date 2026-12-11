@@ -14,7 +14,7 @@
 
 ## Field detail across Europe
 
-Use the [Swiss and Riviera field map](../examples/field-atlas/switzerland/README.md#explore-the-scenery) as the visual reference. It has a mostly 192 m base, selected **96 m elevation grids**, and separate **32 m close-view shade** along selected railways. Both it and the baseline draw 200 m contours. Edition 5 used zoom 8 to make a small first continental pack. The target for the next build is 96 m heights and 32 m close shade **throughout the European map window**, including Britain and Ireland and land away from the track. Lake and river edges, towns and named summits need their own vector layers.
+Use the [Swiss and Riviera field map](../examples/field-atlas/switzerland/README.md#explore-the-scenery) as the visual reference. It has a mostly 192 m base, selected **96 m elevation grids**, and separate **32 m close-view shade** along selected railways. Both it and the baseline draw 200 m contours. Edition 5 used zoom 8 to make a small first continental pack. The detailed build uses 96 m heights and 32 m close shade **throughout the European map window**, including Britain and Ireland and land away from the track. Lake and river edges, towns and named summits need their own vector layers.
 
 Use card space to reduce work during a redraw. The detailed build stores close-view slope tones and two sets of simplified contour lines. Group nearby terrain and line data in consecutive blocks. Keep geographical coordinates for free rotation. Compare time to the first finished view and time after a second pan on the physical card. A marker update on a fixed basemap should use the existing framebuffer.
 
@@ -26,7 +26,7 @@ Run `python3 tools/field_atlas/terrain_detail_plan.py --windows` to print the of
 | 32 m shade: 384 × 384 cells at two bits per cell | 5,735,854,080 |
 | Total relief samples | 10,914,366,870 (10.16 GiB) |
 
-This is a storage calculation, separate from the download size and the final packed size. Adding the present 1.34 GiB edition gives **11.50 GiB** with the new samples stored raw. Allow extra space for indexes, missing-data masks, vector scenery and filesystem overhead. Check free space on the 29.15 GiB card before installation. The existing card build opens one continental elevation file; its 32 m shade reader uses flash. Add regional selection and a paged SD shade reader, then compare the Walensee and Ligurian views at the same camera and zoom. Measure a region boundary and a UK view as well. The high-resolution source fetch, physical card copy and flash each require an explicit operation.
+This is a storage calculation, separate from the download size and the final packed size. Adding the present 1.34 GiB edition gives **11.50 GiB** with the new samples stored raw. Allow extra space for indexes, missing-data masks, vector scenery and filesystem overhead. Check free space on the 29.15 GiB card before installation. The regional H752 reader uses the catalogue to select a file directly. It loads close-view blocks into small PSRAM buffers before drawing. Each hatch pixel then uses a RAM lookup. The reader draws precomputed contour lines at wider scales. A missing or damaged contour block can use the 96 m height grid. Detailed field flash tiles keep priority. The 192 m flash and continental card grids supply fallback heights. [Compare the host-rendered rail views of Walensee, Liguria and Glenfinnan](../examples/field-atlas/europe/regional-relief.png). SD latency and panel appearance still need a physical test.
 
 ### Build and stage the detailed edition on the VM
 
@@ -40,20 +40,20 @@ The source, height and paint jobs run on the VM. They use its own Internet route
      env PYTHONPATH="$PYTHONPATH" "$PY" -u tools/field_atlas/detail_sources.py "$WORK" --fetch --max-mib-per-region 3072
    ```
 
-3. Run each queue on the VM, in its own persistent session. The queues submit one job per ready region to `sogotf`. The paint queue submits the final verification and staging job after all 20 regions finish. An interrupted queue can reuse its job record and each completed product.
+3. Compile the host reader for the final check. Use the same compiler options as the terrain probe below. Select `tests/regional_relief_probe.cpp` as the source and `$WORK/regional-probe` as the output. Run each queue on the VM, in its own persistent session. The queues submit one job per ready region to `sogotf`. The paint queue submits the final verification and staging job after all 20 regions finish. An interrupted queue can reuse its job record and each completed product.
 
    ```sh
    python3 tools/field_atlas/detail_queue.py "$WORK" "$PY" height "$SOURCE_ID" 6
-   python3 tools/field_atlas/detail_queue.py "$WORK" "$PY" paint "$SOURCE_ID" 8 --stage-from "$BASE"
+   python3 tools/field_atlas/detail_queue.py "$WORK" "$PY" paint "$SOURCE_ID" 8 --stage-from "$BASE" --verify-with "$WORK/regional-probe"
    ```
 
-4. Look for `card-ready/FIELDATLAS/` under `WORK`. The stage job checks the indexes, payload CRCs, source identity and file hashes. It publishes the directory by rename. Edition 6 retains the rail, timetable and baseline relief. A 4 KiB `ERG1` catalogue links each region to its heights (`EGD1`), four close-view slope tones (`ESD1`), and contours (`ECD1`). The 200 m contours use 12 m and 48 m simplification. Each directory page addresses 41 blocks. Empty ocean, uniform slopes, and missing source data have separate entries. Dense contour blocks can request contours from the height grid.
+4. Look for `card-ready/FIELDATLAS/` under `WORK`. The stage job checks the indexes, payload CRCs, source identity and file hashes. With `--verify-with`, the badge reader checks all 31 internal region boundaries before publication. `edition-reader-check.json` gives the measured layer sizes and the edition checksum. The job publishes the directory by rename. Edition 6 retains the rail, timetable and baseline relief. A 4 KiB `ERG1` catalogue links each region to its heights (`EGD1`), four close-view slope tones (`ESD1`), and contours (`ECD1`). The 200 m contours use 12 m and 48 m simplification. Each directory page addresses 41 blocks. Empty ocean, uniform slopes, and missing source data have separate entries. Dense contour blocks can request contours from the height grid.
 
 Use `tests/check_terrain_detail.py` with the build Python for a local fixture check. It compares 1,260 close-view samples with an independent Terrarium calculation. It also checks contour endpoints at a shared edge and verifies rejection of damaged data.
 
 ## Prepare a card after the unmetered transfer
 
-These steps and the 2 GiB free-space allowance apply to edition 5. Use the measured size and generation of the detailed edition when it is available.
+The 2 GiB free-space allowance in the example applies to baseline edition 5. For the detailed build, select `mapterhorn-detail-z11/card-ready/`, pass `--generation 6`, and use the measured size from `edition-reader-check.json`. Select the matching application in `mapterhorn-detail-z11/firmware/` and verify `SHA256SUMS`. The physical badge keeps its present firmware until a separate flash operation.
 
 The build host stores the complete baseline edition under `~/.cache/lily-field-atlas/mapterhorn-europe/card-ready/FIELDATLAS`. The matching firmware and partition image are in `~/.cache/lily-field-atlas/mapterhorn-europe/firmware/`. The build fits the existing app slot with **18,944 bytes free**. Relief uses the card. The flash partitions retain their present sizes.
 

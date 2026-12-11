@@ -23,7 +23,7 @@ def submit(argv,threads,memory,seconds):
     if not m:raise RuntimeError('Check the scheduler response')
     return int(m[1])
 
-def queue(work,py,phase,source_job,threads,stage_from=None):
+def queue(work,py,phase,source_job,threads,stage_from=None,probe=None):
     work=work.resolve();work.mkdir(parents=True,exist_ok=True);p=plan();record=work/('queue-'+phase+'.json');ids=json.loads(record.read_text()) if record.exists() else {}
     with (work/('queue-'+phase+'.lock')).open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -36,7 +36,9 @@ def queue(work,py,phase,source_job,threads,stage_from=None):
                         if state(source_job) not in ('running','queued'):raise RuntimeError('Check the source completion record')
                         time.sleep(10);continue
                     if not stage.exists():
-                        job=submit([str(py),'-u',str(HERE/'detail_stage.py'),str(work),str(stage_from.resolve())],1,768,150)
+                        argv=[str(py),'-u',str(HERE/'detail_stage.py'),str(work),str(stage_from.resolve())]
+                        if probe:argv+=['--probe',str(probe.resolve())]
+                        job=submit(argv,1,768,150)
                         write_json(stage,{'stage':job})
                 return
             ready=[];active=0;failed=[]
@@ -58,6 +60,6 @@ def queue(work,py,phase,source_job,threads,stage_from=None):
         raise TimeoutError('Check region and source job status')
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('work',type=Path);p.add_argument('python',type=Path);p.add_argument('phase',choices=['height','paint']);p.add_argument('source_job',type=int);p.add_argument('threads',type=int);p.add_argument('--stage-from',type=Path,help='Stage a new VM edition after the last paint job');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('work',type=Path);p.add_argument('python',type=Path);p.add_argument('phase',choices=['height','paint']);p.add_argument('source_job',type=int);p.add_argument('threads',type=int);p.add_argument('--stage-from',type=Path,help='Stage a new VM edition after the last paint job');p.add_argument('--verify-with',type=Path,help='Host build of regional_relief_probe');a=p.parse_args()
     if a.stage_from and a.phase!='paint':p.error('Use --stage-from with paint')
-    queue(a.work,a.python,a.phase,a.source_job,a.threads,a.stage_from)
+    queue(a.work,a.python,a.phase,a.source_job,a.threads,a.stage_from,a.verify_with)

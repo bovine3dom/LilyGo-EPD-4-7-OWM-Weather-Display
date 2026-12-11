@@ -72,17 +72,18 @@ public:
 };
 // The SD index is rectangular and paged. Pan cost depends on visible tiles, even on a continent-size file.
 class EuropeElevation {
-    MapBytes file{};uint32_t base=0,tag=0,page=UINT32_MAX;int x0=0,y0=0,nx=0,ny=0,cells=0;
+    MapBytes file{};uint32_t base=0,tag=0,page=UINT32_MAX;int x0=0,y0=0,nx=0,ny=0,cells=0,zoom=0;
     alignas(4) uint8_t index[512]{};
 public:
     bool active()const{return file.src;}
     void bounds(float& w,float& s,float& e,float& n)const{w=x0*ElevGrid::Side;s=y0*ElevGrid::Side;e=(x0+nx)*ElevGrid::Side-1;n=(y0+ny)*ElevGrid::Side-1;}
     uint32_t payloadOffset()const{return base;}
+    bool matches(int x,int y,int e,int n,int grid,int z)const{return active() && x0==x && y0==y && x0+nx==e && y0+ny==n && cells==grid && zoom==z;}
     void remove(){file={};page=UINT32_MAX;}
     bool open(MapBytes f,const uint8_t* source=nullptr){
         remove();auto b=index;if(f.len<1024 || f.len>(1u<<30) || !f.get(0,b,512) || memcmp(b,"EGD1",4) || val<uint16_t>(b+4)!=1 || val<uint16_t>(b+6)!=ElevGrid::Side ||
             mapCrc(b,508)!=val<uint32_t>(b+508) || val<uint32_t>(b+20)!=f.len || val<uint32_t>(b+28)!=0x43484731 || (source && memcmp(source,b+32,32)))return false;
-        x0=val<int16_t>(b+8);y0=val<int16_t>(b+10);nx=val<uint16_t>(b+12);ny=val<uint16_t>(b+14);cells=b[16];base=val<uint32_t>(b+24);tag=val<uint32_t>(b+508);
+        x0=val<int16_t>(b+8);y0=val<int16_t>(b+10);nx=val<uint16_t>(b+12);ny=val<uint16_t>(b+14);cells=b[16];zoom=b[17];base=val<uint32_t>(b+24);tag=val<uint32_t>(b+508);
         if(!nx || !ny || int64_t(nx)*ny>1000000 || x0< -1500 || x0+nx>1500 || y0< -1500 || y0+ny>1500 ||
            (cells!=16 && cells!=32 && cells!=64 && cells!=128) || b[17]>12 || val<uint16_t>(b+18) || base!=512u*(1+(nx*ny+40)/41) || base>f.len)return false;
         file=f;return true;
@@ -100,10 +101,12 @@ public:
         return g.tile(file,off,size,crc,cells,x,y,this,tag,east,v);
     }
 };
+class RegionalRelief;
 struct Terrain {
+    RegionalRelief* regional=nullptr;bool (*regionHeight)(Terrain&,int,int)=nullptr;
     ElevBank core,detail;EuropeElevation europe;ElevGrid grid;
     bool (*openEurope)(Terrain&)=nullptr;
-    bool load(int x,int y){return detail.load(x,y,grid) || core.load(x,y,grid) ||
+    bool load(int x,int y){return detail.load(x,y,grid) || (regional && regionHeight && regionHeight(*this,x,y)) || core.load(x,y,grid) ||
         ((europe.active() || (openEurope && openEurope(*this))) && europe.load(x,y,grid));}
 };
 }

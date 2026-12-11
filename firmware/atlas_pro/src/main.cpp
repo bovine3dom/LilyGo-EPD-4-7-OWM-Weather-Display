@@ -859,7 +859,7 @@ void show(uint32_t now){
             bool fast=manual && chartGesture.moving();sdTerrain.beginFrame();
             if(!fast && !testOwns && !lowPower && bench.phase==badge::Bench::Idle){
                 relief.openEurope=[](badge::Terrain& dem){return sdTerrain.open(dem);};
-                if((terrain || manual) && !sdTerrain.known)sdTerrain.open(relief);
+                if(((terrain || manual || camera.scale<=85) && !sdTerrain.known) || (sdTerrain.detailed && camera.scale<=85))sdTerrain.open(relief);
             }
             auto tracks=[](badge::CardInk& c,const badge::Page& p)->unsigned{
                 return relief.openEurope && sdTerrain.open(relief)?sdTerrain.paintRails(c,p):0;};

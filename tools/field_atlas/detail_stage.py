@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import zlib
 import card
@@ -49,12 +51,12 @@ def link(src,dst):
     except OSError:shutil.copyfile(src,dst)
 
 
-def build(work,baseline):
+def build(work,baseline,probe=None):
     work=work.resolve();base=baseline/'FIELDATLAS';old=card.editions(base);ref=json.loads((Path(__file__).resolve().parents[2]/'examples/field-atlas/europe/terrain-edition.json').read_text())
     if not old or old[0][0]!=5 or hashlib.sha256(card.body(old[0][2])).hexdigest()!=ref['edition']['canonical_sha256']:raise ValueError('Select the verified baseline edition 5')
     gen,slot,prev=old[0];target=work/'card-ready';p=plan();pin=json.loads((work/'sources-complete.json').read_text());source_id=hashlib.sha256(card.body(pin['source'])).digest()
     layers={};whole=bytearray(4096);x,y,e,n=p['windows'][0]['chart_tiles_wsen_exclusive'];_,_,east,north=p['windows'][-1]['chart_tiles_wsen_exclusive']
-    struct.pack_into('<4sHHHHhhHHHH',whole,0,b'ERG1',1,p['regions'],12288,96,x,y,east-x,north-y,(east-x+95)//96,(north-y+95)//96);whole[32:64]=source_id
+    struct.pack_into('<4sHHHHhhHHHH',whole,0,b'ERG1',1,p['regions'],12288,96,x,y,east-x,north-y,(east-x+95)//96,(north-y+95)//96);whole[24]=p['source_zoom'];whole[32:64]=source_id
     summary=[]
     for i,w in enumerate(p['windows']):
         r=work/f'r{i:02d}';src=r/'source/source.json';ident=json.loads(src.read_bytes())['identity'];sid=card.digest(src);rect=w['chart_tiles_wsen_exclusive']
@@ -76,10 +78,15 @@ def build(work,baseline):
     text=card.object_at(base,prev['layers']['terrain-credits']['sha256']).read_text();text=text.replace('The badge draws the contours and slope shading from this grid.',
         'The detailed edition also stores slope tones from interpolated source heights and simplified 200 m contours from the 96 m grid.')
     note=work/'Mapterhorn.txt';note.write_text(text);layers['terrain-credits']=note
+    def reader(mount):
+        if probe:
+            test=Path(__file__).resolve().parents[2]/'tests/check_detail_edition.py'
+            report=json.loads(subprocess.check_output([sys.executable,test,mount,work,probe.resolve()]))
+            write_json(work/'edition-reader-check.json',report)
     if target.exists():
         current=card.editions(target/'FIELDATLAS')
         if not current or current[0][0]!=gen+1 or any(current[0][2]['layers'].get(k,{}).get('sha256')!=card.digest(v) for k,v in layers.items()):raise ValueError('Existing target differs')
-        return current[0][2]
+        reader(target);return current[0][2]
     with tempfile.TemporaryDirectory(prefix='.region-stage-',dir=work) as t:
         mount=Path(t)/'ready';root=mount/'FIELDATLAS';root.mkdir(parents=True)
         for v in prev['layers'].values():link(card.object_at(base,v['sha256']),card.object_at(root,v['sha256']))
@@ -88,9 +95,9 @@ def build(work,baseline):
         installed=card.install(mount,layers);active=card.editions(root)[0][2]
         if installed!=gen+1 or active['generation']!=installed or set(active['layers'])!=set(prev['layers'])|set(layers):raise ValueError('Incomplete edition')
         if (root/f'edition{1-slot}.json').stat().st_size>16384:raise ValueError('Device manifest limit')
-        mount.rename(target);card.sync_dir(work)
+        reader(mount);mount.rename(target);card.sync_dir(work)
     return active
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('work',type=Path);p.add_argument('baseline',type=Path);a=p.parse_args();m=build(a.work,a.baseline)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('work',type=Path);p.add_argument('baseline',type=Path);p.add_argument('--probe',type=Path,help='Run the badge reader on the temporary edition before publication');a=p.parse_args();m=build(a.work,a.baseline,a.probe)
     print(json.dumps({'generation':m['generation'],'objects':len(m['layers']),'bytes':sum(v['bytes'] for v in m['layers'].values())}))
