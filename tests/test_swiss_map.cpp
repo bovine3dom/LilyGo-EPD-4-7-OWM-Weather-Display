@@ -31,6 +31,19 @@ static void labelRules(){
     auto bit=[&](int x,int y){return ink.fb[(539-x)*120+y/8]&(128>>(y%8));};
     assert(bit(310,595) && bit(305,604) && bit(315,604) && !bit(310,600) && !bit(315,595));
 }
+static void coastMask(Book& book,LakeShapes& lakes){
+    // Published station locations and offshore points on both sides of the border.
+    struct PointOnMap {double x,y;bool wet;};
+    PointOnMap sites[]={{7.264,43.676,true},{7.262,43.705,false},{7.435,43.728,true},{7.418,43.740,false},
+        {7.606,43.779,true},{7.609,43.797,false},{7.784,43.801,true},{7.778,43.838,false},
+        {8.921,44.370,true},{8.921,44.417,false},{8.226,44.026,false}}; // Gallinara is an island.
+    for(auto site:sites)for(float x:{0.f,.6f}){
+        auto w=book.project(site.x,site.y);Page p{int(w.x),int(w.y),12,x,x?.8f:1.f,0,0,0,0};
+        lakes.fill(p,[](int,int){});bool wet=lakes.mask.get()[(MapRows/2)*LakeShapes::Stride+270/8]&(1<<(270%8));
+        if(wet!=site.wet)std::cerr<<"Water mask: "<<site.x<<","<<site.y<<" got "<<wet<<"\n";
+        assert(wet==site.wet);
+    }
+}
 static void scrollPixels(){
     std::vector<uint8_t> src(field::Plane),dst(field::Plane);for(unsigned i=0;i<src.size();++i)src[i]=uint8_t(i*97u^(i>>3));
     auto bit=[](const auto& buf,int x,int y){return bool(buf[(539-x)*120+y/8]&(128>>(y%8)));};
@@ -86,6 +99,7 @@ int main(int argc,char** argv){
     if(enhanced){core=bytes(argv[4]);fine=bytes(argv[5]);shores=bytes(argv[6]);
         assert(!lakes.open(shores.data(),shores.size()-1) && lakes.open(shores.data(),shores.size()) && lakes.count>200);
         assert(!terrain.core.open({core.data(),core.size()-1,nullptr}) && terrain.core.open({core.data(),core.size(),nullptr}));
+        assert(lakes.seaStrips>1);coastMask(book,lakes);
         assert(terrain.detail.open({fine.data(),fine.size(),nullptr}));assert(terrain.core.count()==904 && terrain.detail.count()==446);
         auto m=book.project(9.205,47.120);int x=int(floorf(m.x/ElevGrid::Side)),y=int(floorf(m.y/ElevGrid::Side));
         assert(terrain.load(x,y) && terrain.grid.cell==96);int cx=int((m.x-terrain.grid.x)/96),cy=int((m.y-terrain.grid.y)/96);
@@ -126,7 +140,11 @@ int main(int argc,char** argv){
         g.nearby(raw,180,[&](int j){auto e=g.edge(j);auto a=g.node(e.a),d=g.node(e.b)-a;
             float t=std::clamp(field::dot(raw-a,d)/field::dot(d,d),0.f,1.f);nearest=std::min(nearest,field::norm(raw-(a+d*t)));});
         assert(nearest<175);Page p{int(raw.x),int(raw.y),4,0,1,0,0,0,0};save(p,true,site.name);
-        p.scale=40;save(p,false,(std::string(site.name)+"-terrain").c_str());
+        p.scale=40;auto stats=save(p,false,(std::string(site.name)+"-terrain").c_str());
+        if(lakes.seaStrips && site.lat<44.5)assert(stats.water>0 && stats.tiles && stats.contours);
+        if(std::string(site.name)=="sanremo" || std::string(site.name)=="nice"){
+            p.scale=12;p.ux=.6f;p.uy=.8f;save(p,false,(std::string(site.name)+"-coast").c_str());
+        }
     }
     if(scenery){
         for(auto site:std::vector<Site>{{9.205,47.120,"walensee-browse"},{8.590,46.605,"gotthard-browse"},{9.822,46.799,"davos-browse"},{8.958,45.986,"lugano-browse"}}){

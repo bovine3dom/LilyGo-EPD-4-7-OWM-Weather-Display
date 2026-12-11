@@ -140,7 +140,7 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
     if(!fast && lakes && lakes->count){
         int X=int(floorf((p.x*p.uy-p.y*p.ux)/p.scale))-270,Y=int(floorf(-(p.x*p.ux+p.y*p.uy)/p.scale))-MapRows/2;
         polygons=lakes->fill(p,[&](int x,int y){int row=Y+y;ink.dot(x,y,!country && row%13==0 && fmodi(X+x+row/13*7,31)<3);})>0;
-        lakes->visit(p,[&](auto point,unsigned k,unsigned n,const uint8_t*,unsigned){auto a=p.pixel(point(k));for(unsigned i=1;i<n;++i){auto b=p.pixel(point(k+i));ink.segment(a,b);a=b;++out.water;}});
+        lakes->visit(p,[&](auto point,unsigned k,unsigned n,const uint8_t*,unsigned){auto a=p.pixel(point(k));for(unsigned i=1;i<n;++i){auto b=p.pixel(point(k+i));ink.segment(a,b);a=b;++out.water;}},true);
     }
     g.sceneryLines(centre.x-rx,centre.y-ry,centre.x+rx,centre.y+ry,country,[&](field::V a,field::V b,unsigned kind){
         if(kind==3){if(!out.tiles && p.scale<=85){ink.segment(p.pixel(a),p.pixel(b),1,2);++out.contours;}}

@@ -1,0 +1,28 @@
+{
+  "sea_strips": 6,
+  "shore_vertices": 7484,
+  "islands_and_inland_rings": 19,
+  "rivers": 26,
+  "river_chains": 30,
+  "river_vertices": 1521,
+  "coast_tolerance_m": 8,
+  "river_tolerance_m": 16,
+  "gesture_coast_vertices": 1834,
+  "gesture_coast_tolerance_m": 48,
+  "waterway_corridor_m": 12000,
+  "coastal_bounds": [
+    6.978987186951851,
+    43.319990641759354,
+    9.131014542847064,
+    44.55999352121801
+  ],
+  "added_bytes": 42104,
+  "lakes_bytes": 208794,
+  "scenic_bytes": 151444,
+  "lakes_sha256": "b1c9f1bf75795b37f869af43312b1c25757a3b07b7f4c237f63e6fca4122b106",
+  "scenic_sha256": "1c309724f00360ead8be6ce7321d622a5dd20a057ac9d24bba4c2dd5fe7435db",
+  "input_sha256": "20605975279e636b0a9e0496be8bd9d8b7c4d39b2a1712cd890a9404085c6beb",
+  "swiss_lakes_sha256": "78219baf66c249c4c75271244b9bc1081b52a38d32cbb3d9b20370f6ab4c2870",
+  "swiss_scenic_sha256": "a6a528c42c1ace92c791556889f8e0eaac156c173c6a6e9b0c03749e97ef2277",
+  "attribution": "© OpenStreetMap contributors · ODbL 1.0; Geofabrik 2026-12-09 Nord-Ovest, Provence-Alpes-Côte d’Azur and Monaco"
+}

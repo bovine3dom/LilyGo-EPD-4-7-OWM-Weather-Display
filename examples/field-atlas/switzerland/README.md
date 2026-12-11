@@ -7,8 +7,8 @@ The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) carries this
 | --- | ---: |
 | Swiss rail graph, names and 192 m relief (earlier Swiss-only edition) | 600,825 |
 | Swiss and Riviera map with all selected hill and mountain names | 880,810 |
-| Swiss river lines and fallback scenery | 143,334 |
-| Swiss lake polygons, islands and name anchors | 174,800 |
+| Swiss and Riviera river lines, gesture coast and fallback scenery | 151,444 |
+| Swiss and Riviera water polygons, islands and name anchors | 208,794 |
 | Elevation tiles in the application | 2,399,827 |
 | Fine elevation tiles in the data partition | 3,538,885 |
 | 735 close-view shade tiles, 32 m cells | 277,997 |
@@ -27,7 +27,7 @@ The [same-camera comparison](unified-walensee.png) shows the original Walensee r
 
 The map places towns and stations first. Named lakes use a point on the visible water. Named hills and mountains fill open spaces in order of published height. A hollow triangle marks each accepted summit. Zoom in to separate close summits. The map contains **7,767 summit records**, including 515 below 1,200 m and 164 with an unknown height.
 
-The Swiss water layer contains lake and island rings for lakes of 0.05 km² and larger. Sparse dashes mark the water; islands keep their land ink. Named rivers follow the channel centre. The water data follows the Swiss source boundary. The railway and terrain also cover the Italian and French journey corridor.
+The Swiss water layer contains lake and island rings for lakes of 0.05 km² and larger. Sparse dashes mark the water; islands keep their land ink. Named rivers follow the channel centre. The [Riviera layer](riviera-water.json) adds the Ligurian coast past Genova, Sanremo, Ventimiglia, Monaco and Nice, islands, inland lakes and 26 named rivers near the railway. Its 7,484 shore vertices also define the sea fill. A coarse line keeps the coast visible during a gesture. Both files together add 42,104 bytes to the Swiss water data. Inputs: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0; [Geofabrik](https://download.geofabrik.de/) extracts for Nord-Ovest Italy, Provence-Alpes-Côte d’Azur and Monaco, 9 December 2026.
 
 Terrain has contours **every 200 m in elevation** at scales from 10 to 85 m/pixel. The renderer calculates the contours from heights in the visible tiles. A tile spans 12.288 km. The application stores **904** tiles, mostly on a 192 m grid. The separate flash data partition adds **446** tiles on a **96 m** grid. These include the Walensee, Gotthard, Davos, Ticino, Milano, Genova, Ventimiglia and Nice. See the [tile counts, sample spacing, DEM inputs and checksums](unified-terrain.json). For a missing or damaged detail tile, the renderer uses the coarser tile. The core map, timetable and GPS replay work with an empty data partition. At close zoom a separate layer supplies 32 m shade cells along selected railways.
 
@@ -58,7 +58,8 @@ The station recorder also uses [places.bin](../../../firmware/atlas_pro/places.b
 
 ```text
 9e77b29655f39d4ee3030964ce20cca8af96313f84452c668af219c2868b4378  swiss.bin
-a6a528c42c1ace92c791556889f8e0eaac156c173c6a6e9b0c03749e97ef2277  scenic.bin
+1c309724f00360ead8be6ce7321d622a5dd20a057ac9d24bba4c2dd5fe7435db  scenic.bin
+b1c9f1bf75795b37f869af43312b1c25757a3b07b7f4c237f63e6fca4122b106  lakes.bin
 b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4  travel.bin
 414b278e58b28821f8001624a6cb0f38ac3d3fc09c0459d2c1c068b5fe7b7c5c  year.bin
 ```
@@ -101,6 +102,14 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 75 -- sh -ec '
   "$P" tools/field_atlas/close_relief.py "$D" examples/field-atlas/zurich-chur/trip.atlas firmware/atlas_pro/travel.bin "$OUT/close.bin"
   "$P" tools/field_atlas/lake_shapes.py "$OUT/swiss-water.osm.pbf" "$OUT/lakes.bin"
   "$P" tools/field_atlas/make_gps_replay.py examples/field-atlas/zurich-chur/trip.atlas "$D/schedule/2026/corridor.zip" "$OUT/replay.bin"'
+```
+
+Add the Riviera water to the Swiss files in `$OUT`. The [manifest](riviera-water.json) gives the input and output checksums. `$OUT/riviera` receives both device files. The [before and after views](riviera-coast.png) use the same camera at each station.
+
+```sh
+bash tools/field_atlas/fetch_riviera_water.sh "$D/riviera"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 35 -- env OSMIUM_POOL_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  "$P" tools/field_atlas/riviera_water.py "$D/riviera/hydro.osm.pbf" firmware/atlas_pro/travel.bin "$OUT" "$OUT/riviera"
 ```
 
 Run `tests/check_unified_map.py --preview-dir examples/field-atlas/switzerland` in the field build environment to check the GPS trace, terrain fallback, text bounds, touch and flash guards, and to update the same-camera comparison.

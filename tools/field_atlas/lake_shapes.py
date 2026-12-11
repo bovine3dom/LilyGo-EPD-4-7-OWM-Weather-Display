@@ -11,6 +11,18 @@ from national import display
 
 REC=struct.Struct('<iiiiIBBH');HEAD=struct.Struct('<4sII');PAIR=struct.Struct('<HH')
 
+def record(q,text,flags):
+    x,y=map(min,zip(*q));xx,yy=map(max,zip(*q))
+    if len(q)<4 or q[0]!=q[-1] or max(xx-x,yy-y)>65535 or len(text)>38:raise ValueError('Lake ring extent, closure or label')
+    # Long water bodies need an anchor that stays in the visible part.
+    anchors=[]
+    if text:
+        for frac in (.5,.25,.75,.1,.9):
+            t=round(y+(yy-y)*frac)+.5;cross=sorted(a+(t-b)*(c-a)/(d-b) for (a,b),(c,d) in zip(q,q[1:]) if (b>t)!=(d>t))
+            for a,b in sorted(zip(cross[::2],cross[1::2]),key=lambda v:v[0]-v[1])[:1]:anchors.append((round((a+b)/2),round(t)))
+    points=b''.join(PAIR.pack(u-x,v-y) for u,v in anchors+q)
+    return REC.pack(4*x,4*y,4*xx,4*yy,len(q),len(text),flags,len(anchors))+text+points
+
 def build(src,out):
     rows=[];seen=set()
     for o in osmium.FileProcessor(src).with_locations('sparse_mem_array').with_areas().with_filter(osmium.filter.EntityFilter(osmium.osm.AREA)):
@@ -24,15 +36,8 @@ def build(src,out):
                 if i and area(ring)<2500:continue
                 q=[(round(x/4),round(y/4)) for x,y in simplify(ring,8)];key=tuple(sorted(q[:-1]))
                 if len(q)<4 or q[0]!=q[-1] or key in seen:continue
-                seen.add(key);x,y=map(min,zip(*q));xx,yy=map(max,zip(*q));text=b'' if i else name
-                # Sample the longest interior spans across the ring. Several anchors keep a name on a long lake visible.
-                anchors=[]
-                if text:
-                    for frac in (.5,.25,.75,.1,.9):
-                        t=round(y+(yy-y)*frac)+.5;cross=sorted(a+(t-b)*(c-a)/(d-b) for (a,b),(c,d) in zip(q,q[1:]) if (b>t)!=(d>t))
-                        for a,b in sorted(zip(cross[::2],cross[1::2]),key=lambda v:v[0]-v[1])[:1]:anchors.append((round((a+b)/2),round(t)))
-                flags=int(m>=4e6)*2+int(bool(i));points=b''.join(PAIR.pack(u-x,v-y) for u,v in anchors+q)
-                rows.append((-m,REC.pack(4*x,4*y,4*xx,4*yy,len(q),len(text),flags,len(anchors))+text+points))
+                seen.add(key);flags=int(m>=4e6)*2+int(bool(i))
+                rows.append((-m,record(q,b'' if i else name,flags)))
     body=b''.join(row for _,row in sorted(rows));out.write_bytes(HEAD.pack(b'LAK1',len(rows),12+len(body))+body);print(len(rows),'rings;',out.stat().st_size,'bytes')
 
 if __name__=='__main__':

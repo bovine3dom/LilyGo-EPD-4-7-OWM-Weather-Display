@@ -726,7 +726,7 @@ void setup(){
         return esp_partition_read(static_cast<const esp_partition_t*>(part),off,out,len)==ESP_OK;}});
     lakes.open(lakeStart,size_t(lakeEnd-lakeStart));replay.open(replayStart,size_t(replayEnd-replayStart));
     closeShade.open(closeStart,size_t(closeEnd-closeStart));
-    Serial.printf("MAP terrain base_tiles=%u detail_tiles=%u close_tiles=%u lake_rings=%u replay=%d\n",relief.core.count(),relief.detail.count(),closeShade.tiles(),lakes.count,replay.available());
+    Serial.printf("MAP terrain base_tiles=%u detail_tiles=%u close_tiles=%u lake_rings=%u replay=%d sea_strips=%u\n",relief.core.count(),relief.detail.count(),closeShade.tiles(),lakes.count,replay.available(),lakes.seaStrips);
     if(places.begin(placesStart,size_t(placesEnd-placesStart)))Serial.printf("DWELL station points=%u\n",places.points());
     else Serial.println("DWELL index unavailable; using active line");
     if(regions.begin(travelStart,size_t(travelEnd-travelStart))){
