@@ -8,19 +8,23 @@ struct FlightIO {
     bool read(unsigned at,void* out,unsigned n){if((at&65535)==0)delay(1);return p && esp_partition_read(p,at,out,n)==ESP_OK;}
     bool write(unsigned at,const void* in,unsigned n){return p && at>=0x240000 && esp_partition_write(p,at,in,n)==ESP_OK;}
 };
-badge::FlightLog<FlightIO> flight;uint32_t logGpsAt=0,logRfAt=0;int lastLogQuality=-9;
+badge::FlightLog<FlightIO> flight;badge::card::RideCard rideCard;badge::RideMedia<decltype(flight),decltype(rideCard)> rideMedia(flight,rideCard);
+void flightCardStatus(){Serial.printf("SDRIDE state=%s synced=%u pending=%u flash_only=%u failures=%u lost_pending=%u free_mib=%u free_known=%s io_ms=%u result=%s fr=%d folder=%08lx file=%08lx bytes=%lu\n",
+    rideMedia.state(),rideMedia.synced,rideMedia.pending,rideMedia.localOnly,rideMedia.errors,rideMedia.lost,rideCard.freeMiB,rideCard.exact?"reported":"lower-bound",rideCard.lastMs,rideCard.reason,rideCard.result,(unsigned long)rideCard.folder(),(unsigned long)rideCard.file(),(unsigned long)rideCard.size());}
+void flightCardTick(uint32_t now,bool safe,bool force=false){if(rideMedia.tick(now,safe,force))flightCardStatus();}
+uint32_t logGpsAt=0,logRfAt=0;int lastLogQuality=-9;
 int16_t speed10(float v){return std::isfinite(v) && v>=0?int16_t(std::min(32767L,lroundf(v*10))):-1;}
 badge::FlightRow flightBase(uint32_t now,uint8_t kind){badge::FlightRow r;r.boot=bootId;r.ms=now;r.kind=kind;r.view=uint8_t(view);r.line=regions.active();
     auto k=trip.displayTrain();r.run=k.run<0?65535:k.run;r.date=k.date;r.candidates=trip.service.candidates;r.station=trip.place.id;
     r.flags=(trip.selected.run>=0?1:0)|(trip.service.confirmed?2:0)|(riderBetweenTables()?4:0)|(seat.atStation()?8:0);
     auto rf=sky.sample(now);r.quality=rf.quality;r.groups=rf.systems;r.listed=rf.listed<0?255:rf.listed;r.signal=rf.signal;r.good=rf.over25;r.used=rf.used;r.fourth=rf.fourth;
     return r;}
-void flightAdd(badge::FlightRow r){if(!flight.add(r))Serial.printf("RIDELOG stopped rows=%u\n",flight.next);}
-void flightEvent(uint32_t now,uint8_t kind){if(!flight.enabled || flight.next>=flight.Capacity || replay.active())return;auto r=flightBase(now,kind);
+void flightAdd(badge::FlightRow r){if(!rideMedia.add(r))Serial.printf("RIDELOG stopped rows=%u\n",flight.next);}
+void flightEvent(uint32_t now,uint8_t kind){if(!rideMedia.room() || replay.active())return;auto r=flightBase(now,kind);
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     if(kind==3){auto desc=esp_ota_get_app_description();if(desc){memcpy(&r.x,desc->app_elf_sha256,4);memcpy(&r.y,desc->app_elf_sha256+4,4);}}
     flightAdd(r);}
-void flightFix(const badge::RideReading& obs){if(!flight.enabled || flight.next>=flight.Capacity || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500 && !rxProbe.survey.wantReference(obs.tick)))return;
+void flightFix(const badge::RideReading& obs){if(!rideMedia.room() || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500 && !rxProbe.survey.wantReference(obs.tick)))return;
     logGpsAt=obs.tick;auto r=flightBase(obs.tick,1);r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
     r.speed=speed10(obs.kmh/3.6f);r.sigma=std::clamp(int(lroundf(obs.sigma)),0,255);if(field::norm(obs.course)>.8f)r.course=(int(lroundf(atan2f(obs.course.x,obs.course.y)*180/PI))+360)%360;
     if(obs.loc.s>=0)r.chain=lroundf(obs.loc.s);if(obs.aligned)r.flags|=16;
@@ -34,14 +38,14 @@ void flightPose(uint32_t now,uint8_t kind,uint32_t round){auto r=flightBase(now,
     if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
     if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
     r.age=hasFix?now-lastFix:UINT32_MAX;flightAdd(r);}
-void flightRF(uint32_t now,int quality){if(!flight.enabled || flight.next>=flight.Capacity || replay.active() || (quality==lastLogQuality && now-logRfAt<10000))return;
+void flightRF(uint32_t now,int quality){if(!rideMedia.room() || replay.active() || (quality==lastLogQuality && now-logRfAt<10000))return;
     logRfAt=now;lastLogQuality=quality;flightPose(now,2,UINT32_MAX);}
 unsigned flightRaw(uint32_t now,uint32_t round,badge::CasicSample::Part part,const uint8_t* p,unsigned n){
-    if(!ready || replay.active() || lowPower || !rail || bench.phase!=badge::Bench::Idle || !flight.enabled)return 0;
+    if(!ready || replay.active() || lowPower || !rail || bench.phase!=badge::Bench::Idle || !rideMedia.room())return 0;
     static uint32_t previous=0;static bool recorded=false;
-    if(!recorded || previous!=round){if(!badge::RawFlight::room(flight))return 0;
+    if(!recorded || previous!=round){if(!badge::RawFlight::room(rideMedia))return 0;
         flightPose(now,11,round);previous=round;recorded=true;}
-    unsigned slots=badge::RawFlight::append(flight,bootId,now,round,part,p,n);
+    unsigned slots=badge::RawFlight::append(rideMedia,bootId,now,round,part,p,n);
     Serial.printf("RXRAW round=%lu ms=%lu part=%s bytes=%u slots=%u\n",(unsigned long)round,(unsigned long)now,badge::CasicSample::name(part),n,slots);
     return slots;
 }
@@ -50,26 +54,26 @@ void flightNav(uint32_t now,const badge::CasicSample& s,bool ack){
     const char* results[]={"ok","timeout","nack","layout"};
     Serial.printf("RXNAV ms=%lu part=%s result=%s ack=%d bytes=%u rx_ms=%lu values=%ld,%ld,%ld,%ld,%d,%d\n",
         (unsigned long)now,badge::CasicSample::name(s.part),results[s.result],ack,s.size,(unsigned long)s.clock,(long)s.a,(long)s.b,(long)s.c,(long)s.d,s.e,s.f);
-    if(!flight.enabled || flight.next>=flight.Capacity)return;
+    if(!rideMedia.room())return;
     auto r=flightBase(now,9);if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     r.flags=s.part|(s.result<<4)|(ack?128:0);r.station=rxProbe.survey.roundId();r.sigma=1;r.tod=s.clock;r.age=s.size;r.x=s.a;r.y=s.b;
     r.chain=s.c;r.prior=s.d;r.speed=s.e;r.planned=s.f;flightAdd(r);
 }
 void flightChoices(uint32_t now,bool joint){
-    if(!flight.enabled || flight.next>=flight.Capacity || replay.active())return;
+    if(!rideMedia.room() || replay.active())return;
     static uint32_t last[2]={},signature[2]={};unsigned n=std::min(3u,joint?picker.list.total:trip.coast.n);if(!n)return;
     uint32_t sig=0;for(unsigned i=0;i<n;++i){auto row=joint?picker.row(i):nullptr;auto k=row?row->train.key:trip.coast.keys[i];int line=row?row->train.line:regions.active();sig=sig*16777619u+uint32_t(k.run+1)+uint32_t(line+1)*65536u+k.date;}
     if(last[joint] && now-last[joint]<(sig==signature[joint]?60000u:12000u))return;
     last[joint]=now;signature[joint]=sig;
-    for(unsigned i=0;i<n && flight.next<flight.Capacity;++i){auto row=joint?picker.row(i):nullptr;auto k=row?row->train.key:trip.coast.keys[i];
+    for(unsigned i=0;i<n && rideMedia.room();++i){auto row=joint?picker.row(i):nullptr;auto k=row?row->train.key:trip.coast.keys[i];
         auto r=flightBase(now,joint?8:7);r.utc=trip.pickerPosition(now).utc;r.run=k.run;r.date=k.date;r.line=row?row->train.line:regions.active();r.x=i;r.y=row?row->rank:trip.coast.rank[i];
         r.candidates=joint?picker.list.total:trip.service.candidates;flightAdd(r);}}
-void flightStation(uint32_t now,unsigned before,uint32_t lastUtc){if(!flight.enabled || flight.next>=flight.Capacity || replay.active())return;
+void flightStation(uint32_t now,unsigned before,uint32_t lastUtc){if(!rideMedia.room() || replay.active())return;
     for(unsigned i=0;i<trip.events.n;++i){auto e=trip.events.items[i];if(before && e.utc<=lastUtc)continue;
         auto r=flightBase(now,6);r.utc=e.utc;r.station=e.station;if(e.departure)r.flags|=16;flightAdd(r);}}
 void flightStatus(bool arm){bool ok=arm?flight.arm():flight.resume();bool blank=!ok && flight.io.safe() && flight.blank(0,flight.Size);
     Serial.printf("RIDELOG state=%s rows=%u capacity=%u data_offset=0x%lx\n",ok?flight.next==flight.Capacity?"full":"recording":blank?"erased-disabled":"occupied-or-ineligible",flight.next,flight.Capacity,(unsigned long)(0x650000+flight.Data));
-    if(arm && ok)flightEvent(millis(),3);
+    rideMedia.permit(ok);flightCardStatus();if(arm && ok)flightEvent(millis(),3);
     if(ok && flight.next){badge::FlightRow r;bool valid=flight.io.read(flight.Data+(flight.next-1)*sizeof(r),&r,sizeof(r)) &&
         r.tag==0x31474c52 && r.crc==ridebook::record_crc((uint8_t*)&r,sizeof(r)-4);
         Serial.printf("RIDELOG readback index=%u crc=%s kind=%u\n",flight.next-1,valid?"ok":"damaged",valid?r.kind:0);}}

@@ -24,7 +24,8 @@ template<class IO> struct FlightLog {
         unsigned l=0,u=Capacity;while(l<u){unsigned m=(l+u)/2;if(!io.read(Data+m*sizeof(r),&r,sizeof(r)))return false;
             if(empty((uint8_t*)&r,sizeof(r)))u=m;else l=m+1;}next=l;enabled=true;return true;}
     bool arm(){if(resume())return true;if(!io.safe() || !blank(0,Size))return false;auto h=header();return io.write(Start,&h,sizeof(h)) && resume();}
-    bool add(FlightRow r){if(!enabled || next>=Capacity)return false;
+    bool room(unsigned n,unsigned reserve=0)const{return enabled && next<=Capacity && reserve<=Capacity-next && n<=Capacity-next-reserve;}
+    bool add(FlightRow r){if(!room(1))return false;
         auto off=Data+next*sizeof(r);r.crc=ridebook::record_crc((uint8_t*)&r,sizeof(r)-4);
         if(!blank(off,sizeof(r)) || !io.write(off,&r,sizeof(r))){enabled=false;return false;}++next;return true;}
 };

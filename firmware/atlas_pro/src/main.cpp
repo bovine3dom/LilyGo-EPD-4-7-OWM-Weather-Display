@@ -12,7 +12,8 @@
 #include <new>
 #include "font_check.h"
 #include "ride_fix.h"
-#include "raw_flight.h"
+#include "ride_media.h"
+#include "sd_ride.h"
 #include "fusion_log.h"
 #include "../../../tools/ridebook/rail_radio.hpp"
 #include "../../../tools/ridebook/through_selection.hpp"
@@ -321,6 +322,7 @@ void changedView(){
     offAlert=badge::OffPage::Battery;offDrawn=badge::OffPage::Unknown;
 }
 void peripheralsOff(){
+    flightCardTick(millis(),!testOwns && rail && !lowPower && !tripped && bench.phase==badge::Bench::Idle,true);
     gpsPower(false);Serial1.end();screen.setIdleTimeout(0);screen.powerOff();touch.sleep();
     analogWrite(11,0);ledcDetachPin(11);pinMode(11,OUTPUT);digitalWrite(11,LOW);
 }
@@ -785,11 +787,11 @@ void gps(uint32_t now){
 #ifdef H752_GNSS_LAB
         labTick(now);
 #else
-        bool enabled=flight.enabled && flight.next<flight.Capacity && bench.phase==badge::Bench::Idle &&
+        bool enabled=rideMedia.room() && bench.phase==badge::Bench::Idle &&
             rxProbe.family!=badge::ReceiverProbe::Ublox && nmea.gga && now-nmea.lastGood<(rxProbe.survey.busy()?6500u:3000u) && (!rxProbe.tried || now-lastPoll>=4000);
         rxProbe.survey.tick(now,enabled,nmea.quality>=1 && nmea.quality<=5,
             [](const uint8_t* b,size_t n){Serial1.write(b,n);},
-            [&](const badge::CasicSample& s,bool ack){flightNav(now,s,ack);},badge::RawFlight::room(flight));
+            [&](const badge::CasicSample& s,bool ack){flightNav(now,s,ack);},badge::RawFlight::room(rideMedia));
 #endif
     }
     if(nmea.pull(now,r))batch.push(r);
@@ -1000,7 +1002,9 @@ void setup(){
     bootRadioStage("before-panel");if(!screen.begin()){Serial.println("ATLAS display init failed");return;}
     screen.clear();refresh.reset(millis());bootRadioStage("after-clear");
     if(!ui.begin()){Serial.println("ATLAS input allocation failed");return;}
-    ui.load(false);loadTrial();if(flight.resume())flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
+    ui.load(false);loadTrial();bool armed=flight.resume();
+    rideMedia.start(bootId,(badge::FlightRow*)ps_malloc(decltype(rideMedia)::Slots*sizeof(badge::FlightRow)),armed);
+    if(armed)flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }
 void loop(){uint32_t now=millis();if(ready){
         input(now);
@@ -1011,7 +1015,8 @@ void loop(){uint32_t now=millis();if(ready){
     if(ready){
         if(testOwns){trialUart(now);trialStep(now);}
         else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));if(!ui.waiting())junctionVote(now);}
-        now=millis();if(!sdChecked && now>=25000)checkCard(now);
+        now=millis();flightCardTick(now,!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting());
+        if(!sdChecked && now>=25000)checkCard(now);
 #ifdef H752_CODEC_PROBE
         codec.tick(now,h752::supply(battery)==h752::Supply::Usb,!testOwns && !lowPower && !ui.waiting() && !replay.active() && bench.phase==badge::Bench::Idle);
 #endif

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "raw_flight.h"
+namespace badge {
+// Single producer on the application task. Card I/O runs between updates. Keep the flash header as the recording opt-in.
+template<class Flash,class Card> class RideMedia {
+    Flash& flash;Card& card;FlightRow* buf=nullptr;bool copy[256]{};bool armed=false,cooling=false,good=false;
+    uint32_t retry=0,lastSync=0;
+    bool onCard()const{return armed && buf && !cooling;}
+    bool toFlash(const FlightRow& r){return flash.room(1,r.kind==10?RawFlight::Reserve:0) && flash.add(r);}
+public:
+    static constexpr unsigned Slots=256,FlushRows=32,FlashSpare=24000;
+    unsigned pending=0,synced=0,localOnly=0,errors=0,lost=0;uint32_t boot=0;
+    RideMedia(Flash& f,Card& c):flash(f),card(c){}
+    void start(uint32_t id,FlightRow* buffer,bool permission){boot=id;buf=buffer;armed=permission;}
+    void permit(bool yes){if(yes)armed=true;}
+    bool room(unsigned n=1,unsigned reserve=0)const{return armed && (flash.room(n,reserve) || (onCard() && n<=Slots-pending));}
+    const char* state()const{return !armed?"unarmed":!buf?"flash-only":cooling?"flash-fallback":good?"recording":"checking";}
+    bool add(FlightRow r){if(!armed)return false;
+        if(!onCard() || pending==Slots){bool ok=toFlash(r);if(ok)++localOnly;else ++lost;return ok;}
+        // Mirror new rows until the internal store reaches its reserve. A card fault can then use that reserve.
+        copy[pending]=(!good || flash.room(1,FlashSpare)) && toFlash(r);
+        r.crc=ridebook::record_crc((const uint8_t*)&r,offsetof(FlightRow,crc));buf[pending++]=r;return true;
+    }
+    void fallback(){for(unsigned i=0;i<pending;++i){if(copy[i] || toFlash(buf[i]))++localOnly;else ++lost;}pending=0;}
+    // Return 1 after the first good write or recovery, -1 on failure. Retry using a new file.
+    int tick(uint32_t now,bool safe,bool force=false){
+        if(!armed || !buf)return 0;
+        if(!safe){if(force)fallback();return 0;}
+        if(cooling){if(int32_t(now-retry)<0)return 0;cooling=false;}
+        if(!pending || (!force && pending<FlushRows && now-lastSync<(good?12000u:3000u)))return 0;
+        lastSync=now;
+        if(!card.commit(boot,buf,pending)){++errors;good=false;cooling=true;retry=now+120000;fallback();return -1;}
+        synced+=pending;pending=0;bool first=!good;good=true;return first?1:0;
+    }
+};
+}

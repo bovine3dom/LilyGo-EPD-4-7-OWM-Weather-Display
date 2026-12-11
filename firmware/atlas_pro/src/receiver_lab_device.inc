@@ -45,6 +45,6 @@ void labTick(uint32_t now){
     if(rxProbe.family==badge::ReceiverProbe::Unidentified && nmea.good && now-nmea.lastGood<3000 && (!rxProbe.tried || now-lastPoll>=15000)){
         lastPoll=now;rxProbe.poll(labSend);}
     auto source=h752::supply(battery);
-    bool field=source==h752::Supply::Battery && battery.valid() && !tripped && battery.soc>=35 && battery.mv>=3600 && badge::RawFlight::room(flight);
+    bool field=source==h752::Supply::Battery && battery.valid() && !tripped && battery.soc>=35 && battery.mv>=3600 && badge::RawFlight::room(rideMedia);
     if(rxProbe.family==badge::ReceiverProbe::Casic)rangeLab.tick(now,source==h752::Supply::Usb,labSend,field);
 }
