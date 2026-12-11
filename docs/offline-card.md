@@ -3,6 +3,20 @@
 
 Load the card once. Start the badge on a train with its radio off. A GNSS fix supplies position and UTC. Between fixes the badge can use its clock, measured motion and the local rail graph. Browsing the map leaves the recorder running. Charging supplies power. It starts no update.
 
+## Check a card already in the badge
+
+Leave the card in the socket and boot the field image on USB. After 25 seconds, the badge checks the socket once while the map and live GPS are active. Send lowercase `s` on the serial console to repeat the check. Wait at least 15 seconds between checks. The battery benchmark has priority over the card check. On battery the map and recorder continue to use internal flash.
+
+Read the results in order:
+
+1. `SDCHECK state=identified` reports the card type and capacity in 512-byte sectors. `sector0_read=1` confirms that the badge read the first sector. `no-response` leaves the card and filesystem status unknown.
+2. `SDVOLUME` gives each detected volume's start, size and filesystem signature. The inspector recognises whole-card volumes, MBR partitions and the first entries of a GPT. A signature identifies a format. It takes a separate read to confirm the root.
+3. For FAT, `SDROOT` gives the filesystem type and the results of mounting, opening, reading and closing the root directory. Zero means success. FatFs receives a [write-protected sector reader](../firmware/atlas_pro/src/card_probe.h). The reader rejects every write and erase request. It releases the card after the check. Filenames stay private. For exFAT, `raw_root_read=1` means the root sector was readable. The FatFs library in this field build supports FAT12, FAT16 and FAT32.
+
+**Physical check, 11 December 2026:** the card reported **61,132,800 sectors** (31,299,993,600 bytes; 29.15 GiB). Its MBR contains one FAT32 partition, from sector 8,192 for 61,124,608 sectors. The badge mounted the filesystem, opened the root, read a directory entry or its end and closed it. All four calls succeeded. The protected filesystem reader made three sector reads and received zero write requests. The whole probe took 65 ms. The GPS recorder saved receiver packets on both sides of the probe. Capacity here means the size of the card. The probe leaves free clusters and filenames out of its report.
+
+The socket uses the [H752-01 shared SPI bus](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md#4-lora--gps--sd-card). The probe keeps LoRa deselected and leaves the GPS supply on. The source of the [two FatFs drive mappings](https://github.com/espressif/esp-idf/blob/v4.4.6/components/fatfs/diskio/diskio.c) is part of ESP-IDF. Installing an atlas is a separate, optional operation.
+
 ## What a date means
 
 | Basis | What the rider can use |
