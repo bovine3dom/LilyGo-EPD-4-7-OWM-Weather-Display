@@ -20,7 +20,9 @@ def main():
     p.add_argument('--previous-sha',required=True);p.add_argument('--usb',required=True);p.add_argument('--rsync-path',default='rsync')
     p.add_argument('--op',required=True,help='unique operation ID; reuse it to resume transfer');p.add_argument('--start',action='store_true')
     p.add_argument('--terrain-detail',type=Path,help='Install this ELV1 fine map in the verified empty data partition')
+    p.add_argument('--firmware-commit',help='full Git commit for the supplied application source, when known')
     a=p.parse_args()
+    if a.firmware_commit and not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})',a.firmware_commit):p.error('expected a full source commit ID')
     for value in (a.op,a.previous):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',value):p.error('invalid operation ID')
     if not re.fullmatch(r'[a-f0-9]{64}',a.previous_sha):p.error('expected previous app SHA-256')
@@ -29,6 +31,7 @@ def main():
     # Confirm the exact board layout before staging any operation.
     if sha(table)!='bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce':p.error('unexpected partition table')
     manifest={'op_id':a.op,'previous':a.previous,'prior_app_sha256':a.previous_sha,'port':a.usb,'sha256':{f.name:sha(f) for f in (image,table,ota)}}
+    if a.firmware_commit:manifest['firmware_source_commit']=a.firmware_commit
     if a.terrain_detail:
         from flash_app_local import check_map
         check_map(a.terrain_detail.read_bytes());manifest['sha256']['terrain-detail.bin']=sha(a.terrain_detail)

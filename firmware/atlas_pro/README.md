@@ -11,6 +11,10 @@ The laptop has verified and staged **`unified-20261211T100042Z-399d578d`**. The 
 
 The 21 min 19 s host replay used the release assets. The matcher had one candidate (**S17 12341**) at 1 min 41 s and confirmed it at 4 min 46 s. The recorder measured 28 s at Murg. The marker advanced 331 m during the test signal gap. These are replay measurements.
 
+## GPS reception
+
+See [receiver signal strength, startup timing and scheduled tunnel passages](../../docs/field-gnss.md). The host can compare a ride with tunnel portals using the same offline map and timetable as the badge. Send `k` over serial to export the signal history. Uppercase `K` makes a read-only query of the live receiver.
+
 ## Installation history
 
 On 11 December 2026 at 09:21 UTC the laptop verified **`scenic-20261211T092002Z-de744dc1`** on the H752-01. The image uses **6,488,816 bytes** of the **6,553,600-byte** app slot. It leaves **64,784 bytes**. The badge loaded the scenery layer and 22 field timetables. **Walensee demo** opened printed page 139 at 40 m/pixel. The panel counter advanced from 15 to 27 on that view. See the [map comparison](../../examples/field-atlas/switzerland/walensee-compare.png). SHA-256: `de744dc155bb13bc14253c73f605dc9e18d10b63247f110f4bd31dc961819d40`.
