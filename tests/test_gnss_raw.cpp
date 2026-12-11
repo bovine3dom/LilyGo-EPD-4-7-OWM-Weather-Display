@@ -38,12 +38,13 @@ static Bytes large(bool ranges){unsigned w=ranges?32:48;Bytes b(16+32*w);b[range
         if(ranges){p[20]=0;p[21]=i+1;p[30]=i%2;}else{p[40]=i+1;p[42]=0;}}
     if(!ranges){const char fake[]="$GNRMC,093025,A,4700.00,N,00900.00,E,20,45,111226,,,A*01\r\n";memcpy(b.data()+35,fake,sizeof(fake)-1);}
     return b;}
-int main(){Trial t;t.start();t.check(3,0x11);auto b=large(false),r=large(true);auto bad=cas(3,0x11,b);bad.back()^=1;auto n=t.saves;t.input(bad);assert(t.saves==n);
+int main(int argc,char** argv){Trial t;t.start();t.check(3,0x11);auto b=large(false),r=large(true);auto bad=cas(3,0x11,b);bad.back()^=1;auto n=t.saves;t.input(bad);assert(t.saves==n);
     t.response(3,0x11,b);t.check(3,0x10,0);t.ack();t.input(cas(3,0x10,r));t.tick();assert(t.replies.back().part==S::Ranges && t.replies.back().c==16);
     t.check(3,0x11,0);t.response(3,0x11,b);assert(t.probe.survey.wantReference(t.now) && !t.probe.survey.wantReference(t.now+12001));
     assert(t.accepted==0 && t.log.next>75 && t.log.next<128);t.input({'$','G','P'});assert(t.accepted==3);
     n=t.commands;t.tick(60001);assert(t.commands==n);t.tick(450000);assert(t.tx==cas(6,1,{1,0,255,255})); // byte budget stretches the round
     t.tick(0,false);t.tick(600000);assert(t.commands==n+1);t.probe.reset();assert(t.probe.family==ReceiverProbe::Unidentified);
+    if(argc==2){auto f=fopen(argv[1],"wb");assert(f && fwrite(t.flash.data()+Log::Data,80,t.log.next,f)==t.log.next);assert(!fclose(f));}
     t.log.next=Log::Capacity-RawFlight::Reserve-1;assert(!RawFlight::room(t.log));assert(!RawFlight::append(t.log,17,1,1,S::Ranges,r.data(),r.size()));
     assert(t.log.next==Log::Capacity-RawFlight::Reserve-1);assert(!RawFlight::append(t.log,17,1,1,S::Ranges,r.data(),1600));
     Trial f;f.start();f.check(3,0x11);f.ack(false);f.tick();f.check(3,0x10,0);f.response(3,0x10,r);f.check(8,7);f.response(8,7,Bytes(72));

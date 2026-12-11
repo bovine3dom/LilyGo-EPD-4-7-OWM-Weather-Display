@@ -23,6 +23,21 @@ The [rail display](../firmware/atlas_pro/src/rail_display.h) uses the network tr
 
 The current radio matcher compares completed fades on one section. The next step is to keep one receiver timeline across section changes. For each competing railway and service, compare the entry, duration and return of usable satellite signals with that candidate's mapped tunnels. Also allow poor reception on the surface. Score each transition once. A weak signal and a lost position in the same receiver epoch share evidence. A scan that starts inside a tunnel has an unknown entry time. The duration observed so far is a lower bound. Keep the rider's selection as service evidence while the map changes sections. A difference between predicted and observed position is evidence about the **prediction**.
 
+### Use partial satellite ranges as evidence for track positions
+
+The [raw receiver log](offline-flight.md#read-the-satellite-packets) supplies a measured distance and time for each usable satellite. The [host experiment](../tools/ridebook/range_factor.py) scores the existing track hypotheses at that epoch. Each hypothesis has an Earth-centred WGS84 position and a prior probability from the trip model. Several railway branches or several passages on one line can have positive prior weight.
+
+For each GPS satellite, add its clock correction to the measured distance. Subtract the ionosphere and troposphere corrections. Compare this with the geometric distance from the candidate point. Fit one common receiver clock error to all the residuals in this epoch. The remaining residuals supply one likelihood for the candidate. This uses each satellite once. One satellite gives a neutral weight when the receiver clock error is unknown. Two candidate positions with the same range differences keep their prior odds. Use the full receiver solution as a held-out label when evaluating these same ranges.
+
+For an offline comparison, supply a JSONL file of prior states keyed by `boot` and `round_ms`. Each entry in `states` needs a WGS84 `ecef_m` triple and a `prior` probability mass. Use the forecast made before the measurement. Supply the assumed per-satellite measurement error, maximum likelihood ratio and satellite coordinate convention explicitly. The CASIC field table gives ECEF coordinates and corrections. Check the transmit-time rotation and range residuals at measured fixes before fitting these settings. A missing track height leaves the comparison open. A field run with enough pairs and independent references is still required.
+
+```sh
+python3 tools/ridebook/range_factor.py trip-gnss.jsonl prior-states.jsonl scored-states.jsonl \
+  --sigma-m "$SIGMA" --max-odds "$ODDS" --frame as-reported
+```
+
+In the [synthetic test](../tests/test_range_factor.py), two satellites fit two branches equally. The third candidate's relative weight falls, while the timetable odds between the first two stay the same. Adding a third satellite separates the first two. A large common clock error leaves all the relative weights unchanged. These are replay checks; the live map and measured station dwell keep their existing inputs.
+
 ### Acquire a railway from a sequence of offset fixes
 
 The 11 December recorder check contains 13 receiver positions over 36 seconds. Doppler speed was 121–126 km/h. The positions span 1.23 km. Their distance from the closest rail in the badge map stayed between 202 and 207 m. The median distance was 205 m. The original OpenStreetMap ways and the independent [swissTLM3D railway axes](../examples/field-atlas/switzerland/README.md#explore-the-scenery) also put the middle fix about 205 m from rail. The nearest of the 22 timetable paths was about 5 km from that fix. The short capture identifies a search limit. The cause of the offset and the identity of the occupied track remain open.

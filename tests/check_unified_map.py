@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run the field renderer and the GPS replay against the actual device assets."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,7 +27,9 @@ def run(tmp):
     test('wide-network','test_wide_network.cpp',[])
     test('offline-log','test_ride_flight.cpp',[])
     test('gnss','test_gnss_health.cpp',[])
-    test('raw-gnss','test_gnss_raw.cpp',[])
+    raw=tmp/'casic.ride';test('raw-gnss','test_gnss_raw.cpp',[raw])
+    subprocess.run([sys.executable,'tests/test_raw_gnss.py'],cwd=ROOT,env=dict(os.environ,RAW_GNSS_FIXTURE=str(raw)),check=True)
+    subprocess.run([sys.executable,'tests/test_range_factor.py'],cwd=ROOT,check=True)
     subprocess.run([sys.executable,'tests/test_flight_report.py'],cwd=ROOT,check=True)
     subprocess.run([sys.executable,'tests/test_nav_health.py'],cwd=ROOT,check=True)
     test('masked-flight','test_flight_mask.cpp',[APP/'travel.bin',APP/'year.bin',APP/'replay.bin',APP/'places.bin'])

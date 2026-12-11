@@ -24,10 +24,12 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 6 | Measured station event. The station and UTC come from the recorder. Flag `16` marks departure. |
 | 7 / 8 | Up to three ranked service alternatives from the active table / nearby tables. `x` is the zero-based rank order and `y` is the fit score. The count includes all candidates. The badge saves a changed set at most every 12 seconds and a stable set at most once per minute when queried. |
 | 9 | [Receiver acquisition report](field-gnss.md#check-why-a-receiver-has-signals-but-no-position). One request per record. `receiver_tod_ms` holds receiver uptime where available, or `0xffffffff`. `age_ms` holds the size of the reply payload in bytes. |
+| 10 | One fragment of an original satellite receiver payload. Consecutive fragments form one message. |
+| 11 | Map and timetable estimate at the start of a satellite survey. The fields follow type 2; `receiver_tod_ms` identifies the survey round. This is a forecast, separate from the receiver observations. |
 
 On types 1–8, flags `1`, `2`, `4` and `8` indicate rider selection, confirmation by observations, a rider selection between local tables, and station display mode. On type 1, flag `16` means aligned GPS. On type 2, `32`, `64` and `128` indicate an available timetable prediction, a supported model speed and predicted platform dwell. A place ID in a sampled fix describes the recorder before that fix. Use type 6 for measured arrival or departure. Compare type 1 observations with earlier forecasts. Use the rider’s service choice as a reference label for a blind replay. A predicted platform stop contributes zero measured dwell.
 
-Type 9 uses its own flags. Bits 0–3 select the report: identity (0), orbits (1), GPS (2), GLONASS (3) or hardware (4). Bits 4–6 give the result: success (0), timeout (1), rejected (2) or unknown layout (3). Bit 7 records receipt of an acknowledgement, including a rejection. The six value slots are `x`, `y`, `chain`, `prior`, `speed` and `planned`, in that order. On type 9 these are receiver diagnostics. Use `tools/ridebook/nav_health.py` to read their names and to separate missing data from measured zeros.
+Type 9 uses its own flags. Bits 0–3 select the report: identity (0), orbits (1), GPS (2), GLONASS (3), hardware (4), clock (5), geodetic position (6), Earth-centred solution (7), geometry before ranges (8), raw ranges (9), geometry after ranges (10), GPS ephemeris (11) or GLONASS ephemeris (12). A type 9 with `sigma_m` equal to 1 uses `station` for the survey round ID. Bits 4–6 give the result: success (0), timeout (1), rejected (2) or unknown layout (3). Bit 7 records receipt of an acknowledgement, including a rejection. The six value slots are `x`, `y`, `chain`, `prior`, `speed` and `planned`, in that order. On type 9 these are receiver diagnostics. Use `tools/ridebook/nav_health.py` to read their names and to separate missing data from measured zeros.
 
 ## Export after the ride
 
@@ -45,6 +47,17 @@ python3 tools/ridebook/decode_flight.py davos.ride > davos.csv
 ```
 
 The output contains precise locations and times. Keep the binary capture and CSV in private storage. The decoder reports the index of a damaged record and continues with subsequent records.
+
+### Read the satellite packets
+
+```sh
+python3 tools/ridebook/raw_gnss.py trip.ride
+python3 tools/ridebook/raw_gnss.py trip.ride --private-jsonl trip-gnss.jsonl
+```
+
+The first command reports counts only. The second creates a private file with one survey round per line. It includes the original bytes, receiver epochs, measured satellite distances, geometry, receiver position sources and the forecast context. Keep it with the private ride export. The reader pairs a measurement with geometry from the same boot, round and satellite. It accepts a matching epoch or two geometry reports that bracket the range within eight seconds. It labels the two methods separately. It checks the result and acknowledgement of each request before it uses that message for a pair. It reports an incomplete packet separately if a recording ends during a write.
+
+A type 10 record uses `utc` for the round ID (badge milliseconds) and `ms` for receipt time on the badge. Bytes 16–69 hold up to 54 payload bytes. `flags` gives the report number from type 9. `sigma_m`, `systems` and `listed` give the zero-based fragment index, fragment count and byte count in this fragment. `view` is the format version (1). Each fragment has the usual record CRC. A native RXM packet carries its own GNSS week and time. The adjacent type 9 receipt time and type 11 context link these data to the ride. A receiver-supplied seed, a held position and a timetable estimate stay separate from full receiver fixes.
 
 ## Review a ride offline
 

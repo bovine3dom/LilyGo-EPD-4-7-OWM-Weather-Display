@@ -24,7 +24,7 @@ For a tunnel forecast error, send `f` on the motion-fusion build (`f83372e` or l
 
 ## Check why a receiver has signals but no position
 
-Firmware `5644047` also collects satellite navigation reports when the [ride recorder](offline-flight.md) is active. The badge must be awake with live GPS and space in the log. It identifies the receiver first. On a confirmed CASIC receiver it requests each report once per round. It waits at least 2.5 seconds between requests. The next round starts after one minute during acquisition, or five minutes with a fix. GPS replay and the battery test pause the survey. The requests leave the navigation settings and output rates unchanged.
+Firmware `5644047` also collects satellite navigation reports when the [ride recorder](offline-flight.md) is active. The badge must be awake with live GPS and space in the log. It identifies the receiver first. On a confirmed CASIC receiver it requests each report once per round. It waits at least 2.5 seconds between requests. In that first version the next round starts after one minute during acquisition, or five minutes with a fix. The [raw recorder](#estimate-a-track-interval-with-fewer-satellites) also adjusts the interval for the size of the preceding transfer. GPS replay and the battery test pause the survey. The requests leave the navigation settings and output rates unchanged.
 
 | `RXNAV part` | What to check |
 | --- | --- |
@@ -52,9 +52,20 @@ The 20-minute test at the flat gave 17 GPS channel reports. Four had zero satell
 
 A known 3D railway path reduces the search to distance along the track. Two GPS distances from the same receiver epoch share a receiver clock error. Subtract the corrected distances and compare their difference with the difference predicted at each plausible track point. Keep the sections of track that fit within the measurement and map uncertainty. Curves, junctions and poor satellite geometry can leave several sections or the entire search area. The last fix, the timetable and observed tunnel passages supply the prior. At the flat the on-train assumption does not apply. See [Siebler and Sand, DLR](https://elib.dlr.de/103201/1/PID4078967_pre.pdf) for the track and clock model.
 
-**Next receiver test:** Request [CASIC](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf) `NAV-PV` (§2.7.4). It can report rough coordinates (state 2) and horizontal error variance. Record the state and age with the coordinates. State 1 is an external input; state 3 holds the previous position. Both repeat earlier information. During the flat check all 18 status replies had state 1.
+**Field recorder `d8525d8`.** The badge asks for these [CASIC messages](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf). Each request asks for one output. Each successful data transfer retains the original payload in the private [offline log](offline-flight.md#read-the-satellite-packets). A timeout, a rejected request and an unknown layout have separate results.
 
-Test `RXM-MEASX` and `RXM-SVPOS` (§2.9.1–2) for support on this receiver. They describe measured distances, satellite positions and satellite clocks. Match satellite IDs and epochs before scoring an interval. Start with GPS pairs to keep one receiver clock bias. The protocol allows payloads up to 1,040 and 1,552 bytes respectively; the current survey reader accepts 512. Validate the reader with complete frames. First record a ride with full fixes. Hide each fix from the estimator and keep two ranges. Compare the resulting track intervals with the hidden fixes and with the timetable alone. Keep this experiment separate from the live marker and measured dwell.
+| Source | Evidence for a later replay |
+| --- | --- |
+| NAV-STATUS, GPSINFO, GLNINFO | Receiver uptime, orbit flags, per-satellite identity, signal, tracking flags, elevation, azimuth and range residual. A residual has a different meaning from a measured distance. |
+| NAV-CLOCK, NAV-PV, NAV-SOL | Receiver clock information, estimated position, source, error variances, solution time and number used. Position state 1 uses an external input. State 3 holds an earlier position. State 2 is a rough estimate. Keep the source when you use a position. |
+| RXM-MEASX | Receiver week and time of week, leap second status, clock reset flag, satellite and constellation IDs, distance, Doppler, carrier phase, signal and tracking flags. The receiver can report invalid measurements in the same packet as valid ones. |
+| RXM-SVPOS before and after MEASX | Satellite coordinates, satellite clock correction and drift, ionospheric and tropospheric corrections. The badge sends the next request as soon as the preceding data and acknowledgement arrive. The three reports can have different epochs. |
+| MSG-GPSEPH, MSG-GLNEPH | Where the receiver rejects satellite geometry but accepts the range request, ask for the broadcast orbit data. Check satellite ID, reference time and validity before using an orbit. |
+| Ride records | The log keeps the current train, section, service date, delay, estimate spread and age of the last fix at the start of the round. During the range bracket the recorder also saves each accepted NMEA position epoch. The receiver and timetable have separate records. |
+
+The reader accepts a full 32-satellite frame: 1,040 bytes of measurements or 1,552 bytes of geometry. Each completed round waits at least a minute. It adds a longer pause for large transfers to limit raw data to about 900 slots per hour. The last 12,000 slots remain available for ordinary ride records. The badge stays on its usual map and timetable model during collection.
+
+For a replay, match GPS satellite IDs and receiver epochs. The [reader](../tools/ridebook/raw_gnss.py) marks exact satellite positions and short interpolated brackets separately. It checks the receiver clock reset flag, bracket length, motion and satellite clock continuity. It keeps older, unpaired and rejected data in the diagnostic output. First test on a ride with full fixes. Hide each reference fix, use two ranges and compare the plausible track intervals with the hidden fix and with the timetable alone. Good geometry can narrow several track hypotheses to one. Similar range changes on different branches can leave all of them plausible.
 
 ## Compare the same trip
 
@@ -172,6 +183,10 @@ Before updating the badge, the laptop saved all 433 ride records. Each passed it
 In the 20-minute check after the update, the receiver sent **1,190 new GGA reports**. All 239 sampled reports had quality 0. The checksum error count stayed at zero. The frontlight was off and the panel frame count stayed constant for **19 min 25 s** of the outage. The receiver clock advanced through all 18 orbit reports. The first reply gave 34 minutes of receiver uptime at 20 seconds of badge uptime. This app flash preserved a warm receiver.
 
 The receiver marked stored orbits valid for 32 GPS and 22 GLONASS satellites. In 17 GPS reports, at most **two** satellites had both a valid distance and a valid orbit-based prediction. In 17 GLONASS reports, up to three had a valid distance and **zero** had both. Every report showed zero satellites used for a solution. The receiver declined the optional hardware query. The antenna and radio noise remain untested.
+
+The laptop ended the baseline after 2,990 s. The receiver had sent 2,990 new GGA reports without acquiring a position. The laptop saved 907 ride records before the app write.
+
+At 19:45:43 UTC the badge started the raw recorder. In the first readback, its log had grown to 940 records. The reader reconstructed six complete satellite-channel, orbit, clock and position packets. All six passed the checks. The receiver identified the source of its reported position as external input. It acknowledged the two satellite-position requests and the raw-distance request, then sent no data for those requests before timeout. This indoor sample confirms storage and decoding. A ride with usable ranges and satellite geometry is still needed to check the track estimate.
 
 The flat samples show weak reception and few usable distances. The stronger signals in Luzern are a separate case. For a repeat outdoors, record one continuous period with the badge awake. Compare signal strength, valid distances and the time of the first measured fix. If a sleep comparison is useful, keep the same site and orientation, tap BOOT to sleep, then wake it and repeat. Keep the receiver settings fixed across both runs.
 
