@@ -3,12 +3,14 @@ import io
 from contextlib import redirect_stderr
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import Reading, ROW, FIELDS, slots, records
 from flight_report import report, U32, MISSING_XY
+from replay_flight import ASSETS, verify
 
 
 def row(kind, ms, **kwargs):
@@ -42,6 +44,31 @@ class FlightReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(data[:-1])
         self.assertEqual(report(b'')['gps']['epochs'], 0)
+
+    def test_mask_requires_the_recording_edition(self):
+        with tempfile.TemporaryDirectory() as work:
+            assets = Path(work)
+            image = bytearray(256)
+            image[0] = 0xe9
+            image[32:36] = bytes.fromhex('3254cdab')
+            image[176:184] = bytes.fromhex('0100000002000000')
+            for i, name in enumerate(ASSETS):
+                value = bytes([i + 91]) * 24
+                (assets / name).write_bytes(value)
+                image.extend(value)
+            marker = row(3, 0, x_m=1, y_m=2)
+            capture = marker + row(1, 2000)
+            self.assertEqual(len(verify(image, capture, assets)), 3)
+            for wrong in (capture + row(3, 0, x_m=3, y_m=4, boot=51), capture + row(1, 2000, boot=51),
+                          row(1, 2000), capture + b'\xff' * 80):
+                with self.assertRaises(ValueError):
+                    verify(image, wrong, assets)
+            for image2 in (bytes(256), image[:32], image + (assets / ASSETS[0]).read_bytes()):
+                with self.assertRaises(ValueError):
+                    verify(image2, capture, assets)
+            (assets / 'year.bin').write_bytes(b'different calendar')
+            with self.assertRaises(ValueError):
+                verify(image, capture, assets)
 
     def test_forecast_precedes_measurement(self):
         a = dict(prior_chain_m=2000, measured_chain_or_unused_m=2020, flags=16, predicted_dmps=150,

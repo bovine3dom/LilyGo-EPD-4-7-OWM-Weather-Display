@@ -25,6 +25,8 @@ def run(tmp):
     test('rail-display','test_rail_display.cpp',[])
     test('wide-network','test_wide_network.cpp',[])
     test('offline-log','test_ride_flight.cpp',[])
+    subprocess.run([sys.executable,'tests/test_flight_report.py'],cwd=ROOT,check=True)
+    test('masked-flight','test_flight_mask.cpp',[APP/'travel.bin',APP/'year.bin',APP/'replay.bin',APP/'places.bin'])
     test('route-estimate','test_route_estimate.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin',tmp])
     test('choice','test_rail_identify.cpp',[])
     test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])

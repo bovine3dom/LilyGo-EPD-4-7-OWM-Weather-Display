@@ -57,6 +57,20 @@ In the [masked IR26 replay](../tests/test_route_estimate.cpp), the last minute o
 
 There is one independent field check. Seed the Gotthard summit portal at the observed signal loss on IR26, with unknown entrance speed. The forecast reaches the mapped exit **572 seconds** later. The recorded RF transitions bracket a **571–591 second** blackout. This checks elapsed time conditional on the portal identification. It supplies neither an underground GPS trace nor a direct speed measurement. Use more such returns to check uncertainty coverage before using it to schedule receiver wakes.
 
+### Compare forecast horizons
+
+The [offline masked replay](offline-flight.md#hide-gps-to-test-a-longer-prediction) freezes the service, timetable, observations and forecasts at the start of each interval. The scored error is the distance from the predicted map point to the returning raw GPS observation. It can expose a wrong branch. A return outside a timetable path still contributes an error.
+
+These are **synthetic controls** from the 21-minute Walensee receiver trace with automatic train identification. Each column gives median position error in metres on the same intervals.
+
+| Time hidden | Scored intervals | Service model | Hold track position | Last speed along track |
+| --- | ---: | ---: | ---: | ---: |
+| 30 s | 38 | 30 | 542 | 9 |
+| 2 min | 9 | 427 | 2,101 | 773 |
+| 5 min | 3 | 955 | 6,010 | 4,446 |
+
+Last speed gave the smallest median error at 30 seconds. The service model gave the smallest median at two and five minutes. The five-minute result has three examples. Use independent rides to assess the transition from measured speed to timetable speed. The [Davos and pilot tests](../tests/test_flight_mask.cpp) also cover a scheduled dwell, an unexpected stand, a return on a different line and a rider correction entered during a mask. A change to a hidden observation leaves the forecast that preceded it intact.
+
 ## Which stops appear on the map
 
 The map places passenger calls from the rider's selected train, the identified train, or its best guess first. The next call gets the first label slot. Other calls compete in order of proximity to that call in the timetable. The renderer then fills free space with ordinary map labels. It reads station coordinates and names directly from the loaded timetable section. A change of service or next call updates the labels on the same map. A clear patch behind each service label keeps the letters legible over contours. The map reserves room for the train symbol, footer and location control. See the [Airolo terrain preview](../examples/field-atlas/switzerland/ir26-priority.png).

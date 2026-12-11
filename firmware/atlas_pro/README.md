@@ -19,6 +19,8 @@ The 21 min 19 s host replay used the release assets. The matcher had one candida
 
 ## GPS reception
 
+The host verified the [wide rail acquisition candidate](../../docs/rail-fusion.md#acquire-a-railway-from-a-sequence-of-offset-fixes) from source `e834230`. Its image uses **6,551,712 bytes** and leaves **1,888 bytes** in `app0`. SHA-256: `6a29431a5b2a8c59143ae74cdbd49878ed80c33a072e710074a8c53f2103cc01`. The installed Davos recorder image is `7087eae6`.
+
 See [receiver signal strength, startup timing and scheduled tunnel passages](../../docs/field-gnss.md). The host can compare a ride with tunnel portals using the same offline map and timetable as the badge. Send `k` over serial to export the signal history. Uppercase `K` makes a read-only query of the live receiver.
 
 ## Installation history

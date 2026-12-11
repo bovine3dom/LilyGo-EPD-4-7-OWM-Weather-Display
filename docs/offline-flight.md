@@ -69,3 +69,18 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 4 -- sh -ec '
 ```
 
 The 18-slot USB check on 11 December had 13 sampled GPS fixes and four radio snapshots. All records passed their checksums. The badge had no timetable forecast to score in this interval. See the [map distance comparison](rail-fusion.md#acquire-a-railway-from-a-sequence-of-offset-fixes).
+
+### Hide GPS to test a longer prediction
+
+The [masked replay](../tools/ridebook/replay_flight.py) uses the C++ service model from this checkout. Supply the firmware image that recorded the ride. The utility checks the ELF fingerprint for each boot. It also checks the map book and both timetable files against the contents of that image. The numerical output contains aggregate results for each prediction horizon.
+
+```sh
+export FW="$HOME/.cache/lily-field-atlas/field-builds/d8210c1-7087eae6/firmware.bin"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 9 -- sh -ec '
+  export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
+  python3 tools/ridebook/replay_flight.py davos.ride --firmware "$FW"'
+```
+
+Each test starts with a dated receiver fix. Freeze the service the badge believed at that moment, the measured direction and Doppler speed, the earlier sampled positions and any recorded station events on that section. The test uses that one service. It compares three positions: the forecast, the track point held at the start, and travel along the same railway at the last measured speed. It also scores holding the raw GPS point on every usable return, including those outside the timetable. The service forecast uses its platform and signal-stop models. Recorded arrival and departure events supply evidence about delay. The replay has no record of the complete live dwell counter at the start of a mask.
+
+For each horizon, the replay makes its predictions at the start. Only then does it read the hidden observations. The first dated fix from the target second through three seconds later supplies the measured position. A new fix on another line still gives a geographical error. A later selection leaves the frozen service unchanged. The output counts actual returns, missing target fixes, trip or boot boundaries and the end of the capture separately. An empty model result on a measured return also has its own count. Windows at the same horizon share at most one endpoint. A forecast for one hour needs a real GPS observation near that endpoint. See the [synthetic control results](rail-fusion.md#compare-forecast-horizons).
