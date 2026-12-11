@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Focused device-matcher tests: real samples, required vs optional calls, and a dense interchange.
 #include "../firmware/atlas_pro/src/train_picker.h"
+#include "../tools/ridebook/tunnel_forecast.hpp"
 #include <cassert>
 #include <cstdio>
 #include <set>
@@ -105,4 +106,23 @@ static void historical(){
     assert(longLog.points[longLog.n-8].utc>Day+41000 && longLog.points[1].utc<longLog.points[12].utc);
     Pack tied({{Express},{Express}});assert(tied.tt.match({},t,latest).service.guess.run<0);
 }
-int main(){historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+static void sharedStops(){
+    auto before=[](const Timetable& tt){RideSession s;for(int t=0;t<=20;++t)fix(s,tt,t);return s;};
+    Pack twins({{Local},{Local}});auto s=before(twins.tt);
+    TunnelAnchor a{s.position,tick(20),0,0,20};s.pause(tick(28));
+    auto at=[&](unsigned sec){return scheduleCoast(twins.tt,s,a,a.at+sec*1000);};
+    assert(s.service.candidates==2 && s.reference().run<0 && s.coast.n==2);
+    assert(at(28).ok && !at(28).platform);
+    for(unsigned t:{30u,60u,89u}){auto f=at(t);assert(f.ok && f.platform && f.chain==5000 && f.speed==0 && f.atStation==12 && f.next<0);}
+    assert(at(91).chain>5000 && !at(91).platform && s.meter.visit_count==0 && !s.events.n);
+    Pack different({{Local},{Express}});s=before(different.tt);
+    assert(!scheduleCoast(different.tt,s,a,a.at+45000).ok); // One calls at B; the other runs through.
+    assert(s.useTrain(different.tt,{0,Date},a.at) && scheduleCoast(different.tt,s,a,a.at+45000).platform);
+    assert(s.useTrain(different.tt,{1,Date},a.at) && !scheduleCoast(different.tt,s,a,a.at+45000).platform);
+    Pack one({{Local}});s=before(one.tt);assert(s.service.run==0 && !s.service.confirmed);
+    assert(scheduleCoast(one.tt,s,a,a.at+45000).platform); // Likely train before two observed platform stops.
+    Pack crowded(std::vector<Run>(18,{Local}));s=before(crowded.tt);
+    assert(s.service.candidates==18 && !s.coast.n && !scheduleCoast(crowded.tt,s,a,a.at+45000).ok);
+    s=before(twins.tt);s.changeLine();assert(!at(45).ok && !s.coast.n);
+}
+int main(){sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

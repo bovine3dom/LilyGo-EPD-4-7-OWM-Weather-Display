@@ -29,7 +29,7 @@ struct Words {
 };
 
 struct Rig {
-    Book& map;StationPlaces& places;Timetable tt;RideSession trip;Nmea nmea;FixBatch batch;EpochTicks ticks;RideEpochs epochs;
+    Book& map;StationPlaces& places;Timetable tt;RideSession trip;TunnelAnchor saved;Nmea nmea;FixBatch batch;EpochTicks ticks;RideEpochs epochs;
     explicit Rig(Book& b,StationPlaces& places):map(b),places(places){tt.otherName=named;}
     void line(const char* title){
         for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))==title){
@@ -38,7 +38,7 @@ struct Rig {
     }
     void poll(uint32_t now){
         NavFix f;if(nmea.pull(now,f))batch.push(f);
-        auto commit=[&](RideReading r){r.record(tt,trip,fields.active(),&places);};
+        auto commit=[&](RideReading r){r.record(tt,trip,fields.active(),&places);anchorRide(saved,r,tt,trip,fields.active(),&places);};
         batch.deliver(now,ticks,[&](const NavFix& nav,uint32_t tick){
             auto p=map.project(nav.lon,nav.lat);
             auto at=fields.on(fields.active(),p,{},nav.speed,0,260);
@@ -128,7 +128,8 @@ static void genova(Book& book,StationPlaces& places){
     for(unsigned t=0;t<=32;++t){
         p.epoch(t,a.east+int(t%3),a.north,t<4 || t==29 || t>=31?"16":nullptr);
         if(t==22){Visit v;assert(p.trip.meter.current_stop(v) && p.trip.position.utc &&
-                        p.trip.position.stationOnly==a.id && p.trip.position.dir==0);}
+                        p.trip.position.stationOnly==a.id && p.trip.position.dir==0);
+            assert(p.saved.station==a.id && p.saved.mps==0 && p.saved.fix.utc==p.trip.position.utc && p.saved.observed>=16);}
     }
     assert(p.trip.events.n==2 && p.trip.meter.visit_count==1 && p.trip.meter.visits[0].observed_ms()==25000);
     assert(p.trip.meter.visits[0].arrival_seen && p.trip.meter.visits[0].departure_seen);

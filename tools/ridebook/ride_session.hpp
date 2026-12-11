@@ -3,8 +3,17 @@
 #include "device_schedule.hpp"
 #include "station_places.hpp"
 namespace ridebook {
+// Keys from the most recent measured query. A partial candidate list cannot establish agreement.
+struct CoastKeys {
+    static constexpr unsigned Limit=6;
+    RunKey keys[Limit]{};unsigned n=0;
+    void remember(const TrainList& list){
+        n=0;if(list.skipped || list.total!=list.n || list.n>Limit)return;
+        for(unsigned j=0;j<list.n;++j)keys[n++]=list.items[j].key;
+    }
+};
 struct RideSession {
-    RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected;Position position,compared;
+    RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected;CoastKeys coast;Position position,compared;
     uint32_t lastAt=0,startUtc=0,lastUtc=0,pendingSequence=0,searchAt=0,revision=0;
     uint64_t datedAt=0,arrivalAt=0;uint32_t arrivalStation=0;
     bool started=false,inGap=false,armedAtSplit=false,rawEpochs=false;
@@ -71,7 +80,7 @@ struct RideSession {
         if(utc){
             uint64_t t=elapsed(now);
             if(lastUtc && std::abs(int64_t(utc)-int64_t(lastUtc)-int64_t((t-datedAt)/1000))>5){
-                events={};trail={};service={};selected={};position=compared={};arrivalStation=0;++revision;
+                events={};trail={};service={};selected={};coast.n=0;position=compared={};arrivalStation=0;++revision;
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
             lastUtc=utc;datedAt=t;
@@ -108,15 +117,15 @@ struct RideSession {
         if((event && tt.covers(utc)) || (position.utc && (passed || !prev.utc || prev.dir!=position.dir ||
             (!moving && trail.moving()) || now-searchAt>=12000))){
             if(position.utc)compared=position;
-            service=tt.match(events,trail,compared,service).service;searchAt=now;++revision;
+            auto list=tt.match(events,trail,compared,service);service=list.service;coast.remember(list);searchAt=now;++revision;
         }
-        if(utc && !tt.covers(utc)){service={};selected={};compared={};}
+        if(utc && !tt.covers(utc)){service={};selected={};coast.n=0;compared={};}
         if(prev.utc && !position.utc)++revision;
         if(utc && selected.run>=0 && !tt.plan(selected).active(utc))selected={};
     }
     void changeLine(){
         // Chainage belongs to one railway. Keep the rider's meter, measured visits and trip clock.
-        gate={};events={};trail={};service={};selected={};position=compared={};arrivalStation=0;searchAt=0;++revision;
+        gate={};events={};trail={};service={};selected={};coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
     }
     void pause(uint32_t now){
         stationWindow={};place={};position={};trail.interrupt();++revision;if(started){meter.gap(now);lastAt=now;inGap=true;gate={};}

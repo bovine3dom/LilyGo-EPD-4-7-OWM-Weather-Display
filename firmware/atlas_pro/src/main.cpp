@@ -59,7 +59,6 @@ int pendingLine=-3,lineVotes=0;uint32_t voteAt=0;
 extern const uint8_t travelStart[] asm("_binary_travel_bin_start"),travelEnd[] asm("_binary_travel_bin_end");
 const char* otherStation(uint32_t id){return regions.station(id);}
 ridebook::Timetable timetable;ridebook::RideSession trip;badge::TrainPicker picker;badge::Face faces[3];
-void recordRide(const badge::RideReading& sample){sample.record(timetable,trip,regions.active(),&places);}
 bool splash=true,cardVisible=false,manualClear=false;uint32_t cardAt=0,tripDrawAt=0;float fixCorrection=-1;badge::SpeedReading measuredSpeed;
 badge::RefreshBudget refresh;h752::BatteryClock batteryClock;h752::BatteryTime batteryTime;
 bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
@@ -494,6 +493,16 @@ void input(uint32_t now){
             apply(nav.release(now-buttonAt,now),now);
         }}
 }
+void recordRide(const badge::RideReading& r){
+    int line=regions.active();r.record(timetable,trip,line,&places);
+    float v=NAN;
+    if(line>=0 && motion.line==line && motion.at==r.tick)v=motion.mps;
+    else if(line<0 && !netTrack && std::isfinite(r.kmh)){
+        auto p=tracker.predict(r.tick*.001f);if(p.state==field::Tracked)v=p.v;
+    }
+    if(line>=0 || !netTrack)badge::anchorRide(anchor,r,timetable,trip,line,&places,v);
+    else anchor={};
+}
 void accept(const badge::NavFix& r,uint32_t now){
     resumeCamera=false;
     float angle=r.course*(PI/180);field::V unit=r.hasCourse?field::V{sinf(angle),cosf(angle)}:field::V{};
@@ -511,8 +520,7 @@ void accept(const badge::NavFix& r,uint32_t now){
     auto here=regions.on(prior,raw,unit,r.speed,0,r.speed<=2?260:175);
     if(!(prior<0 && pilot.s>=0) && !(here.line>=0 && here.cost<75*75)){
         auto nearest=regions.nearest(raw,unit,r.speed);
-        wanted=nearest.line>=0 && (pilot.s<0 || prior>=0)?nearest.line:-1;
-        if(here.line>=0 && here.cost<nearest.cost+25*25)wanted=prior;
+        wanted=badge::observedLine(prior,pilot,here,nearest);
     }
     if(wanted==prior){lineVotes=0;pendingLine=-3;}
     else{
@@ -527,8 +535,6 @@ void accept(const badge::NavFix& r,uint32_t now){
     }
     bool regional=regions.active()>=0;
     auto observation=regional?here.loc:badge::pilotLocation(book,r,raw,unit);
-    rideEpochs.push(badge::rideReading(r,now,raw,observation,regions.active()),recordRide);
-    probe.note(now);
     bool wantNet=swiss.ready() && (regional || pilot.s<0);
     if(wantNet==netTrack)netVotes=0;
     else if(!hasFix || ++netVotes>=2){netTrack=wantNet;netVotes=0;tracker.reset();netTracker.reset();if(!detached)redraw=true;}
@@ -538,12 +544,8 @@ void accept(const badge::NavFix& r,uint32_t now){
     auto loc=regional?here.loc:netTrack?badge::Location{}:book.locate(matched,live.dir);
     if(regional)motion.observe(regions.active(),here.loc.s,here.loc.lateral2,here.loc.dir,r.speed,r.hasSpeed,now);
     else motion={};
-    if((netTrack && !regional) || loc.s<0 || (r.hasSpeed && (!trip.position.utc || trip.lastAt!=now)))anchor={};
-    else if(r.hasSpeed && r.unixSeconds && r.unixSeconds==trip.position.utc && loc.s>=0){
-        ridebook::Visit open;auto stop=trip.meter.current_stop(open)?trip.tableAnchor(timetable,open.station,&places):nullptr;
-        anchor={trip.position,now,stop?stop->id:0u,stop?uint32_t(open.observed_ms()/1000):0u,
-                r.speed<.5f?0.f:matched.state==field::Tracked?matched.v:r.speed};
-    }else if(anchor.fix.utc && (now-anchor.at>3500 || fabsf(anchor.fix.chain-loc.s)>120))anchor={};
+    rideEpochs.push(badge::rideReading(r,now,raw,observation,regions.active()),recordRide);
+    probe.note(now);
     if(!hasFix || loc.dir==live.dir){reverseCount=0;}
     else if(++reverseCount<2)loc.dir=live.dir;
     else{reverseCount=0;redraw=true;}
@@ -631,8 +633,8 @@ void show(uint32_t now){
     if(!netTrack && p.state==field::Coasting)loc=book.projectedLocation(p,loc);
     ridebook::Forecast model{};bool gap=now-lastFix>3500;
     bool regional=regions.active()>=0;
-    if(!waiting && !lowPower && (regional || !netTrack) && (gap || anchor.station) && (trip.selected.run>=0 || trip.service.confirmed)){
-        model=ridebook::forecast(timetable.plan(trip.reference()),anchor,now);
+    if(!waiting && !lowPower && (regional || !netTrack) && (gap || anchor.station)){
+        model=ridebook::scheduleCoast(timetable,trip,anchor,now);
         if(model.ok && gap){p=regional?regions.pose(regions.active(),model.chain,model.dir,model.speed,field::Coasting):
                 book.routePose(model.chain,model.dir,model.speed,field::Coasting);loc={model.chain,model.dir,0};}
     }

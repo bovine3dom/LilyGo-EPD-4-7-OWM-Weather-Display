@@ -5,6 +5,13 @@
 #include <memory>
 namespace badge {
 struct OnLine {int line=-1;Location loc{};float cost=INFINITY;};
+// An empty search is a missed observation. The pilot (-1) is a real timetable, not an unknown line.
+inline int observedLine(int prior,Location pilot,OnLine here,OnLine nearest){
+    if(prior<0 && pilot.s>=0)return prior;
+    if(here.line>=0 && (here.cost<75*75 || here.cost<nearest.cost+25*25))return prior;
+    if(nearest.line>=0)return nearest.line;
+    return pilot.s>=0?-1:prior;
+}
 class FieldTrips {
     struct Drop {void operator()(uint8_t* p)const{free(p);}};
     using Ptr=std::unique_ptr<uint8_t,Drop>;

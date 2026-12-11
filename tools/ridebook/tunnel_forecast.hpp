@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "device_schedule.hpp"
+#include "ride_session.hpp"
 namespace ridebook {
-// A display prior for a selected or confirmed train. This type has no access to the ride recorder.
+// Only receiver measurements create anchors. Forecasts are for the display.
 struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=0;};
-struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;};
+struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;};
 inline int dwell(const RunPlan& q,unsigned i){
     if(i+1==q.n || q.flags(i)&2)return 0;
     int printed=int(q.dep(i)-q.arr(i));return printed?printed:(q.flags(i)&4)?0:60;
@@ -28,7 +28,7 @@ inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now){
         out.next=next;out.delay=int(lroundf(eta))-int(q.arr(next)-a.fix.utc);
     };
     for(;unsigned(i)<q.n;++i){
-        out={true,platform,s,0,dir,-1,0};
+        out={true,platform,s,0,dir,-1,0,platform?q.stop(i).id:0u};
         if(unsigned(i+1)==q.n){arrival(i,used);return out;}
         if(platform){
             float remaining=float(std::max(0,dwell(q,i)-int(used==0 && a.station==q.stop(i).id?a.observed:0)));
@@ -43,12 +43,32 @@ inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now){
         if(t<used+dur){
             float dt=t-used,u=dt/dur,tau=std::min(18.f,.25f*dur),ex=expf(-dt/tau);
             float dv=std::clamp(vel,0.f,2*mean)-mean;
-            out.platform=false;out.chain=s+dir*std::clamp(mean*dt+dv*tau*(1-ex)*(1-u),0.f,distance);
+            out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(mean*dt+dv*tau*(1-ex)*(1-u),0.f,distance);
             out.speed=age>1800?0:std::max(0.f,mean+dv*(ex*(1-u)-tau*(1-ex)/dur));
             arrival(i+1,used+dur);return out;
         }
         used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);vel=mean;
     }
     return {};
+}
+inline Forecast scheduleCoast(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now){
+    if(!a.fix.utc)return {};
+    auto ref=ride.reference(); // A pin, a confirmed run, or a single survivor supported by movement.
+    if(ref.run>=0)return forecast(tt.plan(ref),a,now);
+    auto& set=ride.coast;
+    if(set.n<2 || set.n!=ride.service.candidates || (!a.fix.dir && !a.station))return {};
+    Forecast first;uint32_t next=0;float low=INFINITY,high=-INFINITY,slow=INFINITY,fast=0;
+    for(unsigned j=0;j<set.n;++j){
+        auto q=tt.plan(set.keys[j]);auto f=forecast(q,a,now);
+        if(!f.ok || f.next<0)return {};
+        auto call=q.stop(f.next).id;
+        if(!j){first=f;next=call;}
+        else if(f.dir!=first.dir || f.platform!=first.platform || f.atStation!=first.atStation ||
+                (!f.platform && call!=next))return {};
+        low=std::min(low,f.chain);high=std::max(high,f.chain);slow=std::min(slow,f.speed);fast=std::max(fast,f.speed);
+        if(high-low>75 || fast-slow>2.5f)return {};
+    }
+    // A common location gives neither a train number nor a service-specific delay.
+    first.chain=(low+high)*.5f;first.speed=(slow+fast)*.5f;first.next=-1;first.delay=0;return first;
 }
 }

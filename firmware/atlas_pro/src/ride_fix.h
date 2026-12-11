@@ -2,7 +2,7 @@
 #pragma once
 #include "book.h"
 #include "nmea.h"
-#include "../../../tools/ridebook/ride_session.hpp"
+#include "../../../tools/ridebook/tunnel_forecast.hpp"
 namespace badge {
 // Keep receiver data and optional route projection together until the receiver epoch is complete.
 struct RideReading {
@@ -14,6 +14,22 @@ struct RideReading {
         trip.fix(tt,tick,utc,kmh,a.s,raw.x,raw.y,sigma,a.s>=0?a.dir:0,line==active && aligned,places);
     }
 };
+// Take the stored epoch (including its inferred calendar date), independent of UART drain order.
+inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const ridebook::Timetable& tt,
+                       const ridebook::RideSession& trip,int active,const ridebook::StationPlaces* places,float filtered=NAN){
+    if(r.line!=active)return;
+    const auto& p=trip.position;
+    if(!p.utc || p.utc!=r.utc || trip.lastAt!=r.tick){
+        if(anchor.fix.utc && int32_t(r.tick-anchor.at)>3500)anchor={};
+        return;
+    }
+    ridebook::Visit open;auto stop=trip.meter.current_stop(open)?trip.tableAnchor(tt,open.station,places):nullptr;
+    bool speed=std::isfinite(r.kmh);
+    if(speed || (stop && p.stationOnly==stop->id)){
+        float v=speed && r.kmh>=1.8f?(std::isfinite(filtered) && filtered>=0?filtered:r.kmh/3.6f):0.f;
+        anchor={p,r.tick,stop?stop->id:0u,stop?uint32_t(open.observed_ms()/1000):0u,v};
+    }else if(anchor.fix.utc && (r.tick-anchor.at>3500 || fabsf(anchor.fix.chain-p.chain)>120))anchor={};
+}
 inline Location pilotLocation(const Book& map,const NavFix& r,field::V raw,field::V unit){
     float strip=std::clamp(3*r.sigma,45.f,100.f);
     return map.locate({raw,unit,r.speed,-1,field::Free},0,!r.hasSpeed || r.speed<=2?260.f:strip);

@@ -27,6 +27,12 @@ int main(int argc,char** argv){
         if(!std::strcmp(fields.title(i),"Milano"))milano=i;
     }
     assert(coast>=0 && milano>=0 && fields.open(milano,tt,nullptr,0));
+    // A missed fix on the Gotthard used to load Zürich–Chur and discard the service evidence.
+    Location absent;OnLine missing;Location onPilot{600,1,0};
+    for(int count=0;count<20;++count)assert(observedLine(coast,absent,missing,missing)==coast);
+    assert(observedLine(coast,onPilot,missing,missing)==-1 && observedLine(-1,absent,missing,missing)==-1);
+    assert(observedLine(coast,absent,missing,{milano,{300,1,25},25})==milano);
+    assert(observedLine(coast,absent,{coast,{600,1,100},100},{milano,{400,1,80},80})==coast);
     unsigned ec13=0;
     for(int i=0;*tt.label(i);++i)if(std::string(tt.label(i))=="EC 13"){
         auto r=tt.plan({i,20261213});if(!r.n)continue;
@@ -81,6 +87,18 @@ int main(int argc,char** argv){
     assert(field::norm(fields.pose(coast,inside.chain,dir,0,field::Coasting).p-platform)<25);
     ride.idle(tick+300000);assert(ride.choices(tt,tick+300000,{},key).includes && ride.meter.visit_count==visits);
     assert(ride.meter.elapsed_ms>elapsed && ride.meter.missing_ms()>=300000);
+    // Real IR26 2319, 11 December: Göschenen 12:50/12:51, Airolo 13:01/13:02.
+    int mountain=-1;for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Gotthard mountain")mountain=int(i);
+    assert(fields.open(mountain,tt,nullptr,0));RunKey ir;RunPlan irPlan;unsigned station=0;
+    for(int i=0;*tt.label(i);++i)if(std::string(tt.label(i))=="IR26 2319"){auto k=RunKey{i,20261211};auto r=tt.plan(k);
+        for(unsigned j=1;j+1<r.n;++j)if(std::string(tt.name(r.stop(j).id))=="Airolo"){ir=k;irPlan=r;station=j;}}
+    assert(ir.run>=0 && irPlan.dep(station)-irPlan.arr(station)==60);
+    RideSession test;test.selected=ir;int direction=irPlan.stop(station).chain>irPlan.stop(station-1).chain?1:-1;
+    float speed=fabsf(irPlan.stop(station).chain-irPlan.stop(station-1).chain)/(irPlan.arr(station)-irPlan.dep(station-1));
+    TunnelAnchor entrance{{uint32_t(irPlan.dep(station-1)),irPlan.stop(station-1).chain,direction,0},123,0,0,speed};
+    auto minutes=[&](unsigned seconds){return scheduleCoast(tt,test,entrance,123+1000*seconds);};
+    assert(!minutes(599).platform && minutes(601).atStation==irPlan.stop(station).id && minutes(659).speed==0 &&
+           !minutes(661).platform && test.meter.visit_count==0 && !test.events.n);
     assert(fields.open(-1,tt,year.data(),year.size()));ride.changeLine();assert(ride.started && ride.meter.visit_count==visits &&
         ride.selected.run<0 && !ride.pickerPosition(tick+300000).utc);
     std::cout<<"22 firmware tables; EC 13 south of Como: Milano 10:51, 2 min late. "
