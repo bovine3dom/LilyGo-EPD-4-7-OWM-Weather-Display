@@ -9,14 +9,16 @@ class TripStrip {
     ridebook::RunKey key;int next=-1,estimate=0;uint32_t eventAt=0;bool terminal=false,hadEstimate=false;
 public:
     void reset(){*this=TripStrip{};}
-    void format(char (&out)[66],const ridebook::RideSession& s,const ridebook::Timetable& tt,uint32_t now,const ridebook::Forecast* model=nullptr){
-        out[0]=0;auto ref=s.reference();bool provisional=ref.run<0;
+    void format(char (&out)[66],const ridebook::RideSession& s,const ridebook::Timetable& tt,uint32_t now,const ridebook::Forecast* model=nullptr,int nearby=-1){
+        out[0]=0;auto ref=s.reference();bool provisional=ref.run<0 || (nearby>1 && s.selected.run<0 && !s.service.confirmed);
         if(!s.started || !s.lastUtc){reset();return;}
         if(!tt.covers(s.lastUtc)){reset();std::strcpy(out,tt.stations?"0 matches  Outside timetable dates":"Timetable unavailable");return;}
         auto p=s.freshPosition(now),query=s.pickerPosition(now);char lead[42]="";
         if(provisional){
-            if(!query.utc){reset();std::strcpy(out,"Waiting for a railway fix");return;}
-            auto count=s.service.candidates;ref=s.displayTrain();
+            if(!query.utc){reset();if(nearby>0)std::snprintf(out,sizeof(out),"%d possible train%s",nearby,nearby==1?"":"s");
+                else std::strcpy(out,"Waiting for a railway fix");
+                return;}
+            auto count=nearby>=0?unsigned(nearby):s.service.candidates;ref=s.displayTrain();
             std::snprintf(lead,sizeof(lead),"%s%u possible",tt.typical(s.lastUtc)?"Usual: ":p.utc?"":"Last: ",unsigned(count));
             if(ref.run<0){reset();std::snprintf(out,sizeof(out),"%s train%s",lead,count==1?"":"s");return;}
             std::strcat(lead,"  Guess: ");

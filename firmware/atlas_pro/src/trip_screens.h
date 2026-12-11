@@ -89,10 +89,11 @@ inline void scheduleClock(char (&out)[12],uint32_t seconds){
 }
 template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const ridebook::TrainList& list,
                                  unsigned sheet,ridebook::RunKey selected,const char* context,bool fromMap=false,bool historical=false,bool typical=false,
-                                 const ridebook::PickerEnds& ends=ridebook::PickerEnds{}){
+                                 const ridebook::PickerEnds& ends=ridebook::PickerEnds{},ridebook::PickerRoute (*lookup)(ridebook::RunKey,const char*&)=nullptr,
+                                 bool complete=true){
     header(c,typical?"Usual trains":"Matching trains");char status[64];
     if(list.total)std::snprintf(status,sizeof(status),"%u timetable match%s%s",list.total,list.total==1?"":"es",historical?" at the last GPS fix.":" for this ride.");
-    c.text(32,132,16,list.total?status:context);
+    c.text(32,132,16,!complete?"Some nearby timetables are unavailable.":list.total?status:context);
     bool manual=selected.run>=0;unsigned offset=1+unsigned(manual);
     unsigned total=list.rows(manual),pick=sheet%total,first=pick/5*5;
     for(unsigned i=first;i<std::min(total,first+5);++i){
@@ -101,12 +102,14 @@ template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const rideb
         else if(i<offset){title="Use automatic";std::snprintf(desc,sizeof(desc),"Follow the GPS and measured stops.");}
         else if(i==offset+list.n){title=list.more()?"More matches":"First matches";
             std::snprintf(desc,sizeof(desc),"Showing matches %u to %u of %u.",list.skipped+1,list.skipped+list.n,list.total);}
-        else{auto item=list.items[i-offset];title=tt.label(item.key.run);auto plan=tt.plan(item.key);char clock[12];
+        else{auto item=list.items[i-offset];title="";ridebook::PickerRoute service;char clock[12];
+            if(lookup)service=lookup(item.key,title);
+            else{title=tt.label(item.key.run);service=ends.route(tt,item.key,tt.plan(item.key));}
             if(item.minutes!=INT16_MIN){
                 if(item.minutes)std::snprintf(estimate,sizeof(estimate),"Est. %d min %s",std::abs(int(item.minutes)),item.minutes>0?"late":"early");
                 else std::snprintf(estimate,sizeof(estimate),"Est. on time");
             }
-            if(plan.n){auto service=ends.route(tt,item.key,plan);
+            if(*service.from.name){
                 scheduleClock(clock,service.from.seconds);std::snprintf(desc,sizeof(desc),"%s  %s %.38s",clock,service.from.whole?"From":"Mapped from",service.from.name);
                 scheduleClock(clock,service.to.seconds);std::snprintf(next,sizeof(next),"%s  %s %.38s",clock,service.to.whole?"To":"Mapped to",service.to.name);
             }else std::snprintf(desc,sizeof(desc),"Endpoint times unavailable.");

@@ -53,14 +53,18 @@ public:
         if(l==namesCount)return nullptr;
         auto p=data.get()+namesAt+36*l;return val<uint32_t>(p)==id?(const char*)p+4:nullptr;
     }
+    struct Table {Ptr data;ridebook::Timetable tt;};
+    bool inspect(int which,Table& table,const uint8_t* pilot,size_t plen)const{
+        if(which<0)return table.tt.load(pilot,plen);
+        if(unsigned(which)>=n)return false;
+        auto e=entry(which);unsigned z=val<uint32_t>(e+60),raw=val<uint32_t>(e+64);
+        table.data.reset(static_cast<uint8_t*>(ps_malloc(raw)));
+        if(!table.data)table.data.reset(static_cast<uint8_t*>(malloc(raw)));
+        return table.data && tinfl_decompress_mem_to_mem(table.data.get(),raw,data.get()+val<uint32_t>(e+56),z,TINFL_FLAG_PARSE_ZLIB_HEADER)==raw && table.tt.load(table.data.get(),raw);
+    }
+    void use(int which,Table&& table,ridebook::Timetable& tt){tt=std::move(table.tt);selected=std::move(table.data);current=which;}
     bool open(int which,ridebook::Timetable& tt,const uint8_t* pilot,size_t plen){
-        ridebook::Timetable next;Ptr tmp;
-        if(which<0){if(!next.load(pilot,plen))return false;}
-        else{if(unsigned(which)>=n)return false;auto e=entry(which);unsigned z=val<uint32_t>(e+60),raw=val<uint32_t>(e+64);
-            tmp.reset(static_cast<uint8_t*>(ps_malloc(raw)));if(!tmp)return false;
-            if(tinfl_decompress_mem_to_mem(tmp.get(),raw,data.get()+val<uint32_t>(e+56),z,TINFL_FLAG_PARSE_ZLIB_HEADER)!=raw ||
-               !next.load(tmp.get(),raw))return false;}
-        tt=std::move(next);selected=std::move(tmp);current=which;return true;
+        Table t;if(!inspect(which,t,pilot,plen))return false;use(which,std::move(t),tt);return true;
     }
     OnLine on(unsigned i,field::V p,field::V course,float speed,int lastDir,float radius=170)const{
         OnLine best;if(i>=n)return best;auto e=entry(i);

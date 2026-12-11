@@ -20,6 +20,7 @@ def run(tmp):
     test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
     test('field-radio','test_field_radio.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin'])
     test('field-fusion','test_field_trips.cpp',[APP/'travel.bin',APP/'year.bin'])
+    test('junctions','test_junction_picker.cpp',[APP/'travel.bin',APP/'year.bin'])
     test('route-estimate','test_route_estimate.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin',tmp])
     test('choice','test_rail_identify.cpp',[])
     test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])

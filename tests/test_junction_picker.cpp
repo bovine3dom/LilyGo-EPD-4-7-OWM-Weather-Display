@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/junction_picker.h"
+#include <cassert>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <vector>
+using namespace badge;using namespace ridebook;
+static std::vector<uint8_t> bytes(const char* p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+int main(int argc,char** argv){
+    assert(argc==3);auto blob=bytes(argv[1]),pilot=bytes(argv[2]);FieldTrips f;Book b;PickerEnds ends;
+    assert(f.begin(blob.data(),blob.size()) && b.begin());auto part=b.serviceEnds();assert(ends.open(part.p,part.len));
+    auto line=[&](const char* title){for(int i=0;i<int(f.count());++i)if(!strcmp(f.title(i),title))return i;return -2;};
+    const int base=line("Gotthard base"),mountain=line("Gotthard mountain"),locarno=line("Locarno");assert(base>=0 && mountain>=0 && locarno>=0);
+    Timetable tt;assert(f.open(base,tt,nullptr,0));RunKey ic;for(int i=0;*tt.label(i);++i)if(!strcmp(tt.label(i),"IC21 684") && tt.plan({i,20261211}).n)ic={i,20261211};
+    assert(ic.run>=0);auto plan=tt.plan(ic);const auto platform=plan.stop(0);assert(!strcmp(tt.name(platform.id),"Bellinzona"));
+    auto departed=uint32_t(plan.dep(0));int dir=plan.stop(1).chain>platform.chain?1:-1;auto shared=f.pose(base,platform.chain+1500*dir,dir,25,field::Tracked);
+    assert(f.on(mountain,shared.p,shared.d,25,0).line==mountain);
+    JunctionLog log;JunctionPicker menu;RideSession s;unsigned sheet=0;
+    auto search=[&](uint32_t now,bool first=true){menu.update(f,b,pilot.data(),pilot.size(),ends,log,tt,s,now,sheet,first);assert(menu.complete);};
+    auto count=[&](const char* name){int n=0;for(unsigned j=0;j<menu.list.total;++j)n+=!strcmp(menu.row(j)->name,name);return n;};
+    auto north=[&](unsigned m,uint32_t utc,uint32_t tick){auto pose=f.pose(base,platform.chain+int(m)*dir,dir,25,field::Tracked);
+        log.add({utc,tick,pose.p,pose.d,90,7});};
+    assert(f.open(mountain,tt,nullptr,0));auto here=f.on(mountain,shared.p,shared.d,25,0);
+    auto only=tt.match({},{},{departed+75,here.loc.s,here.loc.dir});
+    for(auto& k:only.items)assert(k.key.run<0 || strcmp(tt.label(k.key.run),"IC21 684"));
+    auto meterAt=s.meter.elapsed_ms;auto observed=s.meter.visit_count;
+    north(500,departed+30,1000);north(1500,departed+75,46000);search(46000);
+    std::cout<<"Shared track ("<<menu.sections<<" sections, "<<menu.list.total<<" distinct services):";
+    for(unsigned i=0;i<menu.list.total;++i)std::cout<<' '<<menu.row(i)->name;
+    std::cout<<'\n';
+    assert(menu.sections>=2 && count("IC21 684")==1 && count("S10 25774")==1 && f.active()==mountain);
+    unsigned match=0;while(strcmp(menu.row(match)->name,"IC21 684"))++match;auto choice=*menu.row(match);
+    assert(choice.train.line==base && !strcmp(choice.route.to.name,"Basel SBB") && choice.route.to.seconds==18*3600+55*60);
+    assert(menu.ink({int(match),20261211}).title==menu.row(match)->name);
+    // The chooser uses the same observed UTC through an entire bore. A selection does not add a station visit.
+    unsigned before=menu.list.total;search(30*60000+46000);assert(menu.list.total==before && !menu.fresh && count("IC21 684")==1);
+    auto newRide=log;newRide.split(47000);assert(!newRide.last.utc);
+    sheet=menu.offset()+match;NamedTrain chosen;
+    assert(menu.select(sheet,[&](NamedTrain k){chosen=k;return true;}) && sameTrain(chosen,choice.train));
+    FieldTrips::Table target;assert(f.inspect(chosen.line,target,nullptr,0));auto q=JunctionPicker::query(f,b,log,chosen.line,target.tt,s,30*60000+46000);
+    assert(q.p.utc==departed+75 && q.trail.n==1 && q.trail.points[0].utc==departed+30 && target.tt.match(q.events,q.trail,q.p,{}, {},chosen.key).includes);
+    assert(f.active()==mountain && s.meter.elapsed_ms==meterAt && s.meter.visit_count==observed && !s.events.n);
+    // At the interchange after a split, the incoming local table also offers the outgoing IC. Keep its onward leg.
+    log={};log.add({departed,1000,{platform.east,platform.north},{},0,7,platform.id});assert(f.open(locarno,tt,nullptr,0));log.split(8000);assert(log.n==1 && log.last.utc==departed);search(8000);
+    std::cout<<"Interchange: "<<menu.sections<<" sections, IC21 684 x"<<count("IC21 684")<<'\n';
+    assert(menu.sections>=3 && count("IC21 684")==1);for(unsigned i=0;i<menu.list.total;++i)if(!strcmp(menu.row(i)->name,"IC21 684"))assert(menu.row(i)->train.line==base);
+    auto oldSite=log;oldSite.split(130000);assert(!oldSite.last.utc);
+    assert(f.open(mountain,tt,nullptr,0));Anchor summit{};for(unsigned i=0;i<tt.stations;++i)if(!strcmp(tt.name(tt.anchors[i].id),"Airolo"))summit=tt.anchors[i];
+    assert(summit.id);log.add({departed+3000,3001000,{summit.east,summit.north},{},0,7,summit.id});search(3001000);
+    assert(menu.available && count("IC21 684")==0); // a new observation beyond the fork excludes the base route
+    // An independent junction: start in the Basel table at Olten. Services in at least two other
+    // tables must survive, and paging must reach each one, even when their local run indices collide.
+    int a=line("Hauenstein");assert(f.open(a,tt,nullptr,0));Anchor station{};for(unsigned i=0;i<tt.stations;++i)if(!strcmp(tt.name(tt.anchors[i].id),"Olten"))station=tt.anchors[i];
+    assert(station.id);log={};log.add({departed+3600,1000,{station.east,station.north},{},0,7,station.id});search(1000);assert(menu.sections>=3 && menu.list.total>TrainList::Limit);
+    bool represented[128]{};unsigned seen=0;do{
+        for(unsigned j=0;j<menu.list.n;++j){sheet=j+menu.offset();bool ok=menu.select(sheet,[&](NamedTrain k){represented[k.line+1]=true;return sameTrain(k,menu.row(seen)->train);});assert(ok);++seen;}
+        if(!menu.list.more())break;
+        sheet=menu.offset()+menu.list.n;assert(!menu.select(sheet,[](NamedTrain){return false;}));
+    }while(true);
+    assert(seen==menu.list.total && std::count(represented,represented+128,true)>=3);
+    std::cout<<"Olten: "<<seen<<" dated services across "<<menu.sections<<" timetable sections.\n";
+    log={};search(3000);assert(!menu.list.total && !menu.available);
+}

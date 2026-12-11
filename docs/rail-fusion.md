@@ -15,6 +15,16 @@ Use one display train: the rider's choice, the identified service, or the best s
 
 The [implementation](../tools/ridebook/rail_fusion.hpp) keeps up to 16 candidate models. It fits delay from the measured ride history when the anchor or candidate list changes. Once per second it checks the spread; between checks it evaluates the chosen trajectory at display time. Repainting, sleeping, or reading the predicted position supplies no new measurement. The weights and uncertainty limits are engineering settings. They need calibration on independent journeys.
 
+## Find trains on shared track
+
+A timetable section stores distances along one railway. Two sections can cover the same platforms or the same pair of tracks. The [picker](../firmware/atlas_pro/src/junction_picker.h) keeps measured positions in map coordinates. It projects the latest observation onto each nearby railway. For each projection it queries the dated timetable with the observed direction and its own distances. Up to ten recent position samples, spaced 30 seconds apart, help rank the services. The query keeps samples from the contiguous part of that railway and station events that the section can identify. The active section also has the ride recorder's longer history.
+
+The picker sorts the combined results. Entries from two tables share a row when their service date, number, complete endpoints and endpoint times agree. At a transfer, the row can use the section that continues beyond the platform. A tap selects that section and train together. The original observation time anchors the prediction, even when the rider makes the selection in a tunnel. Reset trip starts a new ride log. A measured stand at a known station in the last two minutes can still supply the starting location. The previous ride's stops and speeds stay with that ride.
+
+On the map, the badge checks for competing routes at most once per 15 seconds of new observations. Two successive wins with a score advantage can change the provisional route. A rider selection takes priority. Send `y` on the serial console to list the active section, age of the last usable fix, number of sections searched and first 32 choices. The display can page through the entire result.
+
+The [field-pack test](../tests/test_junction_picker.cpp) starts on the mountain table north of Bellinzona. The same measurements offer both the base-tunnel IC21 and the local S10. A measured position at Airolo excludes the IC21. The Olten test pages through candidates from five tables. Both tests use the same search settings.
+
 ## Running speed, delay and surprise
 
 The former predictor divided the remaining distance by the time left until its **old delay estimate** predicted arrival. This could cut the running speed in half for the rest of the leg. The new [running model](../tools/ridebook/leg_speed.hpp) uses a fresh measured position as its starting point. A faster or slower approach changes the next estimated arrival. The delay history still supplies timing uncertainty and can help estimate departure during a platform stop.

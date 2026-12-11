@@ -7,7 +7,7 @@ namespace badge {
 // Keep receiver data and optional route projection together until the receiver epoch is complete.
 struct RideReading {
     uint32_t tod,tick,utc; int line;
-    float kmh,sigma; field::V raw; Location loc; bool aligned;
+    float kmh,sigma; field::V raw; Location loc; bool aligned;field::V course{};
     void record(const ridebook::Timetable& tt,ridebook::RideSession& trip,int active,
                 const ridebook::StationPlaces* places)const{
         auto a=line==active?loc:Location{};
