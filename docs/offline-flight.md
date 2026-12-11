@@ -42,3 +42,30 @@ python3 tools/ridebook/decode_flight.py davos.ride > davos.csv
 ```
 
 The output contains precise locations and times. Keep the binary capture and CSV in private storage. The decoder reports the index of a damaged record and continues with subsequent records.
+
+## Review a ride offline
+
+Run the [ride report](../tools/ridebook/flight_report.py) on the development machine. It uses the Python standard library. The report contains counts, distances and durations. Coordinates, service IDs and wall-clock times stay in the capture.
+
+```sh
+python3 tools/ridebook/flight_report.py davos.ride
+python3 tools/ridebook/flight_report.py --json davos.ride
+```
+
+- **Timetable forecast:** The GPS record contains the forecast from just before that measurement. Compare position along the line only for an aligned fix. Compare speed when the receiver supplied Doppler speed. The report groups errors by the age of the forecast anchor. The JSON includes sample counts, median and 95th percentile absolute errors, and the number of positions within one and two combined model and receiver spreads. These counts apply to the scored fixes. The coverage counts also include fixes outside the timetable paths.
+- **Return from a gap:** Find the last radio snapshot with a fix at least ten seconds old. Compare its visible marker with the next raw GPS sample, even on a different railway. The two samples must be in time order and at most 12 seconds apart. The report gives their distance **and** their time separation. The train can move during that interval. A missing marker has its own count. A change of rider selection, a trip reset, a cold boot or a damaged slot breaks the pair.
+- **Receiver blackout:** Count at least 15 seconds of observations with fresh sky reports, zero signals and GGA quality 0 or 6. Consecutive snapshots must be within 16 seconds. Strong reception on both sides brackets the interval. Report an open end when the log starts or stops in weak reception. A blackout is evidence for comparison with tunnels. It can also occur on the surface.
+- **Station and service:** Count actual station arrival and departure events. The saved ride summary contains the measured dwell. At a manual pick, check the last complete set of up to three recorded choices from the merged picker before that tap. Compare exact section, run and service date. A through service can have another key on the next section. A list over two minutes old, or a list with an existing pin, gives an unknown result.
+
+To compare two versions of the network track search, build the [graph replay](../tools/ridebook/flight_tracks.cpp) from the repository root. Supply the `swiss.bin` from the recorded firmware edition. This replay uses the sampled receiver positions, course and speed. It measures the distance to the nearest mapped rail independently of either matcher. A track returned by a matcher is a hypothesis.
+
+```sh
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 4 -- sh -ec '
+  export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
+  d=$(mktemp -d)
+  trap "rm -rf -- \"$d\"" EXIT
+  g++ -std=c++17 -O2 -Itests/atlas_fake -Itests/h752_fake tools/ridebook/flight_tracks.cpp -lz -o "$d/flight-tracks"
+  "$d/flight-tracks" firmware/atlas_pro/swiss.bin davos.ride'
+```
+
+The 18-slot USB check on 11 December had 13 sampled GPS fixes and four radio snapshots. All records passed their checksums. The badge had no timetable forecast to score in this interval. See the [map distance comparison](rail-fusion.md#acquire-a-railway-from-a-sequence-of-offset-fixes).

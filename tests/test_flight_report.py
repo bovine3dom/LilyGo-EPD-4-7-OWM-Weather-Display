@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import io
+from contextlib import redirect_stderr
+from pathlib import Path
+import sys
+import unittest
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
+from decode_flight import Reading, ROW, FIELDS, slots, records
+from flight_report import report, U32, MISSING_XY
+
+
+def row(kind, ms, **kwargs):
+    fields = dict.fromkeys(FIELDS, 0)
+    fields.update(tag=0x31474c52, boot=42, kind=kind, ms=ms & U32, receiver_tod_ms=ms % 86400000,
+                  x_m=MISSING_XY, y_m=MISSING_XY, line=-1, run=65535, prior_chain_m=-1,
+                  measured_chain_or_unused_m=-1, age_ms=U32, spread_m=65535, sigma_m=255,
+                  predicted_dmps=-1, measured_dmps=-1, scheduled_dmps=-1, signals=-1, good_signals=-1,
+                  listed=255, quality=-1)
+    fields.update(kwargs)
+    raw = ROW.pack(*Reading(**fields))[:-4]
+    return raw + zlib.crc32(raw).to_bytes(4, 'little')
+
+
+def rf(t, state, **kw):
+    data = {'strong': (5, 5, 3, 1), 'zero': (0, 0, 0, 0), 'lost fix': (7, 5, 1, 0),
+            'missing': (255, -1, -1, -1)}[state]
+    return row(2, t, systems=int(state != 'missing'), listed=data[0], signals=data[1], good_signals=data[2], quality=data[3], **kw)
+
+
+class FlightReport(unittest.TestCase):
+    def test_format_compatibility_and_torn_write(self):
+        a, b = row(1, 0), row(2, 10000)
+        torn = a[:25] + b'\xff' * 55
+        data = a + torn + b + b'\xff' * 80
+        self.assertEqual([r.kind if r else None for r in slots(data)], [1, None, 2])
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(list(records(data)), [ROW.unpack(a), ROW.unpack(b)])
+        self.assertIn('damaged record 1', err.getvalue())
+        self.assertEqual(report(data)['damaged_slots'], 1)
+        with self.assertRaises(ValueError):
+            report(data[:-1])
+        self.assertEqual(report(b'')['gps']['epochs'], 0)
+
+    def test_forecast_precedes_measurement(self):
+        a = dict(prior_chain_m=2000, measured_chain_or_unused_m=2020, flags=16, predicted_dmps=150,
+                 measured_dmps=180, scheduled_dmps=230, spread_m=16, sigma_m=12)
+        data = row(1, 10000, age_ms=9900, **a) + row(1, 20000, age_ms=10000, **a)
+        data += row(1, 80000, age_ms=60000, **{**a, 'flags': 0})  # no aligned chain, still real Doppler
+        data += row(1, 381000, age_ms=300000, **{**a, 'sigma_m': 255, 'measured_dmps': -1})
+        data += row(1, 382000, receiver_tod_ms=381000, age_ms=1, **a)  # same epoch twice
+        data += row(1, 383000) + row(2, 400000, flags=128 | 32, prior_chain_m=1234)
+        out = report(data)
+        self.assertEqual(out['gps']['epochs'], 5)
+        self.assertEqual((out['gps']['repeated_epochs'], out['gps']['aligned'], out['gps']['without_projection']), (1, 3, 1))
+        a = out['prior_errors']['10 to <60 s']
+        self.assertEqual((a['abs_chain_m']['median'], a['abs_speed_mps']['median'], a['abs_schedule_speed_mps']['median']), (20, 3, 5))
+        self.assertEqual((a['with_spread'], a['within_one_spread'], a['within_two_spreads']), (1, 1, 1))
+        b = out['prior_errors']['1 to <5 min']
+        self.assertEqual((b['priors'], b['abs_chain_m']['n'], b['abs_speed_mps']['n']), (1, 0, 1))
+        self.assertEqual(out['prior_errors']['5 to <30 min']['with_spread'], 0)
+        self.assertEqual(out['station_events'], {'arrivals': 0, 'departures': 0})
+
+    def test_cross_branch_return_and_boundaries(self):
+        before = rf(20000, 'zero', x_m=0, y_m=0, age_ms=19000, line=4, utc=900)
+        after = row(1, 23000, x_m=30, y_m=40, line=7, flags=0, utc=903)
+        out = report(before + after + row(1, 26000, x_m=300, y_m=400))['gap_returns']
+        self.assertEqual((out['marker_to_next_raw_fix_m']['median'], out['time_between_points_s']['median'], out['prior_age_s']['n']), (50, 3, 1))
+        for boundary in (row(5, 21000), row(4, 21000), b'bad!' * 20, rf(22000, 'strong', age_ms=300), row(2, 20500, boot=43)):
+            self.assertEqual(report(before + boundary + after)['gap_returns']['prior_age_s']['n'], 0)
+        for tick, utc in ((19500, 899), (20000, 900), (33000, 913), (23000, 7000)):
+            self.assertEqual(report(before + row(1, tick, utc=utc, x_m=30, y_m=40))['gap_returns']['prior_age_s']['n'], 0)
+        self.assertEqual(report(rf(20000, 'zero', age_ms=20000) + after)['gap_returns']['without_marker'], 1)
+        self.assertEqual(report(rf(20000, 'zero') + after)['gap_returns']['prior_age_s']['n'], 0)
+        wrapped = rf(U32 - 2000, 'zero', age_ms=21000, x_m=80, y_m=120) + row(1, 999, x_m=80, y_m=80)
+        self.assertEqual(report(wrapped)['gap_returns']['time_between_points_s']['median'], 3)
+
+    def test_radio_only_observed_zero_bounds(self):
+        def seq(states, t=0):
+            return b''.join(rf(t + i * 10000, s) for i, s in enumerate(states.split(',')))
+        self.assertEqual(report(seq('strong,zero,zero,zero,strong'))['zero_signal_edges'], {'both': 1})
+        partial = report(seq('zero,zero,zero,strong,zero,zero,zero'))
+        self.assertEqual(partial['zero_signal_edges'], {'exit_only': 1, 'entry_only': 1})
+        self.assertEqual(partial['observed_zero_span_s']['median'], 20)
+        broken = seq('strong,zero,zero') + seq('zero,zero,strong', t=90000)
+        self.assertEqual(report(broken)['observed_zero_span_s']['n'], 0)
+        self.assertEqual(report(seq('strong,missing,missing,missing,strong'))['zero_signal_edges'], {})
+        self.assertEqual(report(seq('strong,zero,zero,zero,lost fix'))['zero_signal_edges'], {'entry_only': 1})
+        self.assertEqual(report(seq('zero,zero') + row(5, 15000) + seq('zero,zero,strong', 20000))['zero_signal_edges'], {})
+
+    def test_rider_choice_uses_only_an_earlier_blind_list(self):
+        def ranked(t, i):
+            return row(8, t, x_m=i, line=i, run=2, date=20261212, candidates=12, utc=900)
+        s = b''.join(ranked(5000, i) for i in range(3))
+        def pick(t, **kw):
+            return row(4, t, **dict(dict(line=1, run=2, date=20261212, flags=1, utc=8000), **kw))
+        self.assertEqual(report(s + pick(60000))['choices'], {'rank_2': 1})
+        self.assertEqual(report(s + pick(60000, line=7))['choices'], {'no_exact_section_key_in_logged_top_three': 1})
+        for data in (s + pick(5000), pick(4000) + s, s + pick(200000), s[:-80] + pick(7000), s + row(5, 5500) + pick(6000)):
+            self.assertEqual(report(data)['choices'], {'no_recent_blind_list': 1})
+        self.assertEqual(report(s + pick(6000, flags=0))['choices'], {'return_to_automatic': 1})
+        stations = row(6, 1000, station=13) + row(6, 5000, station=13, flags=16)
+        self.assertEqual(report(stations)['station_events'], {'arrivals': 1, 'departures': 1})
+
+
+if __name__ == '__main__':
+    unittest.main()

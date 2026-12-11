@@ -3,6 +3,7 @@
 """Decode an offline ride log read from offset 0x891000. Coordinates and times are private."""
 import argparse
 import csv
+from collections import namedtuple
 import struct
 import sys
 import zlib
@@ -14,18 +15,27 @@ FIELDS = ('tag boot ms utc receiver_tod_ms date station x_m y_m measured_chain_o
           'line quality signals good_signals sats_used fourth_cn kind flags sigma_m systems listed view crc').split()
 
 
-def records(data):
+Reading = namedtuple('Reading', FIELDS)
+
+
+def slots(data):
+    """Keep a damaged slot as a boundary for time-series analysis."""
     if len(data) % ROW.size:
         raise ValueError('incomplete read: request an exact multiple of 80 bytes')
     for i in range(0, len(data), ROW.size):
         raw = data[i:i+ROW.size]
         if raw == b'\xff' * ROW.size:
             break
-        row = ROW.unpack(raw)
-        if row[0] != 0x31474c52 or row[-1] != zlib.crc32(raw[:-4]):
-            print(f'Skipped damaged record {i//ROW.size}', file=sys.stderr)
-            continue
-        yield row
+        row = Reading._make(ROW.unpack(raw))
+        yield row if row.tag == 0x31474c52 and row.crc == zlib.crc32(raw[:-4]) else None
+
+
+def records(data):
+    for i, row in enumerate(slots(data)):
+        if row is None:
+            print(f'Skipped damaged record {i}', file=sys.stderr)
+        else:
+            yield row
 
 
 if __name__ == '__main__':
