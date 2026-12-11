@@ -38,10 +38,13 @@ def main():
     a[b'PLCS']=(directory/'places.bin').read_bytes();assert a[b'PLCS'] not in app
     a[b'RPLY']=(directory/'replay.bin').read_bytes();assert a[b'RPLY'] not in app
     for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'DIDS'),(b'BINS',b'ZBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'ZRIX'),(b'PATH',b'ZPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
+        tag={b'VERT':b'DVRT',b'EDGE':b'DEDG'}.get(old)
+        if tag in b:new=tag
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
-        if new==b'DIDS':
-            v=bytearray(b[old]);assert len(v)%4==0
-            for i in range(4,len(v)):v[i]=(v[i]+v[i-4])&255
+        stride={b'DVRT':8,b'DEDG':9,b'DIDS':4}.get(new,0)
+        if stride:
+            v=bytearray(b[old]);assert len(v)%stride==0
+            for i in range(stride,len(v)):v[i]=(v[i]+v[i-stride])&255
             b[old]=bytes(v)
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app

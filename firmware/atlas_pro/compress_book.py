@@ -27,8 +27,15 @@ def compress(directory):
     parts['RPLY']=(directory/'replay.bin').read_bytes()
     for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','DIDS'),('BINS','ZBNS'),('F024','ZF24'),('F032','ZF32'),('RIDX','ZRIX'),('PATH','ZPTH'),('SCHD','ZTIM'),('ENDS','ZEND'),('PLCS','ZPLC'),('RPLY','ZRPL')]:
         raw=parts.pop(original)
-        if packed=='DIDS':raw=raw[:4]+bytes((v-prev)&255 for v,prev in zip(raw[4:],raw))
-        parts[packed]=struct.pack('<I',len(raw))+zlib.compress(raw,9)
+        stride={'ZVRT':8,'ZEDG':9,'DIDS':4}.get(packed,0)
+        if stride:
+            # Keep each byte's difference from the same column in the preceding record.
+            delta=raw[:stride]+bytes((v-prev)&255 for v,prev in zip(raw[stride:],raw))
+            b=zlib.compress(delta,9);plain=zlib.compress(raw,9) if packed!='DIDS' else None
+            if plain is None or len(b)<len(plain):packed={'ZVRT':'DVRT','ZEDG':'DEDG','DIDS':'DIDS'}[packed]
+            else:b=plain
+        else:b=zlib.compress(raw,9)
+        parts[packed]=struct.pack('<I',len(raw))+b
     # Preserve the timestamp on incremental builds.
     if dst.exists() and sections(dst)==parts:return
     with NamedTemporaryFile(dir=directory,delete=False) as f:tmp=Path(f.name)

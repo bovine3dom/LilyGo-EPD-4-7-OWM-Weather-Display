@@ -17,6 +17,8 @@ The [December field comparison](../examples/field-atlas/switzerland/field-codecs
 
 The rail edge index shows the effect of data layout. With the installed DEFLATE encoder its size fell from 97,568 to 32,493 bytes after storing byte differences between successive references. The device reverses the transformation in place. On those same differences libdeflate-12 gives 31,178 bytes and zstd-19 gives 30,818 bytes.
 
+The regional terrain firmware also stores differences between consecutive vertex records (8 bytes) and rail edge records (9 bytes). At boot the badge restores the original columns in its existing graph workspace. The field book falls from 572,860 to 443,725 bytes. The [image check](../tests/check_battery_image.py) compares each restored section with its source and checks the flash partition table.
+
 Start with libdeflate for internal flash. It writes the zlib format the [ESP32-S3 ROM](https://github.com/espressif/esp-idf/blob/v4.4.6/components/esp_rom/esp32s3/ld/esp32s3.rom.ld) already reads. The full tested map saves another **120,819 bytes** with zstd-19 before decoder code. Most of the difference comes from the pilot graph. The 735 close shade tiles are *smaller* with libdeflate-12. For a larger SD edition, compare by layer and actual access pattern. A [one-shot zstd decode](https://github.com/facebook/zstd/wiki/Using-libzstd-in-a-memory-constrained-environment) can reuse one workspace across independent blocks.
 
 ## Decode time on the ESP32-S3
