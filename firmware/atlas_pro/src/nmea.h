@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "gnss_sky.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -93,9 +94,9 @@ class Nmea {
     }
 public:
     uint32_t bytes=0,good=0,bad=0,rmc=0,gga=0,fixes=0,lastGood=0;
-    int used=-1,view=-1,quality=0;float hdop=0;
+    int used=-1,view=-1,quality=0;float hdop=0;uint32_t ggaUtcMs=UINT32_MAX;
     bool pull(uint32_t now,NavFix& out){if(!queued || int32_t(now-due)<0)return false;queued=false;return publish(pending,now,false,out);}
-    bool feed(char c,uint32_t now,NavFix& out){
+    bool feed(char c,uint32_t now,NavFix& out,GnssSky* sky=nullptr){
         ++bytes;if(c=='$'){len=0;buf[len++]=c;return false;}if(!len || c=='\r')return false;
         if(c!='\n'){if(len<sizeof(buf)-1)buf[len++]=c;else{len=0;++bad;}return false;}
         buf[len]=0;len=0;char* star=strchr(buf,'*');if(!star || strlen(star+1)!=2){++bad;return false;}
@@ -104,6 +105,7 @@ public:
         *star=0;++good;lastGood=now;
         char* f[23];unsigned n=0;char* p=buf;while(p && n<23){f[n++]=p;p=strchr(p,',');if(p)*p++=0;}
         if(strlen(f[0])!=6)return false;
+        if(sky)sky->note(f,n,now);
         const char* type=f[0]+3;
         if(!strcmp(type,"GSV") && n>=4){double v;if(number(f[3],v) && v>=0 && v<100){
             if(now-viewSince>7000 || view<0){view=int(v);viewSince=now;}else view=std::max(view,int(v));}return false;}
@@ -112,7 +114,8 @@ public:
             ++gga;double q,s,h;quality=number(f[6],q) && q>=0 && q<=9?int(q):0;
             used=number(f[7],s) && s>=0 && s<100?int(s):-1;
             hdop=number(f[8],h) && h>0 && h<100?float(h):0;lastGga=now;
-            if(quality<1 || quality>5 || !epoch(f[1],f0.utc) || !coordinate(f[2],f[3],true,f0.lat) || !coordinate(f[4],f[5],false,f0.lon))return false;
+            bool timed=epoch(f[1],f0.utc);ggaUtcMs=timed?f0.utc:UINT32_MAX;
+            if(quality<1 || quality>5 || !timed || !coordinate(f[2],f[3],true,f0.lat) || !coordinate(f[4],f[5],false,f0.lon))return false;
             if(havePrev && previous.utc==f0.utc)return false;
             f0.hasPrecision=hdop>0;f0.sigma=hdop?std::clamp(4*hdop,3.f,40.f):8;pending=f0;due=now+320;queued=true;return false;
         }

@@ -13,6 +13,7 @@
 #include "font_check.h"
 #include "ride_fix.h"
 #include "gps_replay.h"
+#include "gnss_probe.h"
 #include "refresh_budget.h"
 #include "trip_screens.h"
 #include "trip_store.h"
@@ -37,6 +38,7 @@ extern "C" bool btInUse(){return true;} // retain controller memory for the opt-
 SET_LOOP_TASK_STACK_SIZE(32768);
 namespace {
 badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badge::EpochTicks fixTicks;badge::FixBatch batch;
+badge::GnssSky sky;badge::ReceiverProbe rxProbe;badge::SkyLog* skyLog=nullptr;uint32_t lastPoll=0;int lastRxQuality=-1;
 badge::SwissGraph swiss;field::Tracker<badge::SwissGraph> netTracker(swiss);
 extern const uint8_t swissStart[] asm("_binary_swiss_bin_start"),swissEnd[] asm("_binary_swiss_bin_end");
 extern const uint8_t scenicStart[] asm("_binary_scenic_bin_start"),scenicEnd[] asm("_binary_scenic_bin_end");
@@ -100,7 +102,9 @@ badge::OffPage offState(){
 unsigned actualLight();int trialTraceTag();
 bool gpsPower(bool on){
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
+    bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
+    if(rail!=previous){sky={};rxProbe={};lastRxQuality=-1;}
     Serial.printf("GNSS supply requested=%d observed=%d read_ok=%d\n",on,rail,ok && input>=0);
     return ok && input>=0 && rail==on;
 }
@@ -126,6 +130,23 @@ struct RideProbe {
             trip.meter.visit_count+trip.meter.excess_visits);
     }
 } probe;
+void printSky(const char* tag,const badge::SkyLog::Row& r){
+    const auto& s=r.sky;
+    Serial.printf("%s ms=%lu listed=%d cn=%d ge25=%d best=%d fourth=%d gp=%u gl=%u ga=%u bd=%u qz=%u gi=%u gn=%u groups=%02x q=%d used=%d dim=%d rmc=%c mode=%c usb=%d light=%d view=%d frames=%lu\n",
+        tag,(unsigned long)r.ms,s.listed,s.signal,s.over25,s.best,s.fourth,s.bySystem[0],s.bySystem[1],s.bySystem[2],s.bySystem[3],
+        s.bySystem[4],s.bySystem[5],s.bySystem[6],s.systems,s.quality,s.used,s.dimension,s.rmc,s.mode,r.usb,r.light,r.view,(unsigned long)r.frames);
+}
+void receiverReport(){
+    Serial.printf("RX family=%s cfg_replies=%u ver_replies=%u rf_replies=%u mask=%d model=%d fixmode=%d min_sv=%d min_cn=%d min_elev=%d noise=%d agc=%d jam=%d cw=%d ant_power=%d rf_ant=%s last_txt_ant=%s txt_casic=%d txt_ublox=%d\n",
+        rxProbe.name(),rxProbe.cfgReplies,rxProbe.verReplies,rxProbe.rfReplies,rxProbe.mask,rxProbe.model,rxProbe.fixMode,
+        rxProbe.minSv,rxProbe.minCn,rxProbe.minElev,rxProbe.noise,rxProbe.agc,rxProbe.interference,rxProbe.cw,rxProbe.antPower,
+        badge::GnssSky::antName(rxProbe.antenna),badge::GnssSky::antName(sky.antenna),sky.casicText,sky.ubloxText);
+}
+void exportSky(){
+    Serial.printf("RFLOG begin boot=%08lx count=%u\n",(unsigned long)bootId,skyLog?skyLog->count:0);
+    unsigned n=0;if(skyLog)skyLog->each([&](const badge::SkyLog::Row& r){printSky("RFLOG",r);if(!(++n%16))delay(1);});
+    Serial.println("RFLOG end");
+}
 void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
@@ -136,6 +157,11 @@ void gnssReport(uint32_t now){
     Serial.printf("GNSS baud=%d rail=%d bytes=%lu valid=%lu bad=%lu rmc=%lu gga=%lu fix=%lu used=%d view=%d q=%d age_ms=%ld\n",
         baud,rail,(unsigned long)nmea.bytes,(unsigned long)nmea.good,(unsigned long)nmea.bad,(unsigned long)nmea.rmc,
         (unsigned long)nmea.gga,(unsigned long)nmea.fixes,nmea.used,nmea.view,nmea.quality,hasFix?long(now-lastFix):-1L);
+    if(!ready || replay.active() || lowPower || !rail)return;
+    auto src=h752::supply(battery);
+    badge::SkyLog::Row row{now,uint32_t(screen.framesCompleted()),sky.sample(now),
+        int8_t(src==h752::Supply::Usb?1:src==h752::Supply::Battery?0:-1),int8_t(actualLight()),int8_t(view)};
+    printSky("RF",row);if(skyLog)skyLog->add(row);
 }
 void capturePower(const h752::Sample& s,int remaining,int event=0){
     uint32_t now=millis();if(!trace || (!event && now-traceAt<4900))return;traceAt=now;
@@ -311,7 +337,7 @@ bool archiveRide(const ridebook::RideMeter& end){
 }
 void clearSource(uint32_t now){
     tracker.reset();netTracker.reset();anchor={};motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
-    probe={};picker={};strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
+    probe={};picker={};sky={};rxProbe={};lastRxQuality=-1;strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
     hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
     current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();
 }
@@ -448,7 +474,12 @@ void input(uint32_t now){
         case 'z':sleepNow(true);return; // three-second timer test; BOOT can also wake it
         case 'm':nav.focus=badge::Choice::Rail;selectView(View::Menu);break;
         case 'j':badge::exportRides();break;
-        case '?':powerReport();gnssReport(now);probe.report(now);
+        case 'k':exportSky();receiverReport();break;
+        case 'K':if(!testOwns && !replay.active() && !lowPower && rail && nmea.good && now-nmea.lastGood<3000 &&
+                    (!rxProbe.tried || now-lastPoll>=3000)){
+                lastPoll=now;rxProbe.poll([](const uint8_t* d,size_t n){Serial1.write(d,n);});Serial.println("RX read-only poll sent");
+            }break;
+        case '?':powerReport();if(!testOwns){gnssReport(now);receiverReport();}probe.report(now);
             Serial.printf("BENCH ready_storage=%u heap_free=%u psram_free=%u\n",trialStore.room(),ESP.getFreeHeap(),ESP.getFreePsram());break;
     }
     if(nav.timeout(now))changedView();
@@ -518,6 +549,23 @@ void accept(const badge::NavFix& r,uint32_t now){
     else{reverseCount=0;redraw=true;}
     live=loc;lastFix=now;if(!hasFix)redraw=true;hasFix=true;
 }
+// Drain the same UART during startup. The normal batch delivers fixes after the map is ready.
+void drainReceiver(uint32_t now){
+    badge::NavFix r;
+    while(Serial1.available()){
+        auto c=uint8_t(Serial1.read());if(rxProbe.byte(c,now)){++nmea.bytes;continue;}
+        auto before=nmea.gga;if(nmea.feed(char(c),now,r,&sky))batch.push(r);
+        if(nmea.gga!=before && nmea.quality!=lastRxQuality){
+            lastRxQuality=nmea.quality;
+            Serial.printf("RFEDGE ms=%lu utc_ms=%ld epoch=%lu q=%d used=%d splash=%d\n",(unsigned long)now,
+                nmea.ggaUtcMs==UINT32_MAX?-1L:long(nmea.ggaUtcMs),(unsigned long)nmea.gga,nmea.quality,nmea.used,splash);
+        }
+    }
+}
+void bootRadioStage(const char* stage){
+    if(rail && !lowPower)drainReceiver(millis());
+    Serial.printf("RFBOOT %s ms=%lu gga=%lu\n",stage,(unsigned long)millis(),(unsigned long)nmea.gga);
+}
 void gps(uint32_t now){
     badge::NavFix r;
     if(replay.active()){
@@ -529,7 +577,7 @@ void gps(uint32_t now){
         replay.poll(now,nmea,batch);
     }else{
         if(lowPower || !rail)return;
-        while(Serial1.available())if(nmea.feed(Serial1.read(),now,r))batch.push(r);
+        drainReceiver(now);
     }
     if(nmea.pull(now,r))batch.push(r);
     batch.deliver(now,fixTicks,accept);
@@ -554,7 +602,7 @@ void show(uint32_t now){
         }
         // Count from ink convergence. Receiver acquisition continues during the splash.
         if(!splash || millis()-cardAt<5500)return;
-        selectView(View::Rail);
+        bootRadioStage("splash-to-map");selectView(View::Rail);
     }
     if(view==View::BatteryTest){trialShow(now);return;}
     if(view==View::Power && offDrawn!=offState())redraw=true;
@@ -661,8 +709,10 @@ void setup(){
     Wire.begin(39,40,100000);Wire.setTimeOut(40);
     powerCheck();if(battery.valid())h752::updateReg(h752::Charger,2,0x40,0x40);
     if(!battery.valid() || battery.battery<0 || h752::readReg(h752::Expander,0)<0 || !psramFound()){Serial.println("ATLAS Pro hardware check failed");return;}
+    if(auto memory=ps_malloc(sizeof(badge::SkyLog)))skyLog=new(memory) badge::SkyLog{};
     if(auto memory=ps_malloc(sizeof(Trace)))trace=new(memory) Trace{};
     gpsPower(!lowPower);Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);
+    bootRadioStage("uart-open");
     if(!book.begin() || !(base=(uint8_t*)ps_malloc(field::Plane)) || !(frame=(uint8_t*)ps_malloc(field::Plane))){Serial.println("ATLAS portrait allocation/pack failure");return;}
     auto table=book.diagnostic("SCHD");
     if(timetable.load(yearStart,size_t(yearEnd-yearStart)))Serial.printf("RIDE full edition through UTC %u; offline weekday profiles ready\n",timetable.until-1);
@@ -686,11 +736,12 @@ void setup(){
     const char* basic[]={"FONT","F024","F032"};const char* extra[]={"UX16","UX24","UX32"};
     for(int i=0;i<3;++i){auto f=book.diagnostic(basic[i]),x=book.diagnostic(extra[i]);size_t h=16+i*8,glyph=h*h/16;
         if(f.len!=95*glyph || x.len!=8*glyph){Serial.println("ATLAS menu font size failed");return;}faces[i]={f.p,x.p};}
-    badge::checkFonts(book,base,frame);
+    badge::checkFonts(book,base,frame);bootRadioStage("before-touch-light");
     touch.begin();light.restore(badge::readLight());analogWrite(11,light.duty());
     Serial.printf("LIGHT restored level=%u duty=%u\n",light.level,light.duty());
     screen._config.i2c.wire=&Wire;screen.setAutoShutdown(false);screen.setIdleTimeout(5);
-    if(!screen.begin()){Serial.println("ATLAS display init failed");return;}screen.clear();refresh.reset(millis());
+    bootRadioStage("before-panel");if(!screen.begin()){Serial.println("ATLAS display init failed");return;}
+    screen.clear();refresh.reset(millis());bootRadioStage("after-clear");
     loadTrial();if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }
 void loop(){uint32_t now=millis();if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){gnssReport(now);if(sleepCount)powerReport();}}

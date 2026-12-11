@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+namespace badge {
+// Receiver evidence only. No positions, inferred fixes, or raw sentences enter this log.
+struct SkyReading {
+    enum {Systems=7};uint8_t systems=0,bySystem[Systems]{};int16_t listed=-1,signal=-1,over25=-1;
+    int8_t best=-1,fourth=-1,quality=-1,used=-1,dimension=-1;char rmc='?',mode='?';
+};
+class GnssSky {
+    static constexpr uint32_t Fresh=5500;
+    struct Seen {uint32_t t=0;bool valid=false;void mark(uint32_t now){t=now;valid=true;}bool fresh(uint32_t now)const{return valid && now-t<=Fresh;}};
+    // One entry per talker, vehicle and signal. Two GSV signals from one satellite count as one vehicle.
+    struct SV {uint32_t at=0;uint16_t key=0;uint8_t sig=0,cn=0;};SV sv[128]{};
+    Seen groups[SkyReading::Systems],gga,gsa,rmc;int q=-1,used=-1,dim=-1;char valid='?',mode='?';
+    static int decimal(const char* p,int max){if(!*p)return -1;int n=0;for(;*p;++p){if(*p<'0' || *p>'9')return -1;n=n*10+(*p-'0');if(n>max)return -1;}return n;}
+    static int system(const char* h){
+        const char* names[]={"GP","GL","GA","GB","GQ","GI","GN"};
+        if(!strncmp(h,"BD",2))return 3;
+        if(!strncmp(h,"QZ",2))return 4;
+        for(int i=0;i<SkyReading::Systems;++i)if(!strncmp(h,names[i],2))return i;
+        return -1;
+    }
+    void save(uint32_t now,int key,int signal,int power){
+        SV* dest=nullptr;for(auto& x:sv){if(x.key==key && x.sig==signal){dest=&x;break;}
+            if(!x.key || now-x.at>Fresh)dest=&x;}
+        if(dest)*dest={now,uint16_t(key),uint8_t(signal),uint8_t(power)};
+    }
+public:
+    enum Ant {Unreported,Init,Unknown,Ok,Short,Open};Ant antenna=Unreported;bool casicText=false,ubloxText=false;
+    static const char* antName(Ant a){const char* n[]={"unreported","init","unknown","ok","short","open"};return n[a];}
+    void note(char* const* f,unsigned n,uint32_t now){
+        if(!n || strlen(f[0])!=6)return;
+        const char* type=f[0]+3;
+        if(!strcmp(type,"TXT") && n>=5){auto s=f[4];
+            if(strstr(s,"CASIC") || strstr(s,"AT6558"))casicText=true;
+            if(strstr(s,"u-blox") || strstr(s,"U-BLOX"))ubloxText=true;
+            if(!strncmp(s,"ANTENNA ",8) || !strncmp(s,"ANTSTATUS=",10)){
+                if(strstr(s,"OPEN"))antenna=Open;else if(strstr(s,"SHORT"))antenna=Short;else if(strstr(s,"OK"))antenna=Ok;
+                else if(strstr(s,"INIT"))antenna=Init;else antenna=Unknown;}
+        }else if(!strcmp(type,"GGA") && n>=9){q=decimal(f[6],9);used=decimal(f[7],99);gga.mark(now);}
+        else if(!strcmp(type,"RMC") && n>=3){valid=!strcmp(f[2],"A")?'A':!strcmp(f[2],"V")?'V':'?';mode=n>12 && strlen(f[12])==1?*f[12]:'?';rmc.mark(now);}
+        else if(!strcmp(type,"GSA") && n>=3){dim=decimal(f[2],3);if(dim<1)dim=-1;gsa.mark(now);}
+        else if(!strcmp(type,"GSV") && n>=4){int sys=system(f[0]+1),pages=decimal(f[1],32),page=decimal(f[2],32),decl=decimal(f[3],99);
+            unsigned fields=n-4;if(sys<0 || page<1 || page>pages || decl<0 || fields>17 || fields%4>1)return;
+            unsigned sig=fields%4?uint8_t(f[n-1][0]):0;groups[sys].mark(now);
+            for(unsigned k=4;k+3<n;k+=4){int id=decimal(f[k],999),cn=decimal(f[k+3],99);
+                if(id>0 && (cn>=0 || !*f[k+3]))save(now,sys*1024+id,sig,std::max(0,cn));}
+        }
+    }
+    SkyReading sample(uint32_t now){SkyReading r;
+        if(gga.fresh(now)){r.quality=q;r.used=used;}if(gsa.fresh(now))r.dimension=dim;if(rmc.fresh(now)){r.rmc=valid;r.mode=mode;}
+        for(int i=0;i<SkyReading::Systems;++i)if(groups[i].fresh(now))r.systems|=1u<<i;
+        if(!r.systems)return r;
+        r.listed=r.signal=r.over25=0;int top[4]{};uint16_t keys[128];uint8_t vals[128];int n=0;
+        for(auto& x:sv){if(!x.key)continue;if(now-x.at>Fresh){x.key=0;continue;}int group=x.key/1024;
+            if(!(r.systems&(1<<group)) || (group==6 && (r.systems&63)))continue; // mixed and per-system lists can repeat a vehicle
+            int i=0;while(i<n && keys[i]!=x.key)++i;if(i==n){keys[n]=x.key;vals[n++]=x.cn;}else vals[i]=std::max(vals[i],x.cn);}
+        r.listed=n;for(int i=0;i<n;++i){int cn=vals[i];if(!cn)continue;++r.signal;++r.bySystem[keys[i]/1024];if(cn>=25)++r.over25;
+            for(auto& v:top)if(cn>v)std::swap(cn,v);}
+        r.best=top[0]?top[0]:-1;r.fourth=top[3]?top[3]:-1;return r;
+    }
+};
+}

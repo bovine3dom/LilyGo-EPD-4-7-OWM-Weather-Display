@@ -125,7 +125,7 @@ void startTrial(bool sleepOnly){
         if(!trialStore.put("last",btst::Last::from(trialLast))){trialFault("Cannot save results.");return;}
         testNapNext=true;return;
     }
-    rideEpochs={};trip.pause(now);listenBaud=baud;testOwns=true;trialMap.reset();startLoad();
+    rideEpochs={};sky={};rxProbe={};trip.pause(now);listenBaud=baud;testOwns=true;trialMap.reset();startLoad();
 }
 void trialUart(uint32_t now){
     if(uartMuted)return;

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/nmea.h"
+#include "../firmware/atlas_pro/src/gnss_probe.h"
+#include <cassert>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace badge;
+using Bytes=std::vector<uint8_t>;
+
+struct Port {
+    Nmea nmea;GnssSky sky;ReceiverProbe probe;NavFix fix;
+    void input(const Bytes& data,uint32_t now){for(uint8_t c:data){
+        if(probe.byte(c,now))++nmea.bytes;else nmea.feed(char(c),now,fix,&sky);}}
+    static Bytes sentence(const std::string& body,bool good=true){uint8_t sum=good?0:1;for(auto c:body)sum^=c;
+        char end[8];std::snprintf(end,sizeof(end),"*%02X\r\n",sum);std::string line="$"+body+end;return {line.begin(),line.end()};}
+    void send(const std::string& body,uint32_t now,bool good=true){input(sentence(body,good),now);}
+};
+static Bytes ubx(uint8_t id,const Bytes& p){Bytes b={0xb5,0x62,0x0a,id,uint8_t(p.size()),uint8_t(p.size()>>8)};
+    b.insert(b.end(),p.begin(),p.end());uint8_t a=0,c=0;for(size_t i=2;i<b.size();++i){a+=b[i];c+=a;}b.push_back(a);b.push_back(c);return b;}
+static Bytes cas(const Bytes& p){assert(p.size()%4==0);Bytes b={0xba,0xce,uint8_t(p.size()),uint8_t(p.size()>>8),6,7};b.insert(b.end(),p.begin(),p.end());
+    uint32_t sum=0;for(size_t i=2;i<b.size();++i)sum+=uint32_t(b[i])<<(8*((i-2)%4));
+    for(int i=0;i<4;++i)b.push_back(uint8_t(sum>>(8*i)));
+    return b;}
+static std::vector<Bytes> polls(ReceiverProbe& p){std::vector<Bytes> all;p.poll([&](auto* b,size_t s){all.emplace_back(b,b+s);});return all;}
+static void sky(){Port p;const auto t=UINT32_MAX-2000;
+    p.send("GPGSV,1,1,01,10,30,123,99",t,false);assert(p.nmea.bad==1 && p.sky.sample(t).signal==-1);
+    p.send("GPGSV,2,1,05,01,40,120,31,02,08,035,,03,22,083,00,04,60,042,27,1",t);
+    p.send("GPGSV,2,2,05,05,12,124,23,1",t);
+    p.send("GPGSV,1,1,01,01,40,120,35,5",t+10); // same vehicle on a second signal
+    p.send("GLGSV,1,1,02,65,57,330,32,66,34,121,,1",t+10);
+    p.send("BDGSV,1,1,01,12,54,102,25",t+10);p.send("GBGSV,1,1,01,12,54,102,25",t+10);
+    p.send("GNGSV,1,1,01,01,40,120,35",t+10); // mixed list can repeat a per-system list
+    auto s=p.sky.sample(t+200);
+    assert(s.listed==8 && s.signal==5 && s.over25==4 && s.best==35 && s.fourth==25);
+    assert(s.bySystem[0]==3 && s.bySystem[1]==1 && s.bySystem[3]==1 && s.systems==(1+2+8+64));
+    p.send("GPGSV,1,1,01,01,40,120,16,5",t+300);s=p.sky.sample(t+301);assert(s.best==32 && s.fourth==25);
+    p.send("GPGSV,1,3,08,99,10,100,98",t+400); // invalid page
+    p.send("GPGSV,1,1,01,99,10,100,xx",t+400);assert(p.sky.sample(t+401).listed==8);
+    p.send("GNGSA,A,3,,,,,,,,,,,,,1,1,1,1",t+500);p.send("GNGGA,093015,,,,,6,06,2.4,,,,,,",t+500);
+    p.send("GNRMC,093015,A,4700.00,N,00900.00,E,20,45,111226,,,E",t+500);
+    s=p.sky.sample(t+799);assert(s.quality==6 && s.used==6 && s.dimension==3 && s.rmc=='A' && s.mode=='E');
+    assert(!p.nmea.fixes && p.nmea.ggaUtcMs==34215000 && !p.nmea.pull(t+900,p.fix));
+    p.send("GNRMC,093016,V,,,,,,,111226,,,N",t+1000);assert(p.sky.sample(t+1200).mode=='N');
+    p.send("GNTXT,01,01,02,ANTENNA OPEN",t+1200,false);assert(p.sky.antenna==GnssSky::Unreported);
+    p.send("GNTXT,01,01,02,ANTENNA OPEN",t+1200);assert(p.sky.antenna==GnssSky::Open);
+    p.send("GPTXT,01,01,02,ANTSTATUS=OK",t+1200);assert(p.sky.antenna==GnssSky::Ok);
+    s=p.sky.sample(t+8000);assert(s.listed==-1 && s.quality==-1 && s.dimension==-1 && s.mode=='?');
+    p.send("GNGSV,1,1,00",t+8100);s=p.sky.sample(t+8200);assert(s.listed==0 && s.signal==0 && s.best==-1);
+    p.send("GNGSV,1,1,01,12,50,245,21",t+8300);assert(p.sky.sample(t+8500).bySystem[6]==1);
+    p.send("GNGGA,broken,,,,,0,00,99,,,,,,",t+9000);assert(p.nmea.ggaUtcMs==UINT32_MAX);
+    p.send("GNRMC,093025,A,4700.00,N,00900.00,E,20,45,111226,,,A",t+9100);assert(p.nmea.fixes==1);
+}
+static void receiver(){Port p;std::vector<Bytes> all={cas({}),ubx(4,{}),ubx(0x38,{})};
+    assert(polls(p.probe)==all && p.probe.tried && p.probe.family==ReceiverProbe::Unidentified);
+    Bytes nav(44);nav[4]=2;nav[5]=3;nav[6]=4;nav[8]=16;nav[11]=uint8_t(-5);nav[13]=5;
+    auto broken=cas(nav);broken.back()^=9;p.input(broken,2);p.input(cas({}),3);assert(!p.probe.cfgReplies);
+    p.input(cas(nav),4);assert(p.probe.family==ReceiverProbe::Casic && p.probe.mask==5 && p.probe.model==2 && p.probe.fixMode==3);
+    assert(p.probe.minSv==4 && p.probe.minCn==16 && p.probe.minElev==-5 && p.probe.cfgReplies==1);
+    assert(polls(p.probe)==std::vector<Bytes>{cas({})});
+    Port u;u.input({0xb5,0x62,0x0a,4,255,255},0);u.input({0xba},2); // NMEA resumes on a failed sync
+    u.send("GPGSV,1,1,01,01,40,120,35",2);assert(u.nmea.good==1 && u.sky.sample(2).best==35);
+    u.input({0xb5,0x62,0x0a,4,40,0},10);u.send("GPGSV,1,1,01,01,40,120,35",511);assert(u.nmea.good==2);
+    auto fake=Port::sentence("GNRMC,093025,A,4700.00,N,00900.00,E,20,45,111226,,,A");
+    Bytes v(100);std::copy(fake.begin(),fake.end(),v.begin());u.input(ubx(4,v),1010);assert(u.probe.verReplies==1 && !u.nmea.fixes && u.nmea.good==2);
+    Bytes rf(28);rf[1]=1;rf[5]=3;rf[6]=4;rf[7]=1;rf[16]=0x23;rf[17]=1;rf[18]=7;rf[19]=3;rf[20]=127;
+    auto bad=ubx(0x38,rf);bad.back()^=1;u.input(bad,1050);assert(!u.probe.rfReplies);
+    u.input(ubx(0x38,rf),1110);assert(u.probe.family==ReceiverProbe::Ublox && u.probe.rfReplies==1 && u.probe.noise==291 && u.probe.agc==775);
+    assert(u.probe.interference==3 && u.probe.cw==127 && u.probe.antenna==GnssSky::Open && u.probe.antPower==1);
+    assert(polls(u.probe)==std::vector<Bytes>{ubx(0x38,{})});
+    u.send("GNRMC,093025,A,4700.00,N,00900.00,E,20,45,111226,,,A",1120);assert(u.nmea.fixes==1);
+}
+static void ring(){SkyLog log{};uint32_t start=UINT32_MAX-15000;for(unsigned i=0;i<=SkyLog::Slots;++i){
+    SkyLog::Row r{start+i*10000,i,{},1,2,0};log.add(r);r.ms+=5000;r.frames=9999;log.add(r);}
+    unsigned n=0;log.each([&](const SkyLog::Row& r){assert(r.frames==++n && r.ms==start+n*10000);});assert(n==SkyLog::Slots);
+    static_assert(sizeof(SkyLog)<=16*1024,"PSRAM budget");}
+int main(){sky();receiver();ring();}
