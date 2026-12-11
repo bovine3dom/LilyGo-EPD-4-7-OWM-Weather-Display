@@ -3,7 +3,7 @@
 
 [See one-bit views of Glenfinnan, Liguria and Flåm](../examples/field-atlas/europe/mapterhorn-rail.png). The host drew each 540 × 920 map with the badge's slope, contour and track code. The captions identify the test sites. [See the same views with the track layer off](../examples/field-atlas/europe/mapterhorn-relief.png).
 
-**Host edition 5 is ready.** Its 14 objects total **1,435,564,513 bytes (1.34 GiB)**. The relief grid uses **119,540,095 bytes (114.0 MiB)**. The other objects include the [December tracks and timetables](europe-rail-map.md), build records and source credits. The transfer to the rider and the physical badge test are pending. The [edition record](../examples/field-atlas/europe/terrain-edition.json) gives the checksums and test results.
+**Host edition 5 is the 192 m baseline.** Its 14 objects total **1,435,564,513 bytes (1.34 GiB)**. The relief grid uses **119,540,095 bytes (114.0 MiB)**. The other objects include the [December tracks and timetables](europe-rail-map.md), build records and source credits. The transfer to the rider and the physical badge test are pending. The [edition record](../examples/field-atlas/europe/terrain-edition.json) gives the checksums and test results.
 
 ## What the rider gets
 
@@ -12,9 +12,27 @@
 * The finer Swiss and Riviera flash layers have first priority where present. Elsewhere, the card supplies heights and can draw the European railway when the viewport has no field track. A measured fix outside the field chart can centre the terrain view. The rail overlay supplies drawing geometry. Service identification and rail snapping still use the field data. Named summits and detailed shorelines also have their own field layers.
 * The files work offline. The badge reads the active edition when it needs a map. Charging and the passage of time leave the edition unchanged.
 
+## Target for the unmetered build: field detail across Europe
+
+Use the [Swiss and Riviera field map](../examples/field-atlas/switzerland/README.md#explore-the-scenery) as the visual reference. It has a mostly 192 m base, selected **96 m elevation grids**, and separate **32 m close-view shade** along selected railways. Both it and the baseline draw 200 m contours. Edition 5 used zoom 8 to make a small first continental pack. The target for the next build is 96 m heights and 32 m close shade **throughout the European map window**, including Britain and Ireland and land away from the track. Lake and river edges, towns and named summits need their own vector layers.
+
+Use card space to reduce work during a redraw. Store precomputed close-view slope tones and test storing simplified contour segments at several scales. Group nearby terrain and line data in consecutive blocks. Keep geographical coordinates for free rotation. Compare time to the first finished view and time after a second pan on the physical card. A marker update on a fixed basemap should use the existing framebuffer.
+
+Run `python3 tools/field_atlas/terrain_detail_plan.py --windows` to print the offline build plan. It divides the existing chart into 20 regions. Source windows overlap to supply the smoothing and slope samples at their edges. The output tile ranges meet exactly. Use higher-resolution Mapterhorn source tiles (zoom 11) for both grids. Preserve missing-data masks and use the field hatch tones. Keep one source edition across all regions.
+
+| Uncompressed samples in all 155,595 chart tiles, including sea | Bytes |
+| --- | ---: |
+| 96 m heights: 129 × 129 signed 16-bit vertices per tile | 5,178,512,790 |
+| 32 m shade: 384 × 384 cells at two bits per cell | 5,735,854,080 |
+| Total relief samples | 10,914,366,870 (10.16 GiB) |
+
+This is a storage calculation, separate from the download size and the final packed size. Adding the present 1.34 GiB edition gives **11.50 GiB** with the new samples stored raw. Allow extra space for indexes, missing-data masks, vector scenery and filesystem overhead. Check free space on the 29.15 GiB card before installation. The existing card build opens one continental elevation file; its 32 m shade reader uses flash. Add regional selection and a paged SD shade reader, then compare the Walensee and Ligurian views at the same camera and zoom. Measure a region boundary and a UK view as well. The high-resolution source fetch, physical card copy and flash each require an explicit operation.
+
 ## Prepare a card after the unmetered transfer
 
-The build host stores the complete edition under `~/.cache/lily-field-atlas/mapterhorn-europe/card-ready/FIELDATLAS`. The matching firmware and partition image are in `~/.cache/lily-field-atlas/mapterhorn-europe/firmware/`. The build fits the existing app slot with **18,944 bytes free**. Relief uses the card. The flash partitions retain their present sizes.
+These steps and the 2 GiB free-space allowance apply to edition 5. Use the measured size and generation of the detailed edition when it is available.
+
+The build host stores the complete baseline edition under `~/.cache/lily-field-atlas/mapterhorn-europe/card-ready/FIELDATLAS`. The matching firmware and partition image are in `~/.cache/lily-field-atlas/mapterhorn-europe/firmware/`. The build fits the existing app slot with **18,944 bytes free**. Relief uses the card. The flash partitions retain their present sizes.
 
 1. Bring `card-ready/` to the computer with the card reader on an unmetered connection or a USB drive. Take the repository's `tools/field_atlas/card.py` with it. Select the existing **mounted FAT32** card. Check its free space. Allow 2 GiB free for a first install. The physical probe measured 29.15 GiB total capacity; free space requires a separate check.
 2. Plan the local copy. Supply the path to the host edition and the actual mount point. The default command reads and verifies the files and reports additional data bytes. It leaves the destination unchanged.

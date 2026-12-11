@@ -21,6 +21,7 @@ from mapterhorn_grid import chart,source_box,SIDE,LON0,LAT0,MX,MY
 from mapterhorn_extract import Source,ranges
 import mapterhorn_pack as pack
 from font import Font
+from terrain_detail_plan import plan as detail_plan
 
 
 def samples(probe,path,points,rc=0):
@@ -43,6 +44,19 @@ def sources():
     assert list(ranges([(10,4),(24,2),(10,4),(5024,3)]))==[(10,26,[(10,4),(24,2)]),(5024,5027,[(5024,3)])]
     h=pack.heights(np.array([[[127,255,128,255],[128,0,0,255],[128,0,64,255],[200,0,0,0]]],dtype='u1'))
     assert h[0,:3].tolist()==[-.5,0,.25] and math.isnan(h[0,3])
+
+
+def detail_windows():
+    p=detail_plan();w,s,e,n=chart(p['bbox']);windows=p['windows']
+    baseline=json.loads((ROOT/'examples/field-atlas/europe/terrain-edition.json').read_bytes())['terrain']
+    assert p['grid_tiles']==baseline['tile_count'] and p['height_step_chart_m']==96 and p['close_shade_step_chart_m']==32
+    for y in range(s,n):
+        spans=sorted((a,b) for r in windows for a,j,b,k in [r['chart_tiles_wsen_exclusive']] if j<=y<k)
+        assert spans[0][0]==w and spans[-1][1]==e and all(a[1]==b[0] for a,b in zip(spans,spans[1:]))
+    for r in windows:
+        a,j,b,k=chart(r['output_bbox']);assert [a,j,b,k]==r['chart_tiles_wsen_exclusive']
+        assert chart(r['source_bbox'])==(a-1,j-1,b+1,k+1) and r['source_tile_addresses']<=40000
+    assert p['raw_relief_bytes']==p['grid_tiles']*(129*129*2+384*384//4)
 
 
 def make_source(folder):
@@ -155,6 +169,6 @@ def real(area,probe,tmp,picture=None,rail=None):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('probe',type=Path);p.add_argument('--area',type=Path);p.add_argument('--picture',type=Path);p.add_argument('--rail',type=Path);a=p.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        tmp=Path(work);sources();res={'fixture_samples':fixture(tmp,a.probe)}
+        tmp=Path(work);sources();detail_windows();res={'fixture_samples':fixture(tmp,a.probe)}
         if a.area:res.update(real(a.area,a.probe,tmp,a.picture,a.rail))
         print(json.dumps(res,indent=2,ensure_ascii=False))
