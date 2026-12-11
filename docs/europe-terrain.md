@@ -12,6 +12,12 @@
 * The finer Swiss and Riviera flash layers have first priority where present. Elsewhere, the card supplies heights and can draw the European railway when the viewport has no field track. A measured fix outside the field chart can centre the terrain view. The rail overlay supplies drawing geometry. Service identification and rail snapping still use the field data. Named summits and detailed shorelines also have their own field layers.
 * The files work offline. The badge reads the active edition when it needs a map. Charging and the passage of time leave the edition unchanged.
 
+## Compare the card with the field map
+
+The complete host edition 6 has **96 objects, 2,480,336,904 bytes (2.31 GiB)**. The [reader check](../examples/field-atlas/europe/region-edition.json) covers all 31 internal boundaries. [Compare the four Walensee views at the same camera](../examples/field-atlas/europe/walensee-style.png). From left to right: field flash, the badge with the card, card relief with field water and names, and the edition 6 card alone.
+
+The host used the H752 renderer, its font and its 540 × 920 map area. The flash and normal badge images matched pixel for pixel at both Walensee scales, Ventimiglia and Genova. At Walensee, at 40 chart metres per pixel, ink covered 13.48% of the field relief and 13.50% of the card relief. About 98% of each layer's ink lay within one pixel of ink in the other. The card-only view shows the separate work that water and names require. Repeat the check with `tests/check_field_style.py` and `tests/field_style_probe.cpp`.
+
 ## Field detail across Europe
 
 Use the [Swiss and Riviera field map](../examples/field-atlas/switzerland/README.md#explore-the-scenery) as the visual reference. It has a mostly 192 m base, selected **96 m elevation grids**, and separate **32 m close-view shade** along selected railways. Both it and the baseline draw 200 m contours. Edition 5 used zoom 8 to make a small first continental pack. The detailed build uses 96 m heights and 32 m close shade **throughout the European map window**, including Britain and Ireland and land away from the track. Lake and river edges, towns and named summits need their own vector layers.

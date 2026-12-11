@@ -1,0 +1,23 @@
+{
+  "scope": "Verified local card edition and host build of the badge reader. Physical card timing pending.",
+  "generation": 6,
+  "canonical_sha256": "116447a6f56f8f9df7f4aa432b0d43d782845a2c0b2d3fa9151d41a6f961c570",
+  "objects": 96,
+  "active_bytes": 2480336904,
+  "field_detail_bytes": {
+    "heights": 398273700,
+    "shade": 473311140,
+    "contour12": 111763566,
+    "contour48": 61402265
+  },
+  "dense_tile_fallbacks": {
+    "shade.esd": 0,
+    "contour12.ecd": 0,
+    "contour48.ecd": 0
+  },
+  "charted_tiles": 155595,
+  "regions": 20,
+  "matched_seams": 31,
+  "reader_queries": 162,
+  "timetable_sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842"
+}
