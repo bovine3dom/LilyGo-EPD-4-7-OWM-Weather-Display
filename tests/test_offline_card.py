@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools/field_atlas'))
-from card import install,editions,object_at
+from card import install,editions,object_at,copy_edition
 sys.path.insert(0,str(ROOT/'tools/ridebook'))
 from long_calendar import typical
 
@@ -29,6 +29,20 @@ class Offline(unittest.TestCase):
             self.assertEqual(install(card,{'map':a}),2)
             object_at(root,current['layers']['map']['sha256']).write_bytes(b'bad rails')
             self.assertEqual(editions(root)[0][2],first)
+            self.assertEqual(ride.read_bytes(),b'ride')
+    def test_prepared_edition_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d);stage=base/'stage';target=base/'scratch';stage.mkdir();target.mkdir()
+            note=base/'note';note.write_text('Source credits');r=base/'terrain';r.write_bytes(b'grid')
+            ride=target/'ride';ride.write_bytes(b'ride');layers={'europe-terrain':r,'terrain-credits':note}
+            install(stage,layers);self.assertEqual(copy_edition(stage,target,1),1)
+            self.assertEqual(list(target.iterdir()),[ride])
+            with self.assertRaises(ValueError):copy_edition(stage,target,5,True)
+            with self.assertRaises(ValueError):copy_edition(stage,stage,1,True)
+            self.assertEqual(copy_edition(stage,target,1,True),1);self.assertEqual(copy_edition(stage,target,1,True),1)
+            self.assertEqual(editions(stage/'FIELDATLAS')[0][2],editions(target/'FIELDATLAS')[0][2])
+            alias,=(target/'FIELDATLAS/credits').glob('*.txt');self.assertEqual(alias.read_bytes(),note.read_bytes())
+            alias.write_text('keep');self.assertRaises(ValueError,copy_edition,stage,target,1,True)
             self.assertEqual(ride.read_bytes(),b'ride')
     def test_full_card_and_profile_evidence(self):
         with tempfile.TemporaryDirectory() as d:

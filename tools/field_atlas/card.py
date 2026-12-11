@@ -88,12 +88,38 @@ def install(mount,layers,dry=False,checkpoint=lambda _:None):
     return gen+1
 
 
+def copy_edition(source,mount,generation,apply=False):
+    """Use a complete local edition as input. The default operation measures a copy."""
+    a,b=source.resolve(),mount.resolve()
+    if a.is_relative_to(b) or b.is_relative_to(a):raise ValueError('Select separate source and destination directories')
+    root=source/'FIELDATLAS';ed=editions(root)
+    if not ed or ed[0][0]!=generation:raise ValueError('Check the requested source edition and all its objects')
+    layers={k:object_at(root,v['sha256']) for k,v in ed[0][2]['layers'].items()}
+    note=layers.get('terrain-credits');alias=None
+    if note:
+        alias=mount/'FIELDATLAS'/'credits'/('Mapterhorn-'+note.stem+'.txt')
+        if alias.exists() and digest(alias)!=note.stem:raise ValueError('Recover the existing credit file first')
+    gen=install(mount,layers,dry=not apply)
+    if apply and alias and not alias.exists():
+        alias.parent.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=alias.parent,suffix='.part',delete=False) as t:tmp=Path(t.name)
+        try:
+            with tmp.open('wb') as out,note.open('rb') as src:shutil.copyfileobj(src,out,CHUNK);out.flush();os.fsync(out.fileno())
+            if digest(tmp)!=note.stem:raise ValueError('Credit file verification')
+            tmp.replace(alias);sync_dir(alias.parent);sync_dir(alias.parent.parent)
+        finally:tmp.unlink(missing_ok=True)
+    return gen
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
     put=sub.add_parser('install');put.add_argument('mount',type=Path);put.add_argument('layers',nargs='+',metavar='NAME=FILE')
     put.add_argument('--dry-run',action='store_true');verify=sub.add_parser('verify');verify.add_argument('mount',type=Path)
+    cp=sub.add_parser('from-edition',help='plan a copy from a verified local edition');cp.add_argument('source',type=Path);cp.add_argument('mount',type=Path)
+    cp.add_argument('--generation',type=int,required=True);cp.add_argument('--apply',action='store_true',help='write and verify the local copy')
     a=p.parse_args()
-    if a.command=='verify':
+    if a.command=='from-edition':print('Installed edition' if a.apply else 'Planned edition',copy_edition(a.source,a.mount,a.generation,a.apply))
+    elif a.command=='verify':
         active=editions(a.mount/'FIELDATLAS')
         if not active:p.exit(1,'No complete edition found.\n')
         print(json.dumps(active[0][2],indent=2))
