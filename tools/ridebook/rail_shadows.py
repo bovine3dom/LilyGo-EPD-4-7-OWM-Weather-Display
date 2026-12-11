@@ -17,27 +17,42 @@ class Shadow:
 
 class Detector:
     def __init__(self):
-        self.last = self.ms = self.strong = self.weak = self.since = self.entry = None
+        self.wall = self.ms = self.zero = self.strong = self.weak = self.since = self.open_ms = None
+        self.elapsed = 0
         self.kind = None
 
+    def utc(self, ms):
+        return self.zero + ms / 1000
+
+    @property
+    def entry(self):
+        return tuple(self.utc(v) for v in self.open_ms) if self.open_ms is not None else None
+
     def feed(self, t, ms, kind):
-        if self.last is not None:
-            wall = t-self.last; tick = ((ms-self.ms) & 0xffffffff)/1000
-            if wall == tick == 0: return None
-            if not (0 <= wall <= 12 and 0 < tick <= 12 and abs(wall-tick) <= 2): self.__init__()
         if kind == 'unknown': self.__init__(); return None
-        self.last, self.ms = t, ms
-        if self.kind != kind: self.kind, self.since = kind, t
+        if self.ms is not None:
+            step = (ms - self.ms) & 0xffffffff
+            if step == 0 and 0 <= t - self.wall <= 12: return None
+            # USB can deliver two samples in one read. Device elapsed time measures gaps and dwell.
+            # The host supplies UTC. A large clock step, sleep or device gap starts a new baseline.
+            if 0 < step <= 12000 and self.wall <= t and abs(t - self.utc(self.elapsed + step)) <= 12:
+                self.elapsed += step
+            else:
+                self.__init__()
+        if self.zero is None: self.zero = t
+        self.wall, self.ms = t, ms
+        at = self.elapsed
+        if self.kind != kind: self.kind, self.since = kind, at
         if kind == 'weak':
-            self.weak = t
-            if self.entry is None and self.strong is not None and self.since-self.strong <= 30 and t-self.since >= 15:
-                self.entry = (self.strong, self.since)
-        if kind == 'strong' and t-self.since >= 10:
-            self.strong = t
-            if self.entry is not None:
-                entry, self.entry = self.entry, None
-                if self.since-self.weak <= 30 and self.since-entry[1] <= 3600:
-                    return Shadow(entry, (self.weak,self.since))
+            self.weak = at
+            if self.open_ms is None and self.strong is not None and self.since-self.strong <= 30000 and at-self.since >= 15000:
+                self.open_ms = (self.strong, self.since)
+        if kind == 'strong' and at-self.since >= 10000:
+            self.strong = at
+            if self.open_ms is not None:
+                start, self.open_ms = self.open_ms, None
+                if self.since-self.weak <= 30000 and self.since-start[1] <= 3600000:
+                    return Shadow(tuple(self.utc(v) for v in start), (self.utc(self.weak),self.utc(self.since)))
         return None
 
 def report(fields):
@@ -70,7 +85,8 @@ def replay(lines,spans,guard):
         except (ValueError, KeyError): detector=Detector(); continue
         hit=detector.feed(t,ms,state)
         if hit: events.append(hit)
-        c=counts[exposure(spans,t,guard)]
+        utc=detector.utc(detector.elapsed) if detector.zero is not None else t
+        c=counts[exposure(spans,utc,guard)]
         if state=='unknown': c['unavailable']+=1; continue
         c['reports']+=1; c['zero listed']+=int(fields['listed'])==0; c['zero signals']+=int(fields['cn'])==0
         c['two or fewer signals']+=int(fields['cn'])<=2; c['measured fix']+=1<=int(fields['q'])<=5

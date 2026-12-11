@@ -29,6 +29,19 @@ class ShadowTest(unittest.TestCase):
                     [line(60,cn=0,g=0,ms=1)],[(60,'RF ms=invalid')],[(60,'GPS source=Walensee replay')],[]]:
             finish=[line(t) for t in range(65 if gap else 85,111,5)]
             self.assertFalse(self.feed(good+weak+gap+finish)[1])
+    def test_buffered_uart_and_clock_wrap(self):
+        # The host delivers two reports together and its oscillator differs by 200 ppm.
+        # Three consecutive five-second reports span exactly ten seconds on the badge.
+        rows=[]
+        for t in range(0,71,5):
+            ms=(2**32-8000+t*1000)&0xffffffff
+            stamp=1000+(40 if t==35 else t)*.9998
+            rows.append((stamp,line(t,ms=ms,**({'cn':1,'g':0} if 15<=t<60 else {}))[1]))
+        self.assertEqual(self.feed(rows)[1],[Shadow((1010,1015),(1055,1060))])
+        # A long host/UTC discontinuity or missing sensor reports still breaks the event.
+        self.assertFalse(self.feed([(w+(60 if i>=7 else 0),s) for i,(w,s) in enumerate(rows)])[1])
+        self.assertFalse(self.feed(rows[:6]+rows[9:])[1])
+
     def test_positive_fix_and_missing_signals(self):
         def state(**kw):return report(dict(t.split('=') for t in line(0,**kw)[1].split()[1:]))
         self.assertEqual(state(n=0,cn=0,g=0),'weak');self.assertEqual(state(cn=1,g=0,q=1),'middle')
