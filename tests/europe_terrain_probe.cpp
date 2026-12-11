@@ -25,6 +25,14 @@ int main(int argc,char** argv){
         if(!card::terrainRef(text.data(),text.size(),sha,r))return 2;
         std::cout<<r.gen<<' '<<r.bytes<<' '<<r.hash<<'\n';return 0;}
     Terrain dem;MapBytes bytes{&src,src.n,Input::get};if(!dem.europe.open(bytes))return 2;
+    if(op=="priority" && argc==5){Input core(argv[3]),detail(argv[4]);MapBytes a{&core,core.n,Input::get},b{&detail,detail.n,Input::get};
+        if(!dem.core.open(a) || !dem.detail.open(b))return 2;
+        ElevGrid reference;unsigned fine=0,base=0;
+        for(int x=-26;x<=18;++x)for(int y=-37;y<=13;++y){bool f=dem.detail.load(x,y,reference);if(!f && !dem.core.load(x,y,reference))continue;
+            if(!dem.load(x,y) || dem.grid.cell!=reference.cell || memcmp(reference.z.get(),dem.grid.z.get(),2*(reference.n+1)*(reference.n+1)))return 3;
+            if(f)++fine;else ++base;}
+        if(!fine || !base || src.reads!=1)return 4;
+        std::cout<<"{\"preferred_detail_tiles\":"<<fine<<",\"preferred_base_tiles\":"<<base<<",\"continent_payload_reads\":0}\n";return 0;}
     if(op=="samples"){int x,y,i,j;while(std::cin>>x>>y>>i>>j){
         if(!dem.load(x,y) || i<0 || j<0 || i>dem.grid.n || j>dem.grid.n || dem.grid.height(i,j)==INT16_MIN)std::cout<<"void\n";
         else std::cout<<4*dem.grid.height(i,j)<<'\n';}

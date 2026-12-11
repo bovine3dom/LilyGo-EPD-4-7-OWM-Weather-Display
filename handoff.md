@@ -65,3 +65,5 @@ Hardware confirmed: LilyGO T5-4.7 E-Paper S3 Pro, H752-01 GPS variant.
 - Optionally support actual JTAG debugging via locally running OpenOCD and a forwarded GDB port.
 
 Official repository: https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO
+
+Offline European map: [Mapterhorn edition 5](docs/europe-terrain.md) and its matching app are ready on the VM. The relief, track and timetable objects total 1.34 GiB. Keep them on the VM until the rider confirms an unmetered transfer or supplies physical storage. The badge still has its field image.

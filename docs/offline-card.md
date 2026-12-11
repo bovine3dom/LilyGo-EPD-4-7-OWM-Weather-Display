@@ -5,7 +5,7 @@ Load the card once. Start the badge on a train with its radio off. A GNSS fix su
 
 ## Check a card already in the badge
 
-Leave the card in the socket and boot the field image on USB. After 25 seconds, the badge checks the socket once while the map and live GPS are active. Send lowercase `s` on the serial console to repeat the check. Wait at least 15 seconds between checks. The battery benchmark has priority over the card check. On battery the map and recorder continue to use internal flash.
+Leave the card in the socket and boot the field image on USB. After 25 seconds, the badge checks the socket once while the map and live GPS are active. Send lowercase `s` on the serial console to repeat the check. Wait at least 15 seconds between checks. The battery benchmark has priority over the card check. On the installed field image, the map and recorder use internal flash on battery. The [staged terrain build](europe-terrain.md) can read a prepared card during a map redraw on battery or USB.
 
 Read the results in order:
 
@@ -90,7 +90,7 @@ python3 tools/field_atlas/card.py install /media/card ch-map=firmware/atlas_pro/
 python3 tools/field_atlas/card.py verify /media/card
 ```
 
-It shows the extra space required. It copies changed objects, verifies SHA-256, syncs them, and publishes the inactive manifest slot last. On the next inspection, the highest complete edition wins. The preceding edition and user files stay on the card. Use one writer at a time and eject the mounted volume after copying. A hash checks transfer integrity; authenticated releases need a publisher signature that can be verified offline. The host tests cover a failed copy, failure before manifest publication, corruption, and a full card. The present badge reads its Swiss data from **internal flash**. The next steps are a physical test of the regional SD reader and a USB installer. No physical SD card was modified for this experiment.
+For a complete local edition, use [`from-edition`](europe-terrain.md#prepare-a-card-after-the-unmetered-transfer). The default command plans the copy. `--apply` starts it. Both installer paths show the extra space required. Installation copies changed objects, verifies SHA-256, syncs them, and publishes the inactive manifest slot last. On the next inspection, the highest complete edition wins. The preceding edition and user files stay on the card. Use one writer at a time and eject the mounted volume after copying. A hash checks transfer integrity; authenticated releases need a publisher signature that can be verified offline. The host tests cover a failed copy, failure before manifest publication, corruption, and a full card. The present badge reads its Swiss data from **internal flash**. The next steps are a physical test of the regional SD reader and a USB installer. No physical SD card was modified for this experiment.
 
 **Acceptance test for the European reader:** prepare one card, disable Wi-Fi, cross Switzerland into France or Germany including an overnight service, cold-boot from battery, and repeat with dates five years later. Verify the map, the source of each timetable comparison and the independent ride log. Then interrupt a physical update and boot the preceding complete edition. Record the largest block, peak PSRAM and the time to the first local lookup.
 

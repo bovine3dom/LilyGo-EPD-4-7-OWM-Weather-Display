@@ -1,0 +1,176 @@
+{
+  "scope": "Host-staged edition. Hardware validation pending.",
+  "coverage_bbox_wsen_deg": [
+    -25,
+    34,
+    48,
+    72
+  ],
+  "edition": {
+    "generation": 5,
+    "canonical_sha256": "8175225951d99e2889de467b53c0410f2527bc22f28ecc5320b8debda6a09e6f",
+    "layer_count": 14,
+    "active_bytes": 1435564513,
+    "previous": "december-card.json",
+    "added": {
+      "europe-terrain": {
+        "bytes": 119540095,
+        "sha256": "146e56bdce698a9abc56f949b05a784f9bd930d230f8740d8e42c3594e29fce2"
+      },
+      "mapterhorn-catalogue": {
+        "bytes": 94917,
+        "sha256": "09f9a9db46bd55a38b4612f0f76a771bd321ed5a75f6e9f3e1170f73eec312c2"
+      },
+      "terrain-build": {
+        "bytes": 937,
+        "sha256": "efc412314d407f81751a4b31081c5be47205a7d9f5c80238841053c503a51589"
+      },
+      "terrain-credits": {
+        "bytes": 44223,
+        "sha256": "f28c3fdc092749384137a605287dee095a7f25f14a59d6e513dba182baa9764c"
+      }
+    }
+  },
+  "terrain": {
+    "format": "EGD1",
+    "bbox": [
+      -25,
+      34,
+      48,
+      72
+    ],
+    "grid_tiles": [
+      -210,
+      -119,
+      451,
+      345
+    ],
+    "tile_count": 155595,
+    "encoded": 82405,
+    "constant": 36224,
+    "all_void": 36966,
+    "nominal_step_m": 192,
+    "bytes": 119540095,
+    "sha256": "146e56bdce698a9abc56f949b05a784f9bd930d230f8740d8e42c3594e29fce2",
+    "source_manifest_sha256": "d4dd88bbf0f48f4190267142bbfece4e786d069fd24d255d6fb073610d0cf372",
+    "source": {
+      "bbox": [
+        -25,
+        34,
+        48,
+        72
+      ],
+      "bytes": 355579263191,
+      "catalogue_md5": "4bf586b043f7619d9a9442b43c163f36",
+      "credits_sha256": "09f9a9db46bd55a38b4612f0f76a771bd321ed5a75f6e9f3e1170f73eec312c2",
+      "etag": "\"fa356a37f6efbb757fe00d1767bddf01-2650\"",
+      "source_box": [
+        110,
+        52,
+        162,
+        102
+      ],
+      "url": "https://download.mapterhorn.com/planet.pmtiles",
+      "version": "0.0.13",
+      "zoom": 8
+    }
+  },
+  "source_range_reads": {
+    "addressed_xyz": 2703,
+    "archive_absences": 719,
+    "unique_payload_ranges": 1600,
+    "payload_requests": 72,
+    "payload_range_bytes": 170887130,
+    "directory_and_header_bytes": 53897
+  },
+  "reader_checks": {
+    "fixture_samples": 990,
+    "field_priority": {
+      "preferred_detail_tiles": 446,
+      "preferred_base_tiles": 458,
+      "continent_payload_reads": 0
+    },
+    "sample_grid_elevations_m": {
+      "Ben Nevis": 1280,
+      "Glenfinnan": 28,
+      "Snowdon": 992,
+      "Slieve Donard": 812,
+      "Carrauntoohil": 936,
+      "London": 16,
+      "Engelberg": 1012,
+      "Mont Blanc": 4716,
+      "Genova": 8,
+      "Nice": 12,
+      "Flåm": 4,
+      "Benicàssim": 32,
+      "Finnish Lapland": 224,
+      "Rysy": 2300,
+      "Athens": 56,
+      "Lisbon": 20,
+      "Kyiv": 132,
+      "Romania": 2304,
+      "Polder": -4,
+      "North Atlantic": null
+    },
+    "viewports": {
+      "Glenfinnan": {
+        "tiles": 9,
+        "contour_segments": 6694,
+        "black_pixels": 47268,
+        "file_reads": 13,
+        "read_bytes": 26324,
+        "track_records": 847,
+        "track_pages": 17,
+        "track_level": -1
+      },
+      "Liguria": {
+        "tiles": 12,
+        "contour_segments": 8253,
+        "black_pixels": 39235,
+        "file_reads": 20,
+        "read_bytes": 30791,
+        "track_records": 2942,
+        "track_pages": 46,
+        "track_level": -1
+      },
+      "Flåm": {
+        "tiles": 12,
+        "contour_segments": 12005,
+        "black_pixels": 56932,
+        "file_reads": 18,
+        "read_bytes": 36938,
+        "track_records": 1809,
+        "track_pages": 31,
+        "track_level": -1
+      },
+      "Euston": {
+        "tiles": 0,
+        "contour_segments": 0,
+        "black_pixels": 20017,
+        "file_reads": 1,
+        "read_bytes": 512,
+        "track_records": 973,
+        "track_pages": 27,
+        "track_level": -1
+      },
+      "Britain overview": {
+        "tiles": 0,
+        "contour_segments": 0,
+        "black_pixels": 18507,
+        "file_reads": 1,
+        "read_bytes": 512,
+        "track_records": 267,
+        "track_pages": 97,
+        "track_level": 1
+      }
+    }
+  },
+  "application": {
+    "board": "LilyGO H752-01",
+    "firmware_source_commit": "e7b3b91d3c921da0d4833551680b4bdbe76fd76b",
+    "bytes": 6534656,
+    "app_slot_free_bytes": 18944,
+    "sha256": "e40c9ba21b064826f391b43fae8cecc9cf7a00333a84269102560c5fcb6e1f63",
+    "partitions_sha256": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce"
+  }
+}

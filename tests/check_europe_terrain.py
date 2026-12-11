@@ -149,7 +149,8 @@ def real(area,probe,tmp,picture=None,rail=None):
             args=[probe,'track',grid,str(round((lon-LON0)*MX)),str(round((lat-LAT0)*MY)),str(scale),'0',tmp,'tracks',rail]
             m=json.loads(subprocess.check_output(args));assert m['track_records']>0 and m['black_pixels']>100,m
             assert (m['track_level']==-1)==(name=='Euston'),m;views[name]=m
-    return dict(sample_grid_elevations_m=results,viewports=views)
+    priority=json.loads(subprocess.check_output([probe,'priority',grid,ROOT/'firmware/atlas_pro/terrain.bin',ROOT/'examples/field-atlas/switzerland/terrain-detail.bin']))
+    return dict(sample_grid_elevations_m=results,viewports=views,field_priority=priority)
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('probe',type=Path);p.add_argument('--area',type=Path);p.add_argument('--picture',type=Path);p.add_argument('--rail',type=Path);a=p.parse_args()
