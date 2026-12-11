@@ -9,7 +9,19 @@ The H752 flash layout has two 6.25 MiB application slots. The running image and 
 
 Connect USB and send lowercase `l` on the serial console. This checks the running and boot slots, the physical layout and the contents of `app1`. `erased-disabled` means the entire inactive slot is erased. With the rider's consent, send uppercase `L`. The badge checks the entire slot again and writes a header. An occupied slot stays intact. A header from this recorder lets the badge resume automatically after a restart. Send `l` to read the record count and the last record's CRC result. The recorder has no flash erase command.
 
-The log holds **52,377 records of 80 bytes**. Each record has a CRC. A power cut can interrupt one write. The next boot continues after an interrupted record. At capacity, all existing records stay in place. The number of hours depends on GPS availability, signal changes and station events. BOOT sleep between rides saves space and battery. See the [lossless storage comparison](field-codecs.md#recording-a-ride-on-battery) for a block-size experiment on 940 actual records.
+The flash log holds **52,377 records of 80 bytes**. Each record has a CRC. A power cut can interrupt one write. The next boot continues after an interrupted record. At capacity, all existing records stay in place. The number of hours depends on GPS availability, signal changes and station events. BOOT sleep between rides saves space and battery. See the [lossless storage comparison](field-codecs.md#recording-a-ride-on-battery) for a block-size experiment on 940 actual records.
+
+### Record to the SD card
+
+The field build `4667f93` uses the inserted FAT32 card for the ride and the receiver survey. The flash header above gives permission for both. Leave the badge awake on the live map. It records on battery or USB. Sleep pauses the receiver. An orderly sleep or power-off saves the pending batch first. Wake resumes recording.
+
+The badge creates `/FIELDLOG/<session>/00000001.RID` on the existing filesystem. Each segment holds up to 1 MiB. A restart or recovery from a card error starts a new folder. Each batch contains the same 80-byte records as the flash log. The badge closes the file, opens it again and compares the new bytes with the original records. An idle writer usually saves within 12 seconds or at 32 records. A busy bus or map can delay it.
+
+The badge also copies records to internal flash until **24,000 slots remain**. It keeps those slots for a card failure. With a missing or full card, ordinary ride recording continues in flash; satellite packets can use all but the last 12,000 slots. The badge checks the card again after two minutes. It leaves about 16 MiB free on the card. Sudden power loss can cost the latest batch once flash mirroring ends.
+
+Send lowercase `l` over USB. On the `SDRIDE` line, `synced` counts records read back from the card during this boot. `pending` counts the rows in RAM. `flash_only` counts rows saved by the fallback. `failures` counts card errors. `lost_pending` counts accepted rows that the fallback could not save.
+
+**Capacity check, 11 December 2026:** the outdoor interval used 145 records (11,600 bytes) in 7 min 11 s. The previous 6,024 records were already present. At the observed rate, eight hours would use about 0.74 MiB. A train with steady fixes can generate more. The installed writer verified 141 records on the card, went through a three-second timed sleep and reached 172 verified records in the same file after wake. The card reported **29,837 MiB free**, with zero write errors. A host test fed 86,400 records (three per second for eight hours) through the same buffer and fallback code.
 
 ## Use the observations
 
@@ -33,7 +45,16 @@ Type 9 uses its own flags. Bits 0–3 select the report: identity (0), orbits (1
 
 ## Export after the ride
 
-Save the open ride summary first if you want to keep it. The USB flash read resets the badge. On the connected Linux laptop, run the [read-only export utility](../tools/field_atlas/pull_flight_local.py). It locks the flash operation, checks the board and partition layout, reads the log and restarts the serial logger. Choose a new private file. The original stays on the badge.
+For an SD export, put the badge to sleep before you remove the card. Use a card reader to copy `FIELDLOG` to private storage. Run the [card collector](../tools/ridebook/card_ride.py) on a session folder in the copy. It checks record CRCs, marks torn records and creates a new private file.
+
+```sh
+python3 tools/ridebook/card_ride.py trip.ride /private/FIELDLOG/C3668AAD
+python3 tools/gnss_wire/field_lab_report.py --ride trip.ride
+```
+
+Use the folder name from your copy. For a card error within one boot, supply its session folders in recording order. Use `--flash backup.ride` to add records from an internal export of the same boot. The collector keeps matching records once. If it reports an ambiguous gap, analyse the two originals separately. Use one output file per boot.
+
+For a USB flash export, save the open ride summary first if you want to keep it. The USB flash read resets the badge. On the connected Linux laptop, run the [read-only export utility](../tools/field_atlas/pull_flight_local.py). It locks the flash operation, checks the board and partition layout, reads the log and restarts the serial logger. Choose a new private file. The original stays on the badge.
 
 ```sh
 python3 ~/.cache/lily-atlas-helper/pull_flight_local.py davos.ride

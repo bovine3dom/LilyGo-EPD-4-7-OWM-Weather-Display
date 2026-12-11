@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/ride_media.h"
+#include "../firmware/atlas_pro/src/ride_volume.h"
+#include <array>
+#include <cassert>
+#include <cstdio>
+#include <map>
+#include <vector>
+using namespace badge;
+struct Flash {static constexpr unsigned Capacity=52377;unsigned next=0;bool enabled=true;std::vector<uint32_t> ids;
+    bool room(unsigned n,unsigned reserve=0)const{return enabled && next<=Capacity && reserve<=Capacity-next && n<=Capacity-next-reserve;}
+    bool add(FlightRow r){if(!room(1))return false;++next;ids.push_back(r.ms);return true;}};
+struct Card {bool ok=true;unsigned calls=0;std::vector<FlightRow> data;
+    bool commit(uint32_t boot,const FlightRow* r,unsigned n){++calls;if(!ok)return false;for(unsigned i=0;i<n;++i){assert(r[i].boot==boot && r[i].crc==ridebook::record_crc((uint8_t*)&r[i],76));data.push_back(r[i]);}return true;}};
+struct Rig {Flash flash;Card card;RideMedia<Flash,Card> log{flash,card};std::array<FlightRow,256> buf;uint32_t t=0,id=0;
+    Rig(){log.start(55,buf.data(),true);}
+    bool write(uint8_t kind=1){FlightRow r;r.boot=55;r.ms=++id;r.kind=kind;return log.add(r);}
+    void flush(bool eligible=true){t+=12000;log.tick(t,eligible,true);}};
+void media(){
+    Rig a;a.log.start(55,a.buf.data(),false);assert(!a.log.room() && !a.write());a.flush();assert(!a.card.calls && !a.flash.next);a.log.permit(true);
+    // Eight hours under more pressure than the one-Hz receiver: exceed the full internal capacity.
+    a.flash.next=6285;for(unsigned s=1;s<=8*3600;s++){for(int k=0;k<3;k++)assert(a.write(k==1?10:1));a.log.tick(s*1000,true);}a.t=28800000;a.flush();
+    assert(a.log.synced==8*3600*3 && a.flash.next==Flash::Capacity-a.log.FlashSpare && !a.log.lost && !a.log.localOnly);
+    for(size_t i=0;i<a.card.data.size();i++)assert(a.card.data[i].ms==i+2);
+    unsigned at=a.flash.next;a.card.ok=false;for(int k=0;k<8;k++)assert(a.write(10));a.flush();assert(a.flash.next==at+8 && !a.log.pending && a.log.localOnly==8);
+    for(int k=0;k<20;k++){assert(a.write());assert(!a.log.tick(a.t+1000,true));}assert(a.log.localOnly==28 && a.log.errors==1 && !a.log.lost);
+    a.card.ok=true;a.t+=120000;a.log.tick(a.t,true);assert(a.write());a.flush();assert(!strcmp(a.log.state(),"recording"));
+    // A missing card preserves the 12,000 ordinary-record slots; a good card still receives raw packets after flash fills.
+    Rig b;b.flash.next=Flash::Capacity;b.card.ok=false;assert(b.log.room(RawFlight::RoundRoom,RawFlight::Reserve));assert(b.write(10));b.flush();assert(!b.log.room() && b.log.lost==1);
+    b.flash.next=Flash::Capacity-RawFlight::Reserve;assert(!b.log.room(1,RawFlight::Reserve) && b.log.room());b.card.ok=true;b.log.tick(b.t+120000,true);assert(b.write(10));b.flush();assert(b.log.synced==1);
+    Rig c;assert(c.write());c.flush();c.flash.next=Flash::Capacity-100;assert(c.write());c.flush(false);assert(c.log.pending==0 && c.flash.ids.back()==2);
+    Rig d;d.log.start(55,nullptr,true);assert(d.write());d.flush();assert(!d.card.calls && d.flash.next==1);
+}
+using Sector=std::array<uint8_t,512>;
+void put(uint8_t* p,uint32_t k){for(int i=0;i<4;i++)p[i]=uint8_t(k>>(8*i));}
+void volume(){std::map<uint32_t,Sector> blocks;uint32_t sectorCount=61132800;auto& m=blocks[0];auto& b=blocks[8192];
+    m[510]=85;m[511]=170;m[450]=12;put(m.data()+454,8192);put(m.data()+458,61124608);
+    b[0]=0xeb;b[510]=85;b[511]=170;b[12]=2;b[13]=64;b[14]=32;b[16]=2;put(b.data()+32,61124608);put(b.data()+36,9000);put(b.data()+44,2);put(b.data()+67,1234567);
+    card::RideVolume v;auto check=[&]{return card::rideVolume(sectorCount,[&](uint32_t at,uint8_t* out){assert(at<sectorCount);if(!blocks.count(at))return false;memcpy(out,blocks[at].data(),512);return true;},v);};
+    assert(check() && v.start==8192 && v.count==61124608 && v.id==1234567);m[466]=131;assert(!check());m[466]=0;
+    put(m.data()+458,0xffffffff);assert(!check());put(m.data()+458,61124608);m[450]=0xee;assert(!check());m[450]=12;
+    put(b.data()+36,1);assert(!check());put(b.data()+36,9000);put(b.data()+44,0);assert(!check());put(b.data()+44,2);
+    m=b;assert(check() && v.start==0);m[510]=0;assert(!check());}
+int main(){media();volume();puts("Eight-hour SD saturation, CRC, reserved flash, unplug/full card, retry, sleep and FAT32 volume guards passed.");}
