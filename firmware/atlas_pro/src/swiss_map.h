@@ -96,8 +96,8 @@ inline bool overlaps(HitRect a,HitRect b){return a.x<b.x+b.w && b.x<a.x+a.w && a
 // Place the service calls first. The ordinary map supplies settlements, stations and summits.
 // Keep accepted text and symbols separate so another label can use a gap between them.
 template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed){
-    SheetInk ink{c};HitRect occupied[130];Point peaks[64];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;
-    occupied[used++]={4,4,125,28};if(detached)occupied[used++]=Locate;
+    SheetInk ink{c};HitRect occupied[3+2*64];Point peaks[64];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;
+    occupied[used++]={4,4,125,28};occupied[used++]=Spinner;if(detached)occupied[used++]=Locate;
     constexpr int safe=MapRows-TripRows-3;bool country=p.scale>=160;
     auto clear=[&](HitRect r){
         if(r.x<3 || r.y<3 || r.x+r.w>537 || r.y+r.h>safe)return false;

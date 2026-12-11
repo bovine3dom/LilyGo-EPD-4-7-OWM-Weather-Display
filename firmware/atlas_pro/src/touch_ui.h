@@ -9,6 +9,8 @@ inline constexpr HitRect Less{316,32,58,60},More{450,32,58,60},Back{446,32,62,60
 inline constexpr int RowY[]={145,201,257,313,404,460,516,572,662,718,774};
 static_assert(sizeof(RowY)/sizeof(*RowY)==unsigned(Choice::Dim));
 inline HitRect menuRow(unsigned i){return {30,RowY[i],480,56};}
+inline constexpr HitRect Locate{474,6,60,60},Spinner{6,36,20,20};
+inline HitRect trainRow(unsigned i){return {30,180+int(i%5)*120,480,88};}
 inline constexpr HitRect TestStop{374,864,134,64};
 enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop};
 struct Target {Tap tap=Tap::None;unsigned i=0;bool operator==(Target b)const{return tap==b.tap && i==b.i;}};
@@ -32,7 +34,7 @@ inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoR
     if(v==View::Trains && trainRows){
         unsigned first=(sheet%trainRows)/5*5;
         for(unsigned i=first;i<std::min(trainRows,first+5);++i)
-            if(HitRect{30,180+int(i-first)*120,480,88}.hit(x,y))return {Tap::Train,i};
+            if(trainRow(i).hit(x,y))return {Tap::Train,i};
     }
     if(y>=846 && (v==View::Trains || v==View::Trip || v==View::History))return {Tap::Page};
     return {};
@@ -61,6 +63,7 @@ class TapGesture {
     bool down=false,cancelled=false;Target first{};Point start{};
 public:
     bool pressed()const{return down;}
+    Target candidate()const{return down && !cancelled?first:Target{};}
     void cancel(){if(down)cancelled=true;}
     void contact(Point p,Target t,bool single){
         if(!down){down=true;cancelled=false;start=p;first=t;}

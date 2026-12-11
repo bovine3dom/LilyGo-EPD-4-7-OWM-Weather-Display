@@ -25,7 +25,7 @@
 #include "trip_strip.h"
 #include "boot_tap.h"
 #include "badge_clock.h"
-#include "h752_ui.h"
+#include "panel_ui.h"
 #include "swiss_map.h"
 #include "map_scroll.h"
 #include "field_trips.h"
@@ -54,7 +54,7 @@ extern const uint8_t terrainStart[] asm("_binary_terrain_bin_start"),terrainEnd[
 extern const uint8_t lakeStart[] asm("_binary_lakes_bin_start"),lakeEnd[] asm("_binary_lakes_bin_end");
 extern const uint8_t replayStart[] asm("_binary_replay_bin_start"),replayEnd[] asm("_binary_replay_bin_end");
 badge::Page displayed=badge::countryPage(),manualPage{};badge::MapGesture chartGesture;badge::ScrollSheet scrollSheet;
-bool netTrack=false,vectorBase=false,detached=false,manualDirty=false,touchMap=false,blockTouch=false;
+bool netTrack=false,vectorBase=false,detached=false,manualDirty=false,touchMap=false;
 int netVotes=0,vectorTarget=10000;uint32_t vectorAt=0;badge::View manualView=badge::View::Rail;
 badge::Location live;EPD_Painter1bit screen(EPD1B_PRESET);
 uint8_t *base,*frame;alignas(field::Marker) uint8_t markerMem[sizeof(field::Marker)];field::Marker* marker=nullptr;
@@ -67,20 +67,20 @@ badge::FieldTrips regions;ridebook::StationPlaces places;badge::RideEpochs rideE
 int pendingLine=-3,lineVotes=0;uint32_t voteAt=0;
 extern const uint8_t travelStart[] asm("_binary_travel_bin_start"),travelEnd[] asm("_binary_travel_bin_end");
 const char* otherStation(uint32_t id){return regions.station(id);}
-ridebook::Timetable timetable;ridebook::RideSession trip;badge::JunctionPicker picker;badge::JunctionLog sightings;badge::Face faces[3];
+ridebook::Timetable timetable;ridebook::RideSession trip;badge::JunctionPicker picker;badge::JunctionLog sightings;badge::NamedTrain visiblePicks[5];uint32_t pickerEdition=0,visibleEdition=0;badge::Face faces[3];
 ridebook::PickerEnds ends;bool triedEnds=false;uint32_t junctionAt=0,junctionUtc=0;badge::NamedTrain contender;int junctionCount=-1;
 bool riderBetweenTables(){return through.n && trip.selected.run<0;}
-bool splash=true,cardVisible=false,manualClear=false;uint32_t cardAt=0,tripDrawAt=0;float fixCorrection=-1;badge::SpeedReading measuredSpeed;
+bool splash=true,cardVisible=false,manualClear=false,refreshDue=false,retryPage=false;uint32_t cardAt=0,tripDrawAt=0;float fixCorrection=-1;badge::SpeedReading measuredSpeed;
 badge::RefreshBudget refresh;h752::BatteryClock batteryClock;h752::BatteryTime batteryTime;
 bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
-h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastButton,lastSelect,buttonAt,stableAt,lastFix;
-badge::BootTap boot;badge::PanelTouch touch;badge::TapGesture gesture;badge::LightLevel light;
+h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
+badge::BootTap boot;badge::PanelTouch touch;badge::PanelUI ui(screen,touch);badge::LightLevel light;
 extern const uint8_t yearStart[] asm("_binary_year_bin_start"),yearEnd[] asm("_binary_year_bin_end");
 extern const uint8_t zoneStart[] asm("_binary_zones_bin_start"),zoneEnd[] asm("_binary_zones_bin_end");
 badge::GpsClock gpsClock;badge::WorldZones zones;badge::ZoneLatch zone;bool clockReported=false;
 View pickerParent=View::Trip;char clockLine[6]={},paintedClock[6]={};uint32_t clockAt=0;
-ridebook::TunnelAnchor anchor{};ridebook::RailFusion railFusion;badge::TripStrip strip;char tripLine[66]={},paintedTrip[66]={};bool twoRows=false;uint32_t stripAt=0,stripVersion=0,touchAt=0;
-bool pressed=false,rawButton=false,rail=false;int baud=9600,current=-1,reverseCount=0;char prevStatus[68]={};
+ridebook::TunnelAnchor anchor{};ridebook::RailFusion railFusion;badge::TripStrip strip;char tripLine[66]={},paintedTrip[66]={};bool twoRows=false;uint32_t stripAt=0,stripVersion=0;
+bool rail=false;int baud=9600,current=-1,reverseCount=0;char prevStatus[68]={};
 bool resumeCamera=false;badge::LineMotion motion;badge::RailDisplay seat;
 float lineLength(int line){return line>=0?regions.length(line):book.routeLength();}
 field::Pose linePose(int line,float s,int d,float v,field::State state){return line>=0?regions.pose(line,s,d,v,state):book.routePose(s,d,v,state);}
@@ -89,7 +89,7 @@ void printInnovation(const badge::FusionLog::Row& r){auto& z=r.residual;
     Serial.printf("INNOV ms=%lu line=%d run=%d platform=%d age_ms=%lu obs_mps=%.1f pred_mps=%.1f plan_mps=%.1f ds_m=%.0f s_z=%.1f dv_mps=%.1f v_z=%.1f pace_z=%.1f\n",
         (unsigned long)r.ms,r.line,r.run,r.platform,(unsigned long)r.age,r.observed,r.predicted,r.planned,z.along,z.positionZ,z.speedDelta,z.speedZ,z.paceZ);
 }
-using Trace=badge::PowerTrace<720>;Trace* trace=nullptr;badge::Work work;badge::Bench bench;uint32_t traceAt=0;int panelGood=-1;
+using Trace=badge::PowerTrace<720>;Trace* trace=nullptr;badge::Work work;badge::Bench bench;uint32_t traceAt=0;
 uint32_t sleepCount=0,bootId=0;volatile bool wakePressed=false;
 badge::OffPage offAlert=badge::OffPage::Battery,offDrawn=badge::OffPage::Unknown;
 void IRAM_ATTR catchWake(){wakePressed=true;}
@@ -238,7 +238,7 @@ void capturePower(const h752::Sample& s,int remaining,int event=0){
     auto src=h752::supply(s);int source=src==h752::Supply::Usb?1:src==h752::Supply::Battery?0:-1;
     trace->add({now,uint32_t(screen.framesCompleted()),work,int16_t(s.mv),int16_t(s.ma<0?INT16_MIN:s.ma),
         int16_t(s.avg<0?INT16_MIN:s.avg),int16_t(remaining),int8_t(source),int8_t(rail),int8_t(hasFix && now-lastFix<=3500),
-        int8_t(actualLight()),int8_t(panelGood),int8_t(view),int8_t(event),int8_t(trialTraceTag())});
+        int8_t(actualLight()),int8_t(ui.panelGood.load()),int8_t(view),int8_t(event),int8_t(trialTraceTag())});
 }
 void exportPower(){
     unsigned n=0;Serial.printf("PWR1 begin boot=%08lx count=%u\n",(unsigned long)bootId,trace?trace->count:0);
@@ -282,9 +282,10 @@ void powerCheck(){
 }
 void toggleReplay(uint32_t now);
 void changedView(){
+    ui.load(true);
     if(replay.active() && view==View::BatteryTest)toggleReplay(millis());
     if(view!=View::BatteryTest)leaveTrial("Test paused. Resume when ready.");
-    gesture.cancel();chartGesture.end();scrollSheet.forget();touchMap=false;splash=false;cardVisible=false;redraw=true;
+    chartGesture.end();scrollSheet.forget();touchMap=false;splash=false;cardVisible=false;redraw=true;
     offAlert=badge::OffPage::Battery;offDrawn=badge::OffPage::Unknown;
 }
 void peripheralsOff(){
@@ -295,11 +296,11 @@ void peripheralsOn(){
     Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);gpsPower(!lowPower);
     touch.begin();analogWrite(11,light.duty());
     // The driver counts idle seconds separately from powerOff(). Pair the two manual rail transitions.
-    screen.powerOn();screen.setIdleTimeout(5);
+    screen.powerOn();screen.setIdleTimeout(5);ui.wake(frame);
 }
 void sleepNow(bool timerTest,bool testNap,bool resultRest){
     if(!ready || esp_sleep_enable_ext0_wakeup(GPIO_NUM_0,0)!=ESP_OK)return;
-    leaveTrial("Test paused for sleep.");stopBench();
+    ui.load(true);leaveTrial("Test paused for sleep.");stopBench();
     btst::Nap nap;bool full=testNap && trialHead.valid() && !trialHead.closed && trialNext==btst::Steps;
     if(testNap && !trialSafe(h752::sample())){esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);trialFault("Check battery power before sleep.");redraw=true;return;}
     rtc_gpio_pullup_en(GPIO_NUM_0);rtc_gpio_pulldown_dis(GPIO_NUM_0);
@@ -312,20 +313,20 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
             bool pending=trialHead.valid() && !trialHead.closed && trialNext>0;
             badge::drawTrial(ink,pending?trialRun.result:trialLast,trialSleep,0,false,"Asleep. BOOT to wake.",pending,pending?trialNext:0);
         }
-        screen.paint(frame);
+        ui.park();screen.paint(frame);
     }else{
     if(splash || !badge::mapView(view) || redraw || current<0 || twoRows){
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};badge::drawSwiss(swiss,ink,displayed,false,false,&relief,&lakes,&closeShade);
     }
     char line[37];h752::footer(line,-1,battery.soc,batteryTime,true);
-    book.flag(frame,"BOOT to wake");book.status(frame,line);book.clock(frame,"");screen.paint(frame);
+    book.flag(frame,"BOOT to wake");book.status(frame,line);book.clock(frame,"");ui.park();screen.paint(frame);
     }
     auto before=h752::sample();int rem=h752::readReg(h752::Gauge,0x10,2);
     if(testNap){
         nap.id=full?trialHead.id:esp_random()|1u;nap.boot=bootId;nap.before=nap.latest=rem;
         if(!trialSafe(before) || !trialStore.put("napstart",nap)){
             detachInterrupt(digitalPinToInterrupt(0));esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
-            rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);trialFault("Sleep test could not start.");redraw=true;return;}
+            rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);ui.wake(frame);trialFault("Sleep test could not start.");redraw=true;return;}
     }
     capturePower(before,rem,1);
     rideEpochs={};trip.pause(millis());int64_t start=esp_timer_get_time();peripheralsOff();
@@ -377,7 +378,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
         }else{trialNote="Sleep interrupted or gauge unavailable. Try again.";
             if(!wakePressed && cause==ESP_SLEEP_WAKEUP_TIMER){restLater=true;restAt=now;}}
     }
-    pressed=rawButton=false;stableAt=lastButton=baudAt=now;gesture={};blockTouch=false;
+    baudAt=now;
     if(resultRest)trialNote="Check saved test results.";
     nav.enter(testNap || resultRest?View::BatteryTest:nav.lastMap);changedView();++sleepCount;
     Serial.printf("POWER resumed cause=%d err=%d gap_ms=%llu\n",int(cause),int(err),(unsigned long long)gap);powerReport();
@@ -436,7 +437,7 @@ void powerOff(){
     // Archive a copy. A cable change or write failure keeps the running ride intact.
     auto copy=trip.meter;
     if(trip.started && !copy.new_trip(millis(),archiveRide)){offAlert=badge::OffPage::SaveError;return;}
-    badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};badge::drawOff(ink);screen.paint(frame);
+    badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};badge::drawOff(ink);ui.park();screen.paint(frame);
     Serial.println("POWER user confirmed battery shutdown");peripheralsOff();
     bool sent=h752::switchOffBattery();  // sample both USB indicators again after the ink settles
     if(sent){
@@ -456,7 +457,7 @@ void splitTrip(uint32_t now){
     nav.saved(ok,had);Serial.printf("RIDE split=%s had_readings=%d\n",ok?"ok":"failed",had);
 }
 void scanTrains(uint32_t now,unsigned& sheet,bool first=false){
-    if(!triedEnds){triedEnds=true;auto p=book.serviceEnds();if(!ends.open(p.p,p.len))Serial.println("RIDE service endpoints unavailable");}
+    ++pickerEdition;if(!triedEnds){triedEnds=true;auto p=book.serviceEnds();if(!ends.open(p.p,p.len))Serial.println("RIDE service endpoints unavailable");}
     picker.update(regions,book,yearStart,size_t(yearEnd-yearStart),ends,sightings,timetable,trip,now,sheet,first,riderBetweenTables());
     junctionCount=picker.sections>1 && picker.complete?int(picker.list.total):-1;flightChoices(now,true);
 }
@@ -517,42 +518,39 @@ void apply(badge::Act action,uint32_t now){
             analogWrite(11,light.duty());Serial.printf("LIGHT saved level=%u duty=%u\n",light.level,light.duty());}
     }
 }
-void touchInput(uint32_t now){
-    if(touchPaused || now-touchAt<25)return;
-    touchAt=now;badge::Contacts contacts{};
-    auto report=touch.poll(contacts);
-    if(report==badge::PanelTouch::None)return;
-    if(report==badge::PanelTouch::Home){
-        gesture.cancel();gesture.release();nav.home();changedView();
-        Serial.printf("TOUCH home view=%u last_map=%u\n",unsigned(view),unsigned(nav.lastMap));return;
+void mapInput(const badge::Contacts& contacts){
+    if(!contacts.n){if(chartGesture.moving())manualDirty=true;chartGesture.end();touchMap=false;return;}
+    if(splash || !badge::mapView(view) || !swiss.ready() || current<0)return;
+    if(!touchMap){scrollSheet.forget();touchMap=true;}
+    bool manual=detached && manualView==view;auto camera=manual?manualPage:displayed;badge::Page moved;
+    if(chartGesture.update(contacts,camera,moved)){
+        scrollSheet.capture(base,displayed,badge::MapRows-(twoRows?badge::TripRows:0),manual);
+        if(!manual)Serial.println("MAP browse");
+        detached=true;manualView=view;manualPage=moved;manualDirty=true;
     }
-    if(report==badge::PanelTouch::Cancel){
-        if(gesture.pressed()){gesture.cancel();blockTouch=true;manualDirty|=chartGesture.moving();chartGesture.end();}return;
+}
+void pickDisplayed(unsigned i,uint32_t now){
+    auto shown=visiblePicks[i%5];nav.sheet=i;
+    if(!i){selectView(pickerParent);return;}
+    if(shown.line!=-2){if(adoptTrain(shown,now,true)){probe.report(now);selectView(pickerParent);}
+        else scanTrains(now,nav.sheet,true);}
+    else if(visibleEdition==pickerEdition)apply(badge::Act::PickTrain,now);
+}
+bool touchInput(uint32_t now){
+    badge::Contacts c;while(ui.motion(c))mapInput(c);
+    auto a=ui.take();if(a.kind==badge::UiAction::None)return false;
+    redraw=true;
+    if(a.from!=(splash?View::Sources:view))return true;
+    if(a.kind==badge::UiAction::Home){nav.home();changedView();return true;}
+    if(a.kind==badge::UiAction::S3){
+        if(view==View::Trains && a.duration<badge::Navigation::Hold){nav.sheet=a.target.i;changedView();}
+        else if(view==View::Trains && a.target.tap==badge::Tap::Train)pickDisplayed(a.target.i,now);
+        else if(view==View::BatteryTest && !testOwns && trialState!=0 && a.target.tap==badge::Tap::Menu){
+            if(a.duration>=badge::Navigation::Hold)selectView(View::Menu);else{nav.sheet=2;changedView();}
+        }else apply(nav.release(a.duration,now),now);
+        return true;
     }
-    if(report==badge::PanelTouch::Down){
-        auto p=contacts.p[0];auto t=badge::hit(splash?View::Sources:view,p.x,p.y,nav.sheet,picker.list.rows(picker.pinned.run>=0),twoRows);
-        if(testOwns)t=badge::TestStop.hit(p.x,p.y)?badge::Target{badge::Tap::TestStop}:badge::Target{};
-        bool map=!splash && badge::mapView(view) && swiss.ready() && current>=0;
-        bool manual=detached && manualView==view;
-        if(map && manual && badge::Locate.hit(p.x,p.y))t={badge::Tap::Follow};
-        if(!gesture.pressed()){
-            scrollSheet.forget();touchMap=map && t.tap==badge::Tap::Menu && p.y<badge::MapRows-(twoRows?badge::TripRows:0);
-            if(contacts.n==2 && contacts.p[1].y>=badge::MapRows-(twoRows?badge::TripRows:0))touchMap=false;
-        }
-        gesture.contact(p,t,contacts.n==1 && !blockTouch);
-        if(touchMap && !blockTouch){
-            auto camera=manual?manualPage:displayed;badge::Page moved;
-            if(chartGesture.update(contacts,camera,moved)){
-                scrollSheet.capture(base,displayed,badge::MapRows-(twoRows?badge::TripRows:0),manual);
-                if(!manual)Serial.println("MAP browse");
-                detached=true;manualView=view;manualPage=moved;manualDirty=true;gesture.cancel();
-            }
-        }
-        return;
-    }
-    if(chartGesture.moving())manualDirty=true;
-    chartGesture.end();touchMap=blockTouch=false;
-    auto t=gesture.release();if(t.tap==badge::Tap::None)return;
+    auto t=a.target;
     Serial.printf("TOUCH tap=%u item=%u\n",unsigned(t.tap),t.i);
     using badge::Tap;switch(t.tap){
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
@@ -566,21 +564,27 @@ void touchInput(uint32_t now){
         case Tap::Save:if(view==View::Confirm)apply(badge::Act::Save,now);break;
         case Tap::Row:nav.focus=badge::Choice(t.i);apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Dim:case Tap::Bright:apply(t.tap==Tap::Dim?badge::Act::Dim:badge::Act::Bright,now);break;
-        case Tap::Train:nav.sheet=t.i;apply(badge::Act::PickTrain,now);break;
+        case Tap::Train:pickDisplayed(t.i,now);break;
         case Tap::Page:
             if(view==View::Trains){unsigned n=picker.list.rows(picker.pinned.run>=0);nav.sheet=(((nav.sheet%n)/5+1)*5<n)?((nav.sheet%n)/5+1)*5:0;}
             else ++nav.sheet;
             changedView();break;
         default:break;
     }
+    return true;
 }
 void input(uint32_t now){
+    if(boot.sample(digitalRead(0)==LOW,now)){sleepNow();return;}
+    if(touchInput(now) || ui.waiting())return;
+    if(nav.timeout(now))changedView();
     while(Serial.available())switch(Serial.read()){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
         case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
-        case 'v':if(!testOwns){storageReport();Serial.printf("PANEL view=%u frames=%lu\n",unsigned(view),(unsigned long)screen.framesCompleted());}break;
+        case 'v':if(!testOwns){storageReport();auto u=ui.timing();
+            Serial.printf("PANEL view=%u frames=%lu ui_inputs=%lu ink_idle_ms=%ld page_submit_ms=%lu spinner_steps=%lu\n",
+                unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;
         case 'c':if(testOwns)break;manualClear=true;cardVisible=false;redraw=true;break;
         case 'b':trialExport();printNap();exportPower();break;
@@ -603,17 +607,6 @@ void input(uint32_t now){
         case '?':powerReport();if(!testOwns){gnssReport(now);receiverReport();}probe.report(now);
             Serial.printf("BENCH ready_storage=%u heap_free=%u psram_free=%u\n",trialStore.room(),ESP.getFreeHeap(),ESP.getFreePsram());break;
     }
-    if(nav.timeout(now))changedView();
-    if(boot.sample(digitalRead(0)==LOW,now)){sleepNow();return;}
-    touchInput(now);
-    if(now-lastButton<35)return;lastButton=now;
-    int bits=h752::readReg(h752::Expander,1);panelGood=bits<0?-1:int(bool(bits&0x40));if(bits<0)return;
-    bool down=!(bits&4);if(down!=rawButton){rawButton=down;stableAt=now;}
-    if(now-stableAt>=65 && pressed!=rawButton){pressed=rawButton;
-        if(pressed)buttonAt=now;
-        else{
-            apply(nav.release(now-buttonAt,now),now);
-        }}
 }
 void recordRide(const badge::RideReading& r){
     flightFix(r);int line=regions.active();
@@ -743,31 +736,44 @@ void gps(uint32_t now){
     if(!replay.active() && (!nmea.good || now-nmea.lastGood>7000) && now-baudAt>=3500){
         baud=baud==9600?38400:9600;Serial1.updateBaudRate(baud);baudAt=now;}
 }
+badge::HitPage hitPage(){
+    badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;
+    if(view==View::Trains)p.rows=picker.list.rows(picker.pinned.run>=0);
+    p.extra=twoRows;p.canDrag=badge::mapView(p.view) && swiss.ready() && current>=0;p.manual=detached && manualView==view;
+    p.testing=testOwns;p.canStart=trialState==0;p.canOff=offDrawn==badge::OffPage::Battery;return p;
+}
+void clearComplete(){
+    ++work.clears;refresh.reset(millis());Serial.printf("PANEL full clear + repaint (%s)\n",manualClear?"manual":"activity");
+    refreshDue=manualClear=false;
+}
 void present(uint32_t now,bool settle){
     int target=splash?-1-int(View::Sources):badge::mapView(view)?(vectorBase?vectorTarget:current):-1-int(view);
+    refreshDue|=refresh.due(now,target);
+    auto page=hitPage();auto result=ui.publish(frame,page,manualClear || refreshDue,settle);
+    if(result.cleared)clearComplete();
+    retryPage=!result.painted;if(retryPage)return;
     ++work.paints;
-    if(manualClear || refresh.due(now,target)){
-        ++work.clears;
-        // clear() whitens the glass and resets the driver's ledger. frame still holds the entire target.
-        screen.clear();screen.paint(frame);refresh.reset(millis());
-        Serial.printf("PANEL full clear + repaint (%s)\n",manualClear?"manual":"activity");manualClear=false;
-    }else if(settle)screen.paint(frame);else screen.paintLater(frame);
+    if(view==View::Trains){visibleEdition=pickerEdition;unsigned baseRow=picker.offset(),first=(page.sheet%page.rows)/5*5;
+        for(unsigned j=0;j<5;++j){unsigned i=first+j;visiblePicks[j]={};
+            if(i && i<baseRow)visiblePicks[j]={regions.active(),{}};
+            if(i>=baseRow && i-baseRow<picker.list.n){auto r=picker.row(picker.list.items[i-baseRow].key.run);if(r)visiblePicks[j]=r->train;}}}
 }
 void show(uint32_t now){
     if(splash || view==View::Sources){
         if(!cardVisible){
-            if(!book.sources(frame)){Serial.println("ATLAS map sources decode failed");ready=false;return;}
-            present(now,true);cardAt=millis();cardVisible=true;
+            ui.load(false);
+            if(!book.sources(frame)){badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};badge::header(ink,"Sources unavailable");}
+            present(now,true);cardAt=millis();cardVisible=true;redraw=false;
         }
         // Count from ink convergence. Receiver acquisition continues during the splash.
-        if(!splash || millis()-cardAt<5500)return;
+        if(!splash || millis()-cardAt<5500 || ui.occupied())return;
         bootRadioStage("splash-to-map");selectView(View::Rail);
     }
     if(view==View::BatteryTest){trialShow(now);return;}
     if(view==View::Power && offDrawn!=offState())redraw=true;
     if(!badge::mapView(view)){
-        if(view==View::Trains && !pressed && !rawButton && !gesture.pressed() && picker.due(trip,sightings,now)){
-            scanTrains(now,nav.sheet);redraw=true;}
+        if(view==View::Trains && !ui.occupied() && picker.due(trip,sightings,now)){
+            ui.load(false);scanTrains(now,nav.sheet);redraw=true;}
         if(!redraw && (view!=View::Trip || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(view==View::Menu)badge::drawMenu(ink,nav.focus,light.level,replay.active());
@@ -817,6 +823,7 @@ void show(uint32_t now){
     int call=badge::nextMapCall(plan,loc.s,model.ok?model.next:-1);
     bool changed=redraw || reframe || extra!=twoRows || !ridebook::sameRun(inkTrain,displayKey) || inkTable!=timetable.tag || inkCall!=call;
     if(changed){
+        if(!chartGesture.moving())ui.load(false);
         uint32_t renderStart=millis();++work.bases;
         {
             badge::CardInk ink{base,{faces[0],faces[1],faces[2]}};uint32_t started=millis();
@@ -911,16 +918,23 @@ void setup(){
     screen._config.i2c.wire=&Wire;screen.setAutoShutdown(false);screen.setIdleTimeout(5);
     bootRadioStage("before-panel");if(!screen.begin()){Serial.println("ATLAS display init failed");return;}
     screen.clear();refresh.reset(millis());bootRadioStage("after-clear");
-    loadTrial();if(flight.resume())flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
+    if(!ui.begin()){Serial.println("ATLAS input allocation failed");return;}
+    ui.load(false);loadTrial();if(flight.resume())flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }
-void loop(){uint32_t now=millis();if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){gnssReport(now);if(sleepCount)powerReport();}}
+void loop(){uint32_t now=millis();if(ready){
+        input(now);
+        if(retryPage && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
+        if(redraw && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
+    }
+    if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){gnssReport(now);if(sleepCount)powerReport();}}
     if(ready){
         if(testOwns){trialUart(now);trialStep(now);}
-        else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));junctionVote(now);}
-        input(millis());now=millis();
+        else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));if(!ui.waiting())junctionVote(now);}
+        now=millis();
         if(testNapNext && view==View::BatteryTest){testNapNext=false;sleepNow(false,true);return;}
         if(restLater && view==View::BatteryTest && now-restAt>=60000){
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
-        if(now-lastTick>=40){lastTick=now;show(now);}
+        if(now-lastTick>=40 && !ui.waiting()){lastTick=now;show(now);
+            if((refreshDue || manualClear) && !testOwns && ui.clearIdle())clearComplete();}
     }delay(1);}
 #endif

@@ -25,7 +25,7 @@ static void labelRules(){
     std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};Page p{0,0,40,0,1,0,0,0,0};SheetStats s{};
     auto list=[&](auto label){auto put=[&](int x,int y,int k,const char* name){label(worldAt(p,x,y),k,230,(const uint8_t*)name,strlen(name));};
         put(100,300,1,"Town");put(117,300,2,"Hill behind town");put(310,600,2,"Tall");put(310,600,2,"Short");
-        put(100,500,2,"Unknown");put(500,35,2,"Behind crosshair");put(250,915,2,"In footer");};
+        put(100,500,2,"Unknown");put(500,35,2,"Behind crosshair");put(250,915,2,"In footer");put(16,46,2,"Behind spinner");};
     std::vector<std::string> seen;sheetLabels(list,ink,p,true,s,[&](unsigned,HitRect,HitRect,const char* name){seen.emplace_back(name);});
     assert((seen==std::vector<std::string>{"Town","Tall","Unknown"}));assert(s.summits==2);
     auto bit=[&](int x,int y){return ink.fb[(539-x)*120+y/8]&(128>>(y%8));};

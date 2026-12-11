@@ -35,8 +35,8 @@ const char* trialHint(char (&msg)[64]){
 }
 bool restoreLoads(){
     scheduleLoad.stop();bool ok=loads.stop();
-    if(panelPaused){screen.powerOn();screen.setIdleTimeout(5);panelPaused=false;}
-    if(touchPaused){ok&=touch.begin();touchPaused=false;}return ok;
+    if(panelPaused){screen.powerOn();screen.setIdleTimeout(5);ui.panelOff(false);panelPaused=false;}
+    if(touchPaused){ok&=touch.begin();ui.touchEnabled(true);touchPaused=false;}return ok;
 }
 void restoreTrial(){
     bool hardware=restoreLoads();
@@ -100,7 +100,7 @@ void startLoad(){
     if(cfg.gps)btst::Peripherals::deselect();else{trialListen(false);btst::Peripherals::releasePins();}
     if(!gpsPower(cfg.gps)){trialFault("Shared GPS supply check failed.");return;}
     badge::LightLevel level;level.restore(cfg.light);analogWrite(11,level.duty());
-    if(load==btst::TouchOff){touch.sleep();touchPaused=true;gesture={};}
+    if(load==btst::TouchOff){ui.touchEnabled(false);touch.sleep();touchPaused=true;}
     trialListen(cfg.gps);if(!uartMuted)while(Serial1.available())Serial1.read();trialNmea={};listenAt=millis();
     int err=loads.start(load);trialStage.reference=loads.reference;trialStage.cpu=getCpuFrequencyMhz();
     if(load==btst::Schedule && !scheduleLoad.start(yearStart,size_t(yearEnd-yearStart)))err=-107;
@@ -166,7 +166,7 @@ void trialShow(uint32_t now){
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};char msg[64];
         bool pending=trialHead.valid() && !trialHead.closed;
         badge::drawTrial(ink,pending && trialNext?trialRun.result:trialLast,trialSleep,nav.sheet%3,!state,trialHint(msg),pending,pending?trialNext:0);
-        present(now,true);trialState=state;redraw=false;
+        trialState=state;present(now,true);redraw=false;
         Serial.printf("BT2 screen ready source=%d frames=%lu\n",state,(unsigned long)screen.framesCompleted());return;
     }
     if(trialRun.result.rows[trialRun.step].skipped)return;
@@ -183,6 +183,6 @@ void trialShow(uint32_t now){
     bool clear=load==btst::Clear && age/15000!=clearBucket;clearBucket=age/15000;
     if(clear)manualClear=true;
     if(f.paint || clear)present(now,f.base && (age<1000 || load==btst::PanelOff));
-    if(f.base && load==btst::PanelOff){screen.setIdleTimeout(0);screen.powerOff();panelPaused=true;}
+    if(f.base && load==btst::PanelOff){ui.panelOff(true);screen.setIdleTimeout(0);screen.powerOff();panelPaused=true;}
     redraw=false;
 }

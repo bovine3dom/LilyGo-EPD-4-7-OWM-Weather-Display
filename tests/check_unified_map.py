@@ -15,7 +15,7 @@ def run(tmp):
     from compress_book import compress
     compress(APP);obj=tmp/'book.o';subprocess.run(['ld','-r','-b','binary','book_flash.bin','-o',obj],cwd=APP,check=True)
     def test(name,source,argv):
-        exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz','-o',exe],cwd=ROOT,check=True)
+        exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz','-o',exe],cwd=ROOT,check=True)
         subprocess.run([exe,*argv],check=True)
     test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
     test('field-radio','test_field_radio.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin'])
@@ -31,6 +31,7 @@ def run(tmp):
     test('choice','test_rail_identify.cpp',[])
     test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])
     test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin'])
+    test('feedback','test_page_feedback.cpp',[tmp])
     test('menu','test_rail_menu.cpp',[APP/'book.bin',tmp,APP/'travel.bin',APP/'year.bin'])
 
 
@@ -47,6 +48,7 @@ def preview(tmp,dest):
     font.draw(out,(8,4),'Walensee reference');font.draw(out,(556,4),'Shared device map');small.draw(out,(8,1000),'Same centre, bearing and 40 m/pixel. Device framebuffer at right.')
     small.draw(out,(8,1021),'© OpenStreetMap contributors · GeoNames · Copernicus DEM');out.save(dest/'unified-walensee.png')
     # The menu capture uses the real Spleen metrics and the same bounds checks as the badge.
+    Image.open(tmp/'loading-terrain.pbm').save(dest/'loading-terrain.png')
     Image.open(tmp/'gps-replay-menu.pbm').save(dest/'scenic-menu.png')
     Image.open(tmp/'picker-ir26.pbm').save(dest/'picker-ir26.png')
     Image.open(tmp/'picker-ponente.pbm').save(dest/'picker-ponente.png')

@@ -51,6 +51,16 @@ The previous portrait image, `portrait-20261210T093755Z-f4cbff`, is available fo
 
 ## Controls
 
+**Page feedback (candidate build).** Touch a row to see its border flash. Release to open it. A [small wheel at the upper left](../../examples/field-atlas/switzerland/loading-terrain.png) turns while the map or the train list loads. The wheel disappears when the new page settles. A slow automatic map redraw also shows the wheel. The train marker and map gestures keep their usual updates.
+
+The [input task](src/panel_ui.h) reads the touch controller and S3. It runs above the map and timetable task in the [ESP32-S3 scheduler](https://docs.espressif.com/projects/esp-idf/en/v4.4.4/esp32s3/api-reference/system/freertos.html). It draws feedback on a copy of the last complete page. The application opens the selected page after the panel driver reports that the first flash has settled. The input task checks the wheel every 200 ms during a load. An active full clear finishes its waveform first. Input received during that clear takes priority when the waveform ends.
+
+To check the physical display after the Davos ride export:
+
+1. Open the main menu. Touch **Terrain map**. Check the row border, the wheel, then the finished terrain. Tap the round touch key to return.
+2. Open **Matching trains**. Check that the wheel turns during the search. Return to the map and drag it. Lift your finger to keep the new position. Tap the crosshair to resume tracking.
+3. Send `v` over serial. `ink_idle_ms` measures the time from the accepted input to the first driver idle report. `page_submit_ms` measures the time from acceptance to the completed page submission. `spinner_steps` counts animation steps since boot.
+
 | Action | Result |
 | --- | --- |
 | Start the board | See the map sources, then the live GPS map. The receiver can acquire a fix during startup. |

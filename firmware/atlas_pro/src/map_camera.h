@@ -18,7 +18,6 @@ inline Page followPage(field::Pose p,field::V ahead,bool terrain,const Page* pri
     auto centre=p.p+d*(terrain?0:160*scale);
     return {int32_t(lroundf(centre.x)),int32_t(lroundf(centre.y)),scale,d.x,d.y,0,0,0,0};
 }
-inline constexpr HitRect Locate{474,6,60,60};
 class MapGesture {
     Contacts start{};Page initial{};bool moved=false;
     static field::V mid(const Contacts& c){return c.n==1?field::V{float(c.p[0].x),float(c.p[0].y)}:

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <Arduino.h>
-#include <Wire.h>
+#include <esp32-hal-i2c.h>
 #include <nvs.h>
 #include <driver/gpio.h>
 #include "touch_ui.h"
@@ -11,14 +11,11 @@ namespace badge {
 class PanelTouch : public TouchReport {
     static constexpr int Reset=9,Irq=3;uint8_t addr=0x5d;unsigned w=0,h=0;
     bool read(uint16_t reg,uint8_t* dst,uint8_t n){
-        Wire.beginTransmission(addr);Wire.write(uint8_t(reg>>8));Wire.write(uint8_t(reg));
-        if(Wire.endTransmission(false)!=0 || Wire.requestFrom(addr,n)!=n)return false;
-        for(unsigned i=0;i<n;++i)dst[i]=Wire.read();
-        return true;
+        uint8_t cmd[]={uint8_t(reg>>8),uint8_t(reg)};size_t got=0;
+        return i2cWriteReadNonStop(0,addr,cmd,2,dst,n,40,&got)==ESP_OK && got==n;
     }
     bool write(uint16_t reg,uint8_t v){
-        Wire.beginTransmission(addr);Wire.write(uint8_t(reg>>8));Wire.write(uint8_t(reg));Wire.write(v);
-        return Wire.endTransmission()==0;
+        uint8_t cmd[]={uint8_t(reg>>8),uint8_t(reg),v};return i2cWrite(0,addr,cmd,sizeof(cmd),40)==ESP_OK;
     }
 public:
     bool begin(){
