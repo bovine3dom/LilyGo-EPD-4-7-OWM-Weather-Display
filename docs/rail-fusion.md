@@ -15,6 +15,28 @@ Use one display train: the rider's choice, the identified service, or the best s
 
 The [implementation](../tools/ridebook/rail_fusion.hpp) keeps up to 16 candidate models. It fits delay from the measured ride history when the anchor or candidate list changes. Once per second it checks the spread; between checks it evaluates the chosen trajectory at display time. Repainting, sleeping, or reading the predicted position supplies no new measurement. The weights and uncertainty limits are engineering settings. They need calibration on independent journeys.
 
+## Next inputs: a rough fix and a rider hint
+
+Keep the original time, source, uncertainty and ride ID with each observation. A weak measured position can restrict several possible trains at its observation time. An estimated position from the receiver and a complete RF blackout describe receiver state. Keep them as separate observation types. Use one receiver epoch once. A lost fix and a fade from that same epoch share a cause. On the SD card, append observations in time order. In RAM, keep the recent window and summaries of earlier delay and station evidence. Clear the active hints on a trip reset.
+
+The present NMEA parser caps its HDOP-based position error at 40 m. The recorder also has a narrow rail alignment test. Keep that test for measured station stops. Give coarse positions their own uncertainty and route search. The [host passage trial](../tools/ridebook/coarse_passage.py) intersects a measured error circle with **all** parts of a candidate's railway. It compares each intersection with scheduled time, including station dwell. Two passes of a loop give two distinct timing intervals. For a synthetic 160 km/h service, a 1 km radius contributes 22.5 seconds of along-track timing uncertainty in each direction. The timetable's running-time error adds to that spatial term. Near a platform, the possible passage spans the arrival and departure. This trial runs on the host.
+
+Proposed rider controls belong under **Trip details**. Offer **Boarded at**, **Getting off at** and **Delay** independently. Match the rider's stops in travel order, including stops within a through service. A missing section gives an unknown result. Use the existing [station hint search](../tools/ridebook/station_hint.py): lowercase accepts either case, plain letters accept accents, and matching station names rank by longest served route as in *departures*. With an empty query, offer nearby stations first. For delay, offer **On time**, **+5**, **+15**, **+30** and **+60 min**, with an early option and a clear action. Apply a delay hint once at the entry time with a range. Extend candidate search around that delay so a train an hour late can enter the list. A correction replaces the old hint and replays the measured history. Station dwell and speed statistics continue to use measured inputs.
+
+The [rider hint trial](../tools/ridebook/ride_hint_trial.py) accepts names or station IDs. It runs offline on the host. For example, `arthgold` offers Arth-Goldau and Arth-Goldau RB. Select the intended station. It checks the ordered passenger calls in each original dated trip. With one station, it uses the appropriate service terminal for the other end. It keeps repeated visits and shows how many services tie. A signed delay hint gives a time range at its original entry time. The score grows softer as that observation ages. The trial lists services that support the supplied stops; the automatic matcher remains separate. The next firmware step is to add these optional controls and combine their scores with the independent observation log.
+
+```sh
+python tools/ridebook/ride_hint_trial.py "$CACHE" --board 'Arth-Goldau' --alight Locarno \
+  --at 2026-12-11T13:30:00+01:00 --delay-min 0 \
+  --ranks "$HOME/projects/departures/make_station_list/friendly_stations_with_distance.json"
+python tools/ridebook/coarse_passage.py 20261213 'IC 633' --line Ponente \
+  --at 2026-12-13T11:00:00+01:00 --fix 7.784 43.826 --radius 1000
+```
+
+The first example gives two equally compatible trains at 13:30: **IR26 2319** and **IR46 2421**. Both serve the rider's stops in order and could be carrying the rider on time. A second replay with a one-hour delay hint between Milano and Ventimiglia kept **IC 633** in the list at 11:57, after its published 11:04 arrival.
+
+The second command places a synthetic 1 km circle around Sanremo. Its scheduled passages imply **17.3 to 20.6 minutes late** under the leg interpolation model. A candidate on another track gets its own comparison. Platform identity and measured dwell each need separate evidence.
+
 ## Research and choice of model
 
 [Heirich, *Bayesian Train Localization with Particle Filter, Loosely Coupled GNSS, IMU, and a Track Map*](https://elib.dlr.de/104268/1/2016_TrainLocalization_Heirich_HindawiJournal.pdf) keeps alternative track paths and uses a Kalman filter for continuous motion within a path. This separation is useful at a junction: the average of two track positions can fall between the tracks. That experiment had a train-mounted IMU. The badge has neither its measured odometry nor its reported accuracy.
