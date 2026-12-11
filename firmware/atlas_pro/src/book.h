@@ -39,7 +39,7 @@ public:
     Part diagnostic(const char* tag){return section(tag);}
     bool begin(){
         vert=lookup("VERT","ZVRT",700000);edges=lookup("EDGE","ZEDG",800000);bins=section("BINS");refs=lookup("EIDS","ZIDS",500000);proj=section("PROJ");
-        route=section("PATH");pages=section("PRT2");images=section("IMGS");font=section("FONT");demo=section("DEMO");ridx=section("RIDX");
+        route=section("PATH");pages=section("PRT2");images=section("IMGS");font=section("FONT");demo=section("DEMO");ridx=lookup("RIDX","ZRIX",150000);
         size_t n=vert.len/8,m=edges.len/9;
         if(!n || !m || !bins.len || !refs.len || route.len<24 || bool(pages.len)!=bool(images.len) || pages.len%sizeof(Page) || ridx.len/8+1!=route.len/12 || font.len!=95*16 || demo.len!=4 || proj.len!=32)return false;
         offsets=(uint32_t*)ps_calloc(n+1,4);adj=(uint32_t*)ps_malloc(2*m*4);auto fill=(uint32_t*)ps_malloc(n*4);
