@@ -9,9 +9,9 @@ namespace badge::card {
 // This session owns the shared SPI bus only during a finished basemap redraw. The marker uses the framebuffer.
 class TerrainCard {
     BYTE raw=0xff,proxy=0xff;bool bus=false,front=false,data=false,tried=false,attempted=false,failed=false;
-    char drive[4]={'0',':','/',0};FATFS fs{};FIL a{},b{},track{};ObjectRef trackRef{};CardTracks rails;RegionalRelief regions;
+    char drive[4]={'0',':','/',0};FATFS fs{};FIL a{},b{},track{};ObjectRef trackRef{},sceneryRef{};CardTracks rails;CardScenery overlay;RegionalRelief regions;
     struct Cursor {FIL f{};TerrainCard* card=nullptr;bool open=false;};Cursor cursors[4];
-    uint32_t cut=0,gen=0,lastTry=0,ioMs=0,reads=0,bytes=0;
+    uint32_t cut=0,gen=0,lastTry=0,ioMs=0,reads=0,bytes=0,sceneryLimit=0;
     static constexpr int CS=12,Lora=46;
     void closeFiles(){regions.remove();for(auto& c:cursors)if(c.open){f_close(&c.f);c.open=false;}if(data)f_close(&b);if(front)f_close(&a);front=data=false;}
     void unmount(){closeFiles();if(proxy!=0xff){f_mount(nullptr,drive,0);ff_diskio_unregister(proxy);proxy=0xff;}}
@@ -56,7 +56,7 @@ class TerrainCard {
             if(front && f_size(&a)==r.bytes){failed=false;cut=r.bytes;
                 if(terrain.europe.open({this,r.bytes,get})){
                     // Index and payload have separate cursors. FAT can advance each cursor along its cluster chain.
-                    data=f_open(&b,path,FA_READ)==FR_OK;if(data){cut=terrain.europe.payloadOffset();gen=r.gen;trackRef=r.track;detailed=detail(r.regions,terrain);
+                    data=f_open(&b,path,FA_READ)==FR_OK;if(data){cut=terrain.europe.payloadOffset();gen=r.gen;trackRef=r.track;sceneryRef=r.scenery;detailed=detail(r.regions,terrain);
                         terrain.europe.bounds(bounds.west,bounds.south,bounds.east,bounds.north);return true;}
                     terrain.europe.remove();}}
             closeFiles();}
@@ -75,6 +75,14 @@ public:
             for(unsigned i=0;i<layout.n;++i){if(layout.volumes[i].fs==Fs::Fat && mount(layout.volumes[i],terrain)){
                 known=true;ioMs=millis()-now;return true;}unmount();}}
         release();known=detailed=false;bounds={};Serial.println("SDTERRAIN state=flash");return false;
+    }
+    CardScenery* scenery(const Page& p){
+        if(!data || !sceneryRef.bytes || failed || ioMs>=3500)return nullptr;
+        sceneryLimit=std::min(3500u,ioMs+1300u); // Keep time in this frame for the railway.
+        char path[110];object(path,sceneryRef);if(f_open(&track,path,FA_READ)!=FR_OK)return nullptr;
+        auto get=[](const void* ctx,size_t at,void* out,size_t n){auto& m=*(TerrainCard*)ctx;return m.ioMs<m.sceneryLimit && m.read(m.track,at,out,n);};
+        bool ok=f_size(&track)==sceneryRef.bytes && overlay.prepare<SheetInk>({this,sceneryRef.bytes,get},p);f_close(&track);
+        Serial.printf("SDSCENERY tiles=%u bytes=%u complete=%u\n",overlay.tiles,overlay.bytes,unsigned(ok));return ok?&overlay:nullptr;
     }
     unsigned paintRails(CardInk& ink,const Page& p){
         if(!data || !trackRef.bytes || failed || ioMs>=4500)return 0;

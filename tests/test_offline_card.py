@@ -34,15 +34,17 @@ class Offline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             base=Path(d);stage=base/'stage';target=base/'scratch';stage.mkdir();target.mkdir()
             note=base/'note';note.write_text('Source credits');r=base/'terrain';r.write_bytes(b'grid')
-            ride=target/'ride';ride.write_bytes(b'ride');layers={'europe-terrain':r,'terrain-credits':note}
+            scenery=base/'scenery-note';scenery.write_text('GeoNames / Natural Earth / OpenStreetMap')
+            ride=target/'ride';ride.write_bytes(b'ride');layers={'europe-terrain':r,'terrain-credits':note,'scenery-credits':scenery}
             install(stage,layers);self.assertEqual(copy_edition(stage,target,1),1)
             self.assertEqual(list(target.iterdir()),[ride])
             with self.assertRaises(ValueError):copy_edition(stage,target,5,True)
             with self.assertRaises(ValueError):copy_edition(stage,stage,1,True)
             self.assertEqual(copy_edition(stage,target,1,True),1);self.assertEqual(copy_edition(stage,target,1,True),1)
             self.assertEqual(editions(stage/'FIELDATLAS')[0][2],editions(target/'FIELDATLAS')[0][2])
-            alias,=(target/'FIELDATLAS/credits').glob('*.txt');self.assertEqual(alias.read_bytes(),note.read_bytes())
-            alias.write_text('keep');self.assertRaises(ValueError,copy_edition,stage,target,1,True)
+            credits=target/'FIELDATLAS/credits';alias,=credits.glob('Mapterhorn-*.txt');self.assertEqual(alias.read_bytes(),note.read_bytes())
+            places,=credits.glob('Scenery-*.txt');self.assertEqual(places.read_bytes(),scenery.read_bytes())
+            places.write_text('keep');self.assertRaises(ValueError,copy_edition,stage,target,1,True)
             self.assertEqual(ride.read_bytes(),b'ride')
     def test_full_card_and_profile_evidence(self):
         with tempfile.TemporaryDirectory() as d:

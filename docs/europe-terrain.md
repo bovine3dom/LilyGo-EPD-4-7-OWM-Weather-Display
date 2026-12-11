@@ -9,7 +9,7 @@
 
 * The grid covers **25° W to 48° E, 34° N to 72° N**, the same window as the rail edition. It includes Britain, Ireland, Scandinavia, the Alps and the Ligurian coast. Terrain coverage follows the elevation source. An empty source tile stays unknown. An encoded sea-level tile keeps its zero height.
 * The badge draws **200 m contours and one-bit slope hatching**. At the close station scale, it draws the hatching. At country scale, it draws the railway overview. Drag, pinch or rotate to inspect terrain. After a gesture, the reader loads the tiles for the new view. Marker-only updates reuse the basemap.
-* The finer Swiss and Riviera flash layers have first priority where present. Elsewhere, the card supplies heights and can draw the European railway when the viewport has no field track. A measured fix outside the field chart can centre the terrain view. The rail overlay supplies drawing geometry. Service identification and rail snapping still use the field data. Named summits and detailed shorelines also have their own field layers.
+* The finer Swiss and Riviera flash layers have first priority where present. Elsewhere, the card supplies heights and can draw the European railway when the viewport has no field track. A measured fix outside the field chart can centre the terrain view. The rail overlay supplies drawing geometry. Service identification and rail snapping still use the field data. Edition 6 keeps named summits and shorelines in the field layers. The [European scenery layer](europe-scenery.md) supplies water and GeoNames labels for the wider chart.
 * The files work offline. The badge reads the active edition when it needs a map. Charging and the passage of time leave the edition unchanged.
 
 ## Compare the card with the field map
@@ -20,7 +20,7 @@ The host used the H752 renderer, its font and its 540 × 920 map area. The flash
 
 ## Field detail across Europe
 
-Use the [Swiss and Riviera field map](../examples/field-atlas/switzerland/README.md#explore-the-scenery) as the visual reference. It has a mostly 192 m base, selected **96 m elevation grids**, and separate **32 m close-view shade** along selected railways. Both it and the baseline draw 200 m contours. Edition 5 used zoom 8 to make a small first continental pack. The detailed build uses 96 m heights and 32 m close shade **throughout the European map window**, including Britain and Ireland and land away from the track. Lake and river edges, towns and named summits need their own vector layers.
+Use the [Swiss and Riviera field map](../examples/field-atlas/switzerland/README.md#explore-the-scenery) as the visual reference. It has a mostly 192 m base, selected **96 m elevation grids**, and separate **32 m close-view shade** along selected railways. Both it and the baseline draw 200 m contours. Edition 5 used zoom 8 to make a small first continental pack. The detailed build uses 96 m heights and 32 m close shade **throughout the European map window**, including Britain and Ireland and land away from the track. The [scenery pack](europe-scenery.md) adds the separate lake, river and label vectors.
 
 Use card space to reduce work during a redraw. The detailed build stores close-view slope tones and two sets of simplified contour lines. Group nearby terrain and line data in consecutive blocks. Keep geographical coordinates for free rotation. Compare time to the first finished view and time after a second pan on the physical card. A marker update on a fixed basemap should use the existing framebuffer.
 

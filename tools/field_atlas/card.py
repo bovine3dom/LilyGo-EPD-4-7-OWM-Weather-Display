@@ -95,12 +95,16 @@ def copy_edition(source,mount,generation,apply=False):
     root=source/'FIELDATLAS';ed=editions(root)
     if not ed or ed[0][0]!=generation:raise ValueError('Check the requested source edition and all its objects')
     layers={k:object_at(root,v['sha256']) for k,v in ed[0][2]['layers'].items()}
-    note=layers.get('terrain-credits');alias=None
-    if note:
-        alias=mount/'FIELDATLAS'/'credits'/('Mapterhorn-'+note.stem+'.txt')
-        if alias.exists() and digest(alias)!=note.stem:raise ValueError('Recover the existing credit file first')
+    notes=[]
+    for key,label in (('terrain-credits','Mapterhorn'),('scenery-credits','Scenery')):
+        note=layers.get(key)
+        if note:
+            alias=mount/'FIELDATLAS'/'credits'/(label+'-'+note.stem+'.txt')
+            if alias.exists() and digest(alias)!=note.stem:raise ValueError('Recover the existing credit file first')
+            notes.append((note,alias))
     gen=install(mount,layers,dry=not apply)
-    if apply and alias and not alias.exists():
+    for note,alias in notes:
+        if not apply or alias.exists():continue
         alias.parent.mkdir(exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=alias.parent,suffix='.part',delete=False) as t:tmp=Path(t.name)
         try:

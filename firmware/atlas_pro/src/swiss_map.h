@@ -4,6 +4,7 @@
 #include "map_camera.h"
 #include "terrain_draw.h"
 #include "lake_shapes.h"
+#include "card_scenery.h"
 #include "trip_screens.h"
 
 namespace badge {
@@ -95,7 +96,7 @@ inline int nextMapCall(const ridebook::RunPlan& q,float chain,int prediction){
 inline bool overlaps(HitRect a,HitRect b){return a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;}
 // Place the service calls first. The ordinary map supplies settlements, stations and summits.
 // Keep accepted text and symbols separate so another label can use a gap between them.
-template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed){
+template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed,bool sparseTowns=false){
     SheetInk ink{c};HitRect occupied[3+2*64];Point peaks[64];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;
     occupied[used++]={4,4,125,28};occupied[used++]=Spinner;if(detached)occupied[used++]=Locate;
     constexpr int safe=MapRows-TripRows-3;bool country=p.scale>=160;
@@ -106,7 +107,7 @@ template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Pa
     };
     list([&](field::V a,unsigned kind,unsigned rank,const uint8_t* s,unsigned n){
         if(out.names==64 || (kind<2 && ((country && (kind!=1 || rank<201)) ||
-            (p.scale>22 && kind==1 && rank<163) || (!country && p.scale>=12 && out.names>=23))))return;
+            (p.scale>22 && kind==1 && rank<163 && (!sparseTowns || out.names>=10)) || (!country && p.scale>=12 && out.names>=23))))return;
         auto uv=p.pixel(a);if(uv.x<4 || uv.x>535 || uv.y<4 || uv.y>safe-4)return;
         for(unsigned i=0;i<out.names;++i)if(lengths[i]==n && !memcmp(shown[i],s,n))return;
         bool call=kind==ServiceStop;
@@ -141,7 +142,8 @@ template<class F> void mapNames(const SwissGraph& g,const Page& p,const LakeShap
     g.labels([&](field::V a,unsigned k,unsigned rank,const uint8_t* s,unsigned n){if(k==2 && !water)names();label(a,k,rank,s,n);});if(!water)names();
 }
 using ExtraTrack=unsigned (*)(CardInk&,const Page&);
-inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false,Terrain* dem=nullptr,LakeShapes* lakes=nullptr,CloseRelief* close=nullptr,const ServiceLabels& service={},ExtraTrack extra=nullptr){
+using ExtraScenery=CardScenery* (*)(const Page&);
+inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false,Terrain* dem=nullptr,LakeShapes* lakes=nullptr,CloseRelief* close=nullptr,const ServiceLabels& service={},ExtraTrack extra=nullptr,ExtraScenery scenery=nullptr){
     c.clear();SheetInk ink{c};SheetStats out{};
     if(!g.ready())return out;
     bool country=p.scale>=160;
@@ -163,14 +165,21 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
     }
     bool polygons=false;
     if(!fast && lakes && lakes->count){
-        int X=int(floorf((p.x*p.uy-p.y*p.ux)/p.scale))-270,Y=int(floorf(-(p.x*p.ux+p.y*p.uy)/p.scale))-MapRows/2;
-        polygons=lakes->fill(p,[&](int x,int y){int row=Y+y;ink.dot(x,y,!country && row%13==0 && fmodi(X+x+row/13*7,31)<3);})>0;
+        WaterPattern water(p);polygons=lakes->fill(p,[&](int x,int y){ink.dot(x,y,water.black(x,y));})>0;
         lakes->visit(p,[&](auto point,unsigned k,unsigned n,const uint8_t*,unsigned){auto a=p.pixel(point(k));for(unsigned i=1;i<n;++i){auto b=p.pixel(point(k+i));ink.segment(a,b);a=b;++out.water;}},true);
     }
     g.sceneryLines(centre.x-rx,centre.y-ry,centre.x+rx,centre.y+ry,country,[&](field::V a,field::V b,unsigned kind){
         if(kind==3){if(!out.tiles && p.scale<=85){ink.segment(p.pixel(a),p.pixel(b),1,2);++out.contours;}}
         else if(kind==1 || !polygons){ink.segment(p.pixel(a),p.pixel(b),1,kind==1 && p.scale>=12);++out.water;}
     });
+    CardScenery* overlay=nullptr;bool cardNames=false;
+    if(!fast && scenery){
+        bool named=false;g.labels([&](field::V a,unsigned k,unsigned,const uint8_t*,unsigned){if(!named && k<2){auto z=p.pixel(a);
+            named=z.x>=4 && z.x<=535 && z.y>=4 && z.y<=MapRows-TripRows-7;}});
+        if(!named || (!out.water && !polygons))overlay=scenery(p);
+        if(overlay && !out.water && !polygons)out.water=overlay->paint(ink,p);
+        cardNames=overlay && !named;
+    }
     auto railPass=[&](bool casing){g.window(centre.x-rx,centre.y-ry,centre.x+rx,centre.y+ry,[&](int id){
         auto e=g.edge(id);if(p.scale>=15 && (e.flags&6))return;
         auto a=p.pixel(g.node(e.a)),b=p.pixel(g.node(e.b));
@@ -183,8 +192,10 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
     if(!fast && p.scale<12)g.labels([&](field::V a,unsigned k,unsigned,const uint8_t*,unsigned){if(!k){auto u=p.pixel(a);
         if(u.x>=4 && u.x<536 && u.y>=4 && u.y<MapRows-TripRows-4)ink.station(int(lroundf(u.x)),int(lroundf(u.y)));}});
     if(!fast || service.plan.n)sheetLabels([&](auto label){
-        if(fast)service.visit(label);else mapNames(g,p,polygons?lakes:nullptr,label,service);
-    },c,p,detached,out,[](unsigned,HitRect,HitRect,const char*){});
+        if(fast)service.visit(label);
+        else if(cardNames){service.visit(label);overlay->labels(p,label);}
+        else mapNames(g,p,polygons?lakes:nullptr,label,service);
+    },c,p,detached,out,[](unsigned,HitRect,HitRect,const char*){},cardNames);
     if(detached)ink.locator();
     scaleNorth(c,p);return out;
 }
