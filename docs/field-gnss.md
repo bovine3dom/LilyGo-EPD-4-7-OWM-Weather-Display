@@ -46,6 +46,16 @@ Look at `four_at_25_without_fix` first. It selects navigation reports taken near
 
 `position_states_by_nearby_gga_quality` compares the binary solution with the nearby NMEA report. The outer key is GGA quality. The inner keys are position states. Check for state 6 or 7 under GGA quality 0. `receiver_uptime` shows the receiver and badge clocks together. A drop in receiver uptime between two reports in the same badge boot can indicate a receiver restart. The tool accounts for clock wrap and compares adjacent reports up to 15 minutes apart. On a laptop capture, `unchanged_panel_light_off_no_fix_s` gives the longest observed interval with a steady frame count, the frontlight off and GGA quality 0. A gap over 16 seconds ends the interval.
 
+### Estimate a track interval with fewer satellites
+
+The 20-minute test at the flat gave 17 GPS channel reports. Four had zero satellites with both a valid distance and an orbit-based prediction. Seven had one. **Six had two in the same report.** The log holds the counts. To use a pair for positioning, collect the satellite IDs, the two distance values and the time of measurement.
+
+A known 3D railway path reduces the search to distance along the track. Two GPS distances from the same receiver epoch share a receiver clock error. Subtract the corrected distances and compare their difference with the difference predicted at each plausible track point. Keep the sections of track that fit within the measurement and map uncertainty. Curves, junctions and poor satellite geometry can leave several sections or the entire search area. The last fix, the timetable and observed tunnel passages supply the prior. At the flat the on-train assumption does not apply. See [Siebler and Sand, DLR](https://elib.dlr.de/103201/1/PID4078967_pre.pdf) for the track and clock model.
+
+**Next receiver test:** Request [CASIC](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf) `NAV-PV` (§2.7.4). It can report rough coordinates (state 2) and horizontal error variance. Record the state and age with the coordinates. State 1 is an external input; state 3 holds the previous position. Both repeat earlier information. During the flat check all 18 status replies had state 1.
+
+Test `RXM-MEASX` and `RXM-SVPOS` (§2.9.1–2) for support on this receiver. They describe measured distances, satellite positions and satellite clocks. Match satellite IDs and epochs before scoring an interval. Start with GPS pairs to keep one receiver clock bias. The protocol allows payloads up to 1,040 and 1,552 bytes respectively; the current survey reader accepts 512. Validate the reader with complete frames. First record a ride with full fixes. Hide each fix from the estimator and keep two ranges. Compare the resulting track intervals with the hidden fixes and with the timetable alone. Keep this experiment separate from the live marker and measured dwell.
+
 ## Compare the same trip
 
 Run the [portal tool](../tools/ridebook/tunnel_windows.py) with the files already in the repository. Example for the public southbound mountain service:
