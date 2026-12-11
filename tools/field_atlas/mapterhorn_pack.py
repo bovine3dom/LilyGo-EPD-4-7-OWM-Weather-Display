@@ -43,7 +43,7 @@ def raster(x,y):
         return heights(image.convert('RGBA'))
 
 
-def sample(u,v):
+def sample(u,v,quantise=True):
     # u and v are continuous pixel indices relative to pixel centres. Fetch a small rectangular mosaic per strip.
     ix=np.floor(u).astype('int64');iy=np.floor(v).astype('int64');x=ix.min()//512;y=iy.min()//512
     xx=(ix.max()+1)//512;yy=(iy.max()+1)//512
@@ -53,6 +53,7 @@ def sample(u,v):
     for i,wx in enumerate((1-fx,fx)):
         for j,wy in enumerate((1-fy,fy)):
             h=mosaic[iy+j,ix+i];weight=wx*wy;good &= np.isfinite(h)|(weight<1e-12);value+=np.nan_to_num(h)*weight
+    if not quantise:return np.where(good,value,np.nan).astype('<f4')
     return np.where(good,np.floor(value/4+.5),VOID).astype('<i2')
 
 

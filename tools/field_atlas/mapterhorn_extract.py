@@ -61,7 +61,7 @@ def ranges(pairs):
     if group:yield start,end,group
 
 
-def run(dest,bbox,zoom,fetch,budget):
+def run(dest,bbox,zoom,fetch,budget,pin=None):
     dest.mkdir(parents=True,exist_ok=True);s=Source();h=deserialize_header(s.get(0,127));box=source_box(bbox,zoom)
     if h['internal_compression']!=Compression.GZIP or h['tile_type']!=TileType.WEBP or h['tile_compression']!=Compression.NONE or not h['min_zoom']<=zoom<=h['max_zoom']:raise ValueError('Unexpected PMTiles edition')
     info=json.loads(s.small('download_urls.json',512000));record=next(t for t in info['items'] if t['url']==URL)
@@ -69,6 +69,8 @@ def run(dest,bbox,zoom,fetch,budget):
     credits=s.small('attribution.json',1000000);rows=json.loads(credits)
     if not rows or not all('license' in r and 'producer' in r for r in rows):raise ValueError('Missing source credits')
     identity=dict(url=URL,etag=s.tag,bytes=s.size,version=info['version'],catalogue_md5=record['md5sum'],credits_sha256=sha(credits),bbox=list(bbox),zoom=zoom,source_box=box)
+    if pin and any(identity[k]!=pin[k] for k in ('url','etag','bytes','version','catalogue_md5','credits_sha256')):
+        raise ValueError('The archive or its credits differ from the selected edition')
     ident=sha(jsonbytes(identity));manifest=dest/'source.json';selection=dest/'selection.json'
     if selection.exists() and selection.read_bytes()!=jsonbytes(identity):raise ValueError('Use a new directory for the changed edition/area')
     publish(selection,jsonbytes(identity));publish(dest/'attribution.json',credits)
