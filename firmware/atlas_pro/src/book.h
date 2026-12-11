@@ -59,6 +59,7 @@ public:
         if(!schedule.p)schedule=lookup("SCHD","ZTIM",150000);
         return schedule;
     }
+    Part stationPlaces(){return lookup("PLCS","ZPLC",512*1024);}
     Part serviceEnds(){return lookup("ENDS","ZEND",350000);}
     bool begin(){
         vert=lookup("VERT","ZVRT",700000);edges=lookup("EDGE","ZEDG",800000);bins=lookup("BINS","ZBNS",100000);refs=lookup("EIDS","ZIDS",500000);proj=section("PROJ");

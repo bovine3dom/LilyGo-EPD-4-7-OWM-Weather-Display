@@ -64,7 +64,6 @@ extern const uint8_t heightsStart[] asm("_binary_heights_bin_start"),heightsEnd[
 extern const uint8_t portalStart[] asm("_binary_portals_bin_start"),portalEnd[] asm("_binary_portals_bin_end");
 ridebook::RailPortals portals;ridebook::RailRadio radioTrack;ridebook::ThroughSelection through;uint32_t throughAt=0;
 badge::FieldTrips regions;ridebook::StationPlaces places;badge::RideEpochs rideEpochs;
-extern const uint8_t placesStart[] asm("_binary_places_bin_start"),placesEnd[] asm("_binary_places_bin_end");
 int pendingLine=-3,lineVotes=0;uint32_t voteAt=0;
 extern const uint8_t travelStart[] asm("_binary_travel_bin_start"),travelEnd[] asm("_binary_travel_bin_end");
 const char* otherStation(uint32_t id){return regions.station(id);}
@@ -892,7 +891,7 @@ void setup(){
     lakes.open(lakeStart,size_t(lakeEnd-lakeStart));replay.open(replayStart,size_t(replayEnd-replayStart));
     closeShade.open(closeStart,size_t(closeEnd-closeStart));
     Serial.printf("MAP terrain base_tiles=%u detail_tiles=%u close_tiles=%u lake_rings=%u replay=%d sea_strips=%u\n",relief.core.count(),relief.detail.count(),closeShade.tiles(),lakes.count,replay.available(),lakes.seaStrips);
-    if(places.begin(placesStart,size_t(placesEnd-placesStart)))Serial.printf("DWELL station points=%u\n",places.points());
+    auto stationData=book.stationPlaces();if(places.begin(stationData.p,stationData.len))Serial.printf("DWELL station points=%u\n",places.points());
     else Serial.println("DWELL index unavailable; using active line");
     if(regions.begin(travelStart,size_t(travelEnd-travelStart))){
         Serial.printf("RIDE field routes=%u psram_free=%u\n",regions.count(),ESP.getFreePsram());
