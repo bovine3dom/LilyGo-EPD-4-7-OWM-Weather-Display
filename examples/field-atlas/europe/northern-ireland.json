@@ -1,0 +1,415 @@
+{
+  "scope": "NTA domestic NI: published rail scope. GTFS.pro historic sample: host comparison only; older catalogue publisher differs from the original ZIP.",
+  "archive": {
+    "december": {
+      "doi": "10.5281/zenodo.24860758",
+      "catalog_sha256": "da92693c4aeb8367475f8864359711de2e6ffd4a0be3402d0caf8a64d9a08931",
+      "member": "gb_northern-ireland.gtfs.zip",
+      "shard": "feeds_g.zip",
+      "offset": 2184624981,
+      "bytes": 34980794,
+      "shard_bytes": 2284950097
+    },
+    "october": {
+      "doi": "10.5281/zenodo.24841931",
+      "catalog_sha256": "12d53ef5a78ddd088e8f37db04ea644b4e1276f8847529e42c2d32458c6cf2fb",
+      "member": "gb_northern-ireland.gtfs.zip",
+      "shard": "feeds_g.zip",
+      "offset": 1269828105,
+      "bytes": 4521447
+    }
+  },
+  "nta": {
+    "manifest": {
+      "profile": "RNC2-mixed-timepoints-v1",
+      "editions": [
+        {
+          "declared_first": "2026-12-03",
+          "declared_last": "2027-12-03",
+          "scope": "passenger-rail-calendar-rules-and-exceptions",
+          "publisher": "https://www.nationaltransport.ie/",
+          "version": "0F64B835-D3B8-48A5-BB75-A04395384935",
+          "sha256": "16bc0d2ee7ae10cd13a63c3a0bea9188a19709c55651962fd1aed800784c49b0",
+          "first": "2026-12-03",
+          "last": "2026-12-13",
+          "zone": "Europe/London"
+        },
+        {
+          "declared_first": "2026-12-09",
+          "declared_last": "2027-12-09",
+          "scope": "passenger-rail-calendar-rules-and-exceptions",
+          "publisher": "https://www.nationaltransport.ie/",
+          "version": "C35F4979-D6F5-41F6-9CE7-60B59246DE6E",
+          "sha256": "a5b08076cf34fafd009b0073dfba2b301553c0e20d602993147bc7023154a399",
+          "first": "2026-12-09",
+          "last": "2026-12-13",
+          "zone": "Europe/London"
+        }
+      ],
+      "box_e5": [
+        -830000,
+        5395000,
+        -535000,
+        5535000
+      ],
+      "clock_through": "2050-12-31",
+      "clock_header_sha256": "9180bbc03a5d27c552092de874d1cea067566ee8e639d4667fd0e6b3c953a586"
+    },
+    "pack": {
+      "bytes": 339968,
+      "runs": 704,
+      "calls": 8052,
+      "postings": 7850,
+      "searchable_sites": 109,
+      "sites_with_dated_calls": 109,
+      "platform_points": 109,
+      "calendars": 11,
+      "truncated_names": 0,
+      "table_bytes": {
+        "grid": 8192,
+        "points": 4096,
+        "sites": 4096,
+        "hours": 4096,
+        "postings": 126976,
+        "masks": 4096,
+        "runs": 16384,
+        "calls": 163840,
+        "names": 4096
+      },
+      "writer": "memory",
+      "sort_spills": 0,
+      "sort_buffer_rows": 100000,
+      "peak_raw_scratch_bytes": 0,
+      "first": "2026-12-03",
+      "last": "2026-12-13",
+      "edition": "34ce95fc61293cd04e2ffc484352e53169407168d228b00400c47d3dbab3266b"
+    },
+    "object_sha256": "24dbc6d4a5ee13bad063865267d80d7b4b34c769ef6a4d72eaf29678a1401633",
+    "counts": {
+      "frequency_trips_skipped": 0,
+      "approximate_calls_kept_out_of_search": 293,
+      "source_trip_rows": 1509
+    },
+    "changes": 49,
+    "recurring_runs": 0,
+    "reference_months": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "nta_source_check": {
+    "corridor": "ni",
+    "coordinates": [
+      [
+        54.59493,
+        -5.94001
+      ],
+      [
+        54.7179,
+        -6.2112
+      ],
+      [
+        54.8645,
+        -6.2853
+      ],
+      [
+        55.13394,
+        -6.6626
+      ],
+      [
+        54.99324,
+        -7.31277
+      ]
+    ],
+    "object_sha256": "24dbc6d4a5ee13bad063865267d80d7b4b34c769ef6a4d72eaf29678a1401633",
+    "byte_length": 339968,
+    "original_editions": [
+      {
+        "declared_first": "2026-12-03",
+        "declared_last": "2027-12-03",
+        "scope": "passenger-rail-calendar-rules-and-exceptions",
+        "publisher": "https://www.nationaltransport.ie/",
+        "version": "0F64B835-D3B8-48A5-BB75-A04395384935",
+        "sha256": "16bc0d2ee7ae10cd13a63c3a0bea9188a19709c55651962fd1aed800784c49b0",
+        "first": "2026-12-03",
+        "last": "2026-12-13",
+        "zone": "Europe/London"
+      },
+      {
+        "declared_first": "2026-12-09",
+        "declared_last": "2027-12-09",
+        "scope": "passenger-rail-calendar-rules-and-exceptions",
+        "publisher": "https://www.nationaltransport.ie/",
+        "version": "C35F4979-D6F5-41F6-9CE7-60B59246DE6E",
+        "sha256": "a5b08076cf34fafd009b0073dfba2b301553c0e20d602993147bc7023154a399",
+        "first": "2026-12-09",
+        "last": "2026-12-13",
+        "zone": "Europe/London"
+      }
+    ],
+    "cases": [
+      {
+        "service_date": "2026-12-10",
+        "basis": "published",
+        "through_runs": 31,
+        "service_zero_utc": "2026-12-10T00:00:00+00:00"
+      },
+      {
+        "service_date": "2026-12-12",
+        "basis": "published",
+        "through_runs": 30,
+        "service_zero_utc": "2026-12-12T00:00:00+00:00"
+      },
+      {
+        "service_date": "2026-12-13",
+        "basis": "published",
+        "through_runs": 0,
+        "service_zero_utc": "2026-12-13T00:00:00+00:00"
+      },
+      {
+        "service_date": "2026-12-14",
+        "basis": "usual",
+        "through_runs": 0,
+        "service_zero_utc": "2026-12-14T00:00:00+00:00",
+        "reference_month": null,
+        "checked_reference_dates": []
+      },
+      {
+        "service_date": "2031-07-04",
+        "basis": "usual",
+        "through_runs": 0,
+        "service_zero_utc": "2031-07-03T23:00:00+00:00",
+        "reference_month": null,
+        "checked_reference_dates": []
+      }
+    ]
+  },
+  "nta_seven_minutes_late": {
+    "observations": [
+      [
+        "Belfast Grand Central",
+        "2026-12-10T06:12:00Z",
+        "departure"
+      ],
+      [
+        "Antrim",
+        "2026-12-10T06:48:00Z",
+        "arrival"
+      ],
+      [
+        "Ballymena",
+        "2026-12-10T07:01:00Z",
+        "arrival"
+      ]
+    ],
+    "actual": {
+      "status": "ok",
+      "total": 1,
+      "usual_total": 0,
+      "clock": "Europe/London",
+      "header_reads": 1,
+      "search_reads": 10,
+      "detail_reads": 4,
+      "reader_bytes": 25980,
+      "search_bytes": 27200,
+      "candidates": [
+        {
+          "vehicle": 238,
+          "section": 0,
+          "service_day": "2026-12-10",
+          "score": 1260,
+          "basis": "published",
+          "call": 8,
+          "label": "Derry/Londonderry Line",
+          "station": "Ballymena Train Station",
+          "delta_s": 420,
+          "arrival_utc": "2026-12-10T06:54:00Z",
+          "departure_utc": "2026-12-10T06:58:00Z",
+          "next": "Cullybackey Train Station",
+          "next_arrival_utc": "2026-12-10T07:02:00Z"
+        }
+      ]
+    }
+  },
+  "research_only_older_pack": {
+    "manifest": {
+      "profile": "RNC1-month-weekday-v1",
+      "editions": [
+        {
+          "declared_first": "2002-04-11",
+          "declared_last": "2027-12-31",
+          "scope": "passenger-rail-calendar-rules-and-exceptions",
+          "publisher": "https://gtfs.pro",
+          "version": "20260727-0342",
+          "sha256": "02b87f50813ab393bd6fd8e36e8614a1123dc6b0d1b1b3b62e28c0630a1ece10",
+          "first": "2025-12-14",
+          "last": "2027-01-31",
+          "zone": "Europe/London"
+        }
+      ],
+      "box_e5": [
+        -830000,
+        5395000,
+        -535000,
+        5535000
+      ],
+      "clock_through": "2050-12-31",
+      "clock_header_sha256": "c900d34ba60443b0ebfb930f53fee3c4e700c08206c054ba578509c3f4d5ce74"
+    },
+    "pack": {
+      "bytes": 376832,
+      "runs": 696,
+      "calls": 10516,
+      "postings": 7054,
+      "searchable_sites": 57,
+      "sites_with_dated_calls": 57,
+      "platform_points": 58,
+      "calendars": 11,
+      "truncated_names": 0,
+      "table_bytes": {
+        "grid": 8192,
+        "points": 4096,
+        "sites": 4096,
+        "hours": 4096,
+        "postings": 114688,
+        "masks": 4096,
+        "runs": 16384,
+        "calls": 212992,
+        "names": 4096
+      },
+      "writer": "memory",
+      "sort_spills": 0,
+      "sort_buffer_rows": 100000,
+      "peak_raw_scratch_bytes": 0,
+      "first": "2025-12-14",
+      "last": "2027-01-31",
+      "edition": "18370b376f0624931436d3b2d3f0ae4c96ff35e42dbe538b449846024e7de2dd"
+    },
+    "object_sha256": "534bc5493b6df831d168797e33bb7a2a25e5f0094bd86b57699ea9857309ad99",
+    "counts": {
+      "frequency_trips_skipped": 0,
+      "source_trip_rows": 896
+    },
+    "changes": 51,
+    "recurring_runs": 696,
+    "reference_months": [
+      "2027-01",
+      "2026-02",
+      "2026-03",
+      "2026-04",
+      "2026-05",
+      "2026-06",
+      "2026-07",
+      "2026-08",
+      "2026-09",
+      "2026-10",
+      "2026-11",
+      "2026-12"
+    ]
+  },
+  "research_only_source_check": {
+    "corridor": "ni-history",
+    "coordinates": [
+      [
+        54.59493,
+        -5.94001
+      ],
+      [
+        54.7179,
+        -6.2112
+      ],
+      [
+        54.8645,
+        -6.2853
+      ],
+      [
+        55.13394,
+        -6.6626
+      ],
+      [
+        54.99324,
+        -7.31277
+      ]
+    ],
+    "object_sha256": "534bc5493b6df831d168797e33bb7a2a25e5f0094bd86b57699ea9857309ad99",
+    "byte_length": 376832,
+    "original_editions": [
+      {
+        "declared_first": "2002-04-11",
+        "declared_last": "2027-12-31",
+        "scope": "passenger-rail-calendar-rules-and-exceptions",
+        "publisher": "https://gtfs.pro",
+        "version": "20260727-0342",
+        "sha256": "02b87f50813ab393bd6fd8e36e8614a1123dc6b0d1b1b3b62e28c0630a1ece10",
+        "first": "2025-12-14",
+        "last": "2027-01-31",
+        "zone": "Europe/London"
+      }
+    ],
+    "cases": [
+      {
+        "service_date": "2026-07-03",
+        "basis": "published",
+        "through_runs": 31,
+        "service_zero_utc": "2026-07-02T23:00:00+00:00"
+      },
+      {
+        "service_date": "2026-12-10",
+        "basis": "published",
+        "through_runs": 31,
+        "service_zero_utc": "2026-12-10T00:00:00+00:00"
+      },
+      {
+        "service_date": "2031-02-02",
+        "basis": "usual",
+        "through_runs": 12,
+        "service_zero_utc": "2031-02-02T00:00:00+00:00",
+        "reference_month": "2026-02",
+        "checked_reference_dates": [
+          "2026-02-01",
+          "2026-02-08",
+          "2026-02-15",
+          "2026-02-22"
+        ]
+      },
+      {
+        "service_date": "2031-07-04",
+        "basis": "usual",
+        "through_runs": 31,
+        "service_zero_utc": "2031-07-03T23:00:00+00:00",
+        "reference_month": "2026-07",
+        "checked_reference_dates": [
+          "2026-07-03",
+          "2026-07-10",
+          "2026-07-17",
+          "2026-07-24",
+          "2026-07-31"
+        ]
+      },
+      {
+        "service_date": "2031-12-10",
+        "basis": "usual",
+        "through_runs": 0,
+        "service_zero_utc": "2031-12-10T00:00:00+00:00",
+        "reference_month": "2026-12",
+        "checked_reference_dates": [
+          "2026-12-02",
+          "2026-12-09",
+          "2026-12-16",
+          "2026-12-23",
+          "2026-12-30"
+        ]
+      }
+    ]
+  }
+}

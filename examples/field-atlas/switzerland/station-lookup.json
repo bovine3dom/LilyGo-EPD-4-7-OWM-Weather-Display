@@ -1,0 +1,490 @@
+{
+  "source": "Nigiri full-shaped-gtfs-routed-30; UTC-normalized passenger rail. All test observations are synthetic.",
+  "format": "RNS2",
+  "pack": {
+    "bytes": 74051584,
+    "runs": 163388,
+    "calls": 2013772,
+    "postings": 1786362,
+    "searchable_sites": 4610,
+    "sites_with_dated_calls": 4566,
+    "platform_points": 7344,
+    "calendars": 11676,
+    "truncated_names": 0,
+    "table_bytes": {
+      "grid": 24576,
+      "points": 90112,
+      "sites": 143360,
+      "hours": 520192,
+      "postings": 28696576,
+      "masks": 540672,
+      "runs": 3280896,
+      "calls": 40435712,
+      "names": 315392
+    },
+    "first": "2026-10-15",
+    "last": "2027-10-14",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "sha256": "3281f980ed794551169095b6e8bada1986ab1a9bdb60a93ebd0d32c1d63a9685",
+    "bbox_west_south_east_north": [
+      6.9,
+      43.59,
+      10.15,
+      47.76
+    ]
+  },
+  "host_test_card": {
+    "layer_bytes": 75108929,
+    "layers": {
+      "alps-coast-stations": {
+        "bytes": 74051584,
+        "sha256": "3281f980ed794551169095b6e8bada1986ab1a9bdb60a93ebd0d32c1d63a9685"
+      },
+      "ch-annual": {
+        "bytes": 47395,
+        "sha256": "414b278e58b28821f8001624a6cb0f38ac3d3fc09c0459d2c1c068b5fe7b7c5c"
+      },
+      "ch-coast-map": {
+        "bytes": 788194,
+        "sha256": "fddb5c2e3c1c1ffef43007a5b8ef3f678ce85cb3b3de3d0820fab37e604c8f23"
+      },
+      "field-times": {
+        "bytes": 221756,
+        "sha256": "b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4"
+      }
+    }
+  },
+  "target_state_bytes": {
+    "stationAdmitScratch": 1468,
+    "stationCoreBudget": 52928,
+    "total_state_bytes": 54396
+  },
+  "units": {
+    "search_reads": "4 KiB reads for the first page of candidate IDs, with a cold cache after the header. Add one header read.",
+    "row_calendar_reads": "Search reads on the first design with a bitset per calendar.",
+    "suggestion_reads": "Additional reads for details of the first suggestion.",
+    "detail_reads": "Additional reads for details of up to twelve candidates.",
+    "source_runs_by_service_date": "Distinct vehicle and initial-section pairs with a passenger call within the station family, per original UTC service day. Source duplicates remain distinct."
+  },
+  "query_defaults": {
+    "radius_m": 450,
+    "early_s": 300,
+    "late_s": 900
+  },
+  "checked_candidates": 192,
+  "matched_cases": [
+    {
+      "name": "Zürich",
+      "evidence": [
+        [
+          "Zürich",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "possible": 41,
+      "search_reads": 29,
+      "detail_reads": 66,
+      "suggestion_reads": 7,
+      "row_calendar_reads": 339
+    },
+    {
+      "name": "Olten",
+      "evidence": [
+        [
+          "Olten",
+          "2026-12-10T13:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 15,
+      "search_reads": 21,
+      "detail_reads": 71,
+      "suggestion_reads": 5,
+      "row_calendar_reads": 133
+    },
+    {
+      "name": "Bern",
+      "evidence": [
+        [
+          "Bern",
+          "2026-12-10T13:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 35,
+      "search_reads": 23,
+      "detail_reads": 64,
+      "suggestion_reads": 7,
+      "row_calendar_reads": 187
+    },
+    {
+      "name": "Basel",
+      "evidence": [
+        [
+          "Basel",
+          "2026-12-10T16:30:00Z",
+          "present"
+        ]
+      ],
+      "possible": 31,
+      "search_reads": 27,
+      "detail_reads": 54,
+      "suggestion_reads": 7,
+      "row_calendar_reads": 215
+    },
+    {
+      "name": "Luzern",
+      "evidence": [
+        [
+          "Luzern",
+          "2026-12-10T15:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 22,
+      "search_reads": 20,
+      "detail_reads": 47,
+      "suggestion_reads": 7,
+      "row_calendar_reads": 202
+    },
+    {
+      "name": "Arth-Goldau",
+      "evidence": [
+        [
+          "Arth-Goldau",
+          "2026-12-10T16:30:00Z",
+          "present"
+        ]
+      ],
+      "possible": 8,
+      "search_reads": 24,
+      "detail_reads": 48,
+      "suggestion_reads": 7,
+      "row_calendar_reads": 85
+    },
+    {
+      "name": "Davos Platz",
+      "evidence": [
+        [
+          "Davos Platz",
+          "2026-12-12T10:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 2,
+      "search_reads": 9,
+      "detail_reads": 7,
+      "suggestion_reads": 5,
+      "row_calendar_reads": 13
+    },
+    {
+      "name": "Chiasso",
+      "evidence": [
+        [
+          "Chiasso",
+          "2026-12-13T10:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 5,
+      "search_reads": 19,
+      "detail_reads": 30,
+      "suggestion_reads": 6,
+      "row_calendar_reads": 60
+    },
+    {
+      "name": "Milano Centrale",
+      "evidence": [
+        [
+          "Milano Centrale",
+          "2026-12-13T12:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 4,
+      "search_reads": 22,
+      "detail_reads": 18,
+      "suggestion_reads": 7,
+      "row_calendar_reads": 66
+    },
+    {
+      "name": "Genova PP",
+      "evidence": [
+        [
+          "Genova PP",
+          "2026-12-13T11:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 5,
+      "search_reads": 11,
+      "detail_reads": 30,
+      "suggestion_reads": 6,
+      "row_calendar_reads": 35
+    },
+    {
+      "name": "Ventimiglia",
+      "evidence": [
+        [
+          "Ventimiglia",
+          "2026-12-13T13:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 1,
+      "search_reads": 13,
+      "detail_reads": 5,
+      "suggestion_reads": 5,
+      "row_calendar_reads": 35
+    },
+    {
+      "name": "Nice Ville",
+      "evidence": [
+        [
+          "Nice Ville",
+          "2026-12-13T14:00:00Z",
+          "present"
+        ]
+      ],
+      "possible": 8,
+      "search_reads": 16,
+      "detail_reads": 26,
+      "suggestion_reads": 5,
+      "row_calendar_reads": 62
+    },
+    {
+      "name": "Olten",
+      "evidence": [
+        [
+          "Olten",
+          "2026-10-25T01:03:00Z",
+          "present"
+        ]
+      ],
+      "possible": 0,
+      "search_reads": 20,
+      "detail_reads": 0,
+      "suggestion_reads": 0,
+      "row_calendar_reads": 26
+    },
+    {
+      "name": "Zürich",
+      "evidence": [
+        [
+          "Zürich",
+          "2027-03-28T01:03:00Z",
+          "present"
+        ]
+      ],
+      "possible": 8,
+      "search_reads": 22,
+      "detail_reads": 34,
+      "suggestion_reads": 6,
+      "row_calendar_reads": 67
+    },
+    {
+      "name": "cross-border latest",
+      "evidence": [
+        [
+          "Como S Giovanni",
+          "2026-12-13T10:21:00Z",
+          "arr"
+        ]
+      ],
+      "possible": 5,
+      "search_reads": 23,
+      "detail_reads": 25,
+      "suggestion_reads": 6,
+      "replayed_label": "S10 25117",
+      "delta_s": 420,
+      "expected_next": "Como Camerlata",
+      "row_calendar_reads": 70
+    },
+    {
+      "name": "cross-border two stops",
+      "evidence": [
+        [
+          "Chiasso",
+          "2026-12-13T10:13:00Z",
+          "arr"
+        ],
+        [
+          "Como S Giovanni",
+          "2026-12-13T10:21:00Z",
+          "arr"
+        ]
+      ],
+      "possible": 1,
+      "search_reads": 52,
+      "detail_reads": 5,
+      "suggestion_reads": 5,
+      "replayed_label": "S10 25117",
+      "delta_s": 420,
+      "expected_next": "Como Camerlata",
+      "row_calendar_reads": 198
+    },
+    {
+      "name": "cross-border history",
+      "evidence": [
+        [
+          "Lugano",
+          "2026-12-13T09:42:00Z",
+          "arr"
+        ],
+        [
+          "Chiasso",
+          "2026-12-13T10:13:00Z",
+          "arr"
+        ],
+        [
+          "Como S Giovanni",
+          "2026-12-13T10:21:00Z",
+          "arr"
+        ]
+      ],
+      "possible": 1,
+      "search_reads": 81,
+      "detail_reads": 5,
+      "suggestion_reads": 5,
+      "replayed_label": "S10 25117",
+      "delta_s": 420,
+      "expected_next": "Como Camerlata",
+      "row_calendar_reads": 333
+    }
+  ],
+  "source_runs_by_service_date": {
+    "Zürich": {
+      "2026-12-06": 2019,
+      "2026-12-10": 2118,
+      "2026-12-13": 2031,
+      "2026-12-20": 2032,
+      "2027-07-04": 1965,
+      "2027-10-14": 2179
+    },
+    "Basel": {
+      "2026-12-06": 885,
+      "2026-12-10": 1093,
+      "2026-12-13": 795,
+      "2026-12-20": 794,
+      "2027-07-04": 720,
+      "2027-10-14": 848
+    },
+    "Bern": {
+      "2026-12-06": 1658,
+      "2026-12-10": 1772,
+      "2026-12-13": 1501,
+      "2026-12-20": 1500,
+      "2027-07-04": 1488,
+      "2027-10-14": 1728
+    },
+    "Olten": {
+      "2026-12-06": 840,
+      "2026-12-10": 831,
+      "2026-12-13": 831,
+      "2026-12-20": 831,
+      "2027-07-04": 808,
+      "2027-10-14": 812
+    },
+    "Luzern": {
+      "2026-12-06": 828,
+      "2026-12-10": 925,
+      "2026-12-13": 873,
+      "2026-12-20": 873,
+      "2027-07-04": 871,
+      "2027-10-14": 923
+    },
+    "Arth-Goldau": {
+      "2026-12-06": 321,
+      "2026-12-10": 319,
+      "2026-12-13": 323,
+      "2026-12-20": 323,
+      "2027-07-04": 297,
+      "2027-10-14": 288
+    },
+    "Davos Platz": {
+      "2026-12-06": 69,
+      "2026-12-10": 72,
+      "2026-12-13": 71,
+      "2026-12-20": 71,
+      "2027-07-04": 75,
+      "2027-10-14": 78
+    },
+    "Lugano": {
+      "2026-12-06": 580,
+      "2026-12-10": 643,
+      "2026-12-13": 445,
+      "2026-12-20": 445,
+      "2027-07-04": 412,
+      "2027-10-14": 472
+    },
+    "Chiasso": {
+      "2026-12-06": 322,
+      "2026-12-10": 367,
+      "2026-12-13": 215,
+      "2026-12-20": 215,
+      "2027-07-04": 182,
+      "2027-10-14": 217
+    },
+    "Como S Giovanni": {
+      "2026-12-06": 342,
+      "2026-12-10": 408,
+      "2026-12-13": 164,
+      "2026-12-20": 164,
+      "2027-07-04": 135,
+      "2027-10-14": 164
+    },
+    "Monza": {
+      "2026-12-06": 374,
+      "2026-12-10": 405,
+      "2026-12-13": 40,
+      "2026-12-20": 40,
+      "2027-07-04": 40,
+      "2027-10-14": 40
+    },
+    "Milano Centrale": {
+      "2026-12-06": 599,
+      "2026-12-10": 610,
+      "2026-12-13": 243,
+      "2026-12-20": 243,
+      "2027-07-04": 53,
+      "2027-10-14": 49
+    },
+    "Genova PP": {
+      "2026-12-06": 209,
+      "2026-12-10": 299,
+      "2026-12-13": 53,
+      "2026-12-20": 53,
+      "2027-07-04": 2,
+      "2027-10-14": 2
+    },
+    "Savona": {
+      "2026-12-06": 115,
+      "2026-12-10": 159,
+      "2026-12-13": 18,
+      "2026-12-20": 18,
+      "2027-07-04": 0,
+      "2027-10-14": 0
+    },
+    "Ventimiglia": {
+      "2026-12-06": 121,
+      "2026-12-10": 166,
+      "2026-12-13": 92,
+      "2026-12-20": 92,
+      "2027-07-04": 0,
+      "2027-10-14": 0
+    },
+    "Nice Ville": {
+      "2026-12-06": 241,
+      "2026-12-10": 303,
+      "2026-12-13": 275,
+      "2026-12-20": 276,
+      "2027-07-04": 0,
+      "2027-10-14": 0
+    }
+  },
+  "same_grid_calendar_comparison_zurich": {
+    "service_calendar_rows": 339,
+    "transposed_by_day": 30
+  }
+}

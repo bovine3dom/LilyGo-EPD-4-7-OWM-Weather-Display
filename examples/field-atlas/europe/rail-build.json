@@ -1,0 +1,385 @@
+{
+  "scope": "Host build from a single Nigiri edition. Counts describe the import. The card file contains dated station timetables.",
+  "source": {
+    "name": "full-shaped-gtfs-routed-30",
+    "edition_sha256": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "binary_sha256": "6f0f0e8c6f51cf945cda99b9fcff18e6ef6cd610aab6aef67af4007c98986f27",
+    "all_modes_call_rows": 1030710252,
+    "all_modes_trip_rows": 39143888,
+    "validation": "passed",
+    "table_bytes": {
+      "agency.txt": 617395,
+      "attributions.txt": 36649794,
+      "calendar.txt": 65376904,
+      "calendar_dates.txt": 185238690,
+      "feed_info.txt": 105,
+      "routes.txt": 23493455,
+      "shapes.txt": 35429822242,
+      "stop_times.txt": 65165251299,
+      "stops.txt": 427585137,
+      "transfers.txt": 2382436243,
+      "trips.txt": 2464344899
+    },
+    "gtfs_bytes": 106180816163
+  },
+  "passenger_route_types": [
+    2,
+    100,
+    101,
+    102,
+    103,
+    105,
+    106,
+    107,
+    108,
+    109,
+    111,
+    113,
+    114,
+    116,
+    117
+  ],
+  "world_rail_gtfs": {
+    "gtfs_bytes": 1567272052,
+    "table_files": {
+      "agency.txt": {
+        "bytes": 45283,
+        "sha256": "6288ae78329222ece752577887291743aa0cd5a5570bd9cb573dceb775a40032"
+      },
+      "attributions.txt": {
+        "bytes": 16954836,
+        "sha256": "4721e884809645a7078a53e124bf2fd6997443be1dae439f28fa78d3afd41e6a"
+      },
+      "calendar.txt": {
+        "bytes": 2401707,
+        "sha256": "e1ff4ba484ce7d9c8b4a6fc01b05b3cc5c9ffcd6ae2d3bf87c76ac551929d29b"
+      },
+      "calendar_dates.txt": {
+        "bytes": 6001186,
+        "sha256": "8a48bfc5f8accd15790c0190818a5b96266381f78932f5af9dcdbaabd9619867"
+      },
+      "feed_info.txt": {
+        "bytes": 105,
+        "sha256": "cdd38f8e1ed1735273b012d5b4821e55a1349364fec7f976af175c75d5940430"
+      },
+      "routes.txt": {
+        "bytes": 9407561,
+        "sha256": "80e649f07396ea8cfdcc825ad573c7709760f6450f89a59f051828089586f637"
+      },
+      "stop_times.txt": {
+        "bytes": 1421354552,
+        "sha256": "6339ff8263dede9f375991b0e8b7cc1323144fa3a8839e1fe2c6f00ad6247ed5"
+      },
+      "stops.txt": {
+        "bytes": 7970133,
+        "sha256": "d58620c2b7167ff9c172449afaafb38b0d50dbad691b6c78c3adb9d25f49bedb"
+      },
+      "trips.txt": {
+        "bytes": 103136689,
+        "sha256": "192b3bf05e94b87b65026ccffe9d9ba46e7c6a5b9a3ff2ab25f1ff36fb75ffa2"
+      }
+    },
+    "counts": {
+      "rows": {
+        "trips.txt": 2241446,
+        "stop_times.txt": 30518629,
+        "stops.txt": 119942,
+        "routes.txt": 243472,
+        "agency.txt": 766,
+        "calendar.txt": 62901,
+        "calendar_dates.txt": 349758,
+        "attributions.txt": 243473,
+        "feed_info.txt": 1
+      },
+      "route_type_routes": {
+        "0": 26205,
+        "1": 626,
+        "2": 24884,
+        "3": 181372,
+        "4": 1289,
+        "5": 30,
+        "6": 41,
+        "7": 54,
+        "8": 4,
+        "11": 377,
+        "12": 8,
+        "100": 171,
+        "101": 14005,
+        "102": 5101,
+        "103": 11949,
+        "105": 2263,
+        "106": 182878,
+        "107": 44,
+        "108": 1,
+        "109": 2120,
+        "116": 24,
+        "117": 32,
+        "200": 7723,
+        "201": 1,
+        "202": 175,
+        "203": 1,
+        "204": 1314,
+        "205": 141,
+        "400": 26,
+        "401": 18,
+        "402": 1,
+        "405": 1,
+        "700": 14302,
+        "701": 4002,
+        "702": 626,
+        "704": 2854,
+        "705": 470,
+        "710": 4,
+        "711": 15,
+        "712": 11936,
+        "713": 1858,
+        "714": 1959,
+        "715": 1601,
+        "800": 141,
+        "900": 295,
+        "901": 2,
+        "902": 7,
+        "1000": 304,
+        "1001": 8,
+        "1002": 50,
+        "1004": 133,
+        "1008": 38,
+        "1013": 3,
+        "1014": 62,
+        "1100": 206,
+        "1102": 94,
+        "1104": 26,
+        "1200": 2,
+        "1300": 541,
+        "1303": 4,
+        "1400": 105,
+        "1501": 887,
+        "1550": 2,
+        "1551": 133,
+        "1701": 1
+      },
+      "route_type_trips": {
+        "0": 2075396,
+        "1": 1040073,
+        "2": 772988,
+        "3": 25820892,
+        "4": 245820,
+        "5": 22249,
+        "6": 88992,
+        "7": 86232,
+        "8": 72,
+        "11": 216522,
+        "12": 16724,
+        "100": 74602,
+        "101": 79774,
+        "102": 148155,
+        "103": 75320,
+        "105": 13761,
+        "106": 754339,
+        "107": 1372,
+        "108": 160,
+        "109": 318806,
+        "116": 1941,
+        "117": 228,
+        "200": 251457,
+        "201": 2,
+        "202": 4981,
+        "203": 2,
+        "204": 51513,
+        "205": 412,
+        "400": 53119,
+        "401": 49588,
+        "402": 3543,
+        "405": 3984,
+        "700": 3966100,
+        "701": 489149,
+        "702": 100825,
+        "704": 498359,
+        "705": 12743,
+        "710": 30,
+        "711": 2419,
+        "712": 44590,
+        "713": 14962,
+        "714": 96452,
+        "715": 82412,
+        "800": 48926,
+        "900": 425525,
+        "901": 5592,
+        "902": 7703,
+        "1000": 34983,
+        "1001": 28,
+        "1002": 14937,
+        "1004": 28359,
+        "1008": 4022,
+        "1013": 103,
+        "1014": 2652,
+        "1100": 2782,
+        "1102": 3241,
+        "1104": 30,
+        "1200": 206,
+        "1300": 853915,
+        "1303": 8816,
+        "1400": 70258,
+        "1501": 46408,
+        "1550": 3720,
+        "1551": 238,
+        "1701": 384
+      },
+      "platforms": 95708,
+      "station_parents": 24234,
+      "service_ids": 72159,
+      "sections_with_shape": 1299841,
+      "shapes_copied": 0,
+      "max_calls_per_section": 202
+    },
+    "range_seeks": 601,
+    "wall_seconds": 160.4,
+    "peak_rss_kib": 29188,
+    "manifest_sha256": "0ecc775dee8a410ba77366da26bfaa0c1339cb14596ab1236ba38019d78cc739"
+  },
+  "full_zip64_parity": {
+    "zip_bytes": 21093797364,
+    "large_members": [
+      "shapes.txt",
+      "stop_times.txt"
+    ],
+    "zip_creation_s": 1096.82,
+    "filter_s": 369.07,
+    "peak_rss_kib": 30400,
+    "range_seeks": 0,
+    "skipped_in_decompressed_blocks": 63250978844,
+    "identical_gtfs_tables": 9,
+    "identical_manifest": true
+  },
+  "europe_extract": {
+    "bbox_west_south_east_north": [
+      -25,
+      34,
+      48,
+      72
+    ],
+    "scanned_rail_sections": 2241446,
+    "runs": 1548388,
+    "calls": 20777820,
+    "max_seconds": 203640,
+    "used_platforms": 66574,
+    "calendar_ids": 46036
+  },
+  "alps_overlap": {
+    "bytes": 74051584,
+    "runs": 163388,
+    "calls": 2013772,
+    "postings": 1786362,
+    "searchable_sites": 4610,
+    "sites_with_dated_calls": 4566,
+    "platform_points": 7344,
+    "calendars": 11676,
+    "truncated_names": 0,
+    "table_bytes": {
+      "grid": 24576,
+      "points": 90112,
+      "sites": 143360,
+      "hours": 520192,
+      "postings": 28696576,
+      "masks": 540672,
+      "runs": 3280896,
+      "calls": 40435712,
+      "names": 315392
+    },
+    "writer": "disk",
+    "sort_spills": 18,
+    "sort_buffer_rows": 100000,
+    "peak_raw_scratch_bytes": 107852232,
+    "first": "2026-10-15",
+    "last": "2027-10-14",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "wall_seconds": 13.12,
+    "peak_rss_kib": 53284,
+    "sha256": "3281f980ed794551169095b6e8bada1986ab1a9bdb60a93ebd0d32c1d63a9685",
+    "same_bytes_as_previous_unfiltered_build": true,
+    "matching_candidate_results": 192,
+    "queries": 17
+  },
+  "world_through_links": {
+    "trip_rows": 2241446,
+    "passenger_rail_rows": 2241446,
+    "links": 192110,
+    "unverified_boundaries": 2373,
+    "data_pages": 1131,
+    "bytes": 4636672,
+    "sha256": "535258aa85cff5ad8048f74c837b84e7623a69df540ef2a9d5650ebf8e184979"
+  },
+  "saved_subset_verification": {
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "rail_manifest_sha256": "0ecc775dee8a410ba77366da26bfaa0c1339cb14596ab1236ba38019d78cc739",
+    "verified_tables": 9,
+    "gtfs_bytes": 1567272052
+  },
+  "esp32s3_compile_state": {
+    "stationAdmitScratch": 1472,
+    "stationCoreBudget": 54100,
+    "total_state_bytes": 55572
+  },
+  "europe_card": {
+    "bytes": 743555072,
+    "runs": 1447713,
+    "calls": 19386167,
+    "postings": 19240515,
+    "searchable_sites": 47226,
+    "sites_with_dated_calls": 46652,
+    "platform_points": 61927,
+    "calendars": 35222,
+    "truncated_names": 0,
+    "table_bytes": {
+      "grid": 4476928,
+      "points": 749568,
+      "sites": 1150976,
+      "hours": 5173248,
+      "postings": 309055488,
+      "masks": 1634304,
+      "runs": 29069312,
+      "calls": 389246976,
+      "names": 2994176
+    },
+    "writer": "disk",
+    "sort_spills": 193,
+    "sort_buffer_rows": 100000,
+    "peak_raw_scratch_bytes": 1109336140,
+    "first": "2026-10-15",
+    "last": "2027-10-14",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "wall_seconds": 196.9,
+    "peak_rss_kib": 153536,
+    "sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842"
+  },
+  "local_card_directory_check": {
+    "layers": {
+      "ch-usual": {
+        "bytes": 47395,
+        "sha256": "414b278e58b28821f8001624a6cb0f38ac3d3fc09c0459d2c1c068b5fe7b7c5c"
+      },
+      "europe-meta": {
+        "bytes": 182,
+        "sha256": "d2cecdad4d13c02ce09b251706463c5e35e3dce5366caf2bfa554f5f2fe65cc7"
+      },
+      "europe-stations": {
+        "bytes": 743555072,
+        "sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842"
+      },
+      "field-map": {
+        "bytes": 788194,
+        "sha256": "fddb5c2e3c1c1ffef43007a5b8ef3f678ce85cb3b3de3d0820fab37e604c8f23"
+      },
+      "field-places": {
+        "bytes": 27582,
+        "sha256": "a5b5c517088c38b62494bd2e74bcabe64b46370a1b423a1bc2dea7c0d706c78f"
+      },
+      "field-times": {
+        "bytes": 221756,
+        "sha256": "b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4"
+      }
+    },
+    "verified_layer_bytes": 744640181,
+    "physical_card_written": false
+  }
+}

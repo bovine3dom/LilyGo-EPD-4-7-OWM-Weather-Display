@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "station_card.hpp"
+
+namespace ridebook::sd {
+// This layer supplies a position on the source curve. Its output is never a measured station event.
+enum class PathStatus { Ok, Missing, Uncertain, Invalid, OutsideLeg };
+struct CurvePosition { int32_t latE6=0, lonE6=0; };
+enum class FixStatus { Ok, NoMatch, Ambiguous, AtWindowEdge, TooWide, Invalid };
+struct LocatedFix { uint32_t progressCm=0; float lateralMetres=0; };
+struct CurveVertex { int32_t y=0,x=0; uint32_t cm=0; };
+class RouteCard;
+class CurveLeg {
+    friend class RouteCard;
+    const RouteCard* owner=nullptr;
+    uint32_t epoch=0,first=0,count=0,length=0,lo=0,hi=0,bracket=0;
+    CurveVertex a{},b{};
+    bool cached=false;
+  public:
+    uint32_t lengthCm() const {return hi-lo;}
+};
+class RouteCard {
+    static constexpr unsigned Page=4096,Payload=4080;
+    enum Table { Sections, Patterns, Marks, Shapes, Points, Tables };
+    struct Tab {uint32_t off=0,n=0;uint16_t size=0,cap=0;};
+    struct Section {uint32_t vehicle,service;uint16_t at,n;uint32_t pattern;};
+    Tab tab[Tables];alignas(4) uint8_t buf[Page]{};
+    uint32_t page=UINT32_MAX,seed=0,epoch=0;bool ok=false;
+    static bool span(uint32_t p,uint32_t n,uint32_t total){return p<=total && n<=total-p;}
+    static int32_t wrap(int32_t v){return v>180000000?v-360000000:v< -180000000?v+360000000:v;}
+    static int32_t scaled(int32_t delta,uint32_t num,uint32_t den){
+        int64_t p=int64_t(delta)*num;return int32_t((p+(p<0?-int64_t(den/2):int64_t(den/2)))/den);
+    }
+    template<class Read> const uint8_t* row(Read& rd,Table t,uint32_t i){
+        const auto a=tab[t];if(!ok || i>=a.n)return nullptr;
+        auto z=i/a.cap,pg=a.off+z;
+        if(page!=pg){page=UINT32_MAX;++reads;
+            if(!rd(pg,buf) || std::memcmp(buf,"RGD1",4) || le32(buf+4)!=pg || le16(buf+8)!=t ||
+               le16(buf+10)!=std::min<uint32_t>(a.cap,a.n-z*a.cap) || crc32(buf,Page-4,seed)!=le32(buf+Page-4))return nullptr;
+            page=pg;
+        }
+        return buf+12+(i%a.cap)*a.size;
+    }
+    template<class Read> bool section(Read& rd,uint32_t i,Section& s){
+        auto p=row(rd,Sections,i);if(!p)return false;
+        s={le32(p),le32(p+4),le16(p+8),le16(p+10),le32(p+12)};
+        return s.n>=2 && unsigned(s.at)+s.n-1<=65535 && s.pattern<tab[Patterns].n;
+    }
+    template<class Read> bool vertex(Read& rd,const CurveLeg& l,uint32_t k,CurveVertex& v){
+        if(k>=l.count)return false;
+        auto p=row(rd,Points,l.first+k);if(!p)return false;
+        v={int32_t(le32(p)),int32_t(le32(p+4)),le32(p+8)};
+        return v.y>=-90000000 && v.y<=90000000 && v.x>=-180000000 && v.x<=180000000 && v.cm<=l.length &&
+               (k || !v.cm) && (k+1<l.count || v.cm==l.length);
+    }
+  public:
+    uint32_t reads=0;
+    void remove(){ok=false;page=UINT32_MAX;if(!++epoch)++epoch;}
+    // The local atlas manifest supplies both hashes. A new station object has a new object hash.
+    template<class Read> bool open(Read& rd,uint64_t bytes,const uint8_t (&edition)[32],const uint8_t (&station)[32]){
+        remove();reads=1;
+        if(bytes>1ull<<30 || !rd(0,buf) || std::memcmp(buf,"RGP1",4) || le16(buf+4)!=1 || le16(buf+6)!=Tables ||
+           std::memcmp(buf+8,edition,32) || std::memcmp(buf+40,station,32) || (seed=crc32(buf,Page-4))!=le32(buf+Page-4))return false;
+        auto error=le32(buf+72),radius=le32(buf+76),gap=le32(buf+80);
+        if(error<100 || error>10000 || !radius || radius>1000 || !gap || gap>10000)return false;
+        constexpr unsigned widths[]={16,12,8,12,12};uint64_t next=1;
+        for(unsigned i=0;i<Tables;++i){auto p=buf+84+12*i;auto &a=tab[i];a={le32(p),le32(p+4),le16(p+8),le16(p+10)};
+            if(a.off!=next || a.size!=widths[i] || a.cap!=Payload/a.size)return false;
+            next+=(uint64_t(a.n)+a.cap-1)/a.cap;
+        }
+        return ok=(bytes==next*Page);
+    }
+    template<class Read> PathStatus leg(Read& rd,const Run& run,unsigned call,CurveLeg& out,uint8_t& flags){
+        out={};flags=0;if(!ok)return PathStatus::Invalid;
+        if(run.count<2 || call>=unsigned(run.count)-1 || unsigned(run.section)+run.count-1>65535)return PathStatus::OutsideLeg;
+        uint32_t absolute=run.section+call,lo=0,hi=tab[Sections].n;Section s{};
+        while(lo<hi){auto mid=lo+(hi-lo)/2;if(!section(rd,mid,s))return PathStatus::Invalid;
+            if(s.vehicle<run.vehicle || (s.vehicle==run.vehicle && s.at<=absolute))lo=mid+1;else hi=mid;}
+        if(!lo)return PathStatus::Missing;
+        if(!section(rd,lo-1,s))return PathStatus::Invalid;
+        if(s.vehicle!=run.vehicle || s.service!=run.service || s.at<run.section || s.at>absolute || absolute+1>=uint32_t(s.at)+s.n ||
+           uint32_t(s.at)+s.n>uint32_t(run.section)+run.count)return PathStatus::Missing;
+        auto p=row(rd,Patterns,s.pattern);if(!p)return PathStatus::Invalid;
+        auto shape=le32(p),base=le32(p+4),n=le32(p+8);
+        if(n!=s.n || !span(base,n,tab[Marks].n))return PathStatus::Invalid;
+        uint32_t m=base+absolute-s.at;p=row(rd,Marks,m);if(!p)return PathStatus::Invalid;
+        uint32_t a=le32(p);uint8_t q=p[4];if(q>7 || p[5]||p[6]||p[7])return PathStatus::Invalid;
+        p=row(rd,Marks,m+1);if(!p)return PathStatus::Invalid;uint32_t b=le32(p);
+        p=row(rd,Shapes,shape);if(!p)return PathStatus::Invalid;
+        auto first=le32(p),count=le32(p+4),length=le32(p+8);
+        if(count<2 || !span(first,count,tab[Points].n) || a>=b || !length || (b>length && !(q&4)))return PathStatus::Invalid;
+        if(q){flags=q;return PathStatus::Uncertain;}
+        out.owner=this;out.epoch=epoch;out.first=first;out.count=count;out.length=length;out.lo=a;out.hi=b;return PathStatus::Ok;
+    }
+    // Project one receiver measurement onto a bounded part of an already selected, directed leg.
+    // The second pass detects another plausible track occurrence (a loop, crossing, or hairpin).
+    template<class Read> FixStatus locateFix(Read& rd,const CurveLeg& l,CurvePosition fix,uint32_t from,uint32_t to,
+                                              unsigned radiusM,LocatedFix& out){
+        out={};
+        if(!ok || l.owner!=this || l.epoch!=epoch || from>=to || to>l.lengthCm() || !radiusM || radiusM>750 ||
+           fix.latE6< -90000000 || fix.latE6>90000000 || fix.lonE6< -180000000 || fix.lonE6>180000000)return FixStatus::Invalid;
+        auto lower=[&](uint32_t d,uint32_t& j){uint32_t low=1,high=l.count-1;
+            while(low<high){auto mid=low+(high-low)/2;CurveVertex v;if(!vertex(rd,l,mid,v))return false;
+                if(v.cm<d)low=mid+1;else high=mid;}j=low;return true;};
+        uint32_t lo=l.lo+from,hi=l.lo+to,first,last;
+        if(!lower(lo,first)||!lower(hi,last)||last<first)return FixStatus::Invalid;
+        if(last-first>=128)return FixStatus::TooWide; // Keep one receiver update bounded, including reads on a miss.
+        float xm=.11132f*std::cos(float(fix.latE6)*1.745329252e-8f),best=INFINITY,plausible=0;
+        uint32_t chain=0;const uint32_t separated=std::max(15000u,300u*radiusM);
+        for(unsigned pass=0;pass<2;++pass){
+            CurveVertex a{},b{};
+            if(!vertex(rd,l,first-1,a))return FixStatus::Invalid;
+            for(uint32_t j=first;j<=last;++j,a=b){
+                if(!vertex(rd,l,j,b) || a.cm>=b.cm)return FixStatus::Invalid;
+                auto left=std::max(lo,a.cm),right=std::min(hi,b.cm);
+                if(left>right)return FixStatus::Invalid;
+                auto sample=[&](uint32_t d){uint32_t n=d-a.cm,den=b.cm-a.cm;
+                    return CurvePosition{a.y+scaled(b.y-a.y,n,den),wrap(a.x+scaled(wrap(b.x-a.x),n,den))};};
+                auto u=sample(left),v=sample(right);float x=wrap(u.lonE6-fix.lonE6)*xm,y=(u.latE6-fix.latE6)*.11132f;
+                float dx=wrap(v.lonE6-u.lonE6)*xm,dy=(v.latE6-u.latE6)*.11132f,ds=dx*dx+dy*dy;
+                float t=ds>0?std::clamp(-(x*dx+y*dy)/ds,0.f,1.f):0.f;
+                float ex=x+t*dx,ey=y+t*dy,sq=ex*ex+ey*ey;
+                uint32_t at=left+uint32_t(std::llround(double(t)*(right-left)));
+                if(!pass){if(sq<best){best=sq;chain=at;}}
+                else if(sq<=plausible && (std::max(chain,at)-std::min(chain,at)>separated ||
+                    (!ds && std::max(chain,right)-std::min(chain,right)>separated)))return FixStatus::Ambiguous;
+            }
+            if(!pass){
+                if(best>float(radiusM*radiusM))return FixStatus::NoMatch;
+                plausible=std::min(float(radiusM),std::sqrt(best)+std::min(20.f,radiusM*.5f));plausible*=plausible;
+            }
+        }
+        if((chain==lo && from) || (chain==hi && to<l.lengthCm()))return FixStatus::AtWindowEdge;
+        out={chain-l.lo,std::sqrt(best)};return FixStatus::Ok;
+    }
+    // Linear reference between departure and the next arrival. The caller supplies measured progress.
+    bool referencePassageUtc(const CurveLeg& l,int64_t departure,int64_t arrival,uint32_t progress,int64_t &utc) const {
+        utc=0;uint32_t len=l.lengthCm();
+        if(!ok || l.owner!=this || l.epoch!=epoch || !len || progress>len || departure<0 || arrival<=departure || arrival-departure>14*86400)return false;
+        utc=departure+((arrival-departure)*progress+len/2)/len;return true;
+    }
+    template<class Read> PathStatus position(Read& rd,CurveLeg& l,uint32_t advanceCm,CurvePosition& out){
+        out={};if(!ok || l.owner!=this || l.epoch!=epoch)return PathStatus::Invalid;
+        if(advanceCm>l.lengthCm())return PathStatus::OutsideLeg;
+        auto d=l.lo+advanceCm;
+        if(!l.cached || d<l.a.cm || d>l.b.cm){
+            // Steady movement usually stays in this bracket or crosses one more vertex.
+            uint32_t i=0;CurveVertex a,b;bool found=false;
+            if(l.cached && d>l.b.cm && l.bracket+2<l.count){
+                i=l.bracket+1;a=l.b;if(!vertex(rd,l,i+1,b))return PathStatus::Invalid;
+                found=d<=b.cm;
+            }
+            if(!found){uint32_t low=1,high=l.count-1;
+                while(low<high){uint32_t mid=low+(high-low)/2;CurveVertex v;if(!vertex(rd,l,mid,v))return PathStatus::Invalid;
+                    if(v.cm<d)low=mid+1;else high=mid;}
+                i=low-1;if(!vertex(rd,l,i,a)||!vertex(rd,l,i+1,b))return PathStatus::Invalid;
+            }
+            if(a.cm>=b.cm || a.cm>d || b.cm<d)return PathStatus::Invalid;
+            l.bracket=i;l.a=a;l.b=b;l.cached=true;
+        }
+        uint32_t num=d-l.a.cm,den=l.b.cm-l.a.cm;
+        out={l.a.y+scaled(l.b.y-l.a.y,num,den),wrap(l.a.x+scaled(wrap(l.b.x-l.a.x),num,den))};return PathStatus::Ok;
+    }
+};
+}

@@ -1,0 +1,153 @@
+{
+  "scope": "Host build and ESP32-S3 cross-compile. The local card test used an ordinary host directory.",
+  "world_rail_cut": {
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "rail_manifest_sha256": "37d980f576bd62de1bf1a64ef7f388cb004231f181a6944c4bb40c5a16024938",
+    "verified_tables": 10,
+    "gtfs_bytes": 7666242442,
+    "geometry": true,
+    "access": "range",
+    "wall_seconds": 401.67,
+    "peak_rss_kib": 36064,
+    "range_seeks": 601,
+    "geometry_file": {
+      "bytes": 5766432926,
+      "sha256": "522afaacb6164cba98fb0811683b6372e7085749b0127e6bce536c4dffc536e3"
+    },
+    "source_sections_with_shape": 1299841
+  },
+  "host_catalog": {
+    "format": "nigiri-curve-catalog-v1",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "rail_manifest_sha256": "37d980f576bd62de1bf1a64ef7f388cb004231f181a6944c4bb40c5a16024938",
+    "shapes_sha256": "522afaacb6164cba98fb0811683b6372e7085749b0127e6bce536c4dffc536e3",
+    "error_m": 8,
+    "source_points": 91224714,
+    "kept_points": 19580350,
+    "shapes": 77725,
+    "subcentimetre_points": 34,
+    "max_chord_error_m_at_quantized_source_vertices": 7.99999,
+    "files": {
+      "index.tsv": {
+        "bytes": 3042504,
+        "sha256": "70794beede3221268ec3ccbd2df28445c09d032180edcc49f89c9910f89d5d8e"
+      },
+      "points.bin": {
+        "bytes": 313285600,
+        "sha256": "a79d5313a1d4817e5326d507712a83277e544992ff794ae37429ccbec557ed80"
+      }
+    },
+    "wall_seconds": 45.98,
+    "peak_process_rss_kib": 38792
+  },
+  "regional_anchors": {
+    "format": "dated-route-anchors-v1",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "station_sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842",
+    "rail_manifest_sha256": "37d980f576bd62de1bf1a64ef7f388cb004231f181a6944c4bb40c5a16024938",
+    "dated_runs": 1447713,
+    "source_sections": {
+      "no_shape": 697463,
+      "anchored": 804743,
+      "missing_stop_distances": 1594
+    },
+    "legs": {
+      "no_shape": 8189854,
+      "anchored": 9731278,
+      "missing_stop_distances": 17322
+    },
+    "shapes": 45635,
+    "patterns": 61642,
+    "anchors": 731747,
+    "peak_rss_kib": 44072,
+    "wall_seconds": 37.74
+  },
+  "regional_file": {
+    "format": "RGP1",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "station_sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842",
+    "sha256": "5dc241a2a2d1e079b15f7d810b480038549384cd70f232fc9b77e2fc1bb8350e",
+    "bytes": 175661056,
+    "dated_runs": 1447713,
+    "source_sections": {
+      "anchored": 804743,
+      "missing_stop_distances": 1594,
+      "no_shape": 697463
+    },
+    "source_legs": {
+      "anchored": 9731278,
+      "missing_stop_distances": 17322,
+      "no_shape": 8189854
+    },
+    "sections_with_some_eligible_geometry": 691884,
+    "shapes": 45635,
+    "vertices": 12912179,
+    "patterns": 61642,
+    "anchors": 731747,
+    "eligible_legs": 7196103,
+    "leg_counts_by_flags": {
+      "0": 7196103,
+      "1": 836328,
+      "2": 1443510,
+      "3": 255337
+    },
+    "flags": {
+      "far_platform": 1,
+      "sparse_source": 2,
+      "outside_shape": 4
+    },
+    "max_source_gap_m": 1500,
+    "max_platform_distance_m": 450,
+    "simplification_m": 8,
+    "table_bytes": {
+      "sections.bin": 12926976,
+      "patterns.bin": 745472,
+      "marks": 5877760,
+      "shapes": 552960,
+      "vertices": 155553792
+    },
+    "wall_seconds": 18.67,
+    "peak_rss_kib": 91948
+  },
+  "esp32_s3_working_state": {
+    "stationAdmitScratch": 1472,
+    "stationCoreBudget": 54100,
+    "total_state_bytes": 55572,
+    "route_state_bytes": 4252,
+    "with_route_bytes": 59824
+  },
+  "host_card": {
+    "generation": 2,
+    "layers": {
+      "ch-usual": {
+        "bytes": 47395,
+        "sha256": "414b278e58b28821f8001624a6cb0f38ac3d3fc09c0459d2c1c068b5fe7b7c5c"
+      },
+      "europe-meta": {
+        "bytes": 182,
+        "sha256": "d2cecdad4d13c02ce09b251706463c5e35e3dce5366caf2bfa554f5f2fe65cc7"
+      },
+      "europe-routes": {
+        "bytes": 175661056,
+        "sha256": "5dc241a2a2d1e079b15f7d810b480038549384cd70f232fc9b77e2fc1bb8350e"
+      },
+      "europe-stations": {
+        "bytes": 743555072,
+        "sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842"
+      },
+      "field-map": {
+        "bytes": 788194,
+        "sha256": "fddb5c2e3c1c1ffef43007a5b8ef3f678ce85cb3b3de3d0820fab37e604c8f23"
+      },
+      "field-places": {
+        "bytes": 27582,
+        "sha256": "a5b5c517088c38b62494bd2e74bcabe64b46370a1b423a1bc2dea7c0d706c78f"
+      },
+      "field-times": {
+        "bytes": 221756,
+        "sha256": "b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4"
+      }
+    },
+    "bytes": 920301237
+  }
+}

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+from pathlib import Path
+import sys
+Import('env')
+project=Path(env.subst('$PROJECT_DIR')).resolve()
+sys.path.insert(0,str(project))
+from compress_book import compress
+compress(project)

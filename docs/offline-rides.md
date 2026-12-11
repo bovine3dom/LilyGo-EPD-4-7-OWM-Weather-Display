@@ -1,0 +1,142 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Which train am I on?
+
+Keep two records. The **ride** contains what the badge measures: trip time, speeds and stops. A **service match** attaches a likely train and a schedule difference to that ride. The badge can record a complete station stop while the train number is still unknown.
+
+The [installed map firmware](../firmware/atlas_pro/README.md#installed-build) includes the recorder, a Zürich HB–Chur timetable and a live comparison at the train’s GPS position. Host tests use the same matcher, archive and card renderer as the badge. The badge acquired live GPS fixes after installation. The next field check is to compare its automatic train identification with the actual service.
+
+## The NLnet project
+
+Ilya Zverev developed [GTFS Binary][gtb] for [Easy Transit, supported by NLnet through NGI Mobifree][grant]. Its encoder runs on the build host. The result has a small footer with block offsets, geographic stop chunks, calendars, and one block per route. Each route groups trips by their stop pattern and encodes differences in departure times. A reader can seek directly to the parts it needs. This is a static timetable; the experiment works offline.
+
+The [pinned schema][schema] stores departures in five-second units. It omits separate arrival times and the public train number. The Swiss [GTFS profile][swiss] supplies the line in `route_short_name` and the train number in `trip_short_name`. A small companion index preserves those numbers, each trip's destination, the departure seconds lost to rounding, and the difference between the published arrival and departure. This permits **separate comparisons at arrival and departure**. Actual dwell comes entirely from the motion recorder.
+
+## How much fits now?
+
+These are measured **data bytes** with the upstream encoder at revision `7889950`. The inputs are the official Swiss [2026][ch26] and [2027][ch27] feeds, both issued on 9 December 2026. Each extract covers both travel directions and 32 named stations. It includes through services and trains that use part of the corridor. A run needs at least two consecutive selected station calls. A call outside the selected line or a reversal splits a run. Thus one run is a segment of a scheduled trip. The counts include service-day variants.
+
+| Travel dates | Dec 10–12, 2026 | Dec 13–26, 2026 |
+| --- | ---: | ---: |
+| Official national ZIP on the host | 289,580,175 B | 129,967,562 B |
+| Corridor runs / stop calls | 915 / 6,230 | 1,211 / 8,416 |
+| GTB with raw blocks | 12,710 B | 17,400 B |
+| Companion index, including calendars and station anchors | 16,043 B | 19,408 B |
+| **GTB plus index, raw blocks** | **28,753 B** | **36,808 B** |
+| Total with zstd blocks instead | 25,554 B | 31,418 B |
+| Largest raw route block | 1,171 B | 1,514 B |
+
+The two raw-block packs with their indexes use **65,561 bytes** on the host. The host converts them into [one 40,058-byte table](../examples/field-atlas/zurich-chur/rides/corridor.rdt) for direct access in flash. Runs share 120 patterns of timed calls. The table keeps active service days, station geometry, arrival and departure seconds, call flags and public train labels. The [source comparison](../tests/test_ride_table.py) checks every selected call and active day. The live comparison reads this same table from the [map application slot](../firmware/atlas_pro/README.md#storage). Regional raw GTBs and a larger ride archive can go on a future SD card.
+
+The Swiss timetable year changes on **13 December 2026**. Keep the two editions separately. Include the preceding service day for trips with times above 24:00. At the change of year, the older edition supplies the previous evening. Combine candidates from the applicable editions before choosing a service. Each index contains resolved day masks from `calendar.txt` and its holiday and construction exceptions. The pilot selects scheduled rail routes. It excludes frequency-based trips; zero active frequency trips touched these station anchors in either sample.
+
+## Use the measurements to identify a train
+
+1. Get a trusted UTC **date and time** from GNSS. The [NMEA parser](../firmware/atlas_pro/src/nmea.h) validates the RMC checksum and date. It distinguishes a measured zero speed from an empty field. Buffered fixes keep their receiver time intervals. The field recorder can use GGA positions to measure a stop. A measured speed supplies the moving statistics. A timed service comparison also needs a date. The [GTFS time definition][time] uses local noon minus 12 elapsed hours; the builder prepares the UTC service-day starts in advance.
+2. Match the raw fix to the track. Use the date, direction, distance along the track and recent measured positions to find possible trains. At a platform, also check measured arrivals and departures in order. The badge keeps up to 12 timed station events, a station-pass mask and 24 timestamped positions on the track. It keeps the first position and the eight most recent checkpoints. When the log fills, it removes a checkpoint from the closest pair of older intervals. This preserves observations from earlier in the trip. The animated marker serves the map. The battery replay uses a separate position history.
+3. Count a pass when continuous GPS fixes show at least 36 km/h from 400 m before a station to 400 m beyond it. This rules out a train with a regular, timed passenger call there. Request stops, passing times and approximate calls stay eligible. A signal stop, poor fixes or a tunnel interrupts the pass measurement.
+4. Check again at a measured stop, at a pass, when direction changes and every 12 seconds with a route fix. A single remaining run can become **Likely train** after at least 20 seconds and 400 m of continuous directed movement. Eight minutes early to 45 minutes late is the initial window for measured events. The matcher also checks the change in delay between events. Once events at two distinct stations support a unique train, it can follow a larger delay through a signal stop.
+5. Open **Trip details** at any time. If several services fit, the screen shows their count. When every service has a timed leg at the current position, it also shows the range of their rounded delay estimates. Equal estimates give one reading. The last line gives the time of this comparison. Each candidate gets a vote, including candidates on later picker pages. Timetable-only identification assumes published services and plausible delays. A cancellation, an extra train or a large disruption can change the answer.
+
+### A signal gap and a choice
+
+Touch the map footer to open the picker. It uses the dated log from this ride. The measured position, station events and pass evidence remain available in a tunnel or after intentional sleep. The screen identifies a list based on the last fix. Touching a row checks the candidate against the current log. A correction applies immediately. **Use automatic** releases it.
+
+For each eligible train, calculate a signed delay at each timed observation. A station arrival or departure has weight four. A timed position on the track has weight one. Take the weighted median delay. Rank by its absolute value plus four times the weighted mean deviation from that median. Limit each deviation to ten minutes to reduce the effect of an outlier. This is a ranking rule for the pilot. With one observation it favours the most punctual train. With several observations a consistent delay can explain the ride better. **Guess** requires a unique best score and timed evidence for every remaining candidate. A guess leaves the candidate set and saved train identity unchanged.
+
+[Replay tests](../tests/test_rail_identify.cpp) include two services at the same location. The last fix favours the local. The log favours the consistently late express. The rider can select either after two minutes, five minutes or two hours without a fix. Reset trip starts a new log.
+
+### How soon did it work?
+
+These tests use the published **10 December 2026** timetable and synthetic one-second GPS fixes on the Zürich–Chur track. The badge firmware performs the search.
+
+| Journey | Automatic result |
+| --- | --- |
+| [IR35 2351 out of Zürich HB](../examples/field-atlas/zurich-chur/rides/auto-train.png) | One run fit after **20 s / 460 m**. The first leg then had a delay estimate. A second replay started on the moving train and also identified it before a station stop. |
+| IR35 2363 toward Thalwil | The recorder measured **83 s** at Thalwil. At **20 s after departure from Thalwil**, the continued movement ruled out a service that leaves the corridor there. The badge identified the train before Wädenswil. |
+| [IC3 765 toward Sargans](../examples/field-atlas/zurich-chur/rides/auto-express.png) | Six services fit the Zürich departure. Three remained **14 min 47 s** later, after passing Wädenswil: IC3 765, IC3 563 and RJX 165. Halfway to Sargans, the three estimates spanned **2 to 32 min late**. An earlier train running late could have produced the same observations. |
+
+The [Matching trains screen](../examples/field-atlas/zurich-chur/rides/matching-trains.png) uses the same evidence as automatic identification. It shows each train’s public number, individual delay estimate on a timed leg, departure from the first station in the pack and direction. **More matches** opens the next group at a busy junction. Selection is optional. Touch a row or hold S3 on the selected row. The badge checks that the train still fits the log on release. Select **Use automatic** to clear your selection.
+
+### From one corridor to Europe
+
+Today the badge builds a **4,508-byte RAM index** once for the 2,126 runs in the flash table. It groups runs by their first and last station in travel order and sorts each group by departure time. A query selects groups that cover the position, seeks a time range and checks active service days. The midway IC3 query examined **20 active run/date pairs**. A host test compared the index with a full search at 90 positions, times and directions, including the change of timetable edition.
+
+For the SD edition, put a small geographic directory above this lookup:
+
+1. Build postings from connected rail edges to regional timetable blocks. Include the blocks on both sides of a junction or border and the services that traverse each edge. At a fork, query each branch that still fits the measured motion.
+2. Seek those blocks and the active service days in each feed's time zone. Include the preceding service days for trains that continue after midnight. Keep a small cache of decoded blocks in PSRAM.
+3. Give each run a stable feed, edition, trip and service-date key. Merge repeated postings for that key across tiles. Give through trains and duplicate national feed records verified links where available. Keep distinct trains that share a public number.
+4. Combine evidence and count survivors across **all** relevant blocks before naming a service or showing a delay range. Mark coverage incomplete when a required block is missing. Test the first cross-border pack against a full host search, including a midnight crossing and a branch.
+
+The current data pack covers one monotonic corridor, 32 stations and the published travel dates. The SD directory, cross-feed links and cross-border field tests are future work.
+
+## Read the delay where you are now
+
+On the map, an automatic match or a selected service adds a [second footer row](../examples/field-atlas/zurich-chur/rides/matched-map.png). Read the train number, next passenger stop, published arrival and estimated delay. For example, **IC3 765  > Sargans  11:02  ~2m late**. During a GPS gap the badge keeps its last known next stop. `last` marks the age of the delay comparison. An estimated marker in a tunnel can cross a station on the map; only measurements count toward a stop, pass or delay.
+
+Open **Trip details**. **Est. 5 min late** means the timetable model puts the train at your present location about five minutes earlier. The next line shows the estimated timetable clock time **here** and the published arrival time at the **next call**. **Last: left Zürich HB, 2 min late** is a separate measurement. The estimate describes the current position. The next arrival remains a scheduled time.
+
+An express can run almost an hour between consecutive stops. Automatic matching starts on the first leg. If you know your train number and want its individual estimate while several trains still fit, open **Matching trains**.
+
+For each dated receiver fix, project its position onto the reference track. For a position at track distance `s` between timed calls `A` and `B`, calculate:
+
+```text
+fraction = (s − distance_A) / (distance_B − distance_A)
+planned passage = departure_A + fraction × (arrival_B − departure_A)
+estimated delay = GPS time − planned passage
+```
+
+All times in the subtraction use UTC on the **matched service day**. The screen uses the feed’s schedule clock and rounds the estimate to a minute. The formula works in both travel directions. It uses running time between departure and arrival; station dwell stays with the measured stop. [GTFS stop times](https://gtfs.org/documentation/schedule/reference/#stop_timestxt) supply the timed endpoints. Between them the model assumes steady average speed along the railway. Speed restrictions, acceleration and braking can shift the estimate, especially on a long leg.
+
+The firmware checks route distance, receiver accuracy, direction, time and fix age. A signal stop with fresh fixes can add delay at a fixed location. During a GPS gap the badge keeps the last measured station comparison and waits for a new position. Within 315 m along the track of a scheduled call it shows the station. Passing a station which the express skips leaves the comparison on the current leg. Marker extrapolation supplies display motion only.
+
+In the [express replay](../examples/field-atlas/zurich-chur/rides/express-progress.png), IC3 765 is scheduled from **Zürich HB at 10:07 to Sargans at 11:02** on 10 December. Halfway along the 90.493 km of track, the model puts passage at 10:34:30. Synthetic GPS fixes at 10:36:30 show **2 min late**. Three minutes at a signal brings that to **5 min late**; a faster section then reduces it to **3 min late**. The observed departure from Zürich stays **2 min late** throughout.
+
+In the [station-event-only host baseline][rep26], synthetic departures were three minutes late. At Zürich HB six candidates fit. At Thalwil two still fit. At Wädenswil one remained: **IR35 2363**, scheduled departure **10:31**, observed **10:34**. This replay used the published trains for that date. Its observations are synthetic. In a separate test, an on-time train and an earlier, delayed train have the same stopping pattern. The matcher keeps the train number and delay unknown. [OneBusAway's inference engine][oba] uses the related idea of multiple trip hypotheses and a schedule-deviation likelihood. The badge uses a bounded history of receiver observations.
+
+## Measure the ride independently
+
+The field recorder finds the nearest passenger station from the **raw GPS position**. Its [27,582-byte index](../firmware/atlas_pro/places.bin) covers 1,941 passenger stations in the field extracts. It works across timetable changes, outside the 22 timetable sections, and after the travel dates. A timetable can use the recorded visit to help identify the service. Only receiver observations can add a visit.
+
+An ordinary station has a 250 m entry radius. A large interchange has a 385 m radius. The search allows up to 35 m for position error and 45 m more to retain the current station. When two stations qualify, the nearer one needs a lead of at least 45 m or twice the position error, whichever is greater. For example, Arth-Goldau and Arth-Goldau RB are 128 m apart. A fix near either station can identify it. A fix midway between them leaves the name open. Two feeds can use different IDs for one station: the recorder uses one physical ID and the matcher uses its local timetable ID.
+
+- **Trip time:** keep elapsed time, receiver coverage, moving time and missing time separately. Two real position fixes can supply coverage through an interval of up to 6.5 seconds. A longer interval counts as a GPS gap.
+- **Speed:** accumulate intervals between measured speeds up to 3.5 seconds apart in 2 km/h bins. Report moving p50, p90 and p95. The first is the median; the p95 bin describes the speed reached or exceeded for about the fastest 5% of observed moving time. The moving threshold is 5 km/h. A faster polling loop adds zero evidence between receiver fixes.
+- **Station dwell:** confirm a stop after eight seconds of low measured speed (2 km/h or less). When speed is missing, require at least four real fixes over 16 seconds, within a 14 m group, with position error at most 25 m. The recorder can then count the interval from the first fix in that group. A series of measured rolling speeds takes precedence over a repeated coordinate. Two speeds of at least 5 km/h confirm departure at the first moving fix. During a reception gap, the measured dwell ends at the last supported fix. A partial visit shows a lower bound, such as **25 s+**.
+- **Storage:** the fixed meter holds the speed bins and 48 visit records. It counts excess visits. The [summary record](../tools/ridebook/ride_record.hpp) takes 64 bytes + 13 per visit + up to 31 bytes for the optional service label. Ten station visits with the label `IR35 2363` take **203 bytes**. The record includes a length, sequence number and CRC for recovery after a partial write. The firmware stores the eight most recent saved summaries in a private NVS namespace. Each confirmed split commits one record and checks a readback. A failed save keeps the current ride open.
+
+The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json) starts near Thalwil, after the Zürich departure. Its signal generator sets three stop lengths independently of the timetable. The C++ recorder receives only station geometry and one-Hz position and speed samples. It measures **83 s at Thalwil, 47 s at Wädenswil and 112 s at Pfäffikon SZ**. Twenty missing fixes leave 21 seconds between good fixes; those seconds are marked missing. The two remaining train candidates at Pfäffikon SZ fit these observations. The ride has all three dwell measurements and an unknown service delay. The [13 December sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2027.json) also runs across the new edition's data.
+
+## Save a ride at a transfer
+
+Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** when you change trains. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Keep trip**, tap S3 or wait 15 seconds to keep the current ride.
+
+A successful save closes the open stop as partial. It saves the selected or identified train with the summary and clears the live counters, station state, train selection and candidates. The receiver and rail filter keep running. The next GPS fix starts the new clock. A reset on an empty trip leaves the archive unchanged. **Saved rides** shows up to eight summaries. After eight saves, the next save replaces the oldest. Use serial `j` and the [local exporter](../tools/ridebook/export_rides.py) to keep a longer history. Raw personal coordinates stay out of the summaries.
+
+A tap and release of BOOT puts the badge to sleep and keeps the open ride in RTC memory. The firmware uses the [RTC clock](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32s3/api-reference/system/system_time.html) to count the sleep interval as a gap. A power loss clears the open ride. Confirm a save before removing power to keep it in flash.
+
+## Field checks
+
+The [firmware replay](../tests/test_rail_menu.cpp) checks measured arrivals and departures through the real flash table. On a synthetic Zürich start it measures 83 seconds at Thalwil and 47 seconds at Wädenswil. It reports **IR35 2363, left Wädenswil 3 min late**. Host tests also check archive rotation, a failed readback, retries, an empty split, screen bounds, pagination and the clock discontinuity at wake.
+
+The [field stop replay](../tests/test_field_stops.cpp) feeds checked GGA and RMC sentences through the field recorder. It measured **37 s at Olten** through a change of timetable, **30 s at Genova Bolzaneto** with the correct section active, and **25 s+ at Spiez** with positions alone. The tests read the station names from Trip details after departure or signal loss and check the archive after a trip reset. A scan of the field tables found three named places that the old gate missed at their own station centres: Kaltenherberg, Genova S.Biagio and Genova Bolzaneto. The serial `DWELL` line gives counts of speed epochs, position-only epochs, fixes near a station, completed visits and the last station lookup. Send `?` for a sample at the platform.
+
+The [running-time replay](../tests/test_rail_passage.cpp) uses the linked map book, the firmware’s raw-fix projection and the actual timetable reader. It also checks the reverse service, a previous-day run after midnight, gaps, time jumps, off-route fixes and a trip split. The [ambiguity tests](../tests/test_rail_identify.cpp) exercise 18 simultaneous candidates, a request stop, an interrupted pass and a selection that becomes stale while S3 is held.
+
+On the reconnected board, check S3 selection and cancellation on the glass. Compare a timed platform stop with the Trip details entry. Check receiver acquisition, both travel directions and long platforms. Save a test ride, wake from BOOT sleep and read it in Saved rides. Check USB charging, flash free space and sleep current during the same test.
+
+[Build instructions and data layout](../tools/ridebook/README.md) · [Second-edition results][rep27]
+
+**Sources:** Swiss timetable data: [opentransportdata.swiss][swiss]. This badge experiment selects, transforms and analyses the data. The Sources card shows the provider and coverage dates. Each exported summary has an edition tag; the export includes the source URL. The [terms][terms] specify source attribution and regular raw-data updates. Refresh published packs at the source's release cadence and show the validity window offline. The chainage uses the [OSM-derived corridor atlas and its credits](../examples/field-atlas/zurich-chur/README.md#data-and-credits). The GTFS Binary implementation is ISC-licensed.
+
+[grant]: https://nlnet.nl/project/EasyTransit2/
+[gtb]: https://github.com/Zverik/gtfs-binary/tree/788995011281f07017032633312305dd975fe11f
+[schema]: https://github.com/Zverik/gtfs-binary/blob/788995011281f07017032633312305dd975fe11f/protobuf/gtfs_binary.proto
+[swiss]: https://opentransportdata.swiss/en/cookbook/timetable-cookbook/gtfs/
+[ch26]: https://data.opentransportdata.swiss/en/dataset/timetable-2026-gtfs2020/resource/6a97d6b0-39c7-4420-89cb-81ebbd74088f
+[ch27]: https://data.opentransportdata.swiss/en/dataset/timetable-2027-gtfs2020/resource/755eb36b-6232-444c-bf18-aa6b9f5894a8
+[time]: https://gtfs.org/documentation/schedule/reference/#term-definitions
+[terms]: https://opentransportdata.swiss/en/terms-of-use/
+[oba]: https://github.com/camsys/onebusaway-nyc/wiki/Inference-Engine
+[rep26]: ../examples/field-atlas/zurich-chur/rides/2026.json
+[rep27]: ../examples/field-atlas/zurich-chur/rides/2027.json

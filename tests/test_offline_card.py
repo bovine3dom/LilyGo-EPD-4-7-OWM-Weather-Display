@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-only
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools/field_atlas'))
+from card import install,editions,object_at
+sys.path.insert(0,str(ROOT/'tools/ridebook'))
+from long_calendar import typical
+
+class Offline(unittest.TestCase):
+    def test_interrupted_copy_and_recovery(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d);card=base/'card';card.mkdir();ride=card/'my-ride';ride.write_bytes(b'ride')
+            a=base/'a';b=base/'b';a.write_bytes(b'old rails');b.write_bytes(b'timetable')
+            self.assertEqual(install(card,{'map':a,'times':b},dry=True),1)
+            root=card/'FIELDATLAS';self.assertFalse(root.exists())
+            self.assertEqual(install(card,{'map':a,'times':b}),1)
+            first=editions(root)[0][2];a.write_bytes(b'new rails')
+            def fail(stage):
+                if stage==point:raise InterruptedError()
+            for point in ('object','manifest'):
+                with self.assertRaises(InterruptedError):install(card,{'map':a},checkpoint=fail)
+                self.assertEqual(editions(root)[0][2],first)
+            self.assertEqual(install(card,{'map':a}),2)
+            current=editions(root)[0][2];self.assertEqual(current['layers']['times'],first['layers']['times'])
+            self.assertEqual(install(card,{'map':a}),2)
+            object_at(root,current['layers']['map']['sha256']).write_bytes(b'bad rails')
+            self.assertEqual(editions(root)[0][2],first)
+            self.assertEqual(ride.read_bytes(),b'ride')
+    def test_full_card_and_profile_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            dest=Path(d);a=dest/'map';a.write_bytes(b'abc')
+            with patch('card.shutil.disk_usage') as disk:
+                disk.return_value.free=0
+                with self.assertRaises(ValueError):install(dest,{'ch':a})
+            self.assertFalse((dest/'FIELDATLAS').exists())
+        # Four Thursdays; one special Friday. A single added departure stays on its real date.
+        days={(2,3):[0,7,14,21],(2,4):[1,8,15,22]}
+        self.assertEqual(typical(2,days),bytes(12))
+        mask=(1<<7)|(1<<14)|(1<<21)|2
+        p=typical(mask,days);self.assertEqual(p[1],1<<3);self.assertEqual(sum(p),1<<3)
+
+if __name__=='__main__':unittest.main()

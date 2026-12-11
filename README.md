@@ -2,6 +2,10 @@
 
 [How to get started quickly](https://youtu.be/bTdW0QTEK70)
 
+For the H752-01 GPS Pro, see the [Swiss and Riviera field atlas](examples/field-atlas/switzerland/README.md), [Zürich HB–Chur map and replay](examples/field-atlas/zurich-chur/README.md), [map firmware](firmware/atlas_pro/README.md), [USB charge recovery](firmware/charge_check/README.md), [the overnight battery test](docs/field-power.md), [the offline card budget](docs/offline-card.md), [offline train identification and measured trip statistics](docs/offline-rides.md), and the [Train, Hike and Badge plan](docs/field-map-plan.md).
+
+For the SD card work, see the [European rail atlas, including Britain and Ireland](docs/europe-rail-map.md). It includes a one-bit map preview and offline timetable checks.
+
 # FAQ
 
 1. After flash is completed, burning cannot continue. Please put the device into download mode.

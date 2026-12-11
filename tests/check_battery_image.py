@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Compare the packed flash book to the original. Check the application and partition image off device."""
+from pathlib import Path
+import hashlib
+import struct
+import zlib
+import sys
+HERE=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(HERE/'tools'/'field_atlas'))
+from pack import HEADER, DIR
+
+def parts(data):
+    magic,version,n=HEADER.unpack_from(data);assert (magic,version)==(b'FATL',1) and n<=64
+    pos=HEADER.size+n*DIR.size;out={}
+    for i in range(n):
+        k,off,size,crc=DIR.unpack_from(data,HEADER.size+i*DIR.size)
+        assert k not in out and off==pos and size<=len(data)-pos
+        out[k]=data[off:off+size];assert zlib.crc32(out[k])==crc;pos+=size
+    assert pos==len(data);return out
+
+def main():
+    directory=HERE/'firmware/atlas_pro';build=directory/'.pio/build/h752_rail'
+    app=(build/'firmware.bin').read_bytes();full=(directory/'book.bin').read_bytes()
+    packed=(directory/'book_flash.bin').read_bytes();a,b=parts(full),parts(packed)
+    extra=0
+    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS')):
+        obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
+        assert len(b[old])==size;extra+=size
+    assert a==b and len(app)<=0x640000 and full not in app
+    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','swiss','year','zones','places')]):
+        assert app.count(blob)==1
+    partition=(build/'partitions.bin').read_bytes()
+    entries=[struct.unpack_from('<HBBII16sI',partition,i) for i in range(0,len(partition)-31,32) if partition[i:i+2]==b'\xaa\x50']
+    byname={name.rstrip(b'\0'):(offset,size) for _,_,_,offset,size,name,_ in entries}
+    assert byname[b'nvs']==(0x9000,0x5000) and byname[b'app0']==(0x10000,0x640000) and byname[b'app1']==(0x650000,0x640000)
+    assert byname[b'spiffs']==(0xc90000,0x360000)
+    print(f'{len(a)} original sections verified. Flash saving {len(full)-len(packed):,} B. Extra PSRAM {extra:,} B.')
+    print(f'Image {len(app):,} B; {0x640000-len(app):,} B free; sha256 {hashlib.sha256(app).hexdigest()}')
+    print(f'Partitions sha256 {hashlib.sha256(partition).hexdigest()}')
+
+if __name__=='__main__':main()

@@ -1,0 +1,219 @@
+{
+  "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+  "station_sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842",
+  "route_sha256": "5dc241a2a2d1e079b15f7d810b480038549384cd70f232fc9b77e2fc1bb8350e",
+  "checked_legs": 333,
+  "status": {
+    "uncertain path": 50,
+    "missing shape or anchors": 51,
+    "ok": 148,
+    "outside leg": 84
+  },
+  "checked_positions": 1184,
+  "max_source_position_error_m": 7.584,
+  "max_cold_header_and_leg_reads": 20,
+  "conservative_gap_flags_on_boundary_chords": 0,
+  "field_sunday": [
+    {
+      "label": "IC 633 into Sanremo",
+      "vehicle": 25600351,
+      "run_start": 0,
+      "call": 9,
+      "status": "uncertain path",
+      "flags": 2,
+      "source_shape": "551069_1_540",
+      "source_leg_m": 22277.3,
+      "largest_source_gap_m": 5790.2,
+      "worst_platform_offset_m": 398.4,
+      "max_source_offset_from_field_rail_m": 16.8,
+      "field_match": {
+        "label": "IC 633",
+        "field_label": "IC 633",
+        "start": "Imperia",
+        "end": "Sanremo",
+        "departure_utc": 1797154080,
+        "arrival_utc": 1797154800,
+        "field_line": "Ponente",
+        "field_start_m": 102650,
+        "field_end_m": 123669,
+        "worst_platform_to_rail_m": 429.7,
+        "midpoint_latlon": [
+          43.851843,
+          7.916672
+        ]
+      }
+    },
+    {
+      "label": "IC 633 out of Sanremo",
+      "vehicle": 25600351,
+      "run_start": 0,
+      "call": 10,
+      "status": "uncertain path",
+      "flags": 2,
+      "source_shape": "551069_1_540",
+      "source_leg_m": 11327.1,
+      "largest_source_gap_m": 6019.3,
+      "worst_platform_offset_m": 398.4,
+      "max_source_offset_from_field_rail_m": 45.3,
+      "field_match": {
+        "label": "IC 633",
+        "field_label": "IC 633",
+        "start": "Sanremo",
+        "end": "BORDIGHERA",
+        "departure_utc": 1797154920,
+        "arrival_utc": 1797155400,
+        "field_line": "Ponente",
+        "field_start_m": 123669,
+        "field_end_m": 134664,
+        "worst_platform_to_rail_m": 429.7,
+        "midpoint_latlon": [
+          43.807169,
+          7.717017
+        ]
+      }
+    },
+    {
+      "label": "86006 from Ventimiglia",
+      "vehicle": 16775705,
+      "run_start": 0,
+      "call": 0,
+      "status": "missing shape or anchors",
+      "flags": 0,
+      "field_match": {
+        "label": "86006",
+        "field_label": "C3 86006",
+        "start": "VENTIMIGLIA",
+        "end": "Menton Garavan",
+        "departure_utc": 1797138660,
+        "arrival_utc": 1797139380,
+        "field_line": "Cote dAzur",
+        "field_start_m": 0,
+        "field_end_m": 7902,
+        "worst_platform_to_rail_m": 19.7,
+        "midpoint_latlon": [
+          43.789517,
+          7.560812
+        ]
+      }
+    },
+    {
+      "label": "86006 into Nice",
+      "vehicle": 16775705,
+      "run_start": 0,
+      "call": 10,
+      "status": "missing shape or anchors",
+      "flags": 0,
+      "field_match": {
+        "label": "86006",
+        "field_label": "C3 86006",
+        "start": "Nice Riquier",
+        "end": "Nice-Ville",
+        "departure_utc": 1797141960,
+        "arrival_utc": 1797142140,
+        "field_line": "Cote dAzur",
+        "field_start_m": 30845,
+        "field_end_m": 33284,
+        "worst_platform_to_rail_m": 94.1,
+        "midpoint_latlon": [
+          43.710124,
+          7.277006
+        ]
+      }
+    },
+    {
+      "label": "S10 25117 into Como",
+      "vehicle": 5075070,
+      "run_start": 0,
+      "call": 12,
+      "status": "uncertain path",
+      "flags": 2,
+      "source_shape": "2147498866_0_1626",
+      "source_leg_m": 4085.7,
+      "largest_source_gap_m": 1736.6,
+      "worst_platform_offset_m": 9.2,
+      "max_source_offset_from_field_rail_m": 42.4,
+      "field_match": {
+        "label": "S10 25117",
+        "field_label": "S10 25117",
+        "start": "Chiasso",
+        "end": "Como S. Giovanni",
+        "departure_utc": 1797156540,
+        "arrival_utc": 1797156840,
+        "field_line": "Milano",
+        "field_start_m": 0,
+        "field_end_m": 3985,
+        "worst_platform_to_rail_m": 42.5,
+        "midpoint_latlon": [
+          45.821834,
+          9.054599
+        ]
+      }
+    }
+  ],
+  "synthetic_fix": {
+    "perturbation": "6 metres north of the original curve at 3/8 of the leg, within a known window of up to 1 km each way",
+    "status": {
+      "ok": 148
+    },
+    "outlier_status_1_degree_north": {
+      "no match": 148
+    },
+    "max_page_reads": 12,
+    "median_absolute_progress_error_m": 4.55,
+    "max_absolute_progress_error_m": 6.08,
+    "median_reference_time_error_s": 0.5,
+    "max_reference_time_error_s": 1.5
+  },
+  "field_comparison": {
+    "source_service_day": "2026-12-13",
+    "field_sha256": "b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4",
+    "match_rule": "Adjacent numbered passenger calls, exact dated UTC departure and arrival, both platforms within 450 m of one directed field rail leg.",
+    "counts": {
+      "unmatched": 117558,
+      "field rail": 18863,
+      "ambiguous path": 4621
+    },
+    "matched_runs": 3606,
+    "matched_legs_by_field_line": {
+      "Albula": 557,
+      "Bözberg": 2433,
+      "Cote dAzur": 1513,
+      "Giovi": 159,
+      "Gotthard base": 62,
+      "Gotthard mountain": 442,
+      "Gotthard north": 75,
+      "Hauenstein": 890,
+      "Heitersberg": 1279,
+      "Locarno": 1107,
+      "Milano": 213,
+      "Mittelland fast": 140,
+      "Mittelland local": 738,
+      "Ponente": 96,
+      "Rigi": 485,
+      "Sursee": 2017,
+      "Ticino": 1476,
+      "Voralpen east": 1447,
+      "Voralpen west": 1286,
+      "Zug": 2448
+    },
+    "coast": {
+      "service": "C3 86006",
+      "legs": 11,
+      "stations": [
+        "VENTIMIGLIA",
+        "Menton Garavan",
+        "Menton",
+        "Carnoles",
+        "Roquebrune-Cap-Martin",
+        "Monaco-Monte-Carlo",
+        "Cap-d'Ail",
+        "Èze",
+        "Beaulieu-sur-Mer",
+        "Villefranche-sur-Mer",
+        "Nice Riquier",
+        "Nice-Ville"
+      ],
+      "field_rail_metres": 33284
+    }
+  }
+}

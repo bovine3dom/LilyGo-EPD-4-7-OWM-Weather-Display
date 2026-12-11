@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build once. Optional second argument: directory for PBM images of the actual firmware compositor.
+#include "../firmware/atlas_pro/src/trial_screen.h"
+#include <cassert>
+#include "portrait_preview.h"
+#include <iostream>
+#include <map>
+#include <string>
+#include <vector>
+using namespace ridebook;
+using namespace badge;
+using Bytes=std::vector<uint8_t>;
+
+struct Memory {
+    Bytes blobs[SavedSlots];bool fail=false,badAck=false,invalidRead=false;int writes=0;
+    int read(unsigned i,uint8_t* out,size_t cap){
+        auto& b=blobs[i];if(invalidRead || b.size()>cap)return -1;
+        if(!b.empty())std::memcpy(out,b.data(),b.size());
+        return int(b.size());
+    }
+    bool write(unsigned i,const uint8_t* p,size_t n){
+        if(fail)return false;
+        ++writes;blobs[i].assign(p,p+n);if(badAck){invalidRead=true;badAck=false;}return true;
+    }
+};
+static void touchAndLight(){
+    TouchReport r;
+    assert(r.decode(0x90)==r.Home && r.decode(0)==r.None && r.decode(0x90)==r.Cancel);
+    assert(r.decode(0x81)==r.Cancel && r.decode(0x80)==r.Up && r.decode(0x81)==r.Down);
+    assert(r.decode(0x82)==r.Down && r.decode(0x83)==r.Cancel && r.decode(0x91)==r.Cancel && r.decode(0x90)==r.Cancel);
+    assert(r.decode(0x80)==r.Up && r.decode(0x90)==r.Home);
+    Navigation nav;
+    for(View map:{View::Overview,View::Rail,View::Terrain}){
+        nav.enter(map);nav.home();assert(nav.view==View::Menu);nav.home();assert(nav.view==map);
+        nav.enter(View::Confirm);nav.home();assert(nav.view==View::Menu);nav.home();assert(nav.view==map);
+    }
+    for(unsigned i=0;i<unsigned(Choice::Dim);++i){auto r=menuRow(i);auto t=hit(View::Menu,86,r.y+28,0,0);
+        assert(t.tap==Tap::Row && t.i==i);}
+    assert(hit(View::Menu,344,60,0,0).tap==Tap::Dim && hit(View::Menu,480,60,0,0).tap==Tap::Bright);
+    assert(hit(View::Menu,400,60,0,0).tap==Tap::None && hit(View::Menu,400,955,0,0).tap==Tap::None);
+    assert(hit(View::Confirm,500,700,0,0).tap==Tap::Save && hit(View::Confirm,40,695,0,0).tap==Tap::Keep);
+    assert(hit(View::Trains,70,200,7,12).i==5 && hit(View::Trains,70,360,7,12).tap==Tap::Train);
+    assert(hit(View::Trip,478,54,0,0).tap==Tap::Menu);
+    assert(portraitPoint(530,945,540,960).y==945 && portraitPoint(0,0,960,540).x==539 && portraitPoint(540,5,540,960).x<0);
+    for(auto v:{View::Rail,View::Overview,View::Terrain}){
+        assert(hit(v,532,951,0,0).tap==Tap::Picker && hit(v,4,920,0,0).tap==Tap::Picker);
+        assert(hit(v,416,896,0,0,true).tap==Tap::Picker && hit(v,416,895,0,0,true).tap==Tap::Menu);
+        assert(hit(v,416,919,0,0,false).tap==Tap::Menu && hit(v,416,952,0,0,true).tap==Tap::None);
+    }
+    TapGesture g;Point p{477,60};Target plus{Tap::Bright};g.contact(p,plus,true);g.contact(p,plus,true);
+    assert(g.release()==plus && g.release().tap==Tap::None);
+    g.contact(p,plus,true);g.contact({370,70},{Tap::Dim},true);assert(g.release().tap==Tap::None);
+    g.contact(p,plus,false);assert(g.release().tap==Tap::None);
+    g.contact(p,plus,true);g.cancel();assert(g.release().tap==Tap::None);
+    unsigned nv=255,writes=0;LightLevel light;light.restore(nv);assert(light.level==0 && !light.duty());
+    auto save=[&](unsigned n){nv=n;++writes;return true;};
+    assert(!light.step(-1,save));for(int i=0;i<3;++i)assert(light.step(1,save));
+    assert(!light.step(1,save) && !light.step(-1,[](unsigned){return false;}) && writes==3);
+    LightLevel reboot;reboot.restore(nv);assert(reboot.level==3 && reboot.duty()==230);
+    assert(reboot.step(-1,save) && nv==2);
+}
+static void buttons(){touchAndLight();
+    Navigation n;
+    for(View v:{View::Rail,View::Overview,View::Terrain,View::Trip,View::Sources,View::Power}){
+        n.enter(v);assert(n.release(120,100)==Act::None && n.view==View::Menu);
+    }
+    n.enter(View::Menu);n.focus=Choice::Rail;
+    for(unsigned i=0;i<unsigned(Choice::Count);++i){
+        Choice choice=Choice(i);assert(n.focus==choice);
+        auto select=n;auto a=select.release(700,3000);
+        if(choice==Choice::BatteryTest){
+            assert(select.view==View::BatteryTest && select.release(80,4000)==Act::TestNext && select.release(800,5000)==Act::TestSelect);
+            assert(hit(select.view,90,706,0,0).tap==Tap::TestAwake && hit(select.view,390,706,0,0).tap==Tap::TestSleep);
+        }
+        assert((a==Act::ListTrains)==(choice==Choice::Trains));
+        if(choice==Choice::Trains){select.release(90,3100);assert(select.sheet==1 && select.release(800,4500)==Act::PickTrain);}
+        if(choice==Choice::Dim || choice==Choice::Bright)assert(select.view==View::Menu && a==(choice==Choice::Dim?Act::Dim:Act::Bright));
+        else assert(a!=Act::Save && select.view!=View::Menu);
+        if(choice==Choice::Power){
+            assert(a==Act::None && select.view==View::Power);
+            assert(hit(View::Power,85,704,0,0).tap==Tap::Keep);
+            assert(hit(View::Power,388,704,0,0).tap==Tap::PowerOff);
+            assert(hit(View::Power,300,600,0,0).tap==Tap::None);
+            auto back=select;assert(back.release(80,4000)==Act::None && back.view==View::Menu);
+            assert(select.release(800,4500)==Act::PowerOff);
+        }
+        if(choice==Choice::Reset){
+            assert(select.view==View::Confirm && !select.timeout(17999));
+            auto cancel=select;assert(cancel.release(180,4000)==Act::None && cancel.view==View::Menu);
+            assert(select.release(800,4500)==Act::Save);select.saved(false,true);assert(select.view==View::Trip && select.notice==Notice::Failed);
+            auto late=n;assert(late.release(2200,UINT32_MAX-900)==Act::None);
+            assert(late.release(3000,15000)==Act::None && late.view==View::Menu);
+        }
+        n.release(100,3000);
+    }
+    assert(n.focus==Choice::Rail);
+    n.enter(View::History);n.release(100,10);assert(n.sheet==1 && n.view==View::History);
+    n.release(800,1000);assert(n.view==View::Menu && n.focus==Choice::History);
+    n.enter(View::Trip);n.release(800,3000);assert(n.sheet==1 && n.view==View::Trip);
+    n.saved(true,false);assert(n.sheet==0 && n.notice==Notice::Empty);
+}
+struct Rect {int x,y,w,h;};
+static bool overlap(Rect a,Rect b){return a.w && b.w && a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;}
+struct Checked: CardInk {
+    std::vector<Rect> texts,shapes;std::vector<std::string> captions;
+    bool says(const char* v)const{return std::find(captions.begin(),captions.end(),v)!=captions.end();}
+    void clear(){texts.clear();shapes.clear();captions.clear();CardInk::clear();}
+    void text(int x,int y,int h,const char* s,int right=508){
+        Rect a{x,y,int(std::strlen(s))*h/2,h};assert(x>=0 && x+a.w<=right && right<=540 && y>=0 && y+h<=952);
+        for(auto b:texts)assert(!overlap(a,b));
+        for(auto b:shapes)assert(!overlap(a,b));
+        texts.push_back(a);captions.emplace_back(s);CardInk::text(x,y,h,s,right);
+    }
+    void box(int x,int y,int w,int h){
+        Rect a{x,y,w,h};assert(w>0 && h>0 && x>=0 && x+w<=540 && y>=0 && y+h<=952);
+        for(auto b:texts)assert(!overlap(a,b));
+        shapes.push_back(a);CardInk::box(x,y,w,h);
+    }
+    void save(const std::string& folder,const std::string& name){
+        preview::save(fb,folder,name);
+    }
+};
+static Anchor station(const Timetable& tt,uint32_t id){
+    for(unsigned i=0;i<tt.stations;++i)if(tt.anchors[i].id==id)return tt.anchors[i];
+    assert(false);return {};
+}
+static RideSession observations(const Timetable& tt){
+    // Independent stop lengths: already aboard at Zürich, 83 s at Thalwil and 47 s at Wädenswil.
+    constexpr int dep[]={36900,37440,38040},len[]={55,83,47};
+    constexpr uint32_t ids[]={8503000,8503202,8503206},zero=1796857200;
+    RideSession s;int first=dep[0]-len[0];
+    for(int t=first;t<=dep[2]+3;++t){
+        uint32_t now=(t-first)*1000;s.idle(now);
+        if(t>=37100 && t<37120)continue;
+        int k=-1;for(int i=0;i<3;++i)if(t>=dep[i]-len[i] && t<dep[i])k=i;
+        Anchor a=k<0?Anchor{0,NAN,0,0}:station(tt,ids[k]);
+        float speed=k<0?float(80+35*std::sin(.025*(t-first))+15*std::sin(.08*(t-first))):0.f;
+        if(k<0)for(int j=0;j<3;++j)if(t>=dep[j] && t<=dep[j]+3){
+            a=station(tt,ids[j]);a.chain+=(t-dep[j])*12.f;
+        }
+        s.fix(tt,now,zero+t,speed,a.chain,a.east,a.north,7,speed>0?1:0);
+    }
+    assert(s.meter.visit_count==3 && !s.meter.visits[0].arrival_seen && s.meter.visits[1].observed_ms()==83000);
+    assert(s.meter.visits[2].observed_ms()==47000 && s.meter.missing_ms()==21000);
+    assert(s.meter.moving_quantile(50)>65 && s.meter.moving_quantile(50)<95 && s.meter.moving_quantile(90)>s.meter.moving_quantile(50)+12);
+    assert(s.events.n==5 && s.service.run>=0 && !std::strcmp(tt.label(s.service.run),"IR35 2363"));
+    assert(s.service.delay==180 && s.service.date==20261210);
+    return s;
+}
+static void progressCard(const Timetable& tt,RideSession ride,Checked& c,const std::string& folder){
+    auto a=station(tt,8503206),b=station(tt,8503209);auto begin=ride.lastAt,utc=ride.lastUtc;
+    unsigned seconds=1796857200u+38400-utc;
+    for(unsigned j=1;j<=seconds;++j){float f=.5f*j/seconds;
+        ride.fix(tt,begin+1000*j,utc+j,(b.chain-a.chain)*1.8f/seconds,a.chain+f*(b.chain-a.chain),
+                 a.east+f*(b.east-a.east),a.north+f*(b.north-a.north),7,1);
+    }
+    assert(ride.progress(tt,ride.lastAt).seconds==300 && ride.service.delay==180 && ride.meter.visit_count==3);
+    drawTrip(c,ride,tt,ride.lastAt,Notice::None);
+    assert(c.says("Est. 5 min late") && c.says("Last: left W\xe4" "denswil, 3 min late") && c.says("Plan: ~10:35 here; Pf\xe4" "ffikon SZ 10:39"));
+    c.save(folder,"trip-progress");
+    drawTrip(c,ride,tt,ride.lastAt+4000,Notice::None);assert(!c.says("Est. 5 min late") && c.says("Waiting for a route fix"));
+    auto list=ride.choices(tt,ride.lastAt);assert(list.n==1 && ride.useTrain(tt,ride.service,ride.lastAt));
+    const char* heading="Waiting for GPS.";
+    drawTrains(c,tt,{},1,{},"Waiting for a dated GPS fix on the railway.");
+    for(unsigned i=0;i<list.n+2;++i){drawTrains(c,tt,list,i,ride.reference(),heading);
+        if(i>=2 && list.items[i-2].key.run==ride.reference().run)c.save(folder,"choose-train");}
+}
+static void ambiguousCard(Checked& c,const Timetable& tt){
+    RideSession s;s.started=true;s.lastAt=1000;s.lastUtc=1796857200+37000;s.position={s.lastUtc,4500,1};
+    s.service.candidates=18;s.service.estimateAt=s.lastUtc;
+    auto check=[&](int a,int b,const char* phrase){s.service.lowMinutes=a;s.service.highMinutes=b;
+        drawTrip(c,s,tt,s.lastAt,Notice::None);assert(c.says("18 trains still fit") && c.says(phrase));};
+    check(0,0,"Est. on time");check(-2,-2,"Est. 2 min early");check(2,32,"Est. 2 to 32 min late");
+    check(-18,-1,"Est. 1 to 18 min early");check(-1000,1110,"Est. 1000 min early to 1110 min late");
+    drawTrip(c,s,tt,s.lastAt+4000,Notice::None);assert(c.says("Waiting for a dated fix on the railway."));
+    auto key=tt.match({},{},s.position).items[0];assert(key.key.run>=0);
+    key.minutes=-1000;TrainList one;one.offer(key,{});drawTrains(c,tt,one,1,{},"");
+    assert(c.says("Est. 1000 min early"));
+    TrainList l;for(unsigned i=0;i<18;++i)l.offer(key,{});
+    for(unsigned i=0;i<l.rows(false);++i)drawTrains(c,tt,l,i,{},"");
+    assert(c.says("More matches") && c.says("Showing matches 1 to 16 of 18."));
+    l.skipped=16;l.n=2;drawTrains(c,tt,l,3,{},"");assert(c.says("First matches"));
+    drawTrains(c,tt,{},0,{},"No service fits the observations yet.");assert(c.says("Back to trip") && !c.says("Use automatic"));
+    drawTrains(c,tt,{},1,key.key,"No service fits the observations yet.");assert(c.says("Use automatic"));
+}
+static void calendar(Timetable& tt,const Bytes& rdt){
+    assert(tt.load(rdt.data(),rdt.size()) && tt.stations==32 && !std::strcmp(tt.name(8503206),"W\xe4" "denswil"));
+    const uint32_t ids[]={8503000,8503202,8503206};const int times[]={36900,37440,38040};
+    for(uint32_t zero:{1796857200u,1797116400u}){
+        Evidence h;Service s;
+        for(int i=0;i<3;++i){assert(h.add({ids[i],zero+times[i],true}));
+            assert(!h.add({ids[i],zero+times[i],true}));s=tt.match(h,{},{}).service;
+            if(i<2)assert(s.run<0 && s.candidates>1);
+        }
+        assert(s.run>=0 && std::string(tt.label(s.run))=="IR35 2363" && s.delay==180);
+        assert(s.date==(zero==1796857200?20261210u:20261213u));
+        // A newly measured 12-minute delay after a signal stop keeps an identified service.
+        auto extended=h;extended.add({8503209,zero+38340+720,false});
+        auto kept=tt.match(extended,{},{},s).service;assert(kept.run==s.run && kept.date==s.date && kept.delay==720 && kept.call==s.call+1);
+        auto contrary=h;contrary.add({8503202,zero+38340+720,false});assert(tt.match(contrary,{},{},s).service.run!=s.run);
+        auto same=h;same.items[0].station=same.items[1].station=same.items[2].station;assert(tt.match(same,{},{}).service.run<0);
+    }
+    assert(tt.covers(tt.first) && !tt.covers(tt.first-1) && tt.covers(tt.until-1) && !tt.covers(tt.until));
+    auto broken=rdt;broken[9]^=1;Timetable reject;assert(!reject.load(broken.data(),broken.size()) && !reject.stations);
+    broken=rdt;broken.back()^=0x40;assert(!reject.load(broken.data(),broken.size()));
+    assert(!reject.load(rdt.data(),rdt.size()-1));
+}
+static void sleepAndGaps(const Timetable& tt){
+    auto a=station(tt,8503202);RideSession s;
+    s.fix(tt,400,0,NAN,a.chain,a.east,a.north,6);assert(!s.started);
+    for(int j=0;j<=12;++j)s.fix(tt,500+1000*j,0,0,a.chain,a.east,a.north,6);
+    Visit v;assert(s.meter.current_stop(v) && !s.events.n);
+    s.pause(12500);assert(s.meter.visit_count==1 && !s.meter.current_stop(v));
+    s.wake(330,60000);assert(s.elapsed(330)==72000 && s.meter.missing_ms()==60000);
+    s.fix(tt,1330,tt.until+86400,0,a.chain,a.east,a.north,6);
+    for(int j=1;j<=10;++j)s.fix(tt,1330+j*1000,tt.until+86400+j,0,a.chain,a.east,a.north,6);
+    assert(s.meter.current_stop(v) && !v.arrival_seen && v.observed_ms()==10000 && s.service.run<0);
+    s.idle(16000);assert(s.inGap && !s.meter.current_stop(v) && s.meter.visit_count==2);
+}
+static void journal(const Timetable& tt,RideSession ride,Checked& c,const std::string& folder){
+    Memory store;SavedRide page;readHistory(store,0,page);assert(page.ok && !page.count);drawSaved(c,page,tt);
+    auto archive=[&](const RideMeter& end){
+        Identity id{0,ride.startUtc,ride.service.date,uint32_t(ride.service.run),tt.tag,tt.label(ride.service.run)};
+        return saveRide(store,end,id,ride.pendingSequence)==Save::Ok;
+    };
+    uint32_t now=ride.lastAt+700;store.fail=true;assert(!ride.split(now,archive) && ride.meter.visit_count==3);
+    store.fail=false;store.badAck=true;assert(!ride.split(now,archive) && ride.events.n==5);
+    store.invalidRead=false;assert(ride.split(now+1000,archive) && !ride.started && !ride.events.n && ride.service.run<0);
+    assert(ride.split(now+1001,archive) && store.writes==2); // same slot after uncertain acknowledgement; empty split writes nothing
+    ride.fix(tt,now-300,0,10,NAN,0,0,4);assert(!ride.started); // pre-split UART data
+    ride.fix(tt,now+1200,0,10,NAN,0,0,4);assert(ride.started && !ride.meter.elapsed_ms);
+    readHistory(store,0,page);assert(page.ok && page.count==1 && page.visits()==3 && u32(page.bytes+8)==1);
+    assert(page.visit(0).observed_ms()==55000 && page.visit(2).observed_ms()==47000);
+    drawSaved(c,page,tt);c.save(folder,"saved-ride");
+    RideMeter six;
+    for(unsigned i=0;i<6;++i){uint32_t t=i*15000;six.fix(t,30,0);
+        for(unsigned j=1;j<=9;++j)six.fix(t+j*1000,0,8503202);
+        six.fix(t+10000,11,0);six.fix(t+11000,30,0);}
+    assert(six.visit_count==6);
+    for(unsigned n=2;n<=12;++n){uint32_t reserved=0;Identity id{0,0,0,UINT32_MAX,tt.tag,""};
+        assert(saveRide(store,six,id,reserved)==Save::Ok && reserved==n);}
+    for(unsigned i=0;i<17;++i){readHistory(store,i,page);assert(page.ok && page.count==8 && page.sheet==i%2 && u32(page.bytes+8)==12-(i%16)/2);
+        drawSaved(c,page,tt);}
+    store.blobs[0][10]^=8;readHistory(store,1,page);assert(!page.ok);drawSaved(c,page,tt);
+    uint32_t reserved=0;assert(saveRide(store,six,{0,0,0,0,0,""},reserved)==Save::Failed && !reserved);
+}
+int main(int argc,char** argv){
+    assert(argc>=2);std::string folder=argc>2?argv[2]:"";std::ifstream f(argv[1],std::ios::binary);
+    Bytes b{std::istreambuf_iterator<char>(f),{}};assert(b.size()>8 && !std::memcmp(b.data(),"FATL",4));
+    std::map<std::string,Bytes> parts;
+    for(unsigned i=0;i<u16(b.data()+6);++i){auto e=b.data()+8+16*i;size_t off=u32(e+4),len=u32(e+8);assert(off+len<=b.size());
+        std::string key((const char*)e,4);parts[key]=Bytes(b.begin()+off,b.begin()+off+len);assert(record_crc(b.data()+off,len)==u32(e+12));}
+    Timetable tt;calendar(tt,parts.at("SCHD"));buttons();sleepAndGaps(tt);
+    Bytes fb(64800+32,0xd3);Checked c{};c.fb=fb.data()+16;
+    int i=0;for(auto base:{"FONT","F024","F032"}){int h=16+8*i;c.faces[i]={parts.at(base).data(),parts.at("UX"+std::to_string(h)).data()};++i;}
+    for(unsigned n=0;n<unsigned(Choice::Count);++n)for(unsigned light=0;light<4;++light)drawMenu(c,Choice(n),light);
+    drawMenu(c,Choice::BatteryTest);assert(c.says("Battery test"));c.save(folder,"main-menu");
+    trial::Result result;trial::SleepResult sleep;
+    drawTrial(c,result,sleep,0,true,"Ready on battery.");c.save(folder,"battery-test");
+    drawTrial(c,result,sleep,1,false,"Unplug USB to start a battery test.");assert(!c.says("Full: ~2 h 10"));
+    result.tag=trial::RunTag;for(auto& r:result.rows){r.ms=40000;r.uwMs=uint64_t(r.ms)*550000;}
+    result.rows[2]={};result.rows[2].skipped=-1;
+    sleep={trial::SleepTag,1,trial::SleepMs,1560,1554};
+    for(unsigned i=0;i<3;++i)drawTrial(c,result,sleep,i,true,"Results saved. Sleeping again in one minute.",true);
+    assert(c.says("skip") && c.says("550"));c.save(folder,"battery-results");
+    for(unsigned i=0;i<trial::Steps;++i){c.clear();trialBand(c,i);}
+    drawTrialSleep(c);c.save(folder,"battery-sleep");
+    for(auto state:{OffPage::Usb,OffPage::Battery,OffPage::Unknown,OffPage::SaveError,OffPage::SwitchError}){
+        drawPower(c,state);assert(c.says("Cancel") && c.says("Power off")== (state==OffPage::Battery));
+        if(state==OffPage::Usb)c.save(folder,"power-usb");
+        if(state==OffPage::Battery)c.save(folder,"power-battery");
+    }
+    drawOff(c);assert(c.says("Powered off"));c.save(folder,"powered-off");
+    RideSession empty;drawConfirm(c,empty,tt,5000);drawTrip(c,empty,tt,3000000,Notice::None);
+    ambiguousCard(c,tt);auto ride=observations(tt);drawConfirm(c,ride,tt,ride.lastAt);c.save(folder,"reset-trip");
+    drawTrip(c,ride,tt,ride.lastAt,Notice::None);c.save(folder,"trip-details");progressCard(tt,ride,c,folder);journal(tt,ride,c,folder);
+    // Stress all variable text, long station names, a page of partial visits and the last page.
+    for(unsigned n=0;n<tt.stations;++n){
+        auto& m=ride.meter;m.visit_count=RideMeter::Slots;
+        for(auto& v:m.visits)v={tt.anchors[n].id,0,UINT64_C(4294967295000),false,false};
+        ride.events.items[ride.events.n-1].station=tt.anchors[n].id;
+        drawTrip(c,ride,tt,ride.lastAt,Notice::Failed,n);
+    }
+    assert(std::all_of(fb.begin(),fb.begin()+16,[](auto x){return x==0xd3;}) && std::all_of(fb.end()-16,fb.end(),[](auto x){return x==0xd3;}));
+    std::cout<<"Menu, confirmation, two-edition service inference, measured stops, RTC gap, journal faults, pagination and portrait bounds passed.\n";
+}

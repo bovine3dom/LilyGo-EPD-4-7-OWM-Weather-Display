@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "menu_nav.h"
+#include <algorithm>
+#include <cstdlib>
+namespace badge {
+struct HitRect {int x,y,w,h;bool hit(int a,int b)const{return a>=x && a<x+w && b>=y && b<y+h;}};
+inline constexpr HitRect Less{316,32,58,60},More{450,32,58,60},Back{446,32,62,60},Keep{32,673,216,70},SaveButton{268,673,240,70};
+inline constexpr int RowY[]={145,205,265,351,411,471,531,619,679,739};
+static_assert(sizeof(RowY)/sizeof(*RowY)==unsigned(Choice::Dim));
+inline HitRect menuRow(unsigned i){return {30,RowY[i],480,56};}
+inline constexpr HitRect TestStop{374,864,134,64};
+enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop};
+struct Target {Tap tap=Tap::None;unsigned i=0;bool operator==(Target b)const{return tap==b.tap && i==b.i;}};
+inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoRows=false){
+    if(x<0 || x>=540 || y<0 || y>=952)return {};
+    if(mapView(v))return {y>=(twoRows?896:920)?Tap::Picker:Tap::Menu};
+    if(v==View::Sources)return {Tap::Menu};
+    if(v==View::Menu){
+        if(Less.hit(x,y))return {Tap::Dim};
+        if(More.hit(x,y))return {Tap::Bright};
+        for(unsigned i=0;i<unsigned(Choice::Dim);++i)if(menuRow(i).hit(x,y))return {Tap::Row,i};
+        return {};
+    }
+    if(v==View::BatteryTest){
+        if(Keep.hit(x,y))return {Tap::TestAwake};
+        if(SaveButton.hit(x,y))return {Tap::TestSleep};
+    }
+    if(Back.hit(x,y))return {Tap::Menu};
+    if(v==View::Power){if(Keep.hit(x,y))return {Tap::Keep};if(SaveButton.hit(x,y))return {Tap::PowerOff};return {};}
+    if(v==View::Confirm){if(Keep.hit(x,y))return {Tap::Keep};if(SaveButton.hit(x,y))return {Tap::Save};return {};}
+    if(v==View::Trains && trainRows){
+        unsigned first=(sheet%trainRows)/5*5;
+        for(unsigned i=first;i<std::min(trainRows,first+5);++i)
+            if(HitRect{30,180+int(i-first)*120,480,88}.hit(x,y))return {Tap::Train,i};
+    }
+    if(y>=846 && (v==View::Trains || v==View::Trip || v==View::History))return {Tap::Page};
+    return {};
+}
+struct Point {int x,y;};
+struct Contacts {Point p[2]{};uint8_t id[2]{};unsigned n=0;};
+inline Point portraitPoint(unsigned x,unsigned y,unsigned w,unsigned h){
+    if(w<2 || h<2 || x>=w || y>=h)return {-1,-1};
+    if(w>h)return {539-int(y*539/(h-1)),int(x*959/(w-1))};
+    return {int(x*539/(w-1)),int(y*959/(h-1))};
+}
+// GT911 status 0x814e: data ready, touch key, contact count. The round bezel key has no XY.
+class TouchReport {
+    bool keyHeld=false;
+public:
+    enum Event {None,Up,Down,Cancel,Home};
+    Event decode(uint8_t status){
+        if(!(status&0x80))return None;
+        unsigned contacts=status&15;
+        if(status&0x10){bool first=!keyHeld;keyHeld=true;return first && !contacts?Home:Cancel;}
+        if(!contacts){keyHeld=false;return Up;}
+        return !keyHeld && contacts<=2?Down:Cancel;
+    }
+};
+class TapGesture {
+    bool down=false,cancelled=false;Target first{};Point start{};
+public:
+    bool pressed()const{return down;}
+    void cancel(){if(down)cancelled=true;}
+    void contact(Point p,Target t,bool single){
+        if(!down){down=true;cancelled=false;start=p;first=t;}
+        if(!single || !(t==first) || std::abs(p.x-start.x)>22 || std::abs(p.y-start.y)>22)cancelled=true;
+    }
+    Target release(){auto result=down && !cancelled?first:Target{};down=cancelled=false;return result;}
+};
+struct LightLevel {
+    static constexpr int Max=3;unsigned level=0;
+    void restore(unsigned saved){level=saved<=Max?saved:0;}
+    template<class SaveTo> bool step(int direction,SaveTo store){
+        unsigned n=unsigned(std::clamp(int(level)+direction,0,Max));
+        if(n==level || !store(n))return false;
+        level=n;return true;
+    }
+    unsigned duty()const{constexpr unsigned pwm[]={0,50,100,230};return pwm[level];}
+};
+}

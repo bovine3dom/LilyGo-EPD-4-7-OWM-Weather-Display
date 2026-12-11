@@ -1,0 +1,11 @@
+[Unit]
+Description=Release stale LilyGO reverse SSH forwards
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u %h/.local/lib/lily-atlas/tunnel_guard.py --release
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

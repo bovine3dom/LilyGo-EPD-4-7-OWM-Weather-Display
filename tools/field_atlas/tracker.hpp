@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace field {
+struct V { float x=0, y=0; };
+inline V operator+(V a,V b) { return {a.x+b.x,a.y+b.y}; }
+inline V operator-(V a,V b) { return {a.x-b.x,a.y-b.y}; }
+inline V operator*(V a,float k) { return {a.x*k,a.y*k}; }
+inline float dot(V a,V b) { return a.x*b.x+a.y*b.y; }
+inline float norm(V a) { return std::sqrt(dot(a,a)); }
+struct Edge { int a,b; uint8_t flags; };
+// speedMeasured is false for position-only epochs. speedOnly carries receiver speed without a course.
+struct Fix { float t; V p,velocity; float sigma; bool speedMeasured=true; float speedOnly=-1; };
+enum State { Tracked, Fork, Stale, Free, Coasting };
+struct Pose { V p,d; float v; int edge; State state; };
+
+// G supplies node(id), edge(id), onRoute(id), nearby(position,radius,callback), incident(node,callback).
+// Work on each real fix is independent of the display rate. Costs are negative log scores.
+template<class G> class Tracker {
+    const G& g;bool railMode;
+    struct Hyp { int id=-1, dir=1; float s=0,v=0,cost=0, p00=64,p01=0,p11=4; bool verified=false; };
+    static constexpr int K=6, Limit=64;
+    std::array<Hyp,K> old{};
+    int count=0,misses=0;
+    Fix last{};float lastReceived=-1,lastTrain=-1;
+    bool started=false,standing=false;V standFix{};
+    // A GGA can arrive before speed and course for the same epoch. Keep one pre-epoch
+    // state so a late RMC can replace that update, including its branch choice and covariance.
+    struct Before {
+        std::array<Hyp,K> old;Fix last;V standFix;float received,train,epoch=-1;
+        int count,misses;bool started,standing;
+    } before{};
+    // Display-only traversal cache. Distance is always relative to the last accepted observation.
+    // Updating or querying this cursor never supplies an observation to the Kalman filter.
+    struct Cursor {float epoch=-1;int id=-1,dir=1;double s=0,walked=0;bool fork=false,provisional=false;};
+    mutable Cursor cursor;
+    struct Sample { int id=-1,dir=1; float s=0,len=0,score=0; bool wide=false; };
+    // Bounded Dijkstra from the last projected position to nearby candidate endpoints.
+    struct Reach {
+        struct Visit { int n; float d; bool done; };
+        std::array<Visit,Limit> a{}; int size=0;
+        void add(int n,float d) {
+            for(int i=0;i<size;++i) if(a[i].n==n) { a[i].d=std::min(d,a[i].d); return; }
+            if(size<Limit) a[size++]={n,d,false};
+        }
+        float dist(int n) const {
+            for(int i=0;i<size;++i) if(a[i].n==n) return a[i].d;
+            return std::numeric_limits<float>::infinity();
+        }
+    };
+    float length(Edge e) const { return norm(g.node(e.b)-g.node(e.a)); }
+    Reach explore(const Hyp& h,float radius,int budget) {
+        Reach r; auto e=g.edge(h.id); r.add(e.a,h.s); r.add(e.b,length(e)-h.s);
+        while(budget--) {
+            int k=-1; float best=radius;
+            for(int i=0;i<r.size;++i) if(!r.a[i].done && r.a[i].d<=best) {k=i;best=r.a[i].d;}
+            if(k<0) break;
+            ++visits; auto& v=r.a[k]; v.done=true;
+            g.incident(v.n,[&](int id){ auto f=g.edge(id); float d=v.d+length(f);
+                if(d<=radius) r.add(f.a==v.n?f.b:f.a,d);
+            });
+        }
+        return r;
+    }
+public:
+    int nearest=-1,visits=0;
+    float nearestMetres=-1;
+    explicit Tracker(const G& graph,bool train=true):g(graph),railMode(train) {}
+    void reset(){count=misses=visits=0;started=standing=false;last={};lastReceived=lastTrain=-1;
+        nearest=-1;nearestMetres=-1;cursor={};before.epoch=-1;}
+    void update(Fix fix) {
+        if(before.epoch>=0 && fix.t==lastReceived && fix.t==before.epoch && fix.speedMeasured){
+            old=before.old;last=before.last;standFix=before.standFix;lastReceived=before.received;
+            lastTrain=before.train;count=before.count;misses=before.misses;started=before.started;
+            standing=before.standing;cursor={};
+        }else if(fix.t<=lastReceived)return;
+        if(!fix.speedMeasured)before={old,last,standFix,lastReceived,lastTrain,fix.t,count,misses,started,standing};
+        else before.epoch=-1;
+        lastReceived=fix.t;
+        float dt=started?fix.t-last.t:0;
+        float speed=norm(fix.velocity);
+        if(started && speed<.01f && (!fix.speedMeasured || fix.speedOnly>=.5f)){
+            auto prior=predict(fix.t);
+            V displacement=fix.p-last.p;float d=norm(displacement);
+            bool useful=dt>0 && dt<=3 && d>std::max(5.f,fix.sigma) && d/dt<120;
+            V dir=useful?displacement*(1/d):prior.v>0?prior.d:V{};
+            float v=fix.speedMeasured?fix.speedOnly:prior.v>0?prior.v:useful?d/dt:0;
+            fix.velocity=dir*v;speed=norm(fix.velocity);
+        }
+        // Re-seed from the returning GPS position, even when the train slowed or took a different line.
+        if(dt>3){count=0;misses=0;standing=false;lastTrain=-1;}
+        bool locked=count && old[0].verified;
+        bool stopped=started && dt<=3 && fix.speedMeasured && last.speedMeasured && speed<.5f && norm(last.velocity)<.5f && locked &&
+                     norm(fix.p-predict(last.t).p)<std::clamp(3*fix.sigma,10.f,35.f);
+        nearest=-1;nearestMetres=-1;visits=0;
+        float sigma=std::clamp(fix.sigma,3.f,40.f), close=std::clamp(4*sigma,25.f,railMode?65.f:120.f);
+        // The declared itinerary permits more lateral error than an arbitrary nearby track.
+        bool plannedLock=railMode && locked && g.onRoute(old[0].id);
+        if(plannedLock && speed>=4 && misses<2 && dt<=2.25f && norm(fix.p-predict(fix.t).p)>300){
+            ++misses;return; // one impossible jump onto another railway is still a bad fix
+        }
+        bool recentTrain=plannedLock && lastTrain>=0 && fix.t-lastTrain<=20;
+        bool moving=railMode && (speed>=6 || (recentTrain && speed>=2.2f));
+        float network=moving?std::max(close,locked?110.f:75.f):close;
+        float radius=moving?(plannedLock?240.f:150.f):close;
+        float nearest2=radius*radius;
+        std::array<Sample,K> samples{}; int n=0;
+        g.nearby(fix.p,radius,[&](int id){
+            auto e=g.edge(id); V a=g.node(e.a), delta=g.node(e.b)-a;
+            float len=norm(delta); if(len<.1f) return;
+            V u=delta*(1/len); float s=std::clamp(dot(fix.p-a,u),0.f,len);
+            V residual=fix.p-(a+u*s); float d2=dot(residual,residual);
+            if(d2>radius*radius) return;
+            if(d2<nearest2 || (d2==nearest2 && (nearest<0 || id<nearest))) { nearest2=d2; nearest=id; }
+            float vel=dot(u,fix.velocity), cosA=speed>0?vel/speed:0;
+            bool wide=d2>close*close,onPlan=railMode && g.onRoute(id);
+            if(d2>network*network && !onPlan)return;
+            if(wide && (!moving || (speed<6 && !onPlan) || std::abs(cosA)<(d2>network*network?.91f:.85f) || (e.flags&2)))return;
+            // A heavy-tailed error model tolerates reflected GNSS signals. It keeps graph continuity competitive.
+            float score=1.6f*std::log1p(d2/(2*sigma*sigma))+(speed>2?3*(1-cosA*cosA):0)
+                +((e.flags&2)?1.f:0)+(wide?1.f:0)+(onPlan?0.f:.6f);
+            for(int i=0;i<n;++i) if(samples[i].id==id) return;
+            int at=0; while(at<n && (samples[at].score<score || (samples[at].score==score && samples[at].id<id))) ++at;
+            if(at>=K) return;
+            n=std::min(K,n+1); for(int i=n-1;i>at;--i) samples[i]=samples[i-1];
+            samples[at]={id,vel<0?-1:1,s,len,score,wide};
+        });
+        if(nearest>=0)nearestMetres=std::sqrt(nearest2);
+        // A stopped train can retain a window reflection. Remember the *raw* stop position to detect a walk away.
+        if(plannedLock && fix.speedMeasured && speed<.9f && (recentTrain || standing)){
+            float drift=norm(fix.p-(standing?standFix:last.p));
+            float margin=std::clamp(3*sigma,25.f,55.f),railError=norm(fix.p-predict(last.t).p);
+            if(drift<=(standing?margin:std::max(margin,norm(last.velocity)*dt)) && railError<=240 && (standing || railError>close)){
+                if(!standing)standFix=fix.p;
+                standing=true;old[0].v=0;last=fix;misses=0;return;
+            }
+        }
+        if(standing){standing=false;lastTrain=-1;}
+        if(stopped && n){old[0].v=0;last=fix;misses=0;return;}
+        std::array<Hyp,K> next{};
+        for(int i=0;i<n;++i) {
+            const auto& m=samples[i];
+            float resetCost=m.wide && locked?std::numeric_limits<float>::infinity():m.score+(count?(locked && railMode && speed>=6?24.f:14.f):0.f);
+            next[i]={m.id,m.dir,m.s,speed,resetCost,sigma*sigma,0,4,!m.wide};
+        }
+        for(int j=0;n && j<count;++j) {
+            const auto& h=old[j]; float expected=(speed+h.v)*.5f*dt;
+            auto reach=explore(h,expected+5*sigma+15,(Limit-visits)/(count-j));
+            for(int i=0;i<n;++i) {
+                const auto& m=samples[i]; auto f=g.edge(m.id);
+                float d=m.id==h.id ? std::abs(m.s-h.s) : std::min(reach.dist(f.a)+m.s,reach.dist(f.b)+m.len-m.s);
+                if(m.wide && (std::abs(d-expected)>std::max(18.f,2*sigma+.35f*expected) ||
+                              (m.id==h.id && (m.s-h.s)*h.dir < -8.f)))continue;
+                float z=(d-expected)/(sigma+2);
+                float cost=h.cost+m.score+.5f*z*z;
+                if(cost>=next[i].cost) continue;
+                // Constant-velocity covariance, with acceleration process noise. The
+                // local coordinate has its origin at this candidate's measured s.
+                float dt2=dt*dt, A=h.p00+2*dt*h.p01+dt2*h.p11+dt2*dt2;
+                float B=h.p01+dt*h.p11+2*dt2*dt, C=h.p11+4*dt2;
+                float err=h.v*dt-d, var=A+sigma*sigma;
+                float pos=err*(1-A/var), v=h.v-B*err/var;
+                C-=B*B/var; B*=1-A/var; A*=1-A/var;
+                if(fix.speedMeasured){
+                    float sv=C+1,dv=speed-v;pos+=B/sv*dv;v+=C/sv*dv;
+                    A-=B*B/sv;B/=sv;C/=sv;
+                    if(speed<.5f)v=0;
+                }
+                next[i]={m.id,m.dir,std::clamp(m.s+m.dir*pos,0.f,m.len),std::max(0.f,v),cost,A,B,C,true};
+            }
+        }
+        int viable=0;for(int i=0;i<n;++i)if(std::isfinite(next[i].cost))next[viable++]=next[i];n=viable;
+        if(!n && railMode && locked && speed>=4 && misses<2 && dt<=2.25f && (plannedLock || norm(fix.p-predict(fix.t).p)<=190)){
+            ++misses;return; // preserve the time of the last accepted rail fix
+        }
+        last=fix;started=true;misses=0;
+        for(int i=1;i<n;++i) {
+            auto h=next[i];int j=i;
+            while(j && (next[j-1].cost>h.cost || (next[j-1].cost==h.cost && next[j-1].id>h.id))) {
+                next[j]=next[j-1];--j;
+            }
+            next[j]=h;
+        }
+        if(n) { float best=next[0].cost; for(int i=0;i<n;++i) next[i].cost-=best; }
+        old=next; count=n;
+        if(railMode && n && old[0].verified && speed>=6 && g.onRoute(old[0].id))lastTrain=fix.t;
+    }
+    Pose predict(float t) const {
+        float age=std::max(0.f,t-last.t), dt=std::min(3.f,age);
+        if(!count || !old[0].verified) {
+            float v=norm(last.velocity);
+            return {last.p+last.velocity*dt,v>0?last.velocity*(1/v):V{1,0},age>3?0:v,-1,age>3?Stale:Free};
+        }
+        const auto& h=old[0];
+        double target=double(h.v)*(railMode?age:dt);
+        if(cursor.epoch!=last.t || target<cursor.walked)cursor={last.t,h.id,h.dir,h.s,0,false,false};
+        auto& c=cursor;int cycleEdge=-1,cycleDir=0;double cycleAt=0;
+        for(;;){
+            auto e=g.edge(c.id);V a=g.node(e.a),delta=g.node(e.b)-a;float len=norm(delta);
+            if(!(len>0))return {a,{},0,c.id,Stale};
+            V u=delta*(1/len);double room=std::max(0.,c.dir>0?len-c.s:c.s),remaining=target-c.walked;
+            if(c.fork || remaining<=room){
+                if(!c.fork){c.s+=c.dir*remaining;c.walked=target;}
+                State state=c.fork?(age>3?Stale:Fork):age>3 && (!railMode || !h.v)?Stale:
+                    age>3 || c.provisional || misses?Coasting:Tracked;
+                return {a+u*float(c.s),u*float(c.dir),c.fork || state==Stale?0:h.v,c.id,state};
+            }
+            int end=c.dir>0?e.b:e.a,other=-1,choices=0,planned=-1,matches=0;
+            g.incident(end,[&](int k){if(k!=c.id){other=k;++choices;if(railMode && g.onRoute(k)){planned=k;++matches;}}});
+            c.walked+=room;c.s=c.dir>0?len:0;
+            if(railMode && g.onRoute(c.id)){
+                if(matches==1){c.provisional|=choices>1;other=planned;choices=1;}
+                else choices=0; // the declared itinerary ends here or the continuation is ambiguous
+            }
+            if(choices!=1){c.fork=true;continue;}
+            c.id=other;auto f=g.edge(other);c.dir=f.a==end?1:-1;c.s=c.dir>0?0:length(f);
+            // Handle an unbranched closed loop in one traversal even after a long pause in painting.
+            if(cycleEdge<0){cycleEdge=c.id;cycleDir=c.dir;cycleAt=c.walked;}
+            else if(cycleEdge==c.id && cycleDir==c.dir && c.walked>cycleAt){
+                c.walked=target-std::fmod(target-c.walked,c.walked-cycleAt);cycleEdge=-1;
+            }
+        }
+    }
+};
+
+constexpr int Width=960, Height=540, MapH=504;
+struct Camera {
+    V centre{},velocity{}; float scale=0,pending=0,proposed=0,since=0,last=0;
+    bool update(float t,Pose p) {
+        float dt=t-last; last=t;
+        float k=scale?1-std::exp(-std::max(0.f,dt)/3):1;
+        velocity=velocity+(p.d*p.v-velocity)*k;
+        float want=30*std::max(std::abs(velocity.x)/(Width/4),std::abs(velocity.y)/(MapH/4));
+        constexpr float zoom[]={1.5,2,2.5,3.2,4,5,6.3,8,10,12.5,16,20,25};
+        float rung=zoom[0]; for(float r:zoom) if(std::abs(want-r)<std::abs(want-rung)) rung=r;
+        if(scale && std::abs(want/scale-1)<.20f) rung=scale;
+        if(rung!=proposed) {proposed=rung;since=t;}
+        if(!scale || t-since>=5) pending=proposed;
+        if(scale && std::abs(p.p.x-centre.x)<=scale*(Width/4) && std::abs(p.p.y-centre.y)<=scale*(MapH/4)) return false;
+        centre=p.p; scale=pending; return true;
+    }
+};
+}

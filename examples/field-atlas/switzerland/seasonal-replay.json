@@ -1,0 +1,140 @@
+{
+  "route": "Ventimiglia – Menton – Monaco – Nice-Ville, both directions",
+  "experiment": "7 minutes added to held-out published times; candidate identities checked by public train number",
+  "packs": [
+    {
+      "sha256": "797c2de87ba4e803a59bd43797ff0ebfe14e4b4cebd084455ff4445126b6e755",
+      "edition": "e58241d4674b1f79488d2bfef18abb4d0f34a94d33e643a1e230189cc63b37a0",
+      "bytes": 1474560,
+      "runs": 2828,
+      "reference_months": [
+        "2027-01",
+        "2027-02",
+        "2027-03",
+        "2027-04",
+        "2027-05",
+        "2026-06",
+        "2026-07",
+        "2026-08",
+        "2026-09",
+        "2026-10",
+        "2026-11",
+        "2026-12"
+      ],
+      "inputs": [
+        {
+          "publisher": "http://www.sncf.com",
+          "version": "2025-12-29",
+          "sha256": "8c74f042a6d3df29e66c98c4d5482871259cf338f6da81d779bd687e7fa59c2a",
+          "first": "2025-12-29",
+          "last": "2026-06-30",
+          "zone": "Europe/Paris"
+        },
+        {
+          "publisher": "http://www.sncf.com",
+          "version": "2026-06-30",
+          "sha256": "bcd3b8d04efb7dfb5751da534b02a02297ddf4e1d02689af389593a268be00e2",
+          "first": "2026-06-30",
+          "last": "2026-12-31",
+          "zone": "Europe/Paris"
+        },
+        {
+          "publisher": "http://www.sncf.com",
+          "version": "2026-12-09",
+          "sha256": "e31d2e2bc9148a6184d6a206534507c3822bffcfe38b5f1c3245a5b6b9444cca",
+          "first": "2026-12-09",
+          "last": "2027-05-31",
+          "zone": "Europe/Paris"
+        }
+      ]
+    }
+  ],
+  "firmware_reader_state_bytes": null,
+  "replays": []
+}
+{
+  "route": "Ventimiglia – Menton – Monaco – Nice-Ville, both directions",
+  "experiment": "7 minutes added to held-out published times; candidate identities checked by public train number",
+  "packs": [
+    {
+      "sha256": "ec17d28d4097113f207c3016f66ed5eeb163f40031fd0a634c1f94621321e3e9",
+      "edition": "8beb213aa993568d4da7a22ebf3ec5b01147144c396e8308b573748f4e96ed29",
+      "bytes": 671744,
+      "runs": 1357,
+      "reference_months": [
+        "2027-01",
+        "2027-02",
+        "2027-03",
+        "2027-04",
+        "2027-05",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        "2026-12"
+      ],
+      "inputs": [
+        {
+          "publisher": "https://github.com/deryclem/trenitalia-gtfs",
+          "version": "2026-11-30T09:23:53Z",
+          "sha256": "55710b61713087fe434b5c8cabbdceb383d57124e3284df89e3c15a0dfb6c698",
+          "first": "2026-11-28",
+          "last": "2027-06-12",
+          "zone": "Europe/Rome"
+        }
+      ]
+    }
+  ],
+  "firmware_reader_state_bytes": null,
+  "replays": []
+}
+{
+  "route": "Ventimiglia – Menton – Monaco – Nice-Ville, both directions",
+  "experiment": "7 minutes added to held-out published times; candidate identities checked by public train number",
+  "packs": [
+    {
+      "sha256": null,
+      "edition": null,
+      "bytes": null,
+      "runs": null,
+      "reference_months": null,
+      "inputs": null
+    }
+  ],
+  "firmware_reader_state_bytes": null,
+  "replays": []
+}
+{
+  "route": "Ventimiglia – Menton – Monaco – Nice-Ville, both directions",
+  "experiment": "7 minutes added to held-out published times; candidate identities checked by public train number",
+  "packs": [
+    {
+      "sha256": null,
+      "edition": null,
+      "bytes": null,
+      "runs": null,
+      "reference_months": null,
+      "inputs": null
+    }
+  ],
+  "firmware_reader_state_bytes": null,
+  "replays": []
+}
+{
+  "route": "Ventimiglia – Menton – Monaco – Nice-Ville, both directions",
+  "experiment": "7 minutes added to held-out published times; candidate identities checked by public train number",
+  "packs": [
+    {
+      "sha256": null,
+      "edition": null,
+      "bytes": null,
+      "runs": null,
+      "reference_months": null,
+      "inputs": null
+    }
+  ],
+  "firmware_reader_state_bytes": null,
+  "replays": []
+}

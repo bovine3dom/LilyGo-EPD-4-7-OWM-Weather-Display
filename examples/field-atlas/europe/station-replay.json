@@ -1,0 +1,518 @@
+{
+  "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+  "bbox": [
+    -25,
+    34,
+    48,
+    72
+  ],
+  "original_planet_calls_checked": 328,
+  "original_calendars_checked": {
+    "service_ids": 12350,
+    "rows": {
+      "calendar.txt": 9844,
+      "calendar_dates.txt": 48184
+    }
+  },
+  "distinct_source_runs_by_service_date": {
+    "Zürich": {
+      "2026-12-10": 2118,
+      "2026-12-13": 2031,
+      "2027-07-04": 1965
+    },
+    "Lugano": {
+      "2026-12-10": 643,
+      "2026-12-13": 445,
+      "2027-07-04": 412
+    },
+    "Chiasso": {
+      "2026-12-10": 367,
+      "2026-12-13": 215,
+      "2027-07-04": 182
+    },
+    "Como S Giovanni": {
+      "2026-12-10": 408,
+      "2026-12-13": 164,
+      "2027-07-04": 135
+    },
+    "Milano Centrale": {
+      "2026-12-10": 610,
+      "2026-12-13": 243,
+      "2027-07-04": 53
+    },
+    "Genova PP": {
+      "2026-12-10": 299,
+      "2026-12-13": 53,
+      "2027-07-04": 2
+    },
+    "Ventimiglia": {
+      "2026-12-10": 166,
+      "2026-12-13": 92,
+      "2027-07-04": 0
+    },
+    "Nice Ville": {
+      "2026-12-10": 303,
+      "2026-12-13": 275,
+      "2027-07-04": 0
+    },
+    "Berlin Hbf": {
+      "2026-12-10": 1751,
+      "2026-12-13": 41,
+      "2027-07-04": 7
+    },
+    "Paris Gare de Lyon": {
+      "2026-12-10": 263,
+      "2026-12-13": 207,
+      "2027-07-04": 0
+    },
+    "London St Pancras": {
+      "2026-12-10": 1353,
+      "2026-12-13": 697,
+      "2027-07-04": 0
+    },
+    "Wien Hbf": {
+      "2026-12-10": 1279,
+      "2026-12-13": 21,
+      "2027-07-04": 14
+    },
+    "Praha hl.n.": {
+      "2026-12-10": 1977,
+      "2026-12-13": 3,
+      "2027-07-04": 3
+    },
+    "Stockholm Central": {
+      "2026-12-10": 1092,
+      "2026-12-13": 829,
+      "2027-07-04": 309
+    },
+    "Madrid Atocha": {
+      "2026-12-10": 338,
+      "2026-12-13": 239,
+      "2027-07-04": 0
+    },
+    "Amsterdam Centraal": {
+      "2026-12-10": 1313,
+      "2026-12-13": 39,
+      "2027-07-04": 1
+    },
+    "Oslo S": {
+      "2026-12-10": 1141,
+      "2026-12-13": 775,
+      "2027-07-04": 0
+    },
+    "Warszawa Centralna": {
+      "2026-12-10": 450,
+      "2026-12-13": 81,
+      "2027-07-04": 0
+    }
+  },
+  "card_bytes": 743555072,
+  "queries": 26,
+  "checked_candidate_results": 330,
+  "matching_regional_queries": 14,
+  "cases": [
+    {
+      "name": "Zürich",
+      "evidence": [
+        [
+          "Zürich",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 41,
+      "cold_search_pages": 31,
+      "first_suggestion_pages": 7
+    },
+    {
+      "name": "Lugano",
+      "evidence": [
+        [
+          "Lugano",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 20,
+      "cold_search_pages": 30,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "Chiasso",
+      "evidence": [
+        [
+          "Chiasso",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 11,
+      "cold_search_pages": 20,
+      "first_suggestion_pages": 7
+    },
+    {
+      "name": "Como S Giovanni",
+      "evidence": [
+        [
+          "Como S Giovanni",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 10,
+      "cold_search_pages": 23,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "Milano Centrale",
+      "evidence": [
+        [
+          "Milano Centrale",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 12,
+      "cold_search_pages": 22,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "Genova PP",
+      "evidence": [
+        [
+          "Genova PP",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 5,
+      "cold_search_pages": 13,
+      "first_suggestion_pages": 7
+    },
+    {
+      "name": "Ventimiglia",
+      "evidence": [
+        [
+          "Ventimiglia",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 1,
+      "cold_search_pages": 14,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "Nice Ville",
+      "evidence": [
+        [
+          "Nice Ville",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 4,
+      "cold_search_pages": 20,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "Berlin Hbf",
+      "evidence": [
+        [
+          "Berlin Hbf",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 26,
+      "cold_search_pages": 35,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "Paris Gare de Lyon",
+      "evidence": [
+        [
+          "Paris Gare de Lyon",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 3,
+      "cold_search_pages": 24,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "London St Pancras",
+      "evidence": [
+        [
+          "London St Pancras",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 30,
+      "cold_search_pages": 26,
+      "first_suggestion_pages": 7
+    },
+    {
+      "name": "Wien Hbf",
+      "evidence": [
+        [
+          "Wien Hbf",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 16,
+      "cold_search_pages": 29,
+      "first_suggestion_pages": 7
+    },
+    {
+      "name": "Praha hl.n.",
+      "evidence": [
+        [
+          "Praha hl.n.",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 41,
+      "cold_search_pages": 32,
+      "first_suggestion_pages": 5
+    },
+    {
+      "name": "Stockholm Central",
+      "evidence": [
+        [
+          "Stockholm Central",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 17,
+      "cold_search_pages": 20,
+      "first_suggestion_pages": 7
+    },
+    {
+      "name": "Madrid Atocha",
+      "evidence": [
+        [
+          "Madrid Atocha",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 7,
+      "cold_search_pages": 26,
+      "first_suggestion_pages": 7
+    },
+    {
+      "name": "Amsterdam Centraal",
+      "evidence": [
+        [
+          "Amsterdam Centraal",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 24,
+      "cold_search_pages": 24,
+      "first_suggestion_pages": 6
+    },
+    {
+      "name": "Oslo S",
+      "evidence": [
+        [
+          "Oslo S",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 23,
+      "cold_search_pages": 18,
+      "first_suggestion_pages": 6
+    },
+    {
+      "name": "Warszawa Centralna",
+      "evidence": [
+        [
+          "Warszawa Centralna",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 10,
+      "cold_search_pages": 33,
+      "first_suggestion_pages": 6
+    },
+    {
+      "name": "Berlin Hbf summer",
+      "evidence": [
+        [
+          "Berlin Hbf",
+          "2027-07-04T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 0,
+      "cold_search_pages": 34,
+      "first_suggestion_pages": 0
+    },
+    {
+      "name": "Genova PP summer",
+      "evidence": [
+        [
+          "Genova PP",
+          "2027-07-04T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 0,
+      "cold_search_pages": 13,
+      "first_suggestion_pages": 0
+    },
+    {
+      "name": "Ventimiglia summer",
+      "evidence": [
+        [
+          "Ventimiglia",
+          "2027-07-04T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 0,
+      "cold_search_pages": 13,
+      "first_suggestion_pages": 0
+    },
+    {
+      "name": "Nice Ville summer",
+      "evidence": [
+        [
+          "Nice Ville",
+          "2027-07-04T12:05:00Z",
+          "present"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 0,
+      "cold_search_pages": 20,
+      "first_suggestion_pages": 0
+    },
+    {
+      "name": "overnight service day",
+      "evidence": [
+        [
+          "Stockholm Central",
+          "2026-12-14T12:24:00Z",
+          "arr"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 22,
+      "cold_search_pages": 23,
+      "first_suggestion_pages": 5,
+      "night_call": {
+        "service_day": "2026-12-13",
+        "service_seconds": 130620,
+        "vehicle": 30836100,
+        "section": 0
+      }
+    },
+    {
+      "name": "TILO last 1",
+      "evidence": [
+        [
+          "Como S Giovanni",
+          "2026-12-13T10:21:00Z",
+          "arr"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 5,
+      "cold_search_pages": 25,
+      "first_suggestion_pages": 6,
+      "best": {
+        "label": "RE80 25514",
+        "station": "Como S. Giovanni",
+        "delta_s": -60,
+        "next": "Chiasso"
+      }
+    },
+    {
+      "name": "TILO last 2",
+      "evidence": [
+        [
+          "Chiasso",
+          "2026-12-13T10:13:00Z",
+          "arr"
+        ],
+        [
+          "Como S Giovanni",
+          "2026-12-13T10:21:00Z",
+          "arr"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 1,
+      "cold_search_pages": 57,
+      "first_suggestion_pages": 5,
+      "best": {
+        "label": "S10 25117",
+        "station": "Como S. Giovanni",
+        "delta_s": 420,
+        "next": "Como Camerlata"
+      }
+    },
+    {
+      "name": "TILO last 3",
+      "evidence": [
+        [
+          "Lugano",
+          "2026-12-13T09:42:00Z",
+          "arr"
+        ],
+        [
+          "Chiasso",
+          "2026-12-13T10:13:00Z",
+          "arr"
+        ],
+        [
+          "Como S Giovanni",
+          "2026-12-13T10:21:00Z",
+          "arr"
+        ]
+      ],
+      "status": "ok",
+      "candidates": 1,
+      "cold_search_pages": 88,
+      "first_suggestion_pages": 5,
+      "best": {
+        "label": "S10 25117",
+        "station": "Como S. Giovanni",
+        "delta_s": 420,
+        "next": "Como Camerlata"
+      }
+    }
+  ]
+}

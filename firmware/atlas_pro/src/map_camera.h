@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "book.h"
+#include "touch_ui.h"
+namespace badge {
+inline field::V worldAt(const Page& p,float x,float y){
+    float a=(x-270)*p.scale,b=(MapRows*.5f-y)*p.scale;
+    return {p.x+a*p.uy+b*p.ux,p.y-a*p.ux+b*p.uy};
+}
+inline Page rivieraPage(){return {-42400,-268000,365,.60f,.80f,0,0,0,0};}
+inline Page countryPage(){return {-58600,-33200,515,1,0,0,0,0,0};}
+inline Page followPage(field::Pose p,field::V ahead,bool terrain,const Page* prior){
+    auto d=p.d;auto delta=ahead-p.p;float len=field::norm(delta);
+    if(p.v>2 && len>100 && field::dot(delta,d)>0)d=delta*(1/len);
+    else if(p.v<1 && prior)d={prior->ux,prior->uy};
+    len=field::norm(d);d=len>.1f?d*(1/len):field::V{0,1};
+    float scale=terrain?40.f:std::clamp(p.v*30/325,1.6f,6.f);
+    auto centre=p.p+d*(terrain?0:160*scale);
+    return {int32_t(lroundf(centre.x)),int32_t(lroundf(centre.y)),scale,d.x,d.y,0,0,0,0};
+}
+inline constexpr HitRect Locate{474,6,60,60};
+class MapGesture {
+    Contacts start{};Page initial{};bool moved=false;
+    static field::V mid(const Contacts& c){return c.n==1?field::V{float(c.p[0].x),float(c.p[0].y)}:
+        field::V{.5f*(c.p[0].x+c.p[1].x),.5f*(c.p[0].y+c.p[1].y)};}
+public:
+    bool moving()const{return moved;}
+    void end(){start={};moved=false;}
+    bool update(Contacts c,Page current,Page& out){
+        if(!c.n || c.n>2)return false;
+        if(c.n==2 && c.id[0]>c.id[1]){std::swap(c.id[0],c.id[1]);std::swap(c.p[0],c.p[1]);}
+        if(c.n!=start.n || c.id[0]!=start.id[0] || (c.n==2 && c.id[1]!=start.id[1])){
+            start=c;initial=current;return false;
+        }
+        auto before=mid(start),after=mid(c);float scale=initial.scale,ux=initial.ux,uy=initial.uy;
+        bool changed=field::norm(after-before)>=7;
+        if(c.n==2){
+            float dx0=start.p[1].x-start.p[0].x,dy0=start.p[1].y-start.p[0].y;
+            float dx=c.p[1].x-c.p[0].x,dy=c.p[1].y-c.p[0].y;
+            float old=hypotf(dx0,dy0),now=hypotf(dx,dy);
+            if(old>=14 && now>=14){
+                float co=(dx0*dx+dy0*dy)/(old*now),si=(dx0*dy-dy0*dx)/(old*now);
+                ux=initial.ux*co-initial.uy*si;uy=initial.uy*co+initial.ux*si;
+                scale=std::clamp(initial.scale*old/now,.85f,850.f);
+                changed|=fabsf(old-now)>=5 || fabsf(si)>.035f;
+            }
+        }
+        if(!moved && !changed)return false;
+        auto anchor=worldAt(initial,before.x,before.y);
+        float a=(after.x-270)*scale,b=(MapRows*.5f-after.y)*scale;
+        out=initial;out.x=int32_t(lroundf(std::clamp(anchor.x-a*uy-b*ux,-340000.f,215000.f)));
+        out.y=int32_t(lroundf(std::clamp(anchor.y+a*ux-b*uy,-445000.f,150000.f)));
+        out.scale=scale;out.ux=ux;out.uy=uy;moved=true;
+        return out.x!=current.x || out.y!=current.y || out.scale!=current.scale || out.ux!=current.ux || out.uy!=current.uy;
+    }
+};
+}

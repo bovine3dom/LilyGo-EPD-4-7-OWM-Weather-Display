@@ -1,0 +1,76 @@
+{
+  "source": "https://opentransportdata.swiss",
+  "source_file": "gtfs_fp2026_20261209.zip",
+  "source_sha256": "ba3c641fb6e2472d3477b870225dfa3704df400e34be19313c5864e86419b885",
+  "feed": "20261209",
+  "feed_span": [
+    "20251214",
+    "20261212"
+  ],
+  "first": "2026-12-10",
+  "last": "2026-12-12",
+  "timezone": "Europe/Zurich",
+  "source_bytes": 289580175,
+  "frequency_trips_touching_anchors_omitted": 0,
+  "untimed_or_invalid_anchor_calls": 0,
+  "anchors": 32,
+  "runs": 915,
+  "calls": 6230,
+  "matched_routes": 24,
+  "civil_days": 3,
+  "trips_on_first_day": 559,
+  "source_url": "https://opentransportdata.swiss",
+  "index_bytes": 16043,
+  "raw": {
+    "gtb_bytes": 12710,
+    "including_index": 28753,
+    "largest_route_block": 1171,
+    "verified_calls": 6230
+  },
+  "zstd": {
+    "gtb_bytes": 9511,
+    "including_index": 25554,
+    "largest_route_block": 672,
+    "verified_calls": 6230
+  },
+  "replay": {
+    "scenario": "Synthetic measured departures 180 s late",
+    "service_day": "2026-12-10",
+    "line": "IR35",
+    "number": "2363",
+    "steps": [
+      {
+        "station": "Zürich HB",
+        "published": "10:12:00",
+        "observed": "10:15:00",
+        "state": "searching",
+        "candidates": 6,
+        "delay_s": null
+      },
+      {
+        "station": "Thalwil",
+        "published": "10:21:00",
+        "observed": "10:24:00",
+        "state": "ambiguous",
+        "candidates": 2,
+        "delay_s": null
+      },
+      {
+        "station": "Wädenswil",
+        "published": "10:31:00",
+        "observed": "10:34:00",
+        "state": "matched",
+        "candidates": 1,
+        "delay_s": 180
+      },
+      {
+        "station": "Pfäffikon SZ",
+        "published": "10:41:00",
+        "observed": "10:44:00",
+        "state": "matched",
+        "candidates": 1,
+        "delay_s": 180
+      }
+    ]
+  }
+}

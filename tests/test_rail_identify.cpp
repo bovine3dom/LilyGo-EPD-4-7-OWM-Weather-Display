@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Focused device-matcher tests: real samples, required vs optional calls, and a dense interchange.
+#include "../firmware/atlas_pro/src/train_picker.h"
+#include <cassert>
+#include <cstdio>
+#include <set>
+#include <vector>
+using namespace ridebook;
+constexpr uint32_t Date=20261210,Day=1796857200;
+enum Pattern {Express,Local,Request,Approx,Passing,Reverse};
+struct Run {Pattern pat;unsigned base=36000;};
+struct Pack {
+    std::vector<uint8_t> b{'R','D','T','1'};Timetable tt;
+    void put(uint64_t v,int n){for(int j=0;j<n;++j)b.push_back(uint8_t(v>>(8*j)));}
+    explicit Pack(const std::vector<Run>& runs,unsigned localTime=250){
+        put(0,4);put(Day,4);put(Day+86400,4);put(7,8);
+        for(unsigned n:{1u,3u,unsigned(runs.size()),16u,8u})put(n,2);
+        put(Day,4);put(Date,4);
+        for(int i=0;i<3;++i){put(11+i,4);put(5000*i,4);put(5000*i,4);put(0,4);put(i*2,2);}
+        unsigned starts[]={0,2,5,8,11,14};
+        for(auto r:runs){put(1,4);put(r.base,4);put(starts[r.pat],2);put(6,2);put(r.pat==Express || r.pat==Reverse?2:3,1);}
+        auto call=[&](unsigned k,unsigned flag,unsigned at){put(k,1);put(flag,1);put(at,2);put(at,2);};
+        call(0,0,0);call(2,0,500);for(unsigned f:{0,4,1,2}){call(0,0,0);call(1,f,localTime);call(2,0,500);}
+        call(2,0,0);call(0,0,500);for(char c:{'A','\0','B','\0','C','\0','R','\0'})b.push_back(c);
+        auto crc=record_crc(b.data()+8,b.size()-8);for(int i=0;i<4;++i)b[4+i]=uint8_t(crc>>(i*8));
+        assert(tt.load(b.data(),b.size()));
+    }
+};
+static uint32_t tick(int t){return uint32_t(1000*(t+1));}
+static void fix(RideSession& s,const Timetable& tt,int t,int trouble=0){
+    float x=4000+20*t;
+    if(trouble==1 && t>=48 && t<=53)return; // tunnel over B
+    bool bad=t==50;
+    s.fix(tt,tick(t),trouble==2 && bad?0:Day+36200+t,trouble==3 && bad?7:72,x,x,0,trouble==4 && bad?100:6,
+          trouble==5 && bad?-1:1,!(trouble==6 && bad));
+}
+static void witness(){
+    Pack p({{Express},{Local},{Reverse}});auto& tt=p.tt;
+    for(int trouble=0;trouble<=6;++trouble){
+        RideSession s;for(int t=0;t<=100;++t){
+            fix(s,tt,t,trouble);if(t<70 && (trouble!=5 || t!=50))assert(s.service.run<0);
+        }
+        auto l=s.choices(tt,tick(100));assert(!s.events.n && !s.meter.visit_count);
+        if(!trouble){assert(l.total==1 && !l.includes && s.service.run==0 && !s.service.confirmed && !s.hasRange(tick(100)));
+            assert(!s.useTrain(tt,{1,Date},tick(100)) && !s.useTrain(tt,{2,Date},tick(100)));}
+        else{assert(!s.trail.passed && l.total==2 && s.service.run<0);}
+    }
+    // Reverse the travel direction. A single fix across a gap cannot witness the crossing.
+    Trail west;for(int t=0;t<=100;++t)west.sample({Day+36200+unsigned(t),6000.f-20*t,-1},72,tt.anchors,tt.stations);
+    assert(west.passed==(uint64_t(1)<<1) && west.moving());
+    RideSession jumped;for(int t=0;t<=100;++t)fix(jumped,tt,t);
+    assert(jumped.service.run==0 && jumped.trail.passed);
+    jumped.fix(tt,tick(101),Day+37501,72,6020,6020,0,6,1);
+    assert(!jumped.trail.passed && !jumped.trail.n && !jumped.events.n && jumped.reference().run<0);
+    Pack optional({{Local},{Request},{Approx},{Passing},{Express}});RideSession s;
+    for(int t=0;t<=100;++t)fix(s,optional.tt,t);
+    auto l=s.choices(optional.tt,tick(100));assert(s.service.run<0 && l.total==4 && !s.service.estimateAt);
+    for(unsigned i=0;i<l.n;++i)assert(l.items[i].key.run>0);
+    Evidence e;e.add({12,Day+36250,true});auto at=optional.tt.match(e,{}, {Day+36300,6000,1});
+    assert(at.total==2 && at.items[0].key.run==0 && at.items[1].key.run==1);
+    assert(s.split(tick(101),[](const RideMeter&){return true;}));assert(!s.trail.passed && !s.trail.n && !s.service.candidates);
+}
+static void dense(){
+    std::vector<Run> runs(17,{Express});runs.push_back({Express,35100});Pack clones(runs);
+    RideSession s;for(int t=0;t<=25;++t)fix(s,clones.tt,t);
+    auto& tt=clones.tt;assert(s.service.candidates==18 && s.reference().run<0 && s.hasRange(tick(25)));
+    assert(s.service.lowMinutes==0 && s.service.highMinutes==15); // Outlier is beyond the first 16.
+    auto a=s.choices(tt,tick(25));assert(a.n==16 && a.total==18 && a.more() && !a.skipped);
+    auto b=s.choices(tt,tick(25),a.items[15]);assert(b.n==2 && b.total==18 && b.skipped==16 && !b.more());
+    assert(b.items[1].key.run==17 && s.useTrain(tt,b.items[1].key,tick(25)));
+    assert(!s.hasRange(tick(25)) && s.progress(tt,tick(25)).seconds==900);
+    assert(s.useTrain(tt,{},tick(25)) && s.hasRange(tick(25)));
+    badge::TrainPicker pager;unsigned row=0;pager.update(tt,s,tick(25),row,true);
+    row=pager.list.rows(false)-1;assert(!pager.select(tt,s,tick(25),row) && pager.list.skipped==16);
+    row=pager.list.rows(false)-1;assert(!pager.select(tt,s,tick(25),row) && !pager.list.skipped);
+    assert(s.useTrain(tt,{17,Date},tick(25)+4000) && s.useTrain(tt,{},tick(25)+4000));
+    // All 17 identical passages agree. A differing estimate on any page forces a range.
+    runs.resize(17);Pack equal(runs);s={};for(int t=0;t<=25;++t)fix(s,equal.tt,t);
+    assert(s.service.candidates==17 && s.reference().run<0 && s.hasRange(tick(25)) && s.service.highMinutes==s.service.lowMinutes);
+    s.pause(tick(25)+4000);assert(!s.hasRange(tick(25)+4000) && s.choices(equal.tt,tick(25)+4000).total==17);
+    // Keep a finger on a local train while new fixes prove we passed its station. Release must never pin it.
+    Pack two({{Express},{Local}});s={};for(int t=0;t<=25;++t)fix(s,two.tt,t);
+    pager.update(two.tt,s,tick(25),row,true);row=1;
+    while(row<=pager.list.n && pager.list.items[row-1].key.run!=1)++row;
+    assert(row<=pager.list.n);for(int t=26;t<=72;++t)fix(s,two.tt,t);
+    assert(!pager.select(two.tt,s,tick(72),row) && row==0 && s.selected.run<0 && pager.list.total==1);
+}
+static void historical(){
+    Pack pack({{Express},{Local}},450);auto& tt=pack.tt;Trail t;
+    for(int x:{800,1600,2400,3200,4100})t.points[t.n++]={Day+36120+unsigned(x/20),float(x),1};
+    Position latest{Day+36370,5000,1};auto one=tt.match({},{},latest);
+    assert(one.total==2 && one.service.guess.run==1); // The latest fix on its own favours the local.
+    auto full=tt.match({},t,latest);assert(full.total==2 && full.service.guess.run==0 && full.items[0].key.run==0);
+    RideSession s;s.started=true;s.trail=t;s.position=s.compared=latest;s.lastAt=1000;s.lastUtc=latest.utc;s.service=full.service;
+    assert(s.reference().run<0);s.pause(5000);
+    for(unsigned ms:{120000u,300000u,7200000u}){
+        auto list=s.choices(tt,1000+ms);assert(list.total==2 && list.service.guess.run==0);
+        unsigned row=0;badge::TrainPicker picker;picker.update(tt,s,1000+ms,row,true);picker.focusSuggestion(s,row);
+        assert(!picker.fresh && picker.available && row==1);row=2;
+        assert(picker.select(tt,s,1000+ms,row) && s.selected.run==1);assert(s.useTrain(tt,{},1000+ms));
+    }
+    assert(s.split(7201000,[](const RideMeter&){return true;}) && !s.choices(tt,7202000).total);
+    Trail longLog;for(int j=0;j<=5400;++j)longLog.sample({Day+36120+unsigned(j),float(j*23),1},83,tt.anchors,tt.stations);
+    assert(longLog.n==Trail::Limit && longLog.points[0].utc<=Day+36125 && longLog.points[longLog.n-1].utc>Day+41460);
+    assert(longLog.points[longLog.n-8].utc>Day+41000 && longLog.points[1].utc<longLog.points[12].utc);
+    Pack tied({{Express},{Express}});assert(tied.tt.match({},t,latest).service.guess.run<0);
+}
+int main(){historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

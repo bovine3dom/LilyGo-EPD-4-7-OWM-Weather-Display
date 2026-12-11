@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+namespace badge {
+// Clock and chainage belong to the last measured fix. Painting and waking never advance the anchor.
+struct Coast {bool ok=false;float chain=0,speed=0;int dir=0;};
+struct LineMotion {
+    int line=-1,dir=0;float chain=0,mps=0;uint32_t at=0;
+    void observe(int id,float s,float lateral2,int direction,float speed,bool measured,uint32_t now){
+        if(id!=line || s<0 || lateral2>150*150){*this={};if(id<0 || s<0 || lateral2>150*150)return;}
+        if(!measured || !std::isfinite(speed) || speed<0 || speed>130)return;
+        if(!direction && speed>2){if(line!=id || !dir || now-at>3500){*this={};return;}direction=dir;}
+        int d=direction?direction:dir;
+        float dt=(now-at)*.001f;
+        float v=speed<.5f?0:line==id && dir==d && dt>0 && dt<4?mps+(speed-mps)*(dt/(1.4f+dt)):speed;
+        line=id;dir=d;chain=s;mps=v;at=now;
+    }
+    Coast predict(int id,uint32_t now,float length)const{
+        if(id<0 || line!=id || (!dir && mps>0) || !(length>0))return {};
+        float s=chain+dir*mps*((now-at)*.001f);
+        return {true,std::clamp(s,0.f,length),s<0 || s>length?0:mps,dir};
+    }
+};
+}

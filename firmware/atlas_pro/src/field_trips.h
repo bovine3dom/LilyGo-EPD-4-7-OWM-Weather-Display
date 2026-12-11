@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "book.h"
+#include "../../../tools/ridebook/device_schedule.hpp"
+#include <memory>
+namespace badge {
+struct OnLine {int line=-1;Location loc{};float cost=INFINITY;};
+class FieldTrips {
+    struct Drop {void operator()(uint8_t* p)const{free(p);}};
+    using Ptr=std::unique_ptr<uint8_t,Drop>;
+    Ptr data,selected;size_t bytes=0;unsigned n=0,namesAt=0,namesCount=0;int current=-1;
+    const uint8_t* entry(unsigned i)const{return data.get()+8+68*i;}
+    const uint8_t* path(unsigned i)const{return data.get()+val<uint32_t>(entry(i)+48);}
+    unsigned points(unsigned i)const{return val<uint32_t>(entry(i)+52);}
+    static field::V xy(const uint8_t* p){return {float(val<int32_t>(p)),float(val<int32_t>(p+4))};}
+    static float s(const uint8_t* p){return val<float>(p+8);}
+public:
+    bool begin(const uint8_t* b,size_t len){
+        n=0;if(!b || len<9 || std::memcmp(b,"ZLB1",4))return false;
+        bytes=val<uint32_t>(b+4);if(bytes<88 || bytes>1600000)return false;
+        data.reset(static_cast<uint8_t*>(ps_malloc(bytes)));
+        if(!data || tinfl_decompress_mem_to_mem(data.get(),bytes,b+8,len-8,TINFL_FLAG_PARSE_ZLIB_HEADER)!=bytes)return false;
+        auto raw=data.get(),tail=raw+bytes-12;
+        unsigned count=val<uint16_t>(raw+4);if(memcmp(raw,"JNY1",4) || val<uint16_t>(raw+6)!=68 || !count || count>128 ||
+            bytes<20+68*count || memcmp(tail,"STN1",4))return false;
+        namesAt=val<uint32_t>(tail+4);namesCount=val<uint32_t>(tail+8);
+        if(namesAt>bytes-12 || namesCount>40000 || namesAt+36*namesCount!=bytes-12)return false;
+        for(unsigned j=0;j<namesCount;++j)if(raw[namesAt+j*36+35] || (j && val<uint32_t>(raw+namesAt+j*36)<=val<uint32_t>(raw+namesAt+(j-1)*36)))return false;
+        size_t end=8+68*count;
+        for(unsigned i=0;i<count;++i){
+            auto e=entry(i);unsigned off=val<uint32_t>(e+48),np=points(i),a=val<uint32_t>(e+56),z=val<uint32_t>(e+60),size=val<uint32_t>(e+64);
+            if(!memchr(e,0,32) || off!=end || off>namesAt || np<2 || np>(namesAt-off)/12 || a!=off+12*np ||
+               z>namesAt-a || !z || size<34 || size>350000)return false;
+            end=a+z;auto p=path(i);if(s(p)!=0)return false;
+            for(unsigned j=1;j<np;++j)if(!(s(p+12*j)>s(p+12*(j-1))))return false;
+        }
+        if(end!=namesAt)return false;
+        n=count;return true;
+    }
+    unsigned count()const{return n;}int active()const{return current;}
+    float length(int i)const{return unsigned(i)<n?s(path(i)+12*(points(i)-1)):0;}
+    const char* title(int i)const{return unsigned(i)<n?(const char*)entry(i):"Zürich-Chur";}
+    const char* station(uint32_t id)const{
+        if(!n)return nullptr;
+        unsigned l=0,h=namesCount;while(l<h){unsigned m=(l+h)/2;if(val<uint32_t>(data.get()+namesAt+36*m)<id)l=m+1;else h=m;}
+        if(l==namesCount)return nullptr;
+        auto p=data.get()+namesAt+36*l;return val<uint32_t>(p)==id?(const char*)p+4:nullptr;
+    }
+    bool open(int which,ridebook::Timetable& tt,const uint8_t* pilot,size_t plen){
+        ridebook::Timetable next;Ptr tmp;
+        if(which<0){if(!next.load(pilot,plen))return false;}
+        else{if(unsigned(which)>=n)return false;auto e=entry(which);unsigned z=val<uint32_t>(e+60),raw=val<uint32_t>(e+64);
+            tmp.reset(static_cast<uint8_t*>(ps_malloc(raw)));if(!tmp)return false;
+            if(tinfl_decompress_mem_to_mem(tmp.get(),raw,data.get()+val<uint32_t>(e+56),z,TINFL_FLAG_PARSE_ZLIB_HEADER)!=raw ||
+               !next.load(tmp.get(),raw))return false;}
+        tt=std::move(next);selected=std::move(tmp);current=which;return true;
+    }
+    OnLine on(unsigned i,field::V p,field::V course,float speed,int lastDir,float radius=170)const{
+        OnLine best;if(i>=n)return best;auto e=entry(i);
+        if(p.x<val<int32_t>(e+32)-radius || p.y<val<int32_t>(e+36)-radius || p.x>val<int32_t>(e+40)+radius || p.y>val<int32_t>(e+44)+radius)return best;
+        bool directed=speed>2 && field::dot(course,course)>.8f;
+        auto a=path(i);unsigned np=points(i);for(unsigned j=1;j<np;++j,a+=12){
+            auto start=xy(a);auto end=xy(a+12);
+            if(p.x<std::min(start.x,end.x)-radius || p.x>std::max(start.x,end.x)+radius ||
+               p.y<std::min(start.y,end.y)-radius || p.y>std::max(start.y,end.y)+radius)continue;
+            auto d=end-start;float physical=field::norm(d);if(physical<.1f)continue;
+            auto u=d*(1/physical);float t=std::clamp(field::dot(p-start,u),0.f,physical);
+            auto err=p-(start+u*t);float d2=field::dot(err,err),alignment=field::dot(course,u);
+            if(d2>radius*radius)continue;
+            float cost=d2+(directed?std::max(0.f,1-alignment*alignment)*4000:0);
+            if(cost<best.cost)best={int(i),{s(a)+(s(a+12)-s(a))*t/physical,directed?(fabsf(alignment)>.55f?(alignment>0?1:-1):0):lastDir,d2},cost};
+        }
+        return best;
+    }
+    OnLine nearest(field::V p,field::V course,float speed)const{
+        OnLine best;
+        for(unsigned i=0;i<n;++i){auto at=on(i,p,course,speed,0);
+            if(at.line>=0 && (!best.loc.dir || at.loc.dir || speed<2) && at.cost<best.cost)best=at;}
+        return best;
+    }
+    field::Pose pose(int i,float chain,int dir,float speed,field::State state)const{
+        if(unsigned(i)>=n)return {};
+        auto p=path(i);unsigned l=0,h=points(i)-1;chain=std::clamp(chain,0.f,s(p+12*h));
+        while(h-l>1){unsigned m=(l+h)/2;if(s(p+12*m)<=chain)l=m;else h=m;}
+        auto a=p+12*l,b=a+12;auto d=xy(b)-xy(a);auto u=d*(1/field::norm(d));
+        return {xy(a)+d*((chain-s(a))/(s(b)-s(a))),u*float(dir),speed,-1,state};
+    }
+};
+}

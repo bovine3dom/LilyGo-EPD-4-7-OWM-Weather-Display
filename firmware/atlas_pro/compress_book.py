@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Losslessly compress the pilot's three large lookup tables for the radio build."""
+from pathlib import Path
+import struct
+import sys
+import zlib
+
+def compress(directory):
+    sys.path.insert(0,str(directory.parents[1]/'tools/field_atlas'))
+    from pack import HEADER,DIR,write
+    def sections(p):
+        blob=p.read_bytes();magic,version,n=HEADER.unpack_from(blob)
+        if (magic,version)!=(b'FATL',1) or n>64:raise ValueError('book directory')
+        end=HEADER.size+n*DIR.size;parts={}
+        for i in range(n):
+            key,off,size,crc=DIR.unpack_from(blob,HEADER.size+i*DIR.size);data=blob[off:off+size]
+            if off!=end or len(data)!=size or zlib.crc32(data)!=crc:raise ValueError('book section')
+            parts[key.decode()]=data;end+=size
+        if end!=len(blob) or len(parts)!=n:raise ValueError('book size')
+        return parts
+    src=directory/'book.bin';dst=directory/'book_flash.bin'
+    parts=sections(src)
+    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','ZIDS')]:
+        raw=parts.pop(original);parts[packed]=struct.pack('<I',len(raw))+zlib.compress(raw,9)
+    # Preserve the timestamp on incremental builds and keep every original map pixel.
+    if dst.exists() and sections(dst)==parts:return
+    write(dst,parts)
+
+if __name__=='__main__':
+    compress(Path(__file__).resolve().parent)

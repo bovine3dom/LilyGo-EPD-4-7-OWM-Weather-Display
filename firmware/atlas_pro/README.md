@@ -1,0 +1,157 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Offline field atlas on the H752-01 GPS Pro
+
+**Tap and release BOOT to sleep. Tap BOOT to wake.** The board leaves the map, **Asleep**, the battery percentage and **BOOT to wake** on the e-paper.
+
+## Installed build
+
+The laptop installed **`batterytrial-20261210T231248Z-9821b40c`** on 10 December 2026 at 23:13 UTC. It verified the **6,248,368-byte** app write and restored the serial logger. The badge booted, loaded 70,709 rail edges, 22 field timetables and 1,959 station points, detected touch and passed both font checks. Open **Main menu → Battery test**. On battery, select **Full: ~2 h 10** to start the [overnight test](../../docs/field-power.md#run-the-overnight-test).
+
+The preceding image is **`coastmeter-20261210T153144Z-80ffbdd5`**. The laptop verified its **6,425,888-byte** write on 10 December 2026 at 15:32 UTC. The live matcher found six candidates on the Mittelland fast line. During a BOOT test the same running app resumed after 20.5 seconds and projected 677 m along the railway before its next GPS fix. See [battery measurement and the GPS benchmark](../../docs/field-power.md) and [reverse tunnel recovery](../../docs/badge-tunnel.md).
+
+The laptop installed **`fieldride-20261210T151802Z-200b4a34`** on 10 December 2026 at 15:19 UTC. The flash tool verified the **6,423,312-byte** write. At startup the badge loaded **70,709 rail edges** and **22 local timetables**, detected touch, passed both font checks and acquired the Hauenstein line with live GPS. The gauge reported 80% and +393 mA on USB. See the [map, field dates and data credits](../../examples/field-atlas/switzerland/README.md).
+
+**BOOT pauses the ride. Power off saves and closes it.** A BOOT wake resumes the running program in RAM. GPS starts again, and the time asleep counts as a GPS gap. The **Power off** menu replaces the old font sample page. The font pixel checks still run at startup.
+
+### Earlier field builds
+
+The laptop installed **`fieldch-20261210T143647Z-77f3086d`** at 14:37 UTC. It displayed the Swiss rail map and supported drag, pinch and rotate. This image is the rollback copy for the field journey.
+
+The laptop installed **`rideclock-20261210T134425Z-d5e423`** at 13:45 UTC on 10 December 2026. The installer verified the 5,570,448-byte write and restarted the serial logger. The badge detected the GT911, passed both font checks and drew the overview. Tap the map footer to select a train from the current ride log.
+
+The laptop previously installed `cockpit-20261210T131537Z-16aab1` on 10 December 2026 at 13:16 UTC. The flash tool verified the application hash. At startup the badge detected its GT911 touch controller at `0x5d` (540 × 960), restored the frontlight, passed both font checks and drew the overview while it acquired GPS. The gauge reported 31% and +397 mA on USB. The previous open ride was cleared for an automatic identification test. The first dated fix on the railway arrived 36.711 seconds after boot. Sixteen services fit that first position. During a later signal gap the log showed a coasting marker and a fix age of 9.3 seconds. Touches on the two light controls set and saved the corresponding PWM levels. Saved rides and preferences stay in NVS.
+
+The previous build added automatic train identification. The laptop installed that image on 10 December 2026 at 12:46 UTC. Operation: `identify-20261210T124519Z-03d9a4`. The flash tool verified the written image. The badge started in live GPS mode, passed both [font checks](../../docs/h752-font-check.md) and drew a GPS map page. The first 25 seconds gave 338 valid GNSS messages and zero checksum errors. The battery gauge showed 18% and about +395 mA on USB. Check the menu on the display and compare the automatic match with the train during a ride.
+
+The previous portrait image, `portrait-20261210T093755Z-f4cbff`, is available for rollback. On that image the first automatic pan with live GPS took 33.8 seconds.
+
+## Controls
+
+| Action | Result |
+| --- | --- |
+| Start the board | See the map sources, then the live GPS map. The receiver can acquire a fix during startup. |
+| Tap S3 on a map, the startup card or Trip details | Open the [main menu](../../examples/field-atlas/zurich-chur/rides/main-menu.png). |
+| Tap the round touch key | Switch between the main menu and the last map. |
+| Drag the map or use two fingers | Pan, pinch to zoom, or rotate. Touch the crosshair in the upper right to follow the train again. |
+| Touch either map footer row | Open **Matching trains**. Touch a train to select it and return to the same map. **Use automatic** restores the guess. |
+| Touch the map above the footer, then touch a menu item | Open the menu and select that item. Touch the back arrow on a trip card to return. |
+| Touch **−** or **+** beside the sun | Set the frontlight to off, low, medium or high. The badge saves each change in NVS and restores the level at wake, boot and after an app-only flash. |
+| In the menu, tap S3 | Move the outline to the next item. After the last item it returns to Zoom map. |
+| In the menu, hold S3 for about one second and release | Open the selected item. **Zoom map** follows the train at the local rail scale. Touching the map footer opens the picker from any live map. **Overview map** shows the full route. **Terrain map** shows the valley and summits. |
+| Select **Matching trains** | See only the services that still fit this ride. The badge continues to identify the train as you travel. To use the individual estimate for a known train, hold its row. Select **Use automatic** to clear that choice. |
+| Select **Trip details** | See your estimated delay here, last measured station delay, trip time, moving time, GPS gaps, speed percentiles and measured stops. If the stops fill more than one page, hold S3 for the next page. |
+| Select **Reset trip** | Review the current ride. Touch **Save and reset**, or hold S3 again and release, to save it and start another. Touch **Keep trip**, tap S3 or wait 15 seconds to keep the current ride open. The GPS receiver and rail filter keep running. |
+| Select **Saved rides** | Review up to eight saved summaries, newest first. Tap S3 for the next page. Hold S3 to return to the menu. |
+| Select **Battery test** or **Sources** | Run the [battery experiment](../../docs/field-power.md) on battery, or read the map credits. |
+| Tap and release BOOT | The map shows **Asleep** and **BOOT to wake**. The app turns off GPS, touch, frontlight and panel power. Tap BOOT again to resume the last map and brightness. |
+| Select **Power off** | On battery power, touch **Power off** again to save and switch off. The power key or a USB cable starts the board. On USB, unplug the cable and wait for the confirmation button. **Cancel** keeps the ride open. |
+
+The first row contains the scale, measured speed, battery percentage and battery time. The [local clock](../../docs/world-clock.md) is immediately left of the north pointer. GPS supplies UTC and location. The badge selects the zone offline and keeps time through a signal gap. **⚡** marks time to full; **left** marks time to empty. The lower eight pixel rows stay clear of the case. See [four sample footers](../../examples/field-atlas/zurich-chur/instruments.png). Speed comes from the last measured receiver speed. Position-only messages leave it in place. After three seconds, `~` marks a speed from rail prediction. A dash means a speed estimate is unavailable. A hollow marker shows an uncertain position. A dot shows a stopped train or a free position. A small notice on the map identifies acquisition or a battery-saving GPS pause. The [map sources](../../examples/field-atlas/zurich-chur/map-sources.png) stay accessible through S3.
+
+### Trip recording and storage
+
+The station recorder starts the trip with the first real GPS fix. It records on the map and in the menu. A stop can appear on Trip details before the badge identifies a train. The recorder uses the [physical station index](../../docs/offline-rides.md#measure-the-ride-independently) and can use a group of stationary positions when GPS speed is missing. The battery test pauses the ride and records a GPS gap. Only receiver observations enter the ride. [Trip details](../../examples/field-atlas/zurich-chur/rides/trip-details.png) shows the moving median, 90th and 95th percentiles. A `+` after a dwell means the receiver observed part of the stop. Up to 48 station visits fit in each summary. The page also shows the count of additional visits.
+
+The first corridor build used a **40,058-byte** offline timetable for Zürich–Chur, valid **10–26 December 2026**. The current build uses the [long calendar](../../docs/offline-card.md) and [22 field timetables](../../examples/field-atlas/switzerland/README.md). It checks travel direction, movement along the track, measured stops and stations passed at speed. A single remaining run can appear as **Likely train** on the first leg. Measured calls at two distinct stations can confirm that run. The [live comparison](../../examples/field-atlas/zurich-chur/rides/express-progress.png) shows **Est. 5 min late** at your current position. It places each fresh GPS fix between the train’s scheduled departure from one station and arrival at the next, in proportion to distance along the track. **Plan: ~10:35 here; Sargans 11:02** distinguishes the estimated passage time from the published next arrival. The line starting with **Last** keeps the measured station delay.
+
+During ambiguity, Trip details shows how many services fit. [This express replay](../../examples/field-atlas/zurich-chur/rides/auto-express.png) shows three trains and a range of **2 to 32 min late**. [Matching trains](../../examples/field-atlas/zurich-chur/rides/matching-trains.png) lists those three. An optional selection holds until you select **Use automatic**, start a new trip or leave the train’s time window. The station footprints and ride recorder also work after the timetable expires. A matched train adds a [second row to the map](../../examples/field-atlas/zurich-chur/rides/matched-map.png): **IC3 765  > Sargans  11:02  ~2m late**. The time is the published arrival. `~` marks a delay estimate between stops. `last` marks the most recent measured comparison, or `last ~` the last running estimate when there is no measured stop. A signal gap can move the map marker; only new receiver observations update the timetable comparison. An [ambiguous map row](../../examples/field-atlas/zurich-chur/rides/map-guess.png) shows the candidate count. **Guess** marks the run that best fits the observed ride history. Equal best scores leave the count on its own. Touch the footer to correct a guess, including during a GPS gap. A selected run gets its own comparison. Automatic identification continues independently.
+
+[Reset trip](../../examples/field-atlas/zurich-chur/rides/reset-trip.png) writes one summary to the existing NVS partition and reads it back before clearing the counters. A failed save keeps the ride open. On the ninth save the new summary replaces the oldest. [Saved rides](../../examples/field-atlas/zurich-chur/rides/saved-ride.png) shows the archive. To export it, send `j` over serial. Pass the captured text to `python3 tools/ridebook/export_rides.py < serial.txt > rides.json`. Keep the file private: it contains station names and times.
+
+BOOT light sleep keeps the open ride, selected train and camera in RAM. The marker coasts along the known railway from the last measured motion. A fresh GPS fix replaces the estimate. Sleep time counts as a GPS gap. A cold start begins a new ride. **Power off** first commits and reads back the current ride summary in flash. A failed save keeps the ride open. The recorder keeps per-fix data in RAM. The build uses internal flash and works without an SD card. See the [data and test notes](../../docs/offline-rides.md).
+
+### Battery time
+
+The [BQ27220 gauge](https://www.ti.com/product/BQ27220) reports [time to empty][tte] and [time to full][ttf] in minutes. The app uses the net battery current and charger state to select the estimate. The gauge accounts for the slower charge near full. Give the gauge time to settle after a USB change. A dash in the time field means the gauge has yet to supply a usable estimate. During steady discharge, a leading `~` identifies an estimate from remaining capacity and average current. The sleep screen shows the last battery percentage before sleep. These register reads preserve the [USB charge policy](../charge_check/README.md).
+
+### Full panel refresh
+
+The driver [recommends a periodic clear after long animation][driver]. The app uses the preset [whole-panel clear][clear] and then paints the complete map, marker and footer. This clears residual ink. The [ED047TC1 panel data sheet][panel] gives panel drive specifications. The thresholds below are application settings for a ghosting test.
+
+- Clear at startup or on the manual `c` command. During use, allow at least **10 minutes** between automatic clears. After 12 page targets, clean on a page change. Continuous changes on the same page can trigger a clean after **20 minutes of accumulated activity**. A long idle interval contributes at most 1.5 seconds on the next change.
+- The first portrait build cleared at startup and every 12 page changes. The preceding identification build also counted 96 local marker edits, 1,200 moves, 180 seconds of motion or 128 footer edits. It allowed one clear per minute. Its field log contains two full clears 61 seconds apart.
+- A static image stays on the glass. The panel supply times out after about five idle seconds. GPS and the CPU can still be awake. BOOT wakes the ESP32-S3 from light sleep. An active charger watchdog can also wake the CPU briefly for charger service.
+
+## Maps and motion
+
+[Rail](../../examples/field-atlas/zurich-chur/portrait-walensee.png) shows a strip **1.73 km wide** at cruise, or **864 m wide** on a close station page. [Terrain near Sargans](../../examples/field-atlas/zurich-chur/portrait-mountains.png) shows **21.6 km** across, with 200 m contours, shaded slopes and named summits. Gonzen (1,830 m) lies about 2.6 km from Sargans station. It fits on the terrain view even when it falls beyond the rail page.
+
+The host samples the reference line at 50 m intervals. It selects a portrait page angle that keeps the longest continuous railway ahead on screen. It makes pages for each travel direction. The page and its names stay still until the train reaches the inner boundary. The app checks for a changed marker every 40 ms. A host ride at 120 km/h had median page intervals of 29 s toward Chur and 30 s toward Zürich. Both directions showed a median 2.2 km of continuous line ahead after a pan.
+
+The matcher uses connectivity, course, speed and a declared itinerary. For aligned train motion, it can acquire the planned line from up to 150 m away and retain it out to 240 m. A wide acquisition needs two consistent fixes. Ordinary rails use shorter distances. Sidings need a close fix. Recent train motion also helps retain a match during braking and a biased stop. After loss of GPS, the marker follows connected track at the last filtered speed. After three seconds the marker is hollow. At a switch the predictor follows the unique itinerary branch. A measured stop, an unresolved junction or the end of mapped track holds the marker. The first fix after a gap places it back at the measured location. A 300-second replay in each direction covered 9 km and 10 pages. The separate recorder counted the missing time as a GPS gap. The marker has 64 headings.
+
+Serial controls: `m` menu, `j` export saved rides, `d` battery test menu, `g` live GPS, `t` terrain, `o` overview, `i` sources, `p` power confirmation, `z` three-second sleep test, `b` export the saved battery test and live power trace, `B` arm the shared-supply test, `x` cancel bench, `?` wake and receiver counters, `c` full clear and repaint. Serial diagnostics include raw gauge times, fix age and lateral correction in metres. `RIDE auto` reports boot uptime, the time of the first dated corridor fix, time from that fix to the first automatic match, remaining candidates and the service label. `-1` means the event is pending. To read the buffered result from the laptop, run `device-logs --since 1800 --tail 3000 --json | jaq -j .data | rg "RIDE auto"`. The test can continue with the menu open.
+
+## Storage
+
+The installed battery-test and station-recorder image uses **6,248,368 bytes** of the **6,553,600-byte** application slot. **305,232 bytes** remain. The Swiss and Riviera map uses **788,194 bytes**, the 22 field timetables and their rail paths use **221,756 bytes**, and the Zürich–Chur long calendar uses **47,395 bytes**. All three stay in internal flash. The build compresses three pilot graph tables, saves **687,872 bytes** of flash and expands **1,210,942 bytes** into PSRAM at boot. The [image check](../../tests/check_battery_image.py) verifies all 20 original book sections and the embedded field data. The preceding coastmeter image leaves **127,712 bytes** in its slot.
+
+### Earlier builds
+
+| Bytes | Previous portrait | Terrain build | Menu and ride build |
+| --- | ---: | ---: | ---: |
+| Compressed map page images | 2,099,352 (305 pages) | 3,127,857 (341 pages) | 3,127,857 (341 pages) |
+| Embedded book, including graph, fonts and indexes | 3,393,865 | 4,429,608 | 4,471,607 |
+| Complete application image | 3,772,128 | 4,813,520 | 4,890,384 |
+| Space left in the 6.25 MiB application slot | 2,781,472 | 1,740,080 | 1,663,216 |
+
+The live-delay build uses the same book as the menu build. Its application image uses **4,896,144 bytes**, an increase of **5,760 bytes**. The application slot has **1,657,456 bytes** free in that build. The automatic identification image uses **4,902,272 bytes**, with **1,651,328 bytes** free. Both use the same flash timetable. The active lookup index takes **4,508 bytes of RAM**.
+
+The preceding touch build has 341 page images (3,107,611 bytes) and a 4,451,078-byte book. The full application uses **4,896,000 bytes** of the 6,553,600-byte slot. **1,657,600 bytes** remain.
+
+The world-clock and ride-history image uses **5,570,448 bytes**, including the **667,073-byte** world time-zone table. The slot has **983,152 bytes** free. The open ride state takes **4,384 bytes** in the host build.
+
+The board has 16 MiB flash, with two application slots and a separate 3.375 MiB filesystem. The installer writes one application and preserves the other slot and filesystem. The 1.89 MiB elevation grid in the example directory is a **host build input**. The device stores compressed pages from that grid.
+
+The 1 January 2026 Swiss extract contains 447,161 unique rail vertices and 454,799 edges across 53,275 active rail, light rail, narrow gauge and tram ways. At the corridor's record sizes their geometry alone takes 7,670,479 bytes. One spatial reference per edge adds at least 1,819,196 bytes. Reproduce the count with [swiss_budget.py](../../tools/field_atlas/swiss_budget.py). For detailed national coverage, use a geographically indexed vector atlas and relief tiles on microSD. Read nearby tiles into PSRAM and render on each pan. A simplified national overview can have its own flash budget.
+
+## Build and installation
+
+Install the [host replay dependencies](../../tools/field_atlas/README.md#replay-the-supplied-pack). The example directory supplies both map inputs. From the repository root:
+
+```sh
+P="$HOME/.cache/lily-field-atlas/venv/bin/python"
+sogotf --wait --cpu shared --threads 2 --approx-execution-time 75 -- \
+  env OPENBLAS_NUM_THREADS=1 "$P" firmware/atlas_pro/make_book.py
+sogotf --wait --cpu shared --approx-execution-time 40 -- sh -ec '
+  export CCACHE_DIR=/home/olie/.cache/ccache PATH=/usr/lib/ccache/bin:$PATH
+  pio run -d firmware/atlas_pro -e h752_rail -j "$SOGOTF_THREADS"'
+```
+
+The output is `firmware/atlas_pro/.pio/build/h752_rail/firmware.bin`. The [guarded installer](../../tools/field_atlas/stage_app.py) copies the complete image and verifies the hashes on the laptop. The `--start` option starts the detached flash. For this laptop use `--rsync-path /home/olie/.cache/lily-atlas-helper/rsync`. The previous portrait image has SHA-256 `927fd81375540ea6c39c441c6fb0f5c4ac4dcea4680eb2c7afbf4a9d0588306c`. Keep that image available for rollback.
+
+The local terrain candidate is `~/.cache/lily-field-atlas/candidates/terrain-59ec75f5f4ab/firmware.bin`. Its SHA-256 is `59ec75f5f4abd8554e35b869b94e2605edadc382c05216f7d5aaea5dbfa36854`.
+
+The menu candidate is `~/.cache/lily-field-atlas/candidates/menu-08f0b42d01ec/firmware.bin`. SHA-256: `08f0b42d01ec6b5e103d3c6dc6a52d92f4f140ba8373edf4e07b88497f5d1586`. The directory also contains the checked partition table and checksums.
+
+The live-delay candidate is `~/.cache/lily-field-atlas/candidates/progress-a310278569ea/firmware.bin`. SHA-256: `a310278569ea5f462ed392a278537b5d6cd3ceda64fc88881d9125cdc837c048`. The ESP32-S3 build and offline image check passed. The [55-minute-leg replay](../../tests/test_rail_passage.cpp) uses the same route projection, timetable and Trip details renderer.
+
+The previous automatic identification image is `~/.cache/lily-field-atlas/candidates/identify-03d9a4098928/firmware.bin`. SHA-256: `03d9a40989282eb890d5ca38dbfd2b94f3c7d54dd39f5d6b0015e135ae68522c`. The directory includes the checked partition table and checksums.
+
+The preceding [Riviera field image](../../examples/field-atlas/switzerland/README.md) is `~/.cache/lily-field-atlas/candidates/riviera-14250acbbc1b/firmware.bin` (6,426,080 bytes). SHA-256: `14250acbbc1b970bf9cdff84e700e28e4f853c5786f8d4a27d77a8c67254bcd7`. The host checked the embedded timetable and all 168 Chiasso–Milano EuroCity run/dates in the source feed. The battery candidate includes these field timetables.
+
+The installed station-recorder image is `~/.cache/lily-field-atlas/candidates/station-stops-9821b40cd202/firmware.bin`. SHA-256: `9821b40cd20230ad39d120ca1df2d6c333fba0f35880418c0adead70dbbcbfc9`. The app uses **6,248,368 bytes** and leaves **305,232 bytes** in the application slot. It includes the [overnight battery test](../../docs/field-power.md), the Riviera timetables and the [independent station recorder](../../docs/offline-rides.md#measure-the-ride-independently). The guarded app-only write preserved the partition layout and the NVS data.
+
+The preceding local [battery-test candidate](../../docs/field-power.md) is `~/.cache/lily-field-atlas/candidates/battery-lab-d5de4923ed3e/firmware.bin`. SHA-256: `d5de4923ed3e64daf2317f56cf9eae2c723e3cb354506d00cb450201e06c5176`. It includes the Riviera field timetables and the original partition table. Check touch, wake, radio startup and checkpoint export on the connected badge before the overnight run.
+
+The verified rollback image for this installation is `~/.cache/lily-field-atlas/candidates/coastmeter-80ffbdd57af4/firmware.bin`. SHA-256: `80ffbdd57af406c5a51ef8e786eae40d741d7ab62405f343ec6e1a5d80cf143e`.
+
+The preceding application is `~/.cache/lily-field-atlas/candidates/fieldride-200b4a3451d9/firmware.bin`. SHA-256: `200b4a3451d90dd6fa183a5a7b79ca76cfaae64038cf55f9c05b4da7fa6cb700`.
+
+The preceding clock application is `~/.cache/lily-field-atlas/candidates/rideclock-d5e4236ffa3c/firmware.bin`. SHA-256: `d5e4236ffa3cd83a3205df87b92b6586b1c3431e980e65b088ef9e053ec458af`. The app embeds both the map book and the [time-zone index](../../docs/world-clock.md).
+
+The previous touch and trip-footer application is `~/.cache/lily-field-atlas/candidates/cockpit-16aab1ee0977/firmware.bin`. SHA-256: `16aab1ee0977e97f686d9afd7bb635f5f9a597f2f8b01a7ca00820550c2dbc37`.
+
+### Checks on the reconnected board
+
+1. Check the bottom margin, scale bar, speed, battery and north pointer on the glass. Touch the map, then the brightness controls. Open a map again and read the matched train row. Compare the gauge time and net current with USB power, then on battery power.
+2. Run the battery test on battery. Check the track behind the marker during the close passes. Use `c` to compare the same view after a whole-panel clear. Look for `PANEL full clear + repaint` in the serial log during automatic cleaning.
+3. Leave identification on automatic. After a surface station stop, open **Trip details**. Check the station name and measured dwell. A `+` marks a partial observation. Check that the row stays on screen after departure and through a tunnel. For a missed stop, capture the serial `DWELL` line at the platform with `?`. It shows the receiver epochs and station lookup result. Compare the candidate count and delay range in **Matching trains**.
+4. Try Reset trip on a test ride. Tap to cancel. Compare the counters. Repeat and wait 15 seconds. Finally confirm with a second hold. Open Saved rides and compare the stored summary.
+5. Tap and release BOOT on Trip details. Check the retained **Asleep** map and measure the sleep current on battery power. Tap BOOT. Check the open ride, the GPS gap and the saved history. Check that the selected frontlight level returns.
+
+[tte]: https://www.ti.com/document-viewer/lit/html/SLUUBD4A/GUID-EDF7A3EC-27FF-485F-B8A6-CDAB19833C9B
+[ttf]: https://www.ti.com/document-viewer/lit/html/SLUUBD4A/GUID-F47D83EC-820D-4643-BBD9-C8469B100936
+[driver]: https://github.com/tonywestonuk/EPD_Painter_1bit/blob/0f1ba04814b686e5db3873351c53f197c1d17cb1/README.md#tuning
+[clear]: https://github.com/tonywestonuk/EPD_Painter_1bit/blob/0f1ba04814b686e5db3873351c53f197c1d17cb1/src/EPD_Painter_1bit.cpp#L1039-L1079
+[panel]: https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/ED047TC1.pdf

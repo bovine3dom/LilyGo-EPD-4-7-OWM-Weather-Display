@@ -1,0 +1,3 @@
+# Host previews, CPython 3.12
+numpy==2.5.5
+pillow==13.0.0

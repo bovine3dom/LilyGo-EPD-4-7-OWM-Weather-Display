@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "book.h"
+#include "nmea.h"
+#include "../../../tools/ridebook/ride_session.hpp"
+namespace badge {
+// Keep receiver data and optional route projection together until the receiver epoch is complete.
+struct RideReading {
+    uint32_t tod,tick,utc; int line;
+    float kmh,sigma; field::V raw; Location loc; bool aligned;
+    void record(const ridebook::Timetable& tt,ridebook::RideSession& trip,int active,
+                const ridebook::StationPlaces* places)const{
+        auto a=line==active?loc:Location{};
+        trip.fix(tt,tick,utc,kmh,a.s,raw.x,raw.y,sigma,a.s>=0?a.dir:0,line==active && aligned,places);
+    }
+};
+inline Location pilotLocation(const Book& map,const NavFix& r,field::V raw,field::V unit){
+    float strip=std::clamp(3*r.sigma,45.f,100.f);
+    return map.locate({raw,unit,r.speed,-1,field::Free},0,!r.hasSpeed || r.speed<=2?260.f:strip);
+}
+inline RideReading rideReading(const NavFix& r,uint32_t tick,field::V raw,Location loc,int line){
+    float strip=std::clamp(3*r.sigma,45.f,100.f);
+    bool aligned=loc.lateral2<=strip*strip && (r.speed<=2 || (r.hasCourse && loc.dir!=0));
+    // An unreported precision can support navigation; it cannot establish a stationary position cluster.
+    float sigma=!r.hasSpeed && !r.hasPrecision?std::max(r.sigma,35.f):r.sigma;
+    return {r.utc,tick,r.unixSeconds,line,r.hasSpeed?r.speed*3.6f:NAN,sigma,raw,loc,aligned};
+}
+// The marker can use GGA as soon as it arrives. The recorder waits briefly for the Doppler
+// speed/date from RMC. Measure a receiver epoch once, even across separate UART drains.
+class RideEpochs {
+    RideReading pending{};uint32_t lastTod=0,lastTick=0,dateUtc=0,dateTod=0,dateTick=0;
+    bool waiting=false,emitted=false;
+    template<class F> void send(RideReading r,F emit){
+        waiting=false;emitted=true;lastTod=r.tod;lastTick=r.tick;
+        if(r.utc){dateUtc=r.utc;dateTod=r.tod;dateTick=r.tick;}
+        else if(dateUtc){
+            // GGA supplies the time of this actual fix. Carry only the calendar date, including midnight.
+            uint32_t dt=r.tick-dateTick,step=(86400000u+r.tod-dateTod)%86400000u;
+            if(dt<=600000 && std::abs(int64_t(dt)-step)<=2000)
+                r.utc=dateUtc+(dateTod%1000+step)/1000;
+        }
+        emit(r);
+    }
+public:
+    template<class F> void push(RideReading r,F emit){
+        if(waiting && (pending.tod!=r.tod || r.tick-pending.tick>15000))send(pending,emit);
+        if(emitted && r.tod==lastTod && r.tick-lastTick<=15000)return;
+        if(waiting && pending.tod==r.tod){r.tick=pending.tick;if(!r.utc)r.utc=pending.utc;}
+        if(std::isfinite(r.kmh))send(r,emit);
+        else{waiting=true;pending=r;}
+    }
+    template<class F> void drain(uint32_t now,F emit){
+        if(waiting && int32_t(now-pending.tick)>=1200)send(pending,emit);
+    }
+    uint32_t observedThrough(uint32_t now)const{return waiting?pending.tick:now;}
+};
+// Pilot replay with a measured speed and the corridor's own anchor table.
+inline void recordFix(const Book& map,const ridebook::Timetable& tt,ridebook::RideSession& trip,
+                      const NavFix& r,uint32_t tick,field::V raw,field::V unit){
+    if(r.hasSpeed)rideReading(r,tick,raw,pilotLocation(map,r,raw,unit),-1).record(tt,trip,-1,nullptr);
+}
+}

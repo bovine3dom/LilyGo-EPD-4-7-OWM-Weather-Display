@@ -1,0 +1,461 @@
+{
+  "scope": "Host rail-only packs from the Nigiri timetable and original GB and Irish publisher editions. The two supplemental sources here use civil dates. See northern-ireland.json for the separate domestic NI supplement.",
+  "nigiri_isles_stations": {
+    "bytes": 188755968,
+    "runs": 403015,
+    "calls": 4965536,
+    "postings": 4937992,
+    "searchable_sites": 3061,
+    "sites_with_dated_calls": 3061,
+    "platform_points": 4525,
+    "calendars": 3851,
+    "truncated_names": 0,
+    "table_bytes": {
+      "grid": 249856,
+      "points": 57344,
+      "sites": 81920,
+      "hours": 417792,
+      "postings": 79319040,
+      "masks": 180224,
+      "runs": 8093696,
+      "calls": 99700736,
+      "names": 651264
+    },
+    "writer": "disk",
+    "sort_spills": 50,
+    "sort_buffer_rows": 100000,
+    "peak_raw_scratch_bytes": 285138732,
+    "first": "2026-10-15",
+    "last": "2027-10-14",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "wall_seconds": 41.54,
+    "peak_rss_kib": 54404
+  },
+  "nigiri_isles_curves": {
+    "format": "RGP1",
+    "edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+    "station_sha256": "33509c3b64ce4b8bda88677d09a43527f0cf4821d99b87ec8b523d62b3428b25",
+    "sha256": "7f707124014ebd3223429cbe87b64827c3709a0996be86e2c4589f3bb08cbecb",
+    "bytes": 1642496,
+    "dated_runs": 403015,
+    "source_sections": {
+      "anchored": 11871,
+      "no_shape": 392770
+    },
+    "source_legs": {
+      "anchored": 90586,
+      "no_shape": 4471935
+    },
+    "sections_with_some_eligible_geometry": 8238,
+    "shapes": 627,
+    "vertices": 111827,
+    "patterns": 863,
+    "anchors": 9652,
+    "eligible_legs": 79143,
+    "leg_counts_by_flags": {
+      "0": 79143,
+      "2": 11443
+    },
+    "flags": {
+      "far_platform": 1,
+      "sparse_source": 2,
+      "outside_shape": 4
+    },
+    "max_source_gap_m": 1500,
+    "max_platform_distance_m": 450,
+    "simplification_m": 8,
+    "table_bytes": {
+      "sections.bin": 192512,
+      "patterns.bin": 12288,
+      "marks": 77824,
+      "shapes": 8192,
+      "vertices": 1347584
+    },
+    "wall_seconds": 1.93,
+    "peak_rss_kib": 62644
+  },
+  "gb_archive": {
+    "manifest": {
+      "profile": "RNC1-month-weekday-v1",
+      "editions": [
+        {
+          "publisher": "https://github.com/planarnetwork/dtd2mysql",
+          "version": "RJTTC945.ZIP",
+          "sha256": "56fa1a3c21dc7342b4be27aad467387a30c57d692593392e65bbbcebef4aced9",
+          "first": "2026-09-01",
+          "last": "2026-12-01",
+          "zone": "Europe/London"
+        },
+        {
+          "publisher": "https://github.com/planarnetwork/dtd2mysql",
+          "version": "RJTTC999.ZIP",
+          "sha256": "85635a42ea7209fe362560df144a919fb8619be7a7a5bbf577e1e4bd97d112dc",
+          "first": "2026-11-03",
+          "last": "2027-02-03",
+          "zone": "Europe/London"
+        },
+        {
+          "publisher": "https://github.com/planarnetwork/dtd2mysql",
+          "version": "RJTTC999.ZIP",
+          "sha256": "c2f287c71dc0c62b7a66309c3102d91e77436ddab574c6f89e97d396f0e1042a",
+          "first": "2026-12-10",
+          "last": "2027-03-10",
+          "zone": "Europe/London"
+        }
+      ],
+      "box_e5": [
+        -870000,
+        4975000,
+        210000,
+        6095000
+      ],
+      "clock_through": "2050-12-31",
+      "clock_header_sha256": "d25b8896a57fed9e25087444acc7a441755b2025c41b0480b2498445b9510bda"
+    },
+    "pack": {
+      "bytes": 165662720,
+      "runs": 346988,
+      "calls": 4341760,
+      "postings": 4331320,
+      "searchable_sites": 2630,
+      "sites_with_dated_calls": 2630,
+      "platform_points": 5034,
+      "calendars": 9926,
+      "truncated_names": 0,
+      "table_bytes": {
+        "grid": 200704,
+        "points": 61440,
+        "sites": 65536,
+        "hours": 376832,
+        "postings": 69574656,
+        "masks": 344064,
+        "runs": 6967296,
+        "calls": 87179264,
+        "names": 888832
+      },
+      "writer": "memory",
+      "sort_spills": 0,
+      "sort_buffer_rows": 100000,
+      "peak_raw_scratch_bytes": 0,
+      "first": "2026-09-01",
+      "last": "2027-03-10",
+      "edition": "c10b50ba12fc804a55dd9fb8c89dcf00237a74e0efa8e4c0b89ad38fe47841e4"
+    },
+    "object_sha256": "d26e3533a1b9ae610496169a80718dbd38bce4a091852859598e94e006c36f23",
+    "counts": {
+      "frequency_trips_skipped": 0,
+      "source_trip_rows": 730099,
+      "untimed_or_invalid_trips_skipped": 3,
+      "moved_station_ids": 3
+    },
+    "changes": 50,
+    "recurring_runs": 136199,
+    "reference_months": [
+      "2027-01",
+      "2027-02",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2026-09",
+      "2026-10",
+      "2026-11",
+      "2026-12"
+    ]
+  },
+  "irish_rail": {
+    "manifest": {
+      "profile": "RNC1-month-weekday-v1",
+      "editions": [
+        {
+          "publisher": "https://www.nationaltransport.ie/",
+          "version": "C35F4979-D6F5-41F6-9CE7-60B59246DE6E",
+          "sha256": "f76a7ecdc5fa3f19b19a0de7eb55b40649feb2450a710cb13be10a0e463fda17",
+          "first": "2026-12-09",
+          "last": "2027-12-09",
+          "zone": "Europe/London"
+        }
+      ],
+      "box_e5": [
+        -1100000,
+        4950000,
+        210000,
+        6110000
+      ],
+      "clock_through": "2050-12-31",
+      "clock_header_sha256": "7eb0929ef00e6e19b9472a49c18c2c97625a9371775d666b2772c3400e5fe4b3"
+    },
+    "pack": {
+      "bytes": 1810432,
+      "runs": 2785,
+      "calls": 40339,
+      "postings": 40339,
+      "searchable_sites": 152,
+      "sites_with_dated_calls": 152,
+      "platform_points": 152,
+      "calendars": 152,
+      "truncated_names": 0,
+      "table_bytes": {
+        "grid": 249856,
+        "points": 4096,
+        "sites": 4096,
+        "hours": 8192,
+        "postings": 651264,
+        "masks": 12288,
+        "runs": 57344,
+        "calls": 811008,
+        "names": 8192
+      },
+      "writer": "memory",
+      "sort_spills": 0,
+      "sort_buffer_rows": 100000,
+      "peak_raw_scratch_bytes": 0,
+      "first": "2026-12-09",
+      "last": "2027-12-09",
+      "edition": "d6635d4ebfee9700d4380fb500546cccffb9b0e945295532881db576282754c1"
+    },
+    "object_sha256": "e7e1f77a4a841bd4653023bfce72d489c9c9773dff4aa40f1c50e06c94215a03",
+    "counts": {
+      "frequency_trips_skipped": 0,
+      "source_trip_rows": 5634
+    },
+    "changes": 49,
+    "recurring_runs": 1687,
+    "reference_months": [
+      "2027-01",
+      "2027-02",
+      "2027-03",
+      "2027-04",
+      "2027-05",
+      "2027-06",
+      "2027-07",
+      "2027-08",
+      "2027-09",
+      "2027-10",
+      "2027-11",
+      null
+    ]
+  },
+  "original_gb_comparison": {
+    "corridor": "gb",
+    "coordinates": [
+      [
+        53.9583,
+        -1.093
+      ],
+      [
+        54.9683,
+        -1.6172
+      ],
+      [
+        55.77434,
+        -2.01097
+      ],
+      [
+        55.952,
+        -3.1883
+      ]
+    ],
+    "object_sha256": "d26e3533a1b9ae610496169a80718dbd38bce4a091852859598e94e006c36f23",
+    "byte_length": 165662720,
+    "original_editions": [
+      {
+        "publisher": "https://github.com/planarnetwork/dtd2mysql",
+        "version": "RJTTC945.ZIP",
+        "sha256": "56fa1a3c21dc7342b4be27aad467387a30c57d692593392e65bbbcebef4aced9",
+        "first": "2026-09-01",
+        "last": "2026-12-01",
+        "zone": "Europe/London"
+      },
+      {
+        "publisher": "https://github.com/planarnetwork/dtd2mysql",
+        "version": "RJTTC999.ZIP",
+        "sha256": "85635a42ea7209fe362560df144a919fb8619be7a7a5bbf577e1e4bd97d112dc",
+        "first": "2026-11-03",
+        "last": "2027-02-03",
+        "zone": "Europe/London"
+      },
+      {
+        "publisher": "https://github.com/planarnetwork/dtd2mysql",
+        "version": "RJTTC999.ZIP",
+        "sha256": "c2f287c71dc0c62b7a66309c3102d91e77436ddab574c6f89e97d396f0e1042a",
+        "first": "2026-12-10",
+        "last": "2027-03-10",
+        "zone": "Europe/London"
+      }
+    ],
+    "cases": [
+      {
+        "service_date": "2026-09-11",
+        "basis": "published",
+        "through_runs": 49,
+        "service_zero_utc": "2026-09-10T23:00:00+00:00"
+      },
+      {
+        "service_date": "2026-10-25",
+        "basis": "published",
+        "through_runs": 0,
+        "service_zero_utc": "2026-10-25T00:00:00+00:00"
+      },
+      {
+        "service_date": "2026-11-18",
+        "basis": "published",
+        "through_runs": 47,
+        "service_zero_utc": "2026-11-18T00:00:00+00:00"
+      },
+      {
+        "service_date": "2026-12-10",
+        "basis": "published",
+        "through_runs": 47,
+        "service_zero_utc": "2026-12-10T00:00:00+00:00"
+      },
+      {
+        "service_date": "2026-12-25",
+        "basis": "published",
+        "through_runs": 0,
+        "service_zero_utc": "2026-12-25T00:00:00+00:00"
+      },
+      {
+        "service_date": "2027-02-02",
+        "basis": "published",
+        "through_runs": 48,
+        "service_zero_utc": "2027-02-02T00:00:00+00:00"
+      },
+      {
+        "service_date": "2031-02-02",
+        "basis": "usual",
+        "through_runs": 29,
+        "service_zero_utc": "2031-02-02T00:00:00+00:00",
+        "reference_month": "2027-02",
+        "checked_reference_dates": [
+          "2027-02-07",
+          "2027-02-14",
+          "2027-02-21",
+          "2027-02-28"
+        ]
+      },
+      {
+        "service_date": "2031-10-26",
+        "basis": "usual",
+        "through_runs": 0,
+        "service_zero_utc": "2031-10-26T00:00:00+00:00",
+        "reference_month": "2026-10",
+        "checked_reference_dates": [
+          "2026-10-04",
+          "2026-10-11",
+          "2026-10-18",
+          "2026-10-25"
+        ]
+      },
+      {
+        "service_date": "2031-12-10",
+        "basis": "usual",
+        "through_runs": 16,
+        "service_zero_utc": "2031-12-10T00:00:00+00:00",
+        "reference_month": "2026-12",
+        "checked_reference_dates": [
+          "2026-12-02",
+          "2026-12-09",
+          "2026-12-16",
+          "2026-12-23",
+          "2026-12-30"
+        ]
+      },
+      {
+        "service_date": "2031-07-04",
+        "basis": "usual",
+        "through_runs": 0,
+        "service_zero_utc": "2031-07-03T23:00:00+00:00",
+        "reference_month": null,
+        "checked_reference_dates": []
+      }
+    ]
+  },
+  "original_irish_comparison": {
+    "corridor": "enterprise",
+    "coordinates": [
+      [
+        54.59493,
+        -5.94001
+      ],
+      [
+        54.18866,
+        -6.36253
+      ],
+      [
+        54.00114,
+        -6.41252
+      ],
+      [
+        53.712,
+        -6.3355
+      ],
+      [
+        53.3524,
+        -6.248
+      ]
+    ],
+    "object_sha256": "e7e1f77a4a841bd4653023bfce72d489c9c9773dff4aa40f1c50e06c94215a03",
+    "byte_length": 1810432,
+    "original_editions": [
+      {
+        "publisher": "https://www.nationaltransport.ie/",
+        "version": "C35F4979-D6F5-41F6-9CE7-60B59246DE6E",
+        "sha256": "f76a7ecdc5fa3f19b19a0de7eb55b40649feb2450a710cb13be10a0e463fda17",
+        "first": "2026-12-09",
+        "last": "2027-12-09",
+        "zone": "Europe/London"
+      }
+    ],
+    "cases": [
+      {
+        "service_date": "2026-12-13",
+        "basis": "published",
+        "through_runs": 16,
+        "service_zero_utc": "2026-12-13T00:00:00+00:00"
+      },
+      {
+        "service_date": "2026-12-25",
+        "basis": "published",
+        "through_runs": 0,
+        "service_zero_utc": "2026-12-25T00:00:00+00:00"
+      },
+      {
+        "service_date": "2027-03-28",
+        "basis": "published",
+        "through_runs": 16,
+        "service_zero_utc": "2027-03-27T23:00:00+00:00"
+      },
+      {
+        "service_date": "2027-07-04",
+        "basis": "published",
+        "through_runs": 16,
+        "service_zero_utc": "2027-07-03T23:00:00+00:00"
+      },
+      {
+        "service_date": "2031-07-04",
+        "basis": "usual",
+        "through_runs": 30,
+        "service_zero_utc": "2031-07-03T23:00:00+00:00",
+        "reference_month": "2027-07",
+        "checked_reference_dates": [
+          "2027-07-02",
+          "2027-07-09",
+          "2027-07-16",
+          "2027-07-23",
+          "2027-07-30"
+        ]
+      },
+      {
+        "service_date": "2031-12-10",
+        "basis": "usual",
+        "through_runs": 0,
+        "service_zero_utc": "2031-12-10T00:00:00+00:00",
+        "reference_month": null,
+        "checked_reference_dates": []
+      }
+    ]
+  }
+}

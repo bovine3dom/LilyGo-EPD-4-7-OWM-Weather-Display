@@ -1,0 +1,51 @@
+{
+  "scope": "February transport selection, Europe window; partial track coverage",
+  "sandbox": "rail-card-sandbox",
+  "layer_bytes": 1312357713,
+  "verified": {
+    "format": 1,
+    "generation": 3,
+    "layers": {
+      "britain-ireland-rails": {
+        "bytes": 15319040,
+        "sha256": "a922bbe1cf9d636e6156a1ce4759a3f2c1fb7920a5f5cfe22fbf6bdf3b31e8ba"
+      },
+      "europe-curves": {
+        "bytes": 175661056,
+        "sha256": "5dc241a2a2d1e079b15f7d810b480038549384cd70f232fc9b77e2fc1bb8350e"
+      },
+      "europe-stations": {
+        "bytes": 743555072,
+        "sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842"
+      },
+      "europe-track": {
+        "bytes": 208773120,
+        "sha256": "86ba8eb20ce5da037eb68606456d21e072c722192880418628b3eac060cc498e"
+      },
+      "great-britain-times": {
+        "bytes": 165662720,
+        "sha256": "d26e3533a1b9ae610496169a80718dbd38bce4a091852859598e94e006c36f23"
+      },
+      "irish-rail-times": {
+        "bytes": 1810432,
+        "sha256": "e7e1f77a4a841bd4653023bfce72d489c9c9773dff4aa40f1c50e06c94215a03"
+      },
+      "northern-ireland-times": {
+        "bytes": 339968,
+        "sha256": "24dbc6d4a5ee13bad063865267d80d7b4b34c769ef6a4d72eaf29678a1401633"
+      },
+      "planet-rail-credits": {
+        "bytes": 1225608,
+        "sha256": "1aa852e49839698c7a98a2b9ed9a929a9fb4cbf661662fb876004c10c94a53c8"
+      },
+      "rail-notices": {
+        "bytes": 3843,
+        "sha256": "ee940279a37ec2c678ce99651b8bd28a38f92aa40fc8b95b894f1ed20b1df802"
+      },
+      "rail-sources": {
+        "bytes": 6854,
+        "sha256": "12c761faaf38d63387ac091c4480e35befc2efab2ecc2fe787def6a66cfaa3a0"
+      }
+    }
+  }
+}

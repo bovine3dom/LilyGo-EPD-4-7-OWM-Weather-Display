@@ -1,0 +1,55 @@
+{
+  "scenario": "Synthetic 1 Hz GNSS, 7 m per-axis noise, 120 km/h cruise; display clock 10 Hz",
+  "route_km": 116.162,
+  "duration_s": 3665,
+  "fixes": 3250,
+  "pack_bytes": 1581481,
+  "layer_bytes": {
+    "META": 2132,
+    "PROJ": 32,
+    "VERT": 450856,
+    "EDGE": 517446,
+    "BINS": 11112,
+    "EIDS": 242640,
+    "RIDE": 9332,
+    "LABL": 17187,
+    "TEXT": 10334,
+    "WATR": 50470,
+    "TIDX": 3784,
+    "TERR": 265956
+  },
+  "rail_segments": 57494,
+  "terrain_tiles": 344,
+  "pans_after_initial": 107,
+  "pans_at_zero_true_speed": 0,
+  "steady_pan_intervals": 95,
+  "steady_pan_p10_median_p90_s": [
+    25.24,
+    29.4,
+    36.62
+  ],
+  "filter_p95_along_track_error_m": 6.86,
+  "filter_p95_position_error_m": 7.09,
+  "nearest_p95_position_error_m": 14.82,
+  "filter_fixes_outside_reference_edges": 34,
+  "nearest_fixes_outside_reference_edges": 1481,
+  "max_search_visits_per_fix": 64,
+  "gaps": [
+    {
+      "first_missing_s": 87,
+      "first_return_s": 370,
+      "correct_reference_within_25m_after_return_s": 0.0
+    },
+    {
+      "first_missing_s": 1943,
+      "first_return_s": 2062,
+      "correct_reference_within_25m_after_return_s": 0.0
+    },
+    {
+      "first_missing_s": 2343,
+      "first_return_s": 2357,
+      "correct_reference_within_25m_after_return_s": 0.0
+    }
+  ],
+  "declared_itinerary": true
+}

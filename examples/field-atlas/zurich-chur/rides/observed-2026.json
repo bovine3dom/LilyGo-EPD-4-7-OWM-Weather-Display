@@ -1,0 +1,42 @@
+{
+  "scenario": "Synthetic one-Hz measurements on a straightened real corridor; 20 missing fixes, three minutes late.",
+  "source": "https://opentransportdata.swiss",
+  "service_day": "2026-12-10",
+  "simulated_line": "IR35",
+  "simulated_train": "2363",
+  "summary": {
+    "elapsed_ms": 1353000,
+    "observed_ms": 1332000,
+    "moving_ms": 1093000,
+    "missing_ms": 21000,
+    "moving_p50_kmh_bin": 72,
+    "moving_p90_kmh_bin": 76,
+    "moving_p95_kmh_bin": 76
+  },
+  "visits": [
+    {
+      "station": "Thalwil",
+      "observed_dwell_s": 83,
+      "complete": true,
+      "candidates": 6,
+      "match": "searching",
+      "departure_delay_s": null
+    },
+    {
+      "station": "Wädenswil",
+      "observed_dwell_s": 47,
+      "complete": true,
+      "candidates": 3,
+      "match": "ambiguous",
+      "departure_delay_s": null
+    },
+    {
+      "station": "Pfäffikon SZ",
+      "observed_dwell_s": 112,
+      "complete": true,
+      "candidates": 2,
+      "match": "ambiguous",
+      "departure_delay_s": null
+    }
+  ]
+}

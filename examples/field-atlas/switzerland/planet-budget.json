@@ -1,0 +1,14 @@
+{
+  "scope": "Worldwide rail timing payload and through-section links; excludes maps, station and calendar tables, and spatial lookup.",
+  "source": "Nigiri full-shaped-gtfs-routed-30",
+  "exporter_binary_sha256": "6f0f0e8c6f51cf945cda99b9fcff18e6ef6cd610aab6aef67af4007c98986f27",
+  "all_modes_source_trip_rows": 39143888,
+  "all_modes_source_call_rows": 1030710252,
+  "measured_rail_ranges": 9825,
+  "measured_passenger_rail_section_rows": 2241446,
+  "measured_rail_call_rows": 30518629,
+  "max_calls_per_section": 202,
+  "flat_layout": {"bytes_per_call": 16, "bytes_per_section": 32, "total_bytes": 560024336},
+  "through_links": {"split_rail_sections": 279871, "possible_adjacent_pairs": 192110, "entries_per_4096_byte_page": 170, "max_file_bytes": 4636672},
+  "routed_sample": {"source": "routed-sample-strict", "link_input_manifest_sha256": "47cf313217a2a1ec4d66bd72d030bdf2199f529929d08ec0d754ae4d8552a672", "verified_links": 3, "bytes": 8192, "cold_reads_at_bludenz": 2}
+}

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Read the serial j output on stdin and write verified local ride summaries as JSON."""
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import struct
+import sys
+import zlib
+
+TABLE = Path(__file__).resolve().parents[2]/'examples/field-atlas/zurich-chur/rides/corridor.rdt'
+
+
+def stations(table):
+    p = Path(table).read_bytes()
+    magic,crc,_,_,_,days,stops,runs,calls,strings = struct.unpack_from('<4sIIIQ5H',p)
+    off = 34+8*days; s = off+18*stops+13*runs+6*calls
+    if magic!=b'RDT1' or crc!=zlib.crc32(p[8:]) or len(p)!=s+strings: raise ValueError('station table checksum or length')
+    result = {}
+    for i in range(stops):
+        k,_,_,_,name = struct.unpack_from('<IiiiH',p,off+18*i)
+        result[k] = p[s+name:p.index(0,s+name)].decode('latin1')
+    return result
+
+
+def decode(raw,names):
+    if len(raw)<64: raise ValueError('short ride')
+    magic,n,visits,ls,seq,utc,date,run,feed = struct.unpack_from('<4sHBBIQIIQ',raw)
+    if magic!=b'TRP1' or visits>48 or ls>31 or n!=len(raw) or n!=64+ls+13*visits or zlib.crc32(raw[:-4])!=int.from_bytes(raw[-4:],'little'):
+        raise ValueError('ride checksum or length')
+    elapsed,observed,moving,dwell,p50,p90,p95,extra = struct.unpack_from('<4I4H',raw,36)
+    stops=[]
+    for k,start,span,flags in struct.iter_unpack('<IIIB',raw[60+ls:-4]):
+        stops.append(dict(station_id=k,name=names.get(k),start_s=start,observed_dwell_s=span,
+                          arrival_seen=bool(flags&1),departure_seen=bool(flags&2)))
+    return dict(sequence=seq,start_utc=datetime.fromtimestamp(utc,timezone.utc).isoformat() if utc else None,
+                service_date=date or None,service=raw[60:60+ls].decode('latin1') or None,run=None if run==0xffffffff else run,
+                timetable_tag=f'{feed:016x}',elapsed_s=elapsed,observed_s=observed,moving_s=moving,missing_s=elapsed-observed,
+                station_dwell_s=dwell,moving_kmh_bins={k:(None if v==65535 else v) for k,v in zip(('p50','p90','p95'),(p50,p90,p95))},
+                stations=stops,additional_visits=extra)
+
+
+def export(lines,names):
+    rides={}
+    for line in lines:
+        _,mark,value=line.strip().partition('TRP1 ')
+        if mark and value!='end':
+            r=decode(bytes.fromhex(value),names);rides[r['sequence']]=r
+    return dict(station_and_timetable_source='https://opentransportdata.swiss',rides=[rides[k] for k in sorted(rides)])
+
+
+if __name__=='__main__':
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--table',type=Path,default=TABLE)
+    try: print(json.dumps(export(sys.stdin,stations(ap.parse_args().table)),indent=2,ensure_ascii=False))
+    except (ValueError,OSError,struct.error) as e:ap.exit(1,f'Ride export: {e}\n')

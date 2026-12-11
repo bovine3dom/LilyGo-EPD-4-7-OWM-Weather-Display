@@ -1,0 +1,138 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Measure the badge on battery
+
+## Run the overnight test
+
+1. Open **Main menu → Battery test**. For a full run, start with a well-charged battery. The guard requires at least 30%, 3.50 V and a battery temperature of 5–40 °C throughout. Leave the badge in one place. A window gives the GPS receiver a better chance of a fix.
+2. Unplug USB. Tap **Full: ~2 h 10**. Allow about **38 minutes awake and 90 minutes asleep**. For the sleep measurement alone, tap **Sleep: 90 min**. An SD card is optional. Leave it as it is: the test uses raw reads and preserves the card.
+3. Leave the badge overnight. It saves the results, displays them, and returns to BOOT light sleep after one minute on battery. Tap BOOT to wake it. Use **Stop** or tap S3 to pause the awake test. BOOT can end a timed sleep early. USB insertion ends a battery measurement at the next power check.
+4. Open **Battery test** to read the saved results. After a power cut, choose **Resume test** on battery. The badge repeats the interrupted minute, then continues from the next saved stage. An interrupted timed sleep needs a fresh 90-minute interval.
+
+Sleep and test time count as gaps in an open ride. The test restores the saved brightness, CPU frequency, touch and normal receiver policy. Its synthetic positions, station searches and speed stay separate from the ride.
+
+### What changes in each pass
+
+The ESP32 replays the same one-minute ride past Murg at 120 km/h. Each pass starts at the same point. Render requests follow the elapsed time. The driver receives a new marker only when the ink changes. The test repeats its parked baseline and runs the 2/10 Hz scale comparisons in both orders.
+
+| Comparison | Work on the badge |
+| --- | --- |
+| Marker and scale | Close (4 m/pixel) and wide (515 m/pixel) maps at 2, 10 and 25 position targets/s. A separate close run draws at 10 Hz in RAM. |
+| Map redraw | Close and wide pans of 30 screen pixels every 10 s. A separate close run clears and repaints the panel every 15 s. |
+| GPS and LoRa | Shared supply off → supply on with SX1262 in standby → LoRa continuous receive → standby → supply off. The log gives valid GNSS sentence and fix counts, time to first fix and the SX command status. A failed standby check leaves a shared-rail measurement and excludes the LoRa difference. |
+| Wi-Fi and Bluetooth | Wi-Fi listens on channel 1. Bluetooth LE scans passively at a 40 ms interval and window. Each runs separately. The test sends no radio traffic and keeps no received packets. These readings cover listening, not transmission or association. |
+| Light and controls | Parked with frontlight off, low, medium and high; 80 MHz CPU; touch controller held in reset; panel supply off. The normal static panel already times out after about five seconds. |
+| Storage and calculation | Shared GPS supply on for both card stages, SX in standby when fitted: SD initialized and idle; fixed 4 KiB reads up to ten times/s over the first 64 MiB; a rail filter with noisy fixes and a 15 s tunnel; a search of the pilot timetable once/s with a private position history. |
+| Sleep | Remaining capacity at both ends of a 90-minute BOOT light sleep. Brief wakes check the battery and service the existing charger policy. A difference below 2 mAh is shown as below useful gauge resolution. |
+
+Each awake stage begins with 15 s for settling. A stage needs at least 30 s of accepted battery intervals. The test integrates signed current and voltage with elapsed time. It excludes long sampling gaps, USB power, and incidental full clears. The deliberate clear stage includes its clears. Screen counters separate paint requests, completed driver frames, base renders and render time. Card reads, synthetic fixes, timetable searches and GNSS counters cover the whole stage. A skip code identifies an unavailable peripheral. A missing SD card still permits the other tests.
+
+The GPS UART and shared SPI pins are released when the shared supply is off. The initialized card is compared with the shared-supply reference. The card read stage uses the same powered reference as the card idle stage.
+
+The [LilyGO radio example][lora] gives the H752-01 pins and shared supply. The firmware uses the [Wi-Fi driver][wifi] and the [Bluetooth controller interface][ble] directly. Radio reception and time to GPS lock depend on conditions at the badge. Repeat the test in the same place before acting on small differences.
+
+### Saved results
+
+The badge commits and reads back a checkpoint in internal flash at each awake gauge sample (about 5 s), at each stage boundary, at sleep entry, and about every 10 minutes of measured sleep. Each complete stage occupies at most 128 bytes of payload. A power cut leaves the last committed sample. A resume replaces the unfinished stage from its start. The next **new** full run reuses the raw stage slots. Export this run first if you want to keep both. Ordinary application-only flashes preserve the NVS partition, the ride archive, and these results.
+
+Send lowercase `b` in the existing console, or use the free serial bridge after waking and reconnecting:
+
+```sh
+python3 tools/field_atlas/get_power_trace.py /tmp/badge-evening.txt --wait 120
+python3 tools/field_atlas/trial_report.py /tmp/badge-evening.txt
+```
+
+The `BT2` section holds the durable results: one identifier per run, sealed and partial rows, raw tuples (stage, age in ms, mV, signed mA, frame counter modulo 512), and sleep capacity in mAh. The report uses only sealed, measured stages for power differences. Check the two GPS references and actual frame counts when comparing loads. The parked reference keeps the CPU awake and runs the position replay. The sleep stage measures the sleeping badge. The recording overhead is present in all awake stages. Storage preflight reserves a flash page for reclamation and checks space before the full test. The following `PWR1` section contains the ordinary ride trace.
+
+### Checks before the first run on the badge
+
+The offline ESP32-S3 build contains the Swiss and Riviera map and all 22 field timetables. See the [menu and close-map replay](../examples/field-atlas/switzerland/battery-test.png) from the firmware compositor. The host replay checked the menu and footer bounds, train position, duplicate frame suppression, and the complete 38-stage order. In one minute the compositor requested **120 / 510 / 562** close-map paints at **2 / 10 / 25 Hz**. The wide map requested **21 / 25 / 27**. These counts describe the host replay. The gauge and the driver on the badge supply the actual power and completed frames. Host storage tests cover interruption at every five-second checkpoint, reopening from a separate process, a failed commit, and a short record.
+
+The laptop verified the app-only write on 10 December 2026 at 23:13 UTC. The badge booted on USB at 94% charge, detected the touch controller and loaded the field maps and station index. To check storage from the console, send `?` and look for `BENCH ready_storage=1`. For the overnight run, unplug USB and tap **Full: ~2 h 10**. Look for **BATTERY TEST 1 / 38** on the map. After the run, wake the badge and export the saved stages with `b`.
+
+[lora]: https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/examples/lora_recv/main/main.ino
+[wifi]: https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/network/esp_wifi.html
+[ble]: https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/bluetooth/controller_vhci.html
+
+## Overnight results, 11 December 2026
+
+The H752-01 saved [38 stage records and 432 gauge samples](../examples/field-atlas/switzerland/battery-20261211-9f2cb48f.txt) in run `9f2cb48f`. The samples reproduce the recorded duration, energy and frame total for each stage. The badge measured 36 stages. SD initialization returned `-104` in the other two. Card power remains unknown.
+
+The table gives whole-badge power for the same 120 km/h ride. Each value uses two passes. The GPS supply and frontlight were off. The requested rate controls marker positions. A single paint can use several panel frames.
+
+| Map scale | Power at 2 requests/s | Power at 10 requests/s | Panel frames/s at 2 → 10 requests/s |
+| --- | ---: | ---: | ---: |
+| Close, 4 m/pixel | 278 mW | 375 mW | 6.0 → 20.6 |
+| Wide, 515 m/pixel | 221 mW | 223 mW | 1.05 → 1.05 |
+
+At the close scale, the 10 Hz replay used **191 mW** when it drew the marker in RAM alone. Sending the changes to the screen added **184 mW**. At the wide scale, the marker crossed fewer pixels and the driver skipped repeated positions. With the panel still, the rail filter and a timetable search once per second were both within 1 mW of the parked reference.
+
+| Change from nearby control stages | Whole-badge power change |
+| --- | ---: |
+| GPS and radio supply on, LoRa in standby | +134 mW |
+| LoRa receive, with the shared supply already on | +23 mW |
+| Wi-Fi listen / Bluetooth LE scan | +282 / +292 mW |
+| Frontlight low / medium / high | +76 / +151 / +345 mW |
+| Parked CPU at 80 MHz instead of 240 MHz | −46 mW |
+
+The receiver sent valid sentences during the radio tests. It reported zero position fixes. Repeat this measurement with a sustained fix to estimate the cost of tracking outdoors.
+
+During the 90-minute BOOT sleep on battery, remaining capacity fell from **1,392 to 1,386 mAh**, about **4 mA** on average. A second sleep ended on USB. Only the first interval gives a battery-only measurement.
+
+To reproduce the stage report, run `python3 tools/field_atlas/trial_report.py examples/field-atlas/switzerland/battery-20261211-9f2cb48f.txt`.
+
+## Measure an ordinary ride
+
+Use the live map on battery for a few minutes. The badge samples at five-second intervals. It stores 720 samples in PSRAM, about one hour of awake use. USB can be absent throughout that hour. A reboot or power cut clears the trace. BOOT light sleep retains it. The trace contains power and workload data, without coordinates, train IDs or station names.
+
+## Read the trace
+
+1. Reconnect USB. Leave the badge running.
+2. In the existing serial console, send lowercase `b`. This copies the ring to the laptop's serial log. The ride trace starts at `PWR1 begin` and ends at `PWR1 end`.
+3. On the VM, use the badge's `device-logs` helper and the [report tool](../tools/field_atlas/power_report.py):
+
+   ```sh
+   device-logs --since 150 --tail 6000 --json | jaq -j .data > /tmp/atlas-power.txt
+   python3 tools/field_atlas/power_report.py /tmp/atlas-power.txt
+   ```
+
+If the serial console is free, run `python3 tools/field_atlas/get_power_trace.py /tmp/atlas-power.txt --wait 120` instead. It requests a single export through the bridge. It preserves the modem lines and any active console.
+
+The report selects the last complete export. It groups discharge intervals by GPS supply, fresh fix, frontlight level, screen and panel work. For each group it gives seconds of observation, time-weighted mean mW and mWh. It excludes USB, source changes, missing readings and sleep boundaries from running-power averages.
+
+The laptop's field serial bridge also accepts one fixed local diagnostic request: `touch ~/.local/state/lilygo-serial/request-power` on the laptop. The owner writes `b` and keeps the existing console attached. Log retrieval uses the same commands above. On the first field test the previous serial bridge reset the S3 at cable insertion (`USB_UART_CHIP_RESET`), clearing the trace. The revised Linux bridge leaves the native serial control lines together and handles RFC2217 modem settings in memory. Compare the boot IDs before and after each cable test.
+
+On 10 December 2026 the H752-01 kept the same boot ID across USB reconnect. With GPS on and the frontlight off, the moving map used **542 mW** on average over **155.2 s** on battery (**23.35 mWh**). This interval included six map redraws. The reading covers the whole badge.
+
+The next export from the same boot included the first interval. It contained **425.2 s** of usable awake battery readings. Mean power was **465 mW** (**54.90 mWh**). GPS was on and the frontlight was off. The table groups zoom-map intervals by completed panel frames per second.
+
+| Panel activity | Time on battery | Mean current out of the battery | Mean power |
+| --- | ---: | ---: | ---: |
+| At least 15 frames/s (mean 19.7) | 250.2 s | 134.4 mA | 540 mW |
+| At most 1 frame/s (mean 0.5) | 155.0 s | 88.1 mA | 353 mW |
+
+The overall mean includes another 20 s at intermediate activity or on a different screen. The **187 mW** difference between the two map groups includes processor and panel work. To measure the effect of update rate, replay the same movement at two rates with the same GPS and frontlight settings.
+
+The fuel gauge measures **battery-side** signed current and voltage. Estimated discharge power in mW is `−mA × mV / 1000`. Current into a charging battery measures charge flow. USB can supply the running badge as well. Use an external USB meter for input power.
+
+## Compare the shared GPS supply with the older serial test
+
+Run this test while the badge can stay in one place. The middle phase turns off the shared GPS and radio supply for 90 seconds. Use passive recording during a train journey.
+
+1. Charge the battery to at least 30%. Choose one frontlight level.
+2. On serial, send uppercase `B`. The badge opens the main menu. Unplug USB within two minutes. Keep the menu open and the light level constant.
+3. Allow about five minutes. The badge runs GPS **on → off → on** for 90 seconds each. It restores normal GPS operation at the end. You can cancel with `x`, by reconnecting USB, by leaving the menu, or by putting the badge to sleep.
+4. Reconnect and export with `b`. The report discards the first 20 seconds of each phase and intervals with panel activity. It needs at least 30 steady seconds in each phase. It prints each phase mean, then `(on₁ + on₂) / 2 − off`. Repeat in the same position. Compare trials with a fix and trials with sky obstructed.
+
+The GPS supply bit is read back from the expander. Work counters include submitted paints, completed driver frames, whole-panel clears, base redraws and rendering milliseconds. The trace also records the sampled panel power-good pin. A five-second current sample can miss a short display pulse. Compare repeated operations over a measured interval; use a shunt and a faster meter for individual frames.
+
+For a frontlight comparison, use the static menu and one GPS setting. Keep each light level steady for two minutes and repeat the initial level at the end. For a renderer comparison, keep light and GPS fixed and compare the menu, a moving marker, and deliberate map pans. The result measures the whole badge in each condition. Separate driver energy from render CPU energy with an external meter or a dedicated bench fixture.
+
+## Sleep
+
+BOOT turns off the frontlight, touch, GNSS and panel supply. Light sleep retains the track filters, timetable anchor, map and ride log. The display extrapolates from the last real measurement using elapsed time, including time asleep. On a field route it follows the stored railway to the end of the section. A selected or confirmed train can supply a predicted station stop. A fresh GPS fix supersedes the prediction. A hollow marker and `~` before the speed identify extrapolation. Sleep time counts as a GPS gap in the trip record.
+
+In the same ride, a battery-only BOOT sleep lasted **11 min 27 s**. The gauge reported **1,359 mAh** at both ends and **4 mA** discharge at the wake sample. A longer sleep is necessary to measure the average from the change in capacity.
+
+The trace takes a sample at each sleep boundary. Use a battery-only sleep of at least ten minutes for a capacity comparison. With at least two mAh of measured change, the report also gives an approximate average sleep current. Keep USB unplugged for the entire interval. Use a battery-side meter for low sleep currents. The charger safety policy and normal GPS duty cycle remain in effect.
+
+On the H752-01, a BOOT wake kept the same boot ID after **20.5 s** of sleep. At **21.95 s** after the last fix, the estimated position on the Mittelland fast line was **677 m** ahead at **30.8 m/s**. Five seconds later it was **831 m** ahead with zero new receiver fixes. This checks motion and wake; measure power separately.

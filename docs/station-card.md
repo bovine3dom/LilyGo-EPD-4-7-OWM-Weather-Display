@@ -1,0 +1,85 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Find a train from recorded stops on an offline card
+
+At Como San Giovanni, a single stop can fit several trains. In a replay of Sunday, 13 December 2026, an arrival at **10:21 UTC** fit five trains. A measured arrival at **Chiasso at 10:13 UTC** reduced the set to one: **S10 25117**, seven minutes late at Como. The next passenger stop in this edition was **Como Camerlata**. The test added seven minutes to a real timetable. The seven minutes are simulated.
+
+The search uses the position and clock stored **at each stop**. A tunnel can be hours long: the map can still show the last result or open the picker. A position predicted from the timetable contributes zero evidence. The station index still recognizes measured visits after the timetable expires. The ride recorder keeps its own measured dwell times.
+
+## What fits on the card
+
+The test pack covers the rectangle **6.90° E to 10.15° E, 43.59° N to 47.76° N**. It includes passenger rail from the local Nigiri planet export. It keeps all calls of a train that serves the area, including onward calls outside the rectangle. The observation window is **15 October 2026 to 14 October 2027**. The pack holds **163,388 run records, 2,013,772 timed calls and 11,676 distinct service calendars**, in **74,051,584 bytes (70.6 MiB)**. The spatial index has 4,610 station entries. Of these, 4,566 have dated passenger calls. The verified host card image with this pack, the field map, the field timetable and the Swiss annual profile has **75,108,929 bytes** of layer data.
+
+For a larger region, use the [planet rail filter and disk packer](planet-rail.md). The host can reuse one rail subset for several regions. The badge uses the same paged reader for each file.
+
+For scale, the [worldwide source count](../examples/field-atlas/switzerland/planet-budget.json) is 30,518,629 rail calls and 2,241,446 rail sections. Store each section once, with one run row per section and one call and station-index row per call. At 204 run or call rows and 255 station-index rows per 4 KiB page, the three tables take **1,147,990,016 bytes (1.07 GiB)**. This calculation includes only those three tables. Separate regional copies of a cross-border train add data. Budget the station grid, calendars, names, maps, terrain and free space separately.
+
+A date on the file sets a search limit. Each operator supplies its own dates within that limit. For example, the source lists **92** runs at Ventimiglia on **13 December 2026** and **zero** on **4 July 2027**. At Genova Piazza Principe the counts are **53** and **two**. These counts describe the source. They say little about the actual summer service. A single candidate means *one train fits in this edition*. On the badge, keep the [curated Swiss and Riviera timetable](../examples/field-atlas/switzerland/README.md) for the field journey. Keep a separate, clearly identified **Usual** layer for long-term use. Building that layer needs the provider's civil clock and evidence that each service repeats.
+
+## Usual service after the published dates
+
+A second host prototype stores both published dates and recurring services. It uses the original publisher's civil clock. For each calendar month, the builder selects the most recent complete example of that month. A run must operate on at least three dates and 75% of that weekday's occurrences. Within a published edition, the reader uses the dated calendar and its exceptions. Later searches identify their results as **Usual** and retain the reference month. A month without evidence has an empty profile. The pack carries the time-zone transitions needed to read the stored service clock through 2100.
+
+The [builder](../tools/ridebook/seasonal_card.py) produced a 1,474,560-byte French pack with evidence for all 12 months. The 671,744-byte Italian pack has evidence for December through May. Both cover the Riviera sample area. These files are local SD experiments. The flash firmware still uses the field timetables.
+
+### How reliable was last year's reference?
+
+The [blind replay](../tests/check_seasonal_riviera.py) trained on older [SNCF editions](https://transport.data.gouv.fr/datasets/horaires-sncf). It then supplied three observations per published journey: departure at one station and arrivals at the next two. Each observation was seven minutes late against the held-out timetable. The reader searched the old pack using the measured positions and times. The independent check compared the surviving train numbers with the held-out number.
+
+| Through journeys between Ventimiglia and Nice-Ville, both ways | July 2026 | January 2027 |
+| --- | ---: | ---: |
+| Published journeys replayed | 1,902 | 1,638 |
+| Correct number as the single result after three stations | 1,121 | 1,170 |
+| Correct number among several results | 754 | 410 |
+| Different number as the single result | 5 | 1 |
+| Empty result | 22 | 57 |
+| Median absolute error in the reported seven-minute delay, for a unique matching number in the set | 4 min | 1 min |
+
+See the [source hashes, first-stop results and error percentiles](../examples/field-atlas/switzerland/seasonal-replay.json). A usual pattern can identify the train while its reference time has shifted by several minutes. Show **Usual** beside its timing difference and keep the picker available. The [July 2025 training edition](https://transport-data-gouv-fr-resource-history-prod.cellar-c2.services.clever-cloud.com/83194/83194.20250701.061357.297761.zip) and the [held-out summer 2026 edition](https://transport-data-gouv-fr-resource-history-prod.cellar-c2.services.clever-cloud.com/83582/83582.20260701.001946.837191.zip) are available from the French archive.
+
+A mixed-mode source can declare a longer interval than its passenger trains. Use `seasonal_card.py --rail-window` to take the date bounds from rail service rules and exceptions. The manifest keeps the wider source dates. Use `--mixed-timepoints` to write RNC2 when individual calls have estimated times. The reader matches exact passenger times and keeps the next passenger stop in order. The console returns `next_estimate_utc` for an estimated onward time and `next_arrival_utc` for an exact one. See the [Northern Ireland source replay](europe-rail-map.md#domestic-northern-ireland-check-the-rail-calendars-and-the-timepoints).
+
+## How a lookup works
+
+1. A measured stop supplies WGS84 coordinates, UTC seconds and an event: arrival, departure or presence at a station. The [receiver adapter](../tools/ridebook/station_ride.hpp) waits for eight seconds of low speed. Motion just before the stop supplies arrival evidence. A cold start on a platform supplies presence. Two moving epochs can supply a departure. Loss of signal clears the unfinished motion sequence. A stop away from a known passenger station stays out of the timetable log.
+2. The [reader](../tools/ridebook/station_card.hpp) finds nearby rail platforms and their exported station parents. It includes all parent stations within the chosen radius. Separate sources at the same place can give separate candidates. It scans the relevant time range at each station. Service-day bits apply the published weekday rules and exceptions. Times such as 25:17 keep their original service date. A presence during a scheduled dwell has zero timing difference.
+3. The [search](../tools/ridebook/station_search.hpp) takes up to four observations in time order. When the log fills, it retains the origin and the three most recent visits. It uses a quieter station first to find possible train identities. It checks each identity against the full log in order. A consistent delay costs less than a large change in delay. The count includes candidates past the first twelve shown in the picker. An ambiguous visit to the same station on a loop leaves the next stop open.
+4. The map can request just the count, then the first suggestion's label and next stop. The picker can request more rows. The adapter saves both the result and the first suggestion in RAM. Refreshing an unchanged footer in a tunnel needs **zero SD reads**. New evidence, a new search window or a card change invalidates the result.
+5. The reader uses six 4 KiB cache pages. It checks the source edition, physical page, table, record bounds and CRC. A short read, failed check or search limit gives a separate status and clears the candidate count. Load a new card with `open()`; call `remove()` when the card leaves the socket. The [file adapter](../tools/ridebook/station_file.hpp) takes an open, read-only `fs::File`.
+
+For a cold restart in a tunnel, the [evidence journal](../tools/ridebook/station_log.hpp) can keep the four measured stops in internal flash. The [NVS adapter](../tools/ridebook/station_nvs.hpp) uses two keys of up to **84 bytes of payload each**. Save at a measured stop, at its departure or on trip reset. Each save commits the inactive key and reads it back. A committed reset holds an empty log. After a restart, the matcher checks the recorded coordinates and UTC times against the card currently in the socket. The journal stores observations only. A host test cuts every write to the second checkpoint at every byte and recovers the first.
+
+The test used a 450 m radius and a timing window of five minutes early to fifteen minutes late. The window is a search parameter. A train delayed by thirty minutes needs a wider late window. The upper limit is six hours in either direction. A single observation can usually fit more than one train. Keep a suggestion open to correction.
+
+## What was measured
+
+The [replay report](../examples/field-atlas/switzerland/station-lookup.json) lists each query, its candidate count and its page reads. The reference search walks the extracted GTFS calls directly and applies the source calendar tables separately. It checks every surviving identity, its service date, timing difference, next stop and next arrival. The cross-border replay also checks the times in the original planet `stop_times.txt`.
+
+At Zürich HB, 41 trains fit the observation. The first design needed **339** page reads just to find them. Storing all calendar bits for the same day together cut that to **30** with the same station grid. The final station grid took **29**. The header takes one additional read. Showing the first suggestion cost seven more reads; showing twelve rows cost 66 more. Across 17 queries, all **192 candidate results** agreed with the independent search. These are counts of 4 KiB reads. Measure elapsed time and power on the card in the badge.
+
+The synthetic junction test puts the correct train behind 140 closer trains. Earlier measured evidence recovers it. Other tests cover a signal gap, a clock after 2038, night trains, a holiday removal, a change of train number, a loop, and a failed read at every page of a successful search. The ESP32-S3 build check uses the installed Arduino file API and ESP-IDF NVS API. With the civil-clock path included, its reader, search and ride state take **54,100 bytes**. The caller's station-area buffer and candidate page take another **1,472 bytes**, for **55,572 bytes** together. Allow separate space for the task stack, display text and filesystem buffers. The firmware in internal flash continues to use its field timetables.
+
+## Reproduce the pack
+
+Set `PLANET` to an unpacked, UTC-normalized Nigiri export. Use the SHA-256 of its release manifest as `RELEASE_MANIFEST_SHA256`. Use a new directory for the extracted calls.
+
+```sh
+D="$HOME/.cache/lily-field-atlas/station-card"
+mkdir -p "$D"
+export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 240 -- \
+  python3 tools/ridebook/nearby_extract.py "$PLANET" "$D/region" \
+  --bbox 6.90 43.59 10.15 47.76 --edition "$RELEASE_MANIFEST_SHA256"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 55 -- \
+  python3 tools/ridebook/nearby_pack.py "$D/region" "$D/alps-coast.rns2" \
+  --first 2026-10-15 --last 2027-10-14
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 4 -- \
+  g++ -O2 -std=c++17 tools/ridebook/station_lookup.cpp -o "$D/station_lookup"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 40 -- \
+  python3 tests/check_station_region.py "$D/region" "$D/station_lookup" "$D/alps-coast.rns2" --source "$PLANET"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 12 -- python3 tests/test_station_card.py
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 5 -- python3 tests/build_station_s3.py "$D/card-s3.o"
+```
+
+Use the [local installer](offline-card.md#optional-physical-updates) to copy the pack as `alps-coast-stations` onto a prepared card. The installer records the SHA-256 of the completed file. The file header records the SHA-256 of the source edition. These keys serve different purposes.
+
+For deployment, feed the [field recorder's measured visits](offline-rides.md#measure-the-ride-independently) to the card search. Retain the raw coordinates and receiver UTC of each event. Use presence for a partial arrival and departure only for a witnessed departure. Let the ride meter own the dwell duration. Connect the reader to the badge's read-only SD mount and the existing picker. Check card removal and BOOT sleep on the hardware. Keep card traffic out of the display loop. Match verified rail geometry before using an SD service to project a train between stops. For a European release, audit provider coverage, source permissions and cross-region continuity. The [GTFS Schedule reference](https://gtfs.org/documentation/schedule/reference/) defines service days, station hierarchies and call restrictions.
