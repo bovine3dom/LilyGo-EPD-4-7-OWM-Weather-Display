@@ -16,7 +16,7 @@ The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) carries this
 | 22 field timetables, their rail paths and complete Chiasso–Milano EuroCity calls | 221,756 |
 | Zürich–Chur annual calendar and recurrent weekday profiles | 47,395 |
 | Full service names and terminal times for the picker (compressed, including directory entry) | 20,557 |
-| Physical passenger station index | 27,582 |
+| Physical passenger station index (compressed, including directory entry) | 17,540 |
 | Swiss railway height profiles | 2,338 |
 
 The shared map has **67,728 rail nodes, 70,709 edges and 12,357 place, station and summit labels**. The graph takes 326,438 bytes, names take 181,471 bytes and the broad shade layer takes 372,869 bytes.

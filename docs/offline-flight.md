@@ -72,13 +72,13 @@ The 18-slot USB check on 11 December had 13 sampled GPS fixes and four radio sna
 
 ### Hide GPS to test a longer prediction
 
-The [masked replay](../tools/ridebook/replay_flight.py) uses the C++ service model from this checkout. Supply the firmware image that recorded the ride. The utility checks the ELF fingerprint for each boot. It also checks the map book and both timetable files against the contents of that image. The numerical output contains aggregate results for each prediction horizon.
+The [masked replay](../tools/ridebook/replay_flight.py) uses the C++ service model from this checkout. Supply the firmware image that recorded the ride. The utility checks the ELF fingerprint for each boot. It also checks the map book and both timetable files against the contents of that image. The numerical output contains aggregate results for each prediction horizon. Keep `book_flash.bin`, `travel.bin` and `year.bin` from the recording build in an `assets` directory beside its `firmware.bin`.
 
 ```sh
 export FW="$HOME/.cache/lily-field-atlas/field-builds/d8210c1-7087eae6/firmware.bin"
 sogotf --wait --cpu shared --threads 1 --approx-execution-time 9 -- sh -ec '
   export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
-  python3 tools/ridebook/replay_flight.py davos.ride --firmware "$FW"'
+  python3 tools/ridebook/replay_flight.py davos.ride --firmware "$FW" --assets "$(dirname "$FW")/assets"'
 ```
 
 Each test starts with a dated receiver fix. Freeze the service the badge believed at that moment, the measured direction and Doppler speed, the earlier sampled positions and any recorded station events on that section. The test uses that one service. It compares three positions: the forecast, the track point held at the start, and travel along the same railway at the last measured speed. It also scores holding the raw GPS point on every usable return, including those outside the timetable. The service forecast uses its platform and signal-stop models. Recorded arrival and departure events supply evidence about delay. The replay has no record of the complete live dwell counter at the start of a mask.
