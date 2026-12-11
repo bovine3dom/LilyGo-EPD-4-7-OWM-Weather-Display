@@ -33,6 +33,7 @@ class ReceiverLab {
     void idle(uint32_t now,bool usb=true){phase=Idle;nextPair=now+(usb?22000u:62000u);}
 public:
     uint32_t round=0;unsigned checksumErrors=0,partialFrames=0,badSizes=0;
+    unsigned windowGga[3]{},windowFixed[3]{}; // Control, range-rate readback and geometry-rate readback.
     unsigned posValid=0,solUsed=0,clockFlags=0,channelValid=0,channelOrbits=0;
     void (*data)(uint32_t,uint32_t,CasicSample::Part,const uint8_t*,unsigned)=nullptr;
     void (*event)(const ReceiverLab&,const char*)=nullptr;bool (*cookie)(uint32_t)=nullptr;
@@ -70,13 +71,15 @@ public:
             if(pairMask==7 && pairTicks[0]==pairTicks[1] && pairTicks[0]==pairTicks[2]){paired=true;if(event)event(*this,"same-tick");}}
     }
     template<class Send> void interrupt(uint32_t now,Send f){if(expected){restore(f);recovery=true;tries=0;}idle(now);streak=0;lastUtc=UINT32_MAX;}
-    template<class Send> void tick(uint32_t now,bool usb,Send f){
+    template<class Send> void tick(uint32_t now,bool usb,Send f,bool fieldBudget=false){
+        bool allowed=usb || fieldBudget;
         bool stable=streak>=5 && now-lastAt<=1800;
-        if(!usb && expected && !recovery)interrupt(now,f);
+        if(!allowed && expected && !recovery)interrupt(now,f);
         if(phase==Idle){
             if(expected){round=now;restore(f);step(Recovery,now,1400);return;}
-            if(!tested && attempts<3 && usb && stable && (!attempted || now-lastTry>=120000)){
+            if(!tested && attempts<3 && allowed && stable && (!attempted || now-lastTry>=120000)){
                 round=lastTry=now;attempted=true;meas=svpos=ctrl=validPr=tries=0;controlOk=rangeOk=geometryOk=false;
+                for(int i=0;i<3;i++)windowGga[i]=windowFixed[i]=0;
                 step(First,now,2000);packet(f,3,0x10,65535);return;}
             if(int32_t(now-nextPair)>=0){round=now;glo=nextPair!=0 && !glo;paired=false;pairMask=0;
                 step(Pair,now,3300);packet(f,1,2,65535);packet(f,1,glo?0x22:0x20,65535);packet(f,1,0x11,65535);}return;
@@ -87,19 +90,19 @@ public:
         case Pair:idle(now,usb);break;
         case First:poll(Initial,now,f,4200);break;
         case Initial:
-            if(!usb || !stable || !got.known(1,0,0) || !cookie || !cookie(got.signature())){idle(now,usb);break;}
+            if(!allowed || !stable || !got.known(1,0,0) || !cookie || !cookie(got.signature())){idle(now,usb);break;}
             expected=got.signature();++attempts;step(Quiet,now,1400);packet(f,0x4e,3,0);break;
         case Quiet:poll(QuietCheck,now,f,3100);break;
         case QuietCheck:
             if(!got.known(0,0,0)){restore(f);step(Restore,now,1400);break;}
             ctrl=0;step(Control,now,3500);packet(f,1,0x20,1);break;
-        case Control:controlOk=ctrl>=1 && heldFix();step(ControlOff,now,1200);packet(f,1,0x20,0);break;
+        case Control:windowGga[0]=observed;windowFixed[0]=fixed;controlOk=ctrl>=1 && heldFix();step(ControlOff,now,1200);packet(f,1,0x20,0);break;
         case ControlOff:step(RangeOn,now,2400);packet(f,3,0x10,1);break;
         case RangeOn:poll(RangeCheck,now,f,7200);break;
-        case RangeCheck:rangeOk=got.known(0,1,0) && heldFix() && stable;step(RangeOff,now,1400);packet(f,3,0x10,0);break;
+        case RangeCheck:windowGga[1]=observed;windowFixed[1]=fixed;rangeOk=got.known(0,1,0) && heldFix() && stable;step(RangeOff,now,1400);packet(f,3,0x10,0);break;
         case RangeOff:step(GeometryOn,now,2400);packet(f,3,0x11,1);break;
         case GeometryOn:poll(GeometryCheck,now,f,7200);break;
-        case GeometryCheck:geometryOk=got.known(0,0,1) && heldFix() && stable;restore(f);step(Restore,now,1500);break;
+        case GeometryCheck:windowGga[2]=observed;windowFixed[2]=fixed;geometryOk=got.known(0,0,1) && heldFix() && stable;restore(f);step(Restore,now,1500);break;
         case Recovery:case Restore:poll(Final,now,f,4200);break;
         case Final:
             if(got.known(1,0,0) && got.signature()==expected && cookie && cookie(0)){
