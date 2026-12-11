@@ -51,7 +51,7 @@ With a 60-second guard at each portal, 90 reports from the expected tunnel inter
 
 ### Compare trains without supplying a train number
 
-The [offline ranker](../tools/ridebook/shadow_match.py) starts with a measured position and UTC time from before the fades. Supply a measured bearing if available. Each dated train near that position gets its own estimated delay at the fix. Keep that delay fixed during comparison. The field reader uses all eligible trains in the 22 timetable sections. A regional reader can supply dated paths from any country in UTC.
+The [offline ranker](../tools/ridebook/shadow_match.py) starts with a measured position and UTC time from before the fades. Supply a measured bearing if available. Each dated train near that position gets its own estimated delay at the fix. Keep that delay fixed during comparison. The field reader uses all eligible trains in the field timetable sections. A regional reader can supply dated paths from any country in UTC.
 
 ```sh
 python3 tools/ridebook/shadow_match.py capture.jsonl --boot "$BOOT" \
@@ -76,7 +76,7 @@ Run `python3 tests/test_shadow_match.py` for the Riviera cases. For the British 
 
 ### Run the comparison on the badge
 
-The [firmware detector and voter](../tools/ridebook/rail_radio.hpp) use the local receiver, the last measured route position, and the flash timetable. The awake badge samples on battery as well as on USB. The laptop is only for building, installing, or reading diagnostics. The [3,009-byte index](../firmware/atlas_pro/portals.bin) contains 589 mapped intervals on 22 lines, with 283 complete tunnel passages. It includes 52 on the Genova–Ventimiglia section. Rebuild it with `python3 tools/ridebook/rail_portals.py firmware/atlas_pro/portals.bin` after a change of map or timetable. The image checks both source CRCs.
+The [firmware detector and voter](../tools/ridebook/rail_radio.hpp) use the local receiver, the last measured route position, and the flash timetable. The awake badge samples on battery as well as on USB. The laptop is only for building, installing, or reading diagnostics. The [3,056-byte index](../firmware/atlas_pro/portals.bin) contains 598 mapped intervals on 23 lines, with 287 complete tunnel passages. It includes four passages on Luzern–Engelberg and 52 on Genova–Ventimiglia. Rebuild it with `python3 tools/ridebook/rail_portals.py firmware/atlas_pro/portals.bin` after a change of map or timetable. The image checks both source CRCs.
 
 Each fade keeps the independent position from the strong signal **before entry**. The device keeps up to eight complete pairs in RAM. A break in receiver data or intentional sleep clears the partial pair. A route change or trip reset clears the set. A measured fix near two field paths leaves the new radio observation open. The voter checks all remaining dated candidates in the active section, up to 16. It checks ordered, distinct tunnels and mapped coverage. A qualifying vote can improve one candidate's relative weight by at most 2:1. A manual selection wins. The voter supplies no measured position, speed or station dwell.
 

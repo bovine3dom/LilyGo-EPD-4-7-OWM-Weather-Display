@@ -15,7 +15,7 @@ import struct
 import zlib
 from zoneinfo import ZoneInfo
 from field_services import DATES
-from field_lines import LINES,controls,SITES
+from field_lines import LINES,NARROW,controls,SITES
 from corridor import xy,lonlat
 from national import display
 from pack import records
@@ -156,6 +156,7 @@ def section(label,pub,spine,sets,out,report):
                 if abs(station[calls[-1][0]][0]-station[calls[0][0]][0])>=1500:
                     rdata.append((name,mask,calls));stations.update((v[0],station[v[0]]) for v in calls)
     if not stations:return False
+    before=len(out)
     if label=='Milano' and pub=='CH':rdata=list(milano_eurocity(sets,stations,rdata))
     ordered=sorted(stations,key=lambda k:stations[k][0]);ranges=[ordered]
     if len(ordered)>48:ranges=[ordered[i:i+48] for i in range(0,len(ordered)-1,45)]
@@ -198,7 +199,7 @@ def section(label,pub,spine,sets,out,report):
         report[title]=dict(stations=len(keys),runs=len(rr)//13,sunday=dict(sun),length_km=round(path[-1][2]/1000,1),source=pub)
         if label=='Milano' and pub=='CH':report[title]['supplement']='IT EuroCity'
         print(title,report[title],flush=True)
-    return True
+    return len(out)>before
 
 
 def build(cache,out):
@@ -225,11 +226,12 @@ def build(cache,out):
     parts=[];report={};missing={}
     for name,(pub,_) in LINES.items():
         try:
-            path=rail[name in ('Prättigau','Albula','Davos south')].route([(k,control(k)) for k,_ in controls(name)]);s=Spine(path)
+            path=rail[name in NARROW].route([(k,control(k)) for k,_ in controls(name)]);s=Spine(path)
             for provider in pub.split(','):
                 if section(name,provider,s,sets,parts,report):break
             else:missing[name]='no eligible runs'
         except ValueError as e:missing[name]=str(e)
+    if missing:raise ValueError(f'Incomplete field timetable: {missing}')
     directory=bytearray();data=bytearray();start=8+len(parts)*DIR.size
     for name,path,t in parts:
         x,y,_=zip(*path);off=start+len(data);data.extend(records('<iif',path));at=start+len(data)

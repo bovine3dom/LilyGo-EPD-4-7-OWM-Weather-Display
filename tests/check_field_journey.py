@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare field timetable calls with the cached, dated GTFS extractions."""
-from collections import defaultdict
+from collections import Counter,defaultdict
+from datetime import date
 import gzip
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import zlib
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools/ridebook'))
 from field_book import DIR,MILANO_IDS,uid
+from field_services import DATES
 from national import display
 
 
@@ -23,10 +25,19 @@ def visit(seq,places):
             if len(calls)==len(places):return tuple(calls)
 
 
+# Public station IDs for the two legs of the Saturday ride. The closed pair can be part of a longer train.
+SATURDAY={b'Rigi':(8505004,8505000),b'Engelberg':(8505000,8508399)}
+def leg_calls(calls,pair):
+    ends=[i for i,c in enumerate(calls) if c and c[0] in pair]
+    for i,j in zip(ends,ends[1:]):
+        if calls[i][0]!=calls[j][0]:yield tuple(calls[i:j+1])
+
+
 def check(directory,pack):
     providers=json.loads((directory/'field-services.json').read_text())['lines']
     src=defaultdict(lambda:defaultdict(list));direct=set();covered=set()
     border=defaultdict(int);packed_border=defaultdict(int);partials=[]
+    saturday=1<<DATES.index(date(2026,12,12));expected=defaultdict(Counter);packed=defaultdict(Counter)
     riviera=set();french=set();east=set();west=defaultdict(set);packed_french=set()
     for f in sorted(directory.glob('calls-*.json.gz')):
         with gzip.open(f) as stream:a=json.load(stream)
@@ -35,6 +46,9 @@ def check(directory,pack):
             key=display(name)[:31];calls=[(ids[v[0]],*v[1:]) if v else None for v in seq]
             for i,c in enumerate(calls):
                 if c:src[pub][key,c].append((calls,i,mask))
+            if pub=='CH' and mask&saturday:
+                for section,pair in SATURDAY.items():
+                    expected[section].update((key,leg) for leg in leg_calls(calls,pair))
             if mask&16 and pub in ('IT','FR'):
                 seq_times=((a['stations'][c[0]][2].upper(),c[1],c[2]) for c in seq if c)
                 legs=visit(seq_times,(MILA,GENO,VENT) if pub=='IT' else (VENT,NICE))
@@ -58,6 +72,7 @@ def check(directory,pack):
         pub=next(v['source'] for k,v in providers.items() if display(k)==name)
         b=zlib.decompress(raw[off:off+n]);nd,ns,nr,nc,nz=struct.unpack_from('<5H',b,24)
         sa=34+8*nd;ra=sa+18*ns;pa=ra+13*nr;st=b[-nz:]
+        assert [d for _,d in struct.iter_unpack('<II',b[34:sa])]==[int(d.strftime('%Y%m%d')) for d in DATES]
         def txt(j):return st[j:st.index(0,j)]
         stops=[(struct.unpack_from('<I',b,sa+18*k)[0],txt(struct.unpack_from('<H',b,sa+18*k+16)[0])) for k in range(ns)]
         for j in range(nr):
@@ -69,6 +84,8 @@ def check(directory,pack):
                 if name==b'Ponente' and mask&16:
                     if sname.upper()==b'GENOVA PIAZZA PRINCIPE':dep=base+d
                     if dep is not None and sname.upper()==b'VENTIMIGLIA':covered.add((key,dep,base+a))
+            if name in SATURDAY and mask&saturday:
+                packed[name].update((key,leg) for leg in leg_calls(calls,SATURDAY[name]))
             if named:
                 legs=visit(named,{b'Giovi':(MILA,GENO),b'Ponente':(GENO,VENT),b'Cote dAzur':(VENT,NICE)}[name])
                 if legs and name==b'Giovi':east.add((key,*legs))
@@ -85,6 +102,12 @@ def check(directory,pack):
                 else:partials.append((key,mask,calls))
             assert not mask&~allowed,(name,key,mask,allowed)
             dated+=mask.bit_count()
+    for section,(start,end) in SATURDAY.items():
+        wanted,got=expected[section],packed[section];assert wanted==got,(section,wanted-got,got-wanted)
+        directions=Counter()
+        for (_,calls),count in got.items():directions[calls[0][0]]+=count
+        assert directions[start] and directions[end]
+        print(f'Saturday {section.decode()}: all {directions[start]} outward and {directions[end]} return trains match the source, call for call.')
     joined={(key,start,genova,end) for key,start,genova in east for end in west[key,genova]}
     assert riviera and riviera<=joined,'Missing a Milano–Genova–Ventimiglia through service'
     assert french and french==packed_french,'Missing a Ventimiglia–Nice through service'

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Switzerland and the Riviera by rail
 
-The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) carries this map and timetable in internal flash. Travel, browsing and train identification work offline. Drag the map to pan. Use two fingers to zoom or rotate. Tap the crosshair to follow the train again.
+The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) keeps the map and timetables in internal flash. **The rail map covers Switzerland. Train identification and delay estimates use the routes and dates in the [field timetable](#field-timetable-915-december-2026) and the separate Zürich–Chur annual timetable.** The badge works offline. Drag the map to pan. Use two fingers to zoom or rotate. Tap the crosshair to follow the train again.
 
 | Data on the badge | Bytes |
 | --- | ---: |
@@ -12,12 +12,12 @@ The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) carries this
 | Elevation tiles in the application | 2,399,827 |
 | Fine elevation tiles in the data partition | 3,538,885 |
 | 735 close-view shade tiles, 32 m cells | 277,997 |
-| Walensee GPS observations | 15,360 |
-| 22 field timetables, their rail paths and complete Chiasso–Milano EuroCity calls | 221,756 |
+| Walensee GPS observations (compressed, including directory entry) | 11,240 |
+| 23 field timetables and their rail paths, including Luzern–Engelberg and Chiasso–Milano | 226,488 |
 | Zürich–Chur annual calendar and recurrent weekday profiles | 47,395 |
-| Full service names and terminal times for the picker (compressed, including directory entry) | 20,557 |
+| Full service names and terminal times for the picker (compressed, including directory entry) | 20,628 |
 | Physical passenger station index (compressed, including directory entry) | 17,540 |
-| Swiss railway height profiles | 2,338 |
+| Swiss railway height profiles | 2,432 |
 
 The shared map has **67,728 rail nodes, 70,709 edges and 12,357 place, station and summit labels**. The graph takes 326,438 bytes, names take 181,471 bytes and the broad shade layer takes 372,869 bytes.
 
@@ -35,7 +35,7 @@ Terrain has contours **every 200 m in elevation** at scales from 10 to 85 m/pixe
 
 The map shows the train's altitude in metres beside the clock. A fresh 3D GPS solution supplies the main reading anywhere. The receiver reports [height above mean sea level in GGA](https://receiverhelp.trimble.com/alloy-gnss/en-us/NMEA-0183messages_GGA.html). The badge checks solution dimension, vertical dilution and three distinct receiver epochs. It blends a compatible rail height with the filtered GPS height and rounds to 5 m. A rail-only estimate has a tilde, such as **~1150m**. The field stays empty when both sources are unavailable.
 
-The [height pack](rail-heights.json) stores 569 points, each with a distance index and a height. The [builder](../../../tools/ridebook/rail_heights.py) checks each 128 m sample against a 3D track axis within 18 m, with compatible bearing and tunnel tags. It splits a profile at an unsupported sample and at overlapping tracks with different heights. Long tunnels need a checked vertical profile. The Gotthard summit tunnel uses the two portal heights and the published crest. The base tunnel has a gap. Sea-level GPS height works outside the covered rail profiles. The terrain raster remains a map layer.
+The [height pack](rail-heights.json) stores 592 points, each with a distance index and a height. The [builder](../../../tools/ridebook/rail_heights.py) checks each 128 m sample against a 3D track axis within 18 m, with compatible bearing and tunnel tags. It splits a profile at an unsupported sample and at overlapping tracks with different heights. Long tunnels need a checked vertical profile. The Gotthard summit tunnel uses the two portal heights and the published crest. The base tunnel has a gap. Sea-level GPS height works outside the covered rail profiles. The terrain raster remains a map layer.
 
 To rebuild, extract `*TLM_EISENBAHN.shp` and `*TLM_EISENBAHN.dbf` from the [2026-02 LV95/LN02 Shapefile ZIP](https://data.geo.admin.ch/ch.swisstopo.swisstlm3d/swisstlm3d_2026-02/swisstlm3d_2026-02_2056_5728.shp.zip). Run `tools/ridebook/rail_heights.py` with `travel.bin swiss.bin RAIL.shp RAIL.dbf heights.bin` in the field build environment. The builder checks both source hashes. The device checks the journey edition and the profile checksum.
 
@@ -48,11 +48,14 @@ A separate [SD card experiment](../../../docs/station-card.md) holds 70.6 MiB of
 | Zürich → Basel → Bern → Olten → Luzern → Arth-Goldau | Bözberg, Heitersberg, Hauenstein, fast and local lines through the Mittelland, Sursee and Rigi |
 | Voralpen and Ticino | Voralpen west and east, Zug, Gotthard north, mountain and base routes, Bellinzona–Chiasso and Locarno |
 | Davos | Landquart–Klosters–Davos, Chur–Thusis–Filisur and Filisur–Davos |
+| Engelberg | Luzern–Stans–Grafenort–Engelberg (metre gauge) |
 | Arth-Goldau → Milano → Genova → Ventimiglia → Nice | Gotthard, Ticino, Milano, Giovi, Ponente and Côte d’Azur |
 
 A **timetable section** is one stretch of track with its own list of train calls. For example, one list covers Bellinzona–Chiasso and the next covers Chiasso–Milano. The badge uses position and direction to open one list at a time. At a junction it can keep that list until the tracks separate. When the badge opens the next list, it searches for the train again. On a through train, the footer can briefly show several candidates. The trip clock, speed statistics and measured stops continue across the boundary. The rider can stay on the map. The rail map stays available after the field dates. The [annual and usual-weekday timetable](../../../docs/offline-card.md) covers the separate Zürich–Chur pilot.
 
-**Sunday, 13 December:** the installed badge has all **14** through trains from Genova Piazza Principe to Ventimiglia in the source feed, and **33** Ventimiglia → Nice-Ville services for that service day. Six Intercity trains run from Milano Centrale through Genova Piazza Principe to Ventimiglia.
+**Saturday, 12 December:** the Engelberg build includes all **19 Luzern → Engelberg** and **19 Engelberg → Luzern** trains in the Swiss feed. The check also finds all 54 Arth-Goldau → Luzern and 53 Luzern → Arth-Goldau train times for that day. It compares every intermediate call, arrival, departure and boarding restriction. The earlier 22-section image has the railway on the map. The 23-section image adds the train times.
+
+**Sunday, 13 December:** both builds have all **14** through trains from Genova Piazza Principe to Ventimiglia in the source feed, and **33** Ventimiglia → Nice-Ville services for that service day. Six Intercity trains run from Milano Centrale through Genova Piazza Principe to Ventimiglia.
 
 Open **Matching trains** to see each train's origin, initial departure, destination and final arrival. Compare the [Gotthard](picker-ir26.png) and [Ponente](picker-ponente.png) examples. Each uses one simulated fix two minutes late and the published timetable. On the Gotthard, all nine sections of IR26 2319 show Basel SBB 10:04 and Locarno 14:27. Two Milano records for EC 150 list multiple destinations after Chiasso. The picker gives the shared origin and labels the mapped endpoint for those records. The badge loads this index the first time you open the picker.
 
@@ -70,9 +73,9 @@ The station recorder also uses [places.bin](../../../firmware/atlas_pro/places.b
 9e77b29655f39d4ee3030964ce20cca8af96313f84452c668af219c2868b4378  swiss.bin
 1c309724f00360ead8be6ce7321d622a5dd20a057ac9d24bba4c2dd5fe7435db  scenic.bin
 b1c9f1bf75795b37f869af43312b1c25757a3b07b7f4c237f63e6fca4122b106  lakes.bin
-b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4  travel.bin
+2b363fe23d9db4ce02557f1702b08461ddac858d3ebe8183ec9b73b852f07efb  travel.bin
 414b278e58b28821f8001624a6cb0f38ac3d3fc09c0459d2c1c068b5fe7b7c5c  year.bin
-970da7183ee121ea288e89d6fc943a430c99d431b2ebdf787060c97da21a0f59  endpoints.bin
+8bf2192d1b7b61be036a0ded38d9acf7586846ac8392741b8d39b2b205ca7da9  endpoints.bin
 ```
 
 For a firmware build, use the [route data and build instructions](../../../firmware/atlas_pro/README.md#build-and-installation). To rebuild the field data on a host:
@@ -80,7 +83,7 @@ For a firmware build, use the [route data and build instructions](../../../firmw
 1. Prepare the simplified [Swiss graph and relief](../../../tools/field_atlas/national.py), GeoNames country ZIPs for CH, IT and FR, and a rail extract for the southern corridor. The [PBF clipper](../../../tools/field_atlas/rail_box.cpp) keeps the node references of each complete rail way.
 2. Run [field_map.py](../../../tools/ridebook/field_map.py) to extend the Swiss data. It writes the map and caches the same connected graph for timetable routing.
 3. Supply the two Swiss feeds dated 9 December, the Trenitalia conversion and the SNCF feed. Run [field_services.py](../../../tools/ridebook/field_services.py) to select dated rail calls. Run [field_book.py](../../../tools/ridebook/field_book.py) to make the field paths and timetables.
-4. Run [check_field_journey.py](../../../tests/check_field_journey.py) against those source calls. It checks every sequence, time, call flag and operating day. The corrected field edition has **68,588 section run/dates**. The check also compares the complete Chiasso–Milano EuroCity calls with the Italian feed in both directions. A through service can appear on several sections.
+4. Run [check_field_journey.py](../../../tests/check_field_journey.py) against those source calls. It checks every sequence, time, call flag and operating day. The Engelberg edition has **70,222** combinations of a train, section and service date. The check also compares the Luzern–Engelberg calls for Saturday and the Chiasso–Milano EuroCity calls in both directions. A through service can appear on several sections.
 5. Run [test_field_trips.cpp](../../../tests/test_field_trips.cpp) with the compiled book and the two timetable blobs. This uses the device decoder, station geometry, matcher and tunnel predictor.
 6. Run [field_places.py](../../../tools/ridebook/field_places.py) with the journey directory and the output path `firmware/atlas_pro/places.bin`. It reads `calls-*.json.gz`. Set `PYTHONPATH=tools/field_atlas` and use the map build environment. Run the [NMEA and Trip details replay](../../../tests/check_field_stops.py) with the compiled portrait book:
    ```sh

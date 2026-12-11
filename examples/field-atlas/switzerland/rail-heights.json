@@ -1,5 +1,5 @@
 {
-  "bytes": 2338,
+  "bytes": 2432,
   "step_m": 128,
   "lines": {
     "Bözberg": {
@@ -111,6 +111,11 @@
       "samples": 261,
       "matched": 0,
       "knots": 0
+    },
+    "Engelberg": {
+      "samples": 253,
+      "matched": 199,
+      "knots": 23
     }
   }
 }

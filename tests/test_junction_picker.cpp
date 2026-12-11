@@ -62,4 +62,24 @@ int main(int argc,char** argv){
     assert(seen==menu.list.total && std::count(represented,represented+128,true)>=3);
     std::cout<<"Olten: "<<seen<<" dated services across "<<menu.sections<<" timetable sections.\n";
     log={};search(3000);assert(!menu.list.total && !menu.available);
+    // One observed platform and its original time suffice, even with the inbound table still active.
+    const int berg=line("Engelberg"),rigi=line("Rigi");assert(berg>=0 && rigi>=0);
+    for(bool outbound:{true,false}){
+        const char* number=outbound?"IRLEX 2968":"IRLEX 2969";
+        assert(f.open(berg,tt,nullptr,0));RunPlan run;
+        for(int i=0;*tt.label(i);++i)if(!strcmp(tt.label(i),number) && tt.plan({i,20261212}).n)run=tt.plan({i,20261212});
+        assert(run.n>=2);auto origin=run.stop(0);
+        const auto dep=run.clock(run.dep(0)),arr=run.clock(run.arr(run.n-1));
+        log={};log.add({uint32_t(run.dep(0)),1000,{origin.east,origin.north},{},0,7,origin.id});
+        if(outbound)assert(f.open(rigi,tt,nullptr,0));
+        for(unsigned now:{1000u,601000u}){
+            search(now);assert(count(number)==1);
+            for(unsigned i=0;i<menu.list.total;++i)if(!strcmp(menu.row(i)->name,number)){
+                auto row=menu.row(i);assert(row->train.line==berg && row->route.from.whole && row->route.to.whole);
+                assert(!strcmp(row->route.from.name,outbound?"Luzern":"Engelberg") && row->route.from.seconds==dep);
+                assert(!strcmp(row->route.to.name,outbound?"Engelberg":"Luzern") && row->route.to.seconds==arr);
+            }
+        }
+    }
+    std::cout<<"Saturday Engelberg: both directions in the picker at departure and after a 10-minute GPS gap.\n";
 }
