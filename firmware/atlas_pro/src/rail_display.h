@@ -57,7 +57,8 @@ public:
         }
         if(!other && fit && std::isfinite(velocity)){lane.observe(line+1,on.s,on.lateral2,on.dir,velocity,true,now,INFINITY);
             if(lane.line==line+1 && lane.at==now){held=project(on.s,lane.dir,lane.mps,field::Coasting);rail=true;}}
-        if(verified){held=graph;rail=true;}
+        // Keep a display-only rail point when a wide network match later loses support.
+        if(verified || (!fit && graph.edge>=0 && graph.state==field::Coasting)){held=graph;rail=true;}
     }
     template<class Project> Result railPoint(uint32_t now,int line,float length,field::Pose graph,Location live,
                                               bool hasPlan,field::Pose plan,Location planLoc,bool planSpeed,Project project)const{

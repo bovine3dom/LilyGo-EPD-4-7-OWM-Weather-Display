@@ -23,6 +23,7 @@ def run(tmp):
     test('junctions','test_junction_picker.cpp',[APP/'travel.bin',APP/'year.bin'])
     test('junction-coverage','test_junction_coverage.cpp',[APP/'travel.bin',APP/'year.bin',APP/'places.bin'])
     test('rail-display','test_rail_display.cpp',[])
+    test('wide-network','test_wide_network.cpp',[])
     test('offline-log','test_ride_flight.cpp',[])
     test('route-estimate','test_route_estimate.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin',tmp])
     test('choice','test_rail_identify.cpp',[])

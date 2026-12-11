@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../tools/field_atlas/tracker.hpp"
+#include <cassert>
+#include <cstdio>
+#include <vector>
+using namespace field;
+struct Tracks {
+    std::vector<V> nodes;std::vector<Edge> edges;
+    void line(float y,unsigned flags=0){int a=nodes.size();for(int i=0;i<16;++i){nodes.push_back({i*120.f,y});if(i)edges.push_back({a+i-1,a+i,uint8_t(flags)});}}
+    V node(int i)const{return nodes[i];} Edge edge(int i)const{return edges[i];} bool onRoute(int)const{return false;}
+    template<class F> void nearby(V,float,F f)const{for(unsigned i=0;i<edges.size();++i)f(i);}
+    template<class F> void incident(int n,F f)const{for(unsigned i=0;i<edges.size();++i)if(edges[i].a==n || edges[i].b==n)f(i);}
+};
+static Fix obs(int t,float y=215){return {float(t),{80.f+25*t,y},{25,0},5,true,25};}
+int main(){
+    Tracks main;main.line(0);Tracker<Tracks,true> train(main);Tracker<Tracks> original(main);
+    for(int t=0;t<=18;++t){auto z=obs(t);original.update(z);train.update(z);auto p=train.predict(t);
+        assert(original.predict(t).edge<0 && train.visits<=64);if(t<4)assert(p.edge<0);
+        else assert(p.edge>=0 && p.state==Coasting && p.p.y==0 && std::abs(p.p.x-z.p.x)<1);
+        for(int j=0;j<20;++j)assert(train.predict(t).edge==p.edge);}
+    assert(std::abs(train.predict(23).p.x-obs(23).p.x)<1); // in a gap, stay on connected rail
+    train.update(obs(24,2));assert(train.predict(24).state==Tracked); // a new close fix takes priority
+    train.reset();auto first=obs(0);train.update(first);for(int i=0;i<20;++i){train.update(first);assert(train.predict(0).edge<0);}
+    // UART timing at the edge of a three-second cadence preserves evidence. A longer gap reseeds.
+    train.reset();for(int i=0;i<5;++i){auto z=obs(i*3);z.t=1000+i*3.01f;train.update(z);}
+    assert(train.wideMatch());auto resume=obs(19);resume.t=1019;train.update(resume);assert(!train.wideMatch());
+    // Two distant, equally supported lines. A new measurement next to either one resolves the choice.
+    Tracks fork;fork.line(0);fork.line(430);Tracker<Tracks,true> branches(fork);
+    for(int t=0;t<25;++t){branches.update(obs(t));assert(branches.predict(t).edge<0);}
+    branches.update(obs(25,429));assert(branches.predict(25).state==Tracked && branches.predict(25).p.y==430);
+    // Farther than the search, a siding, an unsupported speed, and a crossing course cannot acquire a rail.
+    Tracks yard;yard.line(0,2);Tracker<Tracks,true> siding(yard);
+    for(int test=0;test<6;++test){train.reset();for(int t=0;t<10;++t){auto z=obs(t);
+        if(test==0)z.p.y=600;
+        if(test==1)z.velocity={0,25};
+        if(test==2)z.speedMeasured=false;
+        if(test==3)z.p.y+=(t%2)*100;
+        if(test==4){z.velocity={};z.speedOnly=25;}
+        if(test==5){z.p.x=300;z.velocity={};z.speedOnly=0;}
+        train.update(z);assert(train.predict(t).edge<0);siding.update(obs(t));assert(siding.predict(t).edge<0);}}
+    // Two platform tracks 4 m apart are one location for a hollow marker. Actual stop evidence stays separate.
+    Tracks station;station.line(0);station.line(4);Tracker<Tracks,true> pair(station);
+    for(int t=0;t<10;++t)pair.update(obs(t));
+    auto v=pair.predict(9);assert(v.state==Coasting && (v.p.y==0 || v.p.y==4));
+    std::puts("Wide network: coherent motion, real epochs, empty chart, competing lines, sidings, crossing, station and reacquisition passed.");
+}

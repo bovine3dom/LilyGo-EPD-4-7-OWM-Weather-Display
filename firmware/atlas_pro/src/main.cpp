@@ -45,7 +45,7 @@ SET_LOOP_TASK_STACK_SIZE(32768);
 namespace {
 badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badge::EpochTicks fixTicks;badge::FixBatch batch;
 badge::GnssSky sky;badge::ReceiverProbe rxProbe;badge::SkyLog* skyLog=nullptr;uint32_t lastPoll=0;int lastRxQuality=-1;
-badge::SwissGraph swiss;field::Tracker<badge::SwissGraph> netTracker(swiss);
+badge::SwissGraph swiss;field::Tracker<badge::SwissGraph,true> netTracker(swiss);
 extern const uint8_t swissStart[] asm("_binary_swiss_bin_start"),swissEnd[] asm("_binary_swiss_bin_end");
 extern const uint8_t scenicStart[] asm("_binary_scenic_bin_start"),scenicEnd[] asm("_binary_scenic_bin_end");
 badge::GpsReplay replay;badge::Terrain relief;badge::LakeShapes lakes;badge::CloseRelief closeShade;
@@ -196,7 +196,7 @@ MapEstimate positionAt(uint32_t now){
     bool region=regions.active()>=0,gap=now-lastFix>3000;
     auto graph=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);e.pose=graph;e.visible=true;
     if(!netTrack && e.pose.state==field::Coasting)e.loc=book.projectedLocation(e.pose,e.loc);
-    e.source=gap?"track-coast":"receiver";e.speedKnown=e.pose.state==field::Coasting;
+    e.source=gap?"track-coast":netTrack && netTracker.wideMatch()?"wide-rail":"receiver";e.speedKnown=e.pose.state==field::Coasting;
     if(!riderBetweenTables() && !seat.atStation() && !seat.independent() && (region || !netTrack) && (seat.hasRail() || anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150)))
         e.train=railFusion.at(timetable,trip,anchor,now);
     auto& f=e.train.point;

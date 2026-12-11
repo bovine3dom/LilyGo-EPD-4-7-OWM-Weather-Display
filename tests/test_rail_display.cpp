@@ -24,6 +24,10 @@ int main(){World w;w.fix(1000,2500,10000,18);assert(!w.ink(1000).visible);
     w.graph.edge=-1;assert(w.ink(w.t+10000,true,5000).pose.p.y==6000);
     // A wrong same-line chain must also recover. A subsequent weak fix uses the corrected location.
     World jump;jump.fix(1000,500,0,20,true);jump.fix(2000,8500,3,20,true);jump.fix(3000,8520,100,20);assert(jump.ink(3000).pose.p.x>8400);
+    World wide;wide.graph={{1200,0},{1,0},20,5,field::Coasting};
+    wide.seat.observe(1000,{1200,200},{1,0},72,5,0,{},wide.graph,200,false,false,wide.end,NAN,World::project,[&](auto b){return wide.search(b);});
+    wide.fix(3000,1260,1000,20);auto hold=wide.ink(3000);
+    assert(hold.visible && !hold.speed && hold.pose.state==field::Stale && hold.pose.p.x==1200 && hold.pose.p.y==0);
     World p;p.fix(1000,3000,2,15,true);
     for(unsigned i=1;i<=22;++i)p.fix(1000+i*1000,3000,55+i,1.3f); // no observed station stop
     assert(!p.seat.atStation() && p.ink(p.t).pose.p.y==0);
