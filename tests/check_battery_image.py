@@ -34,18 +34,19 @@ def main():
         print(f'{len(pictures)} host reference pictures ({len(old[b"IMGS"]):,} bytes) excluded from firmware.')
     a[b'ENDS']=(directory/'endpoints.bin').read_bytes();extra=0
     a[b'PLCS']=(directory/'places.bin').read_bytes();assert a[b'PLCS'] not in app
-    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS'),(b'BINS',b'ZBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'ZRIX'),(b'PATH',b'ZPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC')):
+    a[b'RPLY']=(directory/'replay.bin').read_bytes();assert a[b'RPLY'] not in app
+    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS'),(b'BINS',b'ZBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'ZRIX'),(b'PATH',b'ZPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
-    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','heights','portals','swiss','year','zones','scenic','lakes','terrain','close','replay')]):
+    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','heights','portals','swiss','year','zones','scenic','lakes','terrain','close')]):
         assert app.count(blob)==1
     partition=(build/'partitions.bin').read_bytes()
     entries=[struct.unpack_from('<HBBII16sI',partition,i) for i in range(0,len(partition)-31,32) if partition[i:i+2]==b'\xaa\x50']
     byname={name.rstrip(b'\0'):(offset,size) for _,_,_,offset,size,name,_ in entries}
     assert byname[b'nvs']==(0x9000,0x5000) and byname[b'app0']==(0x10000,0x640000) and byname[b'app1']==(0x650000,0x640000)
     assert byname[b'spiffs']==(0xc90000,0x360000)
-    print(f'{len(a)} source sections verified. Net flash saving {len(full)+len(a[b"PLCS"])+len(a[b"ENDS"])-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
+    print(f'{len(a)} source sections verified. Net flash saving {len(full)+sum(len(a[k]) for k in (b"PLCS",b"ENDS",b"RPLY"))-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
     print(f'Image {len(app):,} B; {0x640000-len(app):,} B free; sha256 {hashlib.sha256(app).hexdigest()}')
     print(f'Partitions sha256 {hashlib.sha256(partition).hexdigest()}')
 

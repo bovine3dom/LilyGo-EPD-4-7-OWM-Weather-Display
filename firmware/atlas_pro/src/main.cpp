@@ -52,7 +52,6 @@ badge::GpsReplay replay;badge::Terrain relief;badge::LakeShapes lakes;badge::Clo
 extern const uint8_t closeStart[] asm("_binary_close_bin_start"),closeEnd[] asm("_binary_close_bin_end");
 extern const uint8_t terrainStart[] asm("_binary_terrain_bin_start"),terrainEnd[] asm("_binary_terrain_bin_end");
 extern const uint8_t lakeStart[] asm("_binary_lakes_bin_start"),lakeEnd[] asm("_binary_lakes_bin_end");
-extern const uint8_t replayStart[] asm("_binary_replay_bin_start"),replayEnd[] asm("_binary_replay_bin_end");
 badge::Page displayed=badge::countryPage(),manualPage{};badge::MapGesture chartGesture;badge::ScrollSheet scrollSheet;
 bool netTrack=false,vectorBase=false,detached=false,manualDirty=false,touchMap=false;
 int netVotes=0,vectorTarget=10000;uint32_t vectorAt=0;badge::View manualView=badge::View::Rail;
@@ -895,7 +894,8 @@ void setup(){
     auto fs=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_SPIFFS,"spiffs");
     if(fs)relief.detail.open({fs,fs->size,[](const void* part,size_t off,void* out,size_t len){
         return esp_partition_read(static_cast<const esp_partition_t*>(part),off,out,len)==ESP_OK;}});
-    lakes.open(lakeStart,size_t(lakeEnd-lakeStart));replay.open(replayStart,size_t(replayEnd-replayStart));
+    lakes.open(lakeStart,size_t(lakeEnd-lakeStart));
+    auto traceData=book.replayTrace();replay.open(traceData.p,traceData.len);
     closeShade.open(closeStart,size_t(closeEnd-closeStart));
     Serial.printf("MAP terrain base_tiles=%u detail_tiles=%u close_tiles=%u lake_rings=%u replay=%d sea_strips=%u\n",relief.core.count(),relief.detail.count(),closeShade.tiles(),lakes.count,replay.available(),lakes.seaStrips);
     auto stationData=book.stationPlaces();if(places.begin(stationData.p,stationData.len))Serial.printf("DWELL station points=%u\n",places.points());
