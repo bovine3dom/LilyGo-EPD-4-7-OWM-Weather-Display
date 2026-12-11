@@ -19,6 +19,20 @@ The rail edge index shows the effect of data layout. With the installed DEFLATE 
 
 Start with libdeflate for internal flash. It writes the zlib format the [ESP32-S3 ROM](https://github.com/espressif/esp-idf/blob/v4.4.6/components/esp_rom/esp32s3/ld/esp32s3.rom.ld) already reads. The full tested map saves another **120,819 bytes** with zstd-19 before decoder code. Most of the difference comes from the pilot graph. The 735 close shade tiles are *smaller* with libdeflate-12. For a larger SD edition, compare by layer and actual access pattern. A [one-shot zstd decode](https://github.com/facebook/zstd/wiki/Using-libzstd-in-a-memory-constrained-environment) can reuse one workspace across independent blocks.
 
+## Decode time on the ESP32-S3
+
+The [physical badge results](../examples/field-atlas/switzerland/field-codecs-s3-20261211.json) use a 240 MHz CPU on USB. Inputs were in mapped flash and outputs were in PSRAM. Each cell below is the median of 21 decodes, in microseconds. The badge checked all 220 outputs, including first decodes. GPS and the field map stayed live. The table measures the decoder alone. SD reads, full-page drawing and battery energy need separate measurements.
+
+| Host encoding | Close shade (1,024 bytes out) | Elevation (8,450 bytes out) |
+| --- | ---: | ---: |
+| Installed DEFLATE | 405 µs | 1,297 µs |
+| libdeflate-12 | 402 µs | 1,172 µs |
+| zstd-3 | 1,194 µs | 2,483 µs |
+| zstd-19 | 981 µs | 2,302 µs |
+| LZ4 HC12 | 135 µs | 410 µs |
+
+The first trial could not allocate the zstd workspace on the live map. The repeat found **45,044 bytes** in the largest free PSRAM block. The one-shot decoder needed **95,808 contiguous bytes** plus its output. The USB trial borrowed part of the clock-zone lookup for the decodes. The badge restored that lookup from flash and checked it afterwards. A production zstd reader needs its own memory plan. The ROM DEFLATE decoder already fits the live map.
+
 ## Recording a ride on battery
 
 The badge appends checksummed 80-byte records as it takes measurements. A [host experiment](../tools/ridebook/compare_log_codecs.py) used 940 actual records, including the first six raw receiver packets. The current log took **75,200 bytes**. Each trial kept the original bytes, including their checksums. The estimates include a 12-byte block header, four-byte alignment and storage as plain bytes if a block grows.

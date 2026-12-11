@@ -1,0 +1,84 @@
+{
+  "cpu_mhz": 240,
+  "zstd_context_psram": 95808,
+  "output_psram": 8450,
+  "trials": 21,
+  "cookie": "39826e7f",
+  "largest_free_psram": 45044,
+  "scratch": "zone-loan",
+  "checked_decodes": 220,
+  "groups": {
+    "Close shade": {
+      "tile": 93,
+      "raw_bytes": 1024,
+      "codecs": {
+        "installed_deflate": {
+          "bytes": 383,
+          "first_us": 448,
+          "median_us": 405,
+          "p95_us": 412
+        },
+        "libdeflate12": {
+          "bytes": 354,
+          "first_us": 403,
+          "median_us": 402,
+          "p95_us": 411
+        },
+        "zstd3": {
+          "bytes": 405,
+          "first_us": 1297,
+          "median_us": 1194,
+          "p95_us": 1283
+        },
+        "zstd19": {
+          "bytes": 364,
+          "first_us": 1040,
+          "median_us": 981,
+          "p95_us": 1060
+        },
+        "lz4hc12": {
+          "bytes": 586,
+          "first_us": 157,
+          "median_us": 135,
+          "p95_us": 145
+        }
+      }
+    },
+    "Core elevations": {
+      "tile": 448,
+      "raw_bytes": 8450,
+      "codecs": {
+        "installed_deflate": {
+          "bytes": 2889,
+          "first_us": 1367,
+          "median_us": 1297,
+          "p95_us": 1310
+        },
+        "libdeflate12": {
+          "bytes": 2738,
+          "first_us": 1198,
+          "median_us": 1172,
+          "p95_us": 1268
+        },
+        "zstd3": {
+          "bytes": 2776,
+          "first_us": 2495,
+          "median_us": 2483,
+          "p95_us": 2567
+        },
+        "zstd19": {
+          "bytes": 2748,
+          "first_us": 2385,
+          "median_us": 2302,
+          "p95_us": 2349
+        },
+        "lz4hc12": {
+          "bytes": 4239,
+          "first_us": 456,
+          "median_us": 410,
+          "p95_us": 444
+        }
+      }
+    }
+  }
+}
