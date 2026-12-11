@@ -37,6 +37,16 @@ To compare one live-GPS boot, add `--serial-jsonl FILE`. Use a laptop capture fr
 
 For IR26 2319 on this date, Schwyz → Brunnen and Flüelen → Altdorf UR → Erstfeld have mapped surface track. The line between Brunnen and Flüelen has several tunnels. The long summit tunnel is between Göschenen and Airolo, scheduled from about 12:51 to 13:01 CET.
 
+### Try reception loss as a route observation
+
+Run [rail_shadows.py](../tools/ridebook/rail_shadows.py) with the service date, train label, serial JSONL and `--boot`. Use the same `--line` options as the portal tool. The replay uses the badge's live RF reports. Private ride logs stay on the host.
+
+On the southbound IR26 test, the calculated summit tunnel interval was **12:51:12–13:00:44 CET**. With 60 seconds removed from each end, **90 reports listed 16–18 vehicles**. Five reported zero positive signal readings; 87 reported two or fewer; zero had a measured fix. In the 43 mapped-surface samples with the same guard, all had more than two positive readings and 40 had a fix. The comparison uses the scheduled run; the portal crossing times are estimates.
+
+The experiment needs a sustained change in signal strength at both ends. It accepts a good signal baseline even while the receiver is acquiring a position. It brackets each transition between the last observation on one side and the first on the other. It discards incomplete pairs after a sleep, a reset or a break in the stream. The capture through 13:01 gave **zero complete pairs**. A weak signal inside a tunnel alone does not date either portal.
+
+Compare paired observations with mapped entry and exit on each candidate line, travel direction, elapsed time and an independently measured delay. Keep a tie when two trains share the same tunnel and timing. Validate on several rides, including open stations and covered platforms, before using a pair to adjust a position estimate. A shadow supplies neither a fix nor a measured stop.
+
 ## Isolate a change
 
 1. Keep the receiver awake through a mapped open section. Record the first measured fix and the time it lasts. A short lock after boot and sustained tracking are different outcomes.
