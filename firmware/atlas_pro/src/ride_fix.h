@@ -20,7 +20,10 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
     if(r.line!=active)return;
     const auto& p=trip.position;
     if(!p.utc || p.utc!=r.utc || trip.lastAt!=r.tick){
-        if(anchor.fix.utc && int32_t(r.tick-anchor.at)>3500)anchor={};
+        if(r.utc && r.aligned && r.loc.s>=0 && !std::isfinite(r.kmh)){
+            // GGA is a measured position. Missing Doppler speed is not an observed stop.
+            anchor={{r.utc,r.loc.s,r.loc.dir,0},r.tick,0,0,NAN};
+        }else if(anchor.fix.utc && r.utc && !r.aligned && int32_t(r.tick-anchor.at)>3500)anchor={};
         return;
     }
     ridebook::Visit open;auto stop=trip.meter.current_stop(open)?trip.tableAnchor(tt,open.station,places):nullptr;

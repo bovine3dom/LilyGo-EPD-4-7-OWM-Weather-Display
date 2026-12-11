@@ -6,7 +6,7 @@ struct TrainPicker {
     ridebook::TrainList list;ridebook::TrainList::Item after;ridebook::RunKey pinned;
     uint32_t revision=0;bool fresh=false,available=false;
     void focusSuggestion(const ridebook::RideSession& s,unsigned& sheet)const{
-        auto k=s.reference().run>=0?s.reference():list.service.guess;
+        auto k=s.displayTrain();if(k.run<0)k=list.service.guess;
         for(unsigned j=0;j<list.n;++j)if(ridebook::sameRun(k,list.items[j].key)){sheet=j+offset();break;}
     }
     unsigned offset()const{return 1+unsigned(pinned.run>=0);}
@@ -19,6 +19,7 @@ struct TrainPicker {
         if(start)after={};
         auto next=s.choices(tt,now,after);
         if(!next.n && after.key.run>=0){after={};next=s.choices(tt,now);}
+        if(s.reference().run<0 && s.displayTrain().run>=0)next.service.guess=s.displayTrain();
         bool fix=bool(s.freshPosition(now).utc);
         bool changed=start || fresh!=fix || !ridebook::sameRun(pinned,s.selected) ||
             list.n!=next.n || list.total!=next.total || list.skipped!=next.skipped || !ridebook::sameRun(list.service.guess,next.service.guess);

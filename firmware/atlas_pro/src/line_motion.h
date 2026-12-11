@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "../../../tools/field_atlas/motion_horizon.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 namespace badge {
 // Clock and chainage belong to the last measured fix. Painting and waking never advance the anchor.
-struct Coast {bool ok=false;float chain=0,speed=0;int dir=0;};
+struct Coast {bool ok=false;float chain=0,speed=0;int dir=0;bool speedKnown=false;};
 struct LineMotion {
     int line=-1,dir=0;float chain=0,mps=0;uint32_t at=0;
     void observe(int id,float s,float lateral2,int direction,float speed,bool measured,uint32_t now){
@@ -19,8 +20,9 @@ struct LineMotion {
     }
     Coast predict(int id,uint32_t now,float length)const{
         if(id<0 || line!=id || (!dir && mps>0) || !(length>0))return {};
-        float s=chain+dir*mps*((now-at)*.001f);
-        return {true,std::clamp(s,0.f,length),s<0 || s>length?0:mps,dir};
+        float age=(now-at)*.001f,s=chain+dir*mps*std::min(age,field::UnassistedSeconds);
+        bool supported=age<=field::UnassistedSeconds && s>=0 && s<=length;
+        return {true,std::clamp(s,0.f,length),supported?mps:0,dir,supported};
     }
 };
 }

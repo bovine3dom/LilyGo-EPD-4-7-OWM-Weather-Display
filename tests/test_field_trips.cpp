@@ -3,6 +3,7 @@
 #include "../firmware/atlas_pro/src/field_trips.h"
 #include "../firmware/atlas_pro/src/line_motion.h"
 #include "../firmware/atlas_pro/src/trip_strip.h"
+#include "../tools/ridebook/rail_fusion.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -87,6 +88,24 @@ int main(int argc,char** argv){
     assert(field::norm(fields.pose(coast,inside.chain,dir,0,field::Coasting).p-platform)<25);
     ride.idle(tick+300000);assert(ride.choices(tt,tick+300000,{},key).includes && ride.meter.visit_count==visits);
     assert(ride.meter.elapsed_ms>elapsed && ride.meter.missing_ms()>=300000);
+    // An hour late on the coast. A fix of 100 km/h five minutes ago cannot carry us through Sanremo.
+    RailFusion bank;RideSession late;late.started=true;late.selected=key;late.lastUtc=uint32_t(q.arr(san)-285+3600);
+    late.events.add({q.stop(prev).id,uint32_t(q.dep(prev)+3600),true});
+    TunnelAnchor fast{{late.lastUtc,q.stop(san).chain-dir*mean*285,dir,0},tick,0,0,100/3.6f};
+    auto five=bank.at(tt,late,fast,tick+300000);assert(five.point.ok && five.point.platform && five.point.speed==0 &&
+        std::abs(five.point.delay-3600)<=2 && late.meter.visit_count==0);
+    float leg=fabsf(q.stop(1).chain-q.stop(0).chain);int d=q.stop(1).chain>q.stop(0).chain?1:-1;
+    auto firstSpeed=leg/float(q.arr(1)-q.dep(0));
+    TunnelAnchor early{{uint32_t(q.dep(0)+3600+40),q.stop(0).chain+d*firstSpeed*40,d,0},tick,0,0,100/3.6f};
+    late.events={};late.events.add({q.stop(0).id,uint32_t(q.dep(0)+3600),true});late.lastUtc=early.fix.utc;
+    auto half=bank.at(tt,late,early,tick+1800000);auto hour=bank.at(tt,late,early,tick+3600000);
+    assert(half.point.ok && hour.point.ok && fabsf(hour.point.chain-half.point.chain)>10000);
+    assert(hour.clockSpread>half.clockSpread && hour.clockSpread>=60 && abs(hour.point.delay-3600)<=2);
+    auto stale=moving;stale.observe(coast,chain,0,dir,22.5f,true,tick+70000);
+    auto old=stale.predict(coast,tick+70000+3211000,fields.length(coast));
+    assert(old.ok && !old.speedKnown && fabsf(old.chain-chain)<=22.5f*field::UnassistedSeconds+1);
+    std::printf("Coastal +60m replay: Sanremo %.0f km/h predicted; +1h delay %d s, timing spread %.0f s; unassisted speed unknown.\n",
+                five.point.speed*3.6f,hour.point.delay,hour.clockSpread);
     // Real IR26 2319, 11 December: Göschenen 12:50/12:51, Airolo 13:01/13:02.
     int mountain=-1;for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Gotthard mountain")mountain=int(i);
     assert(fields.open(mountain,tt,nullptr,0));RunKey ir;RunPlan irPlan;unsigned station=0;

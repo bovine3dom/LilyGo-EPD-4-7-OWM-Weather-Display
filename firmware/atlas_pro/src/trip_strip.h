@@ -16,7 +16,7 @@ public:
         auto p=s.freshPosition(now),query=s.pickerPosition(now);char lead[42]="";
         if(provisional){
             if(!query.utc){reset();std::strcpy(out,"Waiting for a railway fix");return;}
-            auto count=s.service.candidates;ref=s.service.guess;
+            auto count=s.service.candidates;ref=s.displayTrain();
             std::snprintf(lead,sizeof(lead),"%s%u possible",tt.typical(s.lastUtc)?"Usual: ":p.utc?"":"Last: ",unsigned(count));
             if(ref.run<0){reset();std::snprintf(out,sizeof(out),"%s train%s",lead,count==1?"":"s");return;}
             std::strcat(lead,"  Guess: ");
@@ -44,7 +44,7 @@ public:
         else if(!p.utc && (at=plan.at(query,unsigned(from))).phase==ridebook::Phase::Between){seconds=at.seconds;prefix="last ~";}
         else valid=false;
         int shownNext=next;bool shownTerminal=terminal;
-        if(!provisional && model && model->ok && model->next>=0 && unsigned(model->next)<plan.n){
+        if(model && model->ok && model->next>=0 && unsigned(model->next)<plan.n){
             shownNext=model->next;shownTerminal=model->platform && fabsf(model->chain-plan.stop(plan.n-1).chain)<1;
             valid=true;seconds=model->delay;prefix="~";
         }

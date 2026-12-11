@@ -6,20 +6,25 @@ namespace ridebook {
 // Keys from the most recent measured query. A partial candidate list cannot establish agreement.
 struct CoastKeys {
     static constexpr unsigned Limit=6;
-    RunKey keys[Limit]{};unsigned n=0;
+    RunKey keys[Limit]{};int rank[Limit]{};unsigned n=0;
     void remember(const TrainList& list){
         n=0;if(list.skipped || list.total!=list.n || list.n>Limit)return;
-        for(unsigned j=0;j<list.n;++j)keys[n++]=list.items[j].key;
+        for(unsigned j=0;j<list.n;++j){rank[n]=list.items[j].rank;keys[n++]=list.items[j].key;}
     }
 };
 struct RideSession {
-    RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected;CoastKeys coast;Position position,compared;
+    RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected,tunnelGuess;CoastKeys coast;Position position,compared;
     uint32_t lastAt=0,startUtc=0,lastUtc=0,pendingSequence=0,searchAt=0,revision=0;
     uint64_t datedAt=0,arrivalAt=0;uint32_t arrivalStation=0;
     bool started=false,inGap=false,armedAtSplit=false,rawEpochs=false;
     StationStill stationWindow;PlaceHit place;uint32_t nearFixes=0,speedFixes=0,positionFixes=0;
     uint64_t elapsed(uint32_t now) const {return started?meter.elapsed_ms+uint32_t(now-lastAt):0;}
     RunKey reference()const{return selected.run>=0?selected:static_cast<RunKey>(service);}
+    RunKey displayTrain()const{
+        auto ref=reference();if(ref.run>=0)return ref;
+        for(unsigned j=0;j<coast.n;++j)if(sameRun(coast.keys[j],tunnelGuess) && coast.rank[j]-coast.rank[0]<=415)return tunnelGuess;
+        return service.guess; // Published suggestion; it never becomes a recorded selection.
+    }
     Position freshPosition(uint32_t now)const{return !inGap && now-lastAt<=RideMeter::MaxGap?position:Position{};}
     // Keep the measured query through a tunnel, a long outage and intentional sleep.
     Position pickerPosition(uint32_t now)const{
@@ -30,6 +35,7 @@ struct RideSession {
     }
     bool useTrain(const Timetable& tt,RunKey key,uint32_t now){
         if(key.run>=0 && !choices(tt,now,{},key).includes)return false;
+        if(!sameRun(selected,key))++revision;
         selected=key;return true;
     }
     bool hasRange(uint32_t now)const{
@@ -80,7 +86,7 @@ struct RideSession {
         if(utc){
             uint64_t t=elapsed(now);
             if(lastUtc && std::abs(int64_t(utc)-int64_t(lastUtc)-int64_t((t-datedAt)/1000))>5){
-                events={};trail={};service={};selected={};coast.n=0;position=compared={};arrivalStation=0;++revision;
+                events={};trail={};service={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;++revision;
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
             lastUtc=utc;datedAt=t;
@@ -119,13 +125,13 @@ struct RideSession {
             if(position.utc)compared=position;
             auto list=tt.match(events,trail,compared,service);service=list.service;coast.remember(list);searchAt=now;++revision;
         }
-        if(utc && !tt.covers(utc)){service={};selected={};coast.n=0;compared={};}
+        if(utc && !tt.covers(utc)){service={};selected=tunnelGuess={};coast.n=0;compared={};}
         if(prev.utc && !position.utc)++revision;
         if(utc && selected.run>=0 && !tt.plan(selected).active(utc))selected={};
     }
     void changeLine(){
         // Chainage belongs to one railway. Keep the rider's meter, measured visits and trip clock.
-        gate={};events={};trail={};service={};selected={};coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
+        gate={};events={};trail={};service={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
     }
     void pause(uint32_t now){
         stationWindow={};place={};position={};trail.interrupt();++revision;if(started){meter.gap(now);lastAt=now;inGap=true;gate={};}

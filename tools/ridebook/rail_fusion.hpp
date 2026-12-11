@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "tunnel_forecast.hpp"
+namespace ridebook {
+// Conditional delay state (seconds). The clock advances the variance, not the mean.
+// A stop timestamp measures delay directly. A fix between calls measures an interpolated passage.
+struct DelayState {
+    float seconds=0,variance=0;uint32_t at=0;
+    static constexpr float Drift=1.f; // s² of delay per second, initial engineering prior
+    void observation(uint32_t t,float z,float noise,bool interval=false,float hi=0){
+        if(!t || (at && t<=at))return;
+        if(interval)z=std::clamp(at?seconds:0.f,z,hi);
+        if(!at){seconds=z;variance=noise*noise;at=t;return;}
+        float pred=variance+Drift*(t-at),r=noise*noise,err=z-seconds;
+        // Bound the influence of one unexpected passage near a signal or a platform approach.
+        r*=std::max(1.f,err*err/(9.f*(pred+r)));float gain=pred/(pred+r);
+        seconds+=gain*err;variance=pred*(1-gain);at=t;
+    }
+    void position(const RunPlan& q,Position p){
+        auto x=q.at(p);if(x.phase==Phase::Between){
+            // Interpolation across a long express leg has more uncertainty than a timed platform event.
+            float noise=std::clamp(.10f*(x.upper-x.lower),25.f,180.f);
+            observation(p.utc,float(x.seconds),noise);
+        }else if(x.phase==Phase::Platform){for(unsigned j=0;j<q.n;++j)if(q.stop(j).id==x.toward && !(q.flags(j)&3)){
+            observation(p.utc,float(int64_t(p.utc)-q.dep(j)),35,true,float(int64_t(p.utc)-q.arr(j)));break;}}
+    }
+    void fit(const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
+        *this={};unsigned i=0,j=0;
+        // Merge actual events and sparsely sampled positions once. Station timing takes priority at the same epoch.
+        while(i<ride.events.n || j<ride.trail.n){
+            if(i<ride.events.n && (j==ride.trail.n || ride.events.items[i].utc<=ride.trail.points[j].utc)){
+                auto e=ride.events.items[i++];int k=q.eventCall(e);
+                if(k>=0 && e.utc<=a.fix.utc)observation(e.utc,float(int64_t(e.utc)-(e.departure?q.dep(k):q.arr(k))),12);
+            }else{auto p=ride.trail.points[j++];if(p.utc<a.fix.utc)position(q,p);}
+        }
+        position(q,a.fix);
+    }
+};
+struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;};
+// A small bank of conditional trajectories on ONE measured line. A candidate is a whole dated train,
+// including running and platform phases. Keep the representative on one actual path through a station.
+class RailFusion {
+    struct Mode {RunKey key;DelayState lag;float weight=0;};Mode modes[CoastKeys::Limit]{};
+    uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{},shadow{};
+    bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
+    Forecast phase(const Timetable& tt,unsigned j,const TunnelAnchor& a,uint32_t now)const{
+        auto& m=modes[j];return forecast(tt.plan(m.key),a,now,m.lag.at?m.lag.seconds:NAN);
+    }
+public:
+    RailEstimate at(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now){
+        if(!a.fix.utc || !ride.started)return {};
+        auto ref=ride.reference(),display=ride.displayTrain(),radio=ride.tunnelGuess;
+        if(!built || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt || a.fix.utc!=anchorUtc ||
+           !sameRun(held,display) || !sameRun(shadow,radio)){
+            built=true;cached=false;tag=tt.tag;revision=ride.revision;anchorAt=a.at;anchorUtc=a.fix.utc;held=display;shadow=radio;
+            auto& c=ride.coast;bool complete=c.n && c.n==ride.service.candidates;
+            partial=ref.run<0 && !complete;
+            n=ref.run>=0 || (partial && display.run>=0)?1:complete?c.n:0;
+            for(unsigned j=0;j<n;++j){auto& m=modes[j];m.key=ref.run>=0 || partial?display:c.keys[j];m.lag.fit(tt.plan(m.key),ride,a);
+                // A broad likelihood for the existing measurement ranking. Limit a tunnel vote to 2:1.
+                float diff=ref.run>=0 || partial?0:float(c.rank[j])-float(c.rank[0]);
+                m.weight=expf(-std::clamp(diff/600.f,0.f,6.f))*(sameRun(m.key,radio)?2.f:1.f);}
+        }
+        if(!n)return {};
+        if(!cached || now-checked>=1000){
+            checked=now;cached=true;envelope={};float weight=0,best=-1,ps=0,vs=0,clock=0;
+            Forecast centre[CoastKeys::Limit];float posVar[CoastKeys::Limit],speedVar[CoastKeys::Limit];bool motionClear=!partial;
+            const uint32_t age=now-a.at;
+            for(unsigned j=0;j<n;++j){auto& m=modes[j];const auto q=tt.plan(m.key);auto& f=centre[j];f=phase(tt,j,a,now);
+                if(!f.ok){if(sameRun(m.key,display))return {};motionClear=false;continue;}
+                float sigma=sqrtf((m.lag.at?m.lag.variance+DelayState::Drift*(a.fix.utc-m.lag.at):900.f)+DelayState::Drift*(age*.001f));
+                uint32_t dt=uint32_t(std::min(float(age),1000.f*sigma));
+                auto lo=phase(tt,j,a,now-dt),hi=phase(tt,j,a,now+dt);if(!lo.ok || !hi.ok)return {};
+                float ds=.5f*fabsf(hi.chain-lo.chain),dv=std::max(fabsf(f.speed-lo.speed),fabsf(f.speed-hi.speed));
+                posVar[j]=ds*ds;speedVar[j]=dv*dv;weight+=m.weight;clock+=m.weight*sigma;
+                if(sameRun(m.key,display) || (display.run<0 && best<m.weight)){winner=j;best=m.weight;}
+                if(f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
+                    int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120)motionClear=false;
+                if(m.weight>.15f && (lo.platform!=hi.platform || f.platform!=lo.platform))motionClear=false;
+            }
+            if(best<0 || !weight)return {};
+            for(unsigned j=0;j<n;++j){if(!centre[j].ok)continue;
+                float ds=centre[j].chain-centre[winner].chain,dv=centre[j].speed-centre[winner].speed;
+                if(display.run<0 && (fabsf(ds)>75 || fabsf(dv)>2.5f || centre[j].platform!=centre[winner].platform))return {};
+                ps+=modes[j].weight*(ds*ds+posVar[j]);vs+=modes[j].weight*(dv*dv+speedVar[j]);
+                if(modes[j].weight>.15f && centre[j].platform!=centre[winner].platform)motionClear=false;}
+            envelope={centre[winner],sqrtf(ps/weight),sqrtf(vs/weight),clock/weight,false};
+            envelope.speedKnown=motionClear && envelope.speedSpread<=6 && envelope.positionSpread<=2000;
+        }
+        auto result=envelope;
+        if(result.point.ok){result.point=phase(tt,winner,a,now);if(display.run<0)result.point.next=-1;}
+        return result;
+    }
+};
+}

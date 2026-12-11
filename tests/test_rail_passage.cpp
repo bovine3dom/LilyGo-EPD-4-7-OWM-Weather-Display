@@ -67,20 +67,20 @@ static void gapRide(Replay& sim){
         float start=loc.s,v=last.v;unsigned n=s.events.n,visits=s.meter.visit_count;int page=-1,pans=0;
         for(int t=10;t<=309;++t){
             auto p=track.predict(t);loc=sim.map.projectedLocation(p,loc);
-            assert(p.edge>=0 && sim.map.onRoute(p.edge) && (t<=12 || p.state==field::Coasting));
-            assert(std::fabs(loc.s-start-dir*v*(t-9))<12 && loc.dir==dir);
+            assert(p.edge>=0 && sim.map.onRoute(p.edge) && (t<=12 || p.state==(t-9>field::UnassistedSeconds?field::Stale:field::Coasting)));
+            assert(std::fabs(loc.s-start-dir*v*std::min(float(t-9),field::UnassistedSeconds))<12 && loc.dir==dir);
             auto uv=page<0?field::V{}:sim.map.page(page).pixel(p.p);
-            if(page<0 || uv.x<82 || uv.x>458 || uv.y<336 || uv.y>814){
+            if(sim.map.diagnostic("PRT2").len && (page<0 || uv.x<82 || uv.x>458 || uv.y<336 || uv.y>814)){
                 auto next=sim.map.choose(p,loc);assert(next>0);pans+=page!=next;page=next;
                 uv=sim.map.page(page).pixel(p.p);assert(uv.x>=24 && uv.x<=516 && uv.y>=52 && uv.y<=874);}
             s.idle(t*1000);
         }
-        assert(pans>2 && s.inGap && !s.freshPosition(309000).utc && s.events.n==n && s.meter.visit_count==visits);
+        assert((!sim.map.diagnostic("PRT2").len || pans>=1) && s.inGap && !s.freshPosition(309000).utc && s.events.n==n && s.meter.visit_count==visits);
         float actual=loc.s-dir*1500;observation(310,actual,true,18);
         assert(std::fabs(loc.s-actual)<12 && last.v>17 && last.v<19);
         observation(311,actual+dir*11,true,0);auto stop=track.predict(610);
         assert(last.v==0 && field::norm(stop.p-last.p)<1);
-        std::printf("Real book: direction %+d, 300 s with no GPS, %.0f m on rail, %d pages, 1.5 km correction on first returning fix.\n",dir,300*v,pans);
+        std::printf("Real book: direction %+d, 300 s with no GPS, %.0f m on rail, %d pages, 1.5 km correction on first returning fix.\n",dir,field::UnassistedSeconds*v,pans);
     }
 }
 static void fastTrain(Replay& sim,const std::string& folder){

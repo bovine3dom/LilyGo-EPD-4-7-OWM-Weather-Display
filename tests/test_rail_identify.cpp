@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Focused device-matcher tests: real samples, required vs optional calls, and a dense interchange.
 #include "../firmware/atlas_pro/src/train_picker.h"
-#include "../tools/ridebook/tunnel_forecast.hpp"
+#include "../tools/ridebook/rail_fusion.hpp"
 #include <cassert>
 #include <cstdio>
 #include <set>
@@ -125,4 +125,22 @@ static void sharedStops(){
     assert(s.service.candidates==18 && !s.coast.n && !scheduleCoast(crowded.tt,s,a,a.at+45000).ok);
     s=before(twins.tt);s.changeLine();assert(!at(45).ok && !s.coast.n);
 }
-int main(){sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+static void fusedMotion(){
+    Pack p({{Local},{Express,36060}});RideSession s;for(int t=0;t<=20;++t)fix(s,p.tt,t);
+    TunnelAnchor a{s.position,tick(20),0,0,100/3.6f};RailFusion bank;
+    assert(s.service.candidates==2 && s.service.guess.run==0 && s.reference().run<0);
+    uint32_t now=a.at+55000;auto local=bank.at(p.tt,s,a,now);
+    assert(local.point.ok && local.point.platform && local.point.chain==5000 && local.point.speed==0);
+    assert(!local.speedKnown && local.speedSpread>0); // the competing express can be moving
+    assert(s.useTrain(p.tt,{1,Date},now));auto express=bank.at(p.tt,s,a,now);
+    assert(!express.point.platform && express.point.chain>5000 && express.point.speed>0);
+    assert(s.useTrain(p.tt,{},now));assert(bank.at(p.tt,s,a,now).point.platform);
+    assert(s.meter.visit_count==0 && !s.events.n);
+    DelayState lag;lag.observation(10000,3600,12);lag.observation(10045,3597,80);
+    assert(fabsf(lag.seconds-3600)<1 && lag.variance>0);
+    float unchanged=lag.seconds;lag.observation(10045,0,1);assert(lag.seconds==unchanged);
+    Pack many(std::vector<Run>(18,{Local}));s={};for(int t=0;t<=20;++t)fix(s,many.tt,t);
+    assert(!s.coast.n);s.service.guess={0,Date};auto uncertain=RailFusion{}.at(many.tt,s,a,now);
+    assert(uncertain.point.platform && !uncertain.speedKnown);
+}
+int main(){fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

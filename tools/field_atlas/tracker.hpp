@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include "motion_horizon.hpp"
 
 namespace field {
 struct V { float x=0, y=0; };
@@ -197,7 +198,7 @@ public:
             return {last.p+last.velocity*dt,v>0?last.velocity*(1/v):V{1,0},age>3?0:v,-1,age>3?Stale:Free};
         }
         const auto& h=old[0];
-        double target=double(h.v)*(railMode?age:dt);
+        double target=double(h.v)*(railMode?std::min(age,UnassistedSeconds):dt);
         if(cursor.epoch!=last.t || target<cursor.walked)cursor={last.t,h.id,h.dir,h.s,0,false,false};
         auto& c=cursor;int cycleEdge=-1,cycleDir=0;double cycleAt=0;
         for(;;){
@@ -206,7 +207,7 @@ public:
             V u=delta*(1/len);double room=std::max(0.,c.dir>0?len-c.s:c.s),remaining=target-c.walked;
             if(c.fork || remaining<=room){
                 if(!c.fork){c.s+=c.dir*remaining;c.walked=target;}
-                State state=c.fork?(age>3?Stale:Fork):age>3 && (!railMode || !h.v)?Stale:
+                State state=age>UnassistedSeconds?Stale:c.fork?(age>3?Stale:Fork):age>3 && (!railMode || !h.v)?Stale:
                     age>3 || c.provisional || misses?Coasting:Tracked;
                 return {a+u*float(c.s),u*float(c.dir),c.fork || state==Stale?0:h.v,c.id,state};
             }
