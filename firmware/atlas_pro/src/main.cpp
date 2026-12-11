@@ -459,7 +459,7 @@ void splitTrip(uint32_t now){
 void scanTrains(uint32_t now,unsigned& sheet,bool first=false){
     if(!triedEnds){triedEnds=true;auto p=book.serviceEnds();if(!ends.open(p.p,p.len))Serial.println("RIDE service endpoints unavailable");}
     picker.update(regions,book,yearStart,size_t(yearEnd-yearStart),ends,sightings,timetable,trip,now,sheet,first,riderBetweenTables());
-    junctionCount=picker.sections>1 && picker.complete?int(picker.list.total):-1;
+    junctionCount=picker.sections>1 && picker.complete?int(picker.list.total):-1;flightChoices(now,true);
 }
 bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     const int cur=regions.active();auto key=train.key;
@@ -629,7 +629,8 @@ void recordRide(const badge::RideReading& r){
     float planChain=NAN;
     if(r.line==line && anchor.fix.utc && r.tick-anchor.at>3000 && !seat.independent() && !riderBetweenTables() && trip.displayTrain().run>=0){
         auto prior=railFusion.at(timetable,trip,anchor,r.tick);if(prior.point.ok)planChain=prior.point.chain;}
-    r.record(timetable,trip,line,&places);
+    unsigned eventCount=trip.events.n;uint32_t prevEvent=eventCount?trip.events.items[eventCount-1].utc:0,version=trip.revision;
+    r.record(timetable,trip,line,&places);if(trip.revision!=version){flightChoices(r.tick,false);flightStation(r.tick,eventCount,prevEvent);}
     if(r.line==line && r.sigma<=60 && r.sigma>=0){
         auto graph=netTrack?netTracker.predict(r.tick*.001f):tracker.predict(r.tick*.001f);ridebook::Visit stopped;
         bool at=trip.meter.current_stop(stopped) && trip.place.id==stopped.station && trip.lastAt==r.tick;

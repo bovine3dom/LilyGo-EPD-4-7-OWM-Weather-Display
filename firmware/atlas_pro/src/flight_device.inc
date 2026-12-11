@@ -32,7 +32,21 @@ void flightFix(const badge::RideReading& obs){if(!flight.enabled || flight.next>
 void flightRF(uint32_t now,int quality){if(!flight.enabled || flight.next>=flight.Capacity || replay.active() || (quality==lastLogQuality && now-logRfAt<10000))return;
     logRfAt=now;lastLogQuality=quality;auto r=flightBase(now,2);if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
     if(e.visible){r.x=lroundf(e.pose.p.x);r.y=lroundf(e.pose.p.y);r.predicted=speed10(e.pose.v);if(e.loc.s>=0)r.prior=lroundf(e.loc.s);}
+    if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
+    if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
     r.age=hasFix?now-lastFix:UINT32_MAX;flightAdd(r);}
+void flightChoices(uint32_t now,bool joint){
+    if(!flight.enabled || flight.next>=flight.Capacity || replay.active())return;
+    static uint32_t last[2]={},signature[2]={};unsigned n=std::min(3u,joint?picker.list.total:trip.coast.n);if(!n)return;
+    uint32_t sig=0;for(unsigned i=0;i<n;++i){auto row=joint?picker.row(i):nullptr;auto k=row?row->train.key:trip.coast.keys[i];int line=row?row->train.line:regions.active();sig=sig*16777619u+uint32_t(k.run+1)+uint32_t(line+1)*65536u+k.date;}
+    if(last[joint] && now-last[joint]<(sig==signature[joint]?60000u:12000u))return;
+    last[joint]=now;signature[joint]=sig;
+    for(unsigned i=0;i<n && flight.next<flight.Capacity;++i){auto row=joint?picker.row(i):nullptr;auto k=row?row->train.key:trip.coast.keys[i];
+        auto r=flightBase(now,joint?8:7);r.utc=trip.pickerPosition(now).utc;r.run=k.run;r.date=k.date;r.line=row?row->train.line:regions.active();r.x=i;r.y=row?row->rank:trip.coast.rank[i];
+        r.candidates=joint?picker.list.total:trip.service.candidates;flightAdd(r);}}
+void flightStation(uint32_t now,unsigned before,uint32_t lastUtc){if(!flight.enabled || flight.next>=flight.Capacity || replay.active())return;
+    for(unsigned i=0;i<trip.events.n;++i){auto e=trip.events.items[i];if(before && e.utc<=lastUtc)continue;
+        auto r=flightBase(now,6);r.utc=e.utc;r.station=e.station;if(e.departure)r.flags|=16;flightAdd(r);}}
 void flightStatus(bool arm){bool ok=arm?flight.arm():flight.resume();bool blank=!ok && flight.io.safe() && flight.blank(0,flight.Size);
     Serial.printf("RIDELOG state=%s rows=%u capacity=%u data_offset=0x%lx\n",ok?flight.next==flight.Capacity?"full":"recording":blank?"erased-disabled":"occupied-or-ineligible",flight.next,flight.Capacity,(unsigned long)(0x650000+flight.Data));
     if(arm && ok)flightEvent(millis(),3);
