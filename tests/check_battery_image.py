@@ -35,8 +35,12 @@ def main():
     a[b'ENDS']=(directory/'endpoints.bin').read_bytes();extra=0
     a[b'PLCS']=(directory/'places.bin').read_bytes();assert a[b'PLCS'] not in app
     a[b'RPLY']=(directory/'replay.bin').read_bytes();assert a[b'RPLY'] not in app
-    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS'),(b'BINS',b'ZBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'ZRIX'),(b'PATH',b'ZPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
+    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'DIDS'),(b'BINS',b'ZBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'ZRIX'),(b'PATH',b'ZPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
+        if new==b'DIDS':
+            v=bytearray(b[old]);assert len(v)%4==0
+            for i in range(4,len(v)):v[i]=(v[i]+v[i-4])&255
+            b[old]=bytes(v)
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
     for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','heights','portals','swiss','year','zones','scenic','lakes','terrain','close')]):

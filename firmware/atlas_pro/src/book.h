@@ -44,10 +44,11 @@ class Book {
             unsigned off=val<uint32_t>(e+4),len=val<uint32_t>(e+8);if(off<=bytes && len<=bytes-off)return {book_start+off,len};}
         return {};
     }
-    Part lookup(const char* plain,const char* compressed,size_t limit){
+    Part lookup(const char* plain,const char* compressed,size_t limit,unsigned delta=0){
         Part p=section(plain);if(p.p)return p;p=section(compressed);if(p.len<9)return {};
         unsigned n=val<uint32_t>(p.p);if(!n || n>limit)return {};auto b=static_cast<uint8_t*>(ps_malloc(n));
         if(!b || tinfl_decompress_mem_to_mem(b,n,p.p+4,p.len-4,TINFL_FLAG_PARSE_ZLIB_HEADER)!=n){free(b);return {};}
+        if(delta)for(unsigned i=delta;i<n;++i)b[i]+=b[i-delta];
         return {b,n}; // boot-lifetime, like the adjacency index
     }
 public:
@@ -63,7 +64,7 @@ public:
     Part stationPlaces(){return lookup("PLCS","ZPLC",512*1024);}
     Part serviceEnds(){return lookup("ENDS","ZEND",350000);}
     bool begin(){
-        vert=lookup("VERT","ZVRT",700000);edges=lookup("EDGE","ZEDG",800000);bins=lookup("BINS","ZBNS",100000);refs=lookup("EIDS","ZIDS",500000);proj=section("PROJ");
+        vert=lookup("VERT","ZVRT",700000);edges=lookup("EDGE","ZEDG",800000);bins=lookup("BINS","ZBNS",100000);refs=lookup("EIDS","DIDS",500000,4);if(!refs.p)refs=lookup("EIDS","ZIDS",500000);proj=section("PROJ");
         route=lookup("PATH","ZPTH",150000);pages=section("PRT2");images=section("IMGS");font=section("FONT");demo=section("DEMO");ridx=lookup("RIDX","ZRIX",150000);
         size_t n=vert.len/8,m=edges.len/9;
         if(!n || !m || !bins.len || !refs.len || route.len<24 || bool(pages.len)!=bool(images.len) || pages.len%sizeof(Page) || ridx.len/8+1!=route.len/12 || font.len!=95*16 || demo.len!=4 || proj.len!=32)return false;
