@@ -20,6 +20,7 @@ def run(tmp):
     test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
     test('field-radio','test_field_radio.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin'])
     test('field-fusion','test_field_trips.cpp',[APP/'travel.bin',APP/'year.bin'])
+    test('route-estimate','test_route_estimate.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin',tmp])
     test('choice','test_rail_identify.cpp',[])
     test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])
     test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin'])
@@ -42,6 +43,7 @@ def preview(tmp,dest):
     Image.open(tmp/'gps-replay-menu.pbm').save(dest/'scenic-menu.png')
     Image.open(tmp/'picker-ir26.pbm').save(dest/'picker-ir26.png')
     Image.open(tmp/'picker-ponente.pbm').save(dest/'picker-ponente.png')
+    Image.open(tmp/'ir26-priority.pbm').save(dest/'ir26-priority.png')
     Image.open(tmp/'rail-height-map.pbm').crop((0,896,540,960)).save(dest/'rail-height-footer.png')
 
 

@@ -50,16 +50,28 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
     if(age>21600000)return {};
     return {p,now-uint32_t(age),station,0,mps};
 }
-struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;};
+struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;};
+// Signed prior-predictive residuals. Use an actual receiver epoch only, before updating the ride.
+// A train can be predictably slow relative to its schedule: paceZ and speedZ answer different questions.
+struct Innovation {bool ok=false;float along=NAN,positionZ=NAN,speedDelta=NAN,speedZ=NAN,paceZ=NAN;};
+inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,int dir,float doppler){
+    const auto& f=prior.point;if(!f.ok || prior.pastEnd || !std::isfinite(chain) || chain<0 || !std::isfinite(sigma) || !(sigma>0) || (dir && f.dir!=dir))return {};
+    Innovation out;out.ok=true;out.along=(chain-f.chain)*f.dir;
+    out.positionZ=out.along/hypotf(prior.positionSpread,sigma);
+    if(std::isfinite(doppler) && doppler>=0){out.speedDelta=doppler-f.speed;
+        out.speedZ=out.speedDelta/hypotf(prior.speedSpread,1.f);
+        out.paceZ=(doppler-f.scheduleMps)/hypotf(std::max(2.f,.18f*f.scheduleMps),1.f);}
+    return out;
+}
 // A small bank of conditional trajectories on ONE measured line. A candidate is a whole dated train,
 // including running and platform phases. Keep the representative on one actual path through a station.
 class RailFusion {
-    struct Mode {RunKey key;DelayState lag;float weight=0;bool signalStop=false;};Mode modes[CoastKeys::Limit]{};
+    struct Mode {RunKey key;DelayState lag;float weight=0,pace=NAN;bool signalStop=false;};Mode modes[CoastKeys::Limit]{};
     uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{},shadow{};
     bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
     Forecast phase(const Timetable& tt,unsigned j,const TunnelAnchor& a,uint32_t now)const{
         auto& m=modes[j];auto q=tt.plan(m.key);float lag=m.lag.at?m.lag.seconds:NAN;
-        if(!m.signalStop)return forecast(q,a,now,lag);
+        if(!m.signalStop)return forecast(q,a,now,lag,m.pace);
         // A measured stand between calls has an unknown release time. E[min(hold,t)] for an
         // exponential hold is tau*(1-exp(-t/tau)). The derivative gives the moving probability.
         float age=(now-a.at)*.001f,moving=-expm1f(-age/90.f),wait=90.f*moving;
@@ -77,7 +89,7 @@ public:
             partial=ref.run<0 && !complete;
             n=ref.run>=0 || (partial && display.run>=0)?1:complete?c.n:0;
             for(unsigned j=0;j<n;++j){auto& m=modes[j];m.key=ref.run>=0 || partial?display:c.keys[j];m.lag.fit(tt.plan(m.key),ride,a);
-                auto plan=tt.plan(m.key);m.signalStop=a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
+                auto plan=tt.plan(m.key);m.pace=legPace(plan,a);m.signalStop=a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
                 for(unsigned i=0;m.signalStop && i<plan.n;++i)if(!(plan.flags(i)&2) && fabsf(a.fix.chain-plan.stop(i).chain)<=65)m.signalStop=false;
                 // A broad likelihood for the existing measurement ranking. Limit a tunnel vote to 2:1.
                 float diff=ref.run>=0 || partial?0:float(c.rank[j])-float(c.rank[0]);
@@ -86,7 +98,7 @@ public:
         if(!n)return {};
         if(!cached || now-checked>=1000){
             checked=now;cached=true;envelope={};float weight=0,best=-1,ps=0,vs=0,clock=0;
-            Forecast centre[CoastKeys::Limit];float posVar[CoastKeys::Limit],speedVar[CoastKeys::Limit];bool motionClear=!partial;
+            Forecast centre[CoastKeys::Limit];float posVar[CoastKeys::Limit],speedVar[CoastKeys::Limit];bool ended[CoastKeys::Limit]{},motionClear=!partial;
             const uint32_t age=now-a.at;
             for(unsigned j=0;j<n;++j){auto& m=modes[j];const auto q=tt.plan(m.key);auto& f=centre[j];f=phase(tt,j,a,now);
                 if(!f.ok){if(sameRun(m.key,display))return {};motionClear=false;continue;}
@@ -97,11 +109,17 @@ public:
                 auto lo=phase(tt,j,a,now-dt),hi=phase(tt,j,a,now+dt);
                 if(!lo.ok || !hi.ok){lo=hi=f;motionClear=false;}
                 float ds=.5f*fabsf(hi.chain-lo.chain),dv=std::max(fabsf(f.speed-lo.speed),fabsf(f.speed-hi.speed));
-                float runningNoise=f.platform?0:std::max(2.f,.18f*f.speed)*std::min(1.f,age/30000.f);
-                posVar[j]=ds*ds;speedVar[j]=dv*dv+runningNoise*runningNoise;weight+=m.weight;clock+=m.weight*sigma;
+                float sec=age*.001f,runSigma=std::max(2.f,.18f*f.scheduleMps);
+                // A sustained mismatch makes the release time of a restriction uncertain.
+                if(!f.platform && std::isfinite(m.pace))runSigma=hypotf(runSigma,.5f*fabsf(m.pace-f.scheduleMps)*std::max(0.f,1-sec/180));
+                float runningNoise=f.platform?0:runSigma*std::min(1.f,sec/30);
+                float spread=runningNoise*std::min(sec,90.f);
+                posVar[j]=ds*ds+a.sigma*a.sigma+spread*spread;speedVar[j]=dv*dv+runningNoise*runningNoise+1;weight+=m.weight;clock+=m.weight*sigma;
                 if(sameRun(m.key,display) || (display.run<0 && best<m.weight)){winner=j;best=m.weight;}
                 if(f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
-                    int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120)motionClear=false;
+                    int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120){motionClear=false;ended[j]=true;
+                    // The timetable path ends here. The train could have continued into another section.
+                    float beyond=float(int64_t(a.fix.utc)+age/1000-q.arr(q.n-1)-f.delay-120)*12;posVar[j]+=beyond*beyond;}
                 if(m.weight>.15f && (lo.platform!=hi.platform || f.platform!=lo.platform))motionClear=false;
             }
             if(best<0 || !weight)return {};
@@ -111,7 +129,10 @@ public:
                 ps+=modes[j].weight*(ds*ds+posVar[j]);vs+=modes[j].weight*(dv*dv+speedVar[j]);
                 if(modes[j].weight>.15f && centre[j].platform!=centre[winner].platform)motionClear=false;}
             envelope={centre[winner],sqrtf(ps/weight),sqrtf(vs/weight),clock/weight,false};
-            envelope.speedKnown=motionClear && envelope.speedSpread<=6 && envelope.positionSpread<=2000;
+            envelope.pastEnd=ended[winner];
+            if(modes[winner].lag.at)envelope.measuredLag=modes[winner].lag.seconds;
+            envelope.speedKnown=motionClear && envelope.speedSpread<=std::max(6.f,.30f*centre[winner].speed);
+            // A broad position on one long running leg can still have a useful speed.
         }
         auto result=envelope;
         if(result.point.ok){result.point=phase(tt,winner,a,now);if(display.run<0)result.point.next=-1;}

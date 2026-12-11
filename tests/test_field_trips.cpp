@@ -101,7 +101,11 @@ int main(int argc,char** argv){
     late.events={};late.events.add({q.stop(0).id,uint32_t(q.dep(0)+3600),true});late.lastUtc=early.fix.utc;
     auto half=bank.at(tt,late,early,tick+1800000);auto hour=bank.at(tt,late,early,tick+3600000);
     assert(half.point.ok && hour.point.ok && fabsf(hour.point.chain-half.point.chain)>10000);
-    assert(hour.clockSpread>half.clockSpread && hour.clockSpread>=60 && abs(hour.point.delay-3600)<=2);
+    // Timing history stays an hour late. The initial Doppler residual changes the projected
+    // arrival by the integral of its 30 s ramp; later running legs keep their published duration.
+    float gained=(early.mps-firstSpeed)*LegSpeed::Fast*.5f/firstSpeed;
+    assert(hour.clockSpread>half.clockSpread && hour.clockSpread>=60 && fabsf(hour.measuredLag-3600)<=2);
+    assert(fabsf(hour.point.delay-(3600-gained))<=2);
     // A real zero speed far from a station has a short lifetime too. The schedule remains informative.
     auto held=early;held.mps=0;RailFusion stopModel;auto justStopped=stopModel.at(tt,late,held,tick);
     auto delayed=stopModel.at(tt,late,held,tick+60000),released=stopModel.at(tt,late,held,tick+330000);

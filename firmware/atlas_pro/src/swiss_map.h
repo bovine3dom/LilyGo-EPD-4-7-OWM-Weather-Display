@@ -72,9 +72,28 @@ inline void scaleNorth(CardInk& c,const Page& p){
     for(int i=-9;i<=9;++i){int a=x+int(lroundf(u*i)),b=y+int(lroundf(v*i));c.box(a,b,2,2);
         if(i>=2){int half=(10-i)/2;for(int j=-half;j<=half;++j)c.box(a+int(lroundf(-v*j)),b+int(lroundf(u*j)),1,1);}}
 }
-struct SheetStats {unsigned lines=0,names=0,summits=0,water=0,contours=0,tiles=0;};
+struct SheetStats {unsigned lines=0,names=0,summits=0,water=0,contours=0,tiles=0,calls=0;};
+constexpr unsigned ServiceStop=4;
+struct ServiceLabels {
+    const ridebook::Timetable* tt=nullptr;ridebook::RunPlan plan{};int focus=0;
+    template<class F> void visit(F label)const{
+        if(!tt || !plan.n)return;
+        auto put=[&](int i){if(unsigned(i)>=plan.n || (plan.flags(i)&2))return;
+            auto& a=plan.stop(i);auto name=tt->name(a.id);if(!name || !*name)return;
+            label(field::V{a.east,a.north},ServiceStop,255u,(const uint8_t*)name,std::min<size_t>(39,strlen(name)));};
+        int first=std::clamp(focus,0,int(plan.n)-1);put(first);
+        for(int d=1;d<int(plan.n);++d){put(first+d);put(first-d);}
+    }
+};
+inline int nextMapCall(const ridebook::RunPlan& q,float chain,int prediction){
+    if(!q.n)return 0;
+    if(unsigned(prediction)<q.n)return prediction;
+    int d=q.stop(q.n-1).chain>=q.stop(0).chain?1:-1;
+    for(unsigned i=0;i<q.n;++i)if(!(q.flags(i)&2) && (chain<0 || d*(q.stop(i).chain-chain)>=-65))return int(i);
+    return int(q.n-1);
+}
 inline bool overlaps(HitRect a,HitRect b){return a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;}
-// Names on disk are in placement order: settlements, stations, then summits by spot height.
+// Place the service calls first. The ordinary map supplies settlements, stations and summits.
 // Keep accepted text and symbols separate so another label can use a gap between them.
 template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed){
     SheetInk ink{c};HitRect occupied[130];Point peaks[64];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;
@@ -90,33 +109,38 @@ template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Pa
             (p.scale>22 && kind==1 && rank<163) || (!country && p.scale>=12 && out.names>=23))))return;
         auto uv=p.pixel(a);if(uv.x<4 || uv.x>535 || uv.y<4 || uv.y>safe-4)return;
         for(unsigned i=0;i<out.names;++i)if(lengths[i]==n && !memcmp(shown[i],s,n))return;
-        int h=kind==0 && !country?24:16,w=h/2*int(n)+4;
+        bool call=kind==ServiceStop;
+        int preferred=(kind==0 || call) && !country && (!call || n<=27)?24:16;
         int x=int(lroundf(uv.x)),y=int(lroundf(uv.y));
         if(kind==2 && p.scale>=12){for(unsigned i=0;i<out.summits;++i){int dx=x-peaks[i].x,dy=y-peaks[i].y;
             if(dx*dx+dy*dy<90*90)return;}} // One legible summit slot per neighbourhood at this zoom.
-        HitRect mark=kind==2?HitRect{x-6,y-6,13,12}:!kind && p.scale<65?HitRect{x-4,y-4,9,9}:
+        HitRect mark=kind==2?HitRect{x-6,y-6,13,12}:call || (!kind && p.scale<65)?HitRect{x-4,y-4,9,9}:
                      country?HitRect{x-1,y-1,3,3}:HitRect{};
         if(mark.w && !clear(mark))return;
-        const HitRect spots[]={{kind==3?x-w/2:x+8,y-h/2-2,w,h+4},{x-8-w,y-h/2-2,w,h+4},{x-w/2,y-10-h,w,h+4},{x-w/2,y+8,w,h+4},
-                               {x+9,y-12-h,w,h+4},{x+9,y+10,w,h+4},{x-w-9,y-12-h,w,h+4},{x-w-9,y+10,w,h+4}};
-        for(auto r:spots)if(clear(r)){
-            shown[out.names]=s;lengths[out.names]=n;
-            occupied[used++]=p.scale>=12?HitRect{r.x-4,r.y-7,r.w+8,r.h+14}:r;
-            if(mark.w){occupied[used++]=mark;if(kind==2){ink.summit(x,y);peaks[out.summits++]={x,y};}
-                else if(country)c.box(mark.x,mark.y,mark.w,mark.h);
-                else ink.station(x,y);}
-            char name[40];memcpy(name,s,n);name[n]=0;
-            if(kind==2 && p.scale>=12)ink.white(r.x,r.y,r.w,r.h);else ink.halo(r.x+2,r.y+2,h,name);
-            c.text(r.x+2,r.y+2,h,name,r.x+r.w-2);
-            ++out.names;placed(kind,r,mark,name);break;
+        // Leave the 16-pixel train marker clear when it sits at its stop.
+        for(int h=preferred;h>=(call?16:preferred);h-=8){int w=h/2*int(n)+4,pad=call?18:8;
+            const HitRect spots[]={{kind==3?x-w/2:x+pad,y-h/2-2,w,h+4},{x-pad-w,y-h/2-2,w,h+4},{x-w/2,y-(call?pad+4:10)-h,w,h+4},{x-w/2,y+pad,w,h+4},
+                                   {x+pad+1,y-pad-4-h,w,h+4},{x+pad+1,y+pad+2,w,h+4},{x-w-pad-1,y-pad-4-h,w,h+4},{x-w-pad-1,y+pad+2,w,h+4}};
+            for(auto r:spots)if(clear(r)){
+                shown[out.names]=s;lengths[out.names]=n;
+                occupied[used++]=p.scale>=12?HitRect{r.x-4,r.y-7,r.w+8,r.h+14}:r;
+                if(mark.w){occupied[used++]=mark;if(kind==2){ink.summit(x,y);peaks[out.summits++]={x,y};}
+                    else if(country && !call)c.box(mark.x,mark.y,mark.w,mark.h);
+                    else ink.station(x,y);}
+                char name[40];memcpy(name,s,n);name[n]=0;
+                if(call || (kind==2 && p.scale>=12))ink.white(r.x,r.y,r.w,r.h);else ink.halo(r.x+2,r.y+2,h,name);
+                c.text(r.x+2,r.y+2,h,name,r.x+r.w-2);
+                ++out.names;out.calls+=call;placed(kind,r,mark,name);return;
+            }
         }
     });
 }
-template<class F> void mapNames(const SwissGraph& g,const Page& p,const LakeShapes* lakes,F label){
+template<class F> void mapNames(const SwissGraph& g,const Page& p,const LakeShapes* lakes,F label,const ServiceLabels& service={}){
+    service.visit(label);
     bool water=false;auto names=[&](){if(lakes)lakes->labels(p,label);water=true;};
     g.labels([&](field::V a,unsigned k,unsigned rank,const uint8_t* s,unsigned n){if(k==2 && !water)names();label(a,k,rank,s,n);});if(!water)names();
 }
-inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false,Terrain* dem=nullptr,LakeShapes* lakes=nullptr,CloseRelief* close=nullptr){
+inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false,Terrain* dem=nullptr,LakeShapes* lakes=nullptr,CloseRelief* close=nullptr,const ServiceLabels& service={}){
     c.clear();SheetInk ink{c};SheetStats out{};
     if(!g.ready())return out;
     bool country=p.scale>=160;
@@ -156,7 +180,9 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
     railPass(false);
     if(!fast && p.scale<12)g.labels([&](field::V a,unsigned k,unsigned,const uint8_t*,unsigned){if(!k){auto u=p.pixel(a);
         if(u.x>=4 && u.x<536 && u.y>=4 && u.y<MapRows-TripRows-4)ink.station(int(lroundf(u.x)),int(lroundf(u.y)));}});
-    if(!fast)sheetLabels([&](auto label){mapNames(g,p,polygons?lakes:nullptr,label);},c,p,detached,out,[](unsigned,HitRect,HitRect,const char*){});
+    if(!fast || service.plan.n)sheetLabels([&](auto label){
+        if(fast)service.visit(label);else mapNames(g,p,polygons?lakes:nullptr,label,service);
+    },c,p,detached,out,[](unsigned,HitRect,HitRect,const char*){});
     if(detached)ink.locator();
     scaleNorth(c,p);return out;
 }

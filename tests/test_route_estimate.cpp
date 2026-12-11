@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Replay the production estimator and map placer on the same dated IR26 run.
+#include "../firmware/atlas_pro/src/field_trips.h"
+#include "../firmware/atlas_pro/src/swiss_map.h"
+#include "../firmware/atlas_pro/src/fusion_log.h"
+#include "../tools/ridebook/rail_radio.hpp"
+#include "portrait_preview.h"
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <vector>
+using namespace ridebook;
+using namespace badge;
+static std::vector<uint8_t> bytes(const char* path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
+static void integrals(){
+    for(float speed:{0.f,3.f,15.f,80.f,NAN})for(float pace:{2.f,50.f,NAN}){
+        LegSpeed v(25,speed,pace);
+        for(float t:{.01f,3.f,29.9f,30.f,40.f,119.f,120.f,500.f}){
+            auto p=v.at(t);assert(p.mps>=0 && fabsf(v.timeTo(p.metres)-t)<.003f);
+            assert(fabsf((v.at(t+.05f).metres-v.at(t-.005f).metres)/.055f-p.mps)<.12f);
+        }
+        assert(v.at(121).mps==25);
+    }
+    for(bool launch:{false,true})for(bool brake:{false,true}){
+        auto a=fullLeg(12000,500,0,launch,brake),b=fullLeg(12000,500,500,launch,brake);
+        assert(a.metres==0 && fabsf(b.metres-12000)<.01f && (!launch || a.mps==0) && (!brake || b.mps==0));}
+}
+static void history(){
+    FusionLog log;std::vector<uint32_t> seen;auto publish=[&](auto& r){seen.push_back(r.ms);};
+    FusionLog::Row r{UINT32_MAX-2000,1000,1,7,false,15,14,24,{true,2,.1f,1,.4f,-.5f}};
+    log.add(r,publish);++r.ms;log.add(r,publish);assert(seen.size()==1);
+    r.residual.paceZ=-4;log.add(r,publish);++r.ms;log.add(r,publish);assert(seen.size()==2);
+    for(unsigned i=0;i<38;++i){r.age=12000;r.ms+=13000;log.add(r,publish);}
+    std::vector<uint32_t> saved;log.each([&](auto& s){saved.push_back(s.ms);});
+    assert(saved.size()==FusionLog::Limit && saved.back()==r.ms && saved[1]-saved[0]==13000);
+}
+static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const RailPortals& map,int line){
+    unsigned from=to-1;int dir=q.stop(to).chain>q.stop(from).chain?1:-1;
+    float span=fabsf(q.stop(to).chain-q.stop(from).chain);float mean=span/float(q.arr(to)-q.dep(from));
+    uint32_t tick=UINT32_MAX-12345,utc=uint32_t(q.dep(from)+145+180); // measured three minutes late
+    float s=q.stop(from).chain+dir*145*mean;
+    // The last minute contained a sustained restriction AND an independent Doppler speed.
+    TunnelAnchor a{{utc,s,dir,0},tick,0,0,8,7};Trail track;
+    for(unsigned t=0;t<=60;++t)track.sample({utc-60+t,s-dir*(60-t)*8,dir,0},28.8f,tt.anchors,tt.stations);
+    a.paceFrom=paceOrigin(track,a.fix);assert(fabsf(legPace(q,a)-8)<.01f);
+    auto bad=a;bad.paceFrom.chain=q.stop(from).chain-dir*10;assert(!std::isfinite(legPace(q,bad)));
+    track.interrupt();assert(!paceOrigin(track,a.fix).utc);
+    RideSession ride;ride.started=true;ride.selected=key;ride.lastUtc=utc;
+    // An older call says the train used to be much later. It cannot change the leg's cruising speed.
+    ride.events.add({q.stop(from-1).id,uint32_t(q.dep(from-1)+420),true});
+    RailFusion bank;auto at=[&](unsigned seconds){return bank.at(tt,ride,a,tick+seconds*1000);};
+    auto start=at(0),shortGap=at(30),two=at(120),five=at(300);
+    assert(start.point.ok && start.point.speed==8 && start.positionSpread>=7);
+    assert(shortGap.point.speed>8 && shortGap.point.speed<mean && fabsf(two.point.speed-mean)<.01f && five.point.speed==two.point.speed);
+    for(float lag:{-1000.f,0.f,600.f}){auto test=forecast(q,a,tick+180000,lag,8);
+        assert(test.ok && test.speed==mean && fabsf(test.chain-at(180).point.chain)<1);}
+    auto missing=a;missing.mps=NAN;missing.paceFrom={};assert(forecast(q,missing,tick+2000).speed==mean);
+    // Two hidden trajectories share precisely the same past. One clears the restriction 45 s
+    // later, accelerates at 0.65 m/s², and runs. The other remains restricted all five minutes.
+    float trueS=s,slowS=s,v=8;
+    for(int t=1;t<=300;++t){if(t>45)v=std::min(mean,v+.65f);trueS+=dir*v;slowS+=dir*8;}
+    auto early=innovation(five,trueS,7,dir,v),slow=innovation(five,slowS,7,dir,8);
+    auto expectedSlow=innovation(start,s,7,dir,8);
+    assert(early.ok && slow.ok && slow.along<-1000 && slow.speedZ<-2 && fabsf(early.speedZ)<.01f);
+    assert(fabsf(expectedSlow.speedZ)<.01f && expectedSlow.paceZ<-2 && !innovation(five,s,7,-dir,8).ok);
+    assert(!std::isfinite(innovation(five,s,7,dir,NAN).speedZ) && !ride.events.items[1].utc && ride.meter.visit_count==0);
+    assert(fabsf(five.point.chain-trueS)<fabsf(s+dir*8*300-trueS));
+    std::printf("IR26 withheld synthetic speed: entry %.0f, +30 s %.0f, +120 s %.0f, +300 s %.0f km/h. At +300 s: released error %.0f m; still restricted %.0f m, speed innovation %+.1f sigma.\n",
+        start.point.speed*3.6f,shortGap.point.speed*3.6f,two.point.speed*3.6f,five.point.speed*3.6f,early.along,slow.along,slow.speedZ);
+    // Field cross-check: only the entry RF observation seeds the hypothetical portal anchor.
+    // The independent EXIT RF transition on Dec 11 bounded the blackout duration at 571..591 s.
+    RailPortals::Span bore{};for(unsigned i=0;i<map.count(line);++i){auto z=map.span(line,i);
+        if(z.kind==RailPortals::Bore && z.lo>=std::min(q.stop(to).chain,q.stop(from).chain) && z.hi<=std::max(q.stop(to).chain,q.stop(from).chain) && z.hi-z.lo>bore.hi-bore.lo)bore=z;}
+    assert(bore.hi-bore.lo>14000);TunnelAnchor portal{{uint32_t(q.dep(from)+50),dir>0?bore.lo:bore.hi,dir,0},tick,0,0,NAN};
+    unsigned exit=0;for(;exit<700;++exit){auto f=forecast(q,portal,tick+exit*1000);assert(f.ok);
+        if(dir*(f.chain-(dir>0?bore.hi:bore.lo))>=0)break;}
+    assert(exit>=571 && exit<=591);std::printf("Gotthard portal-to-portal prediction %u s; independent recorded RF interval 571..591 s.\n",exit);
+}
+static void labels(Book& book,const SwissGraph& g,Timetable& tt,RunKey k,const RunPlan& q,unsigned station,const char* dest,const std::filesystem::path& app){
+    auto a=q.stop(station);const char* name=tt.name(a.id);assert(std::string(name)=="Airolo");
+    RideSession rider;rider.service.guess=k;assert(sameRun(rider.displayTrain(),k) && rider.reference().run<0);
+    std::vector<uint8_t> plane(field::Plane+32,0xad);CardInk ink{plane.data()+16,{}};
+    const char* font[]={"FONT","F024","F032"},*ext[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;++i)ink.faces[i]={book.diagnostic(font[i]).p,book.diagnostic(ext[i]).p};
+    for(bool chosen:{false,true})for(float scale:{4.f,40.f,515.f}){
+        if(chosen)rider.selected=k;
+        Page p{int(a.east),int(a.north),scale,.6f,.8f,0,0,0,0};
+        ServiceLabels calls{&tt,tt.plan(rider.displayTrain()),nextMapCall(q,a.chain,int(station))};
+        auto stats=drawSwiss(g,ink,p,true,false,nullptr,nullptr,nullptr,calls);assert(stats.calls);
+        if(!chosen && scale==40){auto core=bytes((app/"terrain.bin").c_str()),shores=bytes((app/"lakes.bin").c_str()),fine=bytes((app/"close.bin").c_str());
+            Terrain ground;LakeShapes lakes;CloseRelief close;
+            assert(ground.core.open({core.data(),core.size(),nullptr}) && lakes.open(shores.data(),shores.size()) && close.open(fine.data(),fine.size()));
+            auto detail=drawSwiss(g,ink,p,true,false,&ground,&lakes,&close,calls);assert(detail.calls && detail.tiles);
+            std::vector<uint8_t> frame(field::Plane);field::Marker marker(ink.fb,frame.data(),MapRows-TripRows,540);
+            marker.move(MapRows/2,539-270,-1,false);preview::save(frame.data(),dest,"ir26-priority");}
+        auto gesture=drawSwiss(g,ink,p,true,true,nullptr,nullptr,nullptr,calls);assert(gesture.calls && gesture.names==gesture.calls);
+        std::vector<HitRect> occ={{4,4,125,28},Locate};std::vector<std::string> seen;SheetStats placed;
+        sheetLabels([&](auto f){calls.visit(f); // Collide ordinary marks and names with the next stop.
+            f(field::V{a.east,a.north},2u,255u,(const uint8_t*)"Peak",4);mapNames(g,p,nullptr,f);},ink,p,true,placed,
+            [&](unsigned kind,HitRect r,HitRect m,const char* text){if(seen.empty()){
+                    assert(kind==ServiceStop && text==std::string(name));
+                    assert(!overlaps(r,{270-16,MapRows/2-16,33,33}));}
+                assert(r.x>=3 && r.x+r.w<=537 && r.y+r.h<=MapRows-TripRows-3);
+                for(auto slot:{r,m})if(slot.w){for(auto b:occ)assert(!overlaps(b,slot));occ.push_back(slot);}
+                seen.emplace_back(text);});
+        assert(std::count(seen.begin(),seen.end(),name)==1 && std::count(seen.begin(),seen.end(),"Peak")==0);
+        for(int i=0;i<16;++i)assert(plane[i]==0xad && plane[field::Plane+16+i]==0xad);
+    }
+    std::puts("Guessed and pinned IR26: Airolo takes the first slot at close, terrain and country scales; control and footer bounds clear.");
+}
+int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;assert(book.begin());
+    auto travel=bytes(argv[1]),swiss=bytes(argv[2]),index=bytes(argv[3]);FieldTrips fields;SwissGraph graph;
+    assert(fields.begin(travel.data(),travel.size()) && graph.begin(swiss.data(),swiss.size()));RailPortals portals;
+    assert(portals.open(index.data(),index.size(),record_crc(travel.data(),travel.size()),record_crc(swiss.data(),swiss.size()),fields.count()));
+    for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Gotthard mountain"){
+        Timetable tt;assert(fields.open(i,tt,nullptr,0));for(int j=0;*tt.label(j);++j)if(std::string(tt.label(j))=="IR26 2319"){
+            RunKey key{j,20261211};auto q=tt.plan(key);for(unsigned n=2;n+1<q.n;++n)if(std::string(tt.name(q.stop(n).id))=="Airolo"){
+                speeds(tt,key,q,n,portals,i);labels(book,graph,tt,key,q,n,argv[4],std::filesystem::path(argv[1]).parent_path());return 0;}}}
+    return 1;
+}

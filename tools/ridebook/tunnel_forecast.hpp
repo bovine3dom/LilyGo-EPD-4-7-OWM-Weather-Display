@@ -1,15 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "ride_session.hpp"
+#include "leg_speed.hpp"
 namespace ridebook {
 // Only receiver measurements create anchors. Forecasts are for the display.
-struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=0;};
-struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;};
+struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=NAN,sigma=12;Position paceFrom{};};
+// Keep a real earlier position from the same uninterrupted run of fixes. Gaps, duplicates and
+// station clusters supply no running pace. Snapshot it before the recorder goes idle.
+inline Position paceOrigin(const Trail& trail,Position p){
+    if(p.stationOnly || !p.dir || !trail.first.utc || trail.last.utc!=p.utc)return {};
+    Position best;auto offer=[&](Position x){if(x.utc>=trail.first.utc && x.dir==p.dir && !x.stationOnly &&
+        x.utc<=p.utc && p.utc-x.utc>=15 && p.utc-x.utc<=120 && (!best.utc || x.utc<best.utc))best=x;};
+    offer(trail.first);for(unsigned j=0;j<trail.n;++j)offer(trail.points[j]);return best;
+}
+inline float legPace(const RunPlan& q,const TunnelAnchor& a){
+    auto old=a.paceFrom;auto p=a.fix;if(!old.utc || !p.dir || old.dir!=p.dir || old.utc>=p.utc ||
+        p.utc-old.utc<15 || p.utc-old.utc>120 || a.station || p.stationOnly)return NAN;
+    float distance=(p.chain-old.chain)*p.dir,pace=distance/float(p.utc-old.utc);
+    if(distance<std::max(40.f,3*a.sigma) || pace>130)return NAN;
+    for(unsigned i=1;i<q.n;++i){auto from=q.stop(i-1).chain,to=q.stop(i).chain;
+        if((old.chain-from)*p.dir>=0 && (to-p.chain)*p.dir>=0 && !((q.flags(i-1)|q.flags(i))&1))return pace;}
+    return NAN;
+}
+struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;float scheduleMps=0;};
 inline int dwell(const RunPlan& q,unsigned i){
     if(i+1==q.n || q.flags(i)&2)return 0;
     int printed=int(q.dep(i)-q.arr(i));return printed?printed:(q.flags(i)&4)?0:60;
 }
-inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag=NAN){
+inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag=NAN,float pace=NAN){
     Forecast out;
     if(q.n<2 || !a.fix.utc || !q.active(a.fix.utc) || q.typical || !std::isfinite(a.fix.chain) || a.mps<0)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -21,7 +39,7 @@ inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,flo
         if(dir*(s-q.stop(j).chain)>=0)i=j;
     }
     if(i<0 || (a.mps<1 && !platform) || (a.fix.stationOnly && !platform))return out;
-    float t=(now-a.at)*.001f,used=0,vel=a.mps;
+    float t=(now-a.at)*.001f,used=0;
     bool firstLeg=true;
     auto arrival=[&](unsigned next,float eta){
         // Report the next passenger call. A timing point can end a leg without a dwell.
@@ -31,31 +49,31 @@ inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,flo
     for(;unsigned(i)<q.n;++i){
         out={true,platform,s,0,dir,-1,0,platform?q.stop(i).id:0u};
         if(unsigned(i+1)==q.n){arrival(i,used);return out;}
+        bool launch=platform;
         if(platform){
             float remaining=float(std::max(0,dwell(q,i)-int(used==0 && a.station==q.stop(i).id?a.observed:0)));
             if(!(q.flags(i)&6))remaining=std::max(remaining,float(q.dep(i)-a.fix.utc)-used);
-            if(firstLeg && std::isfinite(lag) && used==0)remaining=std::max(remaining,float(q.dep(i)-a.fix.utc)+lag);
+            // An old delay estimate can refine a departure inside the dwell window. A fresh
+            // platform observation bounds that window, even if the train has made up time.
+            if(firstLeg && !a.station && !a.observed && std::isfinite(lag) && q.dep(i)>q.arr(i)){
+                float expected=float(q.dep(i)-a.fix.utc)+lag;
+                remaining=std::max(float(std::max<int64_t>(0,q.dep(i)-a.fix.utc)),std::clamp(expected,0.f,float(dwell(q,i))));}
             if(t<used+remaining){arrival(i+1,used+remaining+float(q.arr(i+1)-q.dep(i)));return out;}
-            used+=remaining;vel=0;platform=false;
+            used+=remaining;platform=false;
         }
         float span=dir*(q.stop(i+1).chain-q.stop(i).chain),distance=dir*(q.stop(i+1).chain-s);
         auto runtime=q.arr(i+1)-q.dep(i);
         if(!(span>0) || runtime<=0 || ((q.flags(i)|q.flags(i+1))&1))return {};
-        float mean=span/float(runtime),dur=std::max(.01f,distance/mean);
-        if(firstLeg && !used && distance>0 && std::isfinite(lag)){
-            // Keep the measured position at the anchor. Adjust arrival using independently estimated delay.
-            float eta=float(q.arr(i+1)-a.fix.utc)+lag;
-            dur=std::clamp(eta,std::max(.01f,.55f*dur),std::max(.01f,2.f*dur));mean=distance/dur;
-        }
+        float mean=span/float(runtime);bool anchored=firstLeg && !launch;
+        LegSpeed running(mean,a.mps,pace);float dur=anchored?running.timeTo(distance):float(runtime);
         firstLeg=false;
         if(t<used+dur){
-            float dt=t-used,u=dt/dur,tau=std::min(18.f,.25f*dur),ex=expf(-dt/tau);
-            float dv=std::isfinite(vel)?std::clamp(vel,0.f,2*mean)-mean:0.f;
-            out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(mean*dt+dv*tau*(1-ex)*(1-u),0.f,distance);
-            out.speed=std::max(0.f,mean+dv*(ex*(1-u)-tau*(1-ex)/dur));
+            float dt=t-used;auto p=anchored?running.at(dt):fullLeg(span,dur,dt,launch,!(q.flags(i+1)&2));
+            out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
+            out.speed=p.mps;out.scheduleMps=anchored?mean:p.mps;
             arrival(i+1,used+dur);return out;
         }
-        used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);vel=mean;
+        used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);
     }
     return {};
 }

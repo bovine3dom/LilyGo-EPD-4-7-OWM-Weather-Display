@@ -12,7 +12,7 @@
 #include <new>
 #include "font_check.h"
 #include "ride_fix.h"
-#include "../../../tools/ridebook/rail_fusion.hpp"
+#include "fusion_log.h"
 #include "../../../tools/ridebook/rail_radio.hpp"
 #include "../../../tools/ridebook/through_selection.hpp"
 #include "gps_replay.h"
@@ -79,6 +79,11 @@ View pickerParent=View::Trip;char clockLine[6]={},paintedClock[6]={};uint32_t cl
 ridebook::TunnelAnchor anchor{};ridebook::RailFusion railFusion;badge::TripStrip strip;char tripLine[66]={},paintedTrip[66]={};bool twoRows=false;uint32_t stripAt=0,stripVersion=0,touchAt=0;
 bool pressed=false,rawButton=false,rail=false;int baud=9600,current=-1,reverseCount=0;char prevStatus[68]={};
 bool resumeCamera=false;badge::LineMotion motion;
+ridebook::RunKey inkTrain{};uint64_t inkTable=0;int inkCall=-1;badge::FusionLog fusionLog;
+void printInnovation(const badge::FusionLog::Row& r){auto& z=r.residual;
+    Serial.printf("INNOV ms=%lu line=%d run=%d platform=%d age_ms=%lu obs_mps=%.1f pred_mps=%.1f plan_mps=%.1f ds_m=%.0f s_z=%.1f dv_mps=%.1f v_z=%.1f pace_z=%.1f\n",
+        (unsigned long)r.ms,r.line,r.run,r.platform,(unsigned long)r.age,r.observed,r.predicted,r.planned,z.along,z.positionZ,z.speedDelta,z.speedZ,z.paceZ);
+}
 using Trace=badge::PowerTrace<720>;Trace* trace=nullptr;badge::Work work;badge::Bench bench;uint32_t traceAt=0;int panelGood=-1;
 uint32_t sleepCount=0,bootId=0;volatile bool wakePressed=false;
 badge::OffPage offAlert=badge::OffPage::Battery,offDrawn=badge::OffPage::Unknown;
@@ -177,12 +182,35 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
         if(changed)Serial.printf("RIDE tunnel pairs=%u candidates=%u vote=%s\n",radioTrack.pairs(),unsigned(trip.service.candidates),k.run<0?"--":timetable.label(k.run));
     }
 }
+struct MapEstimate {
+    field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false;
+};
+MapEstimate positionAt(uint32_t now){
+    MapEstimate e;e.loc=live;if(!hasFix || lowPower)return e;
+    bool region=regions.active()>=0,gap=now-lastFix>3000;
+    e.pose=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
+    if(!netTrack && e.pose.state==field::Coasting)e.loc=book.projectedLocation(e.pose,e.loc);
+    e.source=gap?"track-coast":"receiver";e.speedKnown=e.pose.state==field::Coasting;
+    if((region || !netTrack) && (anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150)))
+        e.train=railFusion.at(timetable,trip,anchor,now);
+    auto& f=e.train.point;
+    if(gap && f.ok){e.loc={f.chain,f.dir,0};e.pose=region?regions.pose(regions.active(),f.chain,f.dir,f.speed,field::Coasting):
+            book.routePose(f.chain,f.dir,f.speed,field::Coasting);
+        e.source=e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";e.speedKnown=e.train.speedKnown;
+    }else if(!gap && f.ok && e.train.speedKnown && measuredSpeed.kmh(now)<0 && live.s>=0 && live.lateral2<=100*100 && e.pose.edge>=0){
+        e.pose.v=f.speed;e.speedKnown=true;e.source="fix+run-speed";
+    }else if(gap && region){auto c=motion.predict(regions.active(),now,regions.length(regions.active()));
+        if(c.ok){e.pose=regions.pose(regions.active(),c.chain,c.dir,c.speed,c.speedKnown?field::Coasting:field::Stale);
+            e.loc={c.chain,c.dir,0};e.source=c.speedKnown?"line-coast":"held";e.speedKnown=c.speedKnown;}}
+    if(e.pose.state==field::Stale || e.pose.state==field::Fork){e.speedKnown=false;e.source="held";}return e;
+}
 void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
-    if(motion.line>=0 && now-lastFix>3500){
-        auto c=motion.predict(regions.active(),now,regions.length(regions.active()));
-        if(c.ok)Serial.printf("COAST route=%d measured_age_ms=%lu advance_m=%.1f speed_mps=%.1f\n",motion.line,(unsigned long)(now-motion.at),c.chain-motion.chain,c.speed);
+    if(hasFix && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
+        Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d\n",
+            e.source,regions.active(),(unsigned long)(now-lastFix),e.pose.v,f.ok?f.scheduleMps:NAN,
+            f.ok?e.train.positionSpread:NAN,f.ok?e.train.speedSpread:NAN,e.train.measuredLag,f.delay,measuredSpeed.kmh(now)>=0 || e.speedKnown);
     }
     Serial.printf("GNSS baud=%d rail=%d bytes=%lu valid=%lu bad=%lu rmc=%lu gga=%lu fix=%lu used=%d view=%d q=%d age_ms=%ld\n",
         baud,rail,(unsigned long)nmea.bytes,(unsigned long)nmea.good,(unsigned long)nmea.bad,(unsigned long)nmea.rmc,
@@ -506,6 +534,7 @@ void input(uint32_t now){
         case 'z':sleepNow(true);return; // three-second timer test; BOOT can also wake it
         case 'm':nav.focus=badge::Choice::Rail;selectView(View::Menu);break;
         case 'j':badge::exportRides();break;
+        case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
         case 'k':exportSky();receiverReport();break;
         case 'K':if(!testOwns && !replay.active() && !lowPower && rail && nmea.good && now-nmea.lastGood<3000 &&
                     (!rxProbe.tried || now-lastPoll>=3000)){
@@ -527,7 +556,16 @@ void input(uint32_t now){
         }}
 }
 void recordRide(const badge::RideReading& r){
-    int line=regions.active();r.record(timetable,trip,line,&places);
+    int line=regions.active();
+    // Score the incoming measurement against the forecast made WITHOUT it. The recorder, anchor
+    // and service selection still describe the preceding epoch here.
+    if(!replay.active() && r.line==line && r.aligned && r.loc.s>=0 && r.sigma<=60 && anchor.fix.utc && r.utc>anchor.fix.utc &&
+       std::abs(int64_t(r.utc)-anchor.fix.utc-int64_t((r.tick-anchor.at)/1000))<=2){
+        auto prior=railFusion.at(timetable,trip,anchor,r.tick);auto obs=ridebook::innovation(prior,r.loc.s,r.sigma,r.loc.dir,r.kmh/3.6f);
+        fusionLog.add({r.tick,r.tick-anchor.at,line,trip.displayTrain().run,prior.point.platform,r.kmh/3.6f,
+            prior.point.speed,prior.point.scheduleMps,obs},printInnovation);
+    }
+    r.record(timetable,trip,line,&places);
     float v=NAN;
     if(line>=0 && motion.line==line && motion.at==r.tick)v=motion.mps;
     else if(line<0 && !netTrack && std::isfinite(r.kmh)){
@@ -673,20 +711,8 @@ void show(uint32_t now){
         }
         tripDrawAt=now;redraw=false;return;
     }
-    bool waiting=!hasFix;badge::Location loc=live;field::Pose p{};
-    if(!waiting)p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
-    if(!netTrack && p.state==field::Coasting)loc=book.projectedLocation(p,loc);
-    ridebook::Forecast model{};bool modelSpeed=false,gap=now-lastFix>3500;
-    bool regional=regions.active()>=0;
-    if(!waiting && !lowPower && (regional || !netTrack) && (gap || anchor.station)){
-        auto estimate=railFusion.at(timetable,trip,anchor,now);model=estimate.point;modelSpeed=estimate.speedKnown;
-        if(model.ok && gap){p=regional?regions.pose(regions.active(),model.chain,model.dir,model.speed,field::Coasting):
-                book.routePose(model.chain,model.dir,model.speed,field::Coasting);loc={model.chain,model.dir,0};}
-    }
-    if(hasFix && regional && gap && !model.ok && !lowPower){
-        auto coast=motion.predict(regions.active(),now,regions.length(regions.active()));
-        if(coast.ok){p=regions.pose(regions.active(),coast.chain,coast.dir,coast.speed,coast.speedKnown?field::Coasting:field::Stale);loc={coast.chain,coast.dir,0};}
-    }
+    bool waiting=!hasFix,gap=now-lastFix>3000,regional=regions.active()>=0;
+    auto solution=positionAt(now);auto p=solution.pose;auto loc=solution.loc;auto model=solution.train.point;
     if(redraw || trip.revision!=stripVersion || now-stripAt>=1000){
         strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr);stripAt=now;stripVersion=trip.revision;
     }
@@ -708,12 +734,15 @@ void show(uint32_t now){
             camera=badge::followPage(p,ahead,terrain,vectorBase && camera.scale<100?&displayed:nullptr);reframe=true;
         }
     }
-    bool changed=redraw || reframe || extra!=twoRows;
+    auto displayKey=trip.displayTrain();auto plan=timetable.plan(displayKey);
+    int call=badge::nextMapCall(plan,loc.s,model.ok?model.next:-1);
+    bool changed=redraw || reframe || extra!=twoRows || !ridebook::sameRun(inkTrain,displayKey) || inkTable!=timetable.tag || inkCall!=call;
     if(changed){
         uint32_t renderStart=millis();++work.bases;
         {
             badge::CardInk ink{base,{faces[0],faces[1],faces[2]}};uint32_t started=millis();
-            auto stats=badge::drawSwiss(swiss,ink,camera,manual,manual && chartGesture.moving(),&relief,&lakes,&closeShade);
+            auto stats=badge::drawSwiss(swiss,ink,camera,manual,manual && chartGesture.moving(),&relief,&lakes,&closeShade,{&timetable,plan,call});
+            inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
             if(manual && chartGesture.moving())scrollSheet.translate(base,camera,badge::MapRows-(extra?badge::TripRows:0));
             if(!manual || !chartGesture.moving())
                 Serial.printf("MAP CH mode=%s scale=%.2f edges=%u labels=%u summits=%u water=%u contours=%u dem_tiles=%u draw_ms=%lu\n",manual?"browse":"follow",camera.scale,stats.lines,stats.names,stats.summits,stats.water,stats.contours,stats.tiles,(unsigned long)(millis()-started));
@@ -734,7 +763,7 @@ void show(uint32_t now){
     bool moved=marker->move(mx,my,heading,p.state!=field::Tracked);
     // The speed instrument reports a fresh receiver speed, including at a fork where the marker waits.
     int speed=!lowPower && hasFix?measuredSpeed.kmh(now):-1;
-    bool estimated=!lowPower && hasFix && speed<0 && p.state==field::Coasting && (!model.ok || modelSpeed);
+    bool estimated=!lowPower && hasFix && speed<0 && solution.speedKnown;
     if(estimated)speed=int(lroundf(p.v*3.6f));
     char text[37];h752::footer(text,speed,battery.soc,batteryTime,false,estimated);
     bool status=strcmp(text,prevStatus)!=0;if(status){book.status(frame,text,twoRows);strcpy(prevStatus,text);}

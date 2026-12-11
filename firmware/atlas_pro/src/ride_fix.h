@@ -22,7 +22,7 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
     if(!p.utc || p.utc!=r.utc || trip.lastAt!=r.tick){
         if(r.utc && r.aligned && r.loc.s>=0 && !std::isfinite(r.kmh)){
             // GGA is a measured position. Missing Doppler speed is not an observed stop.
-            anchor={{r.utc,r.loc.s,r.loc.dir,0},r.tick,0,0,NAN};
+            anchor={{r.utc,r.loc.s,r.loc.dir,0},r.tick,0,0,NAN,r.sigma};
         }else if(anchor.fix.utc && r.utc && !r.aligned && int32_t(r.tick-anchor.at)>3500)anchor={};
         return;
     }
@@ -30,7 +30,7 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
     bool speed=std::isfinite(r.kmh);
     if(speed || (stop && p.stationOnly==stop->id)){
         float v=speed && r.kmh>=1.8f?(std::isfinite(filtered) && filtered>=0?filtered:r.kmh/3.6f):0.f;
-        anchor={p,r.tick,stop?stop->id:0u,stop?uint32_t(open.observed_ms()/1000):0u,v};
+        anchor={p,r.tick,stop?stop->id:0u,stop?uint32_t(open.observed_ms()/1000):0u,v,r.sigma,ridebook::paceOrigin(trip.trail,p)};
     }else if(anchor.fix.utc && (r.tick-anchor.at>3500 || fabsf(anchor.fix.chain-p.chain)>120))anchor={};
 }
 inline Location pilotLocation(const Book& map,const NavFix& r,field::V raw,field::V unit){

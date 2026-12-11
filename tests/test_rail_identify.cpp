@@ -148,5 +148,12 @@ static void fusedMotion(){
     Pack many(std::vector<Run>(18,{Local}));s={};for(int t=0;t<=20;++t)fix(s,many.tt,t);
     assert(!s.coast.n);s.service.guess={0,Date};auto uncertain=RailFusion{}.at(many.tt,s,a,now);
     assert(uncertain.point.platform && !uncertain.speedKnown);
+    // At 180 km/h, timing uncertainty can span kilometres on a long leg while all modes agree on speed.
+    Pack fast({{Express}});fast.tt.anchors[2].chain=25000;RideSession expressRide;expressRide.started=true;expressRide.selected={0,Date};
+    TunnelAnchor entry{{Day+36040,2000,1,0},123,0,0,50};RailFusion expressBank;
+    auto cruising=expressBank.at(fast.tt,expressRide,entry,120123);
+    assert(cruising.point.speed==50 && cruising.speedSpread>6 && cruising.positionSpread>2000 && cruising.speedKnown);
+    auto end=expressBank.at(fast.tt,expressRide,entry,800123);
+    assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread>2000 && !innovation(end,25000,6,1,0).ok);
 }
 int main(){fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
