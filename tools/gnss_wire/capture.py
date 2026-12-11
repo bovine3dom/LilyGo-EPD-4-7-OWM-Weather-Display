@@ -107,7 +107,7 @@ def acquiring(rows,now):
             if v.get('q')!='0' or v.get('usb')!='1' or v.get('rmc')=='A':return False
             rf.append((t,int(v.get('ms',-1))))
     return (len(rf)>=11 and last_lab is not None and now-last_lab<35 and now-rf[-1][0]<7 and rf[-1][0]-rf[0][0]>=55 and
-            all(0<b[1]-a[1]<=8000 and b[0]-a[0]<=8 for a,b in zip(rf,rf[1:])))
+            55000<=rf[-1][1]-rf[0][1]<=75000 and all(0<b[1]-a[1]<=8000 and 0<=b[0]-a[0]<=12 for a,b in zip(rf,rf[1:])))
 
 def acquisition_log(path):
     end=time.time();buf=b''

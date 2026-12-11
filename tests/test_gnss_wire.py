@@ -32,6 +32,7 @@ class Wire(unittest.TestCase):
         for extra in [(77,'RFEDGE q=1'),(77,'RXLAB stage=quiet dirty=1 usb=1'),(77,'RF ms=77000 q=1 rmc=A usb=1')]:
             self.assertFalse(c.acquiring(sorted([*rf,waiting,extra]),78))
         self.assertFalse(c.acquiring([*rf,waiting],120))
+        batched=rf.copy();batched[6]=(batched[7][0],batched[6][1]);self.assertTrue(c.acquiring(sorted([*batched,waiting]),78))
     def test_fast_port_readback(self):
         def port(baud,mask=0x33):return cas(6,0,struct.pack('<BBHI',0,mask,0x8c0,baud))
         def check(final):
