@@ -33,7 +33,7 @@ def main():
             assert size>0 and old[b'IMGS'][off:off+size] not in app
         print(f'{len(pictures)} host reference pictures ({len(old[b"IMGS"]):,} bytes) excluded from firmware.')
     a[b'ENDS']=(directory/'endpoints.bin').read_bytes();extra=0
-    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS'),(b'RIDX',b'ZRIX'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND')):
+    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS'),(b'RIDX',b'ZRIX'),(b'PATH',b'ZPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND')):
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
