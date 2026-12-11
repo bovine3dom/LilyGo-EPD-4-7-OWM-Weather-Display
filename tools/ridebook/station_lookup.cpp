@@ -8,7 +8,33 @@
 #include <sstream>
 #include <string>
 #include <stdexcept>
+#include <unordered_set>
 using namespace ridebook::sd;
+// Host-only counters at the reader boundary. A file span is a run of consecutive logical pages, not an SD timing.
+struct PageProfile {
+    enum Phase { Open, Search, Detail } phase = Open;
+    unsigned byTable[3][11]{}, spans = 0;
+    uint32_t last = 0;
+    std::unordered_set<uint32_t> seen;
+    void note(uint32_t page, const uint8_t* data) {
+        unsigned t = le16(data+8);
+        unsigned table = !page ? 9 : (t<9 && !std::memcmp(data,"RNP1",4) ? t : 10);
+        ++byTable[phase][table];
+        if (seen.empty() || page != last+1) ++spans;
+        seen.insert(page); last=page;
+    }
+    void write(std::ostream& out) const {
+        const char* phases[] = {"open","search","detail"};
+        const char* tables[] = {"grid","platform_points","station_records","hours","station_calls","calendars","runs","run_calls","names","header","unknown"};
+        out << ",\"io_profile\":{\"page_bytes\":4096,\"unique_pages\":" << seen.size() << ",\"logical_spans\":" << spans;
+        for (unsigned i=0;i<3;++i) {
+            out << ",\"" << phases[i] << "\":{";
+            for (unsigned j=0;j<11;++j) out << (j?",\"":"\"") << tables[j] << "\":" << byTable[i][j];
+            out << '}';
+        }
+        out << '}';
+    }
+};
 static std::string quoted(const char *s) {
     std::ostringstream o;
     o << '"';
@@ -59,21 +85,29 @@ static unsigned number(const char *s, unsigned max) {
 }
 int main(int argc, char **argv) {
     try {
-        auto mode = argc > 1 ? std::string(argv[argc - 1]) : "";
-        const bool all = mode == "--all", top = mode == "--top";
-        if (all || top)
+        bool all=false,top=false,profiled=false;
+        while (argc>1) {
+            std::string opt=argv[argc-1];
+            if (opt=="--all" && !all && !top) all=true;
+            else if (opt=="--top" && !all && !top) top=true;
+            else if (opt=="--profile" && !profiled) profiled=true;
+            else break;
             --argc;
+        }
         if (argc < 10 || (argc - 6) % 4 || argc > 22)
             throw std::runtime_error("usage: station_lookup FILE EDITION_SHA256 RADIUS_M EARLY_S LATE_S LAT "
-                                     "LON UTC present|arr|dep [...] [--all|--top]");
+                                     "LON UTC present|arr|dep [...] [--all|--top] [--profile]");
         std::ifstream f(argv[1], std::ios::binary | std::ios::ate);
         if (!f)
             throw std::runtime_error("Cannot open timetable file");
         auto bytes = uint64_t(f.tellg());
+        PageProfile profile;
         auto read = [&](uint32_t page, uint8_t *dst) {
             f.clear();
             f.seekg(uint64_t(page) * 4096);
-            return bool(f.read(reinterpret_cast<char *>(dst), 4096));
+            if (!f.read(reinterpret_cast<char *>(dst), 4096)) return false;
+            if (profiled) profile.note(page,dst);
+            return true;
         };
         uint8_t edition[32];
         std::string hash(argv[2]);
@@ -106,11 +140,13 @@ int main(int argc, char **argv) {
         Status s;
         do {
             auto before = card.stats.reads;
+            profile.phase=PageProfile::Search;
             s = search.query(card, read, obs, n, radius, early, late, a, another ? &after : nullptr);
             searchReads += card.stats.reads - before;
             if (s != Status::Ok)
                 break;
             before = card.stats.reads;
+            profile.phase=PageProfile::Detail;
             for (unsigned k = 0; k < (top ? std::min(1u, a.shown) : a.shown); ++k) {
                 auto m = a.best[k];
                 Detail d;
@@ -158,7 +194,9 @@ int main(int argc, char **argv) {
                   << ",\"header_reads\":1,\"search_reads\":" << searchReads
                   << ",\"detail_reads\":" << detailReads << ",\"reader_bytes\":" << sizeof(card)
                   << ",\"search_bytes\":" << sizeof(search) << ",\"candidates\":["
-                  << (valid ? output.str() : "") << "]}\n";
+                  << (valid ? output.str() : "") << ']';
+        if (profiled) profile.write(std::cout);
+        std::cout << "}\n";
         return s == Status::Invalid || s == Status::BadInput ? 2 : 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

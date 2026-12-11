@@ -50,6 +50,27 @@ For a cold restart in a tunnel, the [evidence journal](../tools/ridebook/station
 
 The test used a 450 m radius and a timing window of five minutes early to fifteen minutes late. The window is a search parameter. A train delayed by thirty minutes needs a wider late window. The upper limit is six hours in either direction. A single observation can usually fit more than one train. Keep a suggestion open to correction.
 
+## What the European lookup reads
+
+The [709.1 MiB European timetable](planet-rail.md#european-station-file) is built and indexed. Its host-tested reader needs a live connection to the badge's read-only SD mount, ride log, picker and footer. The installed and staged terrain apps use the flash timetables for service identification.
+
+The station grid uses 0.05° latitude and longitude cells. A query visits the cells in a bounding box around the fix and tests the distance in metres to each platform. Platforms lead to parent stations. This serves the same purpose as finding neighbours with an [H3 grid disk](https://h3geo.org/docs/api/traversal/). Each station has a list of calls in time order. Busy stations also have offsets by hour. The search checks service-day bits and compares the passing times and order of all recorded stops.
+
+These are [cold host reads](../examples/field-atlas/europe/station-page-profile.json) from the actual staged file. Each page is 4 KiB. Each total includes one header page.
+
+| Recorded observations | Nearby platforms and station records | Call times and calendars | First suggestion | Total | Distinct pages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chiasso, Como | 13 | 44 | 5 | 63 | 36 |
+| London St Pancras / King's Cross | 5 | 21 | 7 | 34 | 29 |
+| Berwick, Edinburgh | 7 | 8 | 5 | 21 | 20 |
+| Newry, Dundalk, Drogheda | 9 | 17 | 5 | 32 | 27 |
+
+For Chiasso and Como, two reads fetched grid offsets, one fetched platform coordinates, and ten fetched station records. The query returned S10 25117, seven minutes late in the replay. The 63 reads formed 57 runs of consecutive **logical file pages**. FAT layout, SD seek time and panel latency need measurements on the badge.
+
+First time a cold and warm stop-to-footer lookup on the card. Repeat the same map pan while the marker is moving. Record time spent reading, decoding, drawing and updating the panel separately. If random reads dominate, use spare card space for contiguous station/time blocks with copies of frequently needed calendar or onward-call data. Compare a larger page cache as a separate change. After a match, prefetch the next stops of the selected run into RAM. Keep the results and the rendered basemap between observations. Measure the effect on marker updates during an SD lookup.
+
+To reproduce the table, build `station_lookup` as shown below. Run `tests/profile_station_io.py` with the local edition 5 directory and the reader. The script verifies the timetable hash and compares the outputs with and without profiling.
+
 ## What was measured
 
 The [replay report](../examples/field-atlas/switzerland/station-lookup.json) lists each query, its candidate count and its page reads. The reference search walks the extracted GTFS calls directly and applies the source calendar tables separately. It checks every surviving identity, its service date, timing difference, next stop and next arrival. The cross-border replay also checks the times in the original planet `stop_times.txt`.

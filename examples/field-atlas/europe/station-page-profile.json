@@ -1,0 +1,141 @@
+{
+  "scope": "Cold host queries on the staged European timetable. Counts are application file reads.",
+  "generation": 5,
+  "station_file_sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842",
+  "station_file_bytes": 743555072,
+  "page_bytes": 4096,
+  "cases": [
+    {
+      "fixture": "TILO last 2",
+      "observations": [
+        [
+          "Chiasso",
+          "2026-12-13T10:13:00Z",
+          "arr"
+        ],
+        [
+          "Como S Giovanni",
+          "2026-12-13T10:21:00Z",
+          "arr"
+        ]
+      ],
+      "candidates": 1,
+      "first_suggestion": "S10 25117",
+      "delay_seconds": 420,
+      "nearby_station_pages": 13,
+      "station_time_calendar_pages": 44,
+      "first_suggestion_pages": 5,
+      "header_pages": 1,
+      "total_pages": 63,
+      "distinct_pages": 36,
+      "logical_file_spans": 57,
+      "search_by_table": {
+        "grid": 2,
+        "platform_points": 1,
+        "station_records": 10,
+        "hours": 14,
+        "station_calls": 19,
+        "calendars": 11
+      }
+    },
+    {
+      "fixture": "St Pancras / Kings Cross",
+      "observations": [
+        [
+          "St Pancras / Kings Cross",
+          "2026-12-10T12:05:00Z",
+          "present"
+        ]
+      ],
+      "candidates": 30,
+      "first_suggestion": "EM2136",
+      "delay_seconds": 0,
+      "nearby_station_pages": 5,
+      "station_time_calendar_pages": 21,
+      "first_suggestion_pages": 7,
+      "header_pages": 1,
+      "total_pages": 34,
+      "distinct_pages": 29,
+      "logical_file_spans": 24,
+      "search_by_table": {
+        "grid": 1,
+        "platform_points": 1,
+        "station_records": 3,
+        "hours": 3,
+        "station_calls": 13,
+        "calendars": 5
+      }
+    },
+    {
+      "fixture": "East Coast last 2",
+      "observations": [
+        [
+          "Berwick-upon-Tweed",
+          "2026-12-10T11:32:00Z",
+          "arr"
+        ],
+        [
+          "Edinburgh Waverley",
+          "2026-12-10T12:19:00Z",
+          "arr"
+        ]
+      ],
+      "candidates": 1,
+      "first_suggestion": "XC1020",
+      "delay_seconds": 420,
+      "nearby_station_pages": 7,
+      "station_time_calendar_pages": 8,
+      "first_suggestion_pages": 5,
+      "header_pages": 1,
+      "total_pages": 21,
+      "distinct_pages": 20,
+      "logical_file_spans": 19,
+      "search_by_table": {
+        "grid": 3,
+        "platform_points": 2,
+        "station_records": 2,
+        "hours": 2,
+        "station_calls": 4,
+        "calendars": 2
+      }
+    },
+    {
+      "fixture": "Enterprise last 3",
+      "observations": [
+        [
+          "Newry",
+          "2026-12-10T10:59:00Z",
+          "arr"
+        ],
+        [
+          "Dundalk Clarke",
+          "2026-12-10T11:19:00Z",
+          "arr"
+        ],
+        [
+          "Drogheda",
+          "2026-12-10T11:43:00Z",
+          "arr"
+        ]
+      ],
+      "candidates": 2,
+      "first_suggestion": "Belfast Great Central - Dublin Connolly",
+      "delay_seconds": 420,
+      "nearby_station_pages": 9,
+      "station_time_calendar_pages": 17,
+      "first_suggestion_pages": 5,
+      "header_pages": 1,
+      "total_pages": 32,
+      "distinct_pages": 27,
+      "logical_file_spans": 31,
+      "search_by_table": {
+        "grid": 4,
+        "platform_points": 3,
+        "station_records": 2,
+        "hours": 7,
+        "station_calls": 8,
+        "calendars": 2
+      }
+    }
+  ]
+}
