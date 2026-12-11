@@ -20,6 +20,8 @@ Send `k` for the history. The badge keeps up to 360 samples in PSRAM, at least t
 
 Send uppercase `K` for a read-only receiver query, then send `?` for the response. A live, recent NMEA stream and an enabled rail are required. The queries have empty payloads: CASIC CFG-NAVX for navigation settings; u-blox MON-VER and MON-RF for identity and RF status. Ordinary operation sends zero queries. Record the reply count. An unconfirmed family or an unreported antenna status means the information is unavailable. An antenna supervisor reports only what the board wiring supports.
 
+For a tunnel forecast error, send `f` on the motion-fusion build (`f83372e` or later). Each stored `INNOV` row compares an observed railway position with the forecast made before that fix. A negative `ds_m` means the train was behind the marker. A negative `pace_z` means the train was slower than the timetable predicted. See [running speed, delay and surprise](rail-fusion.md#running-speed-delay-and-surprise) for the other fields. Export before a cold boot.
+
 ## Compare the same trip
 
 Run the [portal tool](../tools/ridebook/tunnel_windows.py) with the files already in the repository. Example for the public southbound mountain service:
