@@ -73,6 +73,11 @@ static void gestures(){
     assert(field::norm(q.pixel(a)-field::V{260,330})<.6f && field::norm(q.pixel(b)-field::V{260,530})<.6f);
     p=q;assert(!g.update(one(260,530),p,q));assert(g.update(one(290,520),p,q));
     assert(field::norm(q.pixel(b)-field::V{290,520})<.8f);g.end();assert(!g.moving());
+    // The same drag stays inside the installed edition. A missing card restores the field bounds.
+    Page highlands{-1080000,1060000,40,0,1,0,0,0,0};ChartBounds europe{-2580480,-1462272,2961407,2777087};
+    g.end();assert(!g.update(one(180,420),highlands,q,europe));assert(g.update(one(220,460),highlands,q,europe));
+    assert(q.x==highlands.x-1600 && q.y==highlands.y+1600);g.end();
+    assert(!g.update(one(180,420),highlands,q));assert(g.update(one(220,460),highlands,q) && q.x==-340000 && q.y==150000);
     p=countryPage();for(auto v:{field::V{0,1},field::V{-1,0}}){auto a=worldAt(p,42,726);assert(field::norm(p.pixel(a)-field::V{42,726})<.01f);
         field::Pose pose{a,v,27,0,field::Tracked};auto camera=followPage(pose,a+v*620,false,nullptr);
         auto at=camera.pixel(a);assert(at.x>269 && at.x<271 && at.y>618 && at.y<622);}

@@ -14,12 +14,13 @@ import sys
 import tempfile
 import zlib
 import numpy as np
-from PIL import Image,ImageDraw,ImageFont
+from PIL import Image
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'tools/field_atlas'))
 import card
 from mapterhorn_grid import chart,source_box,SIDE,LON0,LAT0,MX,MY
 from mapterhorn_extract import Source,ranges
 import mapterhorn_pack as pack
+from font import Font
 
 
 def samples(probe,path,points,rc=0):
@@ -116,7 +117,7 @@ SITES=[('Ben Nevis',-5.0035,56.7969),('Glenfinnan',-5.439,56.872),('Snowdon',-4.
 VIEWS=[('Glenfinnan',-5.439,56.872,30,68),('Liguria',8.29,44.23,40,52),('Flåm',7.115,60.865,40,16)]
 
 
-def real(area,probe,tmp,picture=None):
+def real(area,probe,tmp,picture=None,rail=None):
     grid=area/'europe.egd';src=area/'z8';r=json.loads((area/'europe-report.json').read_bytes());assert card.digest(grid)==r['sha256']
     step=r['nominal_step_m'];h=oracle(src);points=[];expected=[]
     for name,lon,lat in SITES:
@@ -127,19 +128,32 @@ def real(area,probe,tmp,picture=None):
         assert (e is None and g is None) or (e is not None and g is not None and abs(e-g)<=2.001),(name,e,g)
         results[name]=g
     assert results['Ben Nevis']>1000 and results['Mont Blanc']>4000 and results['Slieve Donard']>600 and results['Polder']<=0 and abs(results['London'])<100
-    views={};out=Image.new('1',(540*len(VIEWS),982),1);draw=ImageDraw.Draw(out);font=ImageFont.load_default(size=20);small=ImageFont.load_default(size=14)
+    views={};stride=548;out=Image.new('1',(stride*(len(VIEWS)-1)+540,1004 if rail else 982),1);font=Font('Spleen24');small=Font('Spleen16')
     for i,(name,lon,lat,scale,angle) in enumerate(VIEWS):
         x=round((lon-LON0)*MX);y=round((lat-LAT0)*MY);key='view'+str(i)
-        meta=json.loads(subprocess.check_output([probe,'render',grid,str(x),str(y),str(scale),str(angle),tmp,key]));views[name]=meta
+        cmd=[probe,'render',grid,str(x),str(y),str(scale),str(angle),tmp,key]
+        meta=json.loads(subprocess.check_output(cmd+([rail] if rail else [])));views[name]=meta
         assert meta['tiles']>=4 and meta['contour_segments']>=200 and 3000<meta['black_pixels']<190000 and meta['read_bytes']<400000,meta
-        with Image.open(tmp/(key+'.pbm')) as img:out.paste(img.crop((0,0,540,920)),(540*i,34))
-        draw.text((540*i+8,5),name,font=font,fill=0);draw.text((540*i+8,957),'Mapterhorn and its data providers · 200 m contours',font=small,fill=0)
+        with Image.open(tmp/(key+'.pbm')) as img:out.paste(img.crop((0,0,540,920)),(stride*i,34))
+        font.draw(out,(stride*i+5,4),name);small.draw(out,(stride*i+5,957),'Mapterhorn and its data providers · 200 m contours')
+        if rail:
+            small.draw(out,(stride*i+5,978),'Rail © OpenStreetMap contributors · ODbL 1.0')
+            assert meta['track_records']>0 and 1<meta['track_pages']<750,meta
+            painted=(tmp/(key+'.pbm')).read_bytes();subprocess.run(cmd,check=True,stdout=subprocess.PIPE);relief=(tmp/(key+'.pbm')).read_bytes();assert painted!=relief
+            for at in (0,1,meta['track_pages']//2,meta['track_pages']-1):
+                failed=json.loads(subprocess.check_output(cmd+[rail,str(at)]));assert failed['track_records']==0 and (tmp/(key+'.pbm')).read_bytes()==relief
     if picture:out.save(picture,optimize=True)
+    if rail:
+        # A dense terminal and an entire country exercise both geometry and occupancy-mask painting.
+        for name,lon,lat,scale in [('Euston',-.134,51.528,2.2),('Britain overview',-2.9,54.1,850)]:
+            args=[probe,'track',grid,str(round((lon-LON0)*MX)),str(round((lat-LAT0)*MY)),str(scale),'0',tmp,'tracks',rail]
+            m=json.loads(subprocess.check_output(args));assert m['track_records']>0 and m['black_pixels']>100,m
+            assert (m['track_level']==-1)==(name=='Euston'),m;views[name]=m
     return dict(sample_grid_elevations_m=results,viewports=views)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('probe',type=Path);p.add_argument('--area',type=Path);p.add_argument('--picture',type=Path);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('probe',type=Path);p.add_argument('--area',type=Path);p.add_argument('--picture',type=Path);p.add_argument('--rail',type=Path);a=p.parse_args()
     with tempfile.TemporaryDirectory() as work:
         tmp=Path(work);sources();res={'fixture_samples':fixture(tmp,a.probe)}
-        if a.area:res.update(real(a.area,a.probe,tmp,a.picture))
+        if a.area:res.update(real(a.area,a.probe,tmp,a.picture,a.rail))
         print(json.dumps(res,indent=2,ensure_ascii=False))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../firmware/atlas_pro/src/swiss_map.h"
+#include "../firmware/atlas_pro/src/card_tracks.h"
 #include "../firmware/atlas_pro/src/card_edition.h"
 #include "portrait_preview.h"
 #include <cassert>
@@ -29,14 +29,17 @@ int main(int argc,char** argv){
         if(!dem.load(x,y) || i<0 || j<0 || i>dem.grid.n || j>dem.grid.n || dem.grid.height(i,j)==INT16_MIN)std::cout<<"void\n";
         else std::cout<<4*dem.grid.height(i,j)<<'\n';}
         return 0;}
-    if(op!="render" || argc!=9)return 1;
+    if((op!="render" && op!="track") || argc<9 || argc>11)return 1;
     Page p{std::stoi(argv[3]),std::stoi(argv[4]),std::stof(argv[5]),0,1,0,0,0,0};
     float a=std::stof(argv[6])*.01745329252f;p.ux=sinf(a);p.uy=cosf(a);
     std::vector<uint8_t> fb(field::Plane);CardInk card{fb.data(),{}};SheetInk ink{card};unsigned tiles=0;
     float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux)),ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
-    auto contours=drawGround(dem,ink,p,rx,ry,tiles);unsigned black=0;
+    auto contours=op=="render"?drawGround(dem,ink,p,rx,ry,tiles):0;unsigned black=0,records=0,railPages=0;int level=-1;
+    if(argc>=10){Input track(argv[9]);CardTracks rails;int fail=argc==11?std::stoi(argv[10]):-1;
+        auto rd=[&](uint32_t pg,uint8_t* out){return int(track.reads)!=fail && pg<track.n/4096 && Input::get(&track,pg*4096,out,4096);};
+        records=rails.draw(card,p,track.n,rd);railPages=rails.pages;level=rails.level;}
     for(auto byte:fb)black+=__builtin_popcount(byte);
     preview::save(fb.data(),argv[7],argv[8]);
-    std::cout<<"{\"tiles\":"<<tiles<<",\"contour_segments\":"<<contours<<",\"black_pixels\":"<<black<<",\"file_reads\":"<<src.reads<<",\"read_bytes\":"<<src.bytes<<"}\n";
+    std::cout<<"{\"tiles\":"<<tiles<<",\"contour_segments\":"<<contours<<",\"black_pixels\":"<<black<<",\"file_reads\":"<<src.reads<<",\"read_bytes\":"<<src.bytes<<",\"track_records\":"<<records<<",\"track_pages\":"<<railPages<<",\"track_level\":"<<level<<"}\n";
     return 0;
 }

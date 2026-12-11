@@ -54,9 +54,10 @@ class RailTiles {
   public:
     uint32_t reads=0,examined=0;bool clipped=false;
     void remove(){active=false;index.pg=geometry.pg=UINT32_MAX;}
-    template<class Read> bool open(Read& rd,uint64_t bytes,const uint8_t (&source)[32]){
+    // A checked card edition identifies the whole object. Standalone callers can additionally pin the source PBF.
+    template<class Read> bool open(Read& rd,uint64_t bytes,const uint8_t* source=nullptr){
         remove();reads=1;auto p=index.data;
-        if(bytes>1ull<<30||!rd(0,p)||std::memcmp(p,"RLT1",4)||le16(p+4)!=1||le16(p+6)!=3||std::memcmp(source,p+8,32)||
+        if(bytes>1ull<<30||!rd(0,p)||std::memcmp(p,"RLT1",4)||le16(p+4)!=1||le16(p+6)!=3||(source && std::memcmp(source,p+8,32))||
            (seed=crc32(p,4092))!=le32(p+4092)||le32(p+56)!=Step||le32(p+60)!=Levels)return false;
         bounds={int32_t(le32(p+40)),int32_t(le32(p+44)),int32_t(le32(p+48)),int32_t(le32(p+52))};if(!valid(bounds)||bounds.w==bounds.e||bounds.s==bounds.n)return false;
         unsigned width[]={12,24,132};uint64_t next=1;

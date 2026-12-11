@@ -861,7 +861,9 @@ void show(uint32_t now){
                 relief.openEurope=[](badge::Terrain& dem){return sdTerrain.open(dem);};
                 if((terrain || manual) && !sdTerrain.known)sdTerrain.open(relief);
             }
-            auto stats=badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,{&timetable,plan,call});
+            auto tracks=[](badge::CardInk& c,const badge::Page& p)->unsigned{
+                return relief.openEurope && sdTerrain.open(relief)?sdTerrain.paintRails(c,p):0;};
+            auto stats=badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,{&timetable,plan,call},tracks);
             sdTerrain.finish(relief);inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
             if(manual && chartGesture.moving())scrollSheet.translate(base,camera,badge::MapRows-(extra?badge::TripRows:0));
             if(!manual || !chartGesture.moving())

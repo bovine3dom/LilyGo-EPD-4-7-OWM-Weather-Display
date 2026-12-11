@@ -140,7 +140,8 @@ template<class F> void mapNames(const SwissGraph& g,const Page& p,const LakeShap
     bool water=false;auto names=[&](){if(lakes)lakes->labels(p,label);water=true;};
     g.labels([&](field::V a,unsigned k,unsigned rank,const uint8_t* s,unsigned n){if(k==2 && !water)names();label(a,k,rank,s,n);});if(!water)names();
 }
-inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false,Terrain* dem=nullptr,LakeShapes* lakes=nullptr,CloseRelief* close=nullptr,const ServiceLabels& service={}){
+using ExtraTrack=unsigned (*)(CardInk&,const Page&);
+inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false,Terrain* dem=nullptr,LakeShapes* lakes=nullptr,CloseRelief* close=nullptr,const ServiceLabels& service={},ExtraTrack extra=nullptr){
     c.clear();SheetInk ink{c};SheetStats out{};
     if(!g.ready())return out;
     bool country=p.scale>=160;
@@ -178,6 +179,7 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
     });};
     if(!country && !fast)railPass(true);
     railPass(false);
+    if(!fast && !out.lines && extra)out.lines=extra(c,p);
     if(!fast && p.scale<12)g.labels([&](field::V a,unsigned k,unsigned,const uint8_t*,unsigned){if(!k){auto u=p.pixel(a);
         if(u.x>=4 && u.x<536 && u.y>=4 && u.y<MapRows-TripRows-4)ink.station(int(lroundf(u.x)),int(lroundf(u.y)));}});
     if(!fast || service.plan.n)sheetLabels([&](auto label){
