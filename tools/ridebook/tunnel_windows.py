@@ -8,6 +8,7 @@ from datetime import date, datetime, time, timedelta
 import json
 from pathlib import Path
 import re
+from statistics import median
 import struct
 import zlib
 from zoneinfo import ZoneInfo
@@ -102,15 +103,33 @@ def exposure(spans,when,margin):
     if len(match)!=1 or any(s not in match and l<=b and r>a for l,r,s in spans):return 'uncertain'
     s=match.pop();return 'uncertain' if s==UNKNOWN else s
 
-def receiver_reports(path):
+GNSS=re.compile(r'^GNSS baud=\d+ rail=(\d+) .*? bad=(\d+) .*? gga=(\d+) .*? used=(-?\d+) .*? q=(\d+) ')
+
+def records(path,boot=None):
     # The laptop timestamps serial chunks. One sentence can cross several chunks.
-    pending='';gnss=re.compile(r'^GNSS baud=\d+ rail=(\d+) .*? bad=(\d+) .*? gga=(\d+) .*? used=(-?\d+) .*? q=(\d+) ')
+    pending='';current=None
     with path.open() as f:
         for entry in map(json.loads,f):
             *parts,pending=(pending+(entry.get('data') or '')).split('\n')
             for line in parts:
-                m=gnss.match(line.rstrip('\r'))
-                if m:yield entry['time'],tuple(map(int,m.groups()))
+                line=line.rstrip('\r')
+                if line.startswith('POWER boot='):current=line[11:19]
+                if boot is None or boot==current:yield entry['time'],line
+
+def summary(path,spans,margin,boot=None):
+    counts=defaultdict(Counter);fourths=defaultdict(list);missing=Counter();seen=set()
+    for t,line in records(path,boot):
+        m=GNSS.match(line)
+        if m and int(m[1]):counts[exposure(spans,t,margin)][int(m[5])]+=1
+        if not line.startswith('RF ms='):continue
+        fields=dict(t.split('=',1) for t in line.split()[1:] if '=' in t)
+        try:v=int(fields['fourth'])
+        except (ValueError,KeyError):continue
+        group=exposure(spans,t,margin);seen.add(group)
+        if v<0:missing[group]+=1
+        else:fourths[group].append(v)
+    return dict(counts),{k:{'samples':len(fourths[k])+missing[k],'fewer_than_four':missing[k],
+                            'median_fourth_dbhz':median(fourths[k]) if fourths[k] else None} for k in sorted(seen)}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('day',type=date.fromisoformat);p.add_argument('service',help='exact field label, e.g. IR26 2319')
@@ -118,8 +137,10 @@ def main():
     p.add_argument('--delay-seconds',type=int,default=0);p.add_argument('--guard-seconds',type=int,default=60)
     p.add_argument('--map',type=Path,default=ROOT/'swiss.bin');p.add_argument('--book',type=Path,default=ROOT/'travel.bin')
     p.add_argument('--at',help='show the estimate at HH:MM[:SS] local time, or now')
-    p.add_argument('--serial-jsonl',type=Path,help='laptop device-logs capture of one boot on live GPS')
+    p.add_argument('--serial-jsonl',type=Path,help='laptop device-logs capture on live GPS (use /dev/stdin for a pipe)')
+    p.add_argument('--boot',help='include only this eight-digit boot ID; start capture before its POWER line')
     a=p.parse_args();tz=ZoneInfo('Europe/Zurich');clock=lambda t:datetime.fromtimestamp(t,tz).strftime('%H:%M:%S')
+    if a.boot and not re.fullmatch('[a-f0-9]{8}',a.boot):p.error('Expected an eight-digit boot ID')
     if a.guard_seconds<0:p.error('Select a positive guard or zero')
     legs=timetable(a.book,a.map,a.day,a.service,a.line,a.delay_seconds)
     if not legs:p.error('No dated calls for that service in the selected field sections')
@@ -138,9 +159,8 @@ def main():
         for start,end,rows in legs:
             for l,r,s in rows:print(f'{clock(round(l))}–{clock(round(r))}  {s:14}  {start} → {end}')
     if a.serial_jsonl:
-        counts=defaultdict(Counter)
-        for t,(rail,_,_,_,q) in receiver_reports(a.serial_jsonl):
-            if rail:counts[exposure(spans,t,a.guard_seconds)][q]+=1
+        counts,rf=summary(a.serial_jsonl,spans,a.guard_seconds,a.boot)
         print('Receiver status snapshots, grouped by GGA quality:',json.dumps(counts,sort_keys=True))
+        if rf:print('Fourth satellite signal, by route exposure:',json.dumps(rf,sort_keys=True))
 
 if __name__=='__main__':main()

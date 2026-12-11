@@ -33,7 +33,7 @@ The tool joins the dated timetable paths to the **exact endpoints** of each OSM 
 
 Use `--at now` to see the current estimate and the surrounding interval. Use `--at 12:15:23` to check a past observation on the selected service date.
 
-To compare one live-GPS boot, add `--serial-jsonl FILE`. Use a laptop capture from `device-logs --since SECONDS --tail LINES --json`. The output gives counts of receiver reports sampled by the logger, grouped by GGA quality. Samples within 60 seconds of a predicted portal or a coverage boundary form a separate group. Select a wider guard when the train has a variable delay. A direct observation at a station supplies a stronger location reference than interpolation.
+To compare one live-GPS boot, add `--serial-jsonl FILE`. Use a laptop capture from `device-logs --since SECONDS --tail LINES --json`. The output gives counts of receiver reports sampled by the logger, grouped by GGA quality. On a signal-logging build it also gives the median fourth-satellite signal and the number of samples with fewer than four reported signals. For a capture that spans several boots, include the startup record and select its ID with `--boot`. Samples within 60 seconds of a predicted portal or a coverage boundary form a separate group. Select a wider guard when the train has a variable delay. A direct observation at a station supplies a stronger location reference than interpolation.
 
 For IR26 2319 on this date, Schwyz → Brunnen and Flüelen → Altdorf UR → Erstfeld have mapped surface track. The line between Brunnen and Flüelen has several tunnels. The long summit tunnel is between Göschenen and Airolo, scheduled from about 12:51 to 13:01 CET.
 
@@ -45,6 +45,8 @@ For IR26 2319 on this date, Schwyz → Brunnen and Flüelen → Altdorf UR → E
 4. Keep a portable archive of the exact app and partition table before a flash. Use the [guarded installer](../tools/field_atlas/stage_app.py). Supply `--firmware-commit REVISION` for an application built from the committed source. Older candidates have known binary hashes but only partial source history. The laptop saves the prior app and checks its hash before writing the new app.
 
 On the December field comparison, the 16:19 image acquired four satellites shortly after boot and lost its fix within 20 seconds. The 16:32 image later recovered a measured fix with eight satellites in the same boot, with the live map active. Both images continued receiving valid NMEA during outages. The 16:32 source changes added a guard on the shared rail, a power trace and post-wake rail prediction. The supply readback stayed high in the measured outage. The opt-in shared-rail experiment was idle. These results distinguish the outage from a stopped UART or broken rail matcher. They leave the firmware's effect on acquisition time open.
+
+On the unified-map build, the receiver reported a six-satellite autonomous fix 2.75 seconds after boot, before frontlight and panel startup. The same fix persisted through the splash, active map and hundreds of completed panel frames. A read-only reply identified CASIC with constellation mask 5; the signal reports showed GPS and GLONASS. The antenna text last reported OK. That is a supervisor reading. Other CASIC configuration bytes can vary by module firmware; use GSA for the actual solution dimension.
 
 ## References
 

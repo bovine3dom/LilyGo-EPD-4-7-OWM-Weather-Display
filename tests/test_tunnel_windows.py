@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools/ridebook'))
 from field_alignment import RailPath
 from tunnel_windows import (SURFACE,TUNNEL,UNKNOWN,combine,edge_key,exposure,intervals,
-                            receiver_reports,timetable,timeline)
+                            summary,timetable,timeline)
 
 class TunnelWindows(unittest.TestCase):
     @classmethod
@@ -44,6 +44,13 @@ class TunnelWindows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'chunks';rows=[{'time':1,'data':'old partial\r\nGN'},
                 {'time':2,'data':'SS baud=9600 rail=1 bytes=75 valid=7 bad=0 rmc=2 gga=2 fix=1 used=4 view=9 q=1 age_ms=200\r\nextra\n'}]
-            path.write_text(''.join(json.dumps(r)+'\n' for r in rows));self.assertEqual(list(receiver_reports(path)),[(2,(1,0,2,4,1))])
+            rows.insert(0,{'time':0,'data':'POWER boot=12345678 reset=0\n'})
+            rows.extend([{'time':3,'data':'RF ms=5000 fourth=23 q=1\nRFLOG ms=4900 fourth=99 q=1\n'},
+                         {'time':4,'data':'RF ms=10000 fourth=-1 q=0\nPOWER boot=deadbeef reset=0\nRF ms=10 fourth=90 q=1\n'}])
+            path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            counts,rf=summary(path,[(0,10,SURFACE)],0,'12345678')
+            self.assertEqual(counts,{SURFACE:{1:1}})
+            self.assertEqual(rf[SURFACE],{'samples':2,'fewer_than_four':1,'median_fourth_dbhz':23})
+            self.assertEqual(summary(path,[],0,'00000000'),({},{}))
 
 if __name__=='__main__':unittest.main()

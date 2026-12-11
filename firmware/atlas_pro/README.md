@@ -7,7 +7,7 @@
 
 **Main menu → GPS replay** switches the position source. Both sources use the same railway map, tracker and offline timetable. See the [map comparison, data sizes and coverage](../../examples/field-atlas/switzerland/README.md#explore-the-scenery).
 
-The laptop has verified and staged **`unified-20261211T100042Z-399d578d`**. The app uses **6,489,840 of 6,553,600 bytes**, 1,024 bytes more than the preceding app. The second application slot is reserved. The fine terrain occupies **3,538,885 of 3,538,944 bytes** in the separate data partition. The flash worker checks the USB identity and preserves occupied data. The staged files are ready when the badge connects. App SHA-256: `399d578d4d43582d08db2772e575f67bd1c7d27314b1e78aa7555479a2a5b049`.
+The laptop installed and verified **`gnss-map-20261211T1118Z-bcb0afb3`** on 11 December 2026 at 11:25 UTC. The app uses **6,496,832 of 6,553,600 bytes**, with **56,768 bytes free**. The fine terrain occupies **3,538,885 of 3,538,944 bytes** in the separate data partition. Readback matched the complete padded map. The badge loaded 904 base tiles, 446 fine tiles, 735 close shade tiles, 390 lake rings and 22 timetable sections. Both font checks passed. The second app slot and the NVS data remain in place. Source commit: `248258648e358197676d16e0692bbcbce8c485f9`. App SHA-256: `bcb0afb371082f1bd05359d307dd017d204e5fb6ab31e0b9dad86e93eabe9c2d`.
 
 The 21 min 19 s host replay used the release assets. The matcher had one candidate (**S17 12341**) at 1 min 41 s and confirmed it at 4 min 46 s. The recorder measured 28 s at Murg. The marker advanced 331 m during the test signal gap. These are replay measurements.
 
@@ -16,6 +16,8 @@ The 21 min 19 s host replay used the release assets. The matcher had one candida
 See [receiver signal strength, startup timing and scheduled tunnel passages](../../docs/field-gnss.md). The host can compare a ride with tunnel portals using the same offline map and timetable as the badge. Send `k` over serial to export the signal history. Uppercase `K` makes a read-only query of the live receiver.
 
 ## Installation history
+
+The earlier unified-map candidate `399d578d4d43582d08db2772e575f67bd1c7d27314b1e78aa7555479a2a5b049` was staged on the laptop. For the receiver comparison, the laptop installed the archived 16:19 and 16:32 field images in succession, then installed the signal-logging unified map above.
 
 On 11 December 2026 at 09:21 UTC the laptop verified **`scenic-20261211T092002Z-de744dc1`** on the H752-01. The image uses **6,488,816 bytes** of the **6,553,600-byte** app slot. It leaves **64,784 bytes**. The badge loaded the scenery layer and 22 field timetables. **Walensee demo** opened printed page 139 at 40 m/pixel. The panel counter advanced from 15 to 27 on that view. See the [map comparison](../../examples/field-atlas/switzerland/walensee-compare.png). SHA-256: `de744dc155bb13bc14253c73f605dc9e18d10b63247f110f4bd31dc961819d40`.
 
