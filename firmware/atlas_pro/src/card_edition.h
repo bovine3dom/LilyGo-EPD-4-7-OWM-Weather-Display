@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+namespace badge::card {
+struct TerrainRef {uint32_t gen=0,bytes=0;char hash[65]{};};
+// Read the canonical, sorted JSON emitted by field_atlas/card.py. The hash covers the exact edition bytes.
+template<class Verify> bool terrainRef(const char* body,size_t n,Verify verify,TerrainRef& result){
+    if(!body || !n || n>16384)return false;
+    auto p=body,end=p+n;TerrainRef r;char prev[64]{};
+    auto eat=[&](const char* s){auto k=strlen(s);if(k>size_t(end-p) || memcmp(p,s,k))return false;p+=k;return true;};
+    auto number=[&](uint32_t& v,uint32_t max){v=0;if(p==end || *p<'1' || *p>'9')return false;
+        do{unsigned d=*p++-'0';if(v>(max-d)/10)return false;v=10*v+d;}while(p!=end && *p>='0' && *p<='9');return true;};
+    auto hash=[&](){if(end-p<64)return false;for(int i=0;i<64;++i)if(!(p[i]>='a' && p[i]<='f') && !(p[i]>='0' && p[i]<='9'))return false;p+=64;return true;};
+    if(!eat("{\"edition\":"))return false;
+    const char* start=p;if(!eat("{\"format\":1,\"generation\":") || !number(r.gen,0x7fffffffu) || !eat(",\"layers\":{"))return false;
+    do{if(!eat("\""))return false;
+        const char* name=p;while(p<end && ((*p>='a' && *p<='z') || (*p>='0' && *p<='9') || (p>name && (*p=='-' || *p=='_' || *p=='.'))))++p;
+        char key[64]{};if(p==name || p-name>63)return false;memcpy(key,name,p-name);
+        if(strcmp(prev,key)>=0)return false;
+        strcpy(prev,key);uint32_t bytes;if(!eat("\":{\"bytes\":") || !number(bytes,1u<<30) || !eat(",\"sha256\":\""))return false;
+        const char* h=p;if(!hash() || !eat("\"}"))return false;
+        if(!strcmp(key,"europe-terrain")){memcpy(r.hash,h,64);r.bytes=bytes;}
+    }while(eat(","));
+    if(!eat("}}"))return false;
+    size_t length=p-start;if(!eat(",\"sha256\":\""))return false;
+    const char* h=p;if(!hash() || !eat("\"}\n") || p!=end || !r.bytes || !verify(start,length,h))return false;
+    result=r;return true;
+}
+}

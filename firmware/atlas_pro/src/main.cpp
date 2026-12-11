@@ -36,7 +36,7 @@
 #include "../../common/h752_charge.h"
 #include "trial_store.h"
 #include "trial_radios.h"
-#include "card_probe.h"
+#include "card_terrain.h"
 #include "trial_map.h"
 #include "trial_schedule.h"
 #ifdef H752_CODEC_PROBE
@@ -53,6 +53,7 @@ badge::SwissGraph swiss;field::Tracker<badge::SwissGraph,true> netTracker(swiss)
 extern const uint8_t swissStart[] asm("_binary_swiss_bin_start"),swissEnd[] asm("_binary_swiss_bin_end");
 extern const uint8_t scenicStart[] asm("_binary_scenic_bin_start"),scenicEnd[] asm("_binary_scenic_bin_end");
 badge::GpsReplay replay;badge::Terrain relief;badge::LakeShapes lakes;badge::CloseRelief closeShade;
+badge::card::TerrainCard sdTerrain;field::V receiverCentre{};bool sawCentre=false;
 extern const uint8_t closeStart[] asm("_binary_close_bin_start"),closeEnd[] asm("_binary_close_bin_end");
 extern const uint8_t terrainStart[] asm("_binary_terrain_bin_start"),terrainEnd[] asm("_binary_terrain_bin_end");
 extern const uint8_t lakeStart[] asm("_binary_lakes_bin_start"),lakeEnd[] asm("_binary_lakes_bin_end");
@@ -533,7 +534,7 @@ void mapInput(const badge::Contacts& contacts){
     if(splash || !badge::mapView(view) || !swiss.ready() || current<0)return;
     if(!touchMap){scrollSheet.forget();touchMap=true;}
     bool manual=detached && manualView==view;auto camera=manual?manualPage:displayed;badge::Page moved;
-    if(chartGesture.update(contacts,camera,moved)){
+    if(chartGesture.update(contacts,camera,moved,sdTerrain.bounds)){
         scrollSheet.capture(base,displayed,badge::MapRows-(twoRows?badge::TripRows:0),manual);
         if(!manual)Serial.println("MAP browse");
         detached=true;manualView=view;manualPage=moved;manualDirty=true;
@@ -671,7 +672,7 @@ void accept(const badge::NavFix& r,uint32_t now){
             gpsClock.format(local,utc,zones.offset(zone.id,utc));Serial.printf("CLOCK GPS local=%s zone=%s\n",local,zones.name(zone.id));}
     }
     measuredSpeed.observe(r,now);
-    auto raw=book.project(r.lon,r.lat);
+    auto raw=book.project(r.lon,r.lat);receiverCentre=raw;sawCentre=true;
     auto pilot=book.locate({raw,unit,r.speed,-1,field::Free},live.dir,netTrack?180:350);
     int prior=regions.active(),wanted=prior;
     auto here=regions.on(prior,raw,unit,r.speed,0,r.speed<=2?260:175);
@@ -831,6 +832,11 @@ void show(uint32_t now){
     if(manual){
         reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=100);
         if(reframe || redraw)camera=manualPage;
+    }else if(terrain && hasFix && !lowPower && sawCentre && sdTerrain.known && sdTerrain.bounds.contains(receiverCentre) && !badge::ChartBounds{}.contains(receiverCentre)){
+        // Outside the field graph, a measured fix can centre the relief. It cannot create a snapped rail hypothesis.
+        auto uv=camera.pixel(receiverCentre);
+        if(redraw || reframe || camera.scale!=40 || uv.x<82 || uv.x>458 || uv.y<240 || uv.y>814){
+            camera={int32_t(lroundf(receiverCentre.x)),int32_t(lroundf(receiverCentre.y)),40,0,1,0,0,0,0};reframe=true;}
     }else if(waiting || view==View::Overview || lowPower){
         auto next=!waiting && p.p.y < -145000?badge::rivieraPage():badge::countryPage();
         reframe|=next.scale!=camera.scale || next.x!=camera.x;camera=next;
@@ -850,8 +856,13 @@ void show(uint32_t now){
         uint32_t renderStart=millis();++work.bases;
         {
             badge::CardInk ink{base,{faces[0],faces[1],faces[2]}};uint32_t started=millis();
-            auto stats=badge::drawSwiss(swiss,ink,camera,manual,manual && chartGesture.moving(),&relief,&lakes,&closeShade,{&timetable,plan,call});
-            inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
+            bool fast=manual && chartGesture.moving();sdTerrain.beginFrame();
+            if(!fast && !testOwns && !lowPower && bench.phase==badge::Bench::Idle){
+                relief.openEurope=[](badge::Terrain& dem){return sdTerrain.open(dem);};
+                if((terrain || manual) && !sdTerrain.known)sdTerrain.open(relief);
+            }
+            auto stats=badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,{&timetable,plan,call});
+            sdTerrain.finish(relief);inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
             if(manual && chartGesture.moving())scrollSheet.translate(base,camera,badge::MapRows-(extra?badge::TripRows:0));
             if(!manual || !chartGesture.moving())
                 Serial.printf("MAP CH mode=%s scale=%.2f edges=%u labels=%u summits=%u water=%u contours=%u dem_tiles=%u draw_ms=%lu\n",manual?"browse":"follow",camera.scale,stats.lines,stats.names,stats.summits,stats.water,stats.contours,stats.tiles,(unsigned long)(millis()-started));

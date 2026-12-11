@@ -146,7 +146,7 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
     bool country=p.scale>=160;
     auto centre=field::V{float(p.x),float(p.y)};
     float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux)),ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
-    if(!fast && p.scale<=85 && dem && dem->core.count())out.contours=drawGround(*dem,ink,p,rx,ry,out.tiles,close);
+    if(!fast && p.scale<=85 && dem && (dem->core.count() || dem->europe.active() || dem->openEurope))out.contours=drawGround(*dem,ink,p,rx,ry,out.tiles,close);
     if(!fast && !country && !out.tiles){
         int pitch=p.scale>=12?16:12;
         auto phase=[&](float a){return int(lroundf(a/p.scale));};

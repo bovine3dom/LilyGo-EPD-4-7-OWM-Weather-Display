@@ -9,11 +9,11 @@
 namespace badge::card {
 // FatFs sees a separate, bounded, write-protected disk. Only this read callback reaches the physical card.
 struct ReadWindow {
-    uint8_t raw=0xff;uint32_t base=0,count=0,reads=0,blocked=0,started=0;
+    uint8_t raw=0xff;uint32_t base=0,count=0,reads=0,blocked=0,started=0,limit=256,ms=1800;
     static ReadWindow& self(){static ReadWindow w;return w;}
     static DSTATUS status(BYTE){return STA_PROTECT;}
     static DRESULT read(BYTE,BYTE* dst,uint32_t at,unsigned n){auto& w=self();
-        if(!n || n>256 || w.reads>256-n || !span(at,n,w.count) || millis()-w.started>1800)return RES_ERROR;
+        if(!n || n>256 || n>w.limit || w.reads>w.limit-n || !span(at,n,w.count) || millis()-w.started>w.ms)return RES_ERROR;
         w.reads+=n;return disk_read(w.raw,dst,w.base+at,n);}
     static DRESULT reject(BYTE,const BYTE*,uint32_t,unsigned){++self().blocked;return RES_WRPRT;}
     static DRESULT info(BYTE,BYTE op,void* p){switch(op){case CTRL_SYNC:return RES_OK;
@@ -22,13 +22,18 @@ struct ReadWindow {
         case GET_BLOCK_SIZE:if(!p)break;*(DWORD*)p=1;return RES_OK;
         default:++self().blocked;return RES_WRPRT;}return RES_PARERR;}
 };
-inline void checkRoot(uint8_t raw,const Volume& volume){
-    BYTE proxy=0xff;if(ff_diskio_get_drive(&proxy)!=ESP_OK || proxy==raw || proxy>=FF_VOLUMES){Serial.println("SDROOT status=no-free-reader");return;}
+inline BYTE readDrive(uint8_t raw,const Volume& volume,uint32_t limit=256,uint32_t ms=1800){
+    BYTE proxy=0xff;if(ff_diskio_get_drive(&proxy)!=ESP_OK || proxy==raw || proxy>=FF_VOLUMES)return 0xff;
 #if FF_MULTI_PARTITION
-    if(VolToPart[proxy].pd!=proxy || VolToPart[proxy].pt){Serial.println("SDROOT status=unexpected-drive-map");return;}
+    if(VolToPart[proxy].pd!=proxy || VolToPart[proxy].pt)return 0xff;
 #endif
-    auto& w=ReadWindow::self();w={raw,volume.start,volume.sectors,0,0,millis()};
-    static const ff_diskio_impl_t ro={ReadWindow::status,ReadWindow::status,ReadWindow::read,ReadWindow::reject,ReadWindow::info};ff_diskio_register(proxy,&ro);
+    ReadWindow::self()={raw,volume.start,volume.sectors,0,0,millis(),limit,ms};
+    static const ff_diskio_impl_t ro={ReadWindow::status,ReadWindow::status,ReadWindow::read,ReadWindow::reject,ReadWindow::info};
+    ff_diskio_register(proxy,&ro);return proxy;
+}
+inline void checkRoot(uint8_t raw,const Volume& volume){
+    BYTE proxy=readDrive(raw,volume);if(proxy==0xff){Serial.println("SDROOT status=no-free-reader");return;}
+    auto& w=ReadWindow::self();
     char path[]={char('0'+proxy),':','/',0};FATFS fs{};FF_DIR dir{};FILINFO entry{};
     FRESULT mount=f_mount(&fs,path,1);int opened=-1,scanned=-1,closed=-1;
     if(mount==FR_OK){opened=f_opendir(&dir,path);if(opened==FR_OK){scanned=f_readdir(&dir,&entry);closed=f_closedir(&dir);}}

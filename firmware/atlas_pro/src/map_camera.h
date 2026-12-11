@@ -18,6 +18,10 @@ inline Page followPage(field::Pose p,field::V ahead,bool terrain,const Page* pri
     auto centre=p.p+d*(terrain?0:160*scale);
     return {int32_t(lroundf(centre.x)),int32_t(lroundf(centre.y)),scale,d.x,d.y,0,0,0,0};
 }
+struct ChartBounds {
+    float west=-340000,south=-445000,east=215000,north=150000;
+    bool contains(field::V p)const{return p.x>=west && p.x<=east && p.y>=south && p.y<=north;}
+};
 class MapGesture {
     Contacts start{};Page initial{};bool moved=false;
     static field::V mid(const Contacts& c){return c.n==1?field::V{float(c.p[0].x),float(c.p[0].y)}:
@@ -25,7 +29,7 @@ class MapGesture {
 public:
     bool moving()const{return moved;}
     void end(){start={};moved=false;}
-    bool update(Contacts c,Page current,Page& out){
+    bool update(Contacts c,Page current,Page& out,ChartBounds bounds={}){
         if(!c.n || c.n>2)return false;
         if(c.n==2 && c.id[0]>c.id[1]){std::swap(c.id[0],c.id[1]);std::swap(c.p[0],c.p[1]);}
         if(c.n!=start.n || c.id[0]!=start.id[0] || (c.n==2 && c.id[1]!=start.id[1])){
@@ -47,8 +51,8 @@ public:
         if(!moved && !changed)return false;
         auto anchor=worldAt(initial,before.x,before.y);
         float a=(after.x-270)*scale,b=(MapRows*.5f-after.y)*scale;
-        out=initial;out.x=int32_t(lroundf(std::clamp(anchor.x-a*uy-b*ux,-340000.f,215000.f)));
-        out.y=int32_t(lroundf(std::clamp(anchor.y+a*ux-b*uy,-445000.f,150000.f)));
+        out=initial;out.x=int32_t(lroundf(std::clamp(anchor.x-a*uy-b*ux,bounds.west,bounds.east)));
+        out.y=int32_t(lroundf(std::clamp(anchor.y+a*ux-b*uy,bounds.south,bounds.north)));
         out.scale=scale;out.ux=ux;out.uy=uy;moved=true;
         return out.x!=current.x || out.y!=current.y || out.scale!=current.scale || out.ux!=current.ux || out.uy!=current.uy;
     }
