@@ -27,6 +27,8 @@ int main(int argc,char** argv){
         if(argc==4 && std::string(argv[3])=="reject"){assert(!ok && !overlays.paint(ink,p));continue;}
         assert(ok);unsigned w=overlays.paint(ink,p);preview::save(fb.data(),argv[2],name+"-water");
         if(argc==9){s=drawSwiss(g,card,p,false,false,&hybrid,&lakes,&close,{},rails,scene);preview::save(fb.data(),argv[2],name+"-badge");
+            if(name=="walensee" || name=="genova"){auto expected=fb;
+                drawSwiss(g,card,p,false,false,&hybrid,&lakes,&close);assert(fb==expected);}
             // Force card-only vectors also at the field reference camera.
             card.clear();float rx=p.scale*(270*fabsf(p.uy)+MapRows*.5f*fabsf(p.ux)),ry=p.scale*(270*fabsf(p.ux)+MapRows*.5f*fabsf(p.uy));unsigned nt=0;
             drawGround(dem,ink,p,rx,ry,nt);overlays.paint(ink,p);rails(card,p);}

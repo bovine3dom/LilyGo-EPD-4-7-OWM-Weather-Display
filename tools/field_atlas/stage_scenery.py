@@ -19,19 +19,21 @@ from detail_stage import link
 CREDITS='''European scenery\n\nPlace, station, water and summit names: GeoNames (https://www.geonames.org/).\nCreative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/\nField Atlas selects and ranks features, transliterates names for the badge font,\nand groups labels by location and scale. Printed summit heights use the gazetteer elevation.\n\nOcean, lake and river geometry: Natural Earth 1:10m, version 5.1.2 (public domain).\nhttps://www.naturalearthdata.com/ and https://github.com/nvkelso/natural-earth-vector\nField Atlas projects, simplifies, clips and quantises the original geometry.\n'''
 
 def check(file):
+    def require(ok):
+        if not ok:raise ValueError('Check the ESC1 geometry, directory and payload checksums')
     with file.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as b:
-        magic,version,levels,size,base,crs=struct.unpack_from('<4sHHIII',b);tag=zlib.crc32(b[:508]);assert (magic,version,levels,size,crs,tag)==(b'ESC1',1,3,len(b),0x43484731,struct.unpack_from('<I',b,508)[0]);spans=[];page=1
+        magic,version,levels,size,base,crs=struct.unpack_from('<4sHHIII',b);tag=zlib.crc32(b[:508]);require((magic,version,levels,size,crs,tag)==(b'ESC1',1,3,len(b),0x43484731,struct.unpack_from('<I',b,508)[0]));spans=[];page=1
         for i in range(3):
-            x,y,nx,ny,start=struct.unpack_from('<hhHHI',b,20+i*12);assert -512<=x<=512 and -512<=y<=512 and 1<=nx<=512 and 1<=ny<=512 and start==page
+            x,y,nx,ny,start=struct.unpack_from('<hhHHI',b,20+i*12);require(-512<=x<=512 and -512<=y<=512 and 1<=nx<=512 and 1<=ny<=512 and start==page)
             for _ in range((nx*ny+40)//41):
-                h=b[512*page:512*(page+1)];assert struct.unpack_from('<4sII',h)==(b'ESI2',page,tag) and zlib.crc32(h[:508])==int.from_bytes(h[508:],'little');page+=1
+                h=b[512*page:512*(page+1)];require(len(h)==512 and struct.unpack_from('<4sII',h)==(b'ESI2',page,tag) and zlib.crc32(h[:508])==int.from_bytes(h[508:],'little'));page+=1
                 for off,n,crc in struct.iter_unpack('<III',h[12:504]):
                     if n:
-                        assert base<=off and 5<=n<=512*1024 and off+n<=size and zlib.crc32(b[off:off+n])==crc;spans.append((off,n))
-                    else:assert not off and crc<=1
-        assert page*512==base
-        for off,n in sorted(spans):assert off==base;base+=n
-        assert base==size;return len(spans)
+                        require(base<=off and 5<=n<=512*1024 and off+n<=size and zlib.crc32(b[off:off+n])==crc);spans.append((off,n))
+                    else:require(not off and crc<=1)
+        require(page*512==base)
+        for off,n in sorted(spans):require(off==base);base+=n
+        require(base==size);return len(spans)
 
 def stage(baseline,work):
     old=card.editions(baseline/'FIELDATLAS')[0];gen,slot,m=old;ref=json.loads((Path(__file__).resolve().parents[2]/'examples/field-atlas/europe/region-edition.json').read_bytes())
