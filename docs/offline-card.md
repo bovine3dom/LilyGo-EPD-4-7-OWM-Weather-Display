@@ -46,7 +46,7 @@ The [Swiss map](../examples/field-atlas/switzerland/README.md) with 192 m relief
 
 Keep independently compressed blocks inside regional files. A target of 32–128 MiB per file permits ordinary FAT32 cards and avoids millions of small files. A high-resolution hiking pack can replace one region while the rail atlas still covers the continent. Store the current edition and recurring profiles together. Reuse unchanged content across editions. An archive of every historical daily feed is a separate host product.
 
-The [European rail card trial](europe-rail-map.md) adds two measured map sizes: **14.6 MiB** for the December Britain and Ireland tracks, and **199.1 MiB** for the partial February European transport-map layer. The [coverage table](../examples/field-atlas/europe/europe-station-coverage.json) separates physical track from dated service at 42 stations.
+The [December European rail card plan](europe-rail-map.md#from-host-edition-to-working-badge) includes **14.6 MiB** of Britain and Ireland track and **202.5 MiB** of track from the full Geofabrik Europe source. Edition 4 uses **1.23 GiB** for all ten objects. The [December coverage table](../examples/field-atlas/europe/december-coverage.json) separates physical track from dated services at 42 stations.
 
 ## Measurements from the Nigiri export
 

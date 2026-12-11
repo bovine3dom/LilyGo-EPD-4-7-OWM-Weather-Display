@@ -33,6 +33,23 @@ The [physical badge results](../examples/field-atlas/switzerland/field-codecs-s3
 
 The first trial could not allocate the zstd workspace on the live map. The repeat found **45,044 bytes** in the largest free PSRAM block. The one-shot decoder needed **95,808 contiguous bytes** plus its output. The USB trial borrowed part of the clock-zone lookup for the decodes. The badge restored that lookup from flash and checked it afterwards. A production zstd reader needs its own memory plan. The ROM DEFLATE decoder already fits the live map.
 
+## Plan SD read speed
+
+For one cache miss, budget lookup and seek time, transferred bytes divided by the effective read rate, then decode time. Count the physical 512-byte sectors touched. A cache hit skips the card. The 65 ms FAT32 socket check included card setup and a mount; it measures a different operation.
+
+The 8,450-byte elevation sample took 410 µs to decode from 4,239 LZ4 bytes. It took 1,172 µs from 2,738 libdeflate bytes. With equal seek costs and continuous reads, LZ4 saves time over a plain page below **10.3 MB/s**. DEFLATE saves time over LZ4 below **2.0 MB/s** on this sample: it reads 1,501 fewer bytes and takes 762 µs longer to decode. These are decimal MB/s and theoretical break-even points. File offsets, sector rounding, caching and the actual tile change the result. The current diagnostic selects a 4 MHz SPI clock, which limits the wire to 0.5 MB/s before overhead. The map reader’s final clock and throughput need a card test.
+
+The [local page trial](../examples/field-atlas/europe/sd-page-plan.json) sampled 128 actual 4 KiB pages per layer from December edition 4. Each sample came from the middle of an equal range of page numbers. Each page was encoded and decoded independently. The table gives projected sectors for the same 128 pages. It assumes sector-aligned starts, a cached page directory, and a plain-page fallback if the encoded bytes grow.
+
+| European layer | Plain sectors | LZ4 HC12 sectors | libdeflate-12 sectors |
+| --- | ---: | ---: | ---: |
+| Rail track | 1,024 | 762 | 531 |
+| Station timetable | 1,024 | 504 | 341 |
+| Route curves | 1,024 | 930 | 823 |
+| Great Britain timetable supplement | 1,024 | 537 | 375 |
+
+For the proposed SD format, give each page an offset, stored length and encoding. Keep the existing CRC over the restored data. Choose a raw page when it uses the same sectors as a compressed page and has lower measured latency. LZ4 saved at least one sector on all 128 sampled timetable pages, and on 31 of 128 curve pages. First test the [existing raw edition](europe-rail-map.md#from-host-edition-to-working-badge) end to end. Compare alternatives on the same station lookups and map views, including index cache misses. The host trial changes zero card files. To repeat it, run `python3 tools/field_atlas/plan_sd_reads.py /path/to/host-stage` against a verified local staging directory.
+
 ## Recording a ride on battery
 
 The badge appends checksummed 80-byte records as it takes measurements. A [host experiment](../tools/ridebook/compare_log_codecs.py) used 940 actual records, including the first six raw receiver packets. The current log took **75,200 bytes**. Each trial kept the original bytes, including their checksums. The estimates include a 12-byte block header, four-byte alignment and storage as plain bytes if a block grows.

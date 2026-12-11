@@ -1,0 +1,320 @@
+{
+  "source_sha256": "771a30d29aa9fb16be01ee13ff95f27f84f464f529a5d42139e505352109e350",
+  "source_timestamp": "2026-12-09T21:20:55Z",
+  "bbox_e5": [
+    -2500000,
+    3400000,
+    4800000,
+    7200000
+  ],
+  "reader_bytes": 9040,
+  "cases": [
+    {
+      "site": "Belfast Grand Central – City Hospital",
+      "bbox_e5": [
+        -595800,
+        5457700,
+        -592100,
+        5460200
+      ],
+      "unique_source_pairs": 407,
+      "detail_pages": 13,
+      "overview_pages": 10,
+      "verified_overview_points": 399,
+      "example_connected_track": {
+        "rail_metres": 995,
+        "station_offsets_metres": [
+          13,
+          18
+        ],
+        "node_count": 44,
+        "first_osm_node": 12757146698,
+        "last_osm_node": 4038617199,
+        "straight_line_metres": 705
+      }
+    },
+    {
+      "site": "Newry – Dundalk Clarke",
+      "bbox_e5": [
+        -652500,
+        5397500,
+        -630000,
+        5421400
+      ],
+      "unique_source_pairs": 1007,
+      "detail_pages": 30,
+      "overview_pages": 20,
+      "verified_overview_points": 1001,
+      "example_connected_track": {
+        "rail_metres": 24061,
+        "station_offsets_metres": [
+          18,
+          26
+        ],
+        "node_count": 408,
+        "first_osm_node": 3987698573,
+        "last_osm_node": 3430828365,
+        "straight_line_metres": 21128
+      }
+    },
+    {
+      "site": "Edinburgh Waverley – Haymarket",
+      "bbox_e5": [
+        -323300,
+        5593600,
+        -317800,
+        5596200
+      ],
+      "unique_source_pairs": 1094,
+      "detail_pages": 18,
+      "overview_pages": 6,
+      "verified_overview_points": 598,
+      "example_connected_track": {
+        "rail_metres": 2027,
+        "station_offsets_metres": [
+          20,
+          38
+        ],
+        "node_count": 47,
+        "first_osm_node": 11916000930,
+        "last_osm_node": 966807298,
+        "straight_line_metres": 2002
+      }
+    },
+    {
+      "site": "Cardiff Central – Queen Street",
+      "bbox_e5": [
+        -319200,
+        5146700,
+        -315400,
+        5149300
+      ],
+      "unique_source_pairs": 963,
+      "detail_pages": 22,
+      "overview_pages": 13,
+      "verified_overview_points": 895,
+      "example_connected_track": {
+        "rail_metres": 1220,
+        "station_offsets_metres": [
+          47,
+          2
+        ],
+        "node_count": 52,
+        "first_osm_node": 10188434680,
+        "last_osm_node": 346201257,
+        "straight_line_metres": 998
+      }
+    },
+    {
+      "site": "London St Pancras – Kentish Town Thameslink",
+      "bbox_e5": [
+        -15800,
+        5152100,
+        -10900,
+        5155900
+      ],
+      "unique_source_pairs": 4357,
+      "detail_pages": 58,
+      "overview_pages": 9,
+      "verified_overview_points": 3285,
+      "example_connected_track": {
+        "rail_metres": 2419,
+        "station_offsets_metres": [
+          48,
+          3
+        ],
+        "node_count": 67,
+        "first_osm_node": 1263352210,
+        "last_osm_node": 9006873465,
+        "straight_line_metres": 2353
+      }
+    },
+    {
+      "site": "Derry-Londonderry",
+      "bbox_e5": [
+        -732800,
+        5498100,
+        -729800,
+        5500400
+      ],
+      "unique_source_pairs": 43,
+      "detail_pages": 6,
+      "overview_pages": 11,
+      "verified_overview_points": 43
+    },
+    {
+      "site": "Portrush",
+      "bbox_e5": [
+        -666900,
+        5519300,
+        -664000,
+        5521300
+      ],
+      "unique_source_pairs": 67,
+      "detail_pages": 13,
+      "overview_pages": 6,
+      "verified_overview_points": 67
+    },
+    {
+      "site": "North Atlantic",
+      "bbox_e5": [
+        -1080000,
+        5880000,
+        -1070000,
+        5890000
+      ],
+      "unique_source_pairs": 0,
+      "detail_pages": 4,
+      "overview_pages": 7,
+      "verified_overview_points": 0
+    },
+    {
+      "site": "Zürich HB – Thalwil",
+      "bbox_e5": [
+        849000,
+        4727500,
+        859500,
+        4739000
+      ],
+      "unique_source_pairs": 15572,
+      "detail_pages": 172,
+      "overview_pages": 15,
+      "verified_overview_points": 6661,
+      "example_connected_track": {
+        "rail_metres": 11802,
+        "station_offsets_metres": [
+          71,
+          27
+        ],
+        "node_count": 468,
+        "first_osm_node": 2212870294,
+        "last_osm_node": 256172906,
+        "straight_line_metres": 9365
+      }
+    },
+    {
+      "site": "Genova Piazza Principe – Brignole",
+      "bbox_e5": [
+        890800,
+        4439800,
+        896500,
+        4443100
+      ],
+      "unique_source_pairs": 1365,
+      "detail_pages": 19,
+      "overview_pages": 10,
+      "verified_overview_points": 972,
+      "example_connected_track": {
+        "rail_metres": 2553,
+        "station_offsets_metres": [
+          115,
+          38
+        ],
+        "node_count": 54,
+        "first_osm_node": 2034469360,
+        "last_osm_node": 2034469334,
+        "straight_line_metres": 2367
+      }
+    },
+    {
+      "site": "Berlin Hbf – Friedrichstraße",
+      "bbox_e5": [
+        1335800,
+        5251100,
+        1340000,
+        5253300
+      ],
+      "unique_source_pairs": 2976,
+      "detail_pages": 49,
+      "overview_pages": 6,
+      "verified_overview_points": 618,
+      "example_connected_track": {
+        "rail_metres": 1418,
+        "station_offsets_metres": [
+          0,
+          62
+        ],
+        "node_count": 88,
+        "first_osm_node": 285864878,
+        "last_osm_node": 283049066,
+        "straight_line_metres": 1347
+      }
+    },
+    {
+      "site": "Bruxelles Central – Midi",
+      "bbox_e5": [
+        432400,
+        5082500,
+        436900,
+        5085500
+      ],
+      "unique_source_pairs": 5148,
+      "detail_pages": 63,
+      "overview_pages": 9,
+      "verified_overview_points": 2450,
+      "example_connected_track": {
+        "rail_metres": 1854,
+        "station_offsets_metres": [
+          1,
+          13
+        ],
+        "node_count": 91,
+        "first_osm_node": 1944381647,
+        "last_osm_node": 1309145636,
+        "straight_line_metres": 1832
+      }
+    },
+    {
+      "site": "Praha hl.n.",
+      "bbox_e5": [
+        1442700,
+        5007200,
+        1444600,
+        5009100
+      ],
+      "unique_source_pairs": 2379,
+      "detail_pages": 118,
+      "overview_pages": 9,
+      "verified_overview_points": 743
+    },
+    {
+      "site": "Oslo S",
+      "bbox_e5": [
+        1074100,
+        5990300,
+        1076900,
+        5992100
+      ],
+      "unique_source_pairs": 2683,
+      "detail_pages": 63,
+      "overview_pages": 9,
+      "verified_overview_points": 1138
+    },
+    {
+      "site": "Warszawa Centralna",
+      "bbox_e5": [
+        2099400,
+        5221900,
+        2101800,
+        5224000
+      ],
+      "unique_source_pairs": 2007,
+      "detail_pages": 27,
+      "overview_pages": 6,
+      "verified_overview_points": 468
+    },
+    {
+      "site": "Madrid Atocha",
+      "bbox_e5": [
+        -370100,
+        4039200,
+        -367800,
+        4041500
+      ],
+      "unique_source_pairs": 1332,
+      "detail_pages": 24,
+      "overview_pages": 6,
+      "verified_overview_points": 980
+    }
+  ]
+}

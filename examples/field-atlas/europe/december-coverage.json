@@ -1,0 +1,733 @@
+{
+  "timetable_edition": "8e7f58ab94469224213abbf80d97bffb7b7e43d7047bd01913c12560c534ede9",
+  "map_source_sha256": "771a30d29aa9fb16be01ee13ff95f27f84f464f529a5d42139e505352109e350",
+  "station_radius_m": 450,
+  "dates": [
+    "2026-12-10",
+    "2026-12-13",
+    "2027-07-04"
+  ],
+  "sampled_stations": 42,
+  "stations_with_dated_runs": [
+    39,
+    29,
+    13
+  ],
+  "stations_with_map_pairs": 42,
+  "stations": [
+    {
+      "site": "London Euston",
+      "lon": -0.13459,
+      "lat": 51.53023,
+      "source_parents_within_450m": [
+        "London Euston"
+      ],
+      "runs_by_service_day": [
+        710,
+        494,
+        0
+      ],
+      "map_pairs_in_1500m_square": 1195
+    },
+    {
+      "site": "Cardiff Central",
+      "lon": -3.18074,
+      "lat": 51.47587,
+      "source_parents_within_450m": [
+        "Cardiff Central"
+      ],
+      "runs_by_service_day": [
+        741,
+        369,
+        0
+      ],
+      "map_pairs_in_1500m_square": 688
+    },
+    {
+      "site": "Edinburgh Waverley",
+      "lon": -3.1883,
+      "lat": 55.952,
+      "source_parents_within_450m": [
+        "Edinburgh"
+      ],
+      "runs_by_service_day": [
+        824,
+        443,
+        0
+      ],
+      "map_pairs_in_1500m_square": 576
+    },
+    {
+      "site": "Belfast Grand Central",
+      "lon": -5.94001,
+      "lat": 54.59493,
+      "source_parents_within_450m": [
+        "Belfast",
+        "Belfast Great Central railway station",
+        "Westlink Junction"
+      ],
+      "runs_by_service_day": [
+        371,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 255
+    },
+    {
+      "site": "Dublin Connolly",
+      "lon": -6.248,
+      "lat": 53.3524,
+      "source_parents_within_450m": [
+        "Connolly",
+        "Dublin Connolly railway station"
+      ],
+      "runs_by_service_day": [
+        483,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 1094
+    },
+    {
+      "site": "Lisboa Oriente",
+      "lon": -9.0995,
+      "lat": 38.7679,
+      "source_parents_within_450m": [
+        "Lisboa Oriente"
+      ],
+      "runs_by_service_day": [
+        375,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 272
+    },
+    {
+      "site": "Madrid Atocha",
+      "lon": -3.689,
+      "lat": 40.405,
+      "source_parents_within_450m": [
+        "Estación de tren Madrid Pta.Atocha - Almudena Grandes",
+        "MADRID-PUERTA DE ATOCHA",
+        "Madrid-Atocha Cercanías",
+        "Madrid-Atocha Cercanías",
+        "Madrid-Puerta de Atocha-Almudena Grandes"
+      ],
+      "runs_by_service_day": [
+        338,
+        239,
+        0
+      ],
+      "map_pairs_in_1500m_square": 1025
+    },
+    {
+      "site": "Barcelona Sants",
+      "lon": 2.1401,
+      "lat": 41.379,
+      "source_parents_within_450m": [
+        "BARCELONA-SANTS",
+        "Barcelona-Sants",
+        "Barcelona-Sants",
+        "Barcelone-Sants",
+        "Estación de tren Barcelona-Sants"
+      ],
+      "runs_by_service_day": [
+        291,
+        114,
+        0
+      ],
+      "map_pairs_in_1500m_square": 531
+    },
+    {
+      "site": "Paris Gare de Lyon",
+      "lon": 2.3735,
+      "lat": 48.8448,
+      "source_parents_within_450m": [
+        "Gare de Lyon",
+        "PARIS GARE DE LYON",
+        "Paris Gare de Lyon",
+        "Paris Gare de Lyon",
+        "Paris Gare de Lyon Hall 1 - 2",
+        "Paris-Gare-de-Lyon"
+      ],
+      "runs_by_service_day": [
+        263,
+        207,
+        0
+      ],
+      "map_pairs_in_1500m_square": 1537
+    },
+    {
+      "site": "Nice-Ville",
+      "lon": 7.2622,
+      "lat": 43.7047,
+      "source_parents_within_450m": [
+        "Gare de Nice-Ville",
+        "Gare de Nice-Ville",
+        "Nice-Ville",
+        "Nice-Ville"
+      ],
+      "runs_by_service_day": [
+        303,
+        275,
+        0
+      ],
+      "map_pairs_in_1500m_square": 577
+    },
+    {
+      "site": "Bruxelles Midi",
+      "lon": 4.3365,
+      "lat": 50.8355,
+      "source_parents_within_450m": [
+        "Brussel-Zuid",
+        "Brux.-Midi/Brus.-Zuid",
+        "Bruxelles Midi",
+        "Bruxelles Midi",
+        "Bruxelles Midi",
+        "Bruxelles Midi",
+        "Bruxelles Midi",
+        "Bruxelles-Midi",
+        "Bruxelles-Midi - Brussel-Zuid"
+      ],
+      "runs_by_service_day": [
+        1302,
+        108,
+        3
+      ],
+      "map_pairs_in_1500m_square": 2518
+    },
+    {
+      "site": "Amsterdam Centraal",
+      "lon": 4.9004,
+      "lat": 52.3791,
+      "source_parents_within_450m": [
+        "Amsterdam Centraal",
+        "Amsterdam Centraal",
+        "Amsterdam Centraal",
+        "Amsterdam Centraal",
+        "Amsterdam, Centraal",
+        "Amsterdam-Centraal"
+      ],
+      "runs_by_service_day": [
+        1313,
+        39,
+        1
+      ],
+      "map_pairs_in_1500m_square": 2439
+    },
+    {
+      "site": "Luxembourg",
+      "lon": 6.1341,
+      "lat": 49.599,
+      "source_parents_within_450m": [
+        "Luxembourg",
+        "Luxembourg",
+        "Luxembourg (LU)",
+        "Luxembourg, Gare Centrale"
+      ],
+      "runs_by_service_day": [
+        1171,
+        49,
+        0
+      ],
+      "map_pairs_in_1500m_square": 830
+    },
+    {
+      "site": "Zürich HB",
+      "lon": 8.5403,
+      "lat": 47.3782,
+      "source_parents_within_450m": [
+        "ZUERICH HB",
+        "Zuerich HB",
+        "Zürich HB",
+        "Zürich HB",
+        "Zürich HB",
+        "Zürich HB",
+        "Zürich HB"
+      ],
+      "runs_by_service_day": [
+        2118,
+        2031,
+        1965
+      ],
+      "map_pairs_in_1500m_square": 2419
+    },
+    {
+      "site": "Genova Piazza Principe",
+      "lon": 8.9209,
+      "lat": 44.4162,
+      "source_parents_within_450m": [
+        "GENOVA PIAZZA PRINCIPE",
+        "Genova P. Principe",
+        "Genova Piazza Principe"
+      ],
+      "runs_by_service_day": [
+        299,
+        53,
+        2
+      ],
+      "map_pairs_in_1500m_square": 595
+    },
+    {
+      "site": "Milano Centrale",
+      "lon": 9.2044,
+      "lat": 45.4862,
+      "source_parents_within_450m": [
+        "MILANO CENTRALE",
+        "Milano Centrale",
+        "Milano Centrale",
+        "Milano Centrale",
+        "Milano Centrale",
+        "Milano Centrale"
+      ],
+      "runs_by_service_day": [
+        610,
+        243,
+        53
+      ],
+      "map_pairs_in_1500m_square": 1188
+    },
+    {
+      "site": "Berlin Hbf",
+      "lon": 13.3694,
+      "lat": 52.5251,
+      "source_parents_within_450m": [
+        "Berlin Central Station (FlixTrain)",
+        "Berlin Hauptbahnhof",
+        "Berlin Hauptbahnhof",
+        "Berlin Hauptbahnhof",
+        "Berlin Hauptbahnhof",
+        "Berlin Hauptbahnhof",
+        "Berlin Hauptbahnhof",
+        "Berlin Hauptbahnhof",
+        "Berlin Hbf",
+        "Berlin Hbf",
+        "Berlin Hbf",
+        "Berlin Hbf",
+        "Berlin Hbf",
+        "Berlin Hbf (Tief)",
+        "Berlin Hbf (tief)",
+        "Berlin Hbf-Lehrter Bahnhof Nord",
+        "S+U Berlin Hauptbahnhof",
+        "S+U Berlin Hauptbahnhof",
+        "S+U Berlin Hauptbahnhof"
+      ],
+      "runs_by_service_day": [
+        1751,
+        41,
+        7
+      ],
+      "map_pairs_in_1500m_square": 964
+    },
+    {
+      "site": "Wien Hbf",
+      "lon": 16.3761,
+      "lat": 48.185,
+      "source_parents_within_450m": [
+        "Wien HBF",
+        "Wien HBF (AT)",
+        "Wien Hauptbahnhof",
+        "Wien Hauptbahnhof",
+        "Wien Hbf",
+        "Wien Hbf",
+        "Wien Hbf",
+        "Wien Hbf",
+        "Wien Hbf"
+      ],
+      "runs_by_service_day": [
+        1279,
+        21,
+        14
+      ],
+      "map_pairs_in_1500m_square": 1727
+    },
+    {
+      "site": "Praha hl.n.",
+      "lon": 14.4353,
+      "lat": 50.083,
+      "source_parents_within_450m": [
+        "Praha hl. n.",
+        "Praha hl. n.",
+        "Praha hl.n.",
+        "Praha hl.n.",
+        "Praha hl.n.",
+        "Praha hl.n.",
+        "Praha hl.n.",
+        "Praha hlavní nádraží",
+        "Praha hlavní nádraží",
+        "Praha hlavní nádraží",
+        "Praha, hlavni nadrazi"
+      ],
+      "runs_by_service_day": [
+        1977,
+        3,
+        3
+      ],
+      "map_pairs_in_1500m_square": 1691
+    },
+    {
+      "site": "Warszawa Centralna",
+      "lon": 21.0034,
+      "lat": 52.2287,
+      "source_parents_within_450m": [
+        "Warszawa Centralna",
+        "Warszawa Centralna",
+        "Warszawa Centralna",
+        "Warszawa Centralna",
+        "Warszawa Centralna",
+        "Warszawa Centralna",
+        "Warszawa Śródmieście",
+        "Warszawa Śródmieście WKD"
+      ],
+      "runs_by_service_day": [
+        450,
+        81,
+        0
+      ],
+      "map_pairs_in_1500m_square": 1285
+    },
+    {
+      "site": "Bratislava hl.st.",
+      "lon": 17.106,
+      "lat": 48.1583,
+      "source_parents_within_450m": [
+        "Bratislava hl.st.",
+        "Bratislava hl.st.",
+        "Bratislava hl.st.",
+        "Bratislava hlavna stanica",
+        "Bratislava hlavná stanica"
+      ],
+      "runs_by_service_day": [
+        367,
+        2,
+        2
+      ],
+      "map_pairs_in_1500m_square": 685
+    },
+    {
+      "site": "Budapest Keleti",
+      "lon": 19.0834,
+      "lat": 47.5003,
+      "source_parents_within_450m": [
+        "Budapest-Keleti",
+        "Budapest-Keleti",
+        "Budapest-Keleti",
+        "Budapest-Keleti",
+        "Budapest-Keleti",
+        "Budapest-Keleti pu"
+      ],
+      "runs_by_service_day": [
+        457,
+        67,
+        0
+      ],
+      "map_pairs_in_1500m_square": 309
+    },
+    {
+      "site": "Ljubljana",
+      "lon": 14.5143,
+      "lat": 46.0584,
+      "source_parents_within_450m": [
+        "Ljubljana",
+        "Ljubljana",
+        "Ljubljana"
+      ],
+      "runs_by_service_day": [
+        257,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 170
+    },
+    {
+      "site": "Zagreb Glavni kolodvor",
+      "lon": 15.9792,
+      "lat": 45.8049,
+      "source_parents_within_450m": [
+        "Zagreb Glavni kolodvor",
+        "Zagreb Glavni kolodvor",
+        "Zagreb Glavni kolodvor"
+      ],
+      "runs_by_service_day": [
+        294,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 591
+    },
+    {
+      "site": "Beograd Centar",
+      "lon": 20.4535,
+      "lat": 44.7933,
+      "source_parents_within_450m": [
+        "Beograd Centar",
+        "Beograd Centar",
+        "Београд центар"
+      ],
+      "runs_by_service_day": [
+        155,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 239
+    },
+    {
+      "site": "Sarajevo",
+      "lon": 18.398,
+      "lat": 43.8592,
+      "source_parents_within_450m": [],
+      "runs_by_service_day": [
+        0,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 323
+    },
+    {
+      "site": "Skopje",
+      "lon": 21.4453,
+      "lat": 41.9908,
+      "source_parents_within_450m": [
+        "Skoje"
+      ],
+      "runs_by_service_day": [
+        14,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 147
+    },
+    {
+      "site": "Sofia Central",
+      "lon": 23.3214,
+      "lat": 42.7117,
+      "source_parents_within_450m": [
+        "SOFYA(SOFIA)",
+        "Sofia"
+      ],
+      "runs_by_service_day": [
+        2,
+        2,
+        0
+      ],
+      "map_pairs_in_1500m_square": 544
+    },
+    {
+      "site": "București Nord",
+      "lon": 26.074,
+      "lat": 44.4466,
+      "source_parents_within_450m": [
+        "BUCURESTI NORD",
+        "București Nord Gara A",
+        "București Nord Gr.A"
+      ],
+      "runs_by_service_day": [
+        418,
+        2,
+        0
+      ],
+      "map_pairs_in_1500m_square": 409
+    },
+    {
+      "site": "Athína",
+      "lon": 23.7205,
+      "lat": 37.9924,
+      "source_parents_within_450m": [
+        "Athens",
+        "Athens"
+      ],
+      "runs_by_service_day": [
+        0,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 239
+    },
+    {
+      "site": "Thessaloniki",
+      "lon": 22.93,
+      "lat": 40.6432,
+      "source_parents_within_450m": [
+        "Thessaloniki",
+        "Thessaloniki"
+      ],
+      "runs_by_service_day": [
+        0,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 54
+    },
+    {
+      "site": "Halkalı",
+      "lon": 28.768,
+      "lat": 41.018,
+      "source_parents_within_450m": [
+        "İSTANBUL(HALKALI)"
+      ],
+      "runs_by_service_day": [
+        15,
+        15,
+        0
+      ],
+      "map_pairs_in_1500m_square": 272
+    },
+    {
+      "site": "København H",
+      "lon": 12.5646,
+      "lat": 55.6727,
+      "source_parents_within_450m": [
+        "Koebenhavn H",
+        "Köpenhamn H",
+        "København H",
+        "København H",
+        "Vesterport St."
+      ],
+      "runs_by_service_day": [
+        1794,
+        164,
+        0
+      ],
+      "map_pairs_in_1500m_square": 1052
+    },
+    {
+      "site": "Oslo S",
+      "lon": 10.7529,
+      "lat": 59.9109,
+      "source_parents_within_450m": [
+        "Oslo S",
+        "Oslo S",
+        "Oslo S Trelastgata"
+      ],
+      "runs_by_service_day": [
+        1141,
+        775,
+        0
+      ],
+      "map_pairs_in_1500m_square": 2404
+    },
+    {
+      "site": "Stockholm Central",
+      "lon": 18.05825,
+      "lat": 59.3306,
+      "source_parents_within_450m": [
+        "Stockholm C",
+        "Stockholm Central",
+        "Stockholm Centralstation",
+        "Stockholm Centralstation",
+        "Stockholm City station"
+      ],
+      "runs_by_service_day": [
+        1092,
+        829,
+        309
+      ],
+      "map_pairs_in_1500m_square": 1177
+    },
+    {
+      "site": "Helsinki Central",
+      "lon": 24.9414,
+      "lat": 60.172,
+      "source_parents_within_450m": [
+        "Helsingfors",
+        "Helsingfors"
+      ],
+      "runs_by_service_day": [
+        1035,
+        840,
+        774
+      ],
+      "map_pairs_in_1500m_square": 2260
+    },
+    {
+      "site": "Tallinn Balti jaam",
+      "lon": 24.7372,
+      "lat": 59.44,
+      "source_parents_within_450m": [
+        "Tallinn",
+        "Tallinn"
+      ],
+      "runs_by_service_day": [
+        153,
+        132,
+        0
+      ],
+      "map_pairs_in_1500m_square": 355
+    },
+    {
+      "site": "Rīga Centrālā",
+      "lon": 24.1203,
+      "lat": 56.9461,
+      "source_parents_within_450m": [
+        "Riia raudteejaam",
+        "Rīga",
+        "Rīgas Centrālā stacija"
+      ],
+      "runs_by_service_day": [
+        237,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 929
+    },
+    {
+      "site": "Vilnius",
+      "lon": 25.2844,
+      "lat": 54.6702,
+      "source_parents_within_450m": [
+        "Vilnius",
+        "Vilnius"
+      ],
+      "runs_by_service_day": [
+        129,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 125
+    },
+    {
+      "site": "Kyiv-Pasazhyrskyi",
+      "lon": 30.4883,
+      "lat": 50.4405,
+      "source_parents_within_450m": [
+        "Kyjiw-Passaschyrskyj",
+        "Київ-Пасажирський"
+      ],
+      "runs_by_service_day": [
+        74,
+        2,
+        2
+      ],
+      "map_pairs_in_1500m_square": 432
+    },
+    {
+      "site": "Lviv",
+      "lon": 23.9943,
+      "lat": 49.8391,
+      "source_parents_within_450m": [
+        "Lviv",
+        "Львів-Головний"
+      ],
+      "runs_by_service_day": [
+        60,
+        2,
+        2
+      ],
+      "map_pairs_in_1500m_square": 536
+    },
+    {
+      "site": "Chișinău",
+      "lon": 28.8585,
+      "lat": 47.0112,
+      "source_parents_within_450m": [
+        "Chișinău"
+      ],
+      "runs_by_service_day": [
+        4,
+        0,
+        0
+      ],
+      "map_pairs_in_1500m_square": 129
+    }
+  ]
+}

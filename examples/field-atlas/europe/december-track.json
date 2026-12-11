@@ -1,0 +1,39 @@
+{
+  "format": "RLT1",
+  "source_url": "https://download.geofabrik.de/europe-261209.osm.pbf",
+  "source_timestamp": "2026-12-09T21:20:55Z",
+  "source_sha256": "771a30d29aa9fb16be01ee13ff95f27f84f464f529a5d42139e505352109e350",
+  "rail_input_sha256": "652f353fc08980d3924ce8e99ba8591a8344066c827e593cf3d1cc19dcd037f5",
+  "spool_sha256": "2d86a024fa32e767ce077cecb41094f2bd10edbb0bf768ab3ec01fb2c5b55e6b",
+  "attribution": "© OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+  "bbox_e5": [
+    -2500000,
+    3400000,
+    4800000,
+    7200000
+  ],
+  "source_missing_nodes": 0,
+  "byte_length": 212299776,
+  "sha256": "095849b61e5972da1bb7c2a9cfcd64c561a4a8ea9b548f691bdd6f9119c4ad2f",
+  "page_bytes": 4096,
+  "table_bytes": {
+    "tiles": 1159168,
+    "links": 204120064,
+    "masks": 7016448
+  },
+  "source_pairs": 8296823,
+  "intersecting_pairs": 8296823,
+  "tile_postings_before_dedup": 8472677,
+  "detail_rows": 8471684,
+  "detail_tiles": 96054,
+  "max_rows_per_tile": 9733,
+  "sort_files": 36,
+  "overview_tiles": [
+    43427,
+    7114,
+    759,
+    67
+  ],
+  "wall_seconds": 7.71,
+  "peak_process_rss_kib": 23484
+}

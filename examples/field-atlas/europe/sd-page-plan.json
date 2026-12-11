@@ -1,0 +1,92 @@
+{
+  "generation": 4,
+  "page_bytes": 4096,
+  "sector_bytes": 512,
+  "sampling": "midpoint of equal page-count intervals",
+  "layers": {
+    "europe-track": {
+      "object_sha256": "095849b61e5972da1bb7c2a9cfcd64c561a4a8ea9b548f691bdd6f9119c4ad2f",
+      "pages": 51831,
+      "sampled": 128,
+      "totals": {
+        "raw": {
+          "stored_bytes": 524288,
+          "sectors": 1024
+        },
+        "lz4hc12": {
+          "stored_bytes": 356493,
+          "sectors": 762
+        },
+        "libdeflate12": {
+          "stored_bytes": 242629,
+          "sectors": 531
+        }
+      },
+      "lz4_fewer_sectors_than_raw": 128,
+      "lz4_same_sectors_as_deflate": 3
+    },
+    "europe-stations": {
+      "object_sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842",
+      "pages": 181532,
+      "sampled": 128,
+      "totals": {
+        "raw": {
+          "stored_bytes": 524288,
+          "sectors": 1024
+        },
+        "lz4hc12": {
+          "stored_bytes": 222878,
+          "sectors": 504
+        },
+        "libdeflate12": {
+          "stored_bytes": 142344,
+          "sectors": 341
+        }
+      },
+      "lz4_fewer_sectors_than_raw": 128,
+      "lz4_same_sectors_as_deflate": 17
+    },
+    "europe-curves": {
+      "object_sha256": "5dc241a2a2d1e079b15f7d810b480038549384cd70f232fc9b77e2fc1bb8350e",
+      "pages": 42886,
+      "sampled": 128,
+      "totals": {
+        "raw": {
+          "stored_bytes": 524288,
+          "sectors": 1024
+        },
+        "lz4hc12": {
+          "stored_bytes": 463524,
+          "sectors": 930
+        },
+        "libdeflate12": {
+          "stored_bytes": 393441,
+          "sectors": 823
+        }
+      },
+      "lz4_fewer_sectors_than_raw": 31,
+      "lz4_same_sectors_as_deflate": 25
+    },
+    "great-britain-times": {
+      "object_sha256": "d26e3533a1b9ae610496169a80718dbd38bce4a091852859598e94e006c36f23",
+      "pages": 40445,
+      "sampled": 128,
+      "totals": {
+        "raw": {
+          "stored_bytes": 524288,
+          "sectors": 1024
+        },
+        "lz4hc12": {
+          "stored_bytes": 241373,
+          "sectors": 537
+        },
+        "libdeflate12": {
+          "stored_bytes": 157578,
+          "sectors": 375
+        }
+      },
+      "lz4_fewer_sectors_than_raw": 128,
+      "lz4_same_sectors_as_deflate": 8
+    }
+  }
+}

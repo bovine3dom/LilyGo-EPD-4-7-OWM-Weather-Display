@@ -1,0 +1,51 @@
+{
+  "scope": "Geofabrik Europe rail ways inside the edition bounds",
+  "sandbox": "rail-card-sandbox",
+  "layer_bytes": 1315884341,
+  "verified": {
+    "format": 1,
+    "generation": 4,
+    "layers": {
+      "britain-ireland-rails": {
+        "bytes": 15319040,
+        "sha256": "a922bbe1cf9d636e6156a1ce4759a3f2c1fb7920a5f5cfe22fbf6bdf3b31e8ba"
+      },
+      "europe-curves": {
+        "bytes": 175661056,
+        "sha256": "5dc241a2a2d1e079b15f7d810b480038549384cd70f232fc9b77e2fc1bb8350e"
+      },
+      "europe-stations": {
+        "bytes": 743555072,
+        "sha256": "253591d31b6302d353bff878cef39ebc8a039cca213cf8de09c728e6ce2fa842"
+      },
+      "europe-track": {
+        "bytes": 212299776,
+        "sha256": "095849b61e5972da1bb7c2a9cfcd64c561a4a8ea9b548f691bdd6f9119c4ad2f"
+      },
+      "great-britain-times": {
+        "bytes": 165662720,
+        "sha256": "d26e3533a1b9ae610496169a80718dbd38bce4a091852859598e94e006c36f23"
+      },
+      "irish-rail-times": {
+        "bytes": 1810432,
+        "sha256": "e7e1f77a4a841bd4653023bfce72d489c9c9773dff4aa40f1c50e06c94215a03"
+      },
+      "northern-ireland-times": {
+        "bytes": 339968,
+        "sha256": "24dbc6d4a5ee13bad063865267d80d7b4b34c769ef6a4d72eaf29678a1401633"
+      },
+      "planet-rail-credits": {
+        "bytes": 1225608,
+        "sha256": "1aa852e49839698c7a98a2b9ed9a929a9fb4cbf661662fb876004c10c94a53c8"
+      },
+      "rail-notices": {
+        "bytes": 3843,
+        "sha256": "ee940279a37ec2c678ce99651b8bd28a38f92aa40fc8b95b894f1ed20b1df802"
+      },
+      "rail-sources": {
+        "bytes": 6826,
+        "sha256": "69345a6fe24e731facd7a5f73786a7876a3b75a097e88ad78c2edb2cd133b6f3"
+      }
+    }
+  }
+}

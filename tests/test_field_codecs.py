@@ -5,6 +5,7 @@ import ctypes.util
 from pathlib import Path
 import struct
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 import zlib
 
@@ -12,9 +13,26 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'tools/field_atlas'),str(ROOT/'tools/ridebook')]
 from compare_log_codecs import compare
 from field_codec_results import report
+from plan_sd_reads import measure, sample_indices
 
 
 class FieldCodecs(unittest.TestCase):
+    def test_page_read_plan(self):
+        self.assertEqual(sample_indices(100,4),[12,37,62,87]);self.assertEqual(sample_indices(2,128),[0,1])
+        with self.assertRaises(ValueError):sample_indices(0,128)
+        class FixtureEncoder:
+            def encode(self,stream):
+                raw=zlib.decompress(stream)
+                # Cover sector boundaries and a compressed page larger than its input.
+                a,b=(512,513) if raw[0]==1 else (513,4100)
+                return raw,[stream,bytes(a),b'',b'',bytes(b)]
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)/'pages';p.write_bytes(bytes([1])*4096+bytes([2])*4096);r=measure(p,128,FixtureEncoder())
+            self.assertEqual(r['totals']['raw']['sectors'],16);self.assertEqual(r['totals']['libdeflate12']['sectors'],3)
+            self.assertEqual(r['totals']['lz4hc12']['sectors'],10);self.assertEqual(r['lz4_fewer_sectors_than_raw'],1)
+            p.write_bytes(b'partial')
+            with self.assertRaises(ValueError):measure(p,128,FixtureEncoder())
+
     def test_device_report(self):
         samples=[dict(group='relief',index=3,raw=100,spans=[[i*30,30+i] for i in range(5)])]
         start='CODECBENCH begin cpu_mhz=240 zstd_context_psram=95000 output_psram=100 trials=21 cookie=1234 largest_psram=123 scratch=zone-loan'
