@@ -3,6 +3,7 @@
 #include "touch_ui.h"
 #include "../../../tools/ridebook/ride_session.hpp"
 #include "../../../tools/ridebook/journal.hpp"
+#include "../../../tools/ridebook/picker_ends.hpp"
 #include <cstdio>
 #include <ctime>
 
@@ -82,19 +83,20 @@ template<class C> void drawOff(C& c){
     header(c,"Powered off",false);
     c.text(32,204,24,"Power key or USB to start.");
 }
-// Display the Swiss feed's own schedule clock, including 24:xx for a previous-day service.
+// Display the published service-day clock, including 24:xx for a previous-day service.
 inline void scheduleClock(char (&out)[12],uint32_t seconds){
     std::snprintf(out,sizeof(out),"%02u:%02u",unsigned(seconds/3600),unsigned(seconds/60%60));
 }
 template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const ridebook::TrainList& list,
-                                 unsigned sheet,ridebook::RunKey selected,const char* context,bool fromMap=false,bool historical=false,bool typical=false){
+                                 unsigned sheet,ridebook::RunKey selected,const char* context,bool fromMap=false,bool historical=false,bool typical=false,
+                                 const ridebook::PickerEnds& ends=ridebook::PickerEnds{}){
     header(c,typical?"Usual trains":"Matching trains");char status[64];
     if(list.total)std::snprintf(status,sizeof(status),"%u timetable match%s%s",list.total,list.total==1?"":"es",historical?" at the last GPS fix.":" for this ride.");
     c.text(32,132,16,list.total?status:context);
     bool manual=selected.run>=0;unsigned offset=1+unsigned(manual);
     unsigned total=list.rows(manual),pick=sheet%total,first=pick/5*5;
     for(unsigned i=first;i<std::min(total,first+5);++i){
-        int y=184+int(i-first)*120;char desc[60],next[60]={},estimate[24]={};const char* title;
+        int y=184+int(i-first)*120;char desc[64],next[64]={},estimate[24]={};const char* title;const char* state="";
         if(!i){title=fromMap?"Back to map":"Back to trip";std::snprintf(desc,sizeof(desc),"%s",manual?"Keep your selected train.":"Keep automatic identification.");}
         else if(i<offset){title="Use automatic";std::snprintf(desc,sizeof(desc),"Follow the GPS and measured stops.");}
         else if(i==offset+list.n){title=list.more()?"More matches":"First matches";
@@ -104,15 +106,18 @@ template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const rideb
                 if(item.minutes)std::snprintf(estimate,sizeof(estimate),"Est. %d min %s",std::abs(int(item.minutes)),item.minutes>0?"late":"early");
                 else std::snprintf(estimate,sizeof(estimate),"Est. on time");
             }
-            scheduleClock(clock,plan.clock(plan.dep(0)));std::snprintf(desc,sizeof(desc),"%s from %s",clock,tt.name(plan.stop(0).id));
-            std::snprintf(next,sizeof(next),"Toward %s%s",tt.name(item.toward),
-                          ridebook::sameRun(item.key,selected)?"   (selected)":!manual && ridebook::sameRun(item.key,list.service.guess)?"   (guess)":"");}
+            if(plan.n){auto service=ends.route(tt,item.key,plan);
+                scheduleClock(clock,service.from.seconds);std::snprintf(desc,sizeof(desc),"%s  %s %.38s",clock,service.from.whole?"From":"Mapped from",service.from.name);
+                scheduleClock(clock,service.to.seconds);std::snprintf(next,sizeof(next),"%s  %s %.38s",clock,service.to.whole?"To":"Mapped to",service.to.name);
+            }else std::snprintf(desc,sizeof(desc),"Endpoint times unavailable.");
+            state=ridebook::sameRun(item.key,selected)?"Selected":!manual && ridebook::sameRun(item.key,list.service.guess)?"Guess":"";}
         if(i==pick){c.box(30,y-4,480,2);c.box(30,y+82,480,2);c.box(30,y-4,2,88);c.box(508,y-4,2,88);}
         int x=492-int(std::strlen(estimate))*8,edge=*estimate?x-16:492;
         c.text(48,y+6,int(std::strlen(title))*12>edge-48?16:24,title,edge);
         if(*estimate)c.text(x,y+9,16,estimate,492);
         c.text(48,*next?y+37:y+46,16,desc);
-        if(*next)c.text(48,y+58,16,next);
+        if(*next){int sx=500-8*int(std::strlen(state));c.text(48,y+58,16,next,sx-4);
+            if(*state)c.text(sx,y+58,16,state,500);}
     }
     char hint[64];
     if(total>5)std::snprintf(hint,sizeof(hint),"Page %u of %u.",pick/5+1,(total+4)/5);

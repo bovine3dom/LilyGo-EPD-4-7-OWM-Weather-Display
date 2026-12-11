@@ -3,6 +3,9 @@
 #include "../firmware/atlas_pro/src/trial_screen.h"
 #include <cassert>
 #include "portrait_preview.h"
+#ifdef H752_RAIL_BOOK
+#include "../firmware/atlas_pro/src/field_trips.h"
+#endif
 #include <iostream>
 #include <map>
 #include <string>
@@ -104,24 +107,71 @@ static void buttons(){touchAndLight();
 struct Rect {int x,y,w,h;};
 static bool overlap(Rect a,Rect b){return a.w && b.w && a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;}
 struct Checked: CardInk {
-    std::vector<Rect> texts,shapes;std::vector<std::string> captions;
+    std::vector<Rect> texts,shapes;std::vector<std::string> captions;bool paint=true;
     bool says(const char* v)const{return std::find(captions.begin(),captions.end(),v)!=captions.end();}
-    void clear(){texts.clear();shapes.clear();captions.clear();CardInk::clear();}
+    void clear(){texts.clear();shapes.clear();captions.clear();if(paint)CardInk::clear();}
     void text(int x,int y,int h,const char* s,int right=508){
         Rect a{x,y,int(std::strlen(s))*h/2,h};assert(x>=0 && x+a.w<=right && right<=540 && y>=0 && y+h<=952);
         for(auto b:texts)assert(!overlap(a,b));
         for(auto b:shapes)assert(!overlap(a,b));
-        texts.push_back(a);captions.emplace_back(s);CardInk::text(x,y,h,s,right);
+        texts.push_back(a);captions.emplace_back(s);if(paint)CardInk::text(x,y,h,s,right);
     }
     void box(int x,int y,int w,int h){
         Rect a{x,y,w,h};assert(w>0 && h>0 && x>=0 && x+w<=540 && y>=0 && y+h<=952);
         for(auto b:texts)assert(!overlap(a,b));
-        shapes.push_back(a);CardInk::box(x,y,w,h);
+        shapes.push_back(a);if(paint)CardInk::box(x,y,w,h);
     }
     void save(const std::string& folder,const std::string& name){
         preview::save(fb,folder,name);
     }
 };
+#ifdef H752_RAIL_BOOK
+static void examplePicker(Checked& c,const std::string& folder,const char* image,const Timetable& tt,RunKey k,const RunPlan& p,const PickerEnds& ends){
+    // Use real alternatives for one synthetic GPS observation two minutes late, halfway along a leg.
+    TrainList best;unsigned pick=0;
+    for(unsigned j=0;j+1<p.n;++j){float a=p.stop(j).chain,b=p.stop(j+1).chain;
+        Position fix{uint32_t((p.dep(j)+p.arr(j+1))/2+120),(a+b)*.5f,b>a?1:-1};auto matches=tt.match({},{},fix);
+        for(unsigned n=0;n<matches.n && n<3;++n)if(sameRun(matches.items[n].key,k) && matches.n>best.n){best=matches;pick=n+1;}}
+    assert(best.n>=2);drawTrains(c,tt,best,pick,{},"",true,false,false,ends);c.save(folder,image);
+}
+static void pickerRoutes(Checked& c,const std::string& folder,const char* travel,const char* year,const Bytes& pilot){
+    auto read=[](const char* path){std::ifstream f(path,std::ios::binary);assert(f);return Bytes(std::istreambuf_iterator<char>(f),{});};
+    auto pack=read(travel),annual=read(year);FieldTrips fields;assert(fields.begin(pack.data(),pack.size()));
+    Book book;auto raw=book.serviceEnds();PickerEnds ends;assert(raw.len && !ends.open(raw.p,raw.len-1) && ends.open(raw.p,raw.len));
+    Timetable tt;unsigned ir26=0,italy=0,tested=0,variants=0;
+    for(int line=-2;line<int(fields.count());++line){
+        if(line==-2)assert(tt.load(pilot.data(),pilot.size()));else assert(fields.open(line,tt,annual.data(),annual.size()));
+        for(int run=0;*tt.label(run);++run){const char* title=tt.label(run);PickerRoute previous{};bool saw=false;
+            for(unsigned date:{20261209u,20261210u,20261211u,20261212u,20261213u,20261214u,20261215u,20270421u,20320812u}){
+                RunKey k{run,date};auto p=tt.plan(k);if(!p.n)continue;auto both=ends.route(tt,k,p);
+                if(saw && (both.from.seconds!=previous.from.seconds || both.to.seconds!=previous.to.seconds ||
+                    std::strcmp(both.from.name,previous.from.name) || std::strcmp(both.to.name,previous.to.name)))++variants;
+                previous=both;saw=true;
+                bool swiss=line>=0 && date==20261211 && !std::strcmp(title,"IR26 2319");
+                bool coast=line>=0 && !std::strcmp(fields.title(line),"Ponente") && !std::strcmp(title,"IC 633") && (date==20261211 || date==20261213);
+                bool pilotCase=line<0 && !std::strcmp(title,"IR35 2363") && date==20261210;
+                bool selected=swiss || coast || pilotCase || (run%2);c.paint=swiss || coast || pilotCase;
+                TrainList list;list.offer({k,p.stop(1).id,0,-1000},{});list.service.guess=k;
+                drawTrains(c,tt,list,selected?2:1,selected?k:RunKey{},"",true,true,p.typical,ends);
+                assert(c.says(selected?"Selected":"Guess"));++tested;
+                if(swiss){assert(c.says("10:04  From Basel SBB") && c.says("14:27  To Locarno"));++ir26;
+                    if(!std::strcmp(fields.title(line),"Gotthard mountain"))examplePicker(c,folder,"picker-ir26",tt,k,p,ends);}
+                if(coast){assert(c.says(date==20261213?"07:09  From Milano Centrale":"07:10  From Milano Centrale") && c.says("11:04  To Ventimiglia"));++italy;
+                    if(date==20261213)examplePicker(c,folder,"picker-ponente",tt,k,p,ends);}
+                if(pilotCase)assert(c.says("08:38  From Bern") && c.says("11:48  To Chur"));
+            }
+        }
+    }
+    c.paint=true;assert(ir26>=4 && italy==2 && tested>20000 && variants);
+    // With a different edition, the same row number must use this table's own mapped boundaries.
+    assert(tt.load(pilot.data(),pilot.size()));auto k=tt.match({},{},{1796857200+37000,4500,1}).items[0].key;
+    auto p=tt.plan(k);assert(p.n);tt.checksum^=0x10000;auto fallback=ends.route(tt,k,p);
+    assert(!fallback.from.whole && !fallback.to.whole && fallback.from.seconds==p.clock(p.dep(0)) && fallback.to.seconds==p.clock(p.arr(p.n-1)));
+    TrainList invalid;invalid.offer({{k.run,19700101},0,0,INT16_MIN},{});drawTrains(c,tt,invalid,1,{},"",false,false,false,ends);
+    assert(c.says("Endpoint times unavailable."));
+    std::cout<<tested<<" dated picker rows within bounds; IR26 on "<<ir26<<" sections, IC 633 both editions, "<<variants<<" endpoint changes.\n";
+}
+#endif
 static Anchor station(const Timetable& tt,uint32_t id){
     for(unsigned i=0;i<tt.stations;++i)if(tt.anchors[i].id==id)return tt.anchors[i];
     assert(false);return {};
@@ -255,6 +305,9 @@ int main(int argc,char** argv){
     Timetable tt;calendar(tt,parts.at("SCHD"));buttons();sleepAndGaps(tt);
     Bytes fb(64800+32,0xd3);Checked c{};c.fb=fb.data()+16;
     int i=0;for(auto base:{"FONT","F024","F032"}){int h=16+8*i;c.faces[i]={parts.at(base).data(),parts.at("UX"+std::to_string(h)).data()};++i;}
+#ifdef H752_RAIL_BOOK
+    if(argc>=5)pickerRoutes(c,folder,argv[3],argv[4],parts.at("SCHD"));
+#endif
     for(unsigned n=0;n<unsigned(Choice::Count);++n)for(unsigned light=0;light<4;++light)drawMenu(c,Choice(n),light);
     drawMenu(c,Choice::Replay,1,true);assert(c.says("GPS replay"));c.save(folder,"gps-replay-menu");
     drawMenu(c,Choice::BatteryTest);assert(c.says("Battery test"));c.save(folder,"main-menu");

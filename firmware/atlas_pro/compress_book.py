@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Losslessly compress the pilot's lookup tables for the radio build."""
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import struct
 import sys
 import zlib
@@ -21,11 +22,14 @@ def compress(directory):
     src=directory/'book.bin';dst=directory/'book_flash.bin'
     parts=sections(src)
     for tag in ('IMGS','PRT2'):parts.pop(tag,None)  # Host-only visual references.
-    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','ZIDS'),('RIDX','ZRIX')]:
+    parts['ENDS']=(directory/'endpoints.bin').read_bytes()
+    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','ZIDS'),('RIDX','ZRIX'),('SCHD','ZTIM'),('ENDS','ZEND')]:
         raw=parts.pop(original);parts[packed]=struct.pack('<I',len(raw))+zlib.compress(raw,9)
     # Preserve the timestamp on incremental builds.
     if dst.exists() and sections(dst)==parts:return
-    write(dst,parts)
+    with NamedTemporaryFile(dir=directory,delete=False) as f:tmp=Path(f.name)
+    try:write(tmp,parts);tmp.replace(dst)
+    finally:tmp.unlink(missing_ok=True)
 
 if __name__=='__main__':
     compress(Path(__file__).resolve().parent)

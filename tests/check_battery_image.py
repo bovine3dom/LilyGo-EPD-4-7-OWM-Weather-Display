@@ -32,8 +32,8 @@ def main():
         for *_,off,size in pictures:
             assert size>0 and old[b'IMGS'][off:off+size] not in app
         print(f'{len(pictures)} host reference pictures ({len(old[b"IMGS"]):,} bytes) excluded from firmware.')
-    extra=0
-    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS'),(b'RIDX',b'ZRIX')):
+    a[b'ENDS']=(directory/'endpoints.bin').read_bytes();extra=0
+    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS'),(b'RIDX',b'ZRIX'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND')):
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
@@ -44,7 +44,7 @@ def main():
     byname={name.rstrip(b'\0'):(offset,size) for _,_,_,offset,size,name,_ in entries}
     assert byname[b'nvs']==(0x9000,0x5000) and byname[b'app0']==(0x10000,0x640000) and byname[b'app1']==(0x650000,0x640000)
     assert byname[b'spiffs']==(0xc90000,0x360000)
-    print(f'{len(a)} original sections verified. Flash saving {len(full)-len(packed):,} B. Extra PSRAM {extra:,} B.')
+    print(f'{len(a)} source sections verified. Net flash saving {len(full)-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
     print(f'Image {len(app):,} B; {0x640000-len(app):,} B free; sha256 {hashlib.sha256(app).hexdigest()}')
     print(f'Partitions sha256 {hashlib.sha256(partition).hexdigest()}')
 

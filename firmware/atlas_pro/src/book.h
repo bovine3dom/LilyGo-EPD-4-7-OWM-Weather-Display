@@ -20,7 +20,7 @@ struct Page {
 static_assert(sizeof(Page)==36,"portrait page format");
 struct Location {float s=-1;int dir=1;float lateral2=INFINITY;};
 class Book {
-    Part vert,edges,bins,refs,proj,route,pages,images,font,demo,ridx;
+    Part vert,edges,bins,refs,proj,route,pages,images,font,demo,ridx,schedule;
     uint32_t *offsets=nullptr,*adj=nullptr;uint8_t* routeBits=nullptr;
     Part section(const char* tag){
         size_t bytes=size_t(book_end-book_start);if(bytes<8)return {};unsigned n=val<uint16_t>(book_start+6);
@@ -36,7 +36,12 @@ class Book {
         return {b,n}; // boot-lifetime, like the adjacency index
     }
 public:
-    Part diagnostic(const char* tag){return section(tag);}
+    Part diagnostic(const char* tag){
+        if(memcmp(tag,"SCHD",4))return section(tag);
+        if(!schedule.p)schedule=lookup("SCHD","ZTIM",150000);
+        return schedule;
+    }
+    Part serviceEnds(){return lookup("ENDS","ZEND",350000);}
     bool begin(){
         vert=lookup("VERT","ZVRT",700000);edges=lookup("EDGE","ZEDG",800000);bins=section("BINS");refs=lookup("EIDS","ZIDS",500000);proj=section("PROJ");
         route=section("PATH");pages=section("PRT2");images=section("IMGS");font=section("FONT");demo=section("DEMO");ridx=lookup("RIDX","ZRIX",150000);

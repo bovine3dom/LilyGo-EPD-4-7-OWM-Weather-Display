@@ -15,6 +15,7 @@ The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) carries this
 | Walensee GPS observations | 15,360 |
 | 22 field timetables, their rail paths and complete Chiasso–Milano EuroCity calls | 221,756 |
 | Zürich–Chur annual calendar and recurrent weekday profiles | 47,395 |
+| Full service names and terminal times for the picker (compressed, including directory entry) | 20,557 |
 | Physical passenger station index | 27,582 |
 | Swiss railway height profiles | 2,338 |
 
@@ -53,6 +54,8 @@ A **timetable section** is one stretch of track with its own list of train calls
 
 **Sunday, 13 December:** the installed badge has all **14** through trains from Genova Piazza Principe to Ventimiglia in the source feed, and **33** Ventimiglia → Nice-Ville services for that service day. Six Intercity trains run from Milano Centrale through Genova Piazza Principe to Ventimiglia.
 
+Open **Matching trains** to see each train's origin, initial departure, destination and final arrival. Compare the [Gotthard](picker-ir26.png) and [Ponente](picker-ponente.png) examples. Each uses one simulated fix two minutes late and the published timetable. On the Gotthard, all nine sections of IR26 2319 show Basel SBB 10:04 and Locarno 14:27. Two Milano records for EC 150 list multiple destinations after Chiasso. The picker gives the shared origin and labels the mapped endpoint for those records. The badge loads this index the first time you open the picker.
+
 The original Swiss timetable ends the southbound EuroCity calls at Como S. Giovanni. The field firmware now uses the Italian EuroCity timetable between Chiasso and Milano Centrale in both directions. It keeps the Swiss regional trains and uses the same station IDs for both feeds. This adds 181 bytes and covers 12 EuroCity trains in each direction on Sunday.
 
 **TILO regional trains:** both images include all 17 Sunday RE80 services from Chiasso to Milano Centrale in the Swiss feed. For 16 of them, the Bellinzona–Chiasso table has the same train number and Chiasso times for the run from Lugano. The two tables also include S10 calls on their respective stretches of track.
@@ -69,6 +72,7 @@ The station recorder also uses [places.bin](../../../firmware/atlas_pro/places.b
 b1c9f1bf75795b37f869af43312b1c25757a3b07b7f4c237f63e6fca4122b106  lakes.bin
 b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4  travel.bin
 414b278e58b28821f8001624a6cb0f38ac3d3fc09c0459d2c1c068b5fe7b7c5c  year.bin
+970da7183ee121ea288e89d6fc943a430c99d431b2ebdf787060c97da21a0f59  endpoints.bin
 ```
 
 For a firmware build, use the [route data and build instructions](../../../firmware/atlas_pro/README.md#build-and-installation). To rebuild the field data on a host:

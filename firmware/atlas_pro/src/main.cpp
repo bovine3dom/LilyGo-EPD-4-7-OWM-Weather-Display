@@ -655,9 +655,13 @@ void show(uint32_t now){
         if(!redraw && (view!=View::Trip || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(view==View::Menu)badge::drawMenu(ink,nav.focus,light.level,replay.active());
-        else if(view==View::Trains)badge::drawTrains(ink,timetable,picker.list,nav.sheet,picker.pinned,
-            !timetable.stations?"Timetable unavailable.":trip.lastUtc && !timetable.covers(trip.lastUtc)?"Outside timetable dates.":
-            picker.available?"No service fits the ride log yet.":"Waiting for a dated GPS fix on the railway.",badge::mapView(pickerParent),!picker.fresh,timetable.typical(trip.lastUtc));
+        else if(view==View::Trains){
+            static ridebook::PickerEnds ends;static bool tried=false;
+            if(!tried){tried=true;auto p=book.serviceEnds();if(!ends.open(p.p,p.len))Serial.println("RIDE service endpoints unavailable");}
+            badge::drawTrains(ink,timetable,picker.list,nav.sheet,picker.pinned,
+                !timetable.stations?"Timetable unavailable.":trip.lastUtc && !timetable.covers(trip.lastUtc)?"Outside timetable dates.":
+                picker.available?"No service fits the ride log yet.":"Waiting for a dated GPS fix on the railway.",badge::mapView(pickerParent),!picker.fresh,timetable.typical(trip.lastUtc),ends);
+        }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
         else if(view==View::Confirm)badge::drawConfirm(ink,trip,timetable,now);
         else if(view==View::History){ridebook::SavedRide ride;
@@ -767,9 +771,8 @@ void setup(){
     gpsPower(!lowPower);Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);
     bootRadioStage("uart-open");
     if(!book.begin() || !(base=(uint8_t*)ps_malloc(field::Plane)) || !(frame=(uint8_t*)ps_malloc(field::Plane))){Serial.println("ATLAS portrait allocation/pack failure");return;}
-    auto table=book.diagnostic("SCHD");
     if(timetable.load(yearStart,size_t(yearEnd-yearStart)))Serial.printf("RIDE full edition through UTC %u; offline weekday profiles ready\n",timetable.until-1);
-    else if(!timetable.load(table.p,table.len))Serial.println("RIDE timetable unavailable");
+    else{auto table=book.diagnostic("SCHD");if(!timetable.load(table.p,table.len))Serial.println("RIDE timetable unavailable");}
     if(!swiss.begin(swissStart,size_t(swissEnd-swissStart))){Serial.println("MAP rail pack unavailable");return;}
     else Serial.printf("MAP CH ready nodes=%u edges=%u relief_m=%u psram_free=%u\n",swiss.nodeCount(),swiss.edgeCount(),swiss.cellSize(),ESP.getFreePsram());
     if(swiss.ready())Serial.printf("MAP scenic ready=%d\n",int(swiss.beginScenery(scenicStart,size_t(scenicEnd-scenicStart))));

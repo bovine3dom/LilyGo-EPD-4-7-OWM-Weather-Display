@@ -59,7 +59,11 @@ These tests use the published **10 December 2026** timetable and synthetic one-s
 | IR35 2363 toward Thalwil | The recorder measured **83 s** at Thalwil. At **20 s after departure from Thalwil**, the continued movement ruled out a service that leaves the corridor there. The badge identified the train before Wädenswil. |
 | [IC3 765 toward Sargans](../examples/field-atlas/zurich-chur/rides/auto-express.png) | Six services fit the Zürich departure. Three remained **14 min 47 s** later, after passing Wädenswil: IC3 765, IC3 563 and RJX 165. Halfway to Sargans, the three estimates spanned **2 to 32 min late**. An earlier train running late could have produced the same observations. |
 
-The [Matching trains screen](../examples/field-atlas/zurich-chur/rides/matching-trains.png) uses the same evidence as automatic identification. It shows each train’s public number, individual delay estimate on a timed leg, departure from the first station in the pack and direction. **More matches** opens the next group at a busy junction. Selection is optional. Touch a row or hold S3 on the selected row. The badge checks that the train still fits the log on release. Select **Use automatic** to clear your selection.
+The **Matching trains** screen uses the same ride log as automatic identification. Each row gives the train number, the departure time at its origin, and the arrival time at its destination. For example, IR26 2319 shows **10:04 From Basel SBB** and **14:27 To Locarno** on the Gotthard map. The two times use the timetable clock for the service date. A time of **24:15** means 00:15 the next day. **Est.** gives the delay estimate from the ride log. **Mapped from** or **Mapped to** identifies a map boundary when the timetable leaves that end of the service uncertain.
+
+Touch a row to select that train. **More matches** opens the next group. Select **Use automatic** to clear your selection. All these controls work from the saved observations during a GPS gap.
+
+The [endpoint builder](../tools/ridebook/picker_ends.py) reads the original GTFS calls before the map cut. It keeps the initial departure and final arrival separately. It checks the operating dates and the complete sequence of local calls. The badge checks the timetable checksum before it uses the result. To rebuild the index, run `python tools/ridebook/field_services.py CACHE` and then `python tools/ridebook/picker_ends.py CACHE` in the map build environment.
 
 ### From one corridor to Europe
 

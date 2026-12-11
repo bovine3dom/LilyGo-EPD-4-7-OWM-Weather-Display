@@ -23,7 +23,7 @@ def run(tmp):
     test('choice','test_rail_identify.cpp',[])
     test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])
     test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin'])
-    test('menu','test_rail_menu.cpp',[APP/'book.bin',tmp])
+    test('menu','test_rail_menu.cpp',[APP/'book.bin',tmp,APP/'travel.bin',APP/'year.bin'])
 
 
 def preview(tmp,dest):
@@ -40,6 +40,8 @@ def preview(tmp,dest):
     small.draw(out,(8,1021),'© OpenStreetMap contributors · GeoNames · Copernicus DEM');out.save(dest/'unified-walensee.png')
     # The menu capture uses the real Spleen metrics and the same bounds checks as the badge.
     Image.open(tmp/'gps-replay-menu.pbm').save(dest/'scenic-menu.png')
+    Image.open(tmp/'picker-ir26.pbm').save(dest/'picker-ir26.png')
+    Image.open(tmp/'picker-ponente.pbm').save(dest/'picker-ponente.png')
     Image.open(tmp/'rail-height-map.pbm').crop((0,896,540,960)).save(dest/'rail-height-footer.png')
 
 
