@@ -9,7 +9,7 @@ import struct
 import time
 
 U32=2**32-1
-PARTS=('identity','orbits','gps','glo','hardware')
+PARTS=('identity','orbits','gps','glo','hardware','clock','pv','sol','sv-before','ranges','sv-after','gps-eph','glo-eph')
 RESULTS=('ok','timeout','nack','layout')
 COLUMNS={
     'identity':('constellation_mask',),
@@ -18,6 +18,10 @@ COLUMNS={
     'hardware':('antenna_code','gain_if0','noise_if0'),
 }
 COLUMNS['glo']=COLUMNS['gps']
+COLUMNS.update(clock=(),pv=('position_state','velocity_state','used'),sol=('position_state','velocity_state','used'),
+               ranges=('channels','valid_ranges','valid_gps_ranges','receiver_flags'))
+for key in ('sv-before','sv-after'):COLUMNS[key]=('satellites',)
+for key in ('gps-eph','glo-eph'):COLUMNS[key]=()
 
 
 class Window:

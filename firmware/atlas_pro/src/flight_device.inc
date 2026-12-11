@@ -20,7 +20,7 @@ void flightEvent(uint32_t now,uint8_t kind){if(!flight.enabled || flight.next>=f
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     if(kind==3){auto desc=esp_ota_get_app_description();if(desc){memcpy(&r.x,desc->app_elf_sha256,4);memcpy(&r.y,desc->app_elf_sha256+4,4);}}
     flightAdd(r);}
-void flightFix(const badge::RideReading& obs){if(!flight.enabled || flight.next>=flight.Capacity || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500))return;
+void flightFix(const badge::RideReading& obs){if(!flight.enabled || flight.next>=flight.Capacity || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500 && !rxProbe.survey.wantReference(obs.tick)))return;
     logGpsAt=obs.tick;auto r=flightBase(obs.tick,1);r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
     r.speed=speed10(obs.kmh/3.6f);r.sigma=std::clamp(int(lroundf(obs.sigma)),0,255);if(field::norm(obs.course)>.8f)r.course=(int(lroundf(atan2f(obs.course.x,obs.course.y)*180/PI))+360)%360;
     if(obs.loc.s>=0)r.chain=lroundf(obs.loc.s);if(obs.aligned)r.flags|=16;
@@ -29,20 +29,30 @@ void flightFix(const badge::RideReading& obs){if(!flight.enabled || flight.next>
         r.prior=lroundf(e.point.chain);r.predicted=speed10(e.point.speed);r.planned=speed10(e.point.scheduleMps);r.age=obs.tick-anchor.at;
         r.delay=std::clamp(e.point.delay,-32767,32767);r.spread=std::clamp(long(lroundf(e.positionSpread)),0L,65534L);}}
     flightAdd(r);}
-void flightRF(uint32_t now,int quality){if(!flight.enabled || flight.next>=flight.Capacity || replay.active() || (quality==lastLogQuality && now-logRfAt<10000))return;
-    logRfAt=now;lastLogQuality=quality;auto r=flightBase(now,2);if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
+void flightPose(uint32_t now,uint8_t kind,uint32_t round){auto r=flightBase(now,kind);r.tod=round;if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
     if(e.visible){r.x=lroundf(e.pose.p.x);r.y=lroundf(e.pose.p.y);r.predicted=speed10(e.pose.v);if(e.loc.s>=0)r.prior=lroundf(e.loc.s);}
     if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
     if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
     r.age=hasFix?now-lastFix:UINT32_MAX;flightAdd(r);}
+void flightRF(uint32_t now,int quality){if(!flight.enabled || flight.next>=flight.Capacity || replay.active() || (quality==lastLogQuality && now-logRfAt<10000))return;
+    logRfAt=now;lastLogQuality=quality;flightPose(now,2,UINT32_MAX);}
+unsigned flightRaw(uint32_t now,uint32_t round,badge::CasicSample::Part part,const uint8_t* p,unsigned n){
+    if(!ready || replay.active() || lowPower || !rail || bench.phase!=badge::Bench::Idle || !flight.enabled)return 0;
+    static uint32_t previous=0;static bool recorded=false;
+    if(!recorded || previous!=round){if(!badge::RawFlight::room(flight))return 0;
+        flightPose(now,11,round);previous=round;recorded=true;}
+    unsigned slots=badge::RawFlight::append(flight,bootId,now,round,part,p,n);
+    Serial.printf("RXRAW round=%lu ms=%lu part=%s bytes=%u slots=%u\n",(unsigned long)round,(unsigned long)now,badge::CasicSample::name(part),n,slots);
+    return slots;
+}
 // Type 9 has a separate payload. Receiver diagnostics never enter the navigation filter.
 void flightNav(uint32_t now,const badge::CasicSample& s,bool ack){
-    const char* names[]={"identity","orbits","gps","glo","hardware"};const char* results[]={"ok","timeout","nack","layout"};
+    const char* results[]={"ok","timeout","nack","layout"};
     Serial.printf("RXNAV ms=%lu part=%s result=%s ack=%d bytes=%u rx_ms=%lu values=%ld,%ld,%ld,%ld,%d,%d\n",
-        (unsigned long)now,names[s.part],results[s.result],ack,s.size,(unsigned long)s.clock,(long)s.a,(long)s.b,(long)s.c,(long)s.d,s.e,s.f);
+        (unsigned long)now,badge::CasicSample::name(s.part),results[s.result],ack,s.size,(unsigned long)s.clock,(long)s.a,(long)s.b,(long)s.c,(long)s.d,s.e,s.f);
     if(!flight.enabled || flight.next>=flight.Capacity)return;
     auto r=flightBase(now,9);if(gpsClock.known)r.utc=uint32_t(time(nullptr));
-    r.flags=s.part|(s.result<<4)|(ack?128:0);r.tod=s.clock;r.age=s.size;r.x=s.a;r.y=s.b;
+    r.flags=s.part|(s.result<<4)|(ack?128:0);r.station=rxProbe.survey.roundId();r.sigma=1;r.tod=s.clock;r.age=s.size;r.x=s.a;r.y=s.b;
     r.chain=s.c;r.prior=s.d;r.speed=s.e;r.planned=s.f;flightAdd(r);
 }
 void flightChoices(uint32_t now,bool joint){

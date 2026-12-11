@@ -26,6 +26,7 @@ def run(tmp):
     test('wide-network','test_wide_network.cpp',[])
     test('offline-log','test_ride_flight.cpp',[])
     test('gnss','test_gnss_health.cpp',[])
+    test('raw-gnss','test_gnss_raw.cpp',[])
     subprocess.run([sys.executable,'tests/test_flight_report.py'],cwd=ROOT,check=True)
     subprocess.run([sys.executable,'tests/test_nav_health.py'],cwd=ROOT,check=True)
     test('masked-flight','test_flight_mask.cpp',[APP/'travel.bin',APP/'year.bin',APP/'replay.bin',APP/'places.bin'])

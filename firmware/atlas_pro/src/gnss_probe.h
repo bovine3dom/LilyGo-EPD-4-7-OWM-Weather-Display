@@ -2,6 +2,7 @@
 #pragma once
 #include "gnss_sky.h"
 #include "casic_survey.h"
+#include <new>
 namespace badge {
 // Three empty-payload queries. They do not set a configuration, save flash, or restart a receiver.
 struct ReceiverProbe {
@@ -12,13 +13,13 @@ struct ReceiverProbe {
     bool tried=false;unsigned cfgReplies=0,rfReplies=0,verReplies=0;
     const char* name()const{return family==Casic?"CASIC":family==Ublox?"u-blox":"unconfirmed";}
 private:
-    uint8_t bytes[522]{};unsigned pos=0,need=0;uint32_t last=0;
+    uint8_t bytes[CasicSample::MaxPayload+10];unsigned pos=0,need=0;uint32_t last=0;
     static uint16_t u16(const uint8_t* b){return uint16_t(b[0])|(uint16_t(b[1])<<8);}
     static uint32_t u32(const uint8_t* b){return uint32_t(u16(b))|(uint32_t(u16(b+2))<<16);}
-    void finish(){auto p=bytes+6;if(bytes[0]==0xba){unsigned size=u16(bytes+2);uint32_t sum=u32(bytes+2);
+    template<class Save> void finish(Save save){auto p=bytes+6;if(bytes[0]==0xba){unsigned size=u16(bytes+2);uint32_t sum=u32(bytes+2);
             for(unsigned k=0;k<size;k+=4)sum+=u32(p+k);
             if(sum!=u32(p+size))return;
-            survey.reply(bytes[4],bytes[5],p,size);
+            survey.reply(bytes[4],bytes[5],p,size,save);
             if(bytes[4]!=6 || bytes[5]!=7 || size!=44)return;
             family=Casic;mask=p[13];model=p[4];fixMode=p[5];minSv=p[6];minCn=p[8];minElev=int8_t(p[11]);++cfgReplies;
         }else{uint8_t a=0,b=0;for(unsigned i=2;i<need-2;++i){a+=bytes[i];b+=a;}
@@ -32,13 +33,15 @@ private:
         }}
 public:
     // Consume binary frames separately so a payload can never masquerade as an NMEA sentence.
-    bool byte(uint8_t c,uint32_t now){if(pos && now-last>500)pos=0;
+    void reset(){this->~ReceiverProbe();new(this) ReceiverProbe;}
+    bool byte(uint8_t c,uint32_t now){return byte(c,now,[](auto,auto,auto*,auto){return 0u;});}
+    template<class Save> bool byte(uint8_t c,uint32_t now,Save save){if(pos && now-last>500)pos=0;
         if(pos==1 && c!=(bytes[0]==0xba?0xce:0x62))pos=0;
         if(!pos && c!=0xba && c!=0xb5)return false;
         last=now;bytes[pos++]=c;
         if(pos==6){bool cas=bytes[0]==0xba;unsigned size=u16(bytes+(cas?2:4));
-            if(size>512 || (cas && size%4)){pos=0;return true;}need=6+size+(cas?4:2);}
-        if(pos>=6 && pos==need){finish();pos=0;}
+            if(size>(cas?CasicSample::MaxPayload:512u) || (cas && size%4)){pos=0;return true;}need=6+size+(cas?4:2);}
+        if(pos>=6 && pos==need){finish(save);pos=0;}
         return true;
     }
     template<class Send> void poll(Send send){

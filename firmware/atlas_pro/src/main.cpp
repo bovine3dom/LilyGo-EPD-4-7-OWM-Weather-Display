@@ -12,7 +12,7 @@
 #include <new>
 #include "font_check.h"
 #include "ride_fix.h"
-#include "ride_flight.h"
+#include "raw_flight.h"
 #include "fusion_log.h"
 #include "../../../tools/ridebook/rail_radio.hpp"
 #include "../../../tools/ridebook/through_selection.hpp"
@@ -120,7 +120,7 @@ bool gpsPower(bool on){
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
-    if(rail!=previous){radioTrack.interrupt();sky={};rxProbe={};nmea.height={};lastRxQuality=-1;}
+    if(rail!=previous){radioTrack.interrupt();sky={};rxProbe.reset();nmea.height={};lastRxQuality=-1;}
     Serial.printf("GNSS supply requested=%d observed=%d read_ok=%d\n",on,rail,ok && input>=0);
     return ok && input>=0 && rail==on;
 }
@@ -408,7 +408,7 @@ bool archiveRide(const ridebook::RideMeter& end){
 }
 void clearSource(uint32_t now){
     through.n=0;tracker.reset();netTracker.reset();seat={};anchor={};radioTrack={};railFusion={};motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
-    probe={};picker={};sightings={};contender={};junctionAt=junctionUtc=0;junctionCount=-1;sky={};rxProbe={};lastRxQuality=-1;strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
+    probe={};picker={};sightings={};contender={};junctionAt=junctionUtc=0;junctionCount=-1;sky={};rxProbe.reset();lastRxQuality=-1;strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
     hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
     current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();
 }
@@ -704,7 +704,8 @@ void accept(const badge::NavFix& r,uint32_t now){
 void drainReceiver(uint32_t now){
     badge::NavFix r;
     while(Serial1.available()){
-        auto c=uint8_t(Serial1.read());if(rxProbe.byte(c,now)){++nmea.bytes;continue;}
+        auto c=uint8_t(Serial1.read());if(rxProbe.byte(c,now,[&](auto round,auto part,auto* p,auto n){
+            return testOwns?0u:flightRaw(now,round,part,p,n); })){++nmea.bytes;continue;}
         auto before=nmea.gga;if(nmea.feed(char(c),now,r,&sky))batch.push(r);
         if(nmea.gga!=before && nmea.quality!=lastRxQuality){
             lastRxQuality=nmea.quality;
@@ -730,10 +731,10 @@ void gps(uint32_t now){
         if(lowPower || !rail)return;
         drainReceiver(now);
         bool enabled=flight.enabled && flight.next<flight.Capacity && bench.phase==badge::Bench::Idle &&
-            rxProbe.family!=badge::ReceiverProbe::Ublox && nmea.gga && now-nmea.lastGood<3000 && (!rxProbe.tried || now-lastPoll>=4000);
+            rxProbe.family!=badge::ReceiverProbe::Ublox && nmea.gga && now-nmea.lastGood<(rxProbe.survey.busy()?6500u:3000u) && (!rxProbe.tried || now-lastPoll>=4000);
         rxProbe.survey.tick(now,enabled,nmea.quality>=1 && nmea.quality<=5,
             [](const uint8_t* b,size_t n){Serial1.write(b,n);},
-            [&](const badge::CasicSample& s,bool ack){flightNav(now,s,ack);});
+            [&](const badge::CasicSample& s,bool ack){flightNav(now,s,ack);},badge::RawFlight::room(flight));
     }
     if(nmea.pull(now,r))batch.push(r);
     batch.deliver(now,fixTicks,accept);

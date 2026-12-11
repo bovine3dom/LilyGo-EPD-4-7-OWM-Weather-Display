@@ -124,7 +124,7 @@ static void study(){using S=CasicSample;Study v;v.identify();v.next(1,0);Bytes o
     auto count=v.tx.size();v.tick(299999);assert(v.tx.size()==count);v.tick(1);assert(v.tx.back()==cas({1,0,255,255},6,1));
     // A real NMEA fix coexists with binary queries. A receiver that never acknowledges stops further polls.
     v.p.send("GNRMC,093025,A,4700.00,N,00900.00,E,20,45,111226,,,A",v.t);assert(v.p.nmea.fixes==1);
-    v.ack(true,7);v.tick(4001);assert(v.log.back().result==S::Timeout && !v.acks.back());count=v.tx.size();v.tick(999999);assert(v.tx.size()==count);
+    v.ack(true,7);v.tick(5001);assert(v.log.back().result==S::Timeout && !v.acks.back());count=v.tx.size();v.tick(999999);assert(v.tx.size()==count);
     Study nack;nack.tick();nack.tick(12000);nack.ack(false,7);nack.tick();nack.tick(300000);
     assert(nack.tx.size()==1 && nack.log.size()==1 && nack.log.back().result==S::Nack);
 }
