@@ -48,6 +48,20 @@ On the December field comparison, the 16:19 image acquired four satellites short
 
 On the unified-map build, the receiver reported a six-satellite autonomous fix 2.75 seconds after boot, before frontlight and panel startup. The same fix persisted through the splash, active map and hundreds of completed panel frames. A read-only reply identified CASIC with constellation mask 5; the signal reports showed GPS and GLONASS. The antenna text last reported OK. That is a supervisor reading. Other CASIC configuration bytes can vary by module firmware; use GSA for the actual solution dimension.
 
+## Stationary comparison: 30-minute stop
+
+Place the awake badge under open sky. Keep its orientation, USB cable, laptop location and frontlight fixed. Use the normal live map on every arm. Keep the laptop awake and the cable connected. Each flash starts a new open ride; saved ride summaries and preferences stay in NVS.
+
+The [laptop runner](../tools/field_atlas/gnss_ab.py) uses four pre-staged app-only operations: `old1`, `current`, `old2`, `restore`. The two old images have the same SHA-256. The current and restore images match the app installed before the test. The installer verifies the prior app, partition table and USB identity at every write. It preserves the fine terrain, second app slot and stored rides.
+
+1. On the laptop, run `python3 ~/.local/bin/lilygo-gnss-ab.py locarno-20261211-aba --check`. This checks the files, available storage, USB identity and live serial stream. It keeps the badge on its current firmware.
+2. On the rider's signal, run `systemd-run --user --collect --unit=lilygo-locarno-ab /usr/bin/python3 "$HOME/.local/bin/lilygo-gnss-ab.py" locarno-20261211-aba --run` on the laptop. The laptop runs the complete test locally. A dropped SSH session leaves it running.
+3. Allow **five minutes per image**. The first and third runs use the archived 16:19 image. The middle run and final restore use the exact signal-logging unified map. Previous app-only writes took 61 seconds each. Allow about **20 minutes** including restore. Keep the rest of the 30-minute stop for setup or a slow USB connection.
+4. To finish early, run `python3 ~/.local/bin/lilygo-gnss-ab.py locarno-20261211-aba --stop`. The runner lets an active flash finish, then restores the starting app if the old one is active. A failed write stops the sequence for inspection. Keep USB connected until `--status` confirms the current map. Each operation runs once.
+5. Read `~/.local/state/lilygo-flash/experiments/locarno-20261211-aba/state.json`. The reports give time to first **observed** measured fix, percentage of reports with a fix, longest uninterrupted observed lock, satellites used, and checksum errors. Both apps report GGA about every five seconds. Quality 6 is an estimate. A missing boot clock, large gap, second boot or disabled rail marks the arm incomplete. Each arm also has a file of receiver counters without coordinates.
+
+These are repeated **warm starts**. A consistently poorer middle arm gives a reason to compare the intervening builds. Three similar arms under open sky leave a sensitivity problem in marginal reception as a separate question.
+
 ## References
 
 - [LilyGO H752-01 GPS wiring](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md) and [board quick start](https://wiki.lilygo.cc/products/t5-series/t5-e-paper-s3-pro/quick-start.html).
