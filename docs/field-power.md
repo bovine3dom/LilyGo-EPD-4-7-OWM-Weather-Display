@@ -129,7 +129,7 @@ For a frontlight comparison, use the static menu and one GPS setting. Keep each 
 
 ## Sleep
 
-BOOT turns off the frontlight, touch, GNSS and panel supply. Light sleep retains the track filters, timetable anchor, map and ride log. The display extrapolates from the last real measurement using elapsed time, including time asleep. On a field route it follows the stored railway to the end of the section. A selected or confirmed train can supply a predicted station stop. A fresh GPS fix supersedes the prediction. A hollow marker and `~` before the speed identify extrapolation. Sleep time counts as a GPS gap in the trip record.
+BOOT turns off the frontlight, touch, GNSS and panel supply. Light sleep retains the track filters, timetable anchor, map and ride log. The display extrapolates from the last real measurement using elapsed time, including time asleep. The [fusion build](rail-fusion.md) follows the displayed train through its scheduled stops. With only a last speed, it projects for up to 70 seconds, including time asleep. A fresh GPS fix supersedes the prediction. A hollow marker and `~` before the speed identify extrapolation. Sleep time counts as a GPS gap in the trip record.
 
 In the same ride, a battery-only BOOT sleep lasted **11 min 27 s**. The gauge reported **1,359 mAh** at both ends and **4 mA** discharge at the wake sample. A longer sleep is necessary to measure the average from the change in capacity.
 

@@ -60,7 +60,7 @@ python3 tools/ridebook/shadow_match.py capture.jsonl --boot "$BOOT" --paths date
 
 The regional file has `format: "rail-shadows-1"`, `fix_utc` and `candidates`. Give each candidate a distinct run/date/path `id`, a `label`, a `line`, and its independently measured `measured_delay_s`. Supply `portal_pairs_utc` (scheduled entry and exit) and `known_utc` (mapped time intervals) in increasing UTC seconds before application of the delay. Include candidates with missing paths and give them empty coverage. The British test includes an example writer.
 
-Compare entry time, exit time and elapsed time with one mapped tunnel per observed pair, in travel order. Allow for the published dwell at a station inside a tunnel. A weak preference needs at least two matching pairs, a majority of the observed pairs, and one more match than the next candidate. Each candidate must have mapped track across all observations. Keep both services when two trains have the same timing. The host trial leaves the badge's service selection and marker unchanged.
+Compare entry time, exit time and elapsed time with one mapped tunnel per observed pair, in travel order. Allow for the published dwell at a station inside a tunnel. A weak preference needs at least two matching pairs, a majority of the observed pairs, and one more match than the next candidate. Each candidate must have mapped track across all observations. Keep both services when two trains have the same timing. This host replay leaves the badge unchanged. The firmware implementation below uses a qualifying vote to adjust its best guess.
 
 **Tests outside Switzerland.** The [replay results and input hashes](../examples/field-atlas/europe/tunnel-service-replay.json) use real timetables and rail geometry with simulated receiver observations:
 
@@ -71,6 +71,14 @@ Compare entry time, exit time and elapsed time with one mapped tunnel per observ
 | Departure from Sheffield, time known | The [British test](../tests/check_shadow_uk.py) checks Totley and Cowburn on 18 Hope Valley stopping trains. Ten runs have at least two services that explain both fades. Other Sheffield departures have incomplete paths. All 18 trials leave the service open. |
 
 Run `python3 tests/test_shadow_match.py` for the Riviera cases. For the British test, pass the [GB timetable ZIP](../examples/field-atlas/europe/rail-sources.md), the Britain and Ireland rail spool's `edges.bin`, and `2026-12-11` to `tests/check_shadow_uk.py`. For a field check, save the actual train number separately, run the blind comparison, then check the result against the saved number. Include reception losses on open track and at covered stations.
+
+### Run the comparison on the badge
+
+The [firmware detector and voter](../tools/ridebook/rail_radio.hpp) use the local receiver, the last measured route position, and the flash timetable. The awake badge samples on battery as well as on USB. The laptop is only for building, installing, or reading diagnostics. The [3,009-byte index](../firmware/atlas_pro/portals.bin) contains 589 mapped intervals on 22 lines, with 283 complete tunnel passages. It includes 52 on the Genova–Ventimiglia section. Rebuild it with `python3 tools/ridebook/rail_portals.py firmware/atlas_pro/portals.bin` after a change of map or timetable. The image checks both source CRCs.
+
+Each fade keeps the independent position from the strong signal **before entry**. The device keeps up to eight complete pairs in RAM. A break in receiver data or intentional sleep clears the partial pair. A route change or trip reset clears the set. A measured fix near two field paths leaves the new radio observation open. The voter checks all remaining dated candidates in the active section, up to 16. It checks ordered, distinct tunnels and mapped coverage. A qualifying vote can improve one candidate's relative weight by at most 2:1. A manual selection wins. The voter supplies no measured position, speed or station dwell.
+
+In the [firmware replay](../tests/test_field_radio.cpp), simulated fades after Savona favour IC 633 out of two candidates. The firmware's wider delay window admits seven after Nice-Ville. Three pairs favour C13 881207. The two pairs after Nice Riquier leave the choice open. Replaying the real Gotthard signal samples through the same C++ detector recovered losses of 70–85 s and 571–591 s. The first is a false lead for the named train. Run the badge on battery through several real tunnels to evaluate blind service identification.
 
 ## Isolate a change
 

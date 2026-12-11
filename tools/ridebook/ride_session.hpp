@@ -5,7 +5,7 @@
 namespace ridebook {
 // Keys from the most recent measured query. A partial candidate list cannot establish agreement.
 struct CoastKeys {
-    static constexpr unsigned Limit=6;
+    static constexpr unsigned Limit=TrainList::Limit;
     RunKey keys[Limit]{};int rank[Limit]{};unsigned n=0;
     void remember(const TrainList& list){
         n=0;if(list.skipped || list.total!=list.n || list.n>Limit)return;

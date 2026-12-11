@@ -13,6 +13,8 @@
 #include "font_check.h"
 #include "ride_fix.h"
 #include "../../../tools/ridebook/rail_fusion.hpp"
+#include "../../../tools/ridebook/rail_radio.hpp"
+#include "../../../tools/ridebook/through_selection.hpp"
 #include "gps_replay.h"
 #include "gnss_probe.h"
 #include "refresh_budget.h"
@@ -57,6 +59,8 @@ uint8_t *base,*frame;alignas(field::Marker) uint8_t markerMem[sizeof(field::Mark
 using badge::View;badge::Navigation nav;View& view=nav.view;
 badge::RailHeight railHeight;char paintedHeight[8]={};
 extern const uint8_t heightsStart[] asm("_binary_heights_bin_start"),heightsEnd[] asm("_binary_heights_bin_end");
+extern const uint8_t portalStart[] asm("_binary_portals_bin_start"),portalEnd[] asm("_binary_portals_bin_end");
+ridebook::RailPortals portals;ridebook::RailRadio radioTrack;ridebook::ThroughSelection through;uint32_t throughAt=0;
 badge::FieldTrips regions;ridebook::StationPlaces places;badge::RideEpochs rideEpochs;
 extern const uint8_t placesStart[] asm("_binary_places_bin_start"),placesEnd[] asm("_binary_places_bin_end");
 int pendingLine=-3,lineVotes=0;uint32_t voteAt=0;
@@ -107,7 +111,7 @@ bool gpsPower(bool on){
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
-    if(rail!=previous){sky={};rxProbe={};nmea.height={};lastRxQuality=-1;}
+    if(rail!=previous){radioTrack.interrupt();sky={};rxProbe={};nmea.height={};lastRxQuality=-1;}
     Serial.printf("GNSS supply requested=%d observed=%d read_ok=%d\n",on,rail,ok && input>=0);
     return ok && input>=0 && rail==on;
 }
@@ -151,6 +155,28 @@ void exportSky(){
     unsigned n=0;if(skyLog)skyLog->each([&](const badge::SkyLog::Row& r){printSky("RFLOG",r);if(!(++n%16))delay(1);});
     Serial.println("RFLOG end");
 }
+// Sample on the awake badge, also on battery with the USB cable out. No serial input is required.
+void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
+    const int line=regions.active();if(!portals.count(line))return;
+    static uint32_t checkedAt=0,checkedUtc=0,version=0,scoredAt=0;static int section=-2;static bool unique=false;
+    if(section!=line || checkedAt!=anchor.at || checkedUtc!=anchor.fix.utc){
+        section=line;checkedAt=anchor.at;checkedUtc=anchor.fix.utc;unique=false;
+        if(anchor.fix.utc && anchor.fix.chain>=0){
+            auto p=regions.pose(line,anchor.fix.chain,anchor.fix.dir,0,field::Coasting);
+            unique=book.locate(p,0,160).s<0;
+            for(unsigned j=0;unique && j<regions.count();++j)
+                if(int(j)!=line && regions.on(j,p.p,{},0,0,160).line>=0)unique=false;
+        }
+    }
+    auto sample=ridebook::reception(skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality);
+    bool changed=radioTrack.sample(now,sample,line,unique?anchor:ridebook::TunnelAnchor{});
+    if(changed || (radioTrack.pairs()>=2 && (version!=trip.revision || now-scoredAt>=60000))){
+        auto k=radioTrack.vote(timetable,trip.coast,trip.service.candidates,portals,now);
+        if(!ridebook::sameRun(k,trip.tunnelGuess)){trip.tunnelGuess=k;++trip.revision;}
+        version=trip.revision;scoredAt=now;
+        if(changed)Serial.printf("RIDE tunnel pairs=%u candidates=%u vote=%s\n",radioTrack.pairs(),unsigned(trip.service.candidates),k.run<0?"--":timetable.label(k.run));
+    }
+}
 void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
@@ -165,7 +191,7 @@ void gnssReport(uint32_t now){
     auto src=h752::supply(battery);
     badge::SkyLog::Row row{now,uint32_t(screen.framesCompleted()),sky.sample(now),
         int8_t(src==h752::Supply::Usb?1:src==h752::Supply::Battery?0:-1),int8_t(actualLight()),int8_t(view)};
-    printSky("RF",row);if(skyLog)skyLog->add(row);
+    radioObservation(now,row.sky);printSky("RF",row);if(skyLog)skyLog->add(row);
 }
 void capturePower(const h752::Sample& s,int remaining,int event=0){
     uint32_t now=millis();if(!trace || (!event && now-traceAt<4900))return;traceAt=now;
@@ -340,7 +366,7 @@ bool archiveRide(const ridebook::RideMeter& end){
     badge::Store store(true);return writeRide(store,end);
 }
 void clearSource(uint32_t now){
-    tracker.reset();netTracker.reset();anchor={};motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
+    through.n=0;tracker.reset();netTracker.reset();anchor={};radioTrack={};railFusion={};motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
     probe={};picker={};sky={};rxProbe={};lastRxQuality=-1;strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
     hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
     current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();
@@ -384,7 +410,7 @@ void powerOff(){
 void splitTrip(uint32_t now){
     bool had=trip.started;
     bool ok=trip.split(now,archiveRide);
-    if(ok){rideEpochs={};probe={};anchor={};strip.reset();}
+    if(ok){through.n=0;rideEpochs={};probe={};anchor={};radioTrack={};railFusion={};strip.reset();}
     nav.saved(ok,had);Serial.printf("RIDE split=%s had_readings=%d\n",ok?"ok":"failed",had);
 }
 void apply(badge::Act action,uint32_t now){
@@ -398,7 +424,9 @@ void apply(badge::Act action,uint32_t now){
         if(nav.sheet%3==2)selectView(View::Menu);else startTrial(nav.sheet%3==1);
     }else if(action==badge::Act::Save)splitTrip(now);
     else if(action==badge::Act::ListTrains){pickerParent=View::Trip;picker.update(timetable,trip,now,nav.sheet,true);}
-    else if(action==badge::Act::PickTrain && picker.select(timetable,trip,now,nav.sheet))selectView(pickerParent);
+    else if(action==badge::Act::PickTrain && picker.select(timetable,trip,now,nav.sheet)){
+        through.n=0;probe.report(now);selectView(pickerParent);
+    }
     else if(action==badge::Act::Dim || action==badge::Act::Bright){
         if(light.step(action==badge::Act::Bright?1:-1,badge::saveLight)){
             analogWrite(11,light.duty());Serial.printf("LIGHT saved level=%u duty=%u\n",light.level,light.duty());}
@@ -531,8 +559,9 @@ void accept(const badge::NavFix& r,uint32_t now){
     else{
         if(wanted!=pendingLine){pendingLine=wanted;lineVotes=0;voteAt=now-300;}
         if(now-voteAt>=300){++lineVotes;voteAt=now;}
+        if((!hasFix || lineVotes>=2) && trip.selected.run>=0){through.take(timetable,trip.selected,places);throughAt=now;}
         if((!hasFix || lineVotes>=2) && regions.open(wanted,timetable,yearStart,size_t(yearEnd-yearStart))){
-            timetable.otherName=otherStation;trip.changeLine();anchor={};strip.reset();probe={};picker={};lineVotes=0;pendingLine=-3;
+            timetable.otherName=otherStation;trip.changeLine();radioTrack={};anchor={};strip.reset();probe={};picker={};lineVotes=0;pendingLine=-3;
             here=regions.on(wanted,raw,unit,r.speed,0,r.speed<=2?260:175);
             Serial.printf("RIDE field line=%d %s stations=%u\n",wanted,regions.title(wanted),timetable.stations);
             if(!detached)redraw=true;
@@ -540,6 +569,13 @@ void accept(const badge::NavFix& r,uint32_t now){
     }
     bool regional=regions.active()>=0;
     auto observation=regional?here.loc:badge::pilotLocation(book,r,raw,unit);
+    if(through.n && trip.selected.run<0){
+        if(now-throughAt>120000)through.n=0;
+        else if(r.unixSeconds && observation.s>=0 && observation.lateral2<=100*100){
+            auto k=through.on(timetable,{r.unixSeconds,observation.s,observation.dir,0},places);
+            if(k.run>=0){trip.selected=k;++trip.revision;through.n=0;}
+        }
+    }
     bool wantNet=swiss.ready() && (regional || pilot.s<0);
     if(wantNet==netTrack)netVotes=0;
     else if(!hasFix || ++netVotes>=2){netTrack=wantNet;netVotes=0;tracker.reset();netTracker.reset();if(!detached)redraw=true;}
@@ -749,7 +785,10 @@ void setup(){
     if(regions.begin(travelStart,size_t(travelEnd-travelStart))){
         Serial.printf("RIDE field routes=%u psram_free=%u\n",regions.count(),ESP.getFreePsram());
         timetable.otherName=otherStation;
-        if(!railHeight.open(heightsStart,heightsEnd-heightsStart,ridebook::record_crc(travelStart,travelEnd-travelStart),regions.count()))
+        auto bookCrc=ridebook::record_crc(travelStart,travelEnd-travelStart);
+        if(!portals.open(portalStart,portalEnd-portalStart,bookCrc,ridebook::record_crc(swissStart,swissEnd-swissStart),regions.count()))
+            Serial.println("RIDE tunnel index unavailable");
+        if(!railHeight.open(heightsStart,heightsEnd-heightsStart,bookCrc,regions.count()))
             Serial.println("RIDE rail elevation unavailable");
     }else Serial.println("RIDE field pack unavailable; using pilot");
     const char* basic[]={"FONT","F024","F032"};const char* extra[]={"UX16","UX24","UX32"};

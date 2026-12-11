@@ -4,6 +4,7 @@
 #include "../firmware/atlas_pro/src/line_motion.h"
 #include "../firmware/atlas_pro/src/trip_strip.h"
 #include "../tools/ridebook/rail_fusion.hpp"
+#include "../tools/ridebook/through_selection.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -89,10 +90,10 @@ int main(int argc,char** argv){
     ride.idle(tick+300000);assert(ride.choices(tt,tick+300000,{},key).includes && ride.meter.visit_count==visits);
     assert(ride.meter.elapsed_ms>elapsed && ride.meter.missing_ms()>=300000);
     // An hour late on the coast. A fix of 100 km/h five minutes ago cannot carry us through Sanremo.
-    RailFusion bank;RideSession late;late.started=true;late.selected=key;late.lastUtc=uint32_t(q.arr(san)-285+3600);
+    RailFusion bank;RideSession late;late.started=true;late.selected=key;late.lastUtc=uint32_t(q.arr(san)-240+3600);
     late.events.add({q.stop(prev).id,uint32_t(q.dep(prev)+3600),true});
-    TunnelAnchor fast{{late.lastUtc,q.stop(san).chain-dir*mean*285,dir,0},tick,0,0,100/3.6f};
-    auto five=bank.at(tt,late,fast,tick+300000);assert(five.point.ok && five.point.platform && five.point.speed==0 &&
+    TunnelAnchor fast{{late.lastUtc,q.stop(san).chain-dir*mean*240,dir,0},tick,0,0,100/3.6f};
+    auto five=bank.at(tt,late,fast,tick+300000);assert(five.point.ok && five.point.platform && five.speedKnown && five.point.speed==0 &&
         std::abs(five.point.delay-3600)<=2 && late.meter.visit_count==0);
     float leg=fabsf(q.stop(1).chain-q.stop(0).chain);int d=q.stop(1).chain>q.stop(0).chain?1:-1;
     auto firstSpeed=leg/float(q.arr(1)-q.dep(0));
@@ -101,6 +102,11 @@ int main(int argc,char** argv){
     auto half=bank.at(tt,late,early,tick+1800000);auto hour=bank.at(tt,late,early,tick+3600000);
     assert(half.point.ok && hour.point.ok && fabsf(hour.point.chain-half.point.chain)>10000);
     assert(hour.clockSpread>half.clockSpread && hour.clockSpread>=60 && abs(hour.point.delay-3600)<=2);
+    // A real zero speed far from a station has a short lifetime too. The schedule remains informative.
+    auto held=early;held.mps=0;RailFusion stopModel;auto justStopped=stopModel.at(tt,late,held,tick);
+    auto delayed=stopModel.at(tt,late,held,tick+60000),released=stopModel.at(tt,late,held,tick+330000);
+    assert(justStopped.point.ok && justStopped.point.speed==0 && !delayed.speedKnown && released.point.speed>5);
+    assert(held.fix.chain==early.fix.chain && late.meter.visit_count==0 && released.point.delay>3600);
     auto stale=moving;stale.observe(coast,chain,0,dir,22.5f,true,tick+70000);
     auto old=stale.predict(coast,tick+70000+3211000,fields.length(coast));
     assert(old.ok && !old.speedKnown && fabsf(old.chain-chain)<=22.5f*field::UnassistedSeconds+1);
@@ -118,6 +124,13 @@ int main(int argc,char** argv){
     auto minutes=[&](unsigned seconds){return scheduleCoast(tt,test,entrance,123+1000*seconds);};
     assert(!minutes(599).platform && minutes(601).atStation==irPlan.stop(station).id && minutes(659).speed==0 &&
            !minutes(661).platform && test.meter.visit_count==0 && !test.events.n);
+    // A real pin follows IR26 across the field-table boundary at Bellinzona. The run keys change.
+    ThroughSelection pin;StationPlaces aliases;pin.take(tt,ir,aliases);assert(pin.n);
+    for(unsigned j=0;j<fields.count();++j)if(std::string(fields.title(j))=="Locarno"){
+        assert(fields.open(j,tt,nullptr,0));RunKey next;for(int i=0;*tt.label(i);++i)if(std::string(tt.label(i))=="IR26 2319" && tt.plan({i,20261211}).n)next={i,20261211};
+        assert(next.run>=0);auto q=tt.plan(next);Position obs{uint32_t((q.dep(0)+q.arr(1))/2),(q.stop(0).chain+q.stop(1).chain)*.5f,q.stop(1).chain>q.stop(0).chain?1:-1};
+        assert(sameRun(pin.on(tt,obs,aliases),next));obs.dir=-obs.dir;assert(pin.on(tt,obs,aliases).run<0);
+        obs.dir=-obs.dir;for(unsigned k=0;k<pin.n;++k)++pin.calls[k].arr;assert(pin.on(tt,obs,aliases).run<0);}
     assert(fields.open(-1,tt,year.data(),year.size()));ride.changeLine();assert(ride.started && ride.meter.visit_count==visits &&
         ride.selected.run<0 && !ride.pickerPosition(tick+300000).utc);
     std::cout<<"22 firmware tables; EC 13 south of Como: Milano 10:51, 2 min late. "

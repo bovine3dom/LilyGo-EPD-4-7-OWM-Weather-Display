@@ -37,7 +37,7 @@ def main():
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
-    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','heights','swiss','year','zones','places','scenic','lakes','terrain','close','replay')]):
+    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','heights','portals','swiss','year','zones','places','scenic','lakes','terrain','close','replay')]):
         assert app.count(blob)==1
     partition=(build/'partitions.bin').read_bytes()
     entries=[struct.unpack_from('<HBBII16sI',partition,i) for i in range(0,len(partition)-31,32) if partition[i:i+2]==b'\xaa\x50']

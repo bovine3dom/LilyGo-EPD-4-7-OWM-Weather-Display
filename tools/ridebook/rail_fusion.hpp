@@ -36,19 +36,39 @@ struct DelayState {
         position(q,a.fix);
     }
 };
+// The picker can outlive a separate speed anchor. Recover a real timed position or station event
+// from the same ride. Reconstruct its original device tick, even if the rider picks the train later.
+inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,TunnelAnchor live,uint32_t now){
+    if(live.fix.utc || !ride.started || !ride.lastUtc || ride.displayTrain().run<0)return live;
+    auto p=ride.position.utc?ride.position:ride.compared;uint32_t station=0;float mps=NAN;
+    if(ride.events.n){auto e=ride.events.items[ride.events.n-1];auto stop=ride.tableAnchor(tt,e.station);
+        if(stop && e.utc>=p.utc){p={e.utc,stop->chain,0,e.departure?0u:e.station};
+            if(!e.departure){station=e.station;mps=0;}}}
+    if(!p.utc || p.utc>ride.lastUtc)return {};
+    auto elapsed=ride.elapsed(now);if(elapsed<ride.datedAt)return {};
+    uint64_t age=elapsed-ride.datedAt+uint64_t(ride.lastUtc-p.utc)*1000;
+    if(age>21600000)return {};
+    return {p,now-uint32_t(age),station,0,mps};
+}
 struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;};
 // A small bank of conditional trajectories on ONE measured line. A candidate is a whole dated train,
 // including running and platform phases. Keep the representative on one actual path through a station.
 class RailFusion {
-    struct Mode {RunKey key;DelayState lag;float weight=0;};Mode modes[CoastKeys::Limit]{};
+    struct Mode {RunKey key;DelayState lag;float weight=0;bool signalStop=false;};Mode modes[CoastKeys::Limit]{};
     uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{},shadow{};
     bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
     Forecast phase(const Timetable& tt,unsigned j,const TunnelAnchor& a,uint32_t now)const{
-        auto& m=modes[j];return forecast(tt.plan(m.key),a,now,m.lag.at?m.lag.seconds:NAN);
+        auto& m=modes[j];auto q=tt.plan(m.key);float lag=m.lag.at?m.lag.seconds:NAN;
+        if(!m.signalStop)return forecast(q,a,now,lag);
+        // A measured stand between calls has an unknown release time. E[min(hold,t)] for an
+        // exponential hold is tau*(1-exp(-t/tau)). The derivative gives the moving probability.
+        float age=(now-a.at)*.001f,moving=-expm1f(-age/90.f),wait=90.f*moving;
+        auto start=a;start.mps=NAN;auto f=forecast(q,start,now-uint32_t(std::min(float(now-a.at),wait*1000)),lag);
+        f.speed*=moving;f.delay+=int(lroundf(wait));return f;
     }
 public:
-    RailEstimate at(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now){
-        if(!a.fix.utc || !ride.started)return {};
+    RailEstimate at(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now){
+        auto a=measuredAnchor(tt,ride,live,now);if(!a.fix.utc || !ride.started)return {};
         auto ref=ride.reference(),display=ride.displayTrain(),radio=ride.tunnelGuess;
         if(!built || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt || a.fix.utc!=anchorUtc ||
            !sameRun(held,display) || !sameRun(shadow,radio)){
@@ -57,6 +77,8 @@ public:
             partial=ref.run<0 && !complete;
             n=ref.run>=0 || (partial && display.run>=0)?1:complete?c.n:0;
             for(unsigned j=0;j<n;++j){auto& m=modes[j];m.key=ref.run>=0 || partial?display:c.keys[j];m.lag.fit(tt.plan(m.key),ride,a);
+                auto plan=tt.plan(m.key);m.signalStop=a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
+                for(unsigned i=0;m.signalStop && i<plan.n;++i)if(!(plan.flags(i)&2) && fabsf(a.fix.chain-plan.stop(i).chain)<=65)m.signalStop=false;
                 // A broad likelihood for the existing measurement ranking. Limit a tunnel vote to 2:1.
                 float diff=ref.run>=0 || partial?0:float(c.rank[j])-float(c.rank[0]);
                 m.weight=expf(-std::clamp(diff/600.f,0.f,6.f))*(sameRun(m.key,radio)?2.f:1.f);}
@@ -69,10 +91,14 @@ public:
             for(unsigned j=0;j<n;++j){auto& m=modes[j];const auto q=tt.plan(m.key);auto& f=centre[j];f=phase(tt,j,a,now);
                 if(!f.ok){if(sameRun(m.key,display))return {};motionClear=false;continue;}
                 float sigma=sqrtf((m.lag.at?m.lag.variance+DelayState::Drift*(a.fix.utc-m.lag.at):900.f)+DelayState::Drift*(age*.001f));
+                if(m.signalStop){float released=-expm1f(-float(age)/90000.f);sigma=hypotf(sigma,90*released);
+                    if(m.weight>.15f && released>.08f && released<.92f)motionClear=false;}
                 uint32_t dt=uint32_t(std::min(float(age),1000.f*sigma));
-                auto lo=phase(tt,j,a,now-dt),hi=phase(tt,j,a,now+dt);if(!lo.ok || !hi.ok)return {};
+                auto lo=phase(tt,j,a,now-dt),hi=phase(tt,j,a,now+dt);
+                if(!lo.ok || !hi.ok){lo=hi=f;motionClear=false;}
                 float ds=.5f*fabsf(hi.chain-lo.chain),dv=std::max(fabsf(f.speed-lo.speed),fabsf(f.speed-hi.speed));
-                posVar[j]=ds*ds;speedVar[j]=dv*dv;weight+=m.weight;clock+=m.weight*sigma;
+                float runningNoise=f.platform?0:std::max(2.f,.18f*f.speed)*std::min(1.f,age/30000.f);
+                posVar[j]=ds*ds;speedVar[j]=dv*dv+runningNoise*runningNoise;weight+=m.weight;clock+=m.weight*sigma;
                 if(sameRun(m.key,display) || (display.run<0 && best<m.weight)){winner=j;best=m.weight;}
                 if(f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
                     int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120)motionClear=false;

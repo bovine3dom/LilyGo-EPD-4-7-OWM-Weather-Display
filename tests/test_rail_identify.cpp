@@ -136,6 +136,12 @@ static void fusedMotion(){
     assert(!express.point.platform && express.point.chain>5000 && express.point.speed>0);
     assert(s.useTrain(p.tt,{},now));assert(bank.at(p.tt,s,a,now).point.platform);
     assert(s.meter.visit_count==0 && !s.events.n);
+    // Select during the outage, after the separate speed anchor and the fresh position were cleared.
+    s.pause(a.at+7000);assert(!s.position.utc && s.compared.utc);
+    assert(s.useTrain(p.tt,{0,Date},now));auto restored=measuredAnchor(p.tt,s,{},now);
+    auto replayed=bank.at(p.tt,s,{},now);
+    assert(restored.fix.utc==s.compared.utc && !std::isfinite(restored.mps) && replayed.point.platform);
+    assert(s.meter.visit_count==0 && !s.events.n);
     DelayState lag;lag.observation(10000,3600,12);lag.observation(10045,3597,80);
     assert(fabsf(lag.seconds-3600)<1 && lag.variance>0);
     float unchanged=lag.seconds;lag.observation(10045,0,1);assert(lag.seconds==unchanged);
