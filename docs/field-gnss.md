@@ -18,9 +18,33 @@ Signal counts use the latest report for each satellite and signal in a 5.5-secon
 
 Send `k` for the history. The badge keeps up to 360 samples in PSRAM, at least ten seconds apart. The ring survives BOOT light sleep; a cold boot clears it. Copy the laptop log before a flash. The RF rows omit coordinates. Normal replay and battery test data stay out of this ring.
 
-Send uppercase `K` for a read-only receiver query, then send `?` for the response. A live, recent NMEA stream and an enabled rail are required. The queries have empty payloads: CASIC CFG-NAVX for navigation settings; u-blox MON-VER and MON-RF for identity and RF status. Ordinary operation sends zero queries. Record the reply count. An unconfirmed family or an unreported antenna status means the information is unavailable. An antenna supervisor reports only what the board wiring supports.
+Send uppercase `K` for a manual receiver query, then send `?` for the response. A live, recent NMEA stream and an enabled rail are required. The queries have empty payloads: CASIC CFG-NAVX for navigation settings; u-blox MON-VER and MON-RF for identity and RF status. Record the reply count. The antenna reading depends on the receiver and board wiring.
 
 For a tunnel forecast error, send `f` on the motion-fusion build (`f83372e` or later). Each stored `INNOV` row compares an observed railway position with the forecast made before that fix. A negative `ds_m` means the train was behind the marker. A negative `pace_z` means the train was slower than the timetable predicted. See [running speed, delay and surprise](rail-fusion.md#running-speed-delay-and-surprise) for the other fields. Export before a cold boot.
+
+## Check why a receiver has signals but no position
+
+Firmware `5644047` also collects satellite navigation reports when the [ride recorder](offline-flight.md) is active. The badge must be awake with live GPS and space in the log. It identifies the receiver first. On a confirmed CASIC receiver it requests each report once per round. It waits at least 2.5 seconds between requests. The next round starts after one minute during acquisition, or five minutes with a fix. GPS replay and the battery test pause the survey. The requests leave the navigation settings and output rates unchanged.
+
+| `RXNAV part` | What to check |
+| --- | --- |
+| `orbits` | Receiver uptime, position state and stored satellite orbits (ephemerides). The values cover the whole constellation. A satellite with a stored orbit can be below the horizon. Position state 1 means an external input; 6 and 7 mean a 2D and a 3D solution. |
+| `gps`, `glo` | Satellites listed, satellites used, positive signals, signals at or above 25 dB-Hz, valid distance measurements (pseudoranges), and valid distances with an orbit-based prediction on the same satellite. GPS and GLONASS reports have separate measurement times. |
+| `hardware` | Optional antenna and radio readback. A rejected request (`nack`) marks the report unavailable. The badge skips that request on later rounds. |
+
+The serial logger saves `RXNAV` rows on the laptop. The badge saves the same counts on battery as ride record type 9. These counts diagnose the GPS receiver. Only the normal position reports enter the map tracker.
+
+Use the [acquisition report](../tools/ridebook/nav_health.py) on an exported ride or on the logging laptop. For the laptop log, wrap the period of interest with Unix timestamps. Both reports give counts and durations; the precise route stays in the source file.
+
+```sh
+python3 tools/ridebook/nav_health.py --ride trip.ride
+python3 tools/ridebook/nav_health.py --serial-log ~/.local/state/lilygo-serial/serial.log \
+  --start "$START_UNIX" --end "$END_UNIX"
+```
+
+Look at `four_at_25_without_fix` first. It selects navigation reports taken near a signal sample with at least four reasonably strong signals and GGA quality 0. If the receiver has few valid distances, it is still acquiring measurements. If it has several with orbit data, check the solution state and satellites used. If it reports a 2D or 3D solution, compare it with GGA, RMC and the count of accepted positions. An empty set of replies means that this evidence is missing. A successful reply with a zero count is a measurement.
+
+`position_states_by_nearby_gga_quality` compares the binary solution with the nearby NMEA report. The outer key is GGA quality. The inner keys are position states. Check for state 6 or 7 under GGA quality 0. `receiver_uptime` shows the receiver and badge clocks together. A drop in receiver uptime between two reports in the same badge boot can indicate a receiver restart. The tool accounts for clock wrap and compares adjacent reports up to 15 minutes apart. On a laptop capture, `unchanged_panel_light_off_no_fix_s` gives the longest observed interval with a steady frame count, the frontlight off and GGA quality 0. A gap over 16 seconds ends the interval.
 
 ## Compare the same trip
 
@@ -129,11 +153,21 @@ The signal varied during the walk. The 18:53:00 snapshot had zero satellites wit
 
 The whole USB export contained 302 records. All passed their CRC checks. There were 99 sampled receiver positions, all before the walk. The final sampled fix was at 17:39:18 CET. On the [graph replay](offline-flight.md#review-a-ride-offline), the previous matcher acquired rail on 3 of 99 fixes. The wider search acquired rail on 71. The 68 additional results are uncertain track hypotheses. They cannot supply a position during the later walk.
 
-For a repeat, compare continuous receiver power with one BOOT sleep and wake, at the same open site and orientation. Record signal strength, the time of the first receiver solution and the receiver's navigation data status. Keep the receiver settings fixed across both runs.
+The later export confirmed **12 successive snapshots** with GGA quality 0 from **18:53:30 to 18:55:20 CET**. Each had **7–14 satellites at 25 dB-Hz or higher** (median 11). The fourth signal ranged from 28 to 34 dB-Hz. These samples span 110 seconds. Locarno also had a median of 11 satellites at that threshold, with a measured position in every sample. The number of valid satellite distances during the Luzern walk remains unknown.
+
+### At the flat, 11 December 2026
+
+Before updating the badge, the laptop saved all 433 ride records. Each passed its CRC check. In a separate 20-minute serial capture the receiver sent position reports every second. The signal samples had at most two satellites with a signal. All samples had GGA quality 0.
+
+In the 20-minute check after the update, the receiver sent **1,190 new GGA reports**. All 239 sampled reports had quality 0. The checksum error count stayed at zero. The frontlight was off and the panel frame count stayed constant for **19 min 25 s** of the outage. The receiver clock advanced through all 18 orbit reports. The first reply gave 34 minutes of receiver uptime at 20 seconds of badge uptime. This app flash preserved a warm receiver.
+
+The receiver marked stored orbits valid for 32 GPS and 22 GLONASS satellites. In 17 GPS reports, at most **two** satellites had both a valid distance and a valid orbit-based prediction. In 17 GLONASS reports, up to three had a valid distance and **zero** had both. Every report showed zero satellites used for a solution. The receiver declined the optional hardware query. The antenna and radio noise remain untested.
+
+The flat samples show weak reception and few usable distances. The stronger signals in Luzern are a separate case. For a repeat outdoors, record one continuous period with the badge awake. Compare signal strength, valid distances and the time of the first measured fix. If a sleep comparison is useful, keep the same site and orientation, tap BOOT to sleep, then wake it and repeat. Keep the receiver settings fixed across both runs.
 
 ## References
 
 - [LilyGO H752-01 GPS wiring](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md) and [board quick start](https://wiki.lilygo.cc/products/t5-series/t5-e-paper-s3-pro/quick-start.html).
-- [Quectel L76K GNSS Protocol Specification](https://files.waveshare.com/upload/d/dd/Quectel_L76K_GNSS_Protocol_Specification_V1.1.pdf), GGA, GSA, GSV, RMC and TXT; [CASIC receiver protocol](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), CFG-NAVX, §2.11.8.
+- [Quectel L76K GNSS Protocol Specification](https://files.waveshare.com/upload/d/dd/Quectel_L76K_GNSS_Protocol_Specification_V1.1.pdf), GGA, GSA, GSV, RMC and TXT; [CASIC receiver protocol](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), NAV-STATUS (§2.7.1), NAV-GPSINFO and NAV-GLNINFO (§2.7.7 and §2.7.9), single-output CFG-MSG (§2.11.2) and CFG-NAVX (§2.11.8).
 - [u-blox M10 Interface Description](https://content.u-blox.com/sites/default/files/u-blox-M10-SPG-5.10_InterfaceDescription_UBX-21035062.pdf), UBX-MON-VER and UBX-MON-RF.
 - [Field map and timetable data credits](../examples/field-atlas/switzerland/README.md#sources-and-licences), [SBB IR26 line](https://network.sbb.ch/en/line/IR26) and [Swiss public departure-board API](https://transport.opendata.ch/).
