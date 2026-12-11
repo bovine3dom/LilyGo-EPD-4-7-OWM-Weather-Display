@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import struct
+import sys
+import unittest
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/gnss_wire'))
+import capture as c
+
+def cas(g,m,p):
+    body=struct.pack('<HBB',len(p),g,m)+p
+    return b'\xba\xce'+body+struct.pack('<I',sum(a for a, in struct.iter_unpack('<I',body))&0xffffffff)
+def wire(raw,phases,rev=b'1'):
+    return c.MAGIC+rev+struct.pack('<'+'I'*(len(phases)+4),len(raw),0,0,0,*phases)+raw+c.END
+
+class Wire(unittest.TestCase):
+    def test_fragment_and_late(self):
+        d=bytearray(16+64);struct.pack_into('<dhbBB',d,0,1234.5,2300,18,2,1)
+        for k,r,sv,flags in [(0,22890001.75,18,1),(1,22812345.0,12,0)]:
+            at=16+k*32;struct.pack_into('<d',d,at,r);d[at+21]=sv;d[at+30]=flags
+        ack=cas(5,1,bytes([6,1,0,0]));bad=bytearray(cas(3,0x10,d));bad[-2]^=1;good=cas(3,0x10,d);raw=ack+bad+good
+        # Place a command marker within a real packet. It must still be counted and decoded once.
+        offsets=[0]*4+[len(ack),len(ack)+1,len(ack)+len(bad)+1]+[len(raw)]*2
+        v=c.report(wire(raw,offsets));self.assertEqual(v['casic_bad_checksum'],1);self.assertEqual(v['ranges'][0],{'reported':2,'values':[dict(system=0,sv=18,metres=22890001.8)]});self.assertEqual(v['phases']['once-geometry']['03/10'],1)
+        self.assertRaises(ValueError,c.report,wire(raw,offsets)[:-3])
+    def test_rates_and_private_sentences(self):
+        def table(gsv):return b''.join(cas(6,1,struct.pack('<BBH',a,b,k)) for a,b,k in [(3,16,0),(3,17,0),(1,32,0),(78,3,gsv)])
+        def nmea(s):
+            chk=0
+            for b in s:chk^=b
+            return b'$'+s+f'*{chk:02X}\r\n'.encode()
+        rows=[nmea(b'GPTXT,01,01,02,SW=URANUS5,V5.3.0.0,UNIQUE_DEVICE_ID'),table(1)]+[b'']*15+[table(1),b''];assert len(rows)==len(c.QUIET)
+        offs=[sum(map(len,rows[:j])) for j in range(1,len(rows))];data=wire(b''.join(rows),offs,b'2');v=c.report(data)
+        self.assertEqual(v['software'],['URANUS5','V5.3.0.0']);self.assertTrue(v['rates_restored']);self.assertNotIn('UNIQUE',str(v));self.assertEqual(v['ranges'],[])
+        rows[-2]=table(0);self.assertFalse(c.report(wire(b''.join(rows),offs,b'2'))['rates_restored'])
+if __name__=='__main__':unittest.main()

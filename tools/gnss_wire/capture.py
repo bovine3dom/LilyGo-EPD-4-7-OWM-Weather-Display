@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Capture the fixed RAM experiment on the attached laptop. Keep the receiver bytes private."""
+import argparse
+from bisect import bisect_right
+from collections import Counter, defaultdict
+import fcntl
+import hashlib
+import json
+from math import isfinite
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess as sp
+import time
+
+MAGIC=b'H752WIRE'; END=b'ENDWIRE1'
+PHASES=('baseline','text-version','binary-version','rate-table','gps-control-1','once-ranges','once-geometry','poll-ranges','poll-geometry','gps-control-2')
+
+
+QUIET=('baseline','initial-table','quiet-gsv','quiet-table','periodic-control','control-off','once-ranges','once-geometry','periodic-ranges','ranges-table','ranges-off','periodic-geometry','geometry-table','geometry-off','restore','restore-table','restore-retry','final-table','gps-control')
+def header(data):
+    phases={b'1':PHASES,b'2':QUIET}.get(bytes(data[8:9]))
+    if not data.startswith(MAGIC) or not phases:raise ValueError('wire version')
+    return phases,struct.Struct(f'<{3+len(phases)}I')
+
+def report(data):
+    phases,h=header(data)
+    if len(data)<9+h.size:raise ValueError('capture header')
+    n,over,frame,drop,*offset=h.unpack_from(data,9);raw=data[9+h.size:-8]
+    if n!=len(raw) or n>65536 or not data.endswith(END) or offset!=sorted(offset) or offset[-1]>n:raise ValueError('incomplete capture')
+    out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ranges=[],svpos_frames=0)
+    frames=defaultdict(Counter);nmea=bad_nmea=bad_sync=bad_sum=0;i=0
+    while i<n:
+        phase=phases[bisect_right(offset,i)]
+        if raw.startswith(b'\xba\xce',i):
+            if i+10>n:bad_sync+=1;i+=2;continue
+            size,g,m=struct.unpack_from('<HBB',raw,i+2);end=i+10+size
+            if size%4 or end>n:bad_sync+=1;i+=2;continue
+            if sum(v[0] for v in struct.iter_unpack('<I',raw[i+2:end-4]))&0xffffffff!=int.from_bytes(raw[end-4:end],'little'):bad_sum+=1;i+=2;continue
+            p=raw[i+6:end-4];i=end;k=f'{g:02x}/{m:02x}'
+            if g==5 and len(p)==4:k+=f' for {p[0]:02x}/{p[1]:02x}'
+            frames[phase][k]+=1
+            if g==6 and m==1 and size and size%4==0:
+                for c,d,rate in struct.iter_unpack('<BBH',p):
+                    key=f'{c:02x}/{d:02x}';out['rates'][key]=rate;out['tables'][phase][key]=rate
+            if (g,m)==(1,0x20) and size>=8 and size==8+12*p[4]:
+                flags=[(p[8+12*j+3],p[8+12*j+2]) for j in range(p[4])]
+                out['gps_controls'].append(dict(phase=phase,listed=p[4],used=p[5],valid=sum(1 for a,_ in flags if a&1),with_orbit=sum(1 for a,b in flags if a&1 and b&0xd0==0xc0)))
+            if g==10 and m==4 and size==64:
+                v=p[:32].split(b'\0')[0].decode('ascii','ignore');out['software'].append(re.sub('[^ -~]','',v))
+            if g==3 and m==0x11:out['svpos_frames']+=1
+            if g==3 and m==0x10 and size>=16 and p[11]<=32 and size==16+32*p[11]:
+                # Preserve all raw epochs locally. Only emit explicitly valid plausible metre values in the summary.
+                vals=[]
+                for j in range(p[11]):
+                    row=p[16+32*j:48+32*j];metres=struct.unpack_from('<d',row)[0]
+                    if row[30]&1 and isfinite(metres) and 1e6<metres<1e8:vals.append(dict(system=row[20],sv=row[21],metres=round(metres,1)))
+                out['ranges'].append(dict(reported=p[11],values=vals))
+            continue
+        if raw[i:i+1]==b'$':
+            m=re.match(rb'\$([^$*\r\n\x80-\xff]{1,248})\*([0-9A-Fa-f]{2})\r?\n',raw[i:i+254]);
+            if m:
+                v=0
+                for c in m[1]:v^=c
+                if v!=int(m[2],16):bad_nmea+=1;i+=1;continue
+                nmea+=1;i+=len(m[0]);f=m[1].decode('ascii',errors='replace').split(',');kind=f[0][-3:]
+                if kind=='GGA' and len(f)>6:out['gga_quality'][f[6]]+=1
+                if kind=='GSV':out['gsv'][phase]+=1
+                if kind=='TXT':
+                    for tok in f[4:]:
+                        if tok.startswith('SW='):out['software'].append(tok[3:64])
+                        elif re.fullmatch(r'V\d+(?:\.\d+){1,5}',tok):out['software'].append(tok)
+                continue
+        i+=1
+    if phases==QUIET:
+        initial=out['tables'].get('initial-table',{});final=out['tables'].get('final-table',{})
+        out['rates_restored']=len(initial)>=4 and initial==final
+    out.update(phases={s:frames[s] for s in phases},software=sorted(set(out['software'])),nmea_valid=nmea,nmea_bad_checksum=bad_nmea,
+               casic_bad_header=bad_sync,casic_bad_checksum=bad_sum)
+    return out
+
+
+def run(folder,sha):
+    import serial
+    import esptool
+    from esptool.targets import ESP32S3ROM
+    os.umask(0o077);folder=folder.resolve();state=Path.home()/'.local/state/lilygo-flash';unit='lilygo-serial.service'
+    if folder.parent!=state/'incoming':raise ValueError('operation directory')
+    img=folder/'probe.bin';raw=img.read_bytes()
+    if len(raw)>8192 or hashlib.sha256(raw).hexdigest()!=sha:raise ValueError('probe identity')
+    lock=(state/'lock').open('a+');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    ports=list(Path('/dev/serial/by-id').glob('*Espressif_USB_JTAG_serial_debug_unit*-if00'))
+    if len(ports)!=1 or not ports[0].exists():raise ValueError('one H752 USB port required')
+    port=str(ports[0]);sp.run(['systemctl','--user','is-active','--quiet',unit],check=True)
+    with (folder/'started').open('x') as f:f.write(str(time.time()))
+    def esp(after,*args):sp.run(['esptool','--chip','esp32s3','--port',port,'--before','default-reset','--after',after,'--no-stub',*args],check=True,timeout=22)
+    try:
+        sp.run(['systemctl','--user','stop',unit],check=True,timeout=15)
+        s=serial.Serial(port=None,baudrate=115200,timeout=.25,exclusive=True);s.dtr=False;s.rts=False;s.port=port
+        with s:
+            link=ESP32S3ROM(s);link.connect(attempts=3);esptool.load_ram(link,raw);s.timeout=.25
+            end=time.monotonic()+84;b=bytearray();prefix=bytearray()
+            while time.monotonic()<end:
+                b+=s.read(4096);ix=b.find(MAGIC)
+                if ix<0:
+                    if len(b)>8:prefix+=b[:-8];b=b[-8:]
+                    continue
+                if ix:del b[:ix]
+                if len(b)<9:continue
+                _,h=header(b)
+                if len(b)<9+h.size:continue
+                n=h.unpack_from(b,9)[0]
+                if n>65536:raise ValueError('wire length')
+                want=9+h.size+n+len(END)
+                if len(b)>=want:
+                    data=b[:want];summary=report(data);(folder/'private.wire').write_bytes(data)
+                    (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+                    if summary.get('rates_restored') is False:raise ValueError('Check the receiver rate readback')
+                    break
+            else:raise TimeoutError(f'no complete RAM capture (bytes={len(prefix)+len(b)} begin={prefix.count(b"H752BEGIN")} ticks={prefix.count(b"H752TICK")} rom={prefix.count(b"ESP-ROM")} field={prefix.count(b"ATLAS")})')
+    finally:
+        # The probe also returns to flash on its own. This local guard runs across a network outage.
+        try:esp('hard-reset','read-mac')
+        finally:sp.run(['systemctl','--user','start',unit],check=True,timeout=15)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('path',type=Path);p.add_argument('--run-ram-sha256',metavar='HASH');a=p.parse_args()
+    if a.run_ram_sha256:run(a.path,a.run_ram_sha256)
+    else:print(json.dumps(report(a.path.read_bytes()),indent=2))
