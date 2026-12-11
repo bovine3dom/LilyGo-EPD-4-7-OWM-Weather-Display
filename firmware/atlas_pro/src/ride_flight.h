@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "../../../tools/ridebook/ride_record.hpp"
+#include <cstddef>
+namespace badge {
+struct FlightRow {
+    uint32_t tag=0x31474c52,boot=0,ms=0,utc=0,tod=UINT32_MAX,date=0,station=0;
+    int32_t x=INT32_MIN,y=INT32_MIN,chain=-1,prior=-1;uint32_t age=UINT32_MAX;
+    int16_t speed=-1,planned=-1,predicted=-1,course=-1,delay=INT16_MIN;uint16_t run=65535,candidates=0,spread=65535;
+    int8_t line=-1,quality=-1,signal=-1,good=-1,used=-1,fourth=-1;uint8_t kind=0,flags=0,sigma=255,groups=0,listed=255,view=0;
+    uint32_t crc=0;
+};
+static_assert(sizeof(FlightRow)==80 && offsetof(FlightRow,crc)==76);
+// IO points only at the inactive, explicitly checked firmware slot. No erase operation exists.
+template<class IO> struct FlightLog {
+    static constexpr unsigned Size=0x640000,Start=0x240000,Data=Start+4096,Capacity=(Size-Data)/sizeof(FlightRow);
+    IO io;unsigned next=0;bool enabled=false;
+    static bool empty(const uint8_t* b,unsigned n){for(unsigned i=0;i<n;++i)if(b[i]!=255)return false;return true;}
+    bool blank(unsigned start,unsigned len){uint8_t buf[512];while(len){unsigned n=std::min<unsigned>(sizeof(buf),len);
+        if(!io.read(start,buf,n) || !empty(buf,n))return false;
+        start+=n;len-=n;}return true;}
+    static FlightRow header(){FlightRow h;h.tag=0x31475244;h.kind=1;h.boot=Start;h.ms=Data;h.utc=Size;h.tod=sizeof(h);h.crc=ridebook::record_crc((uint8_t*)&h,sizeof(h)-4);return h;}
+    bool resume(){enabled=false;auto h=header();FlightRow r;if(!io.safe() || !blank(0,4096) || !io.read(Start,&r,sizeof(r)) || memcmp(&h,&r,sizeof(h)))return false;
+        unsigned l=0,u=Capacity;while(l<u){unsigned m=(l+u)/2;if(!io.read(Data+m*sizeof(r),&r,sizeof(r)))return false;
+            if(empty((uint8_t*)&r,sizeof(r)))u=m;else l=m+1;}next=l;enabled=true;return true;}
+    bool arm(){if(resume())return true;if(!io.safe() || !blank(0,Size))return false;auto h=header();return io.write(Start,&h,sizeof(h)) && resume();}
+    bool add(FlightRow r){if(!enabled || next>=Capacity)return false;
+        auto off=Data+next*sizeof(r);r.crc=ridebook::record_crc((uint8_t*)&r,sizeof(r)-4);
+        if(!blank(off,sizeof(r)) || !io.write(off,&r,sizeof(r))){enabled=false;return false;}++next;return true;}
+};
+}

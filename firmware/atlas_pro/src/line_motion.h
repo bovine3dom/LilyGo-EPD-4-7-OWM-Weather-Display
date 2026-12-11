@@ -9,8 +9,8 @@ namespace badge {
 struct Coast {bool ok=false;float chain=0,speed=0;int dir=0;bool speedKnown=false;};
 struct LineMotion {
     int line=-1,dir=0;float chain=0,mps=0;uint32_t at=0;
-    void observe(int id,float s,float lateral2,int direction,float speed,bool measured,uint32_t now){
-        if(id!=line || s<0 || lateral2>150*150){*this={};if(id<0 || s<0 || lateral2>150*150)return;}
+    void observe(int id,float s,float lateral2,int direction,float speed,bool measured,uint32_t now,float radius=150){
+        if(id!=line || s<0 || lateral2>radius*radius){*this={};if(id<0 || s<0 || lateral2>radius*radius)return;}
         if(!measured || !std::isfinite(speed) || speed<0 || speed>130)return;
         if(!direction && speed>2){if(line!=id || !dir || now-at>3500){*this={};return;}direction=dir;}
         int d=direction?direction:dir;

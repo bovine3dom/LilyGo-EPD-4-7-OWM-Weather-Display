@@ -83,6 +83,10 @@ public:
         }
         return best;
     }
+    Location band(int i,const RailBand& b)const{
+        if(unsigned(i)>=n)return {};
+        auto p=path(i);return alongRail(points(i),[&](unsigned j){return s(p+12*j);},[&](unsigned j){return xy(p+12*j);},b);
+    }
     OnLine nearest(field::V p,field::V course,float speed)const{
         OnLine best;
         for(unsigned i=0;i<n;++i){auto at=on(i,p,course,speed,0);

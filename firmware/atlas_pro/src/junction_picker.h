@@ -97,7 +97,7 @@ public:
     }
     // Scratch tables live for one scan. Row labels and endpoint names survive decompression buffer reuse.
     void update(const FieldTrips& f,const Book& b,const uint8_t* pilot,size_t plen,const ridebook::PickerEnds& ends,const JunctionLog& log,
-                const ridebook::Timetable& active,const ridebook::RideSession& s,uint32_t now,unsigned& sheet,bool first=false){
+                const ridebook::Timetable& active,const ridebook::RideSession& s,uint32_t now,unsigned& sheet,bool first=false,bool retained=false){
         NamedTrain focus;unsigned i=sheet%list.rows(pinned.run>=0),base=offset();
         if(!first && i>=base && i<base+list.n){auto r=row(list.items[i-base].key.run);if(r)focus=r->train;}
         actualPin={f.active(),s.selected};n=sections=0;homeRank=INT32_MAX;complete=true;available=typical=false;revision=s.revision;
@@ -122,7 +122,7 @@ public:
         for(int line=-1;log.last.utc && line<int(f.count());++line){if(line==cur || JunctionLog::locate(f,b,line,log.last).s<0)continue;
             FieldTrips::Table t;if(f.inspect(line,t,pilot,plen))scan(line,t.tt);else complete=false;}
         if(n)std::sort(rows.get(),rows.get()+n,before);
-        pinned={s.selected.run>=0?INT32_MAX:-1,0};suggested={};auto local=s.displayTrain();
+        pinned={s.selected.run>=0 || retained?INT32_MAX:-1,0};suggested={};auto local=s.displayTrain();
         unsigned found=n;for(unsigned j=0;j<n;++j){auto x=rows[j].train;ridebook::RunKey k{int(j),x.key.date};
             if(sameTrain(x,actualPin))pinned=k;
             if(sameTrain(x,{cur,local}))suggested=k;

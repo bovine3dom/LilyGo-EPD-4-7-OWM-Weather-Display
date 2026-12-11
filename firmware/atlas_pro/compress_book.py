@@ -23,7 +23,7 @@ def compress(directory):
     parts=sections(src)
     for tag in ('IMGS','PRT2'):parts.pop(tag,None)  # Host-only visual references.
     parts['ENDS']=(directory/'endpoints.bin').read_bytes()
-    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','ZIDS'),('BINS','ZBNS'),('RIDX','ZRIX'),('PATH','ZPTH'),('SCHD','ZTIM'),('ENDS','ZEND')]:
+    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','ZIDS'),('BINS','ZBNS'),('F024','ZF24'),('F032','ZF32'),('RIDX','ZRIX'),('PATH','ZPTH'),('SCHD','ZTIM'),('ENDS','ZEND')]:
         raw=parts.pop(original);parts[packed]=struct.pack('<I',len(raw))+zlib.compress(raw,9)
     # Preserve the timestamp on incremental builds.
     if dst.exists() and sections(dst)==parts:return

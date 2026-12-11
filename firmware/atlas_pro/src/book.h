@@ -19,8 +19,23 @@ struct Page {
 };
 static_assert(sizeof(Page)==36,"portrait page format");
 struct Location {float s=-1;int dir=1;float lateral2=INFINITY;};
+// Search a physically reachable interval along the actual polyline, including both sides of a bend.
+// A cross-track error changes the weight of the measured chain. It cannot place a train beside the line.
+struct RailBand {float centre,lo,hi,spread,sigma;field::V xy,course;int dir;};
+template<class Chain,class XY> Location alongRail(unsigned n,Chain chain,XY point,const RailBand& b){
+    Location best;float cost=INFINITY;if(n<2)return best;
+    unsigned l=0,h=n-1;while(h-l>1){unsigned m=(l+h)/2;if(chain(m)<=b.lo)l=m;else h=m;}
+    for(unsigned j=l;j+1<n;++j){float a=chain(j),z=chain(j+1);if(a>b.hi)break;
+        auto p=point(j),d=point(j+1)-p;float dd=field::dot(d,d);if(dd<.01f || z<=a || z<b.lo)continue;
+        float t=std::clamp(field::dot(b.xy-p,d)/dd,std::max(0.f,(b.lo-a)/(z-a)),std::min(1.f,(b.hi-a)/(z-a)));
+        auto err=b.xy-(p+d*t);float d2=field::dot(err,err),s=a+t*(z-a),delta=(s-b.centre)/b.spread;
+        float alignment=field::dot(b.course,d)*(b.dir/std::sqrt(dd));
+        float score=2*log1pf(d2/(2*b.sigma*b.sigma))+.5f*delta*delta+(alignment<0?-3*alignment:0);
+        if(score<cost){best={s,b.dir,d2};cost=score;}}
+    return best;
+}
 class Book {
-    Part vert,edges,bins,refs,proj,route,pages,images,font,demo,ridx,schedule;
+    Part vert,edges,bins,refs,proj,route,pages,images,font,demo,ridx,schedule,face24,face32;
     uint32_t *offsets=nullptr,*adj=nullptr;uint8_t* routeBits=nullptr;
     Part section(const char* tag){
         size_t bytes=size_t(book_end-book_start);if(bytes<8)return {};unsigned n=val<uint16_t>(book_start+6);
@@ -38,6 +53,8 @@ class Book {
 public:
     Part diagnostic(const char* tag){
         if(!memcmp(tag,"PATH",4) && route.p)return route;
+        if(!memcmp(tag,"F024",4)){if(!face24.p)face24=lookup("F024","ZF24",3420);return face24;}
+        if(!memcmp(tag,"F032",4)){if(!face32.p)face32=lookup("F032","ZF32",6080);return face32;}
         if(memcmp(tag,"SCHD",4))return section(tag);
         if(!schedule.p)schedule=lookup("SCHD","ZTIM",150000);
         return schedule;
@@ -114,6 +131,9 @@ public:
             if(cost<best){best=cost;result=i;}}
         return result;
     }
+    float routeLength()const{return route.len>=24?val<float>(route.p+route.len-4):0;}
+    Location band(const RailBand& b)const{return alongRail(route.len/12,[&](unsigned j){return val<float>(route.p+12*j+8);},
+        [&](unsigned j){auto p=route.p+12*j;return field::V{val<float>(p),val<float>(p+4)};},b);}
     field::Pose routePose(float s,int dir,float speed,field::State state) const{
         int last=route.len/12-1;auto at=[&](int i){return route.p+12*i;};s=std::clamp(s,0.f,val<float>(at(last)+8));
         int l=0,h=last;while(h-l>1){int m=(h+l)/2;if(val<float>(at(m)+8)<=s)l=m;else h=m;}
