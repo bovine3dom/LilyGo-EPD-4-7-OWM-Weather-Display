@@ -45,6 +45,10 @@ For each eligible train, calculate a signed delay at each timed observation. A s
 
 [Replay tests](../tests/test_rail_identify.cpp) include two services at the same location. The last fix favours the local. The log favours the consistently late express. The rider can select either after two minutes, five minutes or two hours without a fix. Reset trip starts a new log.
 
+### Optional station hint (host trial)
+
+Try `python3 tools/ridebook/station_hint.py goschenen` to find **Göschenen**. Try `arthgold` to find **Arth-Goldau**. The [search tool](../tools/ridebook/station_hint.py) reads the 1,941 physical stations in the field pack. Lowercase input accepts either case. Plain letters accept accents. A query with punctuation uses the punctuation you typed. Use `--near STATION_ID` on its own for the nearest stations. Supply a *departures* rank file with `--ranks` to give stations on long services priority in name matches. The result is a station ID for an optional rider hint. The trial runs on the host. A measured fix or stop stays a separate observation.
+
 ### How soon did it work?
 
 These tests use the published **10 December 2026** timetable and synthetic one-second GPS fixes on the Zürich–Chur track. The badge firmware performs the search.
