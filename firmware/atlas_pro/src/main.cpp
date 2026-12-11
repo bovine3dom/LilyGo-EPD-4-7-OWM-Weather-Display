@@ -615,7 +615,8 @@ void recordRide(const badge::RideReading& r){
     if(r.utc && trip.started && r.line==line && r.sigma<=60){badge::RailSight sight{r.utc,r.tick,r.raw,r.course,r.kmh,r.sigma,trip.lastAt==r.tick?trip.place.id:0u};
         bool usable=badge::JunctionLog::locate(regions,book,line,sight).s>=0;
         for(int i=-1;!usable && i<int(regions.count());++i)usable=i!=line && badge::JunctionLog::locate(regions,book,i,sight).s>=0;
-        if(usable)sightings.add(sight);}
+        if(usable)sightings.add(sight);
+        sightings.stationEvents(trip.events,places);}
     float v=NAN;
     if(line>=0 && motion.line==line && motion.at==r.tick)v=motion.mps;
     else if(line<0 && !netTrack && std::isfinite(r.kmh)){

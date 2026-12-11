@@ -7,14 +7,18 @@ namespace badge {
 struct RailSight {uint32_t utc=0,tick=0;field::V xy{},course{};float kmh=NAN,sigma=0;uint32_t station=0;};
 // Keep receiver observations in world coordinates. Chain metres belong to one table only.
 struct JunctionLog {
-    RailSight last,points[10];unsigned n=0;
+    RailSight last,points[10];unsigned n=0;ridebook::Evidence calls;const ridebook::StationPlaces* places=nullptr;
+    void stationEvents(const ridebook::Evidence& measured,const ridebook::StationPlaces& index){
+        places=&index;for(unsigned i=0;i<measured.n;++i){auto e=measured.items[i];e.station=index.canonical(e.station);calls.add(e);}}
+    const ridebook::Anchor* stop(const ridebook::Timetable& tt,uint32_t id)const{
+        return ridebook::RideSession::tableAnchor(tt,places?places->canonical(id):id,places);}
     void add(RailSight s){
         if(!s.utc || !std::isfinite(s.sigma) || s.sigma<0 || s.sigma>60)return;
-        if(last.utc && (s.utc<last.utc || std::abs(int64_t(s.utc)-last.utc-int64_t((s.tick-last.tick)/1000))>5))n=0;
+        if(last.utc && (s.utc<last.utc || std::abs(int64_t(s.utc)-last.utc-int64_t((s.tick-last.tick)/1000))>5)){n=0;calls={};}
         if(!n || s.utc>=points[n-1].utc+30){if(n==10){std::move(points+1,points+10,points);--n;}points[n++]=s;}
         last=s;
     }
-    void split(uint32_t now){auto site=last;*this={};
+    void split(uint32_t now){auto site=last;auto index=places;*this={};places=index;
         if(site.station && std::isfinite(site.kmh) && site.kmh<=7.2f && now-site.tick<=120000){site.course={};add(site);}}
     static float strip(float sigma){return std::clamp(70.f+3*sigma,90.f,180.f);}
     static Location locate(const FieldTrips& f,const Book& b,int line,const RailSight& s){
@@ -27,14 +31,15 @@ struct JunctionLog {
         Query q;auto a=locate(f,b,line,last);if(!last.utc || a.s<0 || !tt.covers(last.utc))return q;
         q.p={last.utc,a.s,std::isfinite(last.kmh) && last.kmh>7.2f?a.dir:0,0};
         if(last.station && a.lateral2>strip(last.sigma)*strip(last.sigma)){
-            auto stop=ridebook::RideSession::tableAnchor(tt,last.station);if(!stop)return {};
-            q.p={last.utc,stop->chain,0,stop->id};}
+            auto a=stop(tt,last.station);if(!a)return {};
+            q.p={last.utc,a->chain,0,a->id};}
         unsigned first=n;
         for(unsigned j=n;j>0;--j){const auto& s=points[j-1];if(last.utc-s.utc>300 || locate(f,b,line,s).s<0)break;first=j-1;}
         for(unsigned j=first;j<n;++j){const auto& s=points[j];if(s.utc>=last.utc || !(s.kmh>12))continue;
             auto at=locate(f,b,line,s);if(at.dir && (!q.p.dir || at.dir==q.p.dir))q.trail.points[q.trail.n++]={s.utc,at.s,at.dir,0};}
-        // A shared station has the same provider ID. Never copy a local passed-station bit mask.
-        for(unsigned j=0;j<ride.events.n;++j){auto e=ride.events.items[j];if(e.utc<=last.utc && ridebook::RideSession::tableAnchor(tt,e.station))q.events.add(e);}
+        // Translate a measured physical place into this table's provider ID. A pass bit belongs to one table.
+        for(auto history:{&calls,&ride.events})for(unsigned j=0;j<history->n;++j){auto e=history->items[j];if(e.utc>last.utc)continue;
+            if(auto a=stop(tt,e.station)){e.station=a->id;q.events.add(e);}}
         return q;
     }
 };
@@ -87,7 +92,7 @@ public:
     static JunctionLog::Query query(const FieldTrips& f,const Book& b,const JunctionLog& log,int line,const ridebook::Timetable& tt,const ridebook::RideSession& s,uint32_t now){
         auto q=log.project(f,b,line,tt,s);if(line!=f.active())return q;
         auto p=s.pickerPosition(now);
-        if(p.utc && (!log.last.utc || (q.p.utc && int64_t(p.utc)+12>=log.last.utc)))return {p,s.events,s.trail,true};
+        if(p.utc && (!log.last.utc || (q.p.utc && int64_t(p.utc)+12>=log.last.utc)))return {p,p.utc==q.p.utc?q.events:s.events,s.trail,true};
         return q;
     }
     // Scratch tables live for one scan. Row labels and endpoint names survive decompression buffer reuse.
