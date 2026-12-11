@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "gnss_sky.h"
+#include "casic_survey.h"
 namespace badge {
 // Three empty-payload queries. They do not set a configuration, save flash, or restart a receiver.
 struct ReceiverProbe {
     enum Family {Unidentified,Casic,Ublox};Family family=Unidentified;
     int mask=-1,model=-1,fixMode=-1,minSv=-1,minCn=-1,minElev=-91;
     int interference=-1,noise=-1,agc=-1,cw=-1,antPower=-1;GnssSky::Ant antenna=GnssSky::Unreported;
+    CasicSurvey survey;
     bool tried=false;unsigned cfgReplies=0,rfReplies=0,verReplies=0;
     const char* name()const{return family==Casic?"CASIC":family==Ublox?"u-blox":"unconfirmed";}
 private:
@@ -15,7 +17,9 @@ private:
     static uint32_t u32(const uint8_t* b){return uint32_t(u16(b))|(uint32_t(u16(b+2))<<16);}
     void finish(){auto p=bytes+6;if(bytes[0]==0xba){unsigned size=u16(bytes+2);uint32_t sum=u32(bytes+2);
             for(unsigned k=0;k<size;k+=4)sum+=u32(p+k);
-            if(sum!=u32(p+size) || bytes[4]!=6 || bytes[5]!=7 || size!=44)return;
+            if(sum!=u32(p+size))return;
+            survey.reply(bytes[4],bytes[5],p,size);
+            if(bytes[4]!=6 || bytes[5]!=7 || size!=44)return;
             family=Casic;mask=p[13];model=p[4];fixMode=p[5];minSv=p[6];minCn=p[8];minElev=int8_t(p[11]);++cfgReplies;
         }else{uint8_t a=0,b=0;for(unsigned i=2;i<need-2;++i){a+=bytes[i];b+=a;}
             if(a!=bytes[need-2] || b!=bytes[need-1] || bytes[2]!=0x0a)return;

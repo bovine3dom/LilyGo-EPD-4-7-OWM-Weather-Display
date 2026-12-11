@@ -35,6 +35,16 @@ void flightRF(uint32_t now,int quality){if(!flight.enabled || flight.next>=fligh
     if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
     if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
     r.age=hasFix?now-lastFix:UINT32_MAX;flightAdd(r);}
+// Type 9 has a separate payload. Receiver diagnostics never enter the navigation filter.
+void flightNav(uint32_t now,const badge::CasicSample& s,bool ack){
+    const char* names[]={"identity","orbits","gps","glo","hardware"};const char* results[]={"ok","timeout","nack","layout"};
+    Serial.printf("RXNAV ms=%lu part=%s result=%s ack=%d bytes=%u rx_ms=%lu values=%ld,%ld,%ld,%ld,%d,%d\n",
+        (unsigned long)now,names[s.part],results[s.result],ack,s.size,(unsigned long)s.clock,(long)s.a,(long)s.b,(long)s.c,(long)s.d,s.e,s.f);
+    if(!flight.enabled || flight.next>=flight.Capacity)return;
+    auto r=flightBase(now,9);if(gpsClock.known)r.utc=uint32_t(time(nullptr));
+    r.flags=s.part|(s.result<<4)|(ack?128:0);r.tod=s.clock;r.age=s.size;r.x=s.a;r.y=s.b;
+    r.chain=s.c;r.prior=s.d;r.speed=s.e;r.planned=s.f;flightAdd(r);
+}
 void flightChoices(uint32_t now,bool joint){
     if(!flight.enabled || flight.next>=flight.Capacity || replay.active())return;
     static uint32_t last[2]={},signature[2]={};unsigned n=std::min(3u,joint?picker.list.total:trip.coast.n);if(!n)return;

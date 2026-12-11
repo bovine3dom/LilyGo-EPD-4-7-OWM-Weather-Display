@@ -599,7 +599,7 @@ void input(uint32_t now){
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
         case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
         case 'k':exportSky();receiverReport();break;
-        case 'K':if(!testOwns && !replay.active() && !lowPower && rail && nmea.good && now-nmea.lastGood<3000 &&
+        case 'K':if(!rxProbe.survey.busy() && !testOwns && !replay.active() && !lowPower && rail && nmea.good && now-nmea.lastGood<3000 &&
                     (!rxProbe.tried || now-lastPoll>=3000)){
                 lastPoll=now;rxProbe.poll([](const uint8_t* d,size_t n){Serial1.write(d,n);});Serial.println("RX read-only poll sent");
             }break;
@@ -729,6 +729,11 @@ void gps(uint32_t now){
     }else{
         if(lowPower || !rail)return;
         drainReceiver(now);
+        bool enabled=flight.enabled && flight.next<flight.Capacity && bench.phase==badge::Bench::Idle &&
+            rxProbe.family!=badge::ReceiverProbe::Ublox && nmea.gga && now-nmea.lastGood<3000 && (!rxProbe.tried || now-lastPoll>=4000);
+        rxProbe.survey.tick(now,enabled,nmea.quality>=1 && nmea.quality<=5,
+            [](const uint8_t* b,size_t n){Serial1.write(b,n);},
+            [&](const badge::CasicSample& s,bool ack){flightNav(now,s,ack);});
     }
     if(nmea.pull(now,r))batch.push(r);
     batch.deliver(now,fixTicks,accept);

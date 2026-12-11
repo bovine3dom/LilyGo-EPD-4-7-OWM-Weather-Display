@@ -18,7 +18,7 @@ struct Port {
 };
 static Bytes ubx(uint8_t id,const Bytes& p){Bytes b={0xb5,0x62,0x0a,id,uint8_t(p.size()),uint8_t(p.size()>>8)};
     b.insert(b.end(),p.begin(),p.end());uint8_t a=0,c=0;for(size_t i=2;i<b.size();++i){a+=b[i];c+=a;}b.push_back(a);b.push_back(c);return b;}
-static Bytes cas(const Bytes& p){assert(p.size()%4==0);Bytes b={0xba,0xce,uint8_t(p.size()),uint8_t(p.size()>>8),6,7};b.insert(b.end(),p.begin(),p.end());
+static Bytes cas(const Bytes& p,uint8_t cls=6,uint8_t id=7){assert(p.size()%4==0);Bytes b={0xba,0xce,uint8_t(p.size()),uint8_t(p.size()>>8),cls,id};b.insert(b.end(),p.begin(),p.end());
     uint32_t sum=0;for(size_t i=2;i<b.size();++i)sum+=uint32_t(b[i])<<(8*((i-2)%4));
     for(int i=0;i<4;++i)b.push_back(uint8_t(sum>>(8*i)));
     return b;}
@@ -99,4 +99,33 @@ static void ring(){SkyLog log{};uint32_t start=UINT32_MAX-15000;for(unsigned i=0
     SkyLog::Row r{start+i*10000,i,{},1,2,0};log.add(r);r.ms+=5000;r.frames=9999;log.add(r);}
     unsigned n=0;log.each([&](const SkyLog::Row& r){assert(r.frames==++n && r.ms==start+n*10000);});assert(n==SkyLog::Slots);
     static_assert(sizeof(SkyLog)<=16*1024,"PSRAM budget");}
-int main(){sky();heights();receiver();ring();}
+struct Study {
+    Port p;std::vector<Bytes> tx;std::vector<CasicSample> log;std::vector<bool> acks;
+    uint32_t t=UINT32_MAX-4000;
+    void tick(unsigned dt=0,bool on=true,bool fixed=false){t+=dt;p.probe.survey.tick(t,on,fixed,
+        [&](const uint8_t* b,size_t n){tx.emplace_back(b,b+n);},[&](CasicSample s,bool ack){log.push_back(s);acks.push_back(ack);});}
+    void reply(int cls,int id,Bytes b){p.input(cas(b,cls,id),t);}
+    void ack(bool ok=true,uint8_t cmd=1){reply(5,ok?1:0,{6,cmd,0,0});}
+    void identify(){tick(100,false);tick(0);tick(11999);assert(tx.empty());tick(1);assert(tx==std::vector<Bytes>{cas({})});
+        Bytes b(44);b[13]=5;reply(6,7,b);tick(200);assert(log.empty());ack(true,7);tick();assert(log.size()==1 && log.back().a==5);}
+    void next(int cls,int id){auto count=tx.size();tick(2499);assert(tx.size()==count);tick(1);
+        assert(tx.size()==count+1 && tx.back()==cas({uint8_t(cls),uint8_t(id),255,255},6,1));}
+};
+static void study(){using S=CasicSample;Study v;v.identify();v.next(1,0);Bytes orbit(80);orbit[0]=42;orbit[6]=0;
+    orbit[8]=0x23;orbit[9]=0x33;orbit[10]=0x32;orbit[40]=0x22;orbit[64]=3;
+    auto bad=cas(orbit,1,0);bad.back()^=1;v.p.input(bad,v.t);v.ack();v.tick(200);assert(v.log.size()==1);
+    v.reply(1,0,orbit);v.tick();auto s=v.log.back();assert(s.part==S::Status && s.result==S::Ok && s.clock==42 && s.b==2 && !s.c && s.d==1 && s.e==1 && s.f==1);
+    v.next(1,0x20);Bytes sv(44);sv[4]=3;sv[5]=1;sv[10]=0xc1;sv[11]=1;sv[12]=29;
+    sv[22]=0xd0;sv[23]=1;sv[24]=30;sv[34]=0xc0;sv[36]=18;
+    v.ack();v.reply(1,0x20,sv);v.tick();s=v.log.back();assert(s.part==S::Gps && s.a==3 && s.b==1 && s.c==3 && s.d==2 && s.e==2 && s.f==1);
+    // Wrong system in the GLONASS message; a rejected layout supplies no measurements to the report reader.
+    v.next(1,0x22);v.reply(1,0x22,sv);v.ack();v.tick();assert(v.log.back().result==S::Layout);
+    v.next(10,9);v.ack(false);v.tick(0,true,true);assert(v.log.back().result==S::Nack);
+    auto count=v.tx.size();v.tick(299999);assert(v.tx.size()==count);v.tick(1);assert(v.tx.back()==cas({1,0,255,255},6,1));
+    // A real NMEA fix coexists with binary queries. A receiver that never acknowledges stops further polls.
+    v.p.send("GNRMC,093025,A,4700.00,N,00900.00,E,20,45,111226,,,A",v.t);assert(v.p.nmea.fixes==1);
+    v.ack(true,7);v.tick(4001);assert(v.log.back().result==S::Timeout && !v.acks.back());count=v.tx.size();v.tick(999999);assert(v.tx.size()==count);
+    Study nack;nack.tick();nack.tick(12000);nack.ack(false,7);nack.tick();nack.tick(300000);
+    assert(nack.tx.size()==1 && nack.log.size()==1 && nack.log.back().result==S::Nack);
+}
+int main(){sky();heights();receiver();ring();study();}
