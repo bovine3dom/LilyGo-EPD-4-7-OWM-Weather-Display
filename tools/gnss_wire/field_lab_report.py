@@ -31,7 +31,9 @@ class LabReport:
         if len(p)!=off:self.parts.pop(key);self.incomplete+=1;return
         p.extend(chunk)
         if len(p)!=n:return
-        self.parts.pop(key);self.nav[part]+=1
+        self.parts.pop(key);self.packet(boot,r,ms,part,p)
+    def packet(self,boot,r,ms,part,p):
+        n=len(p);self.nav[part]+=1
         if part=='ranges':
             if n<16 or p[11]>32 or n!=16+p[11]*32:raise ValueError('range layout')
             self.raw+=1
@@ -93,9 +95,32 @@ class LabReport:
                     flagged_numeric_pseudoranges=self.distances,geometry_frames=self.geometries,same_tick=dict(self.matched),solutions_by_nearby_gga=dict(self.samples),
                     latest_tuple=self.latest,max_orbit_channels=self.max_ch,held_reference_comparisons=self.same_reference,comparable_residual_pairs=self.residual_comparisons,
                     changing_residual_pairs=self.moving_residual,incomplete_chunks=self.incomplete+len(self.parts),malformed=self.bad)
+def from_ride(data,first=0):
+    from raw_gnss import parse,ROW,tick_delta
+    if len(data)%ROW.size or not 0<=first<=len(data)//ROW.size:raise ValueError('ride slot boundary')
+    rounds,_,counts=parse(data[first*ROW.size:]);report=LabReport()
+    for (boot,r),group in rounds.items():
+        c=group.context;report.quality.pop(boot,None)
+        if c:report.quality[boot]=(c['ms'],c['gga_quality'])
+        packets=[(pkt,part) for part,items in group.packets.items() if part in ('sol','gps','glo','clock','ranges','sv-before') for pkt in items]
+        for pkt,part in sorted(packets,key=lambda x:tick_delta(x[0]['ms'],r)):
+            try:report.packet(boot,r,pkt['ms'],part,bytes.fromhex(pkt['payload_hex']))
+            except (ValueError,struct.error):report.bad+=1
+    # The NVS trial verdict and USB event lines have separate storage from these flash packets.
+    out=report.result()
+    for field in ('latest_gnss','stage','saved_test','finished_tests','incomplete_chunks'):del out[field]
+    return dict(out,source='badge-flash',from_slot=first,slots=len(data)//ROW.size-first,
+                fragment_checks={k:counts[k] for k in ('damaged_slots','incomplete_frames','invalid_fragments','orphan_fragments')})
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--log',type=Path,default=Path.home()/'.local/state/lilygo-serial/serial.log');p.add_argument('--start',type=float);p.add_argument('--minutes',type=int,default=60);a=p.parse_args()
-    report=LabReport();end=time.time()
-    for t,line in records(a.log,a.start if a.start is not None else end-60*a.minutes,end):report.line(t,line)
-    print(json.dumps(report.result(),separators=(',',':')))
+    p=argparse.ArgumentParser(description=__doc__);src=p.add_mutually_exclusive_group();src.add_argument('--log',type=Path);src.add_argument('--ride',type=Path,help='private .ride export from the badge');p.add_argument('--from-slot',type=int,default=0,help='start at a previously observed recorder row count');p.add_argument('--start',type=float);p.add_argument('--minutes',type=int);a=p.parse_args()
+    if a.ride:
+        if a.start is not None or a.minutes is not None:p.error('use --from-slot for badge flash')
+        out=from_ride(a.ride.read_bytes(),a.from_slot)
+    else:
+        if a.from_slot:p.error('use --from-slot with --ride')
+        report=LabReport();end=time.time();begin=a.start if a.start is not None else end-60*(60 if a.minutes is None else a.minutes)
+        for t,line in records(a.log or Path.home()/'.local/state/lilygo-serial/serial.log',begin,end):report.line(t,line)
+        out=report.result()
+    print(json.dumps(out,separators=(',',':')))
 if __name__=='__main__':main()

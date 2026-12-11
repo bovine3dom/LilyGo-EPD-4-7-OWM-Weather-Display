@@ -5,7 +5,7 @@ import struct
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/gnss_wire'))
-from field_lab_report import LabReport
+from field_lab_report import LabReport,from_ride
 
 class FieldReport(unittest.TestCase):
     def data(self,r,round,part,p,boot='f46b1389',take=None):
@@ -23,6 +23,17 @@ class FieldReport(unittest.TestCase):
         self.assertEqual((out['comparable_residual_pairs'],out['changing_residual_pairs'],out['flagged_numeric_pseudoranges']),(2,1,0));self.assertEqual(out['malformed'],0)
         self.assertNotIn('5473462',json.dumps(out))
         r.line(8,'RXLABSAVE boot=01 ms=44000 complete=1 ctrl=3 ranges=0 valid_pr=0 geom=0 fixed=3/3,7/7,7/7');self.assertEqual(r.result()['saved_test']['fixed_over_seen'],'3/3,7/7,7/7')
+    def test_unplugged_ride(self):
+        from test_raw_gnss import chunks,row,rxm
+        ctx=row(11,7000,boot=12,receiver_tod_ms=7000,quality=1);s=bytearray(72);s[4]=7;s[8]=5
+        g=struct.pack('<IBBBB',4000,1,1,0,0)+struct.pack('<BBBBBbhf',0,1,0xc1,1,26,40,120,-6.)
+        def packet(part,b,ms):
+            d=bytearray(b);struct.pack_into('<I',d,0,4000);return chunks(part,d,ms=ms,tag=7000,boot=12)[:-80] # Field lab records original payloads without survey ACK rows.
+        start=row(2,5000);blob=start+ctx+packet('sol',s,7010)+packet('clock',bytes(64),7020)+packet('gps',g,7040)
+        out=from_ride(blob,1);self.assertEqual(out['solutions_by_nearby_gga'],{'gps:q1:sol7':1});self.assertEqual(out['max_orbit_channels'],1);self.assertEqual(out['raw_range_frames'],0)
+        extra=chunks('ranges',rxm(True))[:-80];self.assertEqual(from_ride(blob+extra,len(blob)//80)['flagged_numeric_pseudoranges'],2)
+        damaged=bytearray(blob);damaged[2*80+20]^=1;out=from_ride(damaged);self.assertEqual(out['same_tick'],{});self.assertEqual(out['fragment_checks']['damaged_slots'],1)
+        with self.assertRaises(ValueError):from_ride(blob,1000)
     def test_unknown_reference_and_chunks(self):
         r=LabReport();self.tuple(r,1000,1000);self.tuple(r,3000,2000,state=2);self.data(r,4000,'sol',bytearray(72),take=0)
         p=bytearray(80);p[11]=2;p[46]=1;p[78]=1;struct.pack_into('<d',p,16,22200000.4);struct.pack_into('<d',p,48,float('nan'));self.data(r,4000,'ranges',p)
