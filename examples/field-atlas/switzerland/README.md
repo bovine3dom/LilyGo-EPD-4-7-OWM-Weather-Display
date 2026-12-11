@@ -128,7 +128,7 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 35 -- env OSMIUM_
 
 Run `tests/check_unified_map.py --preview-dir examples/field-atlas/switzerland` in the field build environment to check the GPS trace, terrain fallback, text bounds, touch and flash guards, and to update the same-camera comparison.
 
-The [codec comparison](unified-codecs.json) checks each compressed elevation or shade tile independently. The device uses DEFLATE and the ESP32-S3 ROM decoder.
+The [field codec trial](../../../docs/field-codecs.md) compares five encodings of the installed map, including the fine terrain partition. It preserves independent tile access. The earlier [two-codec comparison](unified-codecs.json) used the previous map edition. The field image uses DEFLATE and the ESP32-S3 ROM decoder.
 
 The [line data](../../../firmware/atlas_pro/scenic.bin) stores short runs of coordinate differences on a four-metre grid. Each run has its own bounds and type. The renderer reads the runs that touch the visible map. `tests/test_scenic_data.py` checks the coordinates and the summit order. `tests/test_swiss_map.cpp` checks the renderer, labels, icons, controls and scrolling at several bearings and scales.
 

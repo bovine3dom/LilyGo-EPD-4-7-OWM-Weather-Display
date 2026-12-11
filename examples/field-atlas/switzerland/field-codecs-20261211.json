@@ -1,0 +1,125 @@
+{
+  "source_sha256": "cc18503d8678f37e9277072d59e3c4d726a8d0128981d3d5f97f6e60c4c63d4e",
+  "versions": {
+    "zstd": "1.5.7",
+    "lz4": "1.11.0",
+    "zlib": "1.3.2"
+  },
+  "groups": {
+    "Pilot graph": {
+      "blocks": 3,
+      "raw": 1210942,
+      "installed_deflate": 457983,
+      "libdeflate12": 417713,
+      "zstd3": 535158,
+      "zstd19": 348682,
+      "lz4hc12": 728312
+    },
+    "Pilot cards": {
+      "blocks": 2,
+      "raw": 129600,
+      "installed_deflate": 11296,
+      "libdeflate12": 10421,
+      "zstd3": 11366,
+      "zstd19": 9207,
+      "lz4hc12": 14068
+    },
+    "Field graph": {
+      "blocks": 1,
+      "raw": 462487,
+      "installed_deflate": 326434,
+      "libdeflate12": 312124,
+      "zstd3": 327528,
+      "zstd19": 307272,
+      "lz4hc12": 383004
+    },
+    "Field names": {
+      "blocks": 1,
+      "raw": 337393,
+      "installed_deflate": 181467,
+      "libdeflate12": 175310,
+      "zstd3": 192434,
+      "zstd19": 169447,
+      "lz4hc12": 208048
+    },
+    "Field shade": {
+      "blocks": 1,
+      "raw": 1136128,
+      "installed_deflate": 372865,
+      "libdeflate12": 350508,
+      "zstd3": 374563,
+      "zstd19": 348540,
+      "lz4hc12": 449875
+    },
+    "Clock zones": {
+      "blocks": 1,
+      "raw": 1427715,
+      "installed_deflate": 667065,
+      "libdeflate12": 638260,
+      "zstd3": 728689,
+      "zstd19": 617176,
+      "lz4hc12": 907648
+    },
+    "Scenery lines": {
+      "blocks": 1,
+      "raw": 178212,
+      "installed_deflate": 151440,
+      "libdeflate12": 150460,
+      "zstd3": 151963,
+      "zstd19": 150649,
+      "lz4hc12": 173394
+    },
+    "Close shade": {
+      "blocks": 735,
+      "raw": 752640,
+      "installed_deflate": 266221,
+      "libdeflate12": 250631,
+      "zstd3": 282326,
+      "zstd19": 255769,
+      "lz4hc12": 392104
+    },
+    "Core elevations": {
+      "blocks": 904,
+      "raw": 7607440,
+      "installed_deflate": 2381715,
+      "libdeflate12": 2302001,
+      "zstd3": 2360661,
+      "zstd19": 2305985,
+      "lz4hc12": 3172373
+    },
+    "Fine elevations": {
+      "blocks": 446,
+      "raw": 14843772,
+      "installed_deflate": 3529933,
+      "libdeflate12": 3370701,
+      "zstd3": 3473491,
+      "zstd19": 3344583,
+      "lz4hc12": 4951649
+    }
+  },
+  "total": {
+    "blocks": 2095,
+    "raw": 28086329,
+    "installed_deflate": 8346419,
+    "libdeflate12": 7978129,
+    "zstd3": 8438179,
+    "zstd19": 7857310,
+    "lz4hc12": 11380475
+  },
+  "edge_index_bytes": {
+    "indices": {
+      "installed_deflate": 97568,
+      "libdeflate12": 90981,
+      "zstd3": 148561,
+      "zstd19": 76536,
+      "lz4hc12": 232030
+    },
+    "delta_indices": {
+      "installed_deflate": 32493,
+      "libdeflate12": 31178,
+      "zstd3": 36214,
+      "zstd19": 30818,
+      "lz4hc12": 37088
+    }
+  }
+}

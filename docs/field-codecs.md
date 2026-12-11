@@ -1,0 +1,40 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Choose a codec for the field map
+
+The build computer compresses map data. The badge reads the block for the visible area and decompresses it. Keep block boundaries fixed when comparing codecs: a single compressed stream for a whole country would change the cost of a pan.
+
+## Space on the badge
+
+The [December field comparison](../examples/field-atlas/switzerland/field-codecs-20261211.json) covers **2,095 independent blocks** in the application and fine terrain partition. Their uncompressed size is **28,086,329 bytes**. The build tool checked every decode against the original bytes. The table counts the compressed streams. Headers, indices, timetable data and decoder code are outside the totals.
+
+| Host encoding | Map bytes | Change from installed map |
+| --- | ---: | ---: |
+| Installed zlib/DEFLATE | 8,346,419 | 0 |
+| libdeflate level 12, zlib format | 7,978,129 | −368,290 |
+| zstd level 3 | 8,438,179 | +91,760 |
+| zstd level 19 | 7,857,310 | −489,109 |
+| LZ4 HC level 12, raw blocks | 11,380,475 | +3,034,056 |
+
+The rail edge index shows the effect of data layout. With the installed DEFLATE encoder its size fell from 97,568 to 32,493 bytes after storing byte differences between successive references. The device reverses the transformation in place. On those same differences libdeflate-12 gives 31,178 bytes and zstd-19 gives 30,818 bytes.
+
+Start with libdeflate for internal flash. It writes the zlib format the [ESP32-S3 ROM](https://github.com/espressif/esp-idf/blob/v4.4.6/components/esp_rom/esp32s3/ld/esp32s3.rom.ld) already reads. The full tested map saves another **120,819 bytes** with zstd-19 before decoder code. Most of the difference comes from the pilot graph. The 735 close shade tiles are *smaller* with libdeflate-12. For a larger SD edition, compare by layer and actual access pattern. A [one-shot zstd decode](https://github.com/facebook/zstd/wiki/Using-libzstd-in-a-memory-constrained-environment) can reuse one workspace across independent blocks.
+
+The ride log has a different constraint: the badge writes each observation on battery. Its checksummed records survive a power cut. Compare the energy, write amplification and recovery boundary of any proposed log encoder separately.
+
+## Repeat the comparison
+
+1. Prepare the field assets and the fine terrain file as described in the [field map guide](../examples/field-atlas/switzerland/README.md#build-and-check). Install the host shared libraries for zstd, LZ4 and libdeflate.
+2. Run the host trial. The optional fixtures are the median compressed-size close shade tile and core elevation tile.
+   ```sh
+   sogotf --wait --cpu shared --threads 1 --approx-execution-time 35 -- \
+     python3 tools/field_atlas/field_codec_trial.py firmware/atlas_pro --fixtures /tmp/field-tiles
+   ```
+3. For the physical test, download the source archives from the [zstd v1.5.7 tag](https://codeload.github.com/facebook/zstd/tar.gz/refs/tags/v1.5.7) and the [LZ4 v1.10.0 tag](https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0). Supply the archives to the preparation tool. It checks both source hashes. The target uses the upstream [single-file zstd decoder](https://github.com/facebook/zstd/tree/v1.5.7/build/single_file_libs) with the single-symbol Huffman table and short-sequence loop.
+   ```sh
+   python3 tools/field_atlas/prepare_codec_probe.py firmware/atlas_pro /tmp/field-tiles zstd-1.5.7.tar.gz lz4-1.10.0.tar.gz
+   sogotf --wait --cpu shared --approx-execution-time 90 -- sh -ec '
+     export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
+     pio run -d firmware/atlas_pro -e h752_codec -j "$SOGOTF_THREADS"
+     python3 tests/check_battery_image.py --env h752_codec'
+   ```
+4. Use the [guarded app installer](../firmware/atlas_pro/README.md#build-and-installation). Leave the live map on USB. The optional image starts the trial after 75 seconds. It runs one decode at a time between normal GPS and UI work. Look for ten `CODECTIME` rows and `CODECBENCH done checked=220` in the serial log. Each tile has one first decode and 21 timed repeats per encoding. The code checks every output size and CRC outside the timer. The normal field image uses the ROM decoder alone.

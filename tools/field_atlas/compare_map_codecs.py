@@ -21,6 +21,12 @@ def compare(directory, level):
         n=z.ZSTD_compress(buf,len(buf),raw,len(raw),level); out=C.create_string_buffer(len(raw))
         if n>len(buf) or z.ZSTD_decompress(out,len(out),buf,n)!=len(raw) or out.raw!=raw:raise ValueError(key)
         row=groups.setdefault(key,dict(blocks=0,deflate=0,zstd=0));row['blocks']+=1;row['deflate']+=len(data);row['zstd']+=n
+    visit(directory,add)
+    return dict(level=level,groups=groups,gross_saved=sum(r['deflate']-r['zstd'] for r in groups.values()))
+
+
+def visit(directory,add):
+    """Visit the same independently addressed map streams on each comparison."""
     book=(directory/'book_flash.bin').read_bytes();magic,v,n=struct.unpack_from('<4sHH',book);assert (magic,v)==(b'FATL',1)
     sections={}
     for tag,off,size,crc in struct.iter_unpack('<4sIII',book[8:8+16*n]):
@@ -42,7 +48,6 @@ def compare(directory, level):
             b=p.read_bytes();assert b[:4]==b'ELV1';n=struct.unpack_from('<I',b,8)[0]
             for *_,off,size,crc in struct.iter_unpack('<hhBBHIII',b[32:32+20*n]):
                 chunk=b[off:off+size];assert zlib.crc32(chunk)==crc;add(name,chunk)
-    return dict(level=level,groups=groups,gross_saved=sum(r['deflate']-r['zstd'] for r in groups.values()))
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('directory',type=Path);p.add_argument('--level',type=int,default=19)

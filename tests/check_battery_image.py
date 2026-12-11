@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare the packed flash book to the original. Check the application and partition image off device."""
 from pathlib import Path
+import argparse
 import hashlib
 import struct
 import zlib
@@ -20,7 +21,8 @@ def parts(data):
     assert pos==len(data);return out
 
 def main():
-    directory=HERE/'firmware/atlas_pro';build=directory/'.pio/build/h752_rail'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--env',choices=('h752_rail','h752_codec'),default='h752_rail');a=p.parse_args()
+    directory=HERE/'firmware/atlas_pro';build=directory/'.pio/build'/a.env
     app=(build/'firmware.bin').read_bytes();full=(directory/'book.bin').read_bytes()
     packed=(directory/'book_flash.bin').read_bytes();a,b=parts(full),parts(packed)
     for key in (b'IMGS',b'PRT2'):

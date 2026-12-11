@@ -38,6 +38,9 @@
 #include "trial_radios.h"
 #include "trial_map.h"
 #include "trial_schedule.h"
+#ifdef H752_CODEC_PROBE
+#include "codec_probe.h"
+#endif
 
 extern "C" bool btInUse(){return true;} // retain controller memory for the opt-in BLE test
 
@@ -937,6 +940,9 @@ void loop(){uint32_t now=millis();if(ready){
         if(testOwns){trialUart(now);trialStep(now);}
         else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));if(!ui.waiting())junctionVote(now);}
         now=millis();
+#ifdef H752_CODEC_PROBE
+        static badge::CodecProbe codec;codec.tick(now,h752::supply(battery)==h752::Supply::Usb,!testOwns && !lowPower && !ui.waiting() && !replay.active() && bench.phase==badge::Bench::Idle);
+#endif
         if(testNapNext && view==View::BatteryTest){testNapNext=false;sleepNow(false,true);return;}
         if(restLater && view==View::BatteryTest && now-restAt>=60000){
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
