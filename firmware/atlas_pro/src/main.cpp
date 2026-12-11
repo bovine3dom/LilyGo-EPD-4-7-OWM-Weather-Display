@@ -6,10 +6,13 @@
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 #include <esp_timer.h>
+#include <esp_ota_ops.h>
+#include <soc/esp32s3/spiram.h>
 #include <soc/usb_serial_jtag_reg.h>
 #include <new>
 #include "font_check.h"
 #include "ride_fix.h"
+#include "gps_replay.h"
 #include "refresh_budget.h"
 #include "trip_screens.h"
 #include "trip_store.h"
@@ -19,6 +22,7 @@
 #include "badge_clock.h"
 #include "h752_ui.h"
 #include "swiss_map.h"
+#include "map_scroll.h"
 #include "field_trips.h"
 #include "line_motion.h"
 #include "power_trace.h"
@@ -35,7 +39,13 @@ namespace {
 badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badge::EpochTicks fixTicks;badge::FixBatch batch;
 badge::SwissGraph swiss;field::Tracker<badge::SwissGraph> netTracker(swiss);
 extern const uint8_t swissStart[] asm("_binary_swiss_bin_start"),swissEnd[] asm("_binary_swiss_bin_end");
-badge::Page displayed=badge::countryPage(),manualPage{};badge::MapGesture chartGesture;
+extern const uint8_t scenicStart[] asm("_binary_scenic_bin_start"),scenicEnd[] asm("_binary_scenic_bin_end");
+badge::GpsReplay replay;badge::Terrain relief;badge::LakeShapes lakes;badge::CloseRelief closeShade;
+extern const uint8_t closeStart[] asm("_binary_close_bin_start"),closeEnd[] asm("_binary_close_bin_end");
+extern const uint8_t terrainStart[] asm("_binary_terrain_bin_start"),terrainEnd[] asm("_binary_terrain_bin_end");
+extern const uint8_t lakeStart[] asm("_binary_lakes_bin_start"),lakeEnd[] asm("_binary_lakes_bin_end");
+extern const uint8_t replayStart[] asm("_binary_replay_bin_start"),replayEnd[] asm("_binary_replay_bin_end");
+badge::Page displayed=badge::countryPage(),manualPage{};badge::MapGesture chartGesture;badge::ScrollSheet scrollSheet;
 bool netTrack=false,vectorBase=false,detached=false,manualDirty=false,touchMap=false,blockTouch=false;
 int netVotes=0,vectorTarget=10000;uint32_t vectorAt=0;badge::View manualView=badge::View::Rail;
 badge::Location live;EPD_Painter1bit screen(EPD1B_PRESET);
@@ -66,6 +76,19 @@ badge::OffPage offAlert=badge::OffPage::Battery,offDrawn=badge::OffPage::Unknown
 void IRAM_ATTR catchWake(){wakePressed=true;}
 void powerReport(){Serial.printf("POWER boot=%08lx reset=%d resumes=%lu uptime_ms=%lu\n",
     (unsigned long)bootId,int(esp_reset_reason()),(unsigned long)sleepCount,(unsigned long)millis());}
+// Count erased sectors with read-only partition access. The filesystem stays unmounted.
+void storageReport(){
+    const auto* app=esp_ota_get_running_partition();const auto* fs=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_SPIFFS,nullptr);
+    uint32_t erased=0;bool complete=fs && !(fs->size%4096);alignas(4) uint8_t bytes[1024];
+    for(size_t off=0;complete && off<fs->size;off+=4096){bool blank=true;
+        for(unsigned j=0;j<4096 && blank;j+=sizeof(bytes)){
+            if(esp_partition_read(fs,off+j,bytes,sizeof(bytes))!=ESP_OK){complete=blank=false;break;}
+            blank=std::all_of(bytes,bytes+sizeof(bytes),[](uint8_t b){return b==255;});}
+        if(blank)erased+=4096;
+    }
+    Serial.printf("STORE flash=%u psram=%u app=%s slot=%u fs=%u fs_erased=%ld\n",ESP.getFlashChipSize(),unsigned(esp_spiram_get_size()),
+        app?app->label:"?",app?app->size:0,fs?fs->size:0,complete?long(erased):-1L);
+}
 badge::OffPage offState(){
     switch(h752::supply(battery)){
         case h752::Supply::Usb:return badge::OffPage::Usb;
@@ -161,9 +184,11 @@ void powerCheck(){
     trialReading(battery,millis());
     if(was!=lowPower){gpsPower(!lowPower);hasFix=false;motion={};tracker.reset();netTracker.reset();netTrack=false;netVotes=0;anchor={};live={};measuredSpeed={};redraw=true;}
 }
+void toggleReplay(uint32_t now);
 void changedView(){
+    if(replay.active() && view==View::BatteryTest)toggleReplay(millis());
     if(view!=View::BatteryTest)leaveTrial("Test paused. Resume when ready.");
-    gesture.cancel();chartGesture.end();touchMap=false;splash=false;cardVisible=false;redraw=true;
+    gesture.cancel();chartGesture.end();scrollSheet.forget();touchMap=false;splash=false;cardVisible=false;redraw=true;
     offAlert=badge::OffPage::Battery;offDrawn=badge::OffPage::Unknown;
 }
 void peripheralsOff(){
@@ -194,8 +219,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
         screen.paint(frame);
     }else{
     if(splash || !badge::mapView(view) || redraw || current<0 || twoRows){
-        if(vectorBase){badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};badge::drawSwiss(swiss,ink,displayed,false);}
-        else book.load(current>=0?current:0,frame);
+        badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};badge::drawSwiss(swiss,ink,displayed,false,false,&relief,&lakes,&closeShade);
     }
     char line[37];h752::footer(line,-1,battery.soc,batteryTime,true);
     book.flag(frame,"BOOT to wake");book.status(frame,line);book.clock(frame,"");screen.paint(frame);
@@ -263,15 +287,55 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
     Serial.printf("POWER resumed cause=%d err=%d gap_ms=%llu\n",int(cause),int(err),(unsigned long long)gap);powerReport();
 }
 void selectView(View next){nav.enter(next);changedView();}
-bool archiveRide(const ridebook::RideMeter& end){
-    badge::Store store(true);auto s=trip.reference();
+struct DemoHistory {
+    uint16_t lengths[ridebook::SavedSlots]{};uint8_t rows[ridebook::SavedSlots][ridebook::MaxRecord];
+    int read(unsigned slot,uint8_t* b,size_t cap){if(slot>=ridebook::SavedSlots || cap<lengths[slot])return -1;memcpy(b,rows[slot],lengths[slot]);return lengths[slot];}
+    bool write(unsigned slot,const uint8_t* b,size_t n){if(slot>=ridebook::SavedSlots || n>ridebook::MaxRecord)return false;memcpy(rows[slot],b,n);lengths[slot]=n;return true;}
+};
+struct LiveBookmark {
+    decltype(trip) ride=trip;decltype(tracker) filter=tracker;decltype(netTracker) net=netTracker;
+    decltype(anchor) tunnel=anchor;decltype(motion) lineMotion=motion;decltype(live) location=live;decltype(measuredSpeed) speed=measuredSpeed;
+    decltype(gpsClock) clock=gpsClock;decltype(zone) tz=zone;bool fixed=hasFix,network=netTrack;
+    uint32_t last=lastFix,at;int line=regions.active();DemoHistory history{};
+    explicit LiveBookmark(uint32_t t):at(t){}
+}* bookmark=nullptr;
+template<class S> bool writeRide(S& store,const ridebook::RideMeter& end){
+    auto s=trip.reference();
     bool usual=timetable.plan(s).typical;char name[32];std::snprintf(name,sizeof(name),"Usual %.25s",timetable.label(s.run));
     ridebook::Identity id{0,trip.startUtc,usual?0:s.date,usual?UINT32_MAX:uint32_t(s.run),timetable.tag,usual?name:timetable.label(s.run)};
     return ridebook::saveRide(store,end,id,trip.pendingSequence)==ridebook::Save::Ok;
 }
+bool archiveRide(const ridebook::RideMeter& end){
+    if(replay.active())return bookmark && writeRide(bookmark->history,end);
+    badge::Store store(true);return writeRide(store,end);
+}
+void clearSource(uint32_t now){
+    tracker.reset();netTracker.reset();anchor={};motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
+    probe={};picker={};strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
+    hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
+    current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();
+}
+bool switchLine(int line){if(!regions.open(line,timetable,yearStart,size_t(yearEnd-yearStart)))return false;timetable.otherName=otherStation;return true;}
+void toggleReplay(uint32_t now){
+    if(!replay.available())return;
+    if(!replay.active()){
+        auto mem=ps_malloc(sizeof(LiveBookmark));if(!mem)return;
+        bookmark=new(mem) LiveBookmark(now);
+        if(!switchLine(-1)){bookmark->~LiveBookmark();free(bookmark);bookmark=nullptr;return;}
+        bookmark->ride.pause(now);clearSource(now);replay.start(now);
+    }else{
+        if(!bookmark || !switchLine(bookmark->line))return;
+        replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;trip.wake(now,now-b.at);
+        new(&tracker) decltype(tracker)(b.filter);new(&netTracker) decltype(netTracker)(b.net);
+        anchor=b.tunnel;motion=b.lineMotion;live=b.location;measuredSpeed=b.speed;gpsClock=b.clock;zone=b.tz;
+        hasFix=b.fixed;netTrack=b.network;lastFix=b.last;b.~LiveBookmark();free(bookmark);bookmark=nullptr;
+    }
+    Serial.printf("GPS source=%s; real clock and ride log preserved\n",replay.active()?"Walensee replay":"receiver");
+}
 void powerOff(){
     if(view!=View::Power || offDrawn!=badge::OffPage::Battery)return;
     battery=h752::sample();redraw=true;if(h752::supply(battery)!=h752::Supply::Battery)return;
+    if(replay.active()){toggleReplay(millis());if(replay.active())return;}
     // Archive a copy. A cable change or write failure keeps the running ride intact.
     auto copy=trip.meter;
     if(trip.started && !copy.new_trip(millis(),archiveRide)){offAlert=badge::OffPage::SaveError;return;}
@@ -296,6 +360,7 @@ void splitTrip(uint32_t now){
 void apply(badge::Act action,uint32_t now){
     if(action==badge::Act::PowerOff){powerOff();return;}
     changedView();
+    if(action==badge::Act::ToggleReplay){toggleReplay(now);return;}
     if(action==badge::Act::TestNext || action==badge::Act::TestSelect){
         restLater=false;
         if(testOwns){leaveTrial("Test paused. Resume when ready.");return;}
@@ -328,13 +393,14 @@ void touchInput(uint32_t now){
         bool manual=detached && manualView==view;
         if(map && manual && badge::Locate.hit(p.x,p.y))t={badge::Tap::Follow};
         if(!gesture.pressed()){
-            touchMap=map && t.tap==badge::Tap::Menu;
+            scrollSheet.forget();touchMap=map && t.tap==badge::Tap::Menu && p.y<badge::MapRows-(twoRows?badge::TripRows:0);
             if(contacts.n==2 && contacts.p[1].y>=badge::MapRows-(twoRows?badge::TripRows:0))touchMap=false;
         }
         gesture.contact(p,t,contacts.n==1 && !blockTouch);
         if(touchMap && !blockTouch){
             auto camera=manual?manualPage:displayed;badge::Page moved;
             if(chartGesture.update(contacts,camera,moved)){
+                scrollSheet.capture(base,displayed,badge::MapRows-(twoRows?badge::TripRows:0),manual);
                 if(!manual)Serial.println("MAP browse");
                 detached=true;manualView=view;manualPage=moved;manualDirty=true;gesture.cancel();
             }
@@ -367,9 +433,11 @@ void touchInput(uint32_t now){
 }
 void input(uint32_t now){
     while(Serial.available())switch(Serial.read()){
-        case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':detached=false;selectView(View::Rail);break;
+        case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
+        case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
+        case 'v':if(!testOwns){storageReport();Serial.printf("PANEL view=%u frames=%lu\n",unsigned(view),(unsigned long)screen.framesCompleted());}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;
         case 'c':if(testOwns)break;manualClear=true;cardVisible=false;redraw=true;break;
         case 'b':trialExport();printNap();exportPower();break;
@@ -399,7 +467,8 @@ void accept(const badge::NavFix& r,uint32_t now){
     resumeCamera=false;
     float angle=r.course*(PI/180);field::V unit=r.hasCourse?field::V{sinf(angle),cosf(angle)}:field::V{};
     auto dir=unit*r.speed;
-    if(r.unixSeconds && gpsClock.observe(r.unixSeconds,r.utc,now,millis(),badge::clockUs,badge::setClockUs)){
+    if(replay.active() && r.unixSeconds){gpsClock.known=true;zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);}
+    else if(r.unixSeconds && gpsClock.observe(r.unixSeconds,r.utc,now,millis(),badge::clockUs,badge::setClockUs)){
         bool changed=zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);
         if(!clockReported || changed){clockReported=true;auto utc=time(nullptr);char local[6];
             gpsClock.format(local,utc,zones.offset(zone.id,utc));Serial.printf("CLOCK GPS local=%s zone=%s\n",local,zones.name(zone.id));}
@@ -450,12 +519,21 @@ void accept(const badge::NavFix& r,uint32_t now){
     live=loc;lastFix=now;if(!hasFix)redraw=true;hasFix=true;
 }
 void gps(uint32_t now){
-    if(lowPower || !rail)return;
     badge::NavFix r;
-    while(Serial1.available())if(nmea.feed(Serial1.read(),now,r))batch.push(r);
+    if(replay.active()){
+        while(Serial1.available())Serial1.read();
+        if(replay.ended(now)){
+            if(!trip.split(now,archiveRide) || !switchLine(-1))return;
+            clearSource(now);replay.start(now);Serial.println("GPS replay restarted");
+        }
+        replay.poll(now,nmea,batch);
+    }else{
+        if(lowPower || !rail)return;
+        while(Serial1.available())if(nmea.feed(Serial1.read(),now,r))batch.push(r);
+    }
     if(nmea.pull(now,r))batch.push(r);
     batch.deliver(now,fixTicks,accept);
-    if((!nmea.good || now-nmea.lastGood>7000) && now-baudAt>=3500){
+    if(!replay.active() && (!nmea.good || now-nmea.lastGood>7000) && now-baudAt>=3500){
         baud=baud==9600?38400:9600;Serial1.updateBaudRate(baud);baudAt=now;}
 }
 void present(uint32_t now,bool settle){
@@ -485,14 +563,15 @@ void show(uint32_t now){
             redraw|=picker.update(timetable,trip,now,nav.sheet);
         if(!redraw && (view!=View::Trip || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
-        if(view==View::Menu)badge::drawMenu(ink,nav.focus,light.level);
+        if(view==View::Menu)badge::drawMenu(ink,nav.focus,light.level,replay.active());
         else if(view==View::Trains)badge::drawTrains(ink,timetable,picker.list,nav.sheet,picker.pinned,
             !timetable.stations?"Timetable unavailable.":trip.lastUtc && !timetable.covers(trip.lastUtc)?"Outside timetable dates.":
             picker.available?"No service fits the ride log yet.":"Waiting for a dated GPS fix on the railway.",badge::mapView(pickerParent),!picker.fresh,timetable.typical(trip.lastUtc));
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
         else if(view==View::Confirm)badge::drawConfirm(ink,trip,timetable,now);
-        else if(view==View::History){badge::Store store(false);ridebook::SavedRide ride;
-            ridebook::readHistory(store,nav.sheet,ride);badge::drawSaved(ink,ride,timetable);}
+        else if(view==View::History){ridebook::SavedRide ride;
+            if(replay.active())ridebook::readHistory(bookmark->history,nav.sheet,ride);
+            else{badge::Store store(false);ridebook::readHistory(store,nav.sheet,ride);}badge::drawSaved(ink,ride,timetable);}
         else badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet);
         if(redraw || memcmp(frame,base,field::Plane)){
             present(now);memcpy(base,frame,field::Plane);
@@ -516,43 +595,40 @@ void show(uint32_t now){
     if(redraw || trip.revision!=stripVersion || now-stripAt>=1000){
         strip.format(tripLine,trip,timetable,now,model.ok && now-anchor.at<=1800000?&model:nullptr);stripAt=now;stripVersion=trip.revision;
     }
-    if(redraw || now-clockAt>=750){auto utc=time(nullptr);gpsClock.format(clockLine,utc,zones.offset(zone.id,utc));clockAt=now;}
+    if(redraw || now-clockAt>=750){auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);gpsClock.format(clockLine,utc,zones.offset(zone.id,utc));clockAt=now;}
     bool extra=(!netTrack || regional) && *tripLine;
-    int next=current;bool terrain=view==View::Terrain,manual=detached && manualView==view;
-    bool useVector=swiss.ready() && (manual || netTrack || waiting || view==View::Overview);
-    bool reframe=useVector!=vectorBase;
-    badge::Page camera=displayed;
-    if(useVector){
-        next=0;auto uv=camera.pixel(p.p);
-        if(manual){
-            reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=100);
-            if(reframe || redraw)camera=manualPage;
-        }else if(waiting || view==View::Overview || lowPower)camera=!waiting && p.p.y < -145000?badge::rivieraPage():badge::countryPage();
-        else if((redraw && !resumeCamera) || reframe || (!touchMap && (uv.x<82 || uv.x>458 || uv.y<320 || uv.y>814))){
+    bool terrain=view==View::Terrain,manual=detached && manualView==view;
+    bool reframe=!vectorBase;badge::Page camera=displayed;
+    if(manual){
+        reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=100);
+        if(reframe || redraw)camera=manualPage;
+    }else if(waiting || view==View::Overview || lowPower){
+        auto next=!waiting && p.p.y < -145000?badge::rivieraPage():badge::countryPage();
+        reframe|=next.scale!=camera.scale || next.x!=camera.x;camera=next;
+    }else{
+        auto uv=camera.pixel(p.p);
+        if((redraw && !resumeCamera) || reframe || (!touchMap && (uv.x<82 || uv.x>458 || uv.y<240 || uv.y>814))){
             auto ahead=regional && loc.s>=0 && loc.dir?regions.pose(regions.active(),loc.s+loc.dir*p.v*25,loc.dir,p.v,field::Coasting).p:
-                       netTracker.predict(now*.001f+25).p;
+                !netTrack && loc.s>=0?book.routePose(loc.s+loc.dir*p.v*25,loc.dir,p.v,field::Coasting).p:netTracker.predict(now*.001f+25).p;
             camera=badge::followPage(p,ahead,terrain,vectorBase && camera.scale<100?&displayed:nullptr);reframe=true;
         }
-    }else if(waiting || view==View::Overview || lowPower)next=0;
-    else if((redraw && !resumeCamera) || current<0)next=book.choose(p,loc,terrain);
-    else if(now-lastSelect>=550){auto page=book.page(current);auto uv=page.pixel(p.p);
-        if(!current || uv.x<82 || uv.x>458 || uv.y<(terrain?240:336) || uv.y>(terrain?688:814)){
-            next=book.choose(p,loc,terrain);lastSelect=now;}}
-    bool changed=redraw || reframe || next!=current || extra!=twoRows;
+    }
+    bool changed=redraw || reframe || extra!=twoRows;
     if(changed){
         uint32_t renderStart=millis();++work.bases;
-        if(useVector){
+        {
             badge::CardInk ink{base,{faces[0],faces[1],faces[2]}};uint32_t started=millis();
-            auto stats=badge::drawSwiss(swiss,ink,camera,manual,manual && chartGesture.moving());
+            auto stats=badge::drawSwiss(swiss,ink,camera,manual,manual && chartGesture.moving(),&relief,&lakes,&closeShade);
+            if(manual && chartGesture.moving())scrollSheet.translate(base,camera,badge::MapRows-(extra?badge::TripRows:0));
             if(!manual || !chartGesture.moving())
-                Serial.printf("MAP CH mode=%s scale=%.2f edges=%u labels=%u draw_ms=%lu\n",manual?"browse":"follow",camera.scale,stats.lines,stats.names,(unsigned long)(millis()-started));
+                Serial.printf("MAP CH mode=%s scale=%.2f edges=%u labels=%u summits=%u water=%u contours=%u dem_tiles=%u draw_ms=%lu\n",manual?"browse":"follow",camera.scale,stats.lines,stats.names,stats.summits,stats.water,stats.contours,stats.tiles,(unsigned long)(millis()-started));
             displayed=camera;vectorAt=millis();manualDirty=false;if(!manual || !vectorBase)vectorTarget=10000+(vectorTarget+1)%10000;
-        }else{if(!book.load(next,base)){Serial.println("ATLAS portrait decode failed");ready=false;return;}displayed=book.page(next);}
-        work.drawMs+=millis()-renderStart;vectorBase=useVector;
+        }
+        work.drawMs+=millis()-renderStart;vectorBase=true;
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=0;
-        if(lowPower)book.flag(base,"GPS paused");else if(waiting)book.flag(base,"Finding GPS");
-        current=next;marker=new(markerMem) field::Marker(base,frame,badge::MapRows-(twoRows?badge::TripRows:0),540);redraw=false;prevStatus[0]=0;
-        Serial.printf("ATLAS portrait page=%d mode=%s scale=%.2f frames=%lu\n",next,waiting?"search":"gps",
+        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(waiting)book.flag(base,"Finding GPS");
+        current=0;marker=new(markerMem) field::Marker(base,frame,badge::MapRows-(twoRows?badge::TripRows:0),540);redraw=false;prevStatus[0]=0;
+        Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
             displayed.scale,(unsigned long)screen.framesCompleted());}
     resumeCamera=false;
     auto page=displayed;auto uv=page.pixel(p.p);auto v=page.panelDir(p.d);
@@ -591,8 +667,16 @@ void setup(){
     auto table=book.diagnostic("SCHD");
     if(timetable.load(yearStart,size_t(yearEnd-yearStart)))Serial.printf("RIDE full edition through UTC %u; offline weekday profiles ready\n",timetable.until-1);
     else if(!timetable.load(table.p,table.len))Serial.println("RIDE timetable unavailable");
-    if(!swiss.begin(swissStart,size_t(swissEnd-swissStart)))Serial.println("MAP CH unavailable; using pilot");
+    if(!swiss.begin(swissStart,size_t(swissEnd-swissStart))){Serial.println("MAP rail pack unavailable");return;}
     else Serial.printf("MAP CH ready nodes=%u edges=%u relief_m=%u psram_free=%u\n",swiss.nodeCount(),swiss.edgeCount(),swiss.cellSize(),ESP.getFreePsram());
+    if(swiss.ready())Serial.printf("MAP scenic ready=%d\n",int(swiss.beginScenery(scenicStart,size_t(scenicEnd-scenicStart))));
+    relief.core.open({terrainStart,size_t(terrainEnd-terrainStart),nullptr});
+    auto fs=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_SPIFFS,"spiffs");
+    if(fs)relief.detail.open({fs,fs->size,[](const void* part,size_t off,void* out,size_t len){
+        return esp_partition_read(static_cast<const esp_partition_t*>(part),off,out,len)==ESP_OK;}});
+    lakes.open(lakeStart,size_t(lakeEnd-lakeStart));replay.open(replayStart,size_t(replayEnd-replayStart));
+    closeShade.open(closeStart,size_t(closeEnd-closeStart));
+    Serial.printf("MAP terrain base_tiles=%u detail_tiles=%u close_tiles=%u lake_rings=%u replay=%d\n",relief.core.count(),relief.detail.count(),closeShade.tiles(),lakes.count,replay.available());
     if(places.begin(placesStart,size_t(placesEnd-placesStart)))Serial.printf("DWELL station points=%u\n",places.points());
     else Serial.println("DWELL index unavailable; using active line");
     if(regions.begin(travelStart,size_t(travelEnd-travelStart))){
@@ -607,7 +691,7 @@ void setup(){
     Serial.printf("LIGHT restored level=%u duty=%u\n",light.level,light.duty());
     screen._config.i2c.wire=&Wire;screen.setAutoShutdown(false);screen.setIdleTimeout(5);
     if(!screen.begin()){Serial.println("ATLAS display init failed");return;}screen.clear();refresh.reset(millis());
-    loadTrial();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
+    loadTrial();if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }
 void loop(){uint32_t now=millis();if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){gnssReport(now);if(sleepCount)powerReport();}}
     if(ready){

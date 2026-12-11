@@ -2,6 +2,8 @@
 #pragma once
 #include "swiss_graph.h"
 #include "map_camera.h"
+#include "terrain_draw.h"
+#include "lake_shapes.h"
 #include "trip_screens.h"
 
 namespace badge {
@@ -15,7 +17,7 @@ struct SheetInk {
     void white(int x,int y,int w,int h){
         for(int i=x;i<x+w;++i)for(int j=y;j<y+h;++j)dot(i,j,false);
     }
-    void segment(field::V a,field::V b,int width=1,bool dash=false){
+    void segment(field::V a,field::V b,int width=1,int dash=0,bool black=true){
         float dx=b.x-a.x,dy=b.y-a.y,lo=0,hi=1;
         auto bound=[&](float v,float room){
             if(v==0)return room>=0;
@@ -25,10 +27,29 @@ struct SheetInk {
         int x=int(lroundf(a.x+lo*dx)),y=int(lroundf(a.y+lo*dy)),x1=int(lroundf(a.x+hi*dx)),y1=int(lroundf(a.y+hi*dy));
         int ax=std::abs(x1-x),sx=x<x1?1:-1,ay=-std::abs(y1-y),sy=y<y1?1:-1,err=ax+ay;
         for(int step=0;;++step){
-            if(!dash || step%12<8){dot(x,y);if(width>1){dot(x+1,y);dot(x,y+1);}if(width>2){dot(x-1,y);dot(x,y-1);}}
+            if(!dash || (dash==2?step%4<3:step%12<8)){
+                dot(x,y,black);if(width>1){dot(x+1,y,black);dot(x,y+1,black);}if(width>2){dot(x-1,y,black);dot(x,y-1,black);}
+                if(width>3){for(int j=-width/2;j<=width/2;++j){int k=width/2-std::abs(j)/2;for(int i=-k;i<=k;++i)dot(x+i,y+j,black);}}
+            }
             if(x==x1 && y==y1)break;
             int e=2*err;if(e>=ay){err+=ay;x+=sx;}if(e<=ax){err+=ax;y+=sy;}
         }
+    }
+    void halo(int x,int y,int h,const char* s){
+        int w=h/2;for(;*s;++s,x+=w){auto bits=c.glyph(uint8_t(*s),h);if(!bits)continue;
+            uint32_t rows[36]{};for(int j=0;j<h;++j){uint32_t r=0;for(int i=0;i<w;++i){
+                int b=j*w+i;if(bits[b/8]&(128>>(b%8)))r|=1u<<i;}
+                r|=r<<1;r|=r<<2;r|=r<<1;for(int k=0;k<5;++k)rows[j+k]|=r;
+            }
+            for(int j=0;j<h+4;++j)for(auto r=rows[j];r;r&=r-1)dot(x-2+__builtin_ctz(r),y-2+j,false);
+        }
+    }
+    void station(int x,int y){for(int j=-4;j<=4;++j)for(int i=-4;i<=4;++i){int d=i*i+j*j;if(d<=18)dot(x+i,y+j,d>=7);}}
+    void summit(int x,int y){
+        // Same upright hollow peak as the printed pilot, with a white margin over the hatching.
+        for(int dy=-6;dy<=5;++dy){int w=(dy+6)/2+1;for(int dx=-w;dx<=w;++dx)dot(x+dx,y+dy,false);}
+        for(int dy=-5;dy<=4;++dy){int w=(dy+6)/2;for(int dx=-w;dx<=w;++dx)
+            if(dy>=3 || std::abs(dx)>=w-1)dot(x+dx,y+dy);}
     }
     void locator(){
         white(Locate.x,Locate.y,Locate.w,Locate.h);
@@ -51,13 +72,58 @@ inline void scaleNorth(CardInk& c,const Page& p){
     for(int i=-9;i<=9;++i){int a=x+int(lroundf(u*i)),b=y+int(lroundf(v*i));c.box(a,b,2,2);
         if(i>=2){int half=(10-i)/2;for(int j=-half;j<=half;++j)c.box(a+int(lroundf(-v*j)),b+int(lroundf(u*j)),1,1);}}
 }
-struct SheetStats {unsigned lines=0,names=0;};
-inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false){
+struct SheetStats {unsigned lines=0,names=0,summits=0,water=0,contours=0,tiles=0;};
+inline bool overlaps(HitRect a,HitRect b){return a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;}
+// Names on disk are in placement order: settlements, stations, then summits by spot height.
+// Keep accepted text and symbols separate so another label can use a gap between them.
+template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed){
+    SheetInk ink{c};HitRect occupied[130];Point peaks[64];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;
+    occupied[used++]={4,4,125,28};if(detached)occupied[used++]=Locate;
+    constexpr int safe=MapRows-TripRows-3;bool country=p.scale>=160;
+    auto clear=[&](HitRect r){
+        if(r.x<3 || r.y<3 || r.x+r.w>537 || r.y+r.h>safe)return false;
+        for(unsigned i=0;i<used;++i)if(overlaps(r,occupied[i]))return false;
+        return true;
+    };
+    list([&](field::V a,unsigned kind,unsigned rank,const uint8_t* s,unsigned n){
+        if(out.names==64 || (kind<2 && ((country && (kind!=1 || rank<201)) ||
+            (p.scale>22 && kind==1 && rank<163) || (!country && p.scale>=12 && out.names>=23))))return;
+        auto uv=p.pixel(a);if(uv.x<4 || uv.x>535 || uv.y<4 || uv.y>safe-4)return;
+        for(unsigned i=0;i<out.names;++i)if(lengths[i]==n && !memcmp(shown[i],s,n))return;
+        int h=kind==0 && !country?24:16,w=h/2*int(n)+4;
+        int x=int(lroundf(uv.x)),y=int(lroundf(uv.y));
+        if(kind==2 && p.scale>=12){for(unsigned i=0;i<out.summits;++i){int dx=x-peaks[i].x,dy=y-peaks[i].y;
+            if(dx*dx+dy*dy<90*90)return;}} // One legible summit slot per neighbourhood at this zoom.
+        HitRect mark=kind==2?HitRect{x-6,y-6,13,12}:!kind && p.scale<65?HitRect{x-4,y-4,9,9}:
+                     country?HitRect{x-1,y-1,3,3}:HitRect{};
+        if(mark.w && !clear(mark))return;
+        const HitRect spots[]={{kind==3?x-w/2:x+8,y-h/2-2,w,h+4},{x-8-w,y-h/2-2,w,h+4},{x-w/2,y-10-h,w,h+4},{x-w/2,y+8,w,h+4},
+                               {x+9,y-12-h,w,h+4},{x+9,y+10,w,h+4},{x-w-9,y-12-h,w,h+4},{x-w-9,y+10,w,h+4}};
+        for(auto r:spots)if(clear(r)){
+            shown[out.names]=s;lengths[out.names]=n;
+            occupied[used++]=p.scale>=12?HitRect{r.x-4,r.y-7,r.w+8,r.h+14}:r;
+            if(mark.w){occupied[used++]=mark;if(kind==2){ink.summit(x,y);peaks[out.summits++]={x,y};}
+                else if(country)c.box(mark.x,mark.y,mark.w,mark.h);
+                else ink.station(x,y);}
+            char name[40];memcpy(name,s,n);name[n]=0;
+            if(kind==2 && p.scale>=12)ink.white(r.x,r.y,r.w,r.h);else ink.halo(r.x+2,r.y+2,h,name);
+            c.text(r.x+2,r.y+2,h,name,r.x+r.w-2);
+            ++out.names;placed(kind,r,mark,name);break;
+        }
+    });
+}
+template<class F> void mapNames(const SwissGraph& g,const Page& p,const LakeShapes* lakes,F label){
+    bool water=false;auto names=[&](){if(lakes)lakes->labels(p,label);water=true;};
+    g.labels([&](field::V a,unsigned k,unsigned rank,const uint8_t* s,unsigned n){if(k==2 && !water)names();label(a,k,rank,s,n);});if(!water)names();
+}
+inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool detached,bool fast=false,Terrain* dem=nullptr,LakeShapes* lakes=nullptr,CloseRelief* close=nullptr){
     c.clear();SheetInk ink{c};SheetStats out{};
     if(!g.ready())return out;
     bool country=p.scale>=160;
-    // Sample only the pixels that can carry a hatch stroke.
-    if(!fast && !country){
+    auto centre=field::V{float(p.x),float(p.y)};
+    float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux)),ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
+    if(!fast && p.scale<=85 && dem && dem->core.count())out.contours=drawGround(*dem,ink,p,rx,ry,out.tiles,close);
+    if(!fast && !country && !out.tiles){
         int pitch=p.scale>=12?16:12;
         auto phase=[&](float a){return int(lroundf(a/p.scale));};
         int X=phase(p.x*p.uy-p.y*p.ux),Y=phase(-p.x*p.ux-p.y*p.uy);
@@ -70,40 +136,27 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
             strokes(-X-Y-y,pitch,1);strokes(-X-Y-y+pitch/2,pitch,2);strokes(y-X+Y,12,3);
         }
     }
-    auto centre=field::V{float(p.x),float(p.y)};
-    float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux));
-    float ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
-    g.window(centre.x-rx,centre.y-ry,centre.x+rx,centre.y+ry,[&](int id){
+    bool polygons=false;
+    if(!fast && lakes && lakes->count){
+        int X=int(floorf((p.x*p.uy-p.y*p.ux)/p.scale))-270,Y=int(floorf(-(p.x*p.ux+p.y*p.uy)/p.scale))-MapRows/2;
+        polygons=lakes->fill(p,[&](int x,int y){int row=Y+y;ink.dot(x,y,!country && row%13==0 && fmodi(X+x+row/13*7,31)<3);})>0;
+        lakes->visit(p,[&](auto point,unsigned k,unsigned n,const uint8_t*,unsigned){auto a=p.pixel(point(k));for(unsigned i=1;i<n;++i){auto b=p.pixel(point(k+i));ink.segment(a,b);a=b;++out.water;}});
+    }
+    g.sceneryLines(centre.x-rx,centre.y-ry,centre.x+rx,centre.y+ry,country,[&](field::V a,field::V b,unsigned kind){
+        if(kind==3){if(!out.tiles && p.scale<=85){ink.segment(p.pixel(a),p.pixel(b),1,2);++out.contours;}}
+        else if(kind==1 || !polygons){ink.segment(p.pixel(a),p.pixel(b),1,kind==1 && p.scale>=12);++out.water;}
+    });
+    auto railPass=[&](bool casing){g.window(centre.x-rx,centre.y-ry,centre.x+rx,centre.y+ry,[&](int id){
         auto e=g.edge(id);if(p.scale>=15 && (e.flags&6))return;
         auto a=p.pixel(g.node(e.a)),b=p.pixel(g.node(e.b));
-        ink.segment(a,b,country || (e.flags&6)?1:p.scale>12?2:3,(e.flags&1) && p.scale<25);++out.lines;
-    });
-    if(!fast){
-        HitRect occupied[65];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;occupied[used++]={4,4,125,28};
-        if(detached)occupied[used++]=Locate;
-        constexpr int safe=MapRows-TripRows-3;
-        auto clear=[&](HitRect r){
-            if(r.x<3 || r.y<3 || r.x+r.w>537 || r.y+r.h>safe || used>=64)return false;
-            for(unsigned i=0;i<used;++i){auto b=occupied[i];
-                if(r.x<b.x+b.w && b.x<r.x+r.w && r.y<b.y+b.h && b.y<r.y+r.h)return false;}
-            return true;
-        };
-        g.labels([&](field::V a,unsigned kind,unsigned rank,const uint8_t* s,unsigned n){
-            if((country && (kind!=1 || rank<201)) || (kind==2 && (p.scale<8 || p.scale>100)) ||
-               (p.scale>22 && kind==1 && rank<163))return;
-            if(!country && p.scale>=12 && out.names>=23)return;
-            for(unsigned i=0;i<out.names;++i)if(lengths[i]==n && !memcmp(shown[i],s,n))return;
-            auto uv=p.pixel(a);if(uv.x<4 || uv.x>535 || uv.y<4 || uv.y>safe-4)return;
-            int x=int(lroundf(uv.x)),y=int(lroundf(uv.y)),w=8*int(n)+4;
-            if(!kind && p.scale<65){ink.white(x-3,y-3,7,7);c.box(x-2,y-2,5,5);}
-            const HitRect spots[]={{x+7,y-10,w,20},{x-7-w,y-10,w,20},{x-w/2,y-25,w,20},{x-w/2,y+5,w,20}};
-            for(auto r:spots)if(clear(r)){
-                shown[out.names]=s;lengths[out.names]=n;
-                occupied[used++]=p.scale>=12?HitRect{r.x-4,r.y-7,r.w+8,r.h+14}:r;ink.white(r.x,r.y,r.w,r.h);char name[40];memcpy(name,s,n);name[n]=0;
-                c.text(r.x+2,r.y+2,16,name,r.x+r.w-2);if(country)c.box(x-1,y-1,3,3);++out.names;break;
-            }
-        });
-    }
+        if(casing)ink.segment(a,b,e.flags&6?3:7,0,false);
+        else{ink.segment(a,b,country || (e.flags&6)?1:3,(e.flags&1) && p.scale<25);++out.lines;}
+    });};
+    if(!country && !fast)railPass(true);
+    railPass(false);
+    if(!fast && p.scale<12)g.labels([&](field::V a,unsigned k,unsigned,const uint8_t*,unsigned){if(!k){auto u=p.pixel(a);
+        if(u.x>=4 && u.x<536 && u.y>=4 && u.y<MapRows-TripRows-4)ink.station(int(lroundf(u.x)),int(lroundf(u.y)));}});
+    if(!fast)sheetLabels([&](auto label){mapNames(g,p,polygons?lakes:nullptr,label);},c,p,detached,out,[](unsigned,HitRect,HitRect,const char*){});
     if(detached)ink.locator();
     scaleNorth(c,p);return out;
 }

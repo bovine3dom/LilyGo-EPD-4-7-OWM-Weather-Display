@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/swiss_map.h"
 #include "portrait_preview.h"
+#include "../firmware/atlas_pro/src/map_scroll.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <vector>
 using namespace badge;
+static std::vector<uint8_t> bytes(const char* path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 static Contacts one(int x,int y,int id=8){return {{{x,y},{0,0}},{uint8_t(id),0},1};}
 static Contacts two(Point a,Point b,bool swap=false){
     Contacts c{{a,b},{3,8},2};if(swap){std::swap(c.p[0],c.p[1]);std::swap(c.id[0],c.id[1]);}return c;
@@ -19,7 +21,33 @@ static void locatorGlyph(){
     for(int j=-28;j<=28;++j)for(int i=-28;i<=28;++i)assert(black(i,j)==black(-j,i));
     assert(black(-31,0) && black(0,-31) && black(30,0) && black(0,30));
 }
+static void labelRules(){
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};Page p{0,0,40,0,1,0,0,0,0};SheetStats s{};
+    auto list=[&](auto label){auto put=[&](int x,int y,int k,const char* name){label(worldAt(p,x,y),k,230,(const uint8_t*)name,strlen(name));};
+        put(100,300,1,"Town");put(117,300,2,"Hill behind town");put(310,600,2,"Tall");put(310,600,2,"Short");
+        put(100,500,2,"Unknown");put(500,35,2,"Behind crosshair");put(250,915,2,"In footer");};
+    std::vector<std::string> seen;sheetLabels(list,ink,p,true,s,[&](unsigned,HitRect,HitRect,const char* name){seen.emplace_back(name);});
+    assert((seen==std::vector<std::string>{"Town","Tall","Unknown"}));assert(s.summits==2);
+    auto bit=[&](int x,int y){return ink.fb[(539-x)*120+y/8]&(128>>(y%8));};
+    assert(bit(310,595) && bit(305,604) && bit(315,604) && !bit(310,600) && !bit(315,595));
+}
+static void scrollPixels(){
+    std::vector<uint8_t> src(field::Plane),dst(field::Plane);for(unsigned i=0;i<src.size();++i)src[i]=uint8_t(i*97u^(i>>3));
+    auto bit=[](const auto& buf,int x,int y){return bool(buf[(539-x)*120+y/8]&(128>>(y%8)));};
+    Page p{0,0,4,0,1,0,0,0,0};ScrollSheet s;s.capture(src.data(),p,MapRows-TripRows,true);assert(s.saved);
+    for(int dx:{-26,3,33})for(int dy=-10;dy<=10;++dy){
+        std::fill(dst.begin(),dst.end(),0);Page q=p;q.x+=4*dx;q.y-=4*dy;assert(s.translate(dst.data(),q,MapRows));
+        for(int x=0;x<540;x+=7)for(int y=0;y<960;y+=5){int sx=x+dx,sy=y+dy;
+            int top=sx<129?32:0;if(sx>=Locate.x && sx<Locate.x+Locate.w)top=66;int low=std::max(0,top-dy);
+            if(x>=Locate.x && x<Locate.x+Locate.w)low=std::max(low,66);
+            bool copied=sx>=0 && sx<540 && y>=(low+7)/8*8 && y<std::min(MapRows,MapRows-TripRows-dy)/8*8;
+            assert(bit(dst,x,y)==(copied && bit(src,sx,sy)));}
+    }
+    auto q=p;q.scale*=2;assert(!s.translate(dst.data(),q,MapRows));q=p;q.ux=1;q.uy=0;assert(!s.translate(dst.data(),q,MapRows));
+    s.forget();assert(!s.translate(dst.data(),p,MapRows));free(s.saved);
+}
 static void gestures(){
+    labelRules();scrollPixels();
     locatorGlyph();
     Page p{1234,-5164,3.2f,.6f,.8f,0,0,0,0},q=p;MapGesture g;
     auto w=worldAt(p,230,540);assert(!g.update(one(230,540),p,q));
@@ -41,6 +69,32 @@ int main(int argc,char** argv){
     std::ifstream in(argv[1],std::ios::binary);std::vector<uint8_t> data{std::istreambuf_iterator<char>(in),{}};
     SwissGraph g;assert(!g.begin(data.data(),8));assert(!g.begin(data.data(),data.size()-1));assert(g.begin(data.data(),data.size()));
     assert(g.nodeCount()>45000 && g.edgeCount()>50000 && g.cellSize()==192);
+    bool scenery=argc>3;
+    if(scenery){
+        std::ifstream f(argv[3],std::ios::binary);std::vector<uint8_t> layer{std::istreambuf_iterator<char>(f),{}};
+        assert(layer.size()>8 && !g.beginScenery(layer.data(),layer.size()/2) && g.beginScenery(layer.data(),layer.size()));
+        unsigned peaks=0;int last=INT32_MAX;bool low=false,missing=false;
+        g.labels([&](field::V,unsigned k,unsigned,const uint8_t* s,unsigned n){
+            if(k!=2){assert(!peaks);return;}++peaks;std::string name((const char*)s,n);int h=-32768;
+            if(name.size()>2 && name.substr(name.size()-2)==" m")h=std::stoi(name.substr(name.rfind(' ',name.size()-3)+1));
+            low|=name=="Uetliberg 870 m";missing|=h==-32768;assert(h<=last);last=h;
+        });assert(peaks>7000 && low && missing);
+    }
+    Terrain terrain;LakeShapes lakes;CloseRelief close;bool enhanced=argc>=7;
+    std::vector<uint8_t> shade;if(argc>7){shade=bytes(argv[7]);assert(close.open(shade.data(),shade.size()) && close.tiles()>=344);}
+    std::vector<uint8_t> core,fine,shores;
+    if(enhanced){core=bytes(argv[4]);fine=bytes(argv[5]);shores=bytes(argv[6]);
+        assert(!lakes.open(shores.data(),shores.size()-1) && lakes.open(shores.data(),shores.size()) && lakes.count>200);
+        assert(!terrain.core.open({core.data(),core.size()-1,nullptr}) && terrain.core.open({core.data(),core.size(),nullptr}));
+        assert(terrain.detail.open({fine.data(),fine.size(),nullptr}));assert(terrain.core.count()==904 && terrain.detail.count()==446);
+        auto m=book.project(9.205,47.120);int x=int(floorf(m.x/ElevGrid::Side)),y=int(floorf(m.y/ElevGrid::Side));
+        assert(terrain.load(x,y) && terrain.grid.cell==96);int cx=int((m.x-terrain.grid.x)/96),cy=int((m.y-terrain.grid.y)/96);
+        assert(terrain.grid.height(cx,cy)*4>=410 && terrain.grid.height(cx,cy)*4<=445);
+        // Keep a usable core tile if fine data is absent or one compressed block fails CRC.
+        auto idx=fine.data()+32;for(unsigned i=0;i<terrain.detail.count();++i,idx+=20)if(val<int16_t>(idx)==x && val<int16_t>(idx+2)==y)break;
+        size_t off=val<uint32_t>(idx+8);fine.at(off)^=128;terrain.grid.cached=nullptr;
+        assert(terrain.load(x,y) && terrain.grid.cell==192);fine.at(off)^=128;assert(terrain.load(x,y) && terrain.grid.cell==96);
+    }
     for(unsigned i=0;i<g.edgeCount();++i){auto e=g.edge(i);auto a=g.node(e.a),b=g.node(e.b),mid=(a+b)*.5f;
         assert(field::norm(b-a)>0 && field::norm(b-a)<384);
         if(i%211==0){int found=0;g.nearby(mid,1,[&](int j){found+=j==int(i);});assert(found==1);}
@@ -48,14 +102,20 @@ int main(int argc,char** argv){
     const char* font[]={"FONT","F024","F032"},*ext[]={"UX16","UX24","UX32"};
     std::vector<uint8_t> plane(field::Plane+64,0xad);CardInk c{plane.data()+32,{}};
     for(int i=0;i<3;++i)c.faces[i]={book.diagnostic(font[i]).p,book.diagnostic(ext[i]).p};
-    auto save=[&](Page page,bool manual,const char* name){auto s=drawSwiss(g,c,page,manual);
-        assert(s.lines && s.names);std::cout<<name<<" edges="<<s.lines<<" labels="<<s.names<<"\n";
+    auto save=[&](Page page,bool manual,const char* name){auto s=drawSwiss(g,c,page,manual,false,enhanced?&terrain:nullptr,enhanced?&lakes:nullptr,&close);
+        assert(s.lines && s.names);std::cout<<name<<" edges="<<s.lines<<" labels="<<s.names<<" summits="<<s.summits<<" water="<<s.water<<" contours="<<s.contours<<" tiles="<<s.tiles<<"\n";
+        SheetStats labels;std::vector<HitRect> occ={{4,4,125,28}};if(manual)occ.push_back(Locate);
+        sheetLabels([&](auto f){mapNames(g,page,enhanced?&lakes:nullptr,f);},c,page,manual,labels,[&](unsigned,HitRect r,HitRect mark,const char* text){
+            assert(r.w==4+(r.h-4)/2*int(strlen(text)) && r.y+r.h<=MapRows-TripRows-3);
+            for(auto q:{r,mark}){if(!q.w)continue;for(auto old:occ)assert(!overlaps(old,q));occ.push_back(q);}
+        });assert(labels.names==s.names && labels.summits==s.summits);
         // Blank inset, preserved instrument slots, intact guards.
         auto black=[&](int x,int y){return c.fb[(539-x)*120+y/8]&(128>>(y%8));};
         for(int x=0;x<540;++x)for(int y=952;y<960;++y)assert(!black(x,y));
         for(int x=StatusX;x<ClockX+40;++x)for(int y=StatusY;y<StatusY+16;++y)assert(!black(x,y));
         for(int i=0;i<32;++i)assert(plane[i]==0xad && plane[field::Plane+32+i]==0xad);
         if(argc>2)preview::save(c.fb,argv[2],name);
+        return s;
     };
     save(countryPage(),false,"switzerland");save(rivieraPage(),false,"liguria");
     struct Site{double lon,lat;const char* name;};Site sites[]={{7.5894,47.5474,"basel"},{7.438,46.949,"bern"},{8.310,47.050,"luzern"},{8.540,47.378,"zurich"},
@@ -67,6 +127,16 @@ int main(int argc,char** argv){
             float t=std::clamp(field::dot(raw-a,d)/field::dot(d,d),0.f,1.f);nearest=std::min(nearest,field::norm(raw-(a+d*t)));});
         assert(nearest<175);Page p{int(raw.x),int(raw.y),4,0,1,0,0,0,0};save(p,true,site.name);
         p.scale=40;save(p,false,(std::string(site.name)+"-terrain").c_str());
+    }
+    if(scenery){
+        for(auto site:std::vector<Site>{{9.205,47.120,"walensee-browse"},{8.590,46.605,"gotthard-browse"},{9.822,46.799,"davos-browse"},{8.958,45.986,"lugano-browse"}}){
+            auto v=book.project(site.lon,site.lat);Page p{int(v.x),int(v.y),40,.6f,.8f,0,0,0,0};auto s=save(p,true,site.name);
+            assert(s.summits && s.water && (!enhanced && std::string(site.name)=="lugano-browse"?s.contours==0:s.contours>0));
+        }
+        Page page{16786,1325,40,.9991540313f,-.0411237851f,70000,2,0,0}; // original page 139: identical centre, bearing, scale
+        if(book.diagnostic("PRT2").len){Location loc;auto a=book.replay(0,loc);int printed=book.choose(a,loc,true);
+            assert(printed>0 && book.load(printed,c.fb));page=book.page(printed);if(argc>2)preview::save(c.fb,argv[2],"walensee-printed");}
+        auto s=save(page,false,"walensee-same-camera");assert(s.summits && s.contours && s.water);
     }
     std::cout<<"Drag, rotated pinch, ID reorder, topology, live map coverage, inset and instruments OK\n";
 }

@@ -1,0 +1,56 @@
+{
+  "level": 19,
+  "groups": {
+    "Pilot graph": {
+      "blocks": 3,
+      "deflate": 523058,
+      "zstd": 394400
+    },
+    "Pilot cards": {
+      "blocks": 2,
+      "deflate": 10293,
+      "zstd": 8282
+    },
+    "Field graph": {
+      "blocks": 1,
+      "deflate": 326434,
+      "zstd": 307272
+    },
+    "Field names": {
+      "blocks": 1,
+      "deflate": 181467,
+      "zstd": 169447
+    },
+    "Field shade": {
+      "blocks": 1,
+      "deflate": 372865,
+      "zstd": 348540
+    },
+    "Clock zones": {
+      "blocks": 1,
+      "deflate": 667065,
+      "zstd": 617176
+    },
+    "Scenery lines": {
+      "blocks": 1,
+      "deflate": 143330,
+      "zstd": 142441
+    },
+    "Close shade": {
+      "blocks": 735,
+      "deflate": 266221,
+      "zstd": 255769
+    },
+    "Core elevations": {
+      "blocks": 904,
+      "deflate": 2381715,
+      "zstd": 2305985
+    },
+    "Fine elevations": {
+      "blocks": 446,
+      "deflate": 3529933,
+      "zstd": 3344583
+    }
+  },
+  "gross_saved": 508486
+}

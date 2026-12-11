@@ -1,0 +1,54 @@
+{
+  "level": 19,
+  "groups": {
+    "Pilot pages": {
+      "blocks": 293,
+      "deflate": 2867848,
+      "zstd": 2432601
+    },
+    "Pilot graph": {
+      "blocks": 3,
+      "deflate": 523058,
+      "zstd": 394400
+    },
+    "Pilot cards": {
+      "blocks": 2,
+      "deflate": 10302,
+      "zstd": 8301
+    },
+    "Field graph": {
+      "blocks": 1,
+      "deflate": 326434,
+      "zstd": 307272
+    },
+    "Field names": {
+      "blocks": 1,
+      "deflate": 181467,
+      "zstd": 169447
+    },
+    "Field shade": {
+      "blocks": 1,
+      "deflate": 372865,
+      "zstd": 348540
+    },
+    "Clock zones": {
+      "blocks": 1,
+      "deflate": 667065,
+      "zstd": 617176
+    },
+    "Scenery lines": {
+      "blocks": 1,
+      "deflate": 143330,
+      "zstd": 142441
+    }
+  },
+  "gross_saved": 672191,
+  "library": "1.5.7",
+  "block_access": "one independent frame per original block or map page",
+  "inputs": {
+    "book_flash.bin": "f89770a90efef92ca066c45a45c3fb619c31d89dad3b2ba69cf2d142e5979e97",
+    "zones.bin": "39c83611e78f6316e91010df4ffc497c8e68e47d662dcacda2ea46950cac4545",
+    "swiss.bin": "9e77b29655f39d4ee3030964ce20cca8af96313f84452c668af219c2868b4378",
+    "scenic.bin": "a6a528c42c1ace92c791556889f8e0eaac156c173c6a6e9b0c03749e97ef2277"
+  }
+}

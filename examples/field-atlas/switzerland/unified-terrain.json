@@ -1,0 +1,63 @@
+{
+  "core": {
+    "bytes": 2399827,
+    "tiles": 904,
+    "levels": {
+      "384": 5,
+      "192": 899
+    },
+    "sha256": "14a04b0a5f0ec0e3b0d10cd8559406da9cb58e02362217be35a8950b958f9d6f"
+  },
+  "detail": {
+    "bytes": 3538885,
+    "tiles": 446,
+    "levels": {
+      "96": 446
+    },
+    "sha256": "5a00b8987151fbd7a602374a4aafd02e718929504f6bbd0865ecf50d99025ec2"
+  },
+  "sources": [
+    "Copernicus_DSM_COG_30_N43_00_E006_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N43_00_E007_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N43_00_E008_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N43_00_E009_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N44_00_E006_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N44_00_E007_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N44_00_E008_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N44_00_E009_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N45_00_E005_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N45_00_E006_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N45_00_E007_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N45_00_E008_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N45_00_E009_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N45_00_E010_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N46_00_E005_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N46_00_E006_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N46_00_E007_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N46_00_E008_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N46_00_E009_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N46_00_E010_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N47_00_E005_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N47_00_E006_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N47_00_E007_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N47_00_E008_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N47_00_E009_00_DEM.tif",
+    "Copernicus_DSM_COG_30_N47_00_E010_00_DEM.tif",
+    "Copernicus_DSM_COG_10_N46_00_E008_00_DEM.tif",
+    "Copernicus_DSM_COG_10_N46_00_E009_00_DEM.tif",
+    "Copernicus_DSM_COG_10_N47_00_E008_00_DEM.tif",
+    "Copernicus_DSM_COG_10_N47_00_E009_00_DEM.tif"
+  ],
+  "samples_m": {
+    "Murg": 96,
+    "Chur": 96,
+    "Arth": 96,
+    "Davos": 96,
+    "Lugano": 96,
+    "Basel": 96,
+    "Milano": 96,
+    "Genova": 96,
+    "Ventimiglia": 96,
+    "Nice": 96
+  }
+}

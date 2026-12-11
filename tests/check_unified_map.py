@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Run the field renderer and the GPS replay against the actual device assets."""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT=Path(__file__).resolve().parents[1];APP=ROOT/'firmware/atlas_pro';FIELD=ROOT/'examples/field-atlas/switzerland'
+sys.path[:0]=[str(APP),str(ROOT/'tools/field_atlas')]
+
+
+def run(tmp):
+    from compress_book import compress
+    compress(APP);obj=tmp/'book.o';subprocess.run(['ld','-r','-b','binary','book_flash.bin','-o',obj],cwd=APP,check=True)
+    def test(name,source,argv):
+        exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz','-o',exe],cwd=ROOT,check=True)
+        subprocess.run([exe,*argv],check=True)
+    test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
+    test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin'])
+    test('menu','test_rail_menu.cpp',[APP/'book.bin',tmp])
+
+
+def preview(tmp,dest):
+    from PIL import Image
+    from font import Font
+    from pack import Atlas
+    from scenery import Scenery
+    from render import Renderer
+    src=ROOT/'examples/field-atlas/zurich-chur';r=Renderer(Atlas(src/'trip.atlas'),Scenery(src/'scenery.npz'))
+    target,_=r.page(16786,1325,40,portrait=True,up=(.9991540312767029,-.04112378507852554),wide=True)
+    actual=Image.open(tmp/'walensee-same-camera.pbm').convert('1');out=Image.new('1',(1096,1044),1)
+    out.paste(target,(4,34));out.paste(actual,(552,34));font=Font('Spleen24');small=Font('Spleen16')
+    font.draw(out,(8,4),'Walensee reference');font.draw(out,(556,4),'Shared device map');small.draw(out,(8,1000),'Same centre, bearing and 40 m/pixel. Device framebuffer at right.')
+    small.draw(out,(8,1021),'© OpenStreetMap contributors · GeoNames · Copernicus DEM');out.save(dest/'unified-walensee.png')
+    # The menu capture uses the real Spleen metrics and the same bounds checks as the badge.
+    Image.open(tmp/'gps-replay-menu.pbm').save(dest/'scenic-menu.png')
+
+
+def flash_guard():
+    from flash_app_local import check_map,map_write_needed,MAP_BYTES
+    target=(FIELD/'terrain-detail.bin').read_bytes();blank=b'\xff'*MAP_BYTES
+    assert map_write_needed(blank,target) and not map_write_needed(target+blank[len(target):],target)
+    for wrong in (blank[:-1],b'1234'+blank[4:],blank[:-1]+b'!',target+bytes(MAP_BYTES-len(target))):
+        try:map_write_needed(wrong,target)
+        except ValueError:pass
+        else:raise AssertionError('unsafe overwrite')
+    bad=bytearray(target);bad[-13]^=0x40
+    for wrong in (target[:32],bad,target+b'XYZ'):
+        try:check_map(wrong)
+        except ValueError:pass
+        else:raise AssertionError('corrupt tile pack accepted')
+    print('Guard preserves occupied, partial and unrecognised data partitions.')
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--preview-dir',type=Path);args=p.parse_args()
+    with tempfile.TemporaryDirectory() as d:
+        run(Path(d));flash_guard()
+        if args.preview_dir:preview(Path(d),args.preview_dir)

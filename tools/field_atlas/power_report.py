@@ -8,7 +8,7 @@ import re
 import sys
 
 Row = namedtuple("Row", "ms frames paints clears bases draw_ms mv ma avg remaining usb gps fix light panel view event bench")
-VIEWS = ("zoom", "overview", "terrain", "trip", "trains", "history", "reset", "menu", "sources", "power", "battery-test")
+VIEWS = ("zoom", "overview", "terrain", "trip", "trains", "history", "reset", "menu", "sources", "power", "battery-test", "walensee-demo")
 
 
 def last_trace(lines):

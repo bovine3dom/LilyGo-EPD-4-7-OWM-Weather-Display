@@ -21,7 +21,12 @@ class SwissGraph {
     struct Node {int32_t x,y;};
     struct Link {uint32_t a,bf;};
     Ptr<Tile> tiles;Ptr<Node> nodes;Ptr<Link> links;Ptr<uint32_t> offsets,adj;
-    Ptr<uint8_t> names,relief;unsigned nt=0,nv=0,ne=0,nn=0;
+    Ptr<uint8_t> names,relief,water;unsigned nt=0,nv=0,ne=0,nn=0;
+    static bool delta(const uint8_t*& p,const uint8_t* end,int& value){
+        unsigned n=0;for(int shift=0;shift<=14 && p!=end;shift+=7){unsigned b=*p++;n|=(b&127)<<shift;
+            if(!(b&128)){value=n&1?-1-int(n/2):int(n/2);return true;}}
+        return false;
+    }
     int32_t x0=0,y0=0;unsigned w=0,h=0,step=0;bool ok=false;
     static constexpr int Side=1024,Reach=384;
     static int cell(float x){return int(floorf(x/Side));}
@@ -104,6 +109,39 @@ public:
     template<class F> void nearby(field::V p,float r,F f)const{window(p.x-r,p.y-r,p.x+r,p.y+r,f);}
     template<class F> void labels(F f)const{
         auto p=names.get();for(unsigned i=0;i<nn;++i){f(field::V{float(val<int32_t>(p)),float(val<int32_t>(p+4))},p[8],p[9],p+12,p[10]);p+=12+p[10];}
+    }
+    bool beginScenery(const uint8_t* src,size_t size){
+        water.reset();size_t len=0;auto bytes=inflate(src,size,800000,len);
+        if(!bytes || len<12 || memcmp(bytes.get(),"LNS1",4) || val<uint32_t>(bytes.get()+8)!=len-12)return false;
+        auto p=static_cast<const uint8_t*>(bytes.get()+12),end=p+len-12;unsigned count=val<uint32_t>(p-8);
+        if(!count || count>(len-12)/20)return false;
+        for(unsigned i=0;i<count;++i){
+            if(end-p<16)return false;
+            int x=val<int32_t>(p),y=val<int32_t>(p+4),w=val<uint16_t>(p+8),h=val<uint16_t>(p+10);
+            unsigned n=val<uint16_t>(p+12),points=p[14],kind=p[15];p+=16;
+            if(x< -250000 || x>250000 || y< -250000 || y>250000 || kind>3 || points<2 || points>48 || n>size_t(end-p))return false;
+            auto stop=p+n;int u=0,v=0;
+            for(unsigned j=0;j<points;++j){int a,b;if(!delta(p,stop,a) || !delta(p,stop,b))return false;
+                u+=a;v+=b;if(u<0 || u>w || v<0 || v>h)return false;}
+            if(p!=stop)return false;
+        }
+        if(p!=end)return false;
+        water=std::move(bytes);return true;
+    }
+    template<class F> void sceneryLines(float left,float bottom,float right,float top,bool largeOnly,F draw)const{
+        if(!water)return;
+        auto p=static_cast<const uint8_t*>(water.get()+12);
+        for(unsigned i=val<uint32_t>(p-8);i;--i){
+            int x=val<int32_t>(p),y=val<int32_t>(p+4);unsigned n=val<uint16_t>(p+12),points=p[14],kind=p[15];
+            auto q=p+16,end=q+n;
+            bool inside=4*x<=right && 4*y<=top && 4*(x+val<uint16_t>(p+8))>=left && 4*(y+val<uint16_t>(p+10))>=bottom;
+            if(inside && (!largeOnly || kind==2)){
+                for(unsigned j=0;j<points;++j){int a,b;if(!delta(q,end,a) || !delta(q,end,b))return;
+                    if(j)draw(field::V{float(x*4),float(y*4)},field::V{float((x+a)*4),float((y+b)*4)},kind);
+                    x+=a;y+=b;}
+            }
+            p=end;
+        }
     }
     int tone(float x,float y)const{
         if(!step || x<x0 || y<y0)return 0;

@@ -23,12 +23,21 @@ def main():
     directory=HERE/'firmware/atlas_pro';build=directory/'.pio/build/h752_rail'
     app=(build/'firmware.bin').read_bytes();full=(directory/'book.bin').read_bytes()
     packed=(directory/'book_flash.bin').read_bytes();a,b=parts(full),parts(packed)
+    for key in (b'IMGS',b'PRT2'):
+        raw=a.pop(key,None);assert key not in b and (not raw or raw not in app)
+    reference=directory/'book-reference.bin'
+    if reference.is_file():
+        old=parts(reference.read_bytes())
+        pictures=list(struct.iter_unpack('<iiffffiII',old[b'PRT2']))
+        for *_,off,size in pictures:
+            assert size>0 and old[b'IMGS'][off:off+size] not in app
+        print(f'{len(pictures)} host reference pictures ({len(old[b"IMGS"]):,} bytes) excluded from firmware.')
     extra=0
     for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'ZIDS')):
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
-    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','swiss','year','zones','places')]):
+    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','swiss','year','zones','places','scenic','lakes','terrain','close','replay')]):
         assert app.count(blob)==1
     partition=(build/'partitions.bin').read_bytes()
     entries=[struct.unpack_from('<HBBII16sI',partition,i) for i in range(0,len(partition)-31,32) if partition[i:i+2]==b'\xaa\x50']

@@ -37,15 +37,31 @@ def merge_shade(*blocks):
     packed=(a[:,::4]<<6)|(a[:,1::4]<<4)|(a[:,2::4]<<2)|a[:,3::4]
     return nat.block(struct.pack('<iiIIHxx',x0*step,y0*step,w,h,step)+packed.tobytes())
 
+def field_names(cache,stations):
+    labels=nat.labels(stations,cache/'CH.zip')
+    for cc in ('IT','FR'):
+        src=cache/'journey'/f'{cc}.zip'
+        labels.extend(p for p in nat.labels([],src) if corridor(*nat.grid(p)))
+    return nat.label_blob(labels)
+
+def replace_names(cache,src,out):
+    b=src.read_bytes();magic,t,v,e,count,g,n,s=nat.HEADER.unpack_from(b)
+    if magic!=b'CHM1' or len(b)!=32+g+n+s:raise ValueError('field map header')
+    old=zlib.decompress(b[36+g:32+g+n]);pos=0;stations=[]
+    for _ in range(count):
+        x,y,k,r,length,_=struct.unpack_from('<iiBBBB',old,pos);pos+=12
+        if k==0:stations.append((x,y,k,r,old[pos:pos+length].decode('latin1')))
+        pos+=length
+    if pos!=len(old):raise ValueError('field name table')
+    lab,nn=field_names(cache,stations);new=nat.HEADER.pack(magic,t,v,e,nn,g,len(lab),s)+b[32:32+g]+lab+b[32+g+n:]
+    tmp=out.with_suffix('.tmp');tmp.write_bytes(new);tmp.replace(out)
+    print(f'{nn} labels; {len(lab)} name bytes; {len(new)} map bytes')
+
 def build(cache,out):
     d=cache/'journey';out.parent.mkdir(exist_ok=True,parents=True)
     pos,edges,sta=nat.graph(cache/'national/rail.osm.pbf',False)
     more,links,st=nat.graph(d/'riviera-rail.osm.pbf',False)
-    labels=nat.labels(sta,cache/'CH.zip');south_st=[p for p in st if corridor(*nat.grid(p))]
-    for cc in ('IT','FR'):
-        src=d/f'{cc}.zip'
-        if src.is_file():labels.extend(p for p in nat.labels([],src) if corridor(*nat.grid(p)))
-    labels.extend(south_st)
+    lab,nn=field_names(cache,sta+[p for p in st if corridor(*nat.grid(p))])
     sid=min(pos)-1;ren={}
     def index(n):
         nonlocal sid
@@ -65,11 +81,6 @@ def build(cache,out):
     with (d/'network.pickle.tmp').open('wb') as file:pickle.dump((pos,edges),file,protocol=4)
     (d/'network.pickle.tmp').replace(d/'network.pickle')
     geo,nt,nv=nat.graph_blob(pos,edges)
-    raw=bytearray();nn=0
-    for x,y,k,r,s in sorted(set(labels),key=lambda p:(-p[3],p[4],p[0],p[1])):
-        text=nat.display(s)
-        if text:raw.extend(struct.pack('<iiBBBB',x,y,k,r,len(text),0)+text);nn+=1
-    lab=nat.block(raw)
     ref=(cache/'national/field/switzerland.chm').read_bytes();_,_,_,_,_,g,n,_=nat.HEADER.unpack_from(ref)
     south=nat.shade(cache/'national/dem90',(*c.xy(7.05,43.62),*c.xy(9.42,46.14)),192,True)
     rel=merge_shade(south,ref[32+g+n:])
@@ -81,4 +92,7 @@ def build(cache,out):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('cache',type=Path);p.add_argument('output',type=Path)
-    a=p.parse_args();build(a.cache,a.output)
+    p.add_argument('--labels-from',type=Path,help='Reuse rail, relief and station coordinates from a CHM1 map')
+    a=p.parse_args()
+    if a.labels_from:replace_names(a.cache,a.labels_from,a.output)
+    else:build(a.cache,a.output)

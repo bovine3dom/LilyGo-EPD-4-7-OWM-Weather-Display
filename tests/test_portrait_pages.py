@@ -13,9 +13,9 @@ except ImportError:
     np=None
 
 ROOT=Path(__file__).resolve().parents[1]
-BOOK=ROOT/'firmware/atlas_pro/book.bin'
+BOOK=ROOT/'firmware/atlas_pro/book-reference.bin'
 
-@unittest.skipUnless(BOOK.exists() and np is not None,'install replay dependencies and bake the portrait book')
+@unittest.skipUnless(BOOK.exists() and np is not None,'install replay dependencies and run make_book.py --reference-pages')
 class Portrait(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

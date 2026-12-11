@@ -17,15 +17,16 @@ struct CardInk {
         if(x<0 || w<1 || x>540-w || y<0 || h<1 || y>960-h)return;
         for(int i=x;i<x+w;++i)for(int j=y;j<y+h;++j)pixel(i,j);
     }
+    const uint8_t* glyph(unsigned c,int h)const{
+        const auto& f=faces[(h-16)/8];static const uint8_t latin[]={196,214,220,228,246,252,233,232};
+        auto font=f.ascii;unsigned g='?'-32;if(c>=32 && c<127)g=c-32;
+        else for(unsigned k=0;k<sizeof(latin);++k)if(c==latin[k] && f.extra){font=f.extra;g=k;break;}
+        return font?font+g*(h/2)*h/8:nullptr;
+    }
     void text(int x,int y,int h,const char* s,int right=508){
         int w=h/2;if(x<0 || y<0 || y+h>960 || right>540 || !(h==16 || h==24 || h==32))return;
-        auto& f=faces[(h-16)/8];static const uint8_t latin[]={196,214,220,228,246,252,233,232};
         for(;*s && x+w<=right;++s,x+=w){
-            int c=uint8_t(*s);auto font=f.ascii;unsigned g='?'-32;
-            if(c>=32 && c<127)g=c-32;
-            else for(unsigned k=0;k<sizeof(latin);++k)if(c==latin[k] && f.extra){font=f.extra;g=k;break;}
-            if(!font)continue;
-            auto bits=font+g*w*h/8;
+            auto bits=glyph(uint8_t(*s),h);if(!bits)continue;
             for(int j=0;j<h;++j)for(int i=0;i<w;++i){
                 int bit=j*w+i;if(bits[bit/8]&(128>>(bit&7)))pixel(x+i,y+j);
             }
@@ -42,14 +43,14 @@ template<class C> void header(C& c,const char* title,bool back=true){
 template<class C> void foot(C& c,const char* first,const char* second){
     c.box(32,846,476,2);c.text(32,866,24,first);c.text(32,912,16,second);
 }
-template<class C> void drawMenu(C& c,Choice focus,unsigned light=0){
+template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=false){
     header(c,"Main menu",false);outline(c,Less,focus==Choice::Dim?5:2);outline(c,More,focus==Choice::Bright?5:2);
     c.text(337,46,32,"-");c.text(471,46,32,"+");
     // A small sun and three level bars. Controls stay in the header across changes.
     c.box(405,45,12,12);c.box(409,37,4,5);c.box(409,60,4,5);c.box(397,49,5,4);c.box(420,49,5,4);
     for(unsigned i=0;i<3;++i){HitRect r{390+int(i)*15,72,11,7};if(i<light)c.box(r.x,r.y,r.w,r.h);else outline(c,r,1);}
-    c.text(32,122,16,"MAPS");c.text(32,328,16,"RIDE");c.text(32,596,16,"TOOLS");
-    const char* names[]={"Zoom map","Overview map","Terrain map","Trip details","Matching trains","Saved rides","Reset trip",
+    c.text(32,122,16,"MAPS");c.text(32,379,16,"RIDE");c.text(32,638,16,"TOOLS");
+    const char* names[]={"Zoom map","Overview map","Terrain map","GPS replay","Trip details","Matching trains","Saved rides","Reset trip",
                          "Battery test","Sources","Power off"};
     static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Dim));
     for(unsigned i=0;i<unsigned(Choice::Dim);++i){
@@ -58,6 +59,7 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0){
             for(int j=0;j<9;++j)c.box(48+j,y+18+j,1,18-2*j);
         }
         c.text(82,y+14,24,names[i]);
+        if(i==unsigned(Choice::Replay)){outline(c,{438,y+16,46,24});c.box(replay?463:442,y+20,17,16);}
     }
     foot(c,"Tap S3: next    Hold S3: open","Or touch a row. Tap BOOT for sleep.");
 }

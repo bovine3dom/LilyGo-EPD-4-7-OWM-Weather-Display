@@ -5,14 +5,31 @@ The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) carries this
 
 | Data on the badge | Bytes |
 | --- | ---: |
-| Swiss rail graph, names and 192 m relief | 600,825 |
-| Swiss map extended along Chiasso–Milano–Genova–Ventimiglia–Nice (replaces the preceding map) | 788,194 |
-| 22 field timetables, their rail paths and a station index (installed field edition) | 221,575 |
-| Same timetables with complete Chiasso–Milano EuroCity calls (next image) | 221,756 |
+| Swiss rail graph, names and 192 m relief (earlier Swiss-only edition) | 600,825 |
+| Swiss and Riviera map with all selected hill and mountain names | 880,810 |
+| Swiss river lines and fallback scenery | 143,334 |
+| Swiss lake polygons, islands and name anchors | 174,800 |
+| Elevation tiles in the application | 2,399,827 |
+| Fine elevation tiles in the data partition | 3,538,885 |
+| 735 close-view shade tiles, 32 m cells | 277,997 |
+| Walensee GPS observations | 15,360 |
+| 22 field timetables, their rail paths and complete Chiasso–Milano EuroCity calls | 221,756 |
 | Zürich–Chur annual calendar and recurrent weekday profiles | 47,395 |
-| Physical passenger station index for the next recorder image | 27,582 |
+| Physical passenger station index | 27,582 |
 
-The extended map has **67,728 nodes, 70,709 edges and 5,995 labels**. The graph takes 326,438 bytes, names take 88,855 bytes and relief takes 372,869 bytes. A 32-byte header describes the three compressed blocks. The badge draws the hatching, track, names and instruments as the camera moves. The Zürich–Chur pilot also has baked map pages.
+The shared map has **67,728 rail nodes, 70,709 edges and 12,357 place, station and summit labels**. The graph takes 326,438 bytes, names take 181,471 bytes and the broad shade layer takes 372,869 bytes.
+
+### Explore the scenery
+
+Select **Main menu → GPS replay**. The switch returns you to the last map. The trace starts on the approach to Murg and ends at Sargans. Open **Terrain map** for the valley, **Zoom map** for the station, or **Trip details** to watch the badge measure a stop. The same renderer, gestures and train matcher serve the live receiver and the replay. Select **GPS replay** again to restore the live ride. The real clock keeps running. Replay saves use RAM. The trace starts again at the end.
+
+The [same-camera comparison](unified-walensee.png) shows the original Walensee reference beside the device renderer. Both use the same centre, angle and 40 m/pixel scale. The project keeps the original pages as host references. The device stores geographical features once and projects them for each view. A drag reuses the visible ink. Lift your fingers to fill the detail and place upright names. The marker uses the finished map between pans.
+
+The map places towns and stations first. Named lakes use a point on the visible water. Named hills and mountains fill open spaces in order of published height. A hollow triangle marks each accepted summit. Zoom in to separate close summits. The map contains **7,767 summit records**, including 515 below 1,200 m and 164 with an unknown height.
+
+The Swiss water layer contains lake and island rings for lakes of 0.05 km² and larger. Sparse dashes mark the water; islands keep their land ink. Named rivers follow the channel centre. The water data follows the Swiss source boundary. The railway and terrain also cover the Italian and French journey corridor.
+
+Terrain has contours **every 200 m in elevation** at scales from 10 to 85 m/pixel. The renderer calculates the contours from heights in the visible tiles. A tile spans 12.288 km. The application stores **904** tiles, mostly on a 192 m grid. The separate flash data partition adds **446** tiles on a **96 m** grid. These include the Walensee, Gotthard, Davos, Ticino, Milano, Genova, Ventimiglia and Nice. See the [tile counts, sample spacing, DEM inputs and checksums](unified-terrain.json). For a missing or damaged detail tile, the renderer uses the coarser tile. The core map, timetable and GPS replay work with an empty data partition. At close zoom a separate layer supplies 32 m shade cells along selected railways.
 
 A separate [SD card experiment](../../../docs/station-card.md) holds 70.6 MiB of dated passenger timetables from the Alps to the Riviera. See the [station and service-date checks](station-lookup.json) for its coverage. The badge continues to use the flash tables listed above.
 
@@ -29,7 +46,7 @@ A **timetable section** is one stretch of track with its own list of train calls
 
 **Sunday, 13 December:** the installed badge has all **14** through trains from Genova Piazza Principe to Ventimiglia in the source feed, and **33** Ventimiglia → Nice-Ville services for that service day. Six Intercity trains run from Milano Centrale through Genova Piazza Principe to Ventimiglia.
 
-The installed Swiss timetable ends the southbound EuroCity calls at Como S. Giovanni. The next image uses the Italian EuroCity timetable between Chiasso and Milano Centrale in both directions. It keeps the Swiss regional trains and uses the same station IDs for both feeds. This adds 181 bytes and covers 12 EuroCity trains in each direction on Sunday.
+The original Swiss timetable ends the southbound EuroCity calls at Como S. Giovanni. The field firmware now uses the Italian EuroCity timetable between Chiasso and Milano Centrale in both directions. It keeps the Swiss regional trains and uses the same station IDs for both feeds. This adds 181 bytes and covers 12 EuroCity trains in each direction on Sunday.
 
 **TILO regional trains:** both images include all 17 Sunday RE80 services from Chiasso to Milano Centrale in the Swiss feed. For 16 of them, the Bellinzona–Chiasso table has the same train number and Chiasso times for the run from Lugano. The two tables also include S10 calls on their respective stretches of track.
 
@@ -40,12 +57,13 @@ Sanremo has a long approach to its underground platforms. The GTFS station point
 The station recorder also uses [places.bin](../../../firmware/atlas_pro/places.bin). Its SHA-256 is `a5b5c517088c38b62494bd2e74bcabe64b46370a1b423a1bc2dea7c0d706c78f`. It uses passenger station coordinates from the same feeds and the Sanremo platform correction. The map and timetable inputs are [swiss.bin](../../../firmware/atlas_pro/swiss.bin), [travel.bin](../../../firmware/atlas_pro/travel.bin) and [year.bin](../../../firmware/atlas_pro/year.bin). SHA-256:
 
 ```text
-fddb5c2e3c1c1ffef43007a5b8ef3f678ce85cb3b3de3d0820fab37e604c8f23  swiss.bin
+9e77b29655f39d4ee3030964ce20cca8af96313f84452c668af219c2868b4378  swiss.bin
+a6a528c42c1ace92c791556889f8e0eaac156c173c6a6e9b0c03749e97ef2277  scenic.bin
 b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4  travel.bin
 414b278e58b28821f8001624a6cb0f38ac3d3fc09c0459d2c1c068b5fe7b7c5c  year.bin
 ```
 
-For a firmware build, use the [portrait book and build instructions](../../../firmware/atlas_pro/README.md#build-and-installation). To rebuild the field data on a host:
+For a firmware build, use the [route data and build instructions](../../../firmware/atlas_pro/README.md#build-and-installation). To rebuild the field data on a host:
 
 1. Prepare the simplified [Swiss graph and relief](../../../tools/field_atlas/national.py), GeoNames country ZIPs for CH, IT and FR, and a rail extract for the southern corridor. The [PBF clipper](../../../tools/field_atlas/rail_box.cpp) keeps the node references of each complete rail way.
 2. Run [field_map.py](../../../tools/ridebook/field_map.py) to extend the Swiss data. It writes the map and caches the same connected graph for timetable routing.
@@ -59,11 +77,43 @@ For a firmware build, use the [portrait book and build instructions](../../../fi
      python3 tests/check_field_stops.py'
    ```
 
+### Build the water and contour lines
+
+Use the existing field build environment, osmium-tool and ContourPy 1.3.3. Set `D` to the input cache, `P` to the environment's Python, and `OUT` to a working directory. Use the Swiss source named below. Keep all referenced nodes and relation members in the filter output.
+
+```sh
+export D P OUT
+sogotf --wait --cpu shared --threads 2 --approx-execution-time 35 -- env OSMIUM_POOL_THREADS=1 \
+  osmium tags-filter "$D/switzerland-260101.osm.pbf" wr/natural=water wr/water=lake,reservoir,river \
+  wr/waterway=riverbank w/waterway=river -o "$OUT/swiss-water.osm.pbf"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 17 -- sh -ec '
+  export OSMIUM_POOL_THREADS=1 OPENBLAS_NUM_THREADS=1
+  "$P" tools/field_atlas/field_water.py "$OUT/swiss-water.osm.pbf" "$OUT/water.bin"
+  "$P" tools/field_atlas/field_contours.py "$D/national/dem90" "$OUT/water.bin" "$OUT/scenic.bin"'
+```
+
+Build the geographical tile packs and the receiver trace with the same environment:
+
+```sh
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 75 -- sh -ec '
+  export OPENBLAS_NUM_THREADS=1 OSMIUM_POOL_THREADS=1
+  "$P" tools/field_atlas/elevation_pack.py "$D" "$OUT"
+  "$P" tools/field_atlas/close_relief.py "$D" examples/field-atlas/zurich-chur/trip.atlas firmware/atlas_pro/travel.bin "$OUT/close.bin"
+  "$P" tools/field_atlas/lake_shapes.py "$OUT/swiss-water.osm.pbf" "$OUT/lakes.bin"
+  "$P" tools/field_atlas/make_gps_replay.py examples/field-atlas/zurich-chur/trip.atlas "$D/schedule/2026/corridor.zip" "$OUT/replay.bin"'
+```
+
+Run `tests/check_unified_map.py --preview-dir examples/field-atlas/switzerland` in the field build environment to check the GPS trace, terrain fallback, text bounds, touch and flash guards, and to update the same-camera comparison.
+
+The [codec comparison](unified-codecs.json) checks each compressed elevation or shade tile independently. The device uses DEFLATE and the ESP32-S3 ROM decoder.
+
+The [line data](../../../firmware/atlas_pro/scenic.bin) stores short runs of coordinate differences on a four-metre grid. Each run has its own bounds and type. The renderer reads the runs that touch the visible map. `tests/test_scenic_data.py` checks the coordinates and the summit order. `tests/test_swiss_map.cpp` checks the renderer, labels, icons, controls and scrolling at several bearings and scales.
+
 ## Sources and licences
 
-- **© OpenStreetMap contributors**, [ODbL 1.0](https://www.openstreetmap.org/copyright). Swiss tracks and stations: [Geofabrik Swiss extract, 1 January 2026](https://download.geofabrik.de/europe/switzerland/switzerland-260101.osm.pbf). Southern tracks and stations: transport extract of the OSM planet, 23 February 2026. The derived rail database is available in the linked map and field path files under ODbL 1.0.
+- **© OpenStreetMap contributors**, [ODbL 1.0](https://www.openstreetmap.org/copyright). Swiss tracks, stations, lakes and rivers: [Geofabrik Swiss extract, 1 January 2026](https://download.geofabrik.de/europe/switzerland/switzerland-260101.osm.pbf). Southern tracks and stations: transport extract of the OSM planet, 23 February 2026. The derived rail and water databases are available in the linked map, line and field path files under ODbL 1.0.
 - **GeoNames**, [CH, IT and FR country data](https://download.geonames.org/export/dump/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The map selects and projects names and summit heights.
-- **Relief produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.** The host samples the DEM and encodes four shade classes. [Copernicus DEM data and terms](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM). The [pilot credits](../zurich-chur/README.md#data-and-credits) also apply to its WorldDEM-30 pages.
+- **Relief produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.** The host samples the DEM for shade and for geographical elevation tiles. [Copernicus DEM data and terms](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM). The [WorldDEM-30 source and credit](../zurich-chur/README.md#data-and-credits) also apply to the central Swiss elevation tiles and the 32 m shade layer.
 - Swiss schedules: **opentransportdata.swiss**. [Editions and hashes](../../../tools/ridebook/README.md#reproduce-the-experiment) · [terms](https://opentransportdata.swiss/en/terms-of-use/).
 - Italian schedules: **Trenitalia S.p.A. / CCISS MMTIS**, [Italian National Access Point](https://www.cciss.it/nap/mmtis/public/en/catalog/Dataset/1077621). GTFS conversion © 2026 **Clément Desouche**, [CC BY 4.0](https://github.com/deryclem/trenitalia-gtfs#license--attribution). Source version: 30 November 2026. ZIP SHA-256: `55710b61713087fe434b5c8cabbdceb383d57124e3284df89e3c15a0dfb6c698`.
 - French schedules: **SNCF Voyageurs**, [Horaires SNCF](https://transport.data.gouv.fr/datasets/horaires-sncf), [ODbL 1.0](https://www.data.gouv.fr/datasets/horaires-sncf). Source version: 9 December 2026. ZIP SHA-256: `e31d2e2bc9148a6184d6a206534507c3822bffcfe38b5f1c3245a5b6b9444cca`. The field pack contains adapted schedules: projected stops, selected dates and compressed calls.

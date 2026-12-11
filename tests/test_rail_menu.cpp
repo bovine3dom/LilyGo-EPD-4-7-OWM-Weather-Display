@@ -68,6 +68,8 @@ static void buttons(){touchAndLight();
     for(unsigned i=0;i<unsigned(Choice::Count);++i){
         Choice choice=Choice(i);assert(n.focus==choice);
         auto select=n;auto a=select.release(700,3000);
+        if(choice==Choice::Replay){assert(a==Act::ToggleReplay && select.view==select.lastMap);
+            assert(hit(select.view,100,930,0,0).tap==Tap::Picker);select.home();select.home();assert(select.view==select.lastMap);}
         if(choice==Choice::BatteryTest){
             assert(select.view==View::BatteryTest && select.release(80,4000)==Act::TestNext && select.release(800,5000)==Act::TestSelect);
             assert(hit(select.view,90,706,0,0).tap==Tap::TestAwake && hit(select.view,390,706,0,0).tap==Tap::TestSleep);
@@ -254,6 +256,7 @@ int main(int argc,char** argv){
     Bytes fb(64800+32,0xd3);Checked c{};c.fb=fb.data()+16;
     int i=0;for(auto base:{"FONT","F024","F032"}){int h=16+8*i;c.faces[i]={parts.at(base).data(),parts.at("UX"+std::to_string(h)).data()};++i;}
     for(unsigned n=0;n<unsigned(Choice::Count);++n)for(unsigned light=0;light<4;++light)drawMenu(c,Choice(n),light);
+    drawMenu(c,Choice::Replay,1,true);assert(c.says("GPS replay"));c.save(folder,"gps-replay-menu");
     drawMenu(c,Choice::BatteryTest);assert(c.says("Battery test"));c.save(folder,"main-menu");
     trial::Result result;trial::SleepResult sleep;
     drawTrial(c,result,sleep,0,true,"Ready on battery.");c.save(folder,"battery-test");

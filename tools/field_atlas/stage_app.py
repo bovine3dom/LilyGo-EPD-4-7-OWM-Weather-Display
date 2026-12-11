@@ -19,20 +19,26 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('build',type=Path);p.add_argument('--previous',required=True)
     p.add_argument('--previous-sha',required=True);p.add_argument('--usb',required=True);p.add_argument('--rsync-path',default='rsync')
     p.add_argument('--op',required=True,help='unique operation ID; reuse it to resume transfer');p.add_argument('--start',action='store_true')
+    p.add_argument('--terrain-detail',type=Path,help='Install this ELV1 fine map in the verified empty data partition')
     a=p.parse_args()
     for value in (a.op,a.previous):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',value):p.error('invalid operation ID')
     if not re.fullmatch(r'[a-f0-9]{64}',a.previous_sha):p.error('expected previous app SHA-256')
     base=Path.home()/'.cache/lily-field-atlas/operations'/a.op;base.mkdir(parents=True,mode=0o700,exist_ok=True)
     image=a.build/'firmware.bin';table=a.build/'partitions.bin';ota=Path.home()/'.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin'
-    # Only the confirmed board layout is supported. Preserve NVS, selectors, FS and both boot sectors.
+    # Confirm the exact board layout before staging any operation.
     if sha(table)!='bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce':p.error('unexpected partition table')
     manifest={'op_id':a.op,'previous':a.previous,'prior_app_sha256':a.previous_sha,'port':a.usb,'sha256':{f.name:sha(f) for f in (image,table,ota)}}
+    if a.terrain_detail:
+        from flash_app_local import check_map
+        check_map(a.terrain_detail.read_bytes());manifest['sha256']['terrain-detail.bin']=sha(a.terrain_detail)
     m=base/'manifest.json'
     if m.exists() and json.loads(m.read_text())!=manifest:p.error('operation ID belongs to another build')
     for f in (image,table,ota,Path(__file__).with_name('flash_app_local.py')):shutil.copyfile(f,base/f.name)
     m.write_text(json.dumps(manifest,indent=2)+'\n')
     files=['manifest.json','flash_app_local.py','firmware.bin','partitions.bin','boot_app0.bin']
+    if a.terrain_detail:
+        shutil.copyfile(a.terrain_detail,base/'terrain-detail.bin');files.append('terrain-detail.bin')
     (base/'SHA256SUMS').write_text(''.join(f'{sha(base/k)}  {k}\n' for k in files));files+=['SHA256SUMS']
     ssh=['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=5','-p','2222'];host='127.0.0.1'
     dest=f'.local/state/lilygo-flash/incoming/{a.op}'

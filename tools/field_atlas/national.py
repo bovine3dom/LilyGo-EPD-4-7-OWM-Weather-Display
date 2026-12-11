@@ -108,19 +108,32 @@ def display(s):
     return ''.join(ch if ord(ch)<127 or ch in allowed else unicodedata.normalize('NFKD',ch).encode('ascii','ignore').decode() for ch in s).strip().encode('latin1')[:38]
 
 
+# A group of named hills or peaks also has one gazetteer anchor. A missing spot
+# height stays separate from a measured elevation of zero.
+SUMMITS={'PK','PKS','MT','MTS','HLL','HLLS'}
+NO_HEIGHT=-32768
+
+def label_blob(labels):
+    raw=bytearray();count=0
+    for x,y,k,r,name in sorted(set(labels),key=lambda p:(p[2]==2,-p[3],p[4],p[0],p[1])):
+        text=display(name)
+        if not text:continue
+        if k==2 and r!=NO_HEIGHT:
+            suffix=f' {r} m'.encode();text=text[:38-len(suffix)].rstrip()+suffix
+        raw.extend(struct.pack('<iiBBBB',x,y,k,r if k!=2 else 0,len(text),0)+text);count+=1
+    return block(raw),count
+
 def labels(stations,path):
-    peaks={}; out=list(stations)
+    out=list(stations)
     with ZipFile(path) as z,z.open(path.stem+'.txt') as fd:
         for line in fd:
             s=line.decode().rstrip('\n').split('\t'); k=s[6]; pop=int(s[14] or 0)
             x,y=c.xy(float(s[5]),float(s[4]))
             if k=='P' and pop>=500 and s[7]!='PPLX':
                 rank=min(250,round(75+27*math.log10(pop)));out.append((x,y,1,rank,s[1]))
-            if k=='T' and s[7] in ('PK','MT') and int(s[15] or 0)>=1200:
-                z=int(s[15]); key=(x//4000,y//4000)
-                peaks[key]=max(peaks.get(key,(0,)),(z,x,y,s[1]))
-    for z,x,y,name in peaks.values():out.append((x,y,2,min(147,50+z//45),f'{name} {z} m'))
-    return sorted(set(out),key=lambda v:(-v[3],v[4],v[0],v[1]))
+            if k=='T' and s[7] in SUMMITS and s[1].strip():
+                out.append((x,y,2,int(s[15]) if s[15] else NO_HEIGHT,s[1]))
+    return out
 
 
 def uvar(n):
@@ -197,11 +210,8 @@ def build(cache,out,step,sidings,dem):
             places=[p for p in names if grid(p) in selected]
             xy=[coords[i] for e in subset for i in e];xs,ys=zip(*xy)
             extent=(min(xs)-18000,min(ys)-18000,max(xs)+18000,max(ys)+18000)
-        geo,nt,nv=graph_blob(coords,subset);raw=bytearray();nn=0
-        for x,y,k,r,s in places:
-            text=display(s)
-            if text:raw.extend(struct.pack('<iiBBBB',x,y,k,r,len(text),0)+text);nn+=1
-        lab=block(raw);rel=shade(dem,extent,step) if dem else b''
+        geo,nt,nv=graph_blob(coords,subset);lab,nn=label_blob(places)
+        rel=shade(dem,extent,step) if dem else b''
         dest=out/(name+'.chm');tmp=dest.with_suffix('.tmp')
         tmp.write_bytes(HEADER.pack(b'CHM1',nt,nv,len(subset),nn,len(geo),len(lab),len(rel))+geo+lab+rel);tmp.replace(dest)
         report[name]=dict(bytes=dest.stat().st_size,graph_bytes=len(geo),labels_bytes=len(lab),relief_bytes=len(rel),

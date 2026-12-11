@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Bake portrait pages on the reference railway, in both travel directions."""
+"""Build the device route data. --reference-pages renders the host-only visual target."""
 import itertools
 import math
 import multiprocessing
@@ -103,10 +103,10 @@ def source_card(schedule):
             font.draw(im,(28,y),line);y+=h+3
         y+=5
     para('Map sources',True);y+=16
-    para('Railways and stations',True)
+    para('Railways, stations and water',True)
     para('© OpenStreetMap contributors. Open Database License 1.0.')
     para('openstreetmap.org/copyright')
-    para('Places, lakes and summits',True)
+    para('Places and summits',True)
     para('GeoNames · CC BY 4.0. Swiss names and spot heights selected and projected.')
     para('geonames.org  ·  creativecommons.org/licenses/by/4.0/')
     para('Relief and contours',True)
@@ -158,18 +158,28 @@ def main():
                 raw=zlib.decompress(blob)
                 img=Image.frombytes('1',(960,540),raw,'raw','1;I').transpose(Image.Transpose.ROTATE_270)
                 preview(img,EXAMPLE/('portrait-overview.png' if i==0 else 'portrait-mountains.png' if i==scenery_sample else 'portrait-walensee.png'))
+    parts=assets(at,trip,start);parts.update(PRT2=records('<iiffffiII',index),IMGS=images)
+    if (HERE/'travel.bin').is_file():field_pages(parts)
+    write(HERE/'book-reference.bin',parts)
+    print(len(index),'host reference pages;',len(images),'compressed page bytes')
+
+def assets(at,trip,start):
     parts={k:at.parts[k] for k in ('META','PROJ','VERT','EDGE','BINS','EIDS')}
     parts.update(PATH=records('<fff',((x,y,s) for (x,y),s in zip(trip.points,trip.s))),DEMO=records('<f',[(start,)]),
-                 RIDX=records('<II',sorted((edge,i) for i,edge in enumerate(trip.edges))),
-                 PRT2=records('<iiffffiII',index),IMGS=images)
+                 RIDX=records('<II',sorted((edge,i) for i,edge in enumerate(trip.edges))))
     parts['SCHD']=(EXAMPLE/'rides'/'corridor.rdt').read_bytes()
-    parts['INFO']=source_card(parts['SCHD'])
-    fonts(parts)
-    if (HERE/'travel.bin').is_file():field_pages(parts)
-    write(HERE/'book.bin',parts)
-    size=(HERE/'book.bin').stat().st_size
-    print(len(index),'pages;',len(images),'compressed page bytes;',size,'book bytes')
-    assert size+512*1024<0x640000,'application slot budget'
+    parts['INFO']=source_card(parts['SCHD']);fonts(parts)
+    return parts
+
+def device_book():
+    from types import SimpleNamespace
+    global render
+    render=SimpleNamespace(small=Font('Spleen16'),large=Font('Spleen24'))
+    at=Atlas(EXAMPLE/'trip.atlas');trip=Trip(at)
+    start=next(trip.chainage(x,y,range(len(trip.edges))) for x,y,k,_,name in at.labels if k==0 and name=='Murg')-600
+    write(HERE/'book.bin',assets(at,trip,start))
+    print('Route, timetable, fonts and sources:',(HERE/'book.bin').stat().st_size,'bytes')
+
 def field_pages(parts):
     # Keep every cruise and terrain page. Keep one close-up in each 16 km band in each direction.
     fmt=struct.Struct('<iiffffiII');rows=list(fmt.iter_unpack(parts['PRT2']));choice={}
@@ -193,9 +203,10 @@ def update_sources():
         k,off,length,crc=DIR.unpack_from(data,HEADER.size+DIR.size*i);chunk=data[off:off+length]
         assert len(chunk)==length and zlib.crc32(chunk)==crc;parts[k.decode()]=chunk
     parts['INFO']=source_card(parts['SCHD'])
-    if (HERE/'travel.bin').is_file():field_pages(parts)
     write(path,parts)
 
 if __name__=='__main__':
     if sys.argv[1:]==['--sources-only']:update_sources()
-    else:main()
+    elif sys.argv[1:]==['--reference-pages']:main()
+    elif not sys.argv[1:]:device_book()
+    else:raise SystemExit('Use --reference-pages, --sources-only, or no arguments.')

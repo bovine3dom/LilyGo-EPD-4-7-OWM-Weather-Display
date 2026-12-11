@@ -41,7 +41,7 @@ public:
         vert=lookup("VERT","ZVRT",700000);edges=lookup("EDGE","ZEDG",800000);bins=section("BINS");refs=lookup("EIDS","ZIDS",500000);proj=section("PROJ");
         route=section("PATH");pages=section("PRT2");images=section("IMGS");font=section("FONT");demo=section("DEMO");ridx=section("RIDX");
         size_t n=vert.len/8,m=edges.len/9;
-        if(!n || !m || !bins.len || !refs.len || !images.len || route.len<24 || pages.len<72 || pages.len%36 || ridx.len/8+1!=route.len/12 || font.len!=95*16 || demo.len!=4 || proj.len!=32)return false;
+        if(!n || !m || !bins.len || !refs.len || route.len<24 || bool(pages.len)!=bool(images.len) || pages.len%sizeof(Page) || ridx.len/8+1!=route.len/12 || font.len!=95*16 || demo.len!=4 || proj.len!=32)return false;
         offsets=(uint32_t*)ps_calloc(n+1,4);adj=(uint32_t*)ps_malloc(2*m*4);auto fill=(uint32_t*)ps_malloc(n*4);
         routeBits=(uint8_t*)ps_calloc((m+7)/8,1);
         if(!offsets || !adj || !fill || !routeBits){free(fill);return false;}
@@ -69,8 +69,8 @@ public:
         }
     }
     field::V project(double lon,double lat) const{return {float((lon-val<double>(proj.p))*val<double>(proj.p+16)),float((lat-val<double>(proj.p+8))*val<double>(proj.p+24))};}
-    Page page(int i) const{return val<Page>(pages.p+sizeof(Page)*i);}
-    bool load(int i,uint8_t* base) const{auto p=page(i);return p.off<=images.len && p.len<=images.len-p.off &&
+    Page page(int i) const{return unsigned(i)<pages.len/sizeof(Page)?val<Page>(pages.p+sizeof(Page)*i):Page{};}
+    bool load(int i,uint8_t* base) const{auto p=page(i);return p.len && p.off<=images.len && p.len<=images.len-p.off &&
         tinfl_decompress_mem_to_mem(base,field::Plane,images.p+p.off,p.len,TINFL_FLAG_PARSE_ZLIB_HEADER)==field::Plane;}
     Location locate(field::Pose pose,int lastDir,float radius=110) const {
         Location out{-1,lastDir};float best=radius*radius;

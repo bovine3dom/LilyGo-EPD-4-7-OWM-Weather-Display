@@ -3,8 +3,8 @@
 #include <cstdint>
 namespace badge {
 enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest};
-enum class Choice {Rail,Overview,Terrain,Trip,Trains,History,Reset,BatteryTest,Sources,Power,Dim,Bright,Count};
-enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff};
+enum class Choice {Rail,Overview,Terrain,Replay,Trip,Trains,History,Reset,BatteryTest,Sources,Power,Dim,Bright,Count};
+enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff,ToggleReplay};
 enum class Notice {None,Saved,Empty,Failed};
 inline bool mapView(View v){return v==View::Rail || v==View::Terrain || v==View::Overview;}
 struct Navigation {
@@ -45,7 +45,7 @@ struct Navigation {
         if(duration<Hold){focus=Choice((unsigned(focus)+1)%unsigned(Choice::Count));return Act::None;}
         switch(focus){
             case Choice::Rail:enter(View::Rail);break;case Choice::Overview:enter(View::Overview);break;
-            case Choice::Terrain:enter(View::Terrain);break;case Choice::Trip:enter(View::Trip);break;
+            case Choice::Terrain:enter(View::Terrain);break;case Choice::Replay:enter(lastMap);return Act::ToggleReplay;case Choice::Trip:enter(View::Trip);break;
             case Choice::Trains:enter(View::Trains);return Act::ListTrains;
             case Choice::History:enter(View::History);break;
             case Choice::Reset:enter(View::Confirm);confirmAt=now;break;

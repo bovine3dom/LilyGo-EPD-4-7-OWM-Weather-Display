@@ -20,9 +20,10 @@ def compress(directory):
         return parts
     src=directory/'book.bin';dst=directory/'book_flash.bin'
     parts=sections(src)
+    for tag in ('IMGS','PRT2'):parts.pop(tag,None)  # Host-only visual references.
     for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','ZIDS')]:
         raw=parts.pop(original);parts[packed]=struct.pack('<I',len(raw))+zlib.compress(raw,9)
-    # Preserve the timestamp on incremental builds and keep every original map pixel.
+    # Preserve the timestamp on incremental builds.
     if dst.exists() and sections(dst)==parts:return
     write(dst,parts)
 

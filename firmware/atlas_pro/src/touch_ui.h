@@ -6,7 +6,7 @@
 namespace badge {
 struct HitRect {int x,y,w,h;bool hit(int a,int b)const{return a>=x && a<x+w && b>=y && b<y+h;}};
 inline constexpr HitRect Less{316,32,58,60},More{450,32,58,60},Back{446,32,62,60},Keep{32,673,216,70},SaveButton{268,673,240,70};
-inline constexpr int RowY[]={145,205,265,351,411,471,531,619,679,739};
+inline constexpr int RowY[]={145,201,257,313,404,460,516,572,662,718,774};
 static_assert(sizeof(RowY)/sizeof(*RowY)==unsigned(Choice::Dim));
 inline HitRect menuRow(unsigned i){return {30,RowY[i],480,56};}
 inline constexpr HitRect TestStop{374,864,134,64};
