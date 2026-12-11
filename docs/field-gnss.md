@@ -105,6 +105,20 @@ The [laptop runner](../tools/field_atlas/gnss_ab.py) uses four pre-staged app-on
 
 These are repeated **warm starts**. A consistently poorer middle arm gives a reason to compare the intervening builds. Three similar arms under open sky leave a sensitivity problem in marginal reception as a separate question.
 
+### Locarno lakeside, 11 December 2026
+
+The laptop completed the three stationary five-minute observations on USB. It restored the starting app and received its live-map startup message. Each arm used its own boot clock and passed the stream checks.
+
+| Image | Reports with a measured fix | First measured report | Longest continuous observed fix |
+| --- | ---: | ---: | ---: |
+| Archived 16:19 (`200b4a34`), first | 60 / 60 | 5.02 s | 294.9 s |
+| Signal-logging map (`bcb0afb3`) | 60 / 60 | 5.02 s | 295.0 s |
+| Archived 16:19 (`200b4a34`), repeat | 59 / 59 | 5.02 s | 290.1 s |
+
+All three arms used a median of 13 satellites and recorded zero checksum errors. The middle image also reported its first measured receiver epoch at **2.751 s**, during the splash. In 59 RF samples the median fourth satellite was **33 dB-Hz**; a median of **11** satellites reached 25 dB-Hz. The frontlight stayed at zero. The panel counter advanced from 3 to 39. The [RF summary tool](../tools/field_atlas/gnss_arm_rf.py) reads the completed arm and the laptop's serial log. It uses the badge millisecond counter for its five-minute window. Run `python3 gnss_arm_rf.py locarno-20261211-aba current` on the logging laptop.
+
+The earlier IR26 log gives a separate weak-signal case on the same signal-logging image. A timetable replay, with a 90-second guard around mapped portals, assigned 454 samples to surface track. Only 65 had a measured fix. The median count at 25 dB-Hz was **2**; half the samples had fewer than four reported signals. The surface classification is a route estimate. Both images worked at the lake. To test sensitivity in the carriage, compare the live map and a static menu at the same seat, orientation and power settings. Record RF and actual panel frames across the change.
+
 ## References
 
 - [LilyGO H752-01 GPS wiring](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md) and [board quick start](https://wiki.lilygo.cc/products/t5-series/t5-e-paper-s3-pro/quick-start.html).

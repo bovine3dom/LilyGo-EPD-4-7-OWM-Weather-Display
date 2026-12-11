@@ -6,6 +6,7 @@ import tempfile
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/field_atlas'))
 from gnss_ab import measure,records,sequence,BUDGET
+from gnss_arm_rf import levels
 
 def gga(epoch,q=1):
     return f'GNSS baud=9600 rail=1 bytes=90 valid=9 bad=0 rmc=1 gga={epoch} fix=3 used=5 view=11 q={q} age_ms=200'
@@ -21,6 +22,13 @@ class Stationary(unittest.TestCase):
         self.assertIn('missing boot clock',measure(points[1:],40)['issues'])
         self.assertIn('log gap',measure(points[:6],40)['issues'])
         self.assertIn('second boot',measure(log([1]*60)+[(1299,'POWER boot=deadbeef reset=0 resumes=0 uptime_ms=1000')])['issues'])
+    def test_rf_window(self):
+        def line(ms,fourth,groups='01'):return f'RF ms={ms} fourth={fourth} ge25=7 groups={groups} usb=1 light=0 frames={ms//1000}'
+        points=[s for _,s in log([])]+['RFEDGE ms=900 q=6','RFEDGE ms=1700 q=1',line(5000,33),line(5000,33),
+              line(10000,-1),line(15000,-1,'00'),line(20000,31),line(301000,45),'POWER boot=deadbeef reset=0 resumes=0 uptime_ms=0',line(900,40)]
+        r=levels(enumerate(points),'12345678');self.assertEqual((r['reports'],r['with_satellite_report'],r['fewer_than_four'],r['median_fourth_dbhz']),(4,3,1,32))
+        self.assertEqual((r['first_measured_edge_ms'],r['median_at_least_25_dbhz'],r['frames_first'],r['frames_last']),(1700,7,5,20))
+        self.assertIsNone(levels(log([1]*60),'12345678'))
     def test_framed_laptop_log(self):
         with tempfile.TemporaryDirectory() as d:
             f=Path(d)/'serial.log'
