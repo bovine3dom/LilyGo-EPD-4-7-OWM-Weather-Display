@@ -5,6 +5,8 @@
 
 ## Map and GPS replay build
 
+The laptop installed and verified **`davos-log-20261211-7087eae6`** on 11 December 2026 at **16:31:38 UTC**. Source: `d8210c1bb7fd90a67196de68d58cee022f937934`. App SHA-256: `7087eae61232bcd0929ac5c2c0f626682e6298e6d32bf63bcde0783da8e447e8`. The image uses **6,550,768 bytes** and leaves **2,832 bytes** in `app0`. The badge loaded 22 timetables and 446 fine terrain tiles. It verified that the entire second slot was erased before it started the [offline ride log](../../docs/offline-flight.md). The first USB export contained 18 records, including 13 GPS fixes. All 18 passed their checksum checks. After the export, the badge restarted and continued the same log. A second check found 80 records and a valid GPS record at the end.
+
 **Main menu → GPS replay** switches the position source. Both sources use the same railway map, tracker and offline timetable. See the [map comparison, data sizes and coverage](../../examples/field-atlas/switzerland/README.md#explore-the-scenery).
 
 The laptop installed **`junctions-20261211-a94e290a`** on 11 December 2026 at **15:50:56 UTC**. The app hash matched after the write. Source: `852fd74b6a3473739169a047368cb1081b1dab12`. App SHA-256: `a94e290a09aaa239f4ce90585014e82120573d38c814b2e26ab290c112e56a12`. The image uses **6,552,896 bytes** and leaves **704 bytes** in the app slot. The badge loaded 22 timetable sections, passed both font checks and drew the live map. The [shared-track picker](../../docs/rail-fusion.md#find-trains-on-shared-track) searches nearby sections from the measured ride history. Send `y` to read its choices over serial. On the northbound IC21, the first measured fix at 15:58:18 UTC selected the Gotthard north table. Its local guess was IR46 2430. The picker also offered IC21 684 to Basel SBB. The rider selected it 10.2 seconds after the last measured fix. The badge switched to the base-tunnel timetable and continued its scheduled motion during the signal gap.
@@ -79,7 +81,7 @@ During ambiguity, Trip details shows how many services fit. [This express replay
 
 [Reset trip](../../examples/field-atlas/zurich-chur/rides/reset-trip.png) writes one summary to the existing NVS partition and reads it back before clearing the counters. A failed save keeps the ride open. On the ninth save the new summary replaces the oldest. [Saved rides](../../examples/field-atlas/zurich-chur/rides/saved-ride.png) shows the archive. To export it, send `j` over serial. Pass the captured text to `python3 tools/ridebook/export_rides.py < serial.txt > rides.json`. Keep the file private: it contains station names and times.
 
-BOOT light sleep keeps the open ride, selected train and camera in RAM. The marker coasts along the known railway from the last measured motion. A fresh GPS fix replaces the estimate. Sleep time counts as a GPS gap. A cold start begins a new ride. **Power off** first commits and reads back the current ride summary in flash. A failed save keeps the ride open. The recorder keeps per-fix data in RAM. The build uses internal flash and works without an SD card. See the [data and test notes](../../docs/offline-rides.md).
+BOOT light sleep keeps the open ride, selected train and camera in RAM. The marker coasts along the known railway from the last measured motion. A fresh GPS fix replaces the estimate. Sleep time counts as a GPS gap. A cold start begins a new ride. **Power off** first commits and reads back the current ride summary in flash. A failed save keeps the ride open. The trip summary uses data in RAM. The [offline ride log](../../docs/offline-flight.md) separately saves sampled fixes, forecast errors, receiver signal, service choices and station events in internal flash. See the [data and test notes](../../docs/offline-rides.md).
 
 ### Battery time
 
@@ -107,7 +109,7 @@ Serial controls: `w` GPS replay switch, `v` read-only flash and panel report, `m
 
 ## Storage
 
-The application contains route geometry, fonts, timetables, lake polygons and elevation tiles. The separate fine map uses the data partition at `0xc90000`. NVS retains preferences, trips and battery measurements. The second application slot stays available for recovery.
+The application contains route geometry, fonts, timetables, lake polygons and elevation tiles. The separate fine map uses the data partition at `0xc90000`. NVS retains preferences, trips and battery measurements. The optional [ride recorder](../../docs/offline-flight.md) uses the last 4 MiB of the second application slot. Export the log before using that slot for a recovery image.
 
 ### Previous scenery edition
 

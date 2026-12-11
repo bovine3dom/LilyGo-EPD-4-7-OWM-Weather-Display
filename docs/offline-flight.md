@@ -1,0 +1,44 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Record a day on the railway
+
+Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leave it awake for the sections you want to measure. A train selection records the rider’s stated service. At a transfer, **Reset trip** saves the summary and marks the start of the next ride. BOOT sleep pauses sampling. The next wake continues the log. The badge can record without USB, a network connection or an SD card.
+
+## Storage and consent
+
+The H752 flash layout has two 6.25 MiB application slots. The running image and USB upgrades use `app0`. Fine terrain occupies 3,538,885 bytes of the separate 3,538,944-byte data partition. The optional recorder uses the last 4 MiB of `app1`. The log stays in this space after export. Export before an OTA update, a partition change or a full-chip erase.
+
+Connect USB and send lowercase `l` on the serial console. This checks the running and boot slots, the physical layout and the contents of `app1`. `erased-disabled` means the entire inactive slot is erased. With the rider's consent, send uppercase `L`. The badge checks the entire slot again and writes a header. An occupied slot stays intact. A header from this recorder lets the badge resume automatically after a restart. Send `l` to read the record count and the last record's CRC result. The recorder has no flash erase command.
+
+The log holds **52,377 records of 80 bytes**. Each record has a CRC. A power cut can interrupt one write. The next boot continues after an interrupted record. At capacity, all existing records stay in place. The number of hours depends on GPS availability, signal changes and station events. BOOT sleep between rides saves space and battery.
+
+## Use the observations
+
+Each record has a boot ID, device time in milliseconds and a type. GPS coordinates use the map's metric grid. The `PROJ` section in the matching map gives its origin and scales. Speeds use tenths of a metre per second. An unavailable speed has value −1. A run number in the log is a local table index. Use its section and original service date to recover the public train number. Use the boot fingerprint to select the matching build.
+
+| Type | Contents |
+| --- | --- |
+| 1 | Sampled receiver epoch: raw position, receiver time, accuracy, Doppler speed and course, measured track projection and its section. The prior chain, speed, delay and spread come from the timetable model *before* this epoch entered the ride recorder. Epochs are at least 2.5 seconds apart. |
+| 2 | Receiver signal counts, fourth signal strength, solution quality and number used. Also contains the display estimate at that time. The badge samples at 10-second intervals or at a quality change seen by the five-second radio sampler. A type 2 position is a display output. |
+| 3 | Boot or arming marker. The `x` and `y` bytes hold the first eight ELF fingerprint bytes. |
+| 4 / 5 | Rider selection or return to automatic matching / completed trip reset. |
+| 6 | Measured station event. The station and UTC come from the recorder. Flag `16` marks departure. |
+| 7 / 8 | Up to three ranked service alternatives from the active table / nearby tables. `x` is the zero-based rank order and `y` is the fit score. The count includes all candidates. The badge saves a changed set at most every 12 seconds and a stable set at most once per minute when queried. |
+
+Flags `1`, `2`, `4` and `8` indicate rider selection, confirmation by observations, a rider selection between local tables, and station display mode. On type 1, flag `16` means aligned GPS. On type 2, `32`, `64` and `128` indicate an available timetable prediction, a supported model speed and predicted platform dwell. A place ID in a sampled fix describes the recorder before that fix. Use type 6 for measured arrival or departure. Compare type 1 observations with earlier forecasts. Use the rider’s service choice as a reference label for a blind replay. A predicted platform stop contributes zero measured dwell.
+
+## Export after the ride
+
+Save the open ride summary first if you want to keep it. The USB flash read resets the badge. On the connected Linux laptop, run the [read-only export utility](../tools/field_atlas/pull_flight_local.py). It locks the flash operation, checks the board and partition layout, reads the log and restarts the serial logger. Choose a new private file. The original stays on the badge.
+
+```sh
+python3 ~/.cache/lily-atlas-helper/pull_flight_local.py davos.ride
+```
+
+On the development machine, decode the file with the [CSV reader](../tools/ridebook/decode_flight.py):
+
+```sh
+umask 077
+python3 tools/ridebook/decode_flight.py davos.ride > davos.csv
+```
+
+The output contains precise locations and times. Keep the binary capture and CSV in private storage. The decoder reports the index of a damaged record and continues with subsequent records.
