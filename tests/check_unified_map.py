@@ -26,6 +26,7 @@ def run(tmp):
     test('rail-display','test_rail_display.cpp',[])
     test('wide-network','test_wide_network.cpp',[])
     test('offline-log','test_ride_flight.cpp',[])
+    test('sd-layout','test_card_layout.cpp',[])
     test('gnss','test_gnss_health.cpp',[])
     raw=tmp/'casic.ride';test('raw-gnss','test_gnss_raw.cpp',[raw])
     subprocess.run([sys.executable,'tests/test_raw_gnss.py'],cwd=ROOT,env=dict(os.environ,RAW_GNSS_FIXTURE=str(raw)),check=True)

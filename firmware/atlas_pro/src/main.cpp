@@ -36,6 +36,7 @@
 #include "../../common/h752_charge.h"
 #include "trial_store.h"
 #include "trial_radios.h"
+#include "card_probe.h"
 #include "trial_map.h"
 #include "trial_schedule.h"
 #ifdef H752_CODEC_PROBE
@@ -582,6 +583,12 @@ bool touchInput(uint32_t now){
     }
     return true;
 }
+bool sdChecked=false;uint32_t sdAt=0;
+void checkCard(uint32_t now){
+    if(!ready || testOwns || lowPower || !rail || bench.phase!=badge::Bench::Idle || h752::supply(battery)!=h752::Supply::Usb ||
+       rxProbe.survey.busy() || ui.waiting() || (sdChecked && now-sdAt<15000))return;
+    sdChecked=true;sdAt=now;badge::card::probe();
+}
 void input(uint32_t now){
     if(boot.sample(digitalRead(0)==LOW,now)){sleepNow();return;}
     if(touchInput(now) || ui.waiting())return;
@@ -605,6 +612,7 @@ void input(uint32_t now){
         case 'm':nav.focus=badge::Choice::Rail;selectView(View::Menu);break;
         case 'j':badge::exportRides();break;
         case 'y':if(ready && !testOwns)junctionReport(now);break;
+        case 's':checkCard(now);break;
         case 'l':if(ready && !testOwns)flightStatus(false);break;
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
         case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
@@ -949,7 +957,7 @@ void loop(){uint32_t now=millis();if(ready){
     if(ready){
         if(testOwns){trialUart(now);trialStep(now);}
         else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));if(!ui.waiting())junctionVote(now);}
-        now=millis();
+        now=millis();if(!sdChecked && now>=25000)checkCard(now);
 #ifdef H752_CODEC_PROBE
         codec.tick(now,h752::supply(battery)==h752::Supply::Usb,!testOwns && !lowPower && !ui.waiting() && !replay.active() && bench.phase==badge::Bench::Idle);
 #endif
