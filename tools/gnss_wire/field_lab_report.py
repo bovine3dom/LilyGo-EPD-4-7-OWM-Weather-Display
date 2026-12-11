@@ -15,7 +15,7 @@ from recent_receiver import records
 
 class LabReport:
     def __init__(self):
-        self.parts={};self.groups=defaultdict(dict);self.nav=Counter();self.stage={};self.completed=[];self.last_gnss={};self.quality={};self.boot=None
+        self.parts={};self.groups=defaultdict(dict);self.nav=Counter();self.stage={};self.saved={};self.completed=[];self.last_gnss={};self.quality={};self.boot=None
         self.bad=self.incomplete=self.raw=self.distances=self.geometries=self.orbit_rows=self.moving_residual=self.same_reference=self.residual_comparisons=0
         self.max_ch=0;self.matched=Counter();self.prev={};self.latest={};self.samples=Counter()
     def data(self,f):
@@ -74,20 +74,22 @@ class LabReport:
                 if len(changes)>=2:self.residual_comparisons+=1;self.moving_residual+=max(changes)-min(changes)>0.1
     def line(self,t,line):
         label,_,rest=line.partition(' ')
-        if label not in ('RXLABDATA','GNSS','RXLAB','RF','RFEDGE','POWER'):return
+        if label not in ('RXLABDATA','GNSS','RXLAB','RXLABSAVE','RF','RFEDGE','POWER'):return
         v=dict(re.findall(r'(\w+)=([^ ]+)',rest))
         try:
             if label=='POWER' and 'boot' in v:self.boot=v['boot']
             elif label in ('RF','RFEDGE'):self.quality[self.boot]=(int(v['ms']),int(v['q']))
             elif label=='GNSS' and 'baud' in v:self.last_gnss={k:int(v[k]) for k in ('fix','q','used','bad','rail')}
             elif label=='RXLABDATA':self.boot=v['boot'];self.data(v)
+            elif label=='RXLABSAVE' and 'boot' in v:
+                self.saved={k:int(v[k]) for k in ('ms','complete','ctrl','ranges','valid_pr','geom')};self.saved['fixed_over_seen']=v['fixed']
             elif label=='RXLAB':
                 self.stage={k:v[k] for k in ('stage','event','gg','fixed','rates','ranges','valid_pr','geom','ctrl','crc','partial','layout','try','dirty','done')}
                 if v['event'] in ('fixed-test-restored','partial-test-restored','recovered'):
                     self.completed.append(dict(self.stage,unix=int(t)))
         except (ValueError,KeyError,struct.error):self.bad+=1
     def result(self):
-        return dict(latest_gnss=self.last_gnss,stage=self.stage,finished_tests=self.completed,packets=dict(self.nav),raw_range_frames=self.raw,
+        return dict(latest_gnss=self.last_gnss,stage=self.stage,saved_test=self.saved,finished_tests=self.completed,packets=dict(self.nav),raw_range_frames=self.raw,
                     flagged_numeric_pseudoranges=self.distances,geometry_frames=self.geometries,same_tick=dict(self.matched),solutions_by_nearby_gga=dict(self.samples),
                     latest_tuple=self.latest,max_orbit_channels=self.max_ch,held_reference_comparisons=self.same_reference,comparable_residual_pairs=self.residual_comparisons,
                     changing_residual_pairs=self.moving_residual,incomplete_chunks=self.incomplete+len(self.parts),malformed=self.bad)

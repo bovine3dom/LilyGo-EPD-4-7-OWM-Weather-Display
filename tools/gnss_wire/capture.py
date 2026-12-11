@@ -31,7 +31,7 @@ def report(data):
     if len(data)<9+h.size:raise ValueError('capture header')
     n,over,frame,drop,*offset=h.unpack_from(data,9);raw=data[9+h.size:-8]
     if n!=len(raw) or n>65536 or not data.endswith(END) or offset!=sorted(offset) or offset[-1]>n:raise ValueError('incomplete capture')
-    out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ports={},ranges=[],svpos_frames=0)
+    out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ports={},port_rows=defaultdict(list),gga_by_phase=defaultdict(Counter),ranges=[],svpos_frames=0)
     frames=defaultdict(Counter);nmea=bad_nmea=bad_sync=bad_sum=0;i=0
     while i<n:
         phase=phases[bisect_right(offset,i)]
@@ -44,7 +44,7 @@ def report(data):
             if g==5 and len(p)==4:k+=f' for {p[0]:02x}/{p[1]:02x}'
             frames[phase][k]+=1
             if (g,m,size)==(6,0,8):
-                port,mask,mode,baud=struct.unpack('<BBHI',p);out['ports'][phase]=dict(port=port,mask=mask,mode=mode,baud=baud)
+                port,mask,mode,baud=struct.unpack('<BBHI',p);row=dict(port=port,mask=mask,mode=mode,baud=baud);out['ports'][phase]=row;out['port_rows'][phase].append(row)
             if g==6 and m==1 and size and size%4==0:
                 for c,d,rate in struct.iter_unpack('<BBH',p):
                     key=f'{c:02x}/{d:02x}';out['rates'][key]=rate;out['tables'][phase][key]=rate
@@ -74,7 +74,7 @@ def report(data):
                 for c in m[1]:v^=c
                 if v!=int(m[2],16):bad_nmea+=1;i+=1;continue
                 nmea+=1;i+=len(m[0]);f=m[1].decode('ascii',errors='replace').split(',');kind=f[0][-3:]
-                if kind=='GGA' and len(f)>6:out['gga_quality'][f[6]]+=1
+                if kind=='GGA' and len(f)>6:out['gga_quality'][f[6]]+=1;out['gga_by_phase'][phase][f[6]]+=1
                 if kind=='GSV':out['gsv'][phase]+=1
                 if kind=='TXT':
                     for tok in f[4:]:
@@ -83,9 +83,10 @@ def report(data):
                 continue
         i+=1
     if phases==FAST:
-        initial=out['ports'].get('initial-port',{});fast=out['ports'].get('fast-port',{});final=out['ports'].get('final-port',{})
-        out['fast_verified']=initial.get('baud')==9600 and fast==dict(initial,baud=38400)
-        out['port_restored']=initial.get('baud')==9600 and final==initial
+        def ports(phase):return sorted((r['port'],r['mask'],r['mode'],r['baud']) for r in out['port_rows'].get(phase,[]))
+        initial=ports('initial-port');fast=ports('fast-port');final=ports('final-port')
+        out['fast_verified']=len(initial)==len(fast) and initial!=fast and all(a==b or (a[:3]==b[:3] and (a[3],b[3])==(9600,38400)) for a,b in zip(initial,fast))
+        out['port_restored']=any(r[3]==9600 for r in initial) and final==initial
     if phases==QUIET:
         initial=out['tables'].get('initial-table',{});final=out['tables'].get('final-table',{})
         out['rates_restored']=len(initial)>=4 and initial==final

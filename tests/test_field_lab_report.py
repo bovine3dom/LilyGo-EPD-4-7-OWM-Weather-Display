@@ -22,6 +22,7 @@ class FieldReport(unittest.TestCase):
         out=r.result();self.assertEqual(out['same_tick'],{'gps':3});self.assertEqual(out['solutions_by_nearby_gga'],{'gps:q0:sol3':3})
         self.assertEqual((out['comparable_residual_pairs'],out['changing_residual_pairs'],out['flagged_numeric_pseudoranges']),(2,1,0));self.assertEqual(out['malformed'],0)
         self.assertNotIn('5473462',json.dumps(out))
+        r.line(8,'RXLABSAVE boot=01 ms=44000 complete=1 ctrl=3 ranges=0 valid_pr=0 geom=0 fixed=3/3,7/7,7/7');self.assertEqual(r.result()['saved_test']['fixed_over_seen'],'3/3,7/7,7/7')
     def test_unknown_reference_and_chunks(self):
         r=LabReport();self.tuple(r,1000,1000);self.tuple(r,3000,2000,state=2);self.data(r,4000,'sol',bytearray(72),take=0)
         p=bytearray(80);p[11]=2;p[46]=1;p[78]=1;struct.pack_into('<d',p,16,22200000.4);struct.pack_into('<d',p,48,float('nan'));self.data(r,4000,'ranges',p)

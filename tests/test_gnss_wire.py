@@ -34,12 +34,13 @@ class Wire(unittest.TestCase):
         self.assertFalse(c.acquiring([*rf,waiting],120))
         batched=rf.copy();batched[6]=(batched[7][0],batched[6][1]);self.assertTrue(c.acquiring(sorted([*batched,waiting]),78))
     def test_fast_port_readback(self):
-        def port(baud,mask=0x33):return cas(6,0,struct.pack('<BBHI',0,mask,0x8c0,baud))
-        def check(final):
+        def port(baud,mask=0x33,id=0):return cas(6,0,struct.pack('<BBHI',id,mask,0x8c0,baud))
+        secondary=port(115200,7,1)
+        def check(final,other=secondary):
             rows=[b'']*len(c.FAST)
-            for k,v in [('initial-port',port(9600)),('fast-port',port(38400)),('final-port',final)]:rows[c.FAST.index(k)]=v
+            for k,v in [('initial-port',port(9600)+secondary),('fast-port',secondary+port(38400)),('final-port',other+final)]:rows[c.FAST.index(k)]=v
             return c.report(wire(b''.join(rows),[sum(map(len,rows[:j])) for j in range(1,len(rows))],b'3'))
-        good=check(port(9600));self.assertTrue(good['fast_verified'] and good['port_restored']);self.assertFalse(check(port(9600,0x23))['port_restored'])
+        good=check(port(9600));self.assertTrue(good['fast_verified'] and good['port_restored']);self.assertFalse(check(port(9600,0x23))['port_restored']);self.assertFalse(check(port(9600),port(115200,3,1))['port_restored'])
     def test_rates_and_private_sentences(self):
         def table(gsv):return b''.join(cas(6,1,struct.pack('<BBH',a,b,k)) for a,b,k in [(3,16,0),(3,17,0),(1,32,0),(78,3,gsv)])
         def nmea(s):
