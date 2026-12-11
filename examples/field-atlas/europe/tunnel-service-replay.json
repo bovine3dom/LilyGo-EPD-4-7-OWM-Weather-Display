@@ -1,0 +1,98 @@
+{
+  "inputs": {
+    "gb-planar-261210.zip": "c2f287c71dc0c62b7a66309c3102d91e77436ddab574c6f89e97d396f0e1042a",
+    "edges.bin": "09c1d08aa9edb258ea7ea2e48521e5d8cab05e9a24607c9e6d6ba4389e8e723c",
+    "travel.bin": "b6c369e2d841ddc16796321bba03bb5c0ddd8b88f8b4e5033f58a051f4a253c4",
+    "swiss.bin": "9e77b29655f39d4ee3030964ce20cca8af96313f84452c668af219c2868b4378"
+  },
+  "evidence": "Real dated trains and mapped rail tunnels. Initial position, delay and RF observations are simulated for all cases in this file.",
+  "field_service_date": 20261213,
+  "field": [
+    {
+      "service": "IC 633",
+      "section": "Ponente",
+      "after": "Genova Piazza Principe",
+      "bearing_known": true,
+      "synthetic_pairs": 5,
+      "dated_candidates": 1,
+      "target_pairs": 5,
+      "max_pairs": 5,
+      "same_pair_count": 1,
+      "fully_covered": 1,
+      "preference": null
+    },
+    {
+      "service": "IC 633",
+      "section": "Ponente",
+      "after": "Savona",
+      "bearing_known": true,
+      "synthetic_pairs": 5,
+      "dated_candidates": 2,
+      "target_pairs": 5,
+      "max_pairs": 5,
+      "same_pair_count": 1,
+      "fully_covered": 2,
+      "preference": "IC 633"
+    },
+    {
+      "service": "IC 633",
+      "section": "Ponente",
+      "after": "Savona",
+      "bearing_known": false,
+      "synthetic_pairs": 5,
+      "dated_candidates": 4,
+      "target_pairs": 5,
+      "max_pairs": 5,
+      "same_pair_count": 1,
+      "fully_covered": 3,
+      "preference": null
+    },
+    {
+      "service": "C13 881207",
+      "section": "Cote dAzur",
+      "after": "Nice-Ville",
+      "bearing_known": true,
+      "synthetic_pairs": 3,
+      "dated_candidates": 4,
+      "target_pairs": 3,
+      "max_pairs": 3,
+      "same_pair_count": 1,
+      "fully_covered": 4,
+      "preference": "C13 881207"
+    },
+    {
+      "service": "C13 881207",
+      "section": "Cote dAzur",
+      "after": "Nice Riquier",
+      "bearing_known": true,
+      "synthetic_pairs": 2,
+      "dated_candidates": 4,
+      "target_pairs": 2,
+      "max_pairs": 2,
+      "same_pair_count": 3,
+      "fully_covered": 4,
+      "preference": null
+    }
+  ],
+  "uk": {
+    "service_date": "2026-12-11",
+    "source": "Planar Network GB GTFS + Geofabrik Britain and Ireland rail, December 2026",
+    "section": "Sheffield to Chinley through all eight control stations",
+    "bore_lengths_m": [
+      5679,
+      3385
+    ],
+    "dated_sheffield_departures": 362,
+    "synthetic_two_fade_tests": 18,
+    "preferences": 0,
+    "abstentions": 18,
+    "tests_with_multiple_explanations": 10,
+    "example": {
+      "label": "NT615200",
+      "eligible": 34,
+      "covered": 2,
+      "with_two_pairs": 2,
+      "preferred": false
+    }
+  }
+}

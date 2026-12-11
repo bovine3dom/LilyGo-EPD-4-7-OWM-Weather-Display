@@ -41,11 +41,36 @@ For IR26 2319 on this date, Schwyz → Brunnen and Flüelen → Altdorf UR → E
 
 Run [rail_shadows.py](../tools/ridebook/rail_shadows.py) with the service date, train label, serial JSONL and `--boot`. Use the same `--line` options as the portal tool. The replay uses the badge's live RF reports. Private ride logs stay on the host.
 
-On the southbound IR26 test, the calculated summit tunnel interval was **12:51:12–13:00:44 CET**. With 60 seconds removed from each end, **90 reports listed 16–18 vehicles**. Five reported zero positive signal readings; 87 reported two or fewer; zero had a measured fix. In the 43 mapped-surface samples with the same guard, all had more than two positive readings and 40 had a fix. The comparison uses the scheduled run; the portal crossing times are estimates.
+The detector needs strong reception for ten seconds, weak reception for 15 seconds, and strong reception again for ten seconds. A good signal baseline can occur while the receiver is acquiring a position. The last report on one side and the first on the other give a time range for each transition. Use the badge millisecond counter for elapsed time. The laptop supplies UTC. During the field test it delivered two consecutive five-second reports six milliseconds apart. A real gap of more than 12 seconds on the badge, a sleep, a reset or a large clock change starts a new baseline.
 
-The experiment needs a sustained change in signal strength at both ends. It accepts a good signal baseline even while the receiver is acquiring a position. It brackets each transition between the last observation on one side and the first on the other. It discards incomplete pairs after a sleep, a reset or a break in the stream. The capture through 13:01 gave **zero complete pairs**. A weak signal inside a tunnel alone does not date either portal.
+**Observed on IR26 2319, 11 December.** The estimated summit tunnel interval on the published run was **12:51:12–13:00:44 CET** (9 min 32 s). The signal fell between 12:51:50 and 12:52:00. It returned between 13:01:31 and 13:01:41. The observed loss lasted **9 min 31 s to 9 min 51 s**. An earlier loss lasted 70–85 s and had no corresponding pair of portals within a minute of the timetable estimate. The replay found both losses from the receiver reports before comparison with the named train.
 
-Compare paired observations with mapped entry and exit on each candidate line, travel direction, elapsed time and an independently measured delay. Keep a tie when two trains share the same tunnel and timing. Validate on several rides, including open stations and covered platforms, before using a pair to adjust a position estimate. A shadow supplies neither a fix nor a measured stop.
+With a 60-second guard at each portal, 90 reports from the expected tunnel interval still listed 16–18 satellites. Five had zero positive signal readings; 87 had two or fewer; zero had a measured fix. Of 197 reports from predicted surface track in the capture through 13:24, 41 also had two or fewer signals. Use the pattern of entry and recovery to compare routes. Keep GPS fixes and measured stops separate.
+
+### Compare trains without supplying a train number
+
+The [offline ranker](../tools/ridebook/shadow_match.py) starts with a measured position and UTC time from before the fades. Supply a measured bearing if available. Each dated train near that position gets its own estimated delay at the fix. Keep that delay fixed during comparison. The field reader uses all eligible trains in the 22 timetable sections. A regional reader can supply dated paths from any country in UTC.
+
+```sh
+python3 tools/ridebook/shadow_match.py capture.jsonl --boot "$BOOT" \
+  --fix "$LONGITUDE" "$LATITUDE" --at "$FIX_TIME_WITH_OFFSET"
+# For a different regional timetable and rail graph:
+python3 tools/ridebook/shadow_match.py capture.jsonl --boot "$BOOT" --paths dated-paths.json
+```
+
+The regional file has `format: "rail-shadows-1"`, `fix_utc` and `candidates`. Give each candidate a distinct run/date/path `id`, a `label`, a `line`, and its independently measured `measured_delay_s`. Supply `portal_pairs_utc` (scheduled entry and exit) and `known_utc` (mapped time intervals) in increasing UTC seconds before application of the delay. Include candidates with missing paths and give them empty coverage. The British test includes an example writer.
+
+Compare entry time, exit time and elapsed time with one mapped tunnel per observed pair, in travel order. Allow for the published dwell at a station inside a tunnel. A weak preference needs at least two matching pairs, a majority of the observed pairs, and one more match than the next candidate. Each candidate must have mapped track across all observations. Keep both services when two trains have the same timing. The host trial leaves the badge's service selection and marker unchanged.
+
+**Tests outside Switzerland.** The [replay results and input hashes](../examples/field-atlas/europe/tunnel-service-replay.json) use real timetables and rail geometry with simulated receiver observations:
+
+| Independent starting observation | Result |
+| --- | --- |
+| After Savona, direction known | Five fades favour IC 633 out of two candidates. With direction unknown, one of four candidates has incomplete geometry: keep all four. |
+| After Nice-Ville, direction known | Three fades favour C13 881207 out of four candidates. After Nice Riquier, three services explain the same two fades. Keep the candidates. |
+| Departure from Sheffield, time known | The [British test](../tests/check_shadow_uk.py) checks Totley and Cowburn on 18 Hope Valley stopping trains. Ten runs have at least two services that explain both fades. Other Sheffield departures have incomplete paths. All 18 trials leave the service open. |
+
+Run `python3 tests/test_shadow_match.py` for the Riviera cases. For the British test, pass the [GB timetable ZIP](../examples/field-atlas/europe/rail-sources.md), the Britain and Ireland rail spool's `edges.bin`, and `2026-12-11` to `tests/check_shadow_uk.py`. For a field check, save the actual train number separately, run the blind comparison, then check the result against the saved number. Include reception losses on open track and at covered stations.
 
 ## Isolate a change
 
