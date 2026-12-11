@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Compare receiver reports with scheduled passage of mapped rail tunnel portals, offline."""
+import argparse
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from datetime import date, datetime, time, timedelta
+import json
+from pathlib import Path
+import re
+import struct
+import zlib
+from zoneinfo import ZoneInfo
+from field_alignment import field_index
+
+ROOT=Path(__file__).resolve().parents[2]/'firmware/atlas_pro'
+TUNNEL='tunnel';SURFACE='mapped surface';UNKNOWN='unknown'
+
+def edge_key(a,b):return (a,b) if a<b else (b,a)
+
+def structures(file):
+    blob=file.read_bytes();magic,nt,nv,ne,_,g,n,s=struct.unpack_from('<4s7I',blob)
+    if magic!=b'CHM1' or len(blob)!=32+g+n+s:raise ValueError('Expected a CHM1 field map')
+    data=zlib.decompress(blob[36:32+g]);nodes=[];links=[];pos=0
+    if len(data)!=struct.unpack_from('<I',blob,32)[0]:raise ValueError('Geometry size')
+    for _ in range(nt):
+        x,y,count=struct.unpack_from('<hhH',data,pos);pos+=6
+        for _ in range(count):
+            u,v,deg=struct.unpack_from('<HHB',data,pos);pos+=5;i=len(nodes);nodes.append((x*1024+u,y*1024+v))
+            for _ in range(deg):
+                value=0
+                for sh in (0,7,14,21):
+                    b=data[pos];pos+=1;value|=(b&127)<<sh
+                    if b<128:break
+                else:raise ValueError('Invalid graph link')
+                dest=i+(value>>4)
+                if not i<dest<nv:raise ValueError('Invalid graph node')
+                links.append((i,dest,bool(value&1)))
+    if pos!=len(data) or len(links)!=ne or len(nodes)!=nv:raise ValueError('Geometry counts')
+    result={}
+    for a,b,covered in links:
+        k=edge_key(nodes[a],nodes[b]);state=TUNNEL if covered else SURFACE
+        result[k]=state if result.get(k,state)==state else UNKNOWN
+    return result
+
+def intervals(path,start,end,dep,arr,edges):
+    """Use exact endpoint pairs. A nearby tunnel can belong to a different line or level."""
+    lo,hi=sorted((start,end));rows=[]
+    if lo==hi or dep>=arr:return []
+    for i in range(max(0,bisect_right(path.d,lo)-1),len(path.d)-1):
+        l,r=path.d[i:i+2]
+        if l>=hi:break
+        a,b=max(lo,l),min(hi,r)
+        if a>=b:continue
+        t,u=sorted(dep+(m-start)/(end-start)*(arr-dep) for m in (a,b))
+        state=edges.get(edge_key(*path.xy[i:i+2]),UNKNOWN);rows.append((t,u,state))
+    return merge(sorted(rows))
+
+def merge(rows):
+    result=[]
+    for l,r,state in rows:
+        if result and state==result[-1][2] and abs(result[-1][1]-l)<.001:result[-1]=(result[-1][0],r,state)
+        else:result.append((l,r,state))
+    return result
+
+def combine(variants):
+    cuts=sorted({t for rows in variants for l,r,_ in rows for t in (l,r)});out=[]
+    for l,r in zip(cuts,cuts[1:]):
+        m=(l+r)/2;states={next((s for a,b,s in rows if a<=m<b),UNKNOWN) for rows in variants}
+        out.append((l,r,states.pop() if len(states)==1 else UNKNOWN))
+    return merge(out)
+
+def timetable(book,mapfile,day,train,lines,delay):
+    tz=ZoneInfo('Europe/Zurich');mid=lambda d:int(datetime.combine(d,time(),tz).timestamp())
+    paths,index=field_index(book,mid(day),mid(day+timedelta(days=1)),label=train);edges=structures(mapfile);legs=[]
+    for (_,dep,arr),options in sorted(index.items(),key=lambda entry:entry[0][1:]):
+        options=[w for w in options if not lines or paths[w.line].title in lines]
+        if not options:continue
+        dep+=delay;arr+=delay
+        names={(w.first_name,w.last_name) for w in options}
+        variants=[intervals(paths[w.line],w.start,w.end,dep,arr,edges) for w in options]
+        rows=combine(variants) if len(names)==1 and all(variants) else [(dep,arr,UNKNOWN)]
+        a,b=next(iter(names)) if len(names)==1 else ('?','?');legs.append((a,b,rows))
+    return legs
+
+def timeline(legs):
+    spans=[];last=None
+    for start,end,rows in legs:
+        if not rows:continue
+        l,_,state=rows[0]
+        if last:
+            station,arrival,old=last
+            if station==start and start!='?' and old==state and 0<l-arrival<=900:
+                spans.append((arrival,l,state))
+        spans.extend(rows);last=end,rows[-1][1],rows[-1][2]
+    return merge(sorted(spans))
+
+def exposure(spans,when,margin):
+    # Keep both ends of the margin inside one mapped regime.
+    a,b=when-margin,when+margin
+    match={s for l,r,s in spans if l<=a and b<r}
+    if len(match)!=1 or any(s not in match and l<=b and r>a for l,r,s in spans):return 'uncertain'
+    s=match.pop();return 'uncertain' if s==UNKNOWN else s
+
+def receiver_reports(path):
+    # The laptop timestamps serial chunks. One sentence can cross several chunks.
+    pending='';gnss=re.compile(r'^GNSS baud=\d+ rail=(\d+) .*? bad=(\d+) .*? gga=(\d+) .*? used=(-?\d+) .*? q=(\d+) ')
+    with path.open() as f:
+        for entry in map(json.loads,f):
+            *parts,pending=(pending+(entry.get('data') or '')).split('\n')
+            for line in parts:
+                m=gnss.match(line.rstrip('\r'))
+                if m:yield entry['time'],tuple(map(int,m.groups()))
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('day',type=date.fromisoformat);p.add_argument('service',help='exact field label, e.g. IR26 2319')
+    p.add_argument('--line',action='append',default=[],help='restrict to a confirmed field section; repeat for through journeys')
+    p.add_argument('--delay-seconds',type=int,default=0);p.add_argument('--guard-seconds',type=int,default=60)
+    p.add_argument('--map',type=Path,default=ROOT/'swiss.bin');p.add_argument('--book',type=Path,default=ROOT/'travel.bin')
+    p.add_argument('--serial-jsonl',type=Path,help='laptop device-logs capture of one boot on live GPS')
+    a=p.parse_args();tz=ZoneInfo('Europe/Zurich');clock=lambda t:datetime.fromtimestamp(t,tz).strftime('%H:%M:%S')
+    if a.guard_seconds<0:p.error('Select a positive guard or zero')
+    legs=timetable(a.book,a.map,a.day,a.service,a.line,a.delay_seconds)
+    if not legs:p.error('No dated calls for that service in the selected field sections')
+    for start,end,rows in legs:
+        for l,r,s in rows:print(f'{clock(round(l))}–{clock(round(r))}  {s:14}  {start} → {end}')
+    if a.serial_jsonl:
+        counts=defaultdict(Counter);spans=timeline(legs)
+        for t,(rail,_,_,_,q) in receiver_reports(a.serial_jsonl):
+            if rail:counts[exposure(spans,t,a.guard_seconds)][q]+=1
+        print('Receiver status snapshots, grouped by GGA quality:',json.dumps(counts,sort_keys=True))
+
+if __name__=='__main__':main()

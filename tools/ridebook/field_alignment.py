@@ -40,8 +40,9 @@ class RailPath:
 class Leg:
     line:int; start:int; end:int; label:str
     first:tuple; last:tuple # lon/lat on the directed field railway
+    first_name:str;last_name:str
 
-def field_index(path,low,high):
+def field_index(path,low,high,*,label=None):
     file=path.read_bytes()
     if len(file)<9 or file[:4]!=b'ZLB1' or not 0<struct.unpack_from('<I',file,4)[0]<=1600000:raise ValueError('Supply a field journey book')
     raw=zlib.decompress(file[8:]);magic,n,width=struct.unpack_from('<4sHH',raw)
@@ -53,18 +54,18 @@ def field_index(path,low,high):
         b=zlib.decompress(raw[table:table+size]);nd,ns,nr,nc,nz=struct.unpack_from('<5H',b,24)
         sa=34+8*nd;ra=sa+STOP.size*ns;pa=ra+RUN.size*nr;ta=pa+CALL.size*nc
         if len(b)!=expected or b[:4]!=b'RDT1' or zlib.crc32(b[8:])!=struct.unpack_from('<I',b,4)[0] or ta+nz!=len(b):raise ValueError('Invalid dated field timetable')
-        zeros=[t for t,_ in struct.iter_unpack('<II',b[34:sa])];chain=[d for _,d,*_ in STOP.iter_unpack(b[sa:ra])];st=[line.point(d) for d in chain]
-        calls=list(CALL.iter_unpack(b[pa:ta]));text=b[ta:]
+        zeros=[t for t,_ in struct.iter_unpack('<II',b[34:sa])];stops=list(STOP.iter_unpack(b[sa:ra]));chain=[s[1] for s in stops];st=[line.point(d) for d in chain]
+        calls=list(CALL.iter_unpack(b[pa:ta]));text=b[ta:];names=[text[s[-1]:text.index(0,s[-1])].decode('latin1') for s in stops]
         for mask,base,first,nm,count in RUN.iter_unpack(b[ra:pa]):
             tag=text[nm:text.index(0,nm)].decode('latin1');num,_=number(tag)
-            if not num:continue
+            if not num or (label is not None and tag!=label):continue
             seq=calls[first:first+count]
             for k,zero in enumerate(zeros):
                 if not mask>>k&1 or zero+base+seq[-1][3]<low or zero+base+seq[0][2]>high:continue
                 for (a,af,_,ad),(z,zf,za,_) in zip(seq,seq[1:]):
                     dep=zero+base+ad;arr=zero+base+za
                     if not low<=dep<arr<=high or (af|zf)&3 or abs(chain[a]-chain[z])<100:continue
-                    witnesses[num,dep,arr].add(Leg(i,chain[a],chain[z],tag,st[a],st[z]))
+                    witnesses[num,dep,arr].add(Leg(i,chain[a],chain[z],tag,st[a],st[z],names[a],names[z]))
     return paths,witnesses
 
 def choose(candidates,label,a,b,radius=450):
