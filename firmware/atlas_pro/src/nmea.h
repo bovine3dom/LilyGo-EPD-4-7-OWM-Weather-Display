@@ -95,6 +95,7 @@ class Nmea {
     }
 public:
     Altimeter height;
+    bool measuredGga=false;
     uint32_t bytes=0,good=0,bad=0,rmc=0,gga=0,fixes=0,lastGood=0;
     int used=-1,view=-1,quality=0;float hdop=0;uint32_t ggaUtcMs=UINT32_MAX;
     bool pull(uint32_t now,NavFix& out){if(!queued || int32_t(now-due)<0)return false;queued=false;return publish(pending,now,false,out);}
@@ -115,11 +116,12 @@ public:
             height.geometry(number(f[2],dim) && dim==3?3:0,n>=18 && number(f[17],v)?float(v):0,now);return false;}
         NavFix f0;
         if(!strcmp(type,"GGA") && n>=9){
-            ++gga;double q,s,h;quality=number(f[6],q) && q>=0 && q<=9?int(q):0;
+            ++gga;measuredGga=false;double q,s,h;quality=number(f[6],q) && q>=0 && q<=9?int(q):0;
             used=number(f[7],s) && s>=0 && s<100?int(s):-1;
             hdop=number(f[8],h) && h>0 && h<100?float(h):0;lastGga=now;
             bool timed=epoch(f[1],f0.utc);ggaUtcMs=timed?f0.utc:UINT32_MAX;
             if(quality<1 || quality>5 || !timed || !coordinate(f[2],f[3],true,f0.lat) || !coordinate(f[4],f[5],false,f0.lon))return false;
+            measuredGga=true;
             double hmsl;if(n>=11 && used>=4 && hdop>0 && hdop<=5 && !strcmp(f[10],"M") && number(f[9],hmsl))
                 height.sample(float(hmsl),f0.utc,now);
             if(havePrev && previous.utc==f0.utc)return false;

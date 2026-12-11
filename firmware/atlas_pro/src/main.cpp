@@ -18,6 +18,9 @@
 #include "../../../tools/ridebook/through_selection.hpp"
 #include "gps_replay.h"
 #include "gnss_probe.h"
+#ifdef H752_GNSS_LAB
+#include <Preferences.h>
+#endif
 #include "refresh_budget.h"
 #include "trip_screens.h"
 #include "trip_store.h"
@@ -49,6 +52,18 @@ SET_LOOP_TASK_STACK_SIZE(32768);
 namespace {
 badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badge::EpochTicks fixTicks;badge::FixBatch batch;
 badge::GnssSky sky;badge::ReceiverProbe rxProbe;badge::SkyLog* skyLog=nullptr;uint32_t lastPoll=0;int lastRxQuality=-1;
+#ifdef H752_GNSS_LAB
+badge::ReceiverLab rangeLab;uint32_t labRmc=UINT32_MAX,labRmcAt=0;
+void labSend(const uint8_t* d,size_t n){Serial1.write(d,n);}
+void interruptReceiverLab(uint32_t now){bool restore=rangeLab.restoring();rangeLab.interrupt(now,labSend);if(restore)Serial1.flush();labRmc=UINT32_MAX;}
+#endif
+bool receiverBusy(){
+#ifdef H752_GNSS_LAB
+    return rangeLab.active() || rangeLab.restoring();
+#else
+    return rxProbe.survey.busy();
+#endif
+}
 badge::SwissGraph swiss;field::Tracker<badge::SwissGraph,true> netTracker(swiss);
 extern const uint8_t swissStart[] asm("_binary_swiss_bin_start"),swissEnd[] asm("_binary_swiss_bin_end");
 extern const uint8_t scenicStart[] asm("_binary_scenic_bin_start"),scenicEnd[] asm("_binary_scenic_bin_end");
@@ -129,6 +144,9 @@ badge::OffPage offState(){
 
 unsigned actualLight();int trialTraceTag();
 bool gpsPower(bool on){
+#ifdef H752_GNSS_LAB
+    if(!on && rail)interruptReceiverLab(millis());
+#endif
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
@@ -227,6 +245,9 @@ MapEstimate positionAt(uint32_t now){
     }return e;
 }
 #include "flight_device.inc"
+#ifdef H752_GNSS_LAB
+#include "receiver_lab_device.inc"
+#endif
 void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
@@ -419,6 +440,9 @@ bool archiveRide(const ridebook::RideMeter& end){
     badge::Store store(true);return writeRide(store,end);
 }
 void clearSource(uint32_t now){
+#ifdef H752_GNSS_LAB
+    if(rail)interruptReceiverLab(now);
+#endif
     through.n=0;tracker.reset();netTracker.reset();seat={};anchor={};radioTrack={};railFusion={};motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
     probe={};picker={};sightings={};contender={};junctionAt=junctionUtc=0;junctionCount=-1;sky={};rxProbe.reset();lastRxQuality=-1;strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
     hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
@@ -587,7 +611,7 @@ bool touchInput(uint32_t now){
 bool sdChecked=false;uint32_t sdAt=0;
 void checkCard(uint32_t now){
     if(!ready || testOwns || lowPower || !rail || bench.phase!=badge::Bench::Idle || h752::supply(battery)!=h752::Supply::Usb ||
-       rxProbe.survey.busy() || ui.waiting() || (sdChecked && now-sdAt<15000))return;
+       receiverBusy() || ui.waiting() || (sdChecked && now-sdAt<15000))return;
     sdChecked=true;sdAt=now;badge::card::probe();
 }
 void input(uint32_t now){
@@ -618,7 +642,10 @@ void input(uint32_t now){
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
         case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
         case 'k':exportSky();receiverReport();break;
-        case 'K':if(!rxProbe.survey.busy() && !testOwns && !replay.active() && !lowPower && rail && nmea.good && now-nmea.lastGood<3000 &&
+#ifdef H752_GNSS_LAB
+        case 'Q':labEvent(rangeLab,"status");break;
+#endif
+        case 'K':if(!receiverBusy() && !testOwns && !replay.active() && !lowPower && rail && nmea.good && now-nmea.lastGood<3000 &&
                     (!rxProbe.tried || now-lastPoll>=3000)){
                 lastPoll=now;rxProbe.poll([](const uint8_t* d,size_t n){Serial1.write(d,n);});Serial.println("RX read-only poll sent");
             }break;
@@ -725,7 +752,13 @@ void drainReceiver(uint32_t now){
     while(Serial1.available()){
         auto c=uint8_t(Serial1.read());if(rxProbe.byte(c,now,[&](auto round,auto part,auto* p,auto n){
             return testOwns?0u:flightRaw(now,round,part,p,n); })){++nmea.bytes;continue;}
-        auto before=nmea.gga;if(nmea.feed(char(c),now,r,&sky))batch.push(r);
+        auto before=nmea.gga;bool published=nmea.feed(char(c),now,r,&sky);if(published)batch.push(r);
+#ifdef H752_GNSS_LAB
+        if(published && r.unixSeconds){labRmc=r.utc;labRmcAt=now;}
+        if(before!=nmea.gga || published){bool measured=nmea.measuredGga && nmea.used>=3;
+            if(before!=nmea.gga)rangeLab.gga(measured);
+            if(measured && labRmc!=UINT32_MAX && labRmc==nmea.ggaUtcMs && now-labRmcAt<=1500)rangeLab.fix(now,labRmc);}
+#endif
         if(nmea.gga!=before && nmea.quality!=lastRxQuality){
             lastRxQuality=nmea.quality;
             Serial.printf("RFEDGE ms=%lu utc_ms=%ld epoch=%lu q=%d used=%d splash=%d\n",(unsigned long)now,
@@ -749,15 +782,19 @@ void gps(uint32_t now){
     }else{
         if(lowPower || !rail)return;
         drainReceiver(now);
+#ifdef H752_GNSS_LAB
+        labTick(now);
+#else
         bool enabled=flight.enabled && flight.next<flight.Capacity && bench.phase==badge::Bench::Idle &&
             rxProbe.family!=badge::ReceiverProbe::Ublox && nmea.gga && now-nmea.lastGood<(rxProbe.survey.busy()?6500u:3000u) && (!rxProbe.tried || now-lastPoll>=4000);
         rxProbe.survey.tick(now,enabled,nmea.quality>=1 && nmea.quality<=5,
             [](const uint8_t* b,size_t n){Serial1.write(b,n);},
             [&](const badge::CasicSample& s,bool ack){flightNav(now,s,ack);},badge::RawFlight::room(flight));
+#endif
     }
     if(nmea.pull(now,r))batch.push(r);
     batch.deliver(now,fixTicks,accept);
-    if(!replay.active() && (!nmea.good || now-nmea.lastGood>7000) && now-baudAt>=3500){
+    if(!replay.active() && !receiverBusy() && (!nmea.good || now-nmea.lastGood>7000) && now-baudAt>=3500){
         baud=baud==9600?38400:9600;Serial1.updateBaudRate(baud);baudAt=now;}
 }
 badge::HitPage hitPage(){
@@ -924,6 +961,9 @@ void setup(){
     if(auto memory=ps_malloc(sizeof(badge::SkyLog)))skyLog=new(memory) badge::SkyLog{};
     if(auto memory=ps_malloc(sizeof(Trace)))trace=new(memory) Trace{};
     gpsPower(!lowPower);Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);
+#ifdef H752_GNSS_LAB
+    startReceiverLab();
+#endif
     bootRadioStage("uart-open");
     if(!book.begin() || !(base=(uint8_t*)ps_malloc(field::Plane)) || !(frame=(uint8_t*)ps_malloc(field::Plane))){Serial.println("ATLAS portrait allocation/pack failure");return;}
     if(timetable.load(yearStart,size_t(yearEnd-yearStart)))Serial.printf("RIDE full edition through UTC %u; offline weekday profiles ready\n",timetable.until-1);

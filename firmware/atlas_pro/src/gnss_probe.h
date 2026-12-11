@@ -2,6 +2,9 @@
 #pragma once
 #include "gnss_sky.h"
 #include "casic_survey.h"
+#ifdef H752_GNSS_LAB
+#include "receiver_lab.h"
+#endif
 #include <new>
 namespace badge {
 // Three empty-payload queries. They do not set a configuration, save flash, or restart a receiver.
@@ -10,6 +13,9 @@ struct ReceiverProbe {
     int mask=-1,model=-1,fixMode=-1,minSv=-1,minCn=-1,minElev=-91;
     int interference=-1,noise=-1,agc=-1,cw=-1,antPower=-1;GnssSky::Ant antenna=GnssSky::Unreported;
     CasicSurvey survey;
+#ifdef H752_GNSS_LAB
+    inline static ReceiverLab* lab=nullptr; // One physical UART. Preserve the observer across rail transitions.
+#endif
     bool tried=false;unsigned cfgReplies=0,rfReplies=0,verReplies=0;
     const char* name()const{return family==Casic?"CASIC":family==Ublox?"u-blox":"unconfirmed";}
 private:
@@ -18,7 +24,14 @@ private:
     static uint32_t u32(const uint8_t* b){return uint32_t(u16(b))|(uint32_t(u16(b+2))<<16);}
     template<class Save> void finish(Save save){auto p=bytes+6;if(bytes[0]==0xba){unsigned size=u16(bytes+2);uint32_t sum=u32(bytes+2);
             for(unsigned k=0;k<size;k+=4)sum+=u32(p+k);
-            if(sum!=u32(p+size))return;
+            if(sum!=u32(p+size)){
+#ifdef H752_GNSS_LAB
+                if(lab)++lab->checksumErrors;
+#endif
+                return;}
+#ifdef H752_GNSS_LAB
+            if(lab)lab->frame(last,bytes[4],bytes[5],p,size);
+#endif
             survey.reply(bytes[4],bytes[5],p,size,save);
             if(bytes[4]!=6 || bytes[5]!=7 || size!=44)return;
             family=Casic;mask=p[13];model=p[4];fixMode=p[5];minSv=p[6];minCn=p[8];minElev=int8_t(p[11]);++cfgReplies;
@@ -35,12 +48,20 @@ public:
     // Consume binary frames separately so a payload can never masquerade as an NMEA sentence.
     void reset(){this->~ReceiverProbe();new(this) ReceiverProbe;}
     bool byte(uint8_t c,uint32_t now){return byte(c,now,[](auto,auto,auto*,auto){return 0u;});}
-    template<class Save> bool byte(uint8_t c,uint32_t now,Save save){if(pos && now-last>500)pos=0;
+    template<class Save> bool byte(uint8_t c,uint32_t now,Save save){if(pos && now-last>500){
+#ifdef H752_GNSS_LAB
+            if(lab && pos>=2 && bytes[0]==0xba)++lab->partialFrames;
+#endif
+            pos=0;}
         if(pos==1 && c!=(bytes[0]==0xba?0xce:0x62))pos=0;
         if(!pos && c!=0xba && c!=0xb5)return false;
         last=now;bytes[pos++]=c;
         if(pos==6){bool cas=bytes[0]==0xba;unsigned size=u16(bytes+(cas?2:4));
-            if(size>(cas?CasicSample::MaxPayload:512u) || (cas && size%4)){pos=0;return true;}need=6+size+(cas?4:2);}
+            if(size>(cas?CasicSample::MaxPayload:512u) || (cas && size%4)){
+#ifdef H752_GNSS_LAB
+                if(lab && cas)++lab->badSizes;
+#endif
+                pos=0;return true;}need=6+size+(cas?4:2);}
         if(pos>=6 && pos==need){finish(save);pos=0;}
         return true;
     }

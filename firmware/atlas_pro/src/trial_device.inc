@@ -125,6 +125,9 @@ void startTrial(bool sleepOnly){
         if(!trialStore.put("last",btst::Last::from(trialLast))){trialFault("Cannot save results.");return;}
         testNapNext=true;return;
     }
+#ifdef H752_GNSS_LAB
+    interruptReceiverLab(now);
+#endif
     rideEpochs={};sky={};rxProbe={};trip.pause(now);listenBaud=baud;testOwns=true;trialMap.reset();startLoad();
 }
 void trialUart(uint32_t now){
