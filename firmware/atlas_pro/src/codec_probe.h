@@ -19,9 +19,11 @@ class CodecProbe {
     static constexpr unsigned Cases=sizeof(codecSamples)/sizeof(*codecSamples),Variants=5,N=21;
     uint32_t first[Cases][Variants]{},times[Cases][Variants][N]{},last=0;unsigned job=0;bool finished=false,started=false;
     void* memory=nullptr;ZSTD_DCtx* ctx=nullptr;uint8_t* out=nullptr;
-    void stop(){free(out);out=nullptr;free(memory);memory=nullptr;ctx=nullptr;finished=true;}
+    uint8_t* loan=nullptr;size_t loanSize=0;void (*changeLoan)(bool)=nullptr;bool borrowed=false;
+    void stop(){if(borrowed){changeLoan(false);borrowed=false;}else{free(out);free(memory);}out=nullptr;memory=nullptr;ctx=nullptr;finished=true;}
     void remember(){Preferences prefs;if(prefs.begin("field-codec",false)){prefs.putUInt("complete",CodecCookie);prefs.end();}}
 public:
+    void offerScratch(uint8_t* p,size_t bytes,void (*change)(bool)){loan=p;loanSize=bytes;changeLoan=change;}
     void tick(uint32_t now,bool usb,bool available){
         if(finished)return;
         if(!usb){if(started){Serial.println("CODECBENCH unplugged");stop();}return;}
@@ -30,11 +32,14 @@ public:
             Preferences prefs;bool done=false;if(prefs.begin("field-codec",true)){done=prefs.getUInt("complete",0)==CodecCookie;prefs.end();}
             if(done){finished=true;return;}
             unsigned maxOut=0;for(auto& sample:codecSamples)maxOut=std::max(maxOut,sample.raw);
-            size_t bytes=ZSTD_estimateDCtxSize();memory=ps_malloc(bytes+7);out=(uint8_t*)ps_malloc(maxOut);
+            size_t bytes=ZSTD_estimateDCtxSize();unsigned largest=ESP.getMaxAllocPsram();memory=ps_malloc(bytes+7);out=(uint8_t*)ps_malloc(maxOut);
+            if((!memory || !out) && loan && changeLoan && loanSize>=bytes+maxOut+15){
+                free(memory);free(out);changeLoan(true);borrowed=true;memory=loan;out=(uint8_t*)((uintptr_t(loan)+bytes+15)&~uintptr_t(7));
+            }
             if(memory)ctx=ZSTD_initStaticDCtx((void*)((uintptr_t(memory)+7)&~uintptr_t(7)),bytes);
-            if(!ctx || !out){Serial.println("CODECBENCH allocation-failed");stop();return;}
-            Serial.printf("CODECBENCH begin cpu_mhz=%u zstd_context_psram=%u output_psram=%u trials=%u cookie=%08x\n",
-                getCpuFrequencyMhz(),unsigned(bytes),maxOut,N,CodecCookie);started=true;
+            if(!ctx || !out){Serial.printf("CODECBENCH allocation-failed required=%u largest=%u output=%u\n",unsigned(bytes),largest,maxOut);stop();return;}
+            Serial.printf("CODECBENCH begin cpu_mhz=%u zstd_context_psram=%u output_psram=%u trials=%u cookie=%08x largest_psram=%u scratch=%s\n",
+                getCpuFrequencyMhz(),unsigned(bytes),maxOut,N,CodecCookie,largest,borrowed?"zone-loan":"heap");started=true;
         }
         unsigned trial=job/(Cases*Variants),slot=job%(Cases*Variants),c=(slot+trial)%Cases,v=(slot/Cases+trial)%Variants;
         const auto& s=codecSamples[c];auto span=s.span[v];auto src=atlasCodecBytes+span.offset;

@@ -9,7 +9,7 @@ The H752 flash layout has two 6.25 MiB application slots. The running image and 
 
 Connect USB and send lowercase `l` on the serial console. This checks the running and boot slots, the physical layout and the contents of `app1`. `erased-disabled` means the entire inactive slot is erased. With the rider's consent, send uppercase `L`. The badge checks the entire slot again and writes a header. An occupied slot stays intact. A header from this recorder lets the badge resume automatically after a restart. Send `l` to read the record count and the last record's CRC result. The recorder has no flash erase command.
 
-The log holds **52,377 records of 80 bytes**. Each record has a CRC. A power cut can interrupt one write. The next boot continues after an interrupted record. At capacity, all existing records stay in place. The number of hours depends on GPS availability, signal changes and station events. BOOT sleep between rides saves space and battery.
+The log holds **52,377 records of 80 bytes**. Each record has a CRC. A power cut can interrupt one write. The next boot continues after an interrupted record. At capacity, all existing records stay in place. The number of hours depends on GPS availability, signal changes and station events. BOOT sleep between rides saves space and battery. See the [lossless storage comparison](field-codecs.md#recording-a-ride-on-battery) for a block-size experiment on 940 actual records.
 
 ## Use the observations
 
@@ -17,7 +17,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 
 | Type | Contents |
 | --- | --- |
-| 1 | Sampled receiver epoch: raw position, receiver time, accuracy, Doppler speed and course, measured track projection and its section. The prior chain, speed, delay and spread come from the timetable model *before* this epoch entered the ride recorder. Epochs are at least 2.5 seconds apart. |
+| 1 | Sampled receiver epoch: raw position, receiver time, accuracy, Doppler speed and course, measured track projection and its section. The prior chain, speed, delay and spread come from the timetable model *before* this epoch entered the ride recorder. The ordinary sampling interval is 2.5 seconds or longer. The raw survey also saves the accepted epochs next to its range requests. |
 | 2 | Receiver signal counts, fourth signal strength, solution quality and number used. Also contains the display estimate at that time. The badge samples at 10-second intervals or at a quality change seen by the five-second radio sampler. A type 2 position is a display output. |
 | 3 | Boot or arming marker. The `x` and `y` bytes hold the first eight ELF fingerprint bytes. |
 | 4 / 5 | Rider selection or return to automatic matching / completed trip reset. |

@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+import copy
+import ctypes.util
+from pathlib import Path
+import struct
+import sys
+import unittest
+import zlib
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'tools/field_atlas'),str(ROOT/'tools/ridebook')]
+from compare_log_codecs import compare
+from field_codec_results import report
+
+
+class FieldCodecs(unittest.TestCase):
+    def test_device_report(self):
+        samples=[dict(group='relief',index=3,raw=100,spans=[[i*30,30+i] for i in range(5)])]
+        start='CODECBENCH begin cpu_mhz=240 zstd_context_psram=95000 output_psram=100 trials=21 cookie=1234 largest_psram=123 scratch=zone-loan'
+        times=[f'CODECTIME case=0 tile=3 raw=100 codec={i} bytes={30+i} first_us=33 median_us=28 p95_us=30' for i in range(5)]
+        end='CODECBENCH done checked=110';rows=[start,*times,end]
+        d=report(rows,samples);self.assertEqual(d['checked_decodes'],110);self.assertEqual(d['groups']['relief']['codecs']['zstd3']['median_us'],28)
+        for bad in (rows[:-1],rows[1:],rows+[end],[start,*times[:-1],end],[start,times[0],*times,end],['CODECBENCH allocation-failed'],[start,*times,'CODECBENCH done checked=109']):
+            with self.assertRaises(ValueError):report(bad,samples)
+        other=copy.deepcopy(samples);other[0]['spans'][1][1]+=1
+        with self.assertRaises(ValueError):report(rows,other)
+
+    @unittest.skipUnless(all(ctypes.util.find_library(x) for x in ('zstd','lz4')),'host codec libraries')
+    def test_log_report(self):
+        rows=[]
+        for i in range(17):
+            b=bytearray(76);struct.pack_into('<III',b,0,0x31474c52,100,i*1000);rows.append(b+struct.pack('<I',zlib.crc32(b)))
+        data=b''.join(rows);d=compare(data);self.assertEqual(d['records'],17);self.assertEqual(d['current_bytes'],1360)
+        self.assertEqual(d['rows_per_block']['8']['blocks'],3);self.assertEqual(d['rows_per_block']['32']['blocks'],1)
+        for r in d['rows_per_block'].values():self.assertTrue(all(v%4==0 and v<=1360+r['blocks']*12 for k,v in r.items() if k!='blocks'))
+        for bad in (data[:-1],data[:80]+b'\xff'*80,data[:-1]+bytes([data[-1]^255])):
+            with self.assertRaises(ValueError):compare(bad)
+
+
+if __name__=='__main__':unittest.main()

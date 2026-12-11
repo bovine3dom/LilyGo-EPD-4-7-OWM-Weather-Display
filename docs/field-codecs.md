@@ -19,7 +19,17 @@ The rail edge index shows the effect of data layout. With the installed DEFLATE 
 
 Start with libdeflate for internal flash. It writes the zlib format the [ESP32-S3 ROM](https://github.com/espressif/esp-idf/blob/v4.4.6/components/esp_rom/esp32s3/ld/esp32s3.rom.ld) already reads. The full tested map saves another **120,819 bytes** with zstd-19 before decoder code. Most of the difference comes from the pilot graph. The 735 close shade tiles are *smaller* with libdeflate-12. For a larger SD edition, compare by layer and actual access pattern. A [one-shot zstd decode](https://github.com/facebook/zstd/wiki/Using-libzstd-in-a-memory-constrained-environment) can reuse one workspace across independent blocks.
 
-The ride log has a different constraint: the badge writes each observation on battery. Its checksummed records survive a power cut. Compare the energy, write amplification and recovery boundary of any proposed log encoder separately.
+## Recording a ride on battery
+
+The badge appends checksummed 80-byte records as it takes measurements. A [host experiment](../tools/ridebook/compare_log_codecs.py) used 940 actual records, including the first six raw receiver packets. The current log took **75,200 bytes**. Each trial kept the original bytes, including their checksums. The estimates include a 12-byte block header, four-byte alignment and storage as plain bytes if a block grows.
+
+| Records per block | zlib level 1 | LZ4 fast | zstd level 1 | zstd level 3 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 68,904 | 72,724 | 79,472 | 76,636 |
+| 8 | 27,280 | 31,824 | 27,816 | 26,444 |
+| 32 | 20,800 | 25,540 | 18,480 | 17,832 |
+
+An eight-record block gives most of the saving in this sample. Its last seven records could still be in RAM at power loss if the writer waits for a full block. Keep the existing per-record flash commit for the field trip. Before changing the log, test the encoder power cost and recover the last observations after abrupt power cuts. Repeat the size test with raw distances from a moving train. The indoor sample contains many repeated acquisition reports. The [comparison tool](../tools/ridebook/compare_log_codecs.py) prints sizes only.
 
 ## Repeat the comparison
 
