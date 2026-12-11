@@ -9,7 +9,12 @@
 #include "soc/usb_serial_jtag_reg.h"
 extern void ets_delay_us(uint32_t),ets_set_user_start(void*),software_reset(void);
 static uint8_t capture[65536];
-#ifdef QUIET_TRIAL
+#if defined(FAST_TRIAL)
+// Only the baud rate changes. Both rates are supported by the field application's receiver search.
+static const uint8_t when[]={2,5,6,7,10,12,16,20,22,26,30,31,33,36,39,40,42};
+#define END_MS 45000
+#define MAGIC "H752WIRE3"
+#elif defined(QUIET_TRIAL)
 static const uint8_t when[]={3,6,8,11,14,16,19,23,26,34,36,38,46,48,51,55,57,61};
 #define END_MS 64500
 #define MAGIC "H752WIRE2"
@@ -35,8 +40,38 @@ static void packet(unsigned cl,unsigned id,int rate){
     if(n){tx(cl);tx(id);tx(rate);tx(rate>>8);sum+=((uint32_t)rate<<16)+(id<<8)+cl;}
     for(int k=0;k<4;k++)tx(sum>>(8*k));
 }
-#ifdef QUIET_TRIAL
+#if defined(QUIET_TRIAL) || defined(FAST_TRIAL)
 static uint32_t le(const uint8_t* b){return b[0]+(b[1]<<8)+((uint32_t)b[2]<<16)+((uint32_t)b[3]<<24);}
+#endif
+#ifdef FAST_TRIAL
+static void baud(int fast){REG_WRITE(UART_CLKDIV_REG(0),fast?520|(13<<UART_CLKDIV_FRAG_S):2083|(5<<UART_CLKDIV_FRAG_S));REG_SET_BIT(UART_ID_REG(0),UART_REG_UPDATE);}
+static void port_rate(int fast){const char* s=fast?"$PCAS01,3*1F\r\n":"$PCAS01,1*1D\r\n";while(*s)tx(*s++);}
+static int port(unsigned start,unsigned end,uint32_t rate,uint32_t* word){
+    for(unsigned i=start;i+18<=end;i++){const uint8_t* b=capture+i;if(b[0]!=0xba || b[1]!=0xce || le(b+2)!=0x00060008 || le(b+10)!=rate ||
+            le(b+2)+le(b+6)+rate!=le(b+14) || (b[7]&0x23)!=0x23)continue;
+        *word=le(b+6);return 1;}return 0;
+}
+static void query(unsigned i,const uint32_t* off,unsigned n){
+    static int touched,confirmed,back;static uint32_t original;uint32_t seen=0;
+    switch(i){
+    case 0:touched=confirmed=back=0;packet(6,0,-1);break;
+    case 1:touched=port(off[0],n,9600,&original);if(touched)port_rate(1);break;
+    case 2:if(touched)baud(1);break;
+    case 3:if(touched)packet(6,0,-1);break;
+    case 4:confirmed=touched && port(off[3],n,38400,&seen) && seen==original;if(confirmed)packet(1,0x20,65535);break;
+    case 5:case 8:if(confirmed)packet(3,0x10,65535);break;
+    case 6:case 9:if(confirmed)packet(3,0x11,65535);break;
+    case 7:if(confirmed)packet(1,2,65535);break;
+    case 10:if(touched)port_rate(0);break;
+    case 11:if(touched)baud(0);break;
+    case 12:packet(6,0,-1);break;
+    case 13:back=port(off[12],n,9600,&seen) && (!touched || seen==original);if(touched && !back)baud(1);break;
+    case 14:if(touched && !back)port_rate(0);break;
+    case 15:if(touched && !back)baud(0);break;
+    case 16:packet(6,0,-1);break;
+    }
+}
+#elif defined(QUIET_TRIAL)
 // Demand a fresh table and its acknowledgement. Only the exact four output rates used by this experiment qualify.
 static int table(unsigned start,unsigned end,int gsv){
     unsigned seen=0;for(unsigned i=start;i+14<=end;i++){const uint8_t* b=capture+i;

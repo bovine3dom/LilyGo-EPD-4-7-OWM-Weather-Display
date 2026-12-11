@@ -20,8 +20,9 @@ PHASES=('baseline','text-version','binary-version','rate-table','gps-control-1',
 
 
 QUIET=('baseline','initial-table','quiet-gsv','quiet-table','periodic-control','control-off','once-ranges','once-geometry','periodic-ranges','ranges-table','ranges-off','periodic-geometry','geometry-table','geometry-off','restore','restore-table','restore-retry','final-table','gps-control')
+FAST=('baseline','initial-port','select-fast','host-fast','fast-port','fast-gps-control','fast-ranges-1','fast-geometry-1','fast-sol-control','fast-ranges-2','fast-geometry-2','select-original','host-original','restored-port','guard','restore-retry','host-retry','final-port')
 def header(data):
-    phases={b'1':PHASES,b'2':QUIET}.get(bytes(data[8:9]))
+    phases={b'1':PHASES,b'2':QUIET,b'3':FAST}.get(bytes(data[8:9]))
     if not data.startswith(MAGIC) or not phases:raise ValueError('wire version')
     return phases,struct.Struct(f'<{3+len(phases)}I')
 
@@ -30,7 +31,7 @@ def report(data):
     if len(data)<9+h.size:raise ValueError('capture header')
     n,over,frame,drop,*offset=h.unpack_from(data,9);raw=data[9+h.size:-8]
     if n!=len(raw) or n>65536 or not data.endswith(END) or offset!=sorted(offset) or offset[-1]>n:raise ValueError('incomplete capture')
-    out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ranges=[],svpos_frames=0)
+    out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ports={},ranges=[],svpos_frames=0)
     frames=defaultdict(Counter);nmea=bad_nmea=bad_sync=bad_sum=0;i=0
     while i<n:
         phase=phases[bisect_right(offset,i)]
@@ -42,6 +43,8 @@ def report(data):
             p=raw[i+6:end-4];i=end;k=f'{g:02x}/{m:02x}'
             if g==5 and len(p)==4:k+=f' for {p[0]:02x}/{p[1]:02x}'
             frames[phase][k]+=1
+            if (g,m,size)==(6,0,8):
+                port,mask,mode,baud=struct.unpack('<BBHI',p);out['ports'][phase]=dict(port=port,mask=mask,mode=mode,baud=baud)
             if g==6 and m==1 and size and size%4==0:
                 for c,d,rate in struct.iter_unpack('<BBH',p):
                     key=f'{c:02x}/{d:02x}';out['rates'][key]=rate;out['tables'][phase][key]=rate
@@ -79,6 +82,10 @@ def report(data):
                         elif re.fullmatch(r'V\d+(?:\.\d+){1,5}',tok):out['software'].append(tok)
                 continue
         i+=1
+    if phases==FAST:
+        initial=out['ports'].get('initial-port',{});fast=out['ports'].get('fast-port',{});final=out['ports'].get('final-port',{})
+        out['fast_verified']=initial.get('baud')==9600 and fast==dict(initial,baud=38400)
+        out['port_restored']=initial.get('baud')==9600 and final==initial
     if phases==QUIET:
         initial=out['tables'].get('initial-table',{});final=out['tables'].get('final-table',{})
         out['rates_restored']=len(initial)>=4 and initial==final
@@ -86,6 +93,36 @@ def report(data):
                casic_bad_header=bad_sync,casic_bad_checksum=bad_sum)
     return out
 
+
+def acquiring(rows,now):
+    # Use the running field lab for the fixed test. A separate serial-speed test may take the port during acquisition.
+    rf=[];last_lab=None
+    for t,line in rows:
+        k,_,s=line.partition(' ');v=dict(re.findall(r'(\w+)=([^ ]+)',s))
+        if k=='RFEDGE' and v.get('q')!='0':return False
+        if k=='RXLAB':
+            if v.get('dirty')!='0' or v.get('stage') not in ('nav-pair','waiting') or v.get('usb')!='1':return False
+            last_lab=t
+        if k=='RF':
+            if v.get('q')!='0' or v.get('usb')!='1' or v.get('rmc')=='A':return False
+            rf.append((t,int(v.get('ms',-1))))
+    return (len(rf)>=11 and last_lab is not None and now-last_lab<35 and now-rf[-1][0]<7 and rf[-1][0]-rf[0][0]>=55 and
+            all(0<b[1]-a[1]<=8000 and b[0]-a[0]<=8 for a,b in zip(rf,rf[1:])))
+
+def acquisition_log(path):
+    end=time.time();buf=b''
+    with path.open('rb') as f:
+        if f.read(4)!=b'LGS1':return False
+        def rows():
+            nonlocal buf
+            limit=path.stat().st_size
+            while f.tell()+10<=limit:
+                ms,n=struct.unpack('<QH',f.read(10));t=ms*.001
+                if f.tell()+n>limit:break
+                if t<end-70:f.seek(n,1);continue
+                lines=(buf+f.read(n)).split(b'\n');buf=lines.pop()[-2048:]
+                for line in lines:yield t,line.rstrip(b'\r').decode('ascii','replace')
+        return acquiring(rows(),end)
 
 def run(folder,sha):
     import serial
@@ -100,6 +137,8 @@ def run(folder,sha):
     if len(ports)!=1 or not ports[0].exists():raise ValueError('one H752 USB port required')
     port=str(ports[0]);sp.run(['systemctl','--user','is-active','--quiet',unit],check=True)
     with (folder/'started').open('x') as f:f.write(str(time.time()))
+    if b'H752WIRE3' in raw and not acquisition_log(Path.home()/'.local/state/lilygo-serial/serial.log'):
+        (folder/'skipped').write_text('Left the field lab and receiver running. A recent steady acquisition sample is required.\n');return
     def esp(after,*args):sp.run(['esptool','--chip','esp32s3','--port',port,'--before','default-reset','--after',after,'--no-stub',*args],check=True,timeout=22)
     try:
         sp.run(['systemctl','--user','stop',unit],check=True,timeout=15)
@@ -123,6 +162,7 @@ def run(folder,sha):
                     data=b[:want];summary=report(data);(folder/'private.wire').write_bytes(data)
                     (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
                     if summary.get('rates_restored') is False:raise ValueError('Check the receiver rate readback')
+                    if summary.get('port_restored') is False:raise ValueError('Check the receiver port readback')
                     break
             else:raise TimeoutError(f'no complete RAM capture (bytes={len(prefix)+len(b)} begin={prefix.count(b"H752BEGIN")} ticks={prefix.count(b"H752TICK")} rom={prefix.count(b"ESP-ROM")} field={prefix.count(b"ATLAS")})')
     finally:

@@ -26,6 +26,19 @@ class Wire(unittest.TestCase):
         channel=struct.pack('<IBBBB',4000,1,0,0,0)+struct.pack('<BBBBBbhf',0,1,0xc0,1,15,20,110,-83.07)
         raw=cas(1,0x20,channel);v=c.report(wire(raw,[len(raw)]*9))
         self.assertEqual(v['gps_controls'][0]['residuals'],[{'sv':1,'residual_m':-83.07}]);self.assertEqual(v['ranges'],[])
+    def test_fast_yields_to_field_fix(self):
+        rf=[(t,f'RF ms={1000*t} q=0 rmc=V usb=1') for t in range(10,76,5)]
+        waiting=(60,'RXLAB stage=nav-pair dirty=0 usb=1');self.assertTrue(c.acquiring(sorted([*rf,waiting]),78))
+        for extra in [(77,'RFEDGE q=1'),(77,'RXLAB stage=quiet dirty=1 usb=1'),(77,'RF ms=77000 q=1 rmc=A usb=1')]:
+            self.assertFalse(c.acquiring(sorted([*rf,waiting,extra]),78))
+        self.assertFalse(c.acquiring([*rf,waiting],120))
+    def test_fast_port_readback(self):
+        def port(baud,mask=0x33):return cas(6,0,struct.pack('<BBHI',0,mask,0x8c0,baud))
+        def check(final):
+            rows=[b'']*len(c.FAST)
+            for k,v in [('initial-port',port(9600)),('fast-port',port(38400)),('final-port',final)]:rows[c.FAST.index(k)]=v
+            return c.report(wire(b''.join(rows),[sum(map(len,rows[:j])) for j in range(1,len(rows))],b'3'))
+        good=check(port(9600));self.assertTrue(good['fast_verified'] and good['port_restored']);self.assertFalse(check(port(9600,0x23))['port_restored'])
     def test_rates_and_private_sentences(self):
         def table(gsv):return b''.join(cas(6,1,struct.pack('<BBH',a,b,k)) for a,b,k in [(3,16,0),(3,17,0),(1,32,0),(78,3,gsv)])
         def nmea(s):
