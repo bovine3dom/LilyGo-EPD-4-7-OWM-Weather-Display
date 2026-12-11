@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "gnss_sky.h"
+#include "altimeter.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -93,6 +94,7 @@ class Nmea {
         previous=out=f;havePrev=true;prevAt=now;++fixes;return true;
     }
 public:
+    Altimeter height;
     uint32_t bytes=0,good=0,bad=0,rmc=0,gga=0,fixes=0,lastGood=0;
     int used=-1,view=-1,quality=0;float hdop=0;uint32_t ggaUtcMs=UINT32_MAX;
     bool pull(uint32_t now,NavFix& out){if(!queued || int32_t(now-due)<0)return false;queued=false;return publish(pending,now,false,out);}
@@ -109,6 +111,8 @@ public:
         const char* type=f[0]+3;
         if(!strcmp(type,"GSV") && n>=4){double v;if(number(f[3],v) && v>=0 && v<100){
             if(now-viewSince>7000 || view<0){view=int(v);viewSince=now;}else view=std::max(view,int(v));}return false;}
+        if(!strcmp(type,"GSA") && n>=3){double dim,v;
+            height.geometry(number(f[2],dim) && dim==3?3:0,n>=18 && number(f[17],v)?float(v):0,now);return false;}
         NavFix f0;
         if(!strcmp(type,"GGA") && n>=9){
             ++gga;double q,s,h;quality=number(f[6],q) && q>=0 && q<=9?int(q):0;
@@ -116,6 +120,8 @@ public:
             hdop=number(f[8],h) && h>0 && h<100?float(h):0;lastGga=now;
             bool timed=epoch(f[1],f0.utc);ggaUtcMs=timed?f0.utc:UINT32_MAX;
             if(quality<1 || quality>5 || !timed || !coordinate(f[2],f[3],true,f0.lat) || !coordinate(f[4],f[5],false,f0.lon))return false;
+            double hmsl;if(n>=11 && used>=4 && hdop>0 && hdop<=5 && !strcmp(f[10],"M") && number(f[9],hmsl))
+                height.sample(float(hmsl),f0.utc,now);
             if(havePrev && previous.utc==f0.utc)return false;
             f0.hasPrecision=hdop>0;f0.sigma=hdop?std::clamp(4*hdop,3.f,40.f):8;pending=f0;due=now+320;queued=true;return false;
         }

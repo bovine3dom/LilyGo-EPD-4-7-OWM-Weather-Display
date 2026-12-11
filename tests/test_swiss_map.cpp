@@ -132,6 +132,26 @@ int main(int argc,char** argv){
         return s;
     };
     save(countryPage(),false,"switzerland");save(rivieraPage(),false,"liguria");
+    // All four instruments must fit the longest supported strings, on both footer layouts.
+    for(bool trip:{false,true}){
+        if(trip)reserveTripStrip(c.fb);
+        char status[37];h752::footer(status,999,100,{h752::Flow::Drain,65534,true},false,true);
+        assert(strlen(status)<=StatusCells);
+        auto old=std::vector<uint8_t>(c.fb,c.fb+field::Plane);
+        book.status(c.fb,status,trip);book.height(c.fb,"~-450m",trip);book.clock(c.fb,"23:59",trip);
+        auto bit=[&](const uint8_t* f,int x,int y){return f[(539-x)*120+y/8]&(128>>(y%8));};
+        unsigned changed[3]{};int top=StatusY-(trip?TripRows:0);
+        for(int x=0;x<540;++x)for(int y=0;y<960;++y)if(bit(c.fb,x,y)!=bit(old.data(),x,y)){
+            assert(y>=top && y<top+16);
+            if(x>=StatusX && x<StatusX+8*StatusCells)++changed[0];
+            else if(x>=HeightX && x<HeightX+8*HeightCells)++changed[1];
+            else {assert(x>=ClockX && x<ClockX+8*ClockCells);++changed[2];}
+        }
+        assert(changed[0] && changed[1] && changed[2]);
+        if(argc>2)preview::save(c.fb,argv[2],trip?"rail-height-trip":"rail-height-map");
+        book.height(c.fb,"",trip);for(int x=HeightX;x<HeightX+8*HeightCells;++x)for(int y=top;y<top+16;++y)assert(!bit(c.fb,x,y));
+        std::copy(old.begin(),old.end(),c.fb);
+    }
     struct Site{double lon,lat;const char* name;};Site sites[]={{7.5894,47.5474,"basel"},{7.438,46.949,"bern"},{8.310,47.050,"luzern"},{8.540,47.378,"zurich"},
         {8.5494,47.0490,"arth-goldau"},{9.8210,46.7918,"davos"},{9.2045,45.4863,"milano"},
         {8.9212,44.4174,"genova"},{7.7840193,43.826132,"sanremo"},{7.6102,43.7926,"ventimiglia"},{7.2619,43.7046,"nice"}};

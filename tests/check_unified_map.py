@@ -18,6 +18,7 @@ def run(tmp):
         exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz','-o',exe],cwd=ROOT,check=True)
         subprocess.run([exe,*argv],check=True)
     test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
+    test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])
     test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin'])
     test('menu','test_rail_menu.cpp',[APP/'book.bin',tmp])
 
@@ -36,6 +37,7 @@ def preview(tmp,dest):
     small.draw(out,(8,1021),'© OpenStreetMap contributors · GeoNames · Copernicus DEM');out.save(dest/'unified-walensee.png')
     # The menu capture uses the real Spleen metrics and the same bounds checks as the badge.
     Image.open(tmp/'gps-replay-menu.pbm').save(dest/'scenic-menu.png')
+    Image.open(tmp/'rail-height-map.pbm').crop((0,896,540,960)).save(dest/'rail-height-footer.png')
 
 
 def flash_guard():

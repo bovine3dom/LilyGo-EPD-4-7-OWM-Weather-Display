@@ -120,6 +120,7 @@ public:
     }
     void flag(uint8_t* fb,const char* text) const{portraitFlag(fb,font.p,text);}
     void clock(uint8_t* fb,const char* text,bool trip=false) const{portraitClock(fb,font.p,text,trip);}
+    void height(uint8_t* fb,const char* text,bool trip=false) const{portraitCells(fb,font.p,HeightX,HeightCells,text,trip);}
     void status(uint8_t* fb,const char* text,bool trip=false) const{portraitStatus(fb,font.p,text,trip);}
 };
 }

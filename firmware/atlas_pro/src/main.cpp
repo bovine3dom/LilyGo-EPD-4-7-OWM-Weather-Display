@@ -25,6 +25,7 @@
 #include "swiss_map.h"
 #include "map_scroll.h"
 #include "field_trips.h"
+#include "rail_height.h"
 #include "line_motion.h"
 #include "power_trace.h"
 #include "../../common/h752_charge.h"
@@ -53,6 +54,8 @@ int netVotes=0,vectorTarget=10000;uint32_t vectorAt=0;badge::View manualView=bad
 badge::Location live;EPD_Painter1bit screen(EPD1B_PRESET);
 uint8_t *base,*frame;alignas(field::Marker) uint8_t markerMem[sizeof(field::Marker)];field::Marker* marker=nullptr;
 using badge::View;badge::Navigation nav;View& view=nav.view;
+badge::RailHeight railHeight;char paintedHeight[8]={};
+extern const uint8_t heightsStart[] asm("_binary_heights_bin_start"),heightsEnd[] asm("_binary_heights_bin_end");
 badge::FieldTrips regions;ridebook::StationPlaces places;badge::RideEpochs rideEpochs;
 extern const uint8_t placesStart[] asm("_binary_places_bin_start"),placesEnd[] asm("_binary_places_bin_end");
 int pendingLine=-3,lineVotes=0;uint32_t voteAt=0;
@@ -103,7 +106,7 @@ bool gpsPower(bool on){
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
-    if(rail!=previous){sky={};rxProbe={};lastRxQuality=-1;}
+    if(rail!=previous){sky={};rxProbe={};nmea.height={};lastRxQuality=-1;}
     Serial.printf("GNSS supply requested=%d observed=%d read_ok=%d\n",on,rail,ok && input>=0);
     return ok && input>=0 && rail==on;
 }
@@ -675,7 +678,7 @@ void show(uint32_t now){
             displayed=camera;vectorAt=millis();manualDirty=false;if(!manual || !vectorBase)vectorTarget=10000+(vectorTarget+1)%10000;
         }
         work.drawMs+=millis()-renderStart;vectorBase=true;
-        twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=0;
+        twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
         if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(waiting)book.flag(base,"Finding GPS");
         current=0;marker=new(markerMem) field::Marker(base,frame,badge::MapRows-(twoRows?badge::TripRows:0),540);redraw=false;prevStatus[0]=0;
         Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
@@ -693,12 +696,22 @@ void show(uint32_t now){
     if(estimated)speed=int(lroundf(p.v*3.6f));
     char text[37];h752::footer(text,speed,battery.soc,batteryTime,false,estimated);
     bool status=strcmp(text,prevStatus)!=0;if(status){book.status(frame,text,twoRows);strcpy(prevStatus,text);}
+    char height[8]={};
+    if(hasFix && !lowPower){
+        float h=NAN;
+        if(regional && loc.s>=0 && (!gap?loc.lateral2<=50*50:
+            (model.ok && now-anchor.at<=1800000) || (motion.line==regions.active() && now-motion.at<=120000)))
+            h=railHeight.at(regions.active(),loc.s);
+        nmea.height.format(height,now,h);
+    }
+    bool heightChanged=strcmp(height,paintedHeight)!=0;
+    if(heightChanged){book.height(frame,height,twoRows);strcpy(paintedHeight,height);}
     bool clockChanged=strcmp(clockLine,paintedClock)!=0;
     if(clockChanged){book.clock(frame,clockLine,twoRows);strcpy(paintedClock,clockLine);}
     bool serviceChanged=twoRows && strcmp(tripLine,paintedTrip)!=0;
     if(serviceChanged){badge::clearTripStrip(frame);badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         badge::paintTripLine(ink,tripLine);strcpy(paintedTrip,tripLine);}
-    if(changed || moved || status || clockChanged || serviceChanged)present(now);
+    if(changed || moved || status || clockChanged || heightChanged || serviceChanged)present(now);
 }
 }
 void setup(){
@@ -734,6 +747,8 @@ void setup(){
     if(regions.begin(travelStart,size_t(travelEnd-travelStart))){
         Serial.printf("RIDE field routes=%u psram_free=%u\n",regions.count(),ESP.getFreePsram());
         timetable.otherName=otherStation;
+        if(!railHeight.open(heightsStart,heightsEnd-heightsStart,ridebook::record_crc(travelStart,travelEnd-travelStart),regions.count()))
+            Serial.println("RIDE rail elevation unavailable");
     }else Serial.println("RIDE field pack unavailable; using pilot");
     const char* basic[]={"FONT","F024","F032"};const char* extra[]={"UX16","UX24","UX32"};
     for(int i=0;i<3;++i){auto f=book.diagnostic(basic[i]),x=book.diagnostic(extra[i]);size_t h=16+i*8,glyph=h*h/16;

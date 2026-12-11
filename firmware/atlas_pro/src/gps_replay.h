@@ -36,7 +36,7 @@ public:
             uint32_t at=beginAt+next*1000;
             if(lat==INT32_MIN){std::snprintf(line,sizeof(line),"GNRMC,%s,V,,,,,,,%s,,,N",tod,day);sentence(parser,batch,at,line);continue;}
             coord(a,lat,true);coord(b,lon,false);char ns=lat<0?'S':'N',ew=lon<0?'W':'E';
-            std::snprintf(line,sizeof(line),"GNGGA,%s,%s,%c,%s,%c,1,09,1.3,0,M,0,M,,",tod,a,ns,b,ew);sentence(parser,batch,at,line);
+            std::snprintf(line,sizeof(line),"GNGGA,%s,%s,%c,%s,%c,1,09,1.3,,M,,M,,",tod,a,ns,b,ew);sentence(parser,batch,at,line);
             std::snprintf(line,sizeof(line),"GNRMC,%s,A,%s,%c,%s,%c,%.3f,%.2f,%s,,,A",tod,a,ns,b,ew,get<uint16_t>(s+8)/51.44444,get<uint16_t>(s+10)*.01,day);sentence(parser,batch,at,line);
         }
     }

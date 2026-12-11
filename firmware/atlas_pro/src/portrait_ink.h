@@ -29,8 +29,8 @@ inline void reserveTripStrip(uint8_t* fb){
 inline void clearTripStrip(uint8_t* fb){
     for(int x=0;x<540;++x)std::memset(fb+x*field::Stride+(MapRows+32-TripRows)/8,0,TripRows/8);
 }
-constexpr int StatusX=168,StatusCells=30,ClockX=416,ClockCells=5;
-static_assert(StatusX+StatusCells*8<=ClockX && ClockX+ClockCells*8<=470);
+constexpr int StatusX=144,StatusCells=29,HeightX=378,HeightCells=7,ClockX=440,ClockCells=5;
+static_assert(140<StatusX && StatusX+StatusCells*8<HeightX && HeightX+HeightCells*8<ClockX && ClockX+ClockCells*8<487);
 inline void portraitCells(uint8_t* fb,const uint8_t* font,int x,int cells,const char* text,bool trip){
     // One bolt in the same 8 x 16 cell as Spleen. Its ink shares rows 2..11 with the digits.
     static constexpr uint8_t bolt[16]={0,0,0x06,0x0c,0x18,0x30,0x7e,0x0c,0x18,0x30,0x20,0x40,0,0,0,0};

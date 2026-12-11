@@ -51,6 +51,31 @@ static void sky(){Port p;const auto t=UINT32_MAX-2000;
     p.send("GNGGA,broken,,,,,0,00,99,,,,,,",t+9000);assert(p.nmea.ggaUtcMs==UINT32_MAX);
     p.send("GNRMC,093025,A,4700.00,N,00900.00,E,20,45,111226,,,A",t+9100);assert(p.nmea.fixes==1);
 }
+static void heights(){
+    Port p;char text[8];const uint32_t t=UINT32_MAX-1500;
+    for(unsigned i=0;i<5;++i){
+        std::string tod="12000"+std::to_string(i),alt=i==2?"1600.0":"400.0";
+        auto gga="GNGGA,"+tod+",4700.00,N,00900.00,E,1,09,1.3,"+alt+",M,45.0,M,,";
+        auto rmc="GNRMC,"+tod+",A,4700.00,N,00900.00,E,20,45,111226,,,A";
+        auto now=t+i*1000;p.send("GPGSA,A,3,05,21,31,12,18,29,,,,,,,2.56,1.21,2.25",now);
+        if(i%2)p.send(rmc,now);
+        p.send(gga,now);p.send(gga,now+5);
+        if(!(i%2))p.send(rmc,now+40);
+        if(i<2)assert(!std::isfinite(p.nmea.height.measured(now+60)));
+        else assert(p.nmea.height.measured(now+60)==400); // Reject a spike and ignore same-epoch duplicates.
+    }
+    auto now=t+4100;p.nmea.height.format(text,now,415);assert(std::string(text)=="405m");
+    p.nmea.height.format(text,now,1800);assert(std::string(text)=="400m");
+    p.nmea.height.format(text,now+6000,1151);assert(std::string(text)=="~1150m");
+    p.nmea.height.format(text,now+6000,NAN);assert(!*text);
+    p.send("GPGSA,A,2,05,21,31,12,18,29,,,,,,,2.56,1.21,2.25",now);assert(!std::isfinite(p.nmea.height.measured(now)));
+    Port bad;for(unsigned i=0;i<5;++i){
+        std::string t0="12100"+std::to_string(i);
+        bad.send("GPGSA,A,3,05,21,31,12,18,29,,,,,,,2.56,1.21,2.25",1000*i);
+        for(auto tail:{"0,00,1.2,400,M","6,08,1.2,400,M","1,03,1.2,400,M","1,07,1.2,,M","1,07,1.2,400,F"})
+            bad.send("GNGGA,"+t0+",4700.00,N,00900.00,E,"+tail+",45,M,,",1000*i);
+    }assert(!std::isfinite(bad.nmea.height.measured(4500)));
+}
 static void receiver(){Port p;std::vector<Bytes> all={cas({}),ubx(4,{}),ubx(0x38,{})};
     assert(polls(p.probe)==all && p.probe.tried && p.probe.family==ReceiverProbe::Unidentified);
     Bytes nav(44);nav[4]=2;nav[5]=3;nav[6]=4;nav[8]=16;nav[11]=uint8_t(-5);nav[13]=5;
@@ -74,4 +99,4 @@ static void ring(){SkyLog log{};uint32_t start=UINT32_MAX-15000;for(unsigned i=0
     SkyLog::Row r{start+i*10000,i,{},1,2,0};log.add(r);r.ms+=5000;r.frames=9999;log.add(r);}
     unsigned n=0;log.each([&](const SkyLog::Row& r){assert(r.frames==++n && r.ms==start+n*10000);});assert(n==SkyLog::Slots);
     static_assert(sizeof(SkyLog)<=16*1024,"PSRAM budget");}
-int main(){sky();receiver();ring();}
+int main(){sky();heights();receiver();ring();}

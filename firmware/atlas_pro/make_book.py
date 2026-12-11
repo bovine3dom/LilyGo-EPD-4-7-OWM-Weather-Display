@@ -122,6 +122,9 @@ def source_card(schedule):
     if (HERE/'travel.bin').exists():
         para('Field journey, 9-15 Dec 2026: SBB, SNCF Voyageurs, Trenitalia / CCISS. Italian GTFS conversion: Clément Desouche, CC BY 4.0.')
     para('Clock zones: timezone-boundary-builder (OSM, ODbL 1.0); IANA tzdb.')
+    if (HERE/'heights.bin').exists():
+        para('Rail elevation',True)
+        para('Swiss track heights: © swisstopo, swissTLM3D. Gotthard summit profile: Structurae. Selected and simplified.')
     para('Typeface',True)
     para('Spleen by Frederic Cambus · BSD 2-Clause.')
     if not (HERE/'travel.bin').exists():

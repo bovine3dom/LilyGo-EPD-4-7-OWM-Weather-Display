@@ -1,0 +1,116 @@
+{
+  "bytes": 2338,
+  "step_m": 128,
+  "lines": {
+    "Bözberg": {
+      "samples": 692,
+      "matched": 654,
+      "knots": 43
+    },
+    "Heitersberg": {
+      "samples": 430,
+      "matched": 361,
+      "knots": 29
+    },
+    "Hauenstein": {
+      "samples": 295,
+      "matched": 186,
+      "knots": 16
+    },
+    "Mittelland fast": {
+      "samples": 486,
+      "matched": 335,
+      "knots": 43
+    },
+    "Mittelland local": {
+      "samples": 503,
+      "matched": 452,
+      "knots": 34
+    },
+    "Sursee": {
+      "samples": 436,
+      "matched": 436,
+      "knots": 23
+    },
+    "Rigi": {
+      "samples": 217,
+      "matched": 201,
+      "knots": 12
+    },
+    "Zug": {
+      "samples": 347,
+      "matched": 304,
+      "knots": 23
+    },
+    "Voralpen west": {
+      "samples": 302,
+      "matched": 302,
+      "knots": 36
+    },
+    "Voralpen east": {
+      "samples": 460,
+      "matched": 365,
+      "knots": 25
+    },
+    "Gotthard north": {
+      "samples": 249,
+      "matched": 191,
+      "knots": 22
+    },
+    "Gotthard mountain": {
+      "samples": 847,
+      "matched": 755,
+      "knots": 63
+    },
+    "Gotthard base": {
+      "samples": 860,
+      "matched": 357,
+      "knots": 30
+    },
+    "Ticino": {
+      "samples": 383,
+      "matched": 264,
+      "knots": 25
+    },
+    "Locarno": {
+      "samples": 202,
+      "matched": 202,
+      "knots": 13
+    },
+    "Prättigau": {
+      "samples": 385,
+      "matched": 377,
+      "knots": 46
+    },
+    "Albula": {
+      "samples": 648,
+      "matched": 638,
+      "knots": 65
+    },
+    "Davos south": {
+      "samples": 147,
+      "matched": 144,
+      "knots": 19
+    },
+    "Milano": {
+      "samples": 392,
+      "matched": 2,
+      "knots": 2
+    },
+    "Giovi": {
+      "samples": 1106,
+      "matched": 0,
+      "knots": 0
+    },
+    "Ponente": {
+      "samples": 1088,
+      "matched": 0,
+      "knots": 0
+    },
+    "Cote dAzur": {
+      "samples": 261,
+      "matched": 0,
+      "knots": 0
+    }
+  }
+}
