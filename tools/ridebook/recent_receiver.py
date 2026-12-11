@@ -28,8 +28,8 @@ def records(path,start):
 
 def summary(rows,now):
     def iso(t):return datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    rf=[];gnss={};edges=[];loss=[];observations=defaultdict(list);raw=Counter();lastms=None
-    def clear():rf.clear();gnss.clear();edges.clear();loss.clear();observations.clear();raw.clear()
+    rf=[];gnss={};edges=[];loss=[];observations=defaultdict(list);raw=Counter();channels=defaultdict(lambda:defaultdict(Counter));lastms=None
+    def clear():rf.clear();gnss.clear();edges.clear();loss.clear();observations.clear();raw.clear();channels.clear()
     for t,line in rows:
         msg=line.partition(' ')[0]
         if msg not in ('RF','RFBOOT','RFEDGE','GNSS','RXNAV','RXRAW'):continue
@@ -43,7 +43,12 @@ def summary(rows,now):
                 q=int(v['q']);edges.append([iso(t),q,int(v['used'])]);
                 if q not in range(1,6):loss.append(int(v['ms']))
             elif msg=='RXRAW':raw[v['part']]+=1
-            elif msg=='RXNAV':observations[v['part']].append((t,v['result'],[int(i) for i in v['values'].split(',')]))
+            elif msg=='RXNAV':
+                part=v['part'];result=v['result'];values=[int(i) for i in v['values'].split(',')];observations[part].append((t,result,values))
+                if (part in ('gps','glo') and result=='ok' and len(values)==6 and lastms is not None and
+                        0<=int(v['ms'])-lastms<=5500 and 0<=values[5]<=values[4]<=values[0]):
+                    # NAV channel flags are counts. They contain neither absolute ranges nor satellite coordinates.
+                    c=channels[part][str(rf[-1][2])];c['reports']+=1;c['two_ranges_with_orbits']+=int(values[5]>=2);c['max_ranges_with_orbits']=max(c['max_ranges_with_orbits'],values[5])
         except (KeyError,ValueError):continue
     if not rf:return {'rf_samples':0,'raw_packets':dict(raw),'latest_gnss':gnss}
     def measured(r):return 1<=r[2]<=5 and r[5]=='A' and r[6] not in ('E','N','S')
@@ -62,7 +67,7 @@ def summary(rows,now):
         if part=='ranges' and ok:nav[part]['max_valid_ranges']=max(v[1] for v in ok);nav[part]['max_valid_gps']=max(v[2] for v in ok)
     return dict(observed_at=iso(now),first_rf=iso(rf[0][0]),latest=sample(rf[-1]),log_age_s=round(now-rf[-1][0]),rf_samples=len(rf),
                 fixed_samples=len(fixed),first_fix=sample(fixed[0]) if fixed else None,last_fix=sample(fixed[-1]) if fixed else None,
-                longest_sampled_fix_spans_utc_s=intervals,edge_count=len(edges),latest_edges_utc_q_used=edges[-6:],latest_gnss=gnss,raw_packets=dict(raw),nav=nav)
+                longest_sampled_fix_spans_utc_s=intervals,edge_count=len(edges),latest_edges_utc_q_used=edges[-6:],latest_gnss=gnss,raw_packets=dict(raw),nav=nav,channel_counts_by_nearby_gga_quality=channels)
 
 
 if __name__=='__main__':
