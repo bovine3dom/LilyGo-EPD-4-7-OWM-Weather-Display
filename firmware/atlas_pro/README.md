@@ -5,6 +5,8 @@
 
 ## Map and GPS replay build
 
+The laptop installed **`feedback-20261211-c641e260`** on 11 December 2026 at **18:24:47 UTC**. Source: `53d4a00`. The app write passed its hash check. The image uses **6,549,152 bytes** and leaves **4,448 bytes** in `app0`. The badge booted in live GPS mode, detected touch, passed both font checks and loaded 22 field timetables and 446 fine terrain tiles. The laptop exported the [Luzern ride](../../docs/field-gnss.md#luzern-open-air-walk-11-december-2026) before the app write. The second slot and fine terrain stayed in place.
+
 The laptop installed and verified **`davos-log-20261211-7087eae6`** on 11 December 2026 at **16:31:38 UTC**. Source: `d8210c1bb7fd90a67196de68d58cee022f937934`. App SHA-256: `7087eae61232bcd0929ac5c2c0f626682e6298e6d32bf63bcde0783da8e447e8`. The image uses **6,550,768 bytes** and leaves **2,832 bytes** in `app0`. The badge loaded 22 timetables and 446 fine terrain tiles. It verified that the entire second slot was erased before it started the [offline ride log](../../docs/offline-flight.md). The first USB export contained 18 records, including 13 GPS fixes. All 18 passed their checksum checks. After the export, the badge restarted and continued the same log. A second check found 80 records and a valid GPS record at the end.
 
 **Main menu → GPS replay** switches the position source. Both sources use the same railway map, tracker and offline timetable. See the [map comparison, data sizes and coverage](../../examples/field-atlas/switzerland/README.md#explore-the-scenery).
@@ -19,7 +21,7 @@ The 21 min 19 s host replay used the release assets. The matcher had one candida
 
 ## GPS reception
 
-The host verified the [wide rail acquisition candidate](../../docs/rail-fusion.md#acquire-a-railway-from-a-sequence-of-offset-fixes) from source `e834230`. Its image uses **6,551,712 bytes** and leaves **1,888 bytes** in `app0`. SHA-256: `6a29431a5b2a8c59143ae74cdbd49878ed80c33a072e710074a8c53f2103cc01`. The installed Davos recorder image is `7087eae6`.
+The host verified the [wide rail acquisition candidate](../../docs/rail-fusion.md#acquire-a-railway-from-a-sequence-of-offset-fixes) from source `e834230`. Its image uses **6,551,712 bytes** and leaves **1,888 bytes** in `app0`. SHA-256: `6a29431a5b2a8c59143ae74cdbd49878ed80c33a072e710074a8c53f2103cc01`. The Luzern field recording used image `7087eae6`. The feedback image includes the wider search.
 
 See [receiver signal strength, startup timing and scheduled tunnel passages](../../docs/field-gnss.md). The host can compare a ride with tunnel portals using the same offline map and timetable as the badge. Send `k` over serial to export the signal history. Uppercase `K` makes a read-only query of the live receiver.
 
@@ -51,7 +53,7 @@ The previous portrait image, `portrait-20261210T093755Z-f4cbff`, is available fo
 
 ## Controls
 
-**Page feedback (candidate build).** Touch a row to see its border flash. Release to open it. A [small wheel at the upper left](../../examples/field-atlas/switzerland/loading-terrain.png) turns while the map or the train list loads. The wheel disappears when the new page settles. A slow automatic map redraw also shows the wheel. The train marker and map gestures keep their usual updates.
+**Page feedback.** Touch a row to see its border flash. Release to open it. A [small wheel at the upper left](../../examples/field-atlas/switzerland/loading-terrain.png) turns while the map or the train list loads. The wheel disappears when the new page settles. A slow automatic map redraw also shows the wheel. The train marker and map gestures keep their usual updates.
 
 The [input task](src/panel_ui.h) reads the touch controller and S3. It runs above the map and timetable task in the [ESP32-S3 scheduler](https://docs.espressif.com/projects/esp-idf/en/v4.4.4/esp32s3/api-reference/system/freertos.html). It draws feedback on a copy of the last complete page. The application opens the selected page after the panel driver reports that the first flash has settled. The input task checks the wheel every 200 ms during a load. An active full clear finishes its waveform first. Input received during that clear takes priority when the waveform ends.
 

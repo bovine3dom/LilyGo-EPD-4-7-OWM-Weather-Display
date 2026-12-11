@@ -121,6 +121,16 @@ All three arms used a median of 13 satellites and recorded zero checksum errors.
 
 The earlier IR26 log gives a separate weak-signal case on the same signal-logging image. A timetable replay, with a 90-second guard around mapped portals, assigned 454 samples to surface track. Only 65 had a measured fix. The median count at 25 dB-Hz was **2**; half the samples had fewer than four reported signals. The surface classification is a route estimate. Both images worked at the lake. To test sensitivity in the carriage, compare the live map and a static menu at the same seat, orientation and power settings. Record RF and actual panel frames across the change.
 
+### Luzern open-air walk, 11 December 2026
+
+The rider identified 18:50–18:55 CET as an outdoor walk. The recorder on app `7087eae6` saved 30 receiver snapshots from 18:50:00 through 18:54:50, ten seconds apart. All 30 had GGA quality 0 and zero satellites used. The recorded age of the last accepted position increased from 70 to 75 minutes. The displayed rail point stayed at one position. The station-walking flag stayed clear.
+
+The signal varied during the walk. The 18:53:00 snapshot had zero satellites with a signal. At 18:54:00 the receiver listed 15 and reported signals of at least 25 dB-Hz from 14. Its fourth-strongest signal was 32 dB-Hz. At 18:55:20 it still reported 14 signals and zero satellites used. These are counts from the receiver, before the railway matcher. The samples establish the loss of a position solution. They leave the cause of the acquisition failure open.
+
+The whole USB export contained 302 records. All passed their CRC checks. There were 99 sampled receiver positions, all before the walk. The final sampled fix was at 17:39:18 CET. On the [graph replay](offline-flight.md#review-a-ride-offline), the previous matcher acquired rail on 3 of 99 fixes. The wider search acquired rail on 71. The 68 additional results are uncertain track hypotheses. They cannot supply a position during the later walk.
+
+For a repeat, compare continuous receiver power with one BOOT sleep and wake, at the same open site and orientation. Record signal strength, the time of the first receiver solution and the receiver's navigation data status. Keep the receiver settings fixed across both runs.
+
 ## References
 
 - [LilyGO H752-01 GPS wiring](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md) and [board quick start](https://wiki.lilygo.cc/products/t5-series/t5-e-paper-s3-pro/quick-start.html).
