@@ -1041,6 +1041,8 @@ void show(uint32_t now){
     auto displayKey=cardTimes?ridebook::RunKey{}:trip.displayTrain();auto plan=timetable.plan(displayKey);
     int call=badge::nextMapCall(plan,loc.s,model.ok?model.next:-1);
     bool changed=redraw || reframe || waiting!=printedWaiting || cardRevision!=printedRide || extra!=twoRows || !ridebook::sameRun(inkTrain,displayKey) || inkTable!=timetable.tag || inkCall!=call;
+    bool atPlatform=!waiting && (model.platform || solution.train.trackCount);
+    if(!changed && atPlatform && !chartGesture.moving())changed=labelFrames.touches(badge::markerBox(camera,p.p,10));
     if(changed){
         if(!chartGesture.moving())ui.load(false);
         uint32_t renderStart=millis();++work.bases;
@@ -1055,7 +1057,8 @@ void show(uint32_t now){
             auto tracks=[](badge::CardInk& c,const badge::Page& p)->unsigned{
                 return relief.openEurope && sdTerrain.open(relief)?sdTerrain.paintRails(c,p):0;};
             auto scenery=[](const badge::Page& p)->badge::CardScenery*{return relief.openEurope && sdTerrain.open(relief)?sdTerrain.scenery(p):nullptr;};
-            auto labels=mapStops(plan,call);labelFrames.n=0;if(densityPixels)labels.protect=&labelFrames;
+            auto labels=mapStops(plan,call);labelFrames.n=0;labels.protect=&labelFrames;
+            if(atPlatform)labels.marker=badge::markerBox(camera,p.p);
             auto stats=badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,labels,tracks,scenery);
             sdTerrain.finish(relief);printedWaiting=waiting;printedRide=cardRevision;inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
             if(manual && chartGesture.moving())scrollSheet.translate(base,camera,badge::MapRows-(extra?badge::TripRows:0));

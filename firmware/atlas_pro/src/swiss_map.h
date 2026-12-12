@@ -76,6 +76,11 @@ inline void scaleNorth(CardInk& c,const Page& p){
 struct SheetStats {unsigned lines=0,names=0,summits=0,water=0,contours=0,tiles=0,calls=0;};
 constexpr unsigned ServiceStop=4;
 struct MapStop {field::V xy{};const char* name=nullptr;};
+inline bool overlaps(HitRect a,HitRect b){return a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;}
+inline HitRect markerBox(const Page& page,field::V at,int radius=17){
+    auto p=page.pixel(at);
+    return {int(lroundf(p.x))-radius,int(lroundf(p.y))-radius,2*radius+1,2*radius+1};
+}
 // Preserve the compositor's accepted label bounds when the live rail layer moves.
 struct LabelFrames {
     struct Frame {uint16_t x,y,w,h;};
@@ -83,9 +88,14 @@ struct LabelFrames {
     void add(HitRect r){
         if(n<64)rects[n++]={uint16_t(r.x),uint16_t(r.y),uint16_t(r.w),uint16_t(r.h)};
     }
+    bool touches(HitRect box)const{
+        for(unsigned i=0;i<n;++i){auto r=rects[i];if(overlaps(box,{r.x,r.y,r.w,r.h}))return true;}
+        return false;
+    }
 };
 struct ServiceLabels {
     const ridebook::Timetable* tt=nullptr;ridebook::RunPlan plan{};int focus=0;MapStop stops[4]{};LabelFrames* protect=nullptr;
+    HitRect marker{};
     template<class F> void visit(F label)const{
         for(const auto& s:stops)if(s.name && *s.name)
             label(s.xy,ServiceStop,255u,(const uint8_t*)s.name,std::min<size_t>(39,strlen(s.name)));
@@ -104,10 +114,9 @@ inline int nextMapCall(const ridebook::RunPlan& q,float chain,int prediction){
     for(unsigned i=0;i<q.n;++i)if(!(q.flags(i)&2) && (chain<0 || d*(q.stop(i).chain-chain)>=-65))return int(i);
     return int(q.n-1);
 }
-inline bool overlaps(HitRect a,HitRect b){return a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;}
 // Place the service calls first. The ordinary map supplies settlements, stations and summits.
 // Keep accepted text and symbols separate so another label can use a gap between them.
-template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed,bool sparseTowns=false){
+template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed,bool sparseTowns=false,HitRect marker={}){
     SheetInk ink{c};HitRect occupied[3+2*64];Point peaks[64];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;
     occupied[used++]={4,4,125,28};occupied[used++]=Spinner;if(detached)occupied[used++]=Locate;
     constexpr int safe=MapRows-TripRows-3;bool country=p.scale>=160;
@@ -133,7 +142,8 @@ template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Pa
         for(int h=preferred;h>=(call?16:preferred);h-=8){int w=h/2*int(n)+4,pad=call?18:8;
             const HitRect spots[]={{kind==3?x-w/2:x+pad,y-h/2-2,w,h+4},{x-pad-w,y-h/2-2,w,h+4},{x-w/2,y-(call?pad+4:10)-h,w,h+4},{x-w/2,y+pad,w,h+4},
                                    {x+pad+1,y-pad-4-h,w,h+4},{x+pad+1,y+pad+2,w,h+4},{x-w-pad-1,y-pad-4-h,w,h+4},{x-w-pad-1,y+pad+2,w,h+4}};
-            for(auto r:spots)if(clear(r)){
+            // The marker can sit on another track, away from the stop symbol.
+            for(auto r:spots)if((!marker.w || !overlaps(marker,r)) && clear(r)){
                 shown[out.names]=s;lengths[out.names]=n;
                 occupied[used++]=p.scale>=12?HitRect{r.x-4,r.y-7,r.w+8,r.h+14}:r;
                 if(mark.w){occupied[used++]=mark;if(kind==2){ink.summit(x,y);peaks[out.summits++]={x,y};}
@@ -206,7 +216,7 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
         if(fast)service.visit(label);
         else if(cardNames){service.visit(label);overlay->labels(p,label);}
         else mapNames(g,p,polygons?lakes:nullptr,label,service);
-    },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){if(service.protect)service.protect->add(r);},cardNames);
+    },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){if(service.protect)service.protect->add(r);},cardNames,service.marker);
     if(detached)ink.locator();
     scaleNorth(c,p);return out;
 }

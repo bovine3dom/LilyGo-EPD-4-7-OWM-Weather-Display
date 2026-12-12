@@ -31,7 +31,7 @@ def run(tmp,edition=None):
     subprocess.run([sys.executable,'tests/test_endurance_report.py'],cwd=ROOT,check=True)
     test('leg-speed','test_leg_speed.cpp',[])
     test('line-limits','test_line_limits.cpp',[APP])
-    test('platform-tracks','test_platform_tracks.cpp',[APP])
+    test('platform-tracks','test_platform_tracks.cpp',[APP,tmp])
     subprocess.run([sys.executable,'tests/test_platform_tracks.py'],cwd=ROOT,check=True)
     test('field-radio','test_field_radio.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin'])
     test('field-fusion','test_field_trips.cpp',[APP/'travel.bin',APP/'year.bin'])
@@ -79,7 +79,7 @@ def preview(tmp,dest):
     font.draw(out,(8,4),'Walensee reference');font.draw(out,(556,4),'Shared device map');small.draw(out,(8,1000),'Same centre, bearing and 40 m/pixel. Device framebuffer at right.')
     small.draw(out,(8,1021),'© OpenStreetMap contributors · GeoNames · Copernicus DEM');out.save(dest/'unified-walensee.png')
     # The menu capture uses the real Spleen metrics and the same bounds checks as the badge.
-    for name in ('density-map','density-stop','position-giswil','position-spiez','position-next','position-delay'):
+    for name in ('density-map','density-stop','density-luzern','position-giswil','position-spiez','position-next','position-delay'):
         Image.open(tmp/(name+'.pbm')).save(dest/(name+'.png'))
     Image.open(tmp/'loading-terrain.pbm').save(dest/'loading-terrain.png')
     Image.open(tmp/'gps-replay-menu.pbm').save(dest/'scenic-menu.png')

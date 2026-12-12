@@ -2,6 +2,7 @@
 #include "../firmware/atlas_pro/src/field_trips.h"
 #include "../firmware/atlas_pro/src/rail_display.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
+#include "portrait_preview.h"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -15,8 +16,45 @@ static std::vector<uint8_t> file(std::string dir,const char* name){
     return {std::istreambuf_iterator<char>(f),{}};
 }
 
+static void platformMap(const char* app,const char* output,Book& book,const FieldTrips& fields,int line,
+                        const Timetable& tt,RunPlan q,const MapEstimate& m,const PositionDensity& d){
+    auto rail=file(app,"swiss.bin"),scenery=file(app,"scenic.bin"),water=file(app,"lakes.bin");
+    SwissGraph g;assert(g.begin(rail.data(),rail.size()) && g.beginScenery(scenery.data(),scenery.size()));
+    LakeShapes lakes;assert(lakes.open(water.data(),water.size()));
+    std::vector<uint8_t> clean(field::Plane),layer(field::Plane),frame(field::Plane);
+    CardInk c{clean.data(),{}};const char* font[]={"FONT","F024","F032"},*ext[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;++i)c.faces[i]={book.diagnostic(font[i]).p,book.diagnostic(ext[i]).p};
+    for(unsigned i=0;i<=24;++i){
+        auto page=followPage(m.pose,m.pose.p,false,nullptr);
+        bool manual=i>0;
+        if(manual){
+            float angle=(i-1)*.78539816f;
+            page.x=int(m.pose.p.x);page.y=int(m.pose.p.y);page.scale=i<=8?.85f:i<=16?4.f:40.f;
+            page.ux=sinf(angle);page.uy=cosf(angle);
+        }
+        LabelFrames names;ServiceLabels service{&tt,q,1};service.protect=&names;
+        service.marker=markerBox(page,m.pose.p);
+        auto map=drawSwiss(g,c,page,manual,false,nullptr,&lakes,nullptr,service);
+        assert(map.calls && map.lines && !names.touches(markerBox(page,m.pose.p,10)));
+        unsigned strokes=drawRibbon(layer.data(),c.fb,page,names,manual,MapRows-TripRows,d,fields.length(line),
+            [&](float s){return fields.pose(line,s,1,0,field::Coasting);});
+        assert(strokes==3);
+        auto uv=page.pixel(m.pose.p);
+        field::Marker tip(layer.data(),frame.data(),MapRows-TripRows,540);
+        tip.move(lroundf(uv.y),539-lroundf(uv.x),-1,m.hollow());
+        for(unsigned k=0;k<names.n;++k){
+            auto r=names.rects[k];
+            assert(r.x+r.w<=540 && r.y+r.h<=MapRows-TripRows);
+            for(int x=r.x;x<r.x+r.w;++x)for(int y=r.y;y<r.y+r.h;++y){
+                int j=(539-x)*field::Stride+y/8;assert(frame[j]==c.fb[j]);
+            }
+        }
+        if(output && !manual)preview::save(frame.data(),output,"density-luzern");
+        tip.move(-40,-40,0,true);assert(frame==layer);
+    }
+}
 int main(int argc,char** argv){
-    assert(argc==2);
+    assert(argc==2 || argc==3);
     auto travel=file(argv[1],"travel.bin"),tracks=file(argv[1],"tracks.bin"),speeds=file(argv[1],"speeds.bin");
     Book book;assert(book.begin());Part path=book.diagnostic("PATH");
     FieldTrips fields;assert(fields.begin(travel.data(),travel.size()));
@@ -65,6 +103,7 @@ int main(int argc,char** argv){
     assert(previous.probability(0)==previous.probability(2));
     MapEstimate m;auto pose=[&](float x,int dir,float v,field::State state){return fields.pose(line,x,dir,v,state);};
     assert(m.service(e,true,false,true,pose) && m.hollow() && m.pose.p.x==b.east && m.pose.p.y==b.north);
+    platformMap(argv[1],argc==3?argv[2]:nullptr,book,fields,line,tt,q,m,*d);
     std::vector<uint8_t> clean(field::Plane),buf(field::Plane+32,0xfa);
     auto dst=buf.data()+16;
     for(float scale:{1.f,4.f,40.f}){
