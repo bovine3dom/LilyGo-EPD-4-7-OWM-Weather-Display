@@ -14,7 +14,8 @@ uint32_t checksum(const uint8_t* p,size_t n){return crc32(0,p,n);}
 int main(int argc,char** argv){
     try{
         bool points=argc==3 && std::string(argv[2])=="--points";
-        if(argc!=2 && !points)throw std::runtime_error("sky_check SKY1 [--points]");
+        bool exact=argc==3 && std::string(argv[2])=="--exact";
+        if(argc!=2 && !points && !exact)throw std::runtime_error("sky_check SKY1 [--points | --exact]");
         auto bytes=std::filesystem::file_size(argv[1]);
         if(bytes>UINT32_MAX)throw std::runtime_error("sky file size");
         std::vector<uint8_t> data(bytes);
@@ -26,7 +27,7 @@ int main(int argc,char** argv){
         Reader reader;
         if(!reader.open(bytes,read,checksum))throw std::runtime_error("sky header");
         Header h;read(0,&h,sizeof(h));
-        if(points){
+        if(points || exact){
             double lon,lat;std::string name;int rows=0;
             std::cout<<'{';
             while(std::cin>>name>>lon>>lat){
@@ -34,12 +35,19 @@ int main(int argc,char** argv){
                    !(fabs(lon)<180 && fabs(lat)<85))throw std::runtime_error("site input");
                 double x=(lon-9)*111320*.6807208689589178/Step,y=(lat-47.1)*111132/Step;
                 double best=4;Profile found{};
-                for(int i=lround(x)-2;i<=lround(x)+2;++i)for(int j=lround(y)-2;j<=lround(y)+2;++j){
+                if(exact){
+                    if(!reader.lookup(lround(x),lround(y),found,read,checksum)){
+                        if(rows++)std::cout<<',';
+                        std::cout<<'"'<<name<<"\":null";
+                        continue;
+                    }
+                    best=0;
+                }else for(int i=lround(x)-2;i<=lround(x)+2;++i)for(int j=lround(y)-2;j<=lround(y)+2;++j){
                     Profile p;double d=(i-x)*(i-x)+(j-y)*(j-y);
                     if(d<best && reader.lookup(i,j,p,read,checksum)){found=p;best=d;}
                 }
                 if(best==4)throw std::runtime_error("no rail cell near "+name);
-                std::cerr<<name<<": offset in chart metres "<<sqrt(best)*Step<<'\n';
+                if(!exact)std::cerr<<name<<": offset in chart metres "<<sqrt(best)*Step<<'\n';
                 if(rows++)std::cout<<',';
                 std::cout<<'"'<<name<<"\":[";
                 for(int d=0;d<Directions;++d)std::cout<<(d?",":"")<<unsigned(found.degrees[d]);
