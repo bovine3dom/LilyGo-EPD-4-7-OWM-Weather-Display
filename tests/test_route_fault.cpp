@@ -51,10 +51,21 @@ int main(int argc,char** argv){
     assert(card.locateFix(read,leg,{47002000,8000000},20000,50000,40,fix)==FixStatus::Invalid);
     assert(!card.referencePassageUtc(leg,t,t+600,40001,utc) && !utc);
     assert(!card.referencePassageUtc(leg,t,t,100,utc) && !utc);
+    CurveVertex retained[64];auto cached=leg;
+    assert(card.retain(read,cached,retained));
+    auto offline=[](uint32_t,uint8_t*){assert(false && "I/O on a retained leg");return false;};
+    assert(card.locateFix(offline,cached,{47002000,8000000},0,40000,40,fix)==FixStatus::Ok && fix.progressCm==20000);
+    for(unsigned at=0;at<=40000;at+=200){
+        CurvePosition original,buffered;
+        assert(card.position(read,leg,at,original)==PathStatus::Ok);
+        assert(card.position(offline,cached,at,buffered)==PathStatus::Ok);
+        assert(original.latE6==buffered.latE6 && original.lonE6==buffered.lonE6);
+    }
     assert(other.open(read,file.size(),ed,sh));
     assert(other.position(read,leg,20000,p)==PathStatus::Invalid && !p.latE6 && !p.lonE6);
     assert(!other.referencePassageUtc(leg,t,t+600,100,utc) && !utc);
     card.remove();
+    assert(card.position(offline,cached,0,p)==PathStatus::Invalid);
     assert(card.position(read,leg,20000,p)==PathStatus::Invalid && !p.latE6 && !p.lonE6);
     assert(!card.referencePassageUtc(leg,t,t+600,100,utc) && !utc);
     assert(card.locateFix(read,leg,{47002000,8000000},0,40000,40,fix)==FixStatus::Invalid);

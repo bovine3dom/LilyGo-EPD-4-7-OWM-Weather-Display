@@ -21,7 +21,7 @@ struct StopName {
     bool mapped()const{return lat || lon;}
 };
 struct CardTrain {
-    sd::Match match{};
+    sd::Match match{};sd::Run run{};int64_t departure=0;
     StopName from,to,here,next;
     char label[32]{};
     bool approximate=false;
@@ -98,13 +98,14 @@ class RideLookup {
         sd::Run run;sd::Call c;char name[96];
         if(!card.run(*this,key.run,run) || !card.call(*this,run,m.at.seq,c) || c.flags>=16 || c.flags==5 ||
            !card.word(*this,c.word,name) || !stop(c,zero+c.arr,out.here))return false;
-        trainName(name,out.label);
+        trainName(name,out.label);out.run=run;int64_t departure=zero+c.dep;
         if(!card.call(*this,run,0,c) || !stop(c,zero+c.dep,out.from) ||
            !card.call(*this,run,run.count-1,c) || !stop(c,zero+c.arr,out.to))return false;
         if(!m.repeated)for(unsigned j=m.at.seq+1;j<run.count;++j){
             if(!card.call(*this,run,j,c))return false;
             if((c.flags&15)==5)continue;
             out.approximate=c.flags&16;
+            if(j==unsigned(m.at.seq)+1 && !out.approximate)out.departure=departure;
             return stop(c,zero+c.arr,out.next);
         }
         return true;
@@ -129,6 +130,9 @@ public:
         }
         return pages==sd::le32(directory+8) && uint64_t(pages)*Page==f.refs->stops.bytes &&
             f.open(f.ctx,0,f.refs->stops,stops) && stops.len==f.refs->stops.bytes;
+    }
+    void planet(uint8_t (&edition)[32],uint8_t (&digest)[32])const{
+        memcpy(edition,entry(0)+32,32);memcpy(digest,entry(0),32);
     }
     sd::Status near(const sd::Observation& o,NearbyStop* single=nullptr){
         for(unsigned k=0;k<RideRefs::Tables;++k)if(covers(k,o)){

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "card_schedule.h"
+#include "card_passage.h"
 #include "trip_screens.h"
 #include "world_zones.h"
 
@@ -15,7 +15,11 @@ class CardJourney {
     TrainPage staging;
     CardTrain automatic;
     char edition[65]{};
-    bool retry=false,more=false;
+    bool retry=false,more=false,loadLeg=false;
+    void prepareLeg(RideFiles files){
+        loadLeg=false;
+        passage.prepare(files,search,choice,page.table==0 && page.n && (manual || page.total==1));
+    }
     uint32_t retryAt=0;
     int64_t stretch=0;
     uint64_t beforeStretch=0;
@@ -59,6 +63,7 @@ class CardJourney {
         return uint32_t((stop.utc+(utc?0:60*shift))%86400);
     }
 public:
+    CardPassage passage;
     MeasuredStops stops;
     TrainPage page;
     CardTrain choice;
@@ -67,16 +72,16 @@ public:
     unsigned revision=0;
     unsigned visits()const{return ride.size();}
     unsigned rows()const{return list.rows(manual);}
-    bool hasWork()const{return count || more;}
+    bool hasWork()const{return count || more || loadLeg;}
     bool changingPage()const{return more;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
-        head=count=stops.n=stops.excess=0;retry=more=manual=error=false;ride.reset();choice={};staging={};publish();
+        head=count=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=false;passage.clear();ride.reset();choice={};staging={};publish();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
             // Run ordinals belong to one file. Keep measured stops and look them up again.
-            memcpy(edition,id,65);more=manual=error=retry=false;choice={};staging={};publish();
+            memcpy(edition,id,65);loadLeg=more=manual=error=retry=false;passage.clear();choice={};staging={};publish();
             more=ride.size()!=0;
         }
     }
@@ -86,9 +91,11 @@ public:
         pending[(head+count++)%Slots]=obs;
     }
     // The caller supplies one short, exclusive read session. A failed transfer keeps the previous
-    // published page and pending epoch together. Only a new visit or a More request can do I/O.
+    // published page and pending epoch together. Only a new visit, selection or More request can do I/O.
     bool tick(uint32_t now,RideFiles files){
         if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
+        if(loadLeg && !more)prepareLeg(files);
+        if(!count && !more)return false;
         bool opened=false,failed=false;
         auto begin=[&](){if(!opened)opened=search.begin(files);return opened;};
         bool paging=more;auto before=ride;NearbyStop station;
@@ -98,7 +105,9 @@ public:
                 failed=s==sd::Status::Invalid;
                 return s==sd::Status::Ok || s==sd::Status::TooDense;
             });
-            if(!failed && !changed){measure(false,station);head=(head+1)%Slots;--count;return false;}
+            if(!failed && !changed){
+                passage.observe(pending[head]);measure(false,station);head=(head+1)%Slots;--count;return false;
+            }
         }
         auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
         auto pick=choice;bool fixed=manual;
@@ -106,7 +115,10 @@ public:
             ride=before;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
         }
         if(!paging){head=(head+1)%Slots;--count;}
-        retry=more=error=false;choice=pick;manual=fixed;publish();if(!paging)measure(true,station);return true;
+        retry=more=error=false;choice=pick;manual=fixed;publish();
+        if(!after)prepareLeg(files);
+        if(!paging)measure(true,station);
+        return true;
     }
     // Return true for a completed selection. The last row changes the window on the ranked list.
     bool select(unsigned i){
@@ -116,6 +128,7 @@ public:
         if(i<offset){choice=automatic;manual=false;}
         else if(i-offset<page.n){choice=page.trains[i-offset];manual=true;}
         else{more=true;retry=false;return false;}
+        passage.clear();loadLeg=page.table==0 && (manual || page.total==1);
         ++revision;return true;
     }
     ridebook::PickerRoute route(ridebook::RunKey k,const char*& name,const WorldZones& zones)const{
@@ -139,9 +152,9 @@ public:
         char lead[30]={},clock[16]={},delta[18]={};bool utc;
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);
         const auto& t=choice;const auto& to=t.next.utc?t.next:t.here;
-        auto sec=local(to,zones,utc);int m=t.minutes();
+        auto sec=local(to,zones,utc);int m=t.minutes();bool between=passage.minutes(m);
         std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",t.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
-        if(m)std::snprintf(delta,sizeof(delta),"%+d min",m);else strcpy(delta,"on time");
+        if(m)std::snprintf(delta,sizeof(delta),"%s%+d min",between?"~":"",m);else strcpy(delta,between?"~on time":"on time");
         const char* type=t.usual()?"Usual ":"";
         int room=63-int(strlen(lead)+strlen(type)+strlen(clock)+strlen(delta))-7;
         int label=std::min({18,int(strlen(t.label)),room/2});

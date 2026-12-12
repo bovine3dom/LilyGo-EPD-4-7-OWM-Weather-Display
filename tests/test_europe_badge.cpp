@@ -101,6 +101,7 @@ static void exercise(){
     assert(!j.select(j.rows()-1));cardWork(90000);
     assert(pickerEdition && j.page.skipped==12 && j.select(2));
     assert(mapStops({},-1).stops[0].name && j.manual);
+    cardWork(90500); // The selection can preload one onward curve.
     auto warm=mounts;
     for(int i=61;i<=70;++i)sample(i,0);
     assert(mounts==warm && j.stops.n==1 && j.stops.visits[0].observed_ms()==17000);
@@ -150,6 +151,91 @@ static void live(const std::string& assets){
     assert(!journey.list.n && !journey.manual && journey.visits()==1);
     journey.reset();
 }
+static void drive(const std::vector<sd::ReceiverEpoch>& fixes){
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    Network net;atlas.invalidate();Page page{};
+    auto prior=mounts,bytes=atlas.readBytes;
+    unsigned redraws=0,loads=0,matches=0,frames=0,misses=0;
+    field::V last{};
+    for(auto& o:fixes){
+        auto pos=book.project(o.lon*1e-5,o.lat*1e-5),v=pos-last;
+        v.x*=cosf(o.lat*1.74532925e-7f)/.680720869f;
+        float speed=o.kmh/3.6f,time=o.ms*.001f;
+        float length=field::norm(v);v=length>0?v*(speed/length):field::V{};
+        if(!frames)v={};
+        net.observe({time,pos,v,o.sigmaM,true,speed});last=pos;
+        if(net.due(o.ms)){
+            atlas.beginFrame();++loads;if(!net.refresh(o.ms,atlas.trackFile()))++misses;end();
+        }
+        for(unsigned j=0;j<25;++j){
+            auto m=mounts;field::Pose p;float t=time+j*.04f;
+            bool matched=net.predict(t,p);assert(mounts==m);++frames;
+            if(!matched)continue;
+            ++matches;auto pix=redraws?page.pixel(p.p):field::V{};
+            if(!redraws || pix.x<82 || pix.x>458 || pix.y<240 || pix.y>814){
+                field::Pose future;bool ok=net.predict(t+25,future);
+                page=followPage(p,ok?future.p:p.p,false,redraws?&page:nullptr);
+                atlas.beginFrame();assert(atlas.open(dem));
+                auto stats=drawSwiss(graph,ink,page,false,false,&dem,nullptr,nullptr,{},
+                    [](CardInk& c,const Page& q){return atlas.paintRails(c,q);},[](const Page& q){return atlas.scenery(q);});
+                end();assert(stats.tiles && stats.lines);++redraws;
+                if(redraws==7)preview::save(fb.data(),output,"berlin");
+            }
+        }
+    }
+    printf("Berlin: %u/%u predictions on rail; %u map redraws, %u local graphs (%u misses), %u SD sessions, %u bytes\n",
+           matches,frames,redraws,loads,misses,mounts-prior,atlas.readBytes-bytes);
+    assert(matches*100>=frames*95 && !misses && mounts-prior<=redraws+loads && redraws<45);
+}
+static void between(){
+    // Exercise a directed planet leg. Use the independent, file-backed reader as a source of receiver positions.
+    constexpr int stops[][2]={{5252550,1336930}};
+    uint32_t now=5000;int64_t start=stamp(10,30);
+    for(auto& site:stops){
+        journey.reset();
+        for(unsigned i=0;i<9;++i){
+            journey.add({site[0],site[1],start+i,now,0,9});
+            atlas.beginFrame();journey.tick(now,atlas.rideFiles());end();now+=1000;
+        }
+        auto& page=journey.page;if(page.table || !page.n)continue;
+        for(unsigned i=0;i<page.n;++i){
+            assert(journey.select(i+1+int(journey.manual)));
+            atlas.beginFrame();auto files=atlas.rideFiles();journey.tick(now,files);end();
+            auto& t=journey.choice;if(!journey.passage.ready() || t.next.utc-t.departure<120)continue;
+            atlas.beginFrame();files=atlas.rideFiles();assert(lookup.begin(files));uint8_t ed[32],id[32],flags;
+            lookup.planet(ed,id);MapBytes f;assert(files.open(files.ctx,2,files.refs->curves,f));
+            auto get=[&](uint32_t pg,uint8_t* out){return f.get(pg*4096,out,4096);};
+            sd::RouteCard pc;sd::CurveLeg leg;assert(pc.open(get,f.len,ed,id));
+            assert(pc.leg(get,t.run,t.match.at.seq,leg,flags)==sd::PathStatus::Ok);
+            auto length=leg.lengthCm();int seconds=int(t.next.utc-t.departure);
+            if(length<300000 || length>20000000){end();continue;}
+            std::vector<sd::ReceiverEpoch> fixes;
+            for(int j=0;j<=seconds;++j){
+                sd::CurvePosition p;auto d=uint32_t(uint64_t(length)*j/seconds);
+                assert(pc.position(get,leg,d,p)==sd::PathStatus::Ok);
+                fixes.push_back({int32_t(lround(p.latE6*.1)),int32_t(lround(p.lonE6*.1)),t.departure+j+300,now,
+                                 float(length*.036/seconds),9});now+=1000;
+            }
+            end();auto m=mounts;unsigned supported=0;
+            for(int j=seconds/3;j<2*seconds/3;++j){
+                auto obs=fixes[j];journey.add(obs);atlas.beginFrame();assert(!journey.tick(obs.ms,atlas.rideFiles()));end();
+                int mins;if(journey.passage.minutes(mins)){assert(mins==5);++supported;}
+            }
+            assert(supported>unsigned(seconds/4) && m==mounts);
+            int mins;journey.gap();assert(journey.passage.minutes(mins) && mins==5);
+            auto far=fixes.back();far.lat+=100000;journey.add(far);
+            atlas.beginFrame();journey.tick(far.ms,atlas.rideFiles());end();
+            assert(!journey.passage.minutes(mins) && m==mounts);
+            printf("Onward: %s %s to %s, %u m, %u measured positions +5 min, no further card reads\n",
+                   t.label,t.here.name,t.next.name,length/100,supported);
+            assert(!strcmp(t.label,"ICE 602"));drive(fixes);
+            journey.reset();assert(!journey.passage.ready());return;
+        }
+    }
+    assert(false && "Expected a qualified planet leg");
+}
 static void local(){
     Network net;auto pos=book.project(-.1411,50.8288);
     net.observe({1,pos,{},9,true,0});atlas.beginFrame();
@@ -178,7 +264,7 @@ static void cache(){
 int main(int argc,char** argv){
     assert(argc==4);root=argv[1];output=argv[2];auto swiss=data(std::string(argv[3])+"/swiss.bin");
     assert(book.begin() && graph.begin(swiss.data(),swiss.size()));cache();
-    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);stations();
+    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();
     absent=true;atlas.beginFrame();assert(atlas.open(dem));
     assert(!lookup.begin(atlas.rideFiles()) || lookup.near({5153100,-12600,stamp(12,5)})==sd::Status::Invalid);
     end();assert(!atlas.known && !atlas.timetableId());

@@ -99,7 +99,7 @@ public:
     ChartBounds bounds{};bool known=false,detailed=false;
     uint32_t starts=0,activeMs=0,readBytes=0;
     uint32_t hits()const{return cache.hits;}
-    const char* timetableId()const{return known && refs.ride.index.bytes==512?refs.ride.index.hash:nullptr;}
+    const char* timetableId()const{return known && refs.ride.index.bytes==512?refs.digest:nullptr;}
     bool canProbe(uint32_t now)const{return !known && (!tried || now-lastTry>=120000);}
     void beginFrame(){attempted=failed=false;ioMs=reads=bytes=0;hitStart=cache.hits;}
     bool open(Terrain& terrain){
@@ -114,7 +114,7 @@ public:
     }
     RideFiles rideFiles(){
         return {&refs.ride,this,[](void* ctx,unsigned slot,const ObjectRef& ref,MapBytes& out){
-            if(slot>=2 || !ref.bytes)return false;
+            if(slot>=3 || !ref.bytes)return false;
             out=((TerrainCard*)ctx)->file(slot,ref);return true;
         },verify};
     }

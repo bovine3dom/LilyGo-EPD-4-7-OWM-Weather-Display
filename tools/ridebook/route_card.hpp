@@ -15,6 +15,7 @@ class CurveLeg {
     const RouteCard* owner=nullptr;
     uint32_t epoch=0,first=0,count=0,length=0,lo=0,hi=0,bracket=0;
     CurveVertex a{},b{};
+    const CurveVertex* local=nullptr;
     bool cached=false;
   public:
     uint32_t lengthCm() const {return hi-lo;}
@@ -48,10 +49,17 @@ class RouteCard {
     }
     template<class Read> bool vertex(Read& rd,const CurveLeg& l,uint32_t k,CurveVertex& v){
         if(k>=l.count)return false;
+        if(l.local){v=l.local[k];return true;}
         auto p=row(rd,Points,l.first+k);if(!p)return false;
         v={int32_t(le32(p)),int32_t(le32(p+4)),le32(p+8)};
         return v.y>=-90000000 && v.y<=90000000 && v.x>=-180000000 && v.x<=180000000 && v.cm<=l.length &&
                (k || !v.cm) && (k+1<l.count || v.cm==l.length);
+    }
+    template<class Read> bool lower(Read& rd,const CurveLeg& l,uint32_t d,uint32_t& j){
+        uint32_t low=1,high=l.count-1;
+        while(low<high){auto mid=low+(high-low)/2;CurveVertex v;if(!vertex(rd,l,mid,v))return false;
+            if(v.cm<d)low=mid+1;else high=mid;}
+        j=low;return true;
     }
   public:
     uint32_t reads=0;
@@ -92,6 +100,19 @@ class RouteCard {
         if(q){flags=q;return PathStatus::Uncertain;}
         out.owner=this;out.epoch=epoch;out.first=first;out.count=count;out.length=length;out.lo=a;out.hi=b;return PathStatus::Ok;
     }
+    // Copy complete chords, including both boundary chords, while the card is mounted.
+    // The caller keeps this buffer alive until the next leg. A short read leaves the leg unchanged.
+    template<class Read,size_t N> bool retain(Read& rd,CurveLeg& l,CurveVertex (&buf)[N]){
+        static_assert(N>=2 && N<=1025);
+        if(!ok || l.owner!=this || l.epoch!=epoch || l.local)return false;
+        uint32_t a,b;
+        if(!lower(rd,l,l.lo,a) || !lower(rd,l,l.hi,b) || b<a || b-a>N-2)return false;
+        unsigned n=b-a+2;
+        for(unsigned i=0;i<n;++i)
+            if(!vertex(rd,l,a-1+i,buf[i]) || (i && buf[i-1].cm>=buf[i].cm))return false;
+        if(buf[0].cm>l.lo || buf[n-1].cm<l.hi)return false;
+        l.local=buf;l.count=n;l.cached=false;return true;
+    }
     // Project one receiver measurement onto a bounded part of an already selected, directed leg.
     // The second pass detects another plausible track occurrence (a loop, crossing, or hairpin).
     template<class Read> FixStatus locateFix(Read& rd,const CurveLeg& l,CurvePosition fix,uint32_t from,uint32_t to,
@@ -99,12 +120,9 @@ class RouteCard {
         out={};
         if(!ok || l.owner!=this || l.epoch!=epoch || from>=to || to>l.lengthCm() || !radiusM || radiusM>750 ||
            fix.latE6< -90000000 || fix.latE6>90000000 || fix.lonE6< -180000000 || fix.lonE6>180000000)return FixStatus::Invalid;
-        auto lower=[&](uint32_t d,uint32_t& j){uint32_t low=1,high=l.count-1;
-            while(low<high){auto mid=low+(high-low)/2;CurveVertex v;if(!vertex(rd,l,mid,v))return false;
-                if(v.cm<d)low=mid+1;else high=mid;}j=low;return true;};
         uint32_t lo=l.lo+from,hi=l.lo+to,first,last;
-        if(!lower(lo,first)||!lower(hi,last)||last<first)return FixStatus::Invalid;
-        if(last-first>=128)return FixStatus::TooWide; // Keep one receiver update bounded, including reads on a miss.
+        if(!lower(rd,l,lo,first)||!lower(rd,l,hi,last)||last<first)return FixStatus::Invalid;
+        if(!l.local && last-first>=128)return FixStatus::TooWide; // Bound card traffic. Retained legs stay in RAM.
         float xm=.11132f*std::cos(float(fix.latE6)*1.745329252e-8f),best=INFINITY,plausible=0;
         uint32_t chain=0;const uint32_t separated=std::max(15000u,300u*radiusM);
         for(unsigned pass=0;pass<2;++pass){
