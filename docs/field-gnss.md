@@ -109,6 +109,20 @@ For an offline field day, use the normal map with live GPS. On battery, the badg
 
 The [Quectel L76 series raw measurement note](https://quectel.com/content/uploads/2024/02/Quectel_L76_SeriesL96_GNSS_Raw_Measurements_Application_Note_V1.0.pdf), §1, lists L76, L76-L, L76-LB and L96. Its `PMTKCHL` procedure applies to those modules. For this **L76K**, use the CASIC protocol references above.
 
+### Test the legacy MEAS output
+
+The **saved 38-row rate table from this badge** contains `07/00 = 0`, `03/10 = 0` and `03/11 = 0`. It omits `03/00`. The previous raw tests requested the two class 03 entries. The [CASIC V3.6 manual](https://espruino.microcosm.app/api/v1/files/3dcd1db27e64a05dc8846cc028e2cae231edc015.pdf), §2.12.1, printed pages 60–61, specifies a separate class 07 output. The table shows a configuration entry. A capture must establish whether the L76K supplies the measurements.
+
+The [RAM probe](../tools/gnss_wire/range_probe.c) has a `legacy` mode. It takes about a minute and restarts the badge. Schedule it after the stationary recording. Keep the USB supply connected through recovery. Use the same build and staging commands as the RAM probe above with `legacy` as the build mode. The test uses volatile receiver settings.
+
+1. The probe checks the port and selects 38,400 bit/s. A frame has 1,040 payload bytes and 10 framing bytes. At 9,600 bit/s one frame takes about 1.09 seconds.
+2. The probe checks the 38 rates and the idle state. It requests a GPS channel report, two single MEAS outputs and a direct MEAS poll. It then requests one MEAS output every four epochs for ten seconds and reads back the rates.
+3. The probe turns the periodic MEAS output off and checks the rates. It can retry this step. It requests a navigation solution and restores the original baud rate. Check `fast_verified`, `legacy_ready`, `periodic_verified`, `rates_restored` and `port_restored`. Check the control replies, checksums and drop counts.
+4. Inspect `legacy_meas` in the [capture report](../tools/gnss_wire/capture.py). The report counts frame sizes and validity codes separately. The decoder reads a time of week, a week number, three availability counts and 32 channel records. Each record includes pseudorange, range rate and a carrier phase difference. Validity 3 means code lock, 5 means synchronised code lock and values above 8 indicate usable measurements. The candidate GPS pair counter requires two distinct GPS IDs with plausible numeric ranges in one frame. It counts each week and time of week once. Check time and orbit data independently before use.
+5. The raw bytes stay in the private laptop capture. Compare the output before a fix, during a fix and after loss of lock. Use the GGA reports in each phase to establish the conditions actually observed.
+
+The VM tests used the saved rate table and synthetic replies. The badge test is pending.
+
 ### Test the satellite residuals
 
 Use `python3 tools/ridebook/ride_brief.py trip.ride --channels` from the project root. This report separates numeric distances, channel status and residuals. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.7.7 and 2.9.1, identifies these fields. A set measurement flag describes the internal receiver state. The channel report supplies a residual in metres. The separate `RXM-MEASX` packet can supply the actual pseudorange.
