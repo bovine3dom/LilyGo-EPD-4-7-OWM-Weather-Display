@@ -15,6 +15,8 @@ inline int observedLine(int prior,Location pilot,OnLine here,OnLine nearest){
 class FieldTrips {
     struct Drop {void operator()(uint8_t* p)const{free(p);}};
     using Ptr=std::unique_ptr<uint8_t,Drop>;
+    std::unique_ptr<ridebook::LineLimits[]> speeds;
+    Ptr knots;
     Ptr data,selected;size_t bytes=0;unsigned n=0,namesAt=0,namesCount=0;int current=-1;
     const uint8_t* entry(unsigned i)const{return data.get()+8+68*i;}
     const uint8_t* path(unsigned i)const{return data.get()+val<uint32_t>(entry(i)+48);}
@@ -23,6 +25,7 @@ class FieldTrips {
     static float s(const uint8_t* p){return val<float>(p+8);}
 public:
     bool begin(const uint8_t* b,size_t len){
+        speeds.reset();knots.reset();
         n=0;if(!b || len<9 || std::memcmp(b,"ZLB1",4))return false;
         bytes=val<uint32_t>(b+4);if(bytes<88 || bytes>1600000)return false;
         data.reset(static_cast<uint8_t*>(ps_malloc(bytes)));
@@ -45,6 +48,43 @@ public:
         n=count;return true;
     }
     unsigned count()const{return n;}int active()const{return current;}
+    const ridebook::LineLimits* limits(int which)const{
+        return speeds && which<int(n)?speeds.get()+(which<0?n:unsigned(which)):nullptr;
+    }
+    // The last speed sheet belongs to the pilot. Verify both geometry
+    // identities before publishing a strip to any timetable or picker.
+    bool loadLimits(const uint8_t* src,size_t len,uint32_t bookCrc,Part pilot){
+        using Strip=ridebook::SpeedStrip;
+        if(!n || !src || !pilot.p || pilot.len<24 || len<9 || std::memcmp(src,"ZLB1",4))return false;
+        size_t size=val<uint32_t>(src+4),header=18+4*(n+2);
+        if(size<header || size>32768)return false;
+        Ptr raw(static_cast<uint8_t*>(ps_malloc(size)));
+        auto p=raw.get();
+        if(!p || tinfl_decompress_mem_to_mem(p,size,src+8,len-8,TINFL_FLAG_PARSE_ZLIB_HEADER)!=size ||
+           val<uint32_t>(p)!=ridebook::record_crc(pilot.p,pilot.len) || std::memcmp(p+4,"SPE1",4) ||
+           val<uint32_t>(p+8)!=ridebook::record_crc(p+12,size-12) || val<uint32_t>(p+12)!=bookCrc ||
+           val<uint16_t>(p+16)!=n+1)return false;
+        auto offset=[&](unsigned i){return val<uint32_t>(p+18+4*i);};
+        unsigned total=offset(n+1);
+        if(offset(0) || total>(size-header)/8 || header+8*total!=size)return false;
+        unsigned capacity=2*(3*total+n+1);
+        Ptr storage(static_cast<uint8_t*>(ps_malloc(capacity*sizeof(Strip::Knot))));
+        std::unique_ptr<ridebook::LineLimits[]> lines(new(std::nothrow) ridebook::LineLimits[n+1]);
+        if(!storage || !lines)return false;
+        auto next=new(storage.get()) Strip::Knot[capacity];
+        for(unsigned i=0;i<=n;++i){
+            unsigned lo=offset(i),hi=offset(i+1);
+            if(hi<=lo || hi>total)return false;
+            auto spans=p+header+8*lo;
+            float end=i<n?length(i):val<float>(pilot.p+pilot.len-4);
+            if(val<float>(spans+8*(hi-lo-1))!=end)return false;
+            for(bool rev:{false,true}){
+                if(!(rev?lines[i].back:lines[i].forward).build(spans,hi-lo,rev,next))return false;
+                next+=Strip::capacity(hi-lo);
+            }
+        }
+        knots=std::move(storage);speeds=std::move(lines);return true;
+    }
     float length(int i)const{return unsigned(i)<n?s(path(i)+12*(points(i)-1)):0;}
     const char* title(int i)const{return unsigned(i)<n?(const char*)entry(i):"Zürich-Chur";}
     const char* station(uint32_t id)const{
@@ -55,12 +95,12 @@ public:
     }
     struct Table {Ptr data;ridebook::Timetable tt;};
     bool inspect(int which,Table& table,const uint8_t* pilot,size_t plen)const{
-        if(which<0)return table.tt.load(pilot,plen);
+        if(which<0)return table.tt.load(pilot,plen,limits(which));
         if(unsigned(which)>=n)return false;
         auto e=entry(which);unsigned z=val<uint32_t>(e+60),raw=val<uint32_t>(e+64);
         table.data.reset(static_cast<uint8_t*>(ps_malloc(raw)));
         if(!table.data)table.data.reset(static_cast<uint8_t*>(malloc(raw)));
-        return table.data && tinfl_decompress_mem_to_mem(table.data.get(),raw,data.get()+val<uint32_t>(e+56),z,TINFL_FLAG_PARSE_ZLIB_HEADER)==raw && table.tt.load(table.data.get(),raw);
+        return table.data && tinfl_decompress_mem_to_mem(table.data.get(),raw,data.get()+val<uint32_t>(e+56),z,TINFL_FLAG_PARSE_ZLIB_HEADER)==raw && table.tt.load(table.data.get(),raw,limits(which));
     }
     void use(int which,Table&& table,ridebook::Timetable& tt){tt=std::move(table.tt);selected=std::move(table.data);current=which;}
     bool open(int which,ridebook::Timetable& tt,const uint8_t* pilot,size_t plen){

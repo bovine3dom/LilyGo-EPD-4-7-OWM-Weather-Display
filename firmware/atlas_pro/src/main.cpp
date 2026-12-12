@@ -93,6 +93,7 @@ extern const uint8_t portalStart[] asm("_binary_portals_bin_start"),portalEnd[] 
 ridebook::RailPortals portals;ridebook::RailRadio radioTrack;uint32_t throughAt=0;
 badge::FieldTrips regions;ridebook::StationPlaces places;badge::RideEpochs rideEpochs;
 int pendingLine=-3,lineVotes=0;uint32_t voteAt=0;
+extern const uint8_t speedsStart[] asm("_binary_speeds_bin_start"),speedsEnd[] asm("_binary_speeds_bin_end");
 extern const uint8_t travelStart[] asm("_binary_travel_bin_start"),travelEnd[] asm("_binary_travel_bin_end");
 const char* otherStation(uint32_t id){return regions.station(id);}
 ridebook::Timetable timetable;ridebook::RideSession trip;badge::JunctionPicker picker;badge::JunctionLog sightings;badge::NamedTrain visiblePicks[5];uint32_t pickerEdition=0,visibleEdition=0;badge::Face faces[3];
@@ -1150,6 +1151,10 @@ void setup(){
         Serial.printf("RIDE field routes=%u psram_free=%u\n",regions.count(),ESP.getFreePsram());
         timetable.otherName=otherStation;
         auto bookCrc=ridebook::record_crc(travelStart,travelEnd-travelStart);
+        if(regions.loadLimits(speedsStart,speedsEnd-speedsStart,bookCrc,book.diagnostic("PATH"))){
+            timetable.limits=regions.limits(-1);
+            Serial.printf("RIDE speed limits lines=%u psram_free=%u\n",regions.count()+1,ESP.getFreePsram());
+        }else Serial.println("RIDE line speeds unavailable");
         if(!portals.open(portalStart,portalEnd-portalStart,bookCrc,ridebook::record_crc(swissStart,swissEnd-swissStart),regions.count()))
             Serial.println("RIDE tunnel index unavailable");
         if(!railHeight.open(heightsStart,heightsEnd-heightsStart,bookCrc,regions.count()))
