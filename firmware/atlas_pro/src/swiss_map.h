@@ -76,8 +76,16 @@ inline void scaleNorth(CardInk& c,const Page& p){
 struct SheetStats {unsigned lines=0,names=0,summits=0,water=0,contours=0,tiles=0,calls=0;};
 constexpr unsigned ServiceStop=4;
 struct MapStop {field::V xy{};const char* name=nullptr;};
+// Preserve the compositor's accepted label bounds when the live rail layer moves.
+struct LabelFrames {
+    struct Frame {uint16_t x,y,w,h;};
+    Frame rects[64];unsigned n=0;
+    void add(HitRect r){
+        if(n<64)rects[n++]={uint16_t(r.x),uint16_t(r.y),uint16_t(r.w),uint16_t(r.h)};
+    }
+};
 struct ServiceLabels {
-    const ridebook::Timetable* tt=nullptr;ridebook::RunPlan plan{};int focus=0;MapStop stops[4]{};
+    const ridebook::Timetable* tt=nullptr;ridebook::RunPlan plan{};int focus=0;MapStop stops[4]{};LabelFrames* protect=nullptr;
     template<class F> void visit(F label)const{
         for(const auto& s:stops)if(s.name && *s.name)
             label(s.xy,ServiceStop,255u,(const uint8_t*)s.name,std::min<size_t>(39,strlen(s.name)));
@@ -198,7 +206,7 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
         if(fast)service.visit(label);
         else if(cardNames){service.visit(label);overlay->labels(p,label);}
         else mapNames(g,p,polygons?lakes:nullptr,label,service);
-    },c,p,detached,out,[](unsigned,HitRect,HitRect,const char*){},cardNames);
+    },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){if(service.protect)service.protect->add(r);},cardNames);
     if(detached)ink.locator();
     scaleNorth(c,p);return out;
 }

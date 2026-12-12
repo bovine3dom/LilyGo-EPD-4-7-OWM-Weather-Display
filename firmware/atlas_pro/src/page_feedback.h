@@ -20,6 +20,7 @@ struct HitPage {
         switch(t.tap){
         case Tap::Row: return t.i<unsigned(Choice::Dim)?menuRow(t.i):HitRect{};
         case Tap::Train:return trainRow(t.i);
+        case Tap::Density:return DensityButton;case Tap::Paths:return PathList;
         case Tap::Find:case Tap::Any:return Find;
         case Tap::Key:return keyRect(view,t.i);
         case Tap::Result:return resultRow(view,t.i);
@@ -37,6 +38,7 @@ struct HitPage {
         if(testing)return {Tap::TestStop};
         if(view==View::Menu){auto i=hold?unsigned(focus):(unsigned(focus)+1)%unsigned(Choice::Count);
             return i==unsigned(Choice::Dim)?Target{Tap::Dim}:i==unsigned(Choice::Bright)?Target{Tap::Bright}:Target{Tap::Row,i};}
+        if(view==View::Evidence && hold)return {Tap::Density};
         if(view==View::Trains && rows){auto i=(sheet+!hold)%rows;return i/5==(sheet%rows)/5?Target{Tap::Train,i}:Target{Tap::Page,i};}
         if(view==View::Confirm || view==View::Power)return !hold?Target{Tap::Keep}:view==View::Confirm?Target{Tap::Save}:canOff?Target{Tap::PowerOff}:Target{};
         if(view==View::BatteryTest){auto i=(sheet+!hold)%3;return i==2 || !canStart?Target{Tap::Menu}:Target{i?Tap::TestSleep:Tap::TestAwake};}

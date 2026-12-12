@@ -3,6 +3,7 @@
 #include "../firmware/atlas_pro/src/trial_screen.h"
 #include <cassert>
 #include "portrait_preview.h"
+#include "../firmware/atlas_pro/src/position_evidence.h"
 #ifdef H752_RAIL_BOOK
 #include "../firmware/atlas_pro/src/field_trips.h"
 #include "../firmware/atlas_pro/src/boarding_screen.h"
@@ -75,6 +76,11 @@ static void buttons(){touchAndLight();
         if(choice==Choice::Endurance){assert(a==Act::None && select.view==View::Endurance && mapView(select.view));select.home();assert(select.focus==Choice::Endurance);select.home();assert(select.view==View::Endurance);}
         if(choice==Choice::Replay){assert(a==Act::ToggleReplay && select.view==select.lastMap);
             assert(hit(select.view,100,930,0,0).tap==Tap::Picker);select.home();select.home();assert(select.view==select.lastMap);}
+        if(choice==Choice::Evidence){
+            assert(select.view==View::Evidence && hit(select.view,300,884,0,0).tap==Tap::Density);
+            assert(hit(select.view,300,400,0,4).tap==Tap::None && hit(select.view,300,400,0,5).tap==Tap::Paths);
+            assert(select.release(800,4500)==Act::ToggleDensity && select.view==select.lastMap);
+        }
         if(choice==Choice::BatteryTest){
             assert(select.view==View::BatteryTest && select.release(80,4000)==Act::TestNext && select.release(800,5000)==Act::TestSelect);
             assert(hit(select.view,90,706,0,0).tap==Tap::TestAwake && hit(select.view,390,706,0,0).tap==Tap::TestSleep);
@@ -168,7 +174,33 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
     assert(s.found);s.end=s.hits[0];assert(!strcmp(s.dir.name(s.end),"Interlaken Ost"));
     s.dir.scan(annual.data(),annual.size(),s.start,s.end,dep);
     s.open(View::Departures);s.paint(c,View::Departures,0);assert(c.says("15:06  LIX 2930") && c.says("16:54  Interlaken Ost"));
-    c.save(folder,"departures");s.dir.scan(annual.data(),annual.size(),s.start,boarding::Count,dep);
+    c.save(folder,"departures");
+    {
+        auto row=s.dir.rows[0];Timetable line;assert(fields.open(row.line,line,nullptr,0));auto q=line.plan(row.key);
+        RideSession trip;PositionEvidence info;RailFusion bank;
+        drawEvidence(c,info,trip,line,0,0,false,0,0,0);c.save(folder,"position-wait");
+        trip.started=true;trip.selected=row.key;
+        RailEstimate clock;clock.point=boarding::projected(q,row,(q.arr(3)+22)*1000);
+        info.read(line,trip,bank,{},1000,clock,"rider-schedule",clock.point.chain,false,true);
+        assert(info.density.n==1 && info.clockOnly);
+        drawEvidence(c,info,trip,line,1000,0,false,0,0,12);c.save(folder,"position-plan");
+        TunnelAnchor a{{uint32_t(q.arr(3)+22),q.stop(3).chain+149,1},1000,0,0,1.8f,18};
+        for(auto now:{7100u,121000u,601000u}){
+            auto e=bank.at(line,trip,a,now);
+            info.read(line,trip,bank,a,now,e,"scheduled-stop",e.point.chain,true,false);
+            assert(info.density.n==2 && !info.clockOnly);
+            drawEvidence(c,info,trip,line,now,0,true,1,0,12);
+            if(now==7100)c.save(folder,"position-giswil");
+        }
+        for(unsigned j=0;j<30;++j)info.density.add(row.key,a.fix.chain+j*63,90,.8f,j%2);
+        for(unsigned j=0;j<9;++j)drawEvidence(c,info,trip,line,610000,j,false,12,10,26);
+        c.save(folder,"position-many");
+        a.fix.utc+=160;a.at+=160000;a.fix.chain+=650;a.mps=13;
+        auto e=bank.at(line,trip,a,a.at+85000);
+        info.read(line,trip,bank,a,a.at+85000,e,"scheduled-run",e.point.chain,true,false);
+        drawEvidence(c,info,trip,line,a.at+85000,0,false,1,4,12);c.save(folder,"position-run");
+    }
+    s.dir.scan(annual.data(),annual.size(),s.start,boarding::Count,dep);
     for(unsigned off=0;off<s.dir.n;off+=Results)s.paint(c,View::Departures,off);
     Timetable tt;unsigned ir26=0,italy=0,tested=0,variants=0;
     for(int line=-2;line<int(fields.count());++line){
@@ -350,6 +382,7 @@ int main(int argc,char** argv){
     if(argc>=5)pickerRoutes(c,folder,argv[3],argv[4],parts.at("SCHD"));
 #endif
     for(unsigned n=0;n<unsigned(Choice::Count);++n)for(unsigned light=0;light<4;++light)drawMenu(c,Choice(n),light);
+    drawMenu(c,Choice::Evidence);assert(c.says("Position evidence"));c.save(folder,"position-menu");
     drawMenu(c,Choice::Replay,1,true);assert(c.says("GPS replay"));c.save(folder,"gps-replay-menu");
     drawMenu(c,Choice::Endurance);assert(c.says("Endurance map"));c.save(folder,"endurance-menu");
     drawMenu(c,Choice::BatteryTest);assert(c.says("Battery test"));c.save(folder,"main-menu");

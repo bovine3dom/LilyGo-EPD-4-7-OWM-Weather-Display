@@ -36,6 +36,8 @@
 #include "panel_ui.h"
 #include "swiss_map.h"
 #include "map_scroll.h"
+#include "rail_ribbon.h"
+#include "position_evidence.h"
 #include "field_trips.h"
 #include "rail_height.h"
 #include "line_motion.h"
@@ -224,7 +226,7 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
 #include "card_device.inc"
 badge::boarding::Choice boardingChoice;
 struct MapEstimate {
-    bool scheduleOnly=false;
+    bool scheduleOnly=false,queried=false;
     field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false,visible=false;
 };
 MapEstimate positionAt(uint32_t now){
@@ -248,7 +250,7 @@ MapEstimate positionAt(uint32_t now){
     if(!netTrack && e.pose.state==field::Coasting)e.loc=book.projectedLocation(e.pose,e.loc);
     e.source=gap?"track-coast":netTrack && netTracker.wideMatch()?"wide-rail":"receiver";e.speedKnown=e.pose.state==field::Coasting;
     if(!riderBetweenTables() && !seat.atStation() && !seat.independent() && (region || !netTrack) && (seat.hasRail() || anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150)))
-        e.train=railFusion.at(timetable,trip,anchor,now);
+        {e.queried=true;e.train=railFusion.at(timetable,trip,anchor,now);}
     auto& f=e.train.point;
     if(gap && f.ok){e.loc={f.chain,f.dir,0};e.pose=region?regions.pose(regions.active(),f.chain,f.dir,f.speed,field::Coasting):
             book.routePose(f.chain,f.dir,f.speed,field::Coasting);
@@ -265,6 +267,18 @@ MapEstimate positionAt(uint32_t now){
             {f.chain,f.dir,0},e.train.speedKnown,project);
         e.pose=track.pose;e.loc=track.loc;e.source=track.source;e.speedKnown=track.speed;e.visible=track.visible;
     }return e;
+}
+badge::PositionEvidence evidence;
+badge::LabelFrames labelFrames;
+uint8_t* densityPixels=nullptr;
+uint32_t densityAt=0;
+void inspectPosition(const MapEstimate& s,uint32_t now){
+    evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly);
+}
+void toggleDensity(){
+    if(densityPixels){free(densityPixels);densityPixels=nullptr;}
+    else densityPixels=static_cast<uint8_t*>(ps_malloc(field::Plane));
+    Serial.printf("BELIEF band=%u\n",unsigned(densityPixels!=nullptr));
 }
 #include "flight_device.inc"
 #ifdef H752_GNSS_LAB
@@ -597,6 +611,7 @@ void apply(badge::Act action,uint32_t now){
     if(action==badge::Act::PowerOff){powerOff();return;}
     changedView();
     if(action==badge::Act::ToggleReplay){toggleReplay(now);return;}
+    if(action==badge::Act::ToggleDensity){toggleDensity();return;}
     if(action==badge::Act::TestNext || action==badge::Act::TestSelect){
         restLater=false;
         if(testOwns){leaveTrial("Test paused. Resume when ready.");return;}
@@ -658,6 +673,8 @@ bool touchInput(uint32_t now){
     auto t=a.target;
     Serial.printf("TOUCH tap=%u item=%u\n",unsigned(t.tap),t.i);
     using badge::Tap;switch(t.tap){
+        case Tap::Density:apply(nav.release(badge::Navigation::Hold,now),now);break;
+        case Tap::Paths:++nav.sheet;changedView();break;
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
         case Tap::Picker:
             pickerParent=view;selectView(View::Trains);scanTrains(now,nav.sheet,true);if(!cardPicker)picker.focusSuggestion(nav.sheet);break;
@@ -690,6 +707,8 @@ void input(uint32_t now){
     if(nav.timeout(now))changedView();
     while(Serial.available())switch(Serial.read()){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
+        case 'u':if(!testOwns)selectView(View::Evidence);break;
+        case 'U':if(!testOwns){toggleDensity();selectView(nav.lastMap);}break;
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
         case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
@@ -885,6 +904,7 @@ badge::HitPage hitPage(){
     badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;
     p.allowSearch=!replay.active() && !cardPicker;
     if(badge::searchView(view))p.rows=stationSearch.count(view);
+    if(view==View::Evidence)p.rows=evidence.density.n;
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
     p.extra=twoRows;p.canDrag=badge::mapView(p.view) && swiss.ready() && current>=0;p.manual=detached && manualView==view;
     p.testing=testOwns;p.canStart=trialState==0;p.canOff=offDrawn==badge::OffPage::Battery;return p;
@@ -923,7 +943,7 @@ void show(uint32_t now){
     if(!badge::mapView(view)){
         if(view==View::Trains && !cardPicker && !ui.occupied() && picker.due(trip,sightings,now)){
             ui.load(false);scanTrains(now,nav.sheet);redraw=true;}
-        if(!redraw && (view!=View::Trip || now-tripDrawAt<1000))return;
+        if(!redraw && ((view!=View::Trip && view!=View::Evidence) || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(badge::searchView(view))stationSearch.paint(ink,view,nav.sheet);
         else if(view==View::Menu)badge::drawMenu(ink,nav.focus,light.level,replay.active());
@@ -933,6 +953,11 @@ void show(uint32_t now){
                 !timetable.stations?"Timetable unavailable.":trip.lastUtc && !timetable.covers(trip.lastUtc)?"Outside timetable dates.":
                 picker.available?"No service fits the ride log yet.":"Waiting for a dated GPS fix on the railway.",badge::mapView(pickerParent),!picker.fresh,picker.typical,ends,
                 [](ridebook::RunKey k,const char*& name){auto r=picker.ink(k);name=r.title;return r.route;},picker.complete,!replay.active());
+        }
+        else if(view==View::Evidence){
+            inspectPosition(positionAt(now),now);
+            badge::drawEvidence(ink,evidence,trip,timetable,now,nav.sheet,densityPixels,radioTrack.pairs(),nmea.used,nmea.view);
+            if(redraw)Serial.printf("BELIEF page paths=%u source=%s\n",evidence.density.n,evidence.source);
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
         else if(view==View::Confirm){
@@ -1009,7 +1034,8 @@ void show(uint32_t now){
             auto tracks=[](badge::CardInk& c,const badge::Page& p)->unsigned{
                 return relief.openEurope && sdTerrain.open(relief)?sdTerrain.paintRails(c,p):0;};
             auto scenery=[](const badge::Page& p)->badge::CardScenery*{return relief.openEurope && sdTerrain.open(relief)?sdTerrain.scenery(p):nullptr;};
-            auto stats=badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,mapStops(plan,call),tracks,scenery);
+            auto labels=mapStops(plan,call);labelFrames.n=0;if(densityPixels)labels.protect=&labelFrames;
+            auto stats=badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,labels,tracks,scenery);
             sdTerrain.finish(relief);printedWaiting=waiting;printedRide=cardRevision;inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
             if(manual && chartGesture.moving())scrollSheet.translate(base,camera,badge::MapRows-(extra?badge::TripRows:0));
             if(!manual || !chartGesture.moving())
@@ -1019,9 +1045,24 @@ void show(uint32_t now){
         work.drawMs+=millis()-renderStart;vectorBase=true;
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
         if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(view==View::Endurance)book.flag(base,ecoActive?"BOOT: live map":h752::supply(battery)==h752::Supply::Usb?"Unplug to nap":"Endurance map");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
-        current=0;marker=new(markerMem) field::Marker(base,frame,badge::MapRows-(twoRows?badge::TripRows:0),540);redraw=false;prevStatus[0]=0;
+        current=0;redraw=false;
         Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
             displayed.scale,(unsigned long)screen.framesCompleted());}
+    // The marker restores the most recent probability layer, even between density updates.
+    // Keep the cartography intact for browsing and for the next update.
+    int rows=badge::MapRows-(twoRows?badge::TripRows:0);
+    bool band=densityPixels && !waiting && !chartGesture.moving() && !lowPower;
+    bool refreshBand=band && (changed || now-densityAt>=(p.v>0?300u:1000u));
+    if(changed || refreshBand){
+        if(refreshBand){
+            densityAt=now;inspectPosition(solution,now);int line=regions.active();
+            unsigned drawn=badge::drawRibbon(densityPixels,base,displayed,labelFrames,manual,rows,
+                evidence.density,lineLength(line),[&](float s){return linePose(line,s,1,0,field::Coasting);});
+            if(changed)Serial.printf("BELIEF map paths=%u strokes=%u source=%s\n",evidence.density.n,drawn,evidence.source);
+        }
+        marker=new(markerMem) field::Marker(refreshBand?densityPixels:base,frame,rows,540);
+        prevStatus[0]=paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
+    }
     resumeCamera=false;
     auto page=displayed;auto uv=page.pixel(p.p);auto v=page.panelDir(p.d);
     bool outside=uv.x<0 || uv.x>=540 || uv.y<0 || uv.y>=badge::MapRows-(twoRows?badge::TripRows:0);

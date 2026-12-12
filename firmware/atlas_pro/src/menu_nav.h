@@ -2,9 +2,9 @@
 #pragma once
 #include <cstdint>
 namespace badge {
-enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance,Board,Alight,Departures,SetClock};
-enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Replay,BatteryTest,Sources,Power,Dim,Bright,Count};
-enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff,ToggleReplay};
+enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance,Board,Alight,Departures,SetClock,Evidence};
+enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Replay,BatteryTest,Sources,Power,Evidence,Dim,Bright,Count};
+enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff,ToggleReplay,ToggleDensity};
 enum class Notice {None,Saved,Empty,Failed};
 inline bool mapView(View v){return v==View::Rail || v==View::Terrain || v==View::Overview || v==View::Endurance;}
 struct Navigation {
@@ -23,6 +23,10 @@ struct Navigation {
     Act release(uint32_t duration,uint32_t now){
         if(timeout(now))return Act::None;
         if(view==View::BatteryTest)return duration>=Hold?Act::TestSelect:Act::TestNext;
+        if(view==View::Evidence){
+            if(duration>=Hold){enter(lastMap);return Act::ToggleDensity;}
+            enter(View::Menu);focus=Choice::Evidence;return Act::None;
+        }
         if(view==View::Power){
             if(duration>=Hold)return Act::PowerOff;
             enter(View::Menu);focus=Choice::Power;return Act::None;
@@ -50,6 +54,7 @@ struct Navigation {
             case Choice::History:enter(View::History);break;
             case Choice::Reset:enter(View::Confirm);confirmAt=now;break;
             case Choice::BatteryTest:enter(View::BatteryTest);break;
+            case Choice::Evidence:enter(View::Evidence);break;
             case Choice::Sources:enter(View::Sources);break;case Choice::Power:enter(View::Power);break;
             case Choice::Dim:return Act::Dim;case Choice::Bright:return Act::Bright;
             default:break;

@@ -52,7 +52,7 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
     for(unsigned i=0;i<3;++i){HitRect r{390+int(i)*15,72,11,7};if(i<light)c.box(r.x,r.y,r.w,r.h);else outline(c,r,1);}
     c.text(32,122,16,"MAPS");c.text(32,379,16,"RIDE");c.text(32,638,16,"TOOLS");
     const char* names[]={"Zoom map","Overview map","Terrain map","Endurance map","Trip details","Matching trains","Saved rides","Reset trip",
-                         "GPS replay","Battery test","Sources","Power off"};
+                         "GPS replay","Battery test","Sources","Power off","Position evidence"};
     static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Dim));
     for(unsigned i=0;i<unsigned(Choice::Dim);++i){
         auto r=menuRow(i);int cy=r.y+r.h/2;if(i==unsigned(focus)){
@@ -62,7 +62,8 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
         c.text(82,cy-12,24,names[i]);
         if(i==unsigned(Choice::Replay)){outline(c,{438,cy-12,46,24});c.box(replay?463:442,cy-8,17,16);}
     }
-    foot(c,"Tap S3: next    Hold S3: open","Or touch a row. Tap BOOT for sleep.");
+    for(int i=-24;i<=24;++i){int w=1+int(10*expf(-.009f*i*i));c.box(459+i,884-w,1,2*w+1);}
+    c.text(32,924,16,"Tap S3: next    Hold S3: open    BOOT: sleep");
 }
 enum class OffPage {Battery,Usb,Unknown,SaveError,SwitchError};
 template<class C> void drawPower(C& c,OffPage state){

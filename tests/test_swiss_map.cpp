@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/swiss_map.h"
 #include "portrait_preview.h"
+#include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/map_scroll.h"
 #include <cassert>
 #include <fstream>
@@ -136,6 +137,33 @@ int main(int argc,char** argv){
         if(argc>2)preview::save(c.fb,argv[2],name);
         return s;
     };
+    // Check an overlapping pair, a separate peak and the restoration of every moving layer.
+    {
+        auto project=[&](float x){return book.routePose(x,1,0,field::Coasting);};
+        auto centre=project(70000);Page p=followPage(centre,centre.p,false,nullptr);p.scale=4;
+        for(bool manual:{false,true}){
+            if(manual){p.ux=.6f;p.uy=.8f;}
+            LabelFrames names;ServiceLabels service;service.protect=&names;
+            drawSwiss(g,c,p,manual,false,&terrain,&lakes,&close,service);
+            ridebook::PositionDensity d;d.add({},70000,180,.55f,false);d.add({},69800,180,.2f,false);d.add({},71100,110,.25f,false);
+            std::vector<uint8_t> layer(field::Plane+32,0xad),frame(field::Plane);
+            auto ink=layer.data()+16;
+            unsigned n=drawRibbon(ink,c.fb,p,names,manual,MapRows-TripRows,d,book.routeLength(),project);assert(n>40);
+            for(unsigned k=0;k<names.n;++k){
+                auto r=names.rects[k];
+                for(int x=r.x;x<r.x+r.w;++x)for(int y=r.y;y<r.y+r.h;++y){
+                    int j=(539-x)*120+y/8;assert(ink[j]==c.fb[j]);}
+            }
+            for(int j=0;j<540;++j)assert(!memcmp(ink+120*j+112,c.fb+120*j+112,8));
+            for(int i=0;i<16;++i)assert(layer[i]==0xad && layer[field::Plane+16+i]==0xad);
+            field::Marker marker(ink,frame.data(),MapRows-TripRows,540);
+            auto uv=p.pixel(centre.p);
+            marker.move(int(uv.y),539-int(uv.x),field::headingFor(p.panelDir(centre.d)),true);
+            if(argc>2)preview::save(frame.data(),argv[2],manual?"density-rotate":"density-map");
+            marker.move(-40,-40,0,true);assert(!memcmp(ink,frame.data(),field::Plane));
+            assert(!drawRibbon(ink,c.fb,p,names,manual,MapRows,{},book.routeLength(),project) && !memcmp(ink,c.fb,field::Plane));
+        }
+    }
     save(countryPage(),false,"switzerland");save(rivieraPage(),false,"liguria");
     // All four instruments must fit the longest supported strings, on both footer layouts.
     for(bool trip:{false,true}){
