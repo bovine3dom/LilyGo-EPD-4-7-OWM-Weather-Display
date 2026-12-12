@@ -22,7 +22,9 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
     return {p,now-uint32_t(age),station,0,mps,std::max(12.f,p.spread)};
 }
 struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0,views=0;float shift=0;bool scheduleOnly=false;float nearby=NAN;
-    bool precise()const{return !pastEnd && nearby>=.90f;}
+    PlatformTracks::Point platformPoint{};
+    unsigned trackCount=0;float trackProbability=1;
+    bool precise()const{return !pastEnd && nearby>=.90f && trackProbability>=.90f;}
 };
 // Signed prior-predictive residuals. Use an actual receiver epoch only, before updating the ride.
 // A train can be predictably slow relative to its schedule: paceZ and speedZ answer different questions.
@@ -306,6 +308,18 @@ public:
         if(display.run<0)f.next=-1;
         envelope.positionSpread=posterior.spread(f.chain);
         envelope.nearby=posterior.nearby(f.chain);
+        posterior.tracks=tt.tracks;posterior.crossFix=a.crossFix;
+        // A timetable identifies the stop. A single chosen service
+        // can still have multiple possible physical platform tracks.
+        if(f.platform)envelope.trackProbability=0;
+        if(posterior.atom(f.chain)>0){
+            auto platforms=posterior.platforms(f.chain);
+            if((envelope.trackCount=platforms.tracks.count())){
+                auto k=platforms.median();
+                envelope.platformPoint=platforms.tracks.point(k);
+                envelope.trackProbability=platforms.probability(k);
+            }
+        }
         envelope.clockSpread=clock/posterior.total;
         envelope.speedSpread=sqrtf(std::max(0.f,(v2-2*f.speed*v1)/posterior.total+f.speed*f.speed));
         float hold=stopped/posterior.total;

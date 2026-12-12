@@ -5,9 +5,9 @@
 #include "../../../tools/ridebook/rail_fusion.hpp"
 namespace badge {
 struct MapEstimate {
-    bool scheduleOnly=false,queried=false;
+    bool scheduleOnly=false,queried=false,stationUnresolved=false;
     field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false,visible=false;
-    bool hollow()const{return queried?!train.precise():pose.state!=field::Tracked;}
+    bool hollow()const{return stationUnresolved || (queried?!train.precise():pose.state!=field::Tracked);}
     // A selected train has support only on its own route. An empty
     // distribution must never expose an old marker from the wider graph.
     template<class Project> bool service(ridebook::RailEstimate estimate,bool bound,bool fresh,bool gap,Project project){
@@ -16,6 +16,7 @@ struct MapEstimate {
         *this={};queried=true;train=estimate;
         if(!f.ok){source="route-unresolved";return true;}
         loc={f.chain,f.dir,0};pose=project(f.chain,f.dir,f.speed,field::Coasting);
+        if(train.trackCount)pose.p={train.platformPoint.east,train.platformPoint.north};
         visible=true;speedKnown=train.speedKnown;scheduleOnly=train.scheduleOnly;
         source=fresh && !scheduleOnly?"rail + fix":(train.fades || train.views)?"rail + signal":scheduleOnly?"rider-schedule":
             train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";

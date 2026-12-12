@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "rail_clock.hpp"
+#include "platform_tracks.hpp"
 #include <memory>
 #include <new>
 
@@ -52,12 +53,13 @@ class Timetable {
     }
 public:
     const LineLimits* limits=nullptr;
+    TrackTable tracks;
     const char* (*otherName)(uint32_t)=nullptr;
     static constexpr unsigned MaxStations=48;
     Anchor anchors[MaxStations]{};unsigned stations=0;uint32_t first=0,until=0,checksum=0;uint64_t tag=0;
     // RDT1 has fixed-width little-endian records; all pointers refer to mapped read-only flash.
-    bool load(const uint8_t* p,size_t bytes,const LineLimits* line=nullptr){
-        limits=line;stations=0;tag=0;first=until=checksum=0;calendar=nullptr;calCount=calBytes=0;
+    bool load(const uint8_t* p,size_t bytes,const LineLimits* line=nullptr,TrackTable tracksOnLine={}){
+        tracks=tracksOnLine;limits=line;stations=0;tag=0;first=until=checksum=0;calendar=nullptr;calCount=calBytes=0;
         if(!p || bytes<34)return false;
         bool year=!std::memcmp(p,"RDT2",4);
         if((!year && std::memcmp(p,"RDT1",4)) || (year && bytes<38) || record_crc(p+8,bytes-8)!=u32(p+4))return false;

@@ -16,7 +16,7 @@ class FieldTrips {
     struct Drop {void operator()(uint8_t* p)const{free(p);}};
     using Ptr=std::unique_ptr<uint8_t,Drop>;
     std::unique_ptr<ridebook::LineLimits[]> speeds;
-    Ptr knots;
+    Ptr knots,platforms;
     Ptr data,selected;size_t bytes=0;unsigned n=0,namesAt=0,namesCount=0;int current=-1;
     const uint8_t* entry(unsigned i)const{return data.get()+8+68*i;}
     const uint8_t* path(unsigned i)const{return data.get()+val<uint32_t>(entry(i)+48);}
@@ -25,7 +25,7 @@ class FieldTrips {
     static float s(const uint8_t* p){return val<float>(p+8);}
 public:
     bool begin(const uint8_t* b,size_t len){
-        speeds.reset();knots.reset();
+        speeds.reset();knots.reset();platforms.reset();
         n=0;if(!b || len<9 || std::memcmp(b,"ZLB1",4))return false;
         bytes=val<uint32_t>(b+4);if(bytes<88 || bytes>1600000)return false;
         data.reset(static_cast<uint8_t*>(ps_malloc(bytes)));
@@ -85,6 +85,31 @@ public:
         }
         knots=std::move(storage);speeds=std::move(lines);return true;
     }
+    // PLT1: field CRC, pilot path CRC, section count, byte offsets.
+    bool loadTracks(const uint8_t* src,size_t len,uint32_t bookCrc,Part pilot){
+        if(!n || !src || !pilot.p || len<9 || std::memcmp(src,"ZLB1",4))return false;
+        size_t size=val<uint32_t>(src+4),start=14+2*(n+2);
+        if(size<start || size>65535)return false;
+        Ptr raw(static_cast<uint8_t*>(ps_malloc(size)));auto p=raw.get();
+        if(!p || tinfl_decompress_mem_to_mem(p,size,src+8,len-8,TINFL_FLAG_PARSE_ZLIB_HEADER)!=size ||
+           std::memcmp(p,"PLT1",4) || val<uint32_t>(p+4)!=bookCrc ||
+           val<uint32_t>(p+8)!=ridebook::record_crc(pilot.p,pilot.len) || val<uint16_t>(p+12)!=n+1 ||
+           val<uint16_t>(p+14))return false;
+        size_t left=start;
+        for(unsigned i=0;i<=n;++i){
+            size_t right=start+val<uint16_t>(p+16+2*i);
+            if(right<left || right>size || !ridebook::TrackTable{p+left,p+right}.valid())return false;
+            left=right;
+        }
+        if(left!=size)return false;
+        platforms=std::move(raw);return true;
+    }
+    ridebook::TrackTable tracks(int which)const{
+        if(!platforms || which>=int(n))return {};
+        auto dir=platforms.get()+14,start=dir+2*(n+2);
+        auto k=dir+2*(which<0?n:unsigned(which));
+        return {start+val<uint16_t>(k),start+val<uint16_t>(k+2)};
+    }
     float length(int i)const{return unsigned(i)<n?s(path(i)+12*(points(i)-1)):0;}
     const char* title(int i)const{return unsigned(i)<n?(const char*)entry(i):"Zürich-Chur";}
     const char* station(uint32_t id)const{
@@ -95,12 +120,12 @@ public:
     }
     struct Table {Ptr data;ridebook::Timetable tt;};
     bool inspect(int which,Table& table,const uint8_t* pilot,size_t plen)const{
-        if(which<0)return table.tt.load(pilot,plen,limits(which));
+        if(which<0)return table.tt.load(pilot,plen,limits(which),tracks(which));
         if(unsigned(which)>=n)return false;
         auto e=entry(which);unsigned z=val<uint32_t>(e+60),raw=val<uint32_t>(e+64);
         table.data.reset(static_cast<uint8_t*>(ps_malloc(raw)));
         if(!table.data)table.data.reset(static_cast<uint8_t*>(malloc(raw)));
-        return table.data && tinfl_decompress_mem_to_mem(table.data.get(),raw,data.get()+val<uint32_t>(e+56),z,TINFL_FLAG_PARSE_ZLIB_HEADER)==raw && table.tt.load(table.data.get(),raw,limits(which));
+        return table.data && tinfl_decompress_mem_to_mem(table.data.get(),raw,data.get()+val<uint32_t>(e+56),z,TINFL_FLAG_PARSE_ZLIB_HEADER)==raw && table.tt.load(table.data.get(),raw,limits(which),tracks(which));
     }
     void use(int which,Table&& table,ridebook::Timetable& tt){tt=std::move(table.tt);selected=std::move(table.data);current=which;}
     bool open(int which,ridebook::Timetable& tt,const uint8_t* pilot,size_t plen){

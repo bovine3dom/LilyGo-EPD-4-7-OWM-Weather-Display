@@ -22,7 +22,28 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         const LabelFrames& labels,bool detached,int rows,const ridebook::PositionDensity& d,float length,Project project){
     std::memcpy(dst,clean,field::Plane);
     if(!(length>0) || !(page.scale>0))return 0;
-    float pixel=page.scale,peak=d.peak(pixel);
+    // A station atom has a conditional distribution across the rails.
+    // Remove it once from the longitudinal ribbon and give its mass
+    // to the corresponding physical tracks below.
+    struct Stop {ridebook::PlatformTracks tracks;float mass;};
+    Stop stops[ridebook::Timetable::MaxStations];unsigned stopCount=0;
+    float pixel=page.scale,peak=0;
+    d.tracks.each([&](ridebook::PlatformTracks t){
+        float mass=d.atom(t.chain());
+        if(!(mass>0) || stopCount>=ridebook::Timetable::MaxStations)return;
+        stops[stopCount++]={t,mass};
+        ridebook::TrackLaw law(t,d.crossFix);
+        for(unsigned i=0;i<t.count();++i)peak=std::max(peak,mass*law.probability(i));
+    });
+    auto railMass=[&](float s){
+        float lo=s-.5f*pixel,hi=s+.5f*pixel,m=d.probability(lo,hi);
+        for(unsigned i=0;i<stopCount;++i){
+            float at=stops[i].tracks.chain();
+            if(lo<=at && at<hi)m-=stops[i].mass;
+        }
+        return std::max(0.f,m);
+    };
+    for(unsigned i=0;i<d.n;++i)for(float s:d.paths[i].x)peak=std::max(peak,railMass(s));
     if(!(peak>0))return 0;
     CardInk c{dst,{}};SheetInk ink{c};
     unsigned strokes=0,n=0;
@@ -54,7 +75,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             auto pose=project(s);auto z=page.pixel(pose.p);
             float outside=std::max(fabsf(z.x-270)-270,fabsf(z.y-rows*.5f)-rows*.5f);
             if(outside>30){s+=(outside-26)*page.scale*.85f;continue;}
-            int width=ribbonWidth(d.density(s,pixel)/peak);
+            int width=ribbonWidth(railMass(s)/peak);
             if(width<=0)continue;
             // Normal to the track in portrait screen space. A white keyline
             // separates the two wings from relief, and keeps the central rail visible.
@@ -64,8 +85,21 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         }
         left=b;
     }
-    if(!strokes)return 0;
     flush();
+    // Draw the discrete supports along the platform axes. Paint every
+    // halo before the cores so that close parallels survive at high zoom.
+    for(unsigned pass=0;pass<2;++pass)for(unsigned j=0;j<stopCount;++j){
+        auto t=stops[j].tracks;ridebook::TrackLaw law(t,d.crossFix);
+        field::V axis{t.ny()*page.uy+t.nx()*page.ux,t.nx()*page.uy-t.ny()*page.ux};
+        for(unsigned k=0;k<t.count();++k){
+            auto pt=t.point(k);auto z=page.pixel({pt.east,pt.north});
+            if(z.x< -20 || z.x>560 || z.y< -20 || z.y>rows+20)continue;
+            int width=ribbonWidth(stops[j].mass*law.probability(k)/peak);if(!width)continue;
+            auto arm=axis*float(width+1-pass);ink.segment(z-arm,z+arm,pass?1:3,0,pass);
+            strokes+=pass;
+        }
+    }
+    if(!strokes)return 0;
     // Restore exact bits around text, controls and both footer layouts.
     auto restore=[&](int x,int y,int w,int h){
         int top=y/8,n=(y+h+7)/8-top;

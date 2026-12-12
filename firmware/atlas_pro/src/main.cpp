@@ -93,6 +93,7 @@ extern const uint8_t portalStart[] asm("_binary_portals_bin_start"),portalEnd[] 
 ridebook::RailPortals portals;ridebook::RailRadio radioTrack;uint32_t throughAt=0;
 badge::FieldTrips regions;ridebook::StationPlaces places;badge::RideEpochs rideEpochs;
 int pendingLine=-3,lineVotes=0;uint32_t voteAt=0;
+extern const uint8_t tracksStart[] asm("_binary_tracks_bin_start"),tracksEnd[] asm("_binary_tracks_bin_end");
 extern const uint8_t speedsStart[] asm("_binary_speeds_bin_start"),speedsEnd[] asm("_binary_speeds_bin_end");
 extern const uint8_t travelStart[] asm("_binary_travel_bin_start"),travelEnd[] asm("_binary_travel_bin_end");
 const char* otherStation(uint32_t id){return regions.station(id);}
@@ -246,7 +247,9 @@ MapEstimate positionAt(uint32_t now){
     if(seat.atStation() || graph.edge<0){
         auto track=seat.railPoint(now,line,lineLength(line),graph,live,project);
         e.pose=track.pose;e.loc=track.loc;e.source=track.source;e.speedKnown=track.speed;e.visible=track.visible;
-    }return e;
+    }
+    e.stationUnresolved=trip.place.id && e.pose.v<1;
+    return e;
 }
 badge::PositionEvidence evidence;
 badge::LabelFrames labelFrames;
@@ -274,10 +277,10 @@ void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
     if((hasFix || trip.fromCall()) && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
-        Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d fades=%u sky=%u\n",
+        Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d fades=%u sky=%u tracks=%u ptrack=%.3f\n",
             e.source,regions.active(),(unsigned long)(hasFix?now-lastFix:UINT32_MAX),e.pose.v,f.ok?f.scheduleMps:NAN,
             f.ok?e.train.positionSpread:NAN,f.ok?e.train.speedSpread:NAN,e.train.measuredLag,f.delay,measuredSpeed.kmh(now)>=0 || e.speedKnown,
-            e.train.departure.call,e.train.departure.waiting,e.train.nearby,e.hollow(),e.train.fades,e.train.views);
+            e.train.departure.call,e.train.departure.waiting,e.train.nearby,e.hollow(),e.train.fades,e.train.views,e.train.trackCount,e.train.trackProbability);
     }
     Serial.printf("GNSS baud=%d rail=%d bytes=%lu valid=%lu bad=%lu rmc=%lu gga=%lu fix=%lu used=%d view=%d q=%d age_ms=%ld\n",
         baud,rail,(unsigned long)nmea.bytes,(unsigned long)nmea.good,(unsigned long)nmea.bad,(unsigned long)nmea.rmc,
@@ -570,6 +573,7 @@ bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     if(!trip.inGap && trip.lastAt==sight.tick && now-sight.tick<=ridebook::RideMeter::MaxGap)trip.position=q.p;
     trip.service=list.service;trip.coast.remember(list);trip.searchAt=now;if(manual)trip.pin(key);
     anchor={q.p,sight.tick,0,0,sight.kmh/3.6f,sight.sigma};seat={};radioTrack={};railFusion.reset();motion={};strip.reset();
+    if(sight.kmh>=0 && sight.kmh<3.6f)anchor.crossFix={sight.xy.x,sight.xy.y,q.p.chain,sight.sigma};
     live=badge::JunctionLog::locate(regions,book,train.line,sight);
     if(train.line>=0)motion.observe(train.line,live.s,live.lateral2,q.p.dir,sight.kmh/3.6f,std::isfinite(sight.kmh),sight.tick);
     lineVotes=0;pendingLine=-3;if(!detached)redraw=true;
@@ -791,6 +795,8 @@ void recordRide(const badge::RideReading& r){
         auto sample=regions.on(line,r.raw,r.course,r.kmh/3.6f,0,400,q);
         badge::serviceAnchor(anchor,previous,r,q,sample.loc);
     }
+    if(anchor.at==r.tick && anchor.fix.utc==r.utc && r.kmh>=0 && r.kmh<3.6f)
+        anchor.crossFix={r.raw.x,r.raw.y,anchor.fix.chain,r.sigma};
 }
 void accept(const badge::NavFix& r,uint32_t now){
     resumeCamera=false;
@@ -1155,6 +1161,9 @@ void setup(){
             timetable.limits=regions.limits(-1);
             Serial.printf("RIDE speed limits lines=%u psram_free=%u\n",regions.count()+1,ESP.getFreePsram());
         }else Serial.println("RIDE line speeds unavailable");
+        if(regions.loadTracks(tracksStart,tracksEnd-tracksStart,bookCrc,book.diagnostic("PATH"))){
+            timetable.tracks=regions.tracks(-1);Serial.println("RIDE platform tracks ready");
+        }else Serial.println("RIDE platform tracks unavailable");
         if(!portals.open(portalStart,portalEnd-portalStart,bookCrc,ridebook::record_crc(swissStart,swissEnd-swissStart),regions.count()))
             Serial.println("RIDE tunnel index unavailable");
         if(!railHeight.open(heightsStart,heightsEnd-heightsStart,bookCrc,regions.count()))

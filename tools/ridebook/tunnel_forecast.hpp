@@ -6,7 +6,7 @@
 namespace ridebook {
 // Only receiver measurements create anchors. Forecasts are for the display.
 struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=NAN,sigma=12;Position paceFrom{};
-    float cross=0,speedVar=1;
+    float cross=0,speedVar=1;CrossFix crossFix{};
     RailCovariance covariance(float cruiseSigma)const{
         return {sigma*sigma,cross,std::isfinite(mps)?speedVar:std::max(speedVar,cruiseSigma*cruiseSigma)};
     }

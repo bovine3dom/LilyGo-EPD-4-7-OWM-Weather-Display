@@ -57,7 +57,7 @@ def main():
             b[old]=bytes(v)
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
-    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','speeds','heights','portals','swiss','zones_flash','scenic','lakes','terrain','close')]):
+    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','speeds','tracks','heights','portals','swiss','zones_flash','scenic','lakes','terrain','close')]):
         assert app.count(blob)==1
     partition=(build/'partitions.bin').read_bytes()
     entries=[struct.unpack_from('<HBBII16sI',partition,i) for i in range(0,len(partition)-31,32) if partition[i:i+2]==b'\xaa\x50']
