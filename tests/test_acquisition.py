@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from test_flight_report import row
 from test_raw_gnss import chunks, BOOT, TOW, UTC, WEEK_NO
-from acquisition import ROW, clock_check, load, packets, report, segments
+from acquisition import ROW, clock_check, load, packets, pdop, report, segments
 
 
 def rf(t, state='strong', q=0, kind=2, **kw):
@@ -35,6 +35,15 @@ def sample(t, rx=None, p=3, v=0, sys='gps', orbit=0xc0, offset=0, skew=0, flags=
 
 
 class Acquisition(unittest.TestCase):
+    def test_geometry_includes_one_clock(self):
+        def at(a, e):
+            return dict(azimuth_deg=a, elevation_deg=e)
+        horizon = [at(a, 30) for a in range(0, 360, 90)]
+        self.assertIsNone(pdop(horizon))  # equal elevations: height and clock are inseparable
+        self.assertIsNone(pdop(horizon[:2] + [at(0, 90)]))
+        # Two horizontal variances of 2/3 and one vertical variance of 5.
+        self.assertAlmostEqual(pdop(horizon + [at(0, 90)]), (19/3)**.5, places=2)
+
     def test_strong_without_position_and_velocity(self):
         blob = rf(0) + sample(1000, orbit=0x40) + rf(12000) + rf(27000) + sample(66000, v=7)
         s, = report(blob, timeline=True)['segments']

@@ -6,7 +6,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
-from math import hypot, isfinite
+from math import cos, fsum, hypot, radians, sin, sqrt
 from pathlib import Path
 from statistics import median
 
@@ -198,6 +198,31 @@ def channels(packet):
     return {s['sv']: s for s in packet['satellites'] if s['sv'] and counts[s['sv']] == 1}
 
 
+def pdop(sats):
+    """Unweighted 3D geometry for one constellation, conditional on the reported sky directions."""
+    sight = []
+    for s in sats:
+        a, e = s['azimuth_deg'], s['elevation_deg']
+        if 0 <= a <= 360 and 0 < e <= 90:
+            az, el = radians(a), radians(e)
+            sight.append((cos(el) * sin(az), cos(el) * cos(az), sin(el)))
+    if len(sight) < 4:
+        return None
+    # Eliminate a common clock by centring the directions. PDOP² = trace(inv(H' H)).
+    def centre(values):
+        mean = fsum(values) / len(values)
+        return [v - mean for v in values]
+    def dot(u, v):
+        return fsum(x * y for x, y in zip(u, v))
+    x, y, z = map(centre, zip(*sight))
+    a, b, c = dot(x, x), dot(x, y), dot(x, z)
+    d, e, f = dot(y, y), dot(y, z), dot(z, z)
+    det = a * (d*f - e*e) - b * (b*f - c*e) + c * (b*e - c*d)
+    if det <= 1e-10:
+        return None
+    return round(sqrt((d*f - e*e + a*f - c*c + a*d - b*b) / det), 2)
+
+
 def nav(epochs, timeline):
     position, velocity, evidence = Counter(), Counter(), Counter()
     systems = defaultdict(Counter)
@@ -233,6 +258,14 @@ def nav(epochs, timeline):
             item[system] = dict(at25=len(strong), range_flags=len(pr), ephemeris=len(orbit), both=len(both))
             for k, n in item[system].items():
                 stats['max_' + k] = max(stats['max_' + k], n)
+            if len(both) >= 4:
+                dilution = pdop(svs[k] for k in both)
+                item[system]['possible_pdop'] = dilution
+                if dilution is not None:
+                    stats['geometry_samples'] += 1
+                    if sol and sol['position_state'] not in (6, 7):
+                        key = 'best_possible_pdop_without_2d_3d'
+                        stats[key] = min(dilution, stats.get(key, dilution))
             stats['strong_sv_samples'] += len(strong)
             stats['strong_without_range_flag'] += len(strong - pr)
             stats['strong_range_without_ephemeris'] += len((strong & pr) - orbit)
