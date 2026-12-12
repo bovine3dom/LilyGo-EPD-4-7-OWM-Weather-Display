@@ -274,6 +274,12 @@ uint8_t* densityPixels=nullptr;
 uint32_t densityAt=0;
 void inspectPosition(const MapEstimate& s,uint32_t now){
     evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly);
+    if(s.scheduleOnly && boardingChoice.observed){
+        using badge::boarding::Relation;
+        auto& b=boardingChoice;auto q=timetable.plan(b.key);
+        if(b.call<q.n)std::snprintf(evidence.hint,sizeof(evidence.hint),"%s: %.28s   /   lag %+d s",
+            b.relation==Relation::Here?"Here":b.relation==Relation::Previous?"Previous":"Next",timetable.name(q.stop(b.call).id),b.lag);
+    }
 }
 void toggleDensity(){
     if(densityPixels){free(densityPixels);densityPixels=nullptr;}
@@ -984,7 +990,8 @@ void show(uint32_t now){
         else if(riderBetweenTables())std::snprintf(tripLine,sizeof(tripLine),"Selected: %.31s  Next call unavailable",through.label);
         else if(solution.scheduleOnly){
             auto run=timetable.plan(trip.selected);char clock[12];badge::scheduleClock(clock,run.clock(run.arr(model.next)));
-            std::snprintf(tripLine,sizeof(tripLine),"%.18s  > %.23s  %s  Plan",timetable.label(trip.selected.run),timetable.name(run.stop(model.next).id),clock);
+            char note[14]="Plan";if(model.delay)std::snprintf(note,sizeof(note),"Plan +%dm",std::min(999,(model.delay+30)/60));
+            std::snprintf(tripLine,sizeof(tripLine),"%.16s  > %.20s  %.5s  %.11s",timetable.label(trip.selected.run),timetable.name(run.stop(model.next).id),clock,note);
         }else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
         stripAt=now;stripVersion=trip.revision;
     }

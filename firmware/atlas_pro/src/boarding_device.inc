@@ -6,20 +6,22 @@ void boardingInput(badge::Target target,uint32_t now){
     auto& s=stationSearch;auto& d=s.dir;
     auto open=[&](View v){s.open(v);selectView(v);};
     auto scan=[&](View v){
-        d.scan(yearStart,size_t(yearEnd-yearStart),s.start,s.end,uint32_t(time(nullptr)));
+        if(!s.observed)s.observed=uint32_t(time(nullptr));
+        d.scan(yearStart,size_t(yearEnd-yearStart),s.start,s.end,s.observed,s.relation);
         open(v);
     };
     switch(target.tap){
     case Tap::Find:
-        if(!replay.active())open(View::Board);
+        if(!replay.active()){s.relation=badge::boarding::Relation::Here;open(View::Board);}
         break;
     case Tap::Menu:
         if(view==View::Board){selectView(View::Trains);scanTrains(now,nav.sheet,true);}
         else if(view==View::Departures){s.end=badge::boarding::Count;scan(View::Alight);}
         else open(View::Board);
         break;
-    case Tap::Prev:if(nav.sheet>=badge::Results)nav.sheet-=badge::Results;break;
-    case Tap::Next:if(nav.sheet+badge::Results<s.count(view))nav.sheet+=badge::Results;break;
+    case Tap::Relation:if(view==View::Board && target.i<3)s.relation=badge::boarding::Relation(target.i);break;
+    case Tap::Prev:if(nav.sheet>=badge::resultCount(view))nav.sheet-=badge::resultCount(view);break;
+    case Tap::Next:if(nav.sheet+badge::resultCount(view)<s.count(view))nav.sheet+=badge::resultCount(view);break;
     case Tap::Any:scan(View::Departures);break;
     case Tap::Key:
         if(view==View::SetClock && target.i==11){
@@ -40,9 +42,12 @@ void boardingInput(badge::Target target,uint32_t now){
             scan(View::Alight);
         }else if(view==View::Alight){s.end=s.hits[i];scan(View::Departures);}
         else{
-            auto& row=d.rows[i];if(!switchLine(row.line)){d.complete=false;break;}
-            through.n=0;trip.changeLine();trip.selected=row.key;boardingChoice=row;
-            motion={};seat={};live={};anchor={};radioTrack={};railFusion={};strip.reset();
+            auto& row=d.rows[i];bool same=row.line==regions.active();
+            if(!switchLine(row.line)){d.complete=false;break;}
+            if(!same){trip.changeLine();motion={};seat={};live={};radioTrack={};}
+            if(!same || (anchor.fix.utc<row.observed && now-anchor.at>3000))anchor={};
+            through.n=0;trip.selected=row.key;++trip.revision;boardingChoice=row;
+            railFusion={};strip.reset();
             junctionCount=-1;contender={};lineVotes=0;pendingLine=-3;detached=false;
             flightEvent(now,4);selectView(nav.lastMap==View::Endurance?View::Terrain:nav.lastMap);
         }

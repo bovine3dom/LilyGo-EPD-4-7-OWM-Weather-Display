@@ -24,6 +24,7 @@ struct HitPage {
         case Tap::Find:case Tap::Any:return Find;
         case Tap::Key:return keyRect(view,t.i);
         case Tap::Result:return resultRow(view,t.i);
+        case Tap::Relation:return relationRect(t.i);
         case Tap::Prev:return Prev;case Tap::Next:return Next;
         case Tap::Dim:return Less;case Tap::Bright:return More;
         case Tap::Menu:return mapView(view) || view==View::Sources?HitRect{}:Back;

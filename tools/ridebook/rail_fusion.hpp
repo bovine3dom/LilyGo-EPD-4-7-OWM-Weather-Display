@@ -78,7 +78,7 @@ class RailFusion {
         // exponential hold is tau*(1-exp(-t/tau)). The derivative gives the moving probability.
         float age=(now-a.at)*.001f,moving=-expm1f(-age/90.f),wait=90.f*moving;
         auto start=a;start.mps=NAN;auto f=forecastPhase(q,start,now-uint32_t(std::min(float(now-a.at),wait*1000)),lag,NAN,m.departure.call,false,advance);
-        f.speed*=moving;f.delay+=int(lroundf(wait));return f;
+        f.blend=false;f.speed*=moving;f.delay+=int(lroundf(wait));return f;
     }
 public:
     // Inspect the same paths and weights that produced the uncertainty envelope.

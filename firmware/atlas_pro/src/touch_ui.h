@@ -13,11 +13,13 @@ inline constexpr HitRect DensityButton{32,852,476,70},PathList{32,314,476,164};
 inline constexpr HitRect Locate{474,6,60,60},Spinner{6,36,20,20};
 inline HitRect trainRow(unsigned i){return {30,180+int(i%5)*120,480,88};}
 inline constexpr HitRect TestStop{374,864,134,64};
-enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths};
+enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths,Relation};
 inline constexpr HitRect Find{302,32,132,60},Prev{30,114,64,60},Next{446,114,64,60};
 inline constexpr unsigned Results=7;
+inline unsigned resultCount(View v){return v==View::Board?6:Results;}
+inline HitRect relationRect(unsigned i){return {30+int(i)*162,178,156,56};}
 inline bool searchView(View v){return v==View::Board || v==View::Alight || v==View::Departures || v==View::SetClock;}
-inline HitRect resultRow(View v,unsigned i){return v==View::Departures?HitRect{30,185+int(i)*106,480,100}:HitRect{30,181+int(i)*63,480,61};}
+inline HitRect resultRow(View v,unsigned i){return v==View::Departures?HitRect{30,185+int(i)*106,480,100}:HitRect{30,(v==View::Board?244:181)+int(i)*63,480,61};}
 inline HitRect keyRect(View v,unsigned i){
     if(v==View::SetClock)return {30+int(i%3)*161,366+int(i/3)*139,156,132};
     if(i<10)return {12+int(i)*52,640,48,70};
@@ -49,10 +51,11 @@ inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoR
     if(v==View::Trains && Find.hit(x,y))return {Tap::Find};
     if(searchView(v)){
         if(v==View::Alight && Find.hit(x,y))return {Tap::Any};
+        if(v==View::Board)for(unsigned i=0;i<3;++i)if(relationRect(i).hit(x,y))return {Tap::Relation,i};
         if(v!=View::SetClock){
             if(sheet && Prev.hit(x,y))return {Tap::Prev};
-            if(sheet+Results<trainRows && Next.hit(x,y))return {Tap::Next};
-            for(unsigned i=0;i<Results && sheet+i<trainRows;++i)if(resultRow(v,i).hit(x,y))return {Tap::Result,i};
+            if(sheet+resultCount(v)<trainRows && Next.hit(x,y))return {Tap::Next};
+            for(unsigned i=0;i<resultCount(v) && sheet+i<trainRows;++i)if(resultRow(v,i).hit(x,y))return {Tap::Result,i};
         }
         if(v!=View::Departures)for(unsigned i=0;i<(v==View::SetClock?12u:28u);++i)
             if(keyRect(v,i).hit(x,y))return {Tap::Key,i};

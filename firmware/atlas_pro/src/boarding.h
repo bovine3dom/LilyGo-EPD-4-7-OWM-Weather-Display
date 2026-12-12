@@ -28,12 +28,16 @@ inline bool matches(const char* name,const char* query){
     }
     return false;
 }
+enum class Relation {Previous,Here,Next};
 struct Choice {
-    ridebook::RunKey key{};int line=-2;unsigned board=0,end=0;
+    ridebook::RunKey key{};int line=-2;unsigned board=0,end=0,call=0;
+    Relation relation=Relation::Here;
+    uint32_t observed=0;int lag=0;
 };
 // A rider choice gives a schedule prior. Never call RideSession::fix or open a measured stop here.
 inline ridebook::Forecast projected(const ridebook::RunPlan& p,const Choice& c,int64_t unixMs){
     ridebook::Forecast m;
+    unixMs-=int64_t(c.lag)*1000;m.delay=c.lag;
     if(c.board>=c.end || c.end>=p.n || unixMs<p.dep(c.board)*1000-7200000 || unixMs>p.arr(c.end)*1000+3600000)return m;
     m.dir=p.stop(c.end).chain>p.stop(c.board).chain?1:-1;
     for(unsigned i=c.board;i<=c.end;++i){
@@ -53,6 +57,7 @@ inline ridebook::Forecast projected(const ridebook::RunPlan& p,const Choice& c,i
 }
 struct Departure:Choice {
     uint32_t dep,arr;char train[32];uint32_t at,to;
+    unsigned score,previous;uint32_t left;
 };
 class Directory {
     using Place=ridebook::Anchor;
@@ -63,41 +68,62 @@ class Directory {
         float a=x.east-y.east,b=x.north-y.north;
         return x.id==y.id || a*a+b*b<=350.f*350.f;
     }
-    void offer(Departure row,uint32_t now){
-        // A departure is useful for the whole ride. Keep imminent trains and late arrivals within reach.
-        auto score=[&](const Departure& d){
-            if(now<=d.dep)return d.dep-now;
-            return (now-d.dep)/3+(now>d.arr?1800+now-d.arr:0);
-        };
+    void offer(Departure row){
         unsigned i=0;
         for(;i<n;++i){auto& old=rows[i];
             if(old.dep==row.dep && old.arr==row.arr && old.to==row.to && !strcmp(row.train,old.train))return;
-            if(score(row)<score(old) || (score(row)==score(old) && row.dep<old.dep))break;}
+            if(row.score<old.score || (row.score==old.score && row.dep<old.dep))break;}
         if(i==Limit)return;
         if(n<Limit)++n;
         for(unsigned j=n-1;j>i;--j)rows[j]=rows[j-1];
         rows[i]=row;
     }
-    void table(int line,const ridebook::Timetable& tt,unsigned start,unsigned end,uint32_t now){
+    void table(int line,const ridebook::Timetable& tt,unsigned start,unsigned end,uint32_t now,Relation relation){
         unsigned dest[ridebook::Timetable::MaxStations];bool src[ridebook::Timetable::MaxStations];
         for(unsigned i=0;i<tt.stations;++i){auto a=tt.anchors[i];a.id=sites.canonical(a.id);
             src[i]=near(a,point(start));dest[i]=Count;
             for(unsigned k=0;k<Count;++k)if((Sections[k]&(1u<<(line+1))) && point(k).id==a.id){dest[i]=k;break;}}
         const uint32_t from=now-4*3600,until=now+2*3600;
         tt.visitRuns(from,until,[&](ridebook::RunKey key,const ridebook::RunPlan& p){
-            for(unsigned i=0;i+1<p.n;++i){
-                if(!src[&p.stop(i)-tt.anchors] || (p.flags(i)&2) || p.dep(i)<from || p.dep(i)>until)continue;
-                unsigned last=i;
-                for(unsigned j=i+1;j<p.n;++j){
+            for(unsigned i=0;i<p.n;++i){
+                if(!src[&p.stop(i)-tt.anchors] || (p.flags(i)&2))continue;
+                const bool next=relation==Relation::Next,here=relation==Relation::Here;
+                int64_t stamp=next?p.arr(i):p.dep(i);
+                if(stamp<from || stamp>until)continue;
+                // The rider identifies a passenger call. Passing points can split the
+                // running clock inside a leg, but they never count as a passenger stop.
+                unsigned board=i;
+                if(next){
+                    if(!i)continue;
+                    do{--board;}while(board && (p.flags(board)&2));
+                    if(p.flags(board)&2)continue;
+                }
+                unsigned target=board+1;
+                while(target<p.n && (p.flags(target)&2))++target;
+                if(target==p.n)continue;
+                int64_t startTime=p.dep(board),limit=here?stamp:p.arr(target);
+                if(!here && (startTime>now || now>limit+3600 || limit<=startTime))continue;
+                unsigned last=board;
+                for(unsigned j=next?i:i+1;j<p.n;++j){
                     if((p.flags(j)&2) || p.arr(j)+3600<now)continue;
-                    unsigned k=dest[&p.stop(j)-tt.anchors];if(k==Count || k==start)continue;
+                    unsigned k=dest[&p.stop(j)-tt.anchors];if(k==Count || (k==start && j!=i))continue;
                     reaches[k]=true;
                     if(end==Count || near(point(k),point(end))){last=j;if(end!=Count)break;}
                 }
-                if(last==i)continue;
-                Departure row{};row.key=key;row.line=line;row.board=i;row.end=last;
-                row.dep=p.dep(i);row.arr=p.arr(last);row.at=p.clock(row.dep);row.to=dest[&p.stop(last)-tt.anchors];
-                std::snprintf(row.train,sizeof(row.train),"%.31s",tt.label(key.run));offer(row,now);
+                if(last==board)continue;
+                Departure row{};row.key=key;row.line=line;row.board=board;row.end=last;
+                row.relation=relation;row.observed=now;row.call=i;
+                row.dep=stamp;row.arr=p.arr(last);row.at=p.clock(stamp);row.to=dest[&p.stop(last)-tt.anchors];
+                row.previous=dest[&p.stop(board)-tt.anchors];row.left=p.clock(startTime);
+                // Fit the observation once. An elapsed interval implies at least that
+                // much delay. Leave up to 30 s inside it for the unknown arrival or release.
+                if(now>limit){
+                    int64_t duration=here?ridebook::dwell(p,i):limit-startTime;
+                    row.lag=int(now-limit)+int(std::min<int64_t>(30,duration/2));
+                }
+                if(here)row.score=now<=stamp?stamp-now:(now-stamp)/3+(now>row.arr?1800+now-row.arr:0);
+                else row.score=now<=limit?std::abs(int(now-stamp)):7200+(now-limit);
+                std::snprintf(row.train,sizeof(row.train),"%.31s",tt.label(key.run));offer(row);
             }
         });
     }
@@ -114,13 +140,13 @@ public:
         for(unsigned k=0;k<Count;++k)if((!onward || reaches[k]) && matches(name(k),text))out[found++]=k;
         return found;
     }
-    void scan(const uint8_t* pilot,size_t bytes,unsigned start,unsigned end,uint32_t now){
+    void scan(const uint8_t* pilot,size_t bytes,unsigned start,unsigned end,uint32_t now,Relation relation=Relation::Here){
         n=0;complete=false;std::memset(reaches,0,sizeof(reaches));
         if(!ready() || start>=Count || end>Count || now<14400)return;
         complete=true;
         for(int i=-1;i<int(lines.count()) && i<31;++i)if(Sections[start]&(1u<<(i+1))){
             FieldTrips::Table side;
-            if(lines.inspect(i,side,pilot,bytes))table(i,side.tt,start,end,now);else complete=false;
+            if(lines.inspect(i,side,pilot,bytes))table(i,side.tt,start,end,now,relation);else complete=false;
         }
     }
 };

@@ -81,6 +81,32 @@ int main(int argc,char** argv){
     assert(!at(98000).speed && at(108000).speed>0 && at(108000).chain>fix.fix.chain);
     assert(at(458000).platform && at(458000).atStation==br.stop(4).id);
     assert(!rider.events.n && !rider.meter.visit_count && !rider.meter.visit_ms);
+    // The same in-flight position can come from either end of the current leg.
+    auto contextual=[&](unsigned site,unsigned dest,uint32_t now,boarding::Relation relation){
+        menu.scan(pilot.data(),pilot.size(),site,dest,now,relation);
+        for(unsigned j=0;j<menu.n;++j)if(!strcmp(menu.rows[j].train,"LIX 2930"))return menu.rows[j];
+        return boarding::Departure{};
+    };
+    unsigned giswil=find("giswil"),kaiser=find("kaiserstuhl ow");
+    auto mid=uint32_t(br.dep(3)+180);
+    auto prev=contextual(giswil,interlaken,mid,boarding::Relation::Previous);
+    auto next=contextual(kaiser,interlaken,mid,boarding::Relation::Next);
+    assert(prev.board==3 && next.board==3 && prev.observed==mid && !next.lag);
+    for(auto x:{prev,next}){
+        auto p=boarding::projected(br,x,int64_t(mid)*1000);
+        assert(p.ok && p.next==4 && !p.platform && p.chain>g.chain && p.chain<br.stop(4).chain);
+    }
+    assert(!contextual(luzern,interlaken,express.dep-5,boarding::Relation::Next).observed);
+    assert(!contextual(interlaken,boarding::Count,express.arr-30,boarding::Relation::Previous).observed);
+    auto terminal=contextual(interlaken,interlaken,express.arr-60,boarding::Relation::Next);
+    assert(terminal.observed && terminal.end==br.n-1 && terminal.arr==terminal.dep);
+    auto late=contextual(kaiser,kaiser,mid+600,boarding::Relation::Next);
+    assert(late.observed==mid+600 && late.lag>420);
+    auto actual=boarding::projected(br,late,int64_t(late.observed)*1000);
+    assert(actual.ok && actual.next==4 && actual.chain<br.stop(4).chain && actual.delay==late.lag);
+    assert(boarding::projected(br,late,(int64_t(late.observed)+75)*1000).platform);
+    auto here=contextual(giswil,interlaken,mid,boarding::Relation::Here);
+    assert(here.lag>=180 && boarding::projected(br,here,int64_t(mid)*1000).atStation==g.id);
     auto turning=boarding::projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
     assert(boarding::projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);

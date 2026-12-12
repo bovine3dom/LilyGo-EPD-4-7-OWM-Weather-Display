@@ -22,7 +22,7 @@ inline float legPace(const RunPlan& q,const TunnelAnchor& a){
         if((old.chain-from)*p.dir>=0 && (to-p.chain)*p.dir>=0 && !((q.flags(i-1)|q.flags(i))&1))return pace;}
     return NAN;
 }
-struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;float scheduleMps=0;};
+struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;float scheduleMps=0;bool blend=false;float gpsWeight=0,paceWeight=0;};
 inline int dwell(const RunPlan& q,unsigned i){
     if(i+1==q.n || q.flags(i)&2)return 0;
     int printed=int(q.dep(i)-q.arr(i));return printed?printed:(q.flags(i)&4)?0:60;
@@ -75,6 +75,11 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             float dt=t-used;auto p=anchored?running.at(dt):fullLeg(distance,dur,dt,launch,!(q.flags(i+1)&2));
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
             out.speed=p.mps;out.scheduleMps=anchored?mean:p.mps;
+            if(anchored){
+                out.blend=true;
+                if(std::isfinite(a.mps))out.gpsWeight=std::max(0.f,1-dt/LegSpeed::Fast);
+                if(std::isfinite(pace))out.paceWeight=std::max(0.f,1-dt/LegSpeed::Slow-out.gpsWeight);
+            }
             arrival(i+1,used+dur);return out;
         }
         used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);

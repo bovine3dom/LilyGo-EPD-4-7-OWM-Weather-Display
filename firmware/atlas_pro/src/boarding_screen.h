@@ -9,6 +9,8 @@ struct Screen {
     Directory dir;
     unsigned start=Count,end=Count,found=0;uint16_t hits[Count]{};
     char text[24]{};bool error=false;
+    Relation relation=Relation::Here;
+    uint32_t observed=0;
     static constexpr const char* Letters="qwertyuiopasdfghjklzxcvbnm ";
     static constexpr const char* Digits="123456789<0+";
     Screen(const FieldTrips& f,const ridebook::StationPlaces& p):dir(f,p){}
@@ -16,7 +18,7 @@ struct Screen {
     void filter(View v){found=dir.search(text,v==View::Alight,hits);}
     void open(View v){
         text[0]=0;error=false;
-        if(v==View::Board)start=Count;
+        if(v==View::Board){start=Count;observed=0;}
         if(v==View::Alight || v==View::Board){end=Count;filter(v);}
         if(v==View::SetClock){
             // Prefill only the build date. The user must confirm the local date and supply the time.
@@ -48,7 +50,20 @@ struct Screen {
     }
     template<class Ink> void paint(Ink& c,View view,unsigned first)const{
         bool clock=view==View::SetClock,runs=view==View::Departures,to=view==View::Alight;
-        header(c,clock?"Set local time":runs?"Departures":to?"Get off at":"Board at");
+        header(c,clock?"Set local time":runs?(relation==Relation::Next?"Arrivals":"Departures"):to?"Get off at":"Which station?");
+        if(view==View::Board)for(unsigned j=0;j<3;++j){
+            auto r=relationRect(j);outline(c,r,unsigned(relation)==j?5:1);
+            // Direction of travel runs from left to right. The dot is the named station.
+            int y=r.y+r.h/2,x=r.x+(j==0?17:j==1?29:41);
+            for(int d=-5;d<=5;++d){int half=std::abs(d)==5?2:std::abs(d)==4?4:5;
+                c.box(x-half,y+d,2*half+1,1);}
+            if(j==1)outline(c,{x-11,y-11,23,23});
+            else{
+                int tip=r.x+(j?32:44);c.box(tip-19,y-1,20,3);
+                for(int d=0;d<8;++d){c.box(tip-d,y-d,2,2);c.box(tip-d,y+d,2,2);}
+            }
+            c.text(r.x+51,y-12,24,j==0?"Previous":j==1?"Here":"Next");
+        }
         auto button=[&](HitRect r,const char* s,int h){outline(c,r);c.text(r.x+(r.w-int(std::strlen(s))*h/2)/2,r.y+(r.h-h)/2,h,s,r.x+r.w-6);};
         if(clock){
             c.text(32,140,24,dir.name(start));c.text(32,204,16,"DAY / MONTH / YEAR        TIME NOW");
@@ -62,19 +77,21 @@ struct Screen {
         if(to)button(Find,"Any stop",24);
         unsigned total=count(view);
         if(first)button(Prev,"<",32);
-        if(first+Results<total)button(Next,">",32);
+        if(first+resultCount(view)<total)button(Next,">",32);
         char label[64];
         if(runs)std::snprintf(label,sizeof(label),"%.31s",dir.name(start));
         else std::snprintf(label,sizeof(label),"%s_",text);
         c.text(108,132,std::strlen(label)>26?16:24,label,434);
         if(!total)c.text(32,215,24,!dir.ready()?"Station data unavailable":runs || (to && !*text)?"No departures in this time window.":"No matching stations");
-        for(unsigned j=0;j<Results && first+j<total;++j){auto r=resultRow(view,j);unsigned i=first+j;
+        for(unsigned j=0;j<resultCount(view) && first+j<total;++j){auto r=resultRow(view,j);unsigned i=first+j;
             c.box(r.x,r.y,r.w,1);
             if(!runs){c.text(44,r.y+18,24,dir.name(hits[i]));continue;}
             auto& row=dir.rows[i];char dep[12],arr[12];scheduleClock(dep,row.at);scheduleClock(arr,row.at+row.arr-row.dep);
             std::snprintf(label,sizeof(label),"%s  %.31s",dep,row.train);
             c.text(44,r.y+14,24,label);
-            std::snprintf(label,sizeof(label),"%s  %.31s",arr,dir.name(row.to));
+            if(row.relation==Relation::Next && row.arr==row.dep && row.previous<Count){
+                scheduleClock(dep,row.left);std::snprintf(label,sizeof(label),"From %s  %.26s",dep,dir.name(row.previous));
+            }else std::snprintf(label,sizeof(label),"%s  %.31s",arr,dir.name(row.to));
             c.text(44,r.y+51,24,label);
         }
         if(runs){if(!dir.complete)c.text(32,926,16,"Some timetables are unavailable.");return;}

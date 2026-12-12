@@ -12,13 +12,13 @@ struct PositionEvidence {
     int dir=1;
     float centre=-1;
     bool clockOnly=false,receiverOnly=false;
-    const char* source="";
+    const char* source="";char hint[60]{};
     // Read the bank only when this frame used it. A track change or a new selection
     // can otherwise expose the previous railway's cached distances.
     void read(const ridebook::Timetable& tt,const ridebook::RideSession& trip,const ridebook::RailFusion& bank,
               const ridebook::TunnelAnchor& live,uint32_t now,const ridebook::RailEstimate& e,
               const char* origin,float marker,bool queried,bool planOnly){
-        estimate=e;source=origin;clockOnly=planOnly;receiverOnly=false;centre=marker;anchor={};
+        estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;receiverOnly=false;centre=marker;anchor={};
         auto& d=density;d.total=0;d.n=0;d.partial=false;
         auto& p=e.point;
         if(planOnly && p.ok){
@@ -124,12 +124,14 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     }else if(f.ok){
         ink.line(705,16,"CURRENT FORECAST   /   %s",f.platform?"station stop":"running");
         ink.line(734,24,"%.0f km/h   Plan %.0f km/h",f.speed*3.6f,f.scheduleMps*3.6f);
-        if(s.clockOnly)c.text(32,778,16,"Timing comes from the chosen service and the clock.");
+        if(s.clockOnly)c.text(32,778,16,*s.hint?s.hint:"Timing comes from the chosen service and the clock.");
         else if(f.platform)ink.line(778,16,"%s",a.station==f.atStation?"Measured station visit":"Predicted stop. Dwell uses measured visits.");
         else if(a.fix.utc){
             float pace=ridebook::legPace(q,a);
-            if(std::isfinite(pace))ink.line(778,16,"Recent measured pace %.0f km/h",pace*3.6f);
-            ink.line(806,16,"Speed spread %.1f km/h   /   %s",e.speedSpread*3.6f,e.speedKnown?"consistent":"uncertain");
+            if(std::isfinite(pace))ink.line(767,16,"Recent measured pace %.0f km/h",pace*3.6f);
+            if(f.blend)ink.line(790,16,"Speed: GPS %.0f%% + pace %.0f%% + timetable %.0f%%",
+                100*f.gpsWeight,100*f.paceWeight,100*(1-f.gpsWeight-f.paceWeight));
+            ink.line(814,16,"Speed spread %.1f km/h   /   %s",e.speedSpread*3.6f,e.speedKnown?"consistent":"uncertain");
         }
     }else c.text(32,742,16,"The forecast updates with each observation.");
     outline(c,DensityButton);c.text(74,875,24,enabled?"Hide probability band on map":"Show probability band on map");

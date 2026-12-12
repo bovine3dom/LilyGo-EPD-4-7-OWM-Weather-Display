@@ -157,10 +157,16 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
     };
     assert(hit(View::Trains,380,54,0,1).tap==Tap::Find);
     s.open(View::Board);
-    for(unsigned off=0;off<s.found;off+=Results){
+    for(unsigned j=0;j<3;++j){
+        auto r=relationRect(j);auto t=hit(View::Board,r.x+25,r.y+25,0,s.found);
+        assert(t.tap==Tap::Relation && t.i==j);s.relation=boarding::Relation(j);
+        s.paint(c,View::Board,0);
+    }
+    s.relation=boarding::Relation::Here;
+    for(unsigned off=0;off<s.found;off+=resultCount(View::Board)){
         s.paint(c,View::Board,off);
         if(!off)c.save(folder,"board");
-        for(unsigned j=0;j<Results && off+j<s.found;++j){
+        for(unsigned j=0;j<resultCount(View::Board) && off+j<s.found;++j){
             auto r=resultRow(View::Board,j);auto t=hit(View::Board,50,r.y+25,off,s.found);
             assert(t.tap==Tap::Result && t.i==j);
         }
@@ -178,6 +184,12 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
     {
         auto row=s.dir.rows[0];Timetable line;assert(fields.open(row.line,line,nullptr,0));auto q=line.plan(row.key);
         RideSession trip;PositionEvidence info;RailFusion bank;
+        boarding::Screen onward(fields,places);onward.relation=boarding::Relation::Next;
+        onward.open(View::Board);strcpy(onward.text,"interlaken ost");onward.filter(View::Board);
+        onward.paint(c,View::Board,0);c.save(folder,"position-next");
+        onward.start=onward.hits[0];onward.dir.scan(annual.data(),annual.size(),onward.start,onward.start,row.arr-120,onward.relation);
+        assert(onward.dir.n);onward.open(View::Departures);
+        onward.paint(c,View::Departures,0);c.save(folder,"position-arrivals");
         drawEvidence(c,info,trip,line,0,0,false,0,0,0);c.save(folder,"position-wait");
         trip.started=true;trip.selected=row.key;
         RailEstimate clock;clock.point=boarding::projected(q,row,(q.arr(3)+22)*1000);
