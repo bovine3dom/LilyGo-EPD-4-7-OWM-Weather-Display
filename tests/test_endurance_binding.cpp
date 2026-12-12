@@ -21,6 +21,7 @@ enum class View {Terrain,Endurance};View view=View::Endurance;
 bool ecoActive=false,hasFix=true,rail=true,tripped=false,lowPower=false,testOwns=false,redraw=false,retryPage=false,manualClear=false,refreshDue=false,splash=false,busy=false;
 int baud=9600;uint32_t baudAt=0;bool receiverBusy(){return busy;}
 struct {template<class... A>void printf(const char*,A...){}void println(const char*){}} Serial;
+namespace btst {struct Peripherals{static void deselect(){}static void releasePins(){}};}
 struct {bool on=true;void begin(int,int,int,int){on=true;}void end(){on=false;}void setRxBufferSize(unsigned){}} Serial1;
 struct {bool on=true;unsigned up=0;void setIdleTimeout(int){}void powerOff(){on=false;}void powerOn(){on=true;++up;}} screen;
 struct {bool parked=false,touch=true;bool occupied(){return false;}bool waiting(){return false;}void touchEnabled(bool on){touch=on;}

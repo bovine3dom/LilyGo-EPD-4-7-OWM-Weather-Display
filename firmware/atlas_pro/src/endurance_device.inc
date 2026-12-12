@@ -5,14 +5,14 @@ bool ecoParked=false,ecoPortOff=false,ecoRestore=false;uint32_t ecoRetry=0;uint3
 eco::Plan ecoLast;float ecoSpread=NAN;
 void ecoInkOn(){if(ecoParked){screen.powerOn();screen.setIdleTimeout(5);ui.resumeNap();ecoParked=false;}}
 bool ecoReceiver(bool on){
-    if(on){if(ecoPortOff){Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);ecoPortOff=false;baudAt=millis();}
+    if(on){if(ecoPortOff){btst::Peripherals::deselect();Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);ecoPortOff=false;baudAt=millis();}
         if(rail)return true;
         ecoRadioAt=millis();return gpsPower(true);}
     if(ecoPortOff)return !rail;
     rideEpochs.finish(recordRide); // include a pending GGA even if its RMC did not arrive
     flightCardTick(millis(),rail && !tripped && !lowPower,true);
     uint32_t now=millis();if(rail){if(!gpsPower(false))return false;ecoRadioMs+=now-ecoRadioAt;}
-    Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);ecoPortOff=true;nmea={};batch={};fixTicks={};
+    Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);btst::Peripherals::releasePins();ecoPortOff=true;nmea={};batch={};fixTicks={};
     if(trip.started && !trip.inGap)trip.pause(now); // no measured motion, dwell or blackout while the rail is off
     return true;
 }

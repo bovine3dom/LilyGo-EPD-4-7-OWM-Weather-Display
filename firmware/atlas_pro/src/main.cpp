@@ -327,11 +327,12 @@ void changedView(){
 }
 void peripheralsOff(){
     flightCardTick(millis(),!testOwns && rail && !lowPower && !tripped && bench.phase==badge::Bench::Idle,true);
-    gpsPower(false);Serial1.end();screen.setIdleTimeout(0);screen.powerOff();touch.sleep();
+    gpsPower(false);Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);btst::Peripherals::releasePins();
+    screen.setIdleTimeout(0);screen.powerOff();touch.sleep();
     analogWrite(11,0);ledcDetachPin(11);pinMode(11,OUTPUT);digitalWrite(11,LOW);
 }
 void peripheralsOn(){
-    Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);gpsPower(!lowPower);
+    btst::Peripherals::deselect();Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);gpsPower(!lowPower);
     touch.begin();analogWrite(11,light.duty());
     // The driver counts idle seconds separately from powerOff(). Pair the two manual rail transitions.
     screen.powerOn();screen.setIdleTimeout(5);ui.wake(frame);
@@ -400,6 +401,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
     if(timerTest || watchdog || testNap)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);
     REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,pull);
+    int napCurrent=h752::readReg(h752::Gauge,12,2),napPins=h752::readReg(h752::Expander,0,2);
     peripheralsOn();
     uint32_t now=millis();uint64_t gap=(esp_timer_get_time()-start)/1000;trip.wake(now,gap);
     boot.begin(digitalRead(0)==LOW,now);batch={};nmea={};fixTicks={};
@@ -408,6 +410,10 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
     resumeCamera=hasFix && current>=0;
     auto after=h752::sample();rem=h752::readReg(h752::Gauge,0x10,2);
     capturePower(after,rem,2);
+    if(!testNap && !resultRest && !replay.active() && rideMedia.room()){
+        auto r=flightBase(now,13);r.age=std::min<uint64_t>(gap,UINT32_MAX);r.x=napCurrent<0?INT32_MIN:int16_t(napCurrent);r.y=napPins;
+        r.speed=rem;r.flags=uint8_t(cause);flightAdd(r);
+    }
     if(testNap){
         btst::SleepResult s{btst::SleepTag,nap.id,uint32_t(gap),nap.before,rem};
         if(napOk && err==ESP_OK && cause==ESP_SLEEP_WAKEUP_TIMER && trialSafe(after) && s.valid() && trialStore.put("sleep",s)){
