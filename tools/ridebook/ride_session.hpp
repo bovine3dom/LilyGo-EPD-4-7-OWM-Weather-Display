@@ -23,11 +23,41 @@ struct CoastKeys {
 // A dated rider observation can start the same trajectory as a rail fix.
 // The monotonic tick carries the clock through a gap, including tick rollover.
 enum class Relation {Previous,Here,Next};
+// The rider reports a rounded delay. Divide the probability equally
+// either side of the button value. The lower half of 0m is exactly on
+// time. Intersect the interval with the observed station relation once.
+struct DelayBand {
+    static constexpr unsigned Count=5;
+    int lo=0,centre=0,hi=0; // whole seconds, exclusive upper limit
+    float left=0;
+    bool valid()const{return hi>lo;}
+    static DelayBand choose(unsigned button,int first=0,int until=4500){
+        constexpr int minutes[]={0,5,15,30,60,90};
+        if(button>=Count)return {};
+        int m=60*minutes[button],a=button?30*(minutes[button-1]+minutes[button]):0;
+        int b=30*(minutes[button]+minutes[button+1]);
+        int l=std::max(first,a),h=std::min(until,b);if(h<=l)return {};
+        int c=std::clamp(m,l,h);
+        float lower=m>a?float(c-l)/(m-a):float(l==0);
+        float upper=float(h-c)/(b-m);
+        return {l,c,h,lower/(lower+upper)};
+    }
+    int quantile(float p)const{
+        if(!valid())return 0;
+        float s=left==1 || p<left?lo+(centre-lo)*p/left:centre+(hi-centre)*(p-left)/(1-left);
+        return std::clamp(int(lroundf(s)),lo,hi-1);
+    }
+    float mean()const{return .5f*(centre+left*lo+(1-left)*hi);}
+    float variance()const{
+        float l=centre-lo,r=hi-centre;
+        return (left*l*l+(1-left)*r*r)/12+left*(1-left)*(l+r)*(l+r)*.25f;
+    }
+};
 struct StationHint {
     RunKey key{};int line=-2;unsigned board=0,end=0,call=0;
     Relation relation=Relation::Here;
     uint32_t observed=0;int lag=0;
-    int64_t utcMs=0;uint32_t at=0;
+    int64_t utcMs=0;uint32_t at=0;DelayBand delay;
     int64_t clock(uint32_t now)const{return utcMs+int32_t(now-at);}
 };
 // P(motion | phase, run), P(other phase | run), and the marginal

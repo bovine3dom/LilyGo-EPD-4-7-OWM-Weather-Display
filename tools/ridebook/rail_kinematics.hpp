@@ -20,6 +20,15 @@ struct MotionLaw {
                              .93322024f,.96409908f,.98612734f,.99537019f,.99934449f,1};
         return i<Half?1-c[Half-i]:c[i-Half];
     }
+    // The RF update changes each cell's mass. Convert its original
+    // coordinate to a prior quantile before applying a bounded clock.
+    static float percentile(float value){
+        if(value<=z(0))return 0;
+        if(value>=z(Cells))return 1;
+        int a=0,b=Cells;
+        while(b-a>1){int m=(a+b)/2;if(z(m)<=value)a=m;else b=m;}
+        return normal(a)+(normal(b)-normal(a))*(value-z(a))/(z(b)-z(a));
+    }
     float at(int i)const{return cdf[Cells]?cdf[i]:normal(i);}
     float mass(int i)const{return at(i+1)-at(i);}
     float median()const{

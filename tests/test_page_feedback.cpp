@@ -126,6 +126,12 @@ static void typing(){
         b.hit.view=View::Menu;b.publish(t+160);b.ui.tick(t+200);
         assert(!b.ui.keyboard() && b.ui.take(t+201).kind==UiAction::None);
     }
+    for(unsigned i=0;i<5;++i){
+        Bench delay;delay.hit.view=View::Board;delay.publish();
+        auto r=delayRect(i);delay.down(r.x+22,r.y+22,10);only(delay.page,delay.panel.pixels,r);
+        delay.up(33);auto a=delay.ui.take(160);
+        assert(a.target.tap==Tap::Delay && a.target.i==i && !a.edits);
+    }
     Bench b;b.hit.view=View::Board;b.publish();
     b.down(26,660,10);b.up(20);b.down(26,660,35);b.down(88,660,45);b.up(55);
     assert(b.ui.take(57).edits==1); // a drag across keys cancels

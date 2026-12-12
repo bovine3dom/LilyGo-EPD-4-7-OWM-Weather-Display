@@ -16,7 +16,25 @@ static ridebook::Forecast projected(const ridebook::RunPlan& q,boarding::Choice 
     c.utcMs=unixMs;
     return ridebook::forecastPhase(q,{},0,NAN,NAN,-1,false,0,&c);
 }
+static void delayChoices(){
+    using namespace ridebook;
+    constexpr int cuts[]={0,150,600,1350,2700,4500},centre[]={0,300,900,1800,3600};
+    for(unsigned i=0;i<DelayBand::Count;++i){
+        auto d=DelayBand::choose(i);
+        assert(d.valid() && d.lo==cuts[i] && d.hi==cuts[i+1] && d.quantile(.5f)==centre[i]);
+        assert(d.quantile(0)==d.lo && d.quantile(1)==d.hi-1);
+        assert(!DelayBand::choose(i,d.hi).valid() && !DelayBand::choose(i,0,d.lo).valid());
+        int prev=d.lo;
+        for(int j=0;j<=MotionLaw::Cells;++j){
+            float p=MotionLaw::percentile(MotionLaw::z(j));assert(p==MotionLaw::normal(j));
+            int lag=d.quantile(p);assert(lag>=prev && lag<d.hi);prev=lag;
+        }
+    }
+    auto left=DelayBand::choose(1,180,240),right=DelayBand::choose(1,420,590);
+    assert(left.quantile(.5f)==210 && right.quantile(.5f)==505);
+}
 int main(int argc,char** argv){
+    delayChoices();
     assert(argc>=2);std::string app=std::string(argv[1])+"/";
     auto travel=bytes(app+"travel.bin"),pilot=bytes(app+"year.bin"),places=bytes(app+"places.bin");
     FieldTrips lines;ridebook::StationPlaces sites;ridebook::RideSession trip;
@@ -63,12 +81,13 @@ int main(int argc,char** argv){
     assert(forecast(2820).platform && !forecast(7500).ok);
     assert(!trip.started && !trip.events.n && !trip.meter.visit_count);
     unsigned st=find("stans",true);std::cout<<"stans: "<<menu.name(st)<<"\n";
-    scan(eng,st,dep+600);assert(menu.n && menu.rows[0].arr==dep+1860); // Stans: 14:33 arrival for 14:34 departure
+    scan(eng,st,dep);assert(menu.n && menu.rows[0].arr==dep+1860); // Stans: 14:33 arrival for 14:34 departure
     scan(eng,find("zurich hb"),dep);assert(!menu.n);
     scan(find("zurich hb"),find("chur"),dep);assert(menu.n);
     scan(find("genova piazza"),find("ventimiglia"),dep+86400);assert(menu.n);
     assert(!strcmp(menu.name(find("genova")),"Genova Piazza Principe"));
-    scan(eng,luzern,dep+35*60);assert(menu.n && menu.rows[0].dep==dep);
+    menu.scan(pilot.data(),pilot.size(),eng,luzern,dep+35*60,boarding::Relation::Here,3);
+    assert(menu.n && menu.rows[0].dep==dep && menu.rows[0].lag>=2100);
     for(unsigned i=0;i<menu.n;++i)assert(menu.rows[i].arr+3600>=dep+35*60);
     auto interlaken=find("interlaken ost");
     scan(luzern,interlaken,dep+64*60-120);
@@ -98,8 +117,8 @@ int main(int argc,char** argv){
     assert(at(458000).platform && at(458000).atStation==br.stop(4).id);
     assert(!rider.events.n && !rider.meter.visit_count && !rider.meter.visit_ms);
     // The same in-flight position can come from either end of the current leg.
-    auto contextual=[&](unsigned site,unsigned dest,uint32_t now,boarding::Relation relation){
-        menu.scan(pilot.data(),pilot.size(),site,dest,now,relation);
+    auto contextual=[&](unsigned site,unsigned dest,uint32_t now,boarding::Relation relation,unsigned delay=0){
+        menu.scan(pilot.data(),pilot.size(),site,dest,now,relation,delay);
         for(unsigned j=0;j<menu.n;++j)if(!strcmp(menu.rows[j].train,"LIX 2930"))return menu.rows[j];
         return boarding::Departure{};
     };
@@ -117,12 +136,13 @@ int main(int argc,char** argv){
     assert(!contextual(interlaken,boarding::Count,express.arr-30,boarding::Relation::Previous).observed);
     auto terminal=contextual(interlaken,interlaken,express.arr-60,boarding::Relation::Next);
     assert(terminal.observed && terminal.end==br.n-1 && terminal.arr==terminal.dep);
-    auto late=contextual(kaiser,kaiser,mid+600,boarding::Relation::Next);
+    assert(!contextual(kaiser,kaiser,mid+600,boarding::Relation::Next).observed);
+    auto late=contextual(kaiser,kaiser,mid+600,boarding::Relation::Next,1);
     assert(late.observed==mid+600 && late.lag>420);
     auto actual=projected(br,late,int64_t(late.observed)*1000);
     assert(actual.ok && actual.next==4 && actual.chain<br.stop(4).chain && actual.delay==late.lag);
-    assert(projected(br,late,(int64_t(late.observed)+75)*1000).platform);
-    auto here=contextual(giswil,interlaken,mid,boarding::Relation::Here);
+    assert(projected(br,late,(br.arr(4)+late.lag+15)*1000).platform);
+    auto here=contextual(giswil,interlaken,mid,boarding::Relation::Here,1);
     assert(here.lag>=180 && projected(br,here,int64_t(mid)*1000).atStation==g.id);
     // The following stop can be the destination. Check both sides of the
     // Brienz call, including an observation made before the picker closes.
@@ -172,6 +192,23 @@ int main(int argc,char** argv){
     auto fixed=bank.at(tt,cold,fresh,fresh.at);
     // The leg starts only 10 m behind this fix: the lower tail ends at the platform.
     assert(fixed.point.chain==fresh.fix.chain && fixed.positionSpread>5 && fixed.positionSpread<=fresh.sigma);
+    // Every motion cell and the displayed delay obey the rider's choice.
+    // Use real calls and compare the edges with the two boundary clocks.
+    for(unsigned j=0;j<ridebook::DelayBand::Count;++j){
+        auto d=ridebook::DelayBand::choose(j);
+        auto h=contextual(luzern,interlaken,express.dep+d.lo,boarding::Relation::Here,j);
+        assert(h.observed && h.lag==d.centre && h.delay.lo==d.lo && h.delay.hi==d.hi);
+        ridebook::RideSession manual;manual.selected=h.key;manual.hint=h;
+        auto when=(int64_t(express.dep)+d.centre+90)*1000;
+        manual.hint.utcMs=when;manual.hint.at=tick;
+        ridebook::RailFusion model;auto est=model.at(tt,manual,{},tick);
+        ridebook::PositionDensity law;model.describe(tt,manual,{},tick,law);
+        assert(est.point.ok && est.scheduleOnly && est.point.delay==d.centre);
+        assert(law.n==1 && est.point.chain==law.median() && est.clockSpread>0);
+        h.lag=d.hi-1;auto last=projected(br,h,when);h.lag=d.lo;auto first=projected(br,h,when);
+        assert(last.ok && first.ok && fabsf(last.chain-law.paths[0].low)<1 && fabsf(first.chain-law.paths[0].high)<1);
+        assert(!manual.started && !manual.meter.visit_count && !manual.events.n);
+    }
     auto turning=projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
     assert(projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);
@@ -244,6 +281,13 @@ int main(int argc,char** argv){
     // Bern: the incoming and outgoing legs share track. A lateral GPS error
     // can put the network marker on a nearby terminus. Condition on ICE 100.
     constexpr uint32_t arrival=1797094560,departure=1797095040;
+    // From / To after a train change: the same departure can have an hour
+    // of delay when the rider arrives for the next hourly service.
+    constexpr uint32_t ir=1797097800;
+    for(unsigned j:{0u,4u}){
+        menu.scan(pilot.data(),pilot.size(),olten,luzern,ir+3600*(j==4)-60,boarding::Relation::Here,j);
+        assert(menu.n && !strcmp(menu.rows[0].train,"IR27 2483") && menu.rows[0].dep==ir && menu.rows[0].arr==ir+2400);
+    }
     scan(find("bern"),olten,arrival-120);
     auto pick=std::find_if(menu.rows,menu.rows+menu.n,[](const auto& x){return !strcmp(x.train,"ICE 100");});
     assert(pick!=menu.rows+menu.n && pick->board==4 && pick->dep==departure);

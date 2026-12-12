@@ -9,7 +9,8 @@ struct Screen {
     Directory dir;
     unsigned start=Count,end=Count,found=0;uint16_t hits[Count]{};
     char text[24]{};bool error=false;
-    Relation relation=Relation::Here;
+    Relation relation=Relation::Here;unsigned delay=0;
+    void chooseDelay(unsigned i){if(i<ridebook::DelayBand::Count)delay=i;}
     uint32_t observed=0;
     static constexpr const char* Letters="qwertyuiopasdfghjklzxcvbnm ";
     static constexpr const char* Digits="123456789<0+";
@@ -70,6 +71,14 @@ struct Screen {
             c.text(r.x+51,y-12,24,j==0?"Previous":j==1?"Here":"Next");
         }
         auto button=[&](HitRect r,const char* s,int h){outline(c,r);c.text(r.x+(r.w-int(std::strlen(s))*h/2)/2,r.y+(r.h-h)/2,h,s,r.x+r.w-6);};
+        if(view==View::Board){
+            constexpr const char* labels[]={"0m","+5m","+15m","+30m","+1h"};
+            static_assert(sizeof(labels)/sizeof(*labels)==ridebook::DelayBand::Count);
+            for(unsigned j=0;j<ridebook::DelayBand::Count;++j){
+                auto r=delayRect(j);outline(c,r,delay==j?5:1);
+                c.text(r.x+(r.w-int(std::strlen(labels[j]))*12)/2,r.y+16,24,labels[j]);
+            }
+        }
         if(clock){
             c.text(32,140,24,dir.name(start));c.text(32,204,16,"DAY / MONTH / YEAR        TIME NOW");
             char mask[]="__/__/____  __:__";unsigned k=0;
@@ -87,7 +96,7 @@ struct Screen {
         if(runs)std::snprintf(label,sizeof(label),"%.31s",dir.name(start));
         else std::snprintf(label,sizeof(label),"%s_",text);
         c.text(108,132,std::strlen(label)>26?16:24,label,434);
-        if(!total)c.text(32,215,24,!dir.ready()?"Station data unavailable":runs || (to && !*text)?"No departures in this time window.":"No matching stations");
+        if(!total)c.text(32,view==View::Board?326:215,24,!dir.ready()?"Station data unavailable":runs || (to && !*text)?"No departures in this time window.":"No matching stations");
         for(unsigned j=0;j<resultCount(view) && first+j<total;++j){auto r=resultRow(view,j);unsigned i=first+j;
             c.box(r.x,r.y,r.w,1);
             if(!runs){c.text(44,r.y+18,24,dir.name(hits[i]));continue;}

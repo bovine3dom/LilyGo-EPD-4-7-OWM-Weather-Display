@@ -7,12 +7,12 @@ void boardingInput(badge::Target target,uint32_t now){
     auto open=[&](View v){s.open(v);selectView(v);};
     auto scan=[&](View v){
         if(!s.observed)s.observed=uint32_t(time(nullptr));
-        d.scan(annual.p,annual.len,s.start,s.end,s.observed,s.relation);
+        d.scan(annual.p,annual.len,s.start,s.end,s.observed,s.relation,s.delay);
         open(v);
     };
     switch(target.tap){
     case Tap::Find:
-        if(!replay.active()){s.relation=badge::boarding::Relation::Here;open(View::Board);}
+        if(!replay.active()){s.relation=badge::boarding::Relation::Here;s.delay=0;open(View::Board);}
         break;
     case Tap::Menu:
         if(view==View::Board){selectView(View::Trains);scanTrains(now,nav.sheet,true);}
@@ -20,6 +20,7 @@ void boardingInput(badge::Target target,uint32_t now){
         else open(View::Board);
         break;
     case Tap::Relation:if(view==View::Board && target.i<3)s.relation=badge::boarding::Relation(target.i);break;
+    case Tap::Delay:if(view==View::Board)s.chooseDelay(target.i);break;
     case Tap::Prev:if(nav.sheet>=badge::resultCount(view))nav.sheet-=badge::resultCount(view);break;
     case Tap::Next:if(nav.sheet+badge::resultCount(view)<s.count(view))nav.sheet+=badge::resultCount(view);break;
     case Tap::Any:scan(View::Departures);break;

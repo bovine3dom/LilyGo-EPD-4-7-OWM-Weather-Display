@@ -51,7 +51,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         start=hint->board;end=hint->end;waiting=true;s=q.stop(start).chain;
         origin=q.dep(start)+hint->lag;
         auto ms=hint->clock(now)-int64_t(hint->lag)*1000;
-        if(ms<q.dep(start)*1000-7200000 || ms>q.arr(end)*1000+3600000)return out;
+        if(hint->clock(now)<q.dep(start)*1000-7200000 || ms>q.arr(end)*1000+3600000)return out;
         t=(ms-q.dep(start)*1000)*.001f;
     }else{
         if(!onRun(q,a))return out;

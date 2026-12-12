@@ -52,6 +52,19 @@ class RailFusion {
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
         Mode m;m.key=key;if(!a.fix.utc)return m;
         m.lag.fit(q,ride.events,ride.trail,a.fix);m.pace=legPace(q,a);
+        // A rail measurement now supplies position. Keep the rider's
+        // earlier delay as one uncertain observation of the service clock.
+        const auto& h=ride.hint;
+        if(ride.fromCall() && sameRun(key,h.key) && h.delay.valid() && h.observed && h.observed<=a.fix.utc){
+            float v=std::max(1.f,h.delay.variance())+DelayState::Drift*(a.fix.utc-h.observed);
+            if(m.lag.at){
+                float prior=m.lag.variance+DelayState::Drift*(a.fix.utc-m.lag.at);
+                float gain=prior/(v+prior);
+                m.lag.seconds+=gain*(h.delay.mean()-m.lag.seconds);
+                m.lag.variance=prior*(1-gain);
+            }else{m.lag.seconds=h.delay.mean();m.lag.variance=v;}
+            m.lag.at=a.fix.utc;
+        }
         m.departure=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&ride.events);
         m.signalStop=!m.departure.held() && a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
         for(unsigned i=0;i<q.n;++i){
@@ -79,7 +92,9 @@ class RailFusion {
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
                                uint32_t now,bool alternate,float z,const Motion& move){
         if(!a.fix.utc){
-            auto h=hint;h.lag-=int(lroundf(z*30));
+            auto h=hint;
+            if(h.delay.valid())h.lag=h.delay.quantile(1-MotionLaw::percentile(z));
+            else h.lag-=int(lroundf(z*30));
             // An early running path gains time on the way. A negative
             // boarding delay would violate the departure rule.
             float rate=1;
@@ -228,6 +243,8 @@ public:
                         !start && int64_t(a.fix.utc)+(now-a.at)/1000>q.arr(q.n-1)+f.delay+120;
                 }
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
+                float previousLag=0,lag1=0,lag2=0;
+                bool bounded=start && hint.delay.valid();
                 bool wasStopped=false,wasPlatform=false;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);
@@ -235,19 +252,23 @@ public:
                     x[i]=sample.chain;
                     // Ordered support, including flat stretches at stations.
                     if(i && (x[i]-x[i-1])*f.dir<0)x[i]=x[i-1];
-                    float v=sample.speed;
+                    float v=sample.speed,lag=sample.delay-f.delay;
                     if(f.blend && sample.blend)v=std::max(0.f,f.speed+move.correlated*(z-middle));
                     if(i){
                         float w=weight*law.mass(i-1);
+                        if(bounded){
+                            lag1+=law.mass(i-1)*(previousLag+lag)*.5f;
+                            lag2+=law.mass(i-1)*(previousLag*previousLag+previousLag*lag+lag*lag)/3;
+                        }
                         if(wasPlatform && sample.platform && x[i]==x[i-1])platformMass+=law.mass(i-1);
                         v1+=w*(previous+v)/2;
                         v2+=w*((previous*previous+previous*v+v*v)/3+(sample.blend?move.independent:0));
                         stopped+=w*.5f*(int(wasStopped)+int(v<.5f));
                     }
-                    previous=v;wasStopped=v<.5f;wasPlatform=sample.platform;
+                    previous=v;previousLag=lag;wasStopped=v<.5f;wasPlatform=sample.platform;
                 }
                 posterior.project(m.key,x,law,weight,f.dir,f.platform,alt,platformMass);
-                clock+=weight*m.spread(a,start?0:now-a.at);
+                clock+=weight*(bounded?sqrtf(std::max(0.f,lag2-lag1*lag1)):m.spread(a,start?0:now-a.at));
             }
         }
         if(best<0 || !posterior.total){envelope={};return envelope;}

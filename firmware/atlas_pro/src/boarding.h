@@ -2,6 +2,7 @@
 #pragma once
 #include "boarding_index.h"
 #include <cstdio>
+#include <climits>
 #include "field_trips.h"
 #include "../../../tools/ridebook/station_places.hpp"
 #include "../../../tools/ridebook/tunnel_forecast.hpp"
@@ -63,7 +64,7 @@ class Directory {
         for(unsigned j=n-1;j>i;--j)rows[j]=rows[j-1];
         rows[i]=row;
     }
-    void table(int line,const ridebook::Timetable& tt,unsigned start,unsigned end,uint32_t now,Relation relation){
+    void table(int line,const ridebook::Timetable& tt,unsigned start,unsigned end,uint32_t now,Relation relation,unsigned delay){
         unsigned dest[ridebook::Timetable::MaxStations];bool src[ridebook::Timetable::MaxStations];
         for(unsigned i=0;i<tt.stations;++i){auto a=tt.anchors[i];a.id=sites.canonical(a.id);
             src[i]=near(a,point(start));dest[i]=Count;
@@ -87,10 +88,14 @@ class Directory {
                 while(target<p.n && (p.flags(target)&2))++target;
                 if(target==p.n)continue;
                 int64_t startTime=p.dep(board),limit=here?stamp:p.arr(target);
-                if(!here && (startTime>now || now>limit+3600 || limit<=startTime))continue;
+                if(!here && limit<=startTime)continue;
+                // Here also permits waiting for a future train. Previous and
+                // Next put the rider between the same two passenger calls.
+                auto window=ridebook::DelayBand::choose(delay,int(now-limit),here?INT_MAX:int(now-startTime)+1);
+                if(!window.valid())continue;
                 unsigned last=board;
                 for(unsigned j=next?i:i+1;j<p.n;++j){
-                    if((p.flags(j)&2) || p.arr(j)+3600<now)continue;
+                    if((p.flags(j)&2) || p.arr(j)+window.hi<=now)continue;
                     unsigned k=dest[&p.stop(j)-tt.anchors];if(k==Count || (k==start && j!=i))continue;
                     reaches[k]=true;
                     if(end==Count || near(point(k),point(end))){last=j;if(end!=Count)break;}
@@ -100,14 +105,8 @@ class Directory {
                 row.relation=relation;row.observed=now;row.call=i;
                 row.dep=stamp;row.arr=p.arr(last);row.at=p.clock(stamp);row.to=dest[&p.stop(last)-tt.anchors];
                 row.previous=dest[&p.stop(board)-tt.anchors];row.left=p.clock(startTime);
-                // Fit the observation once. An elapsed interval implies at least that
-                // much delay. Leave up to 30 s inside it for the unknown arrival or release.
-                if(now>limit){
-                    int64_t duration=here?ridebook::dwell(p,i):limit-startTime;
-                    row.lag=int(now-limit)+int(std::min<int64_t>(30,duration/2));
-                }
-                if(here)row.score=now<=stamp?stamp-now:(now-stamp)/3+(now>row.arr?1800+now-row.arr:0);
-                else row.score=now<=limit?std::abs(int(now-stamp)):7200+(now-limit);
+                row.delay=window;row.lag=window.quantile(.5f);
+                row.score=std::abs(int(now-stamp)-row.lag);
                 std::snprintf(row.train,sizeof(row.train),"%.31s",tt.label(key.run));offer(row);
             }
         });
@@ -130,13 +129,13 @@ public:
         }
         return found;
     }
-    void scan(const uint8_t* pilot,size_t bytes,unsigned start,unsigned end,uint32_t now,Relation relation=Relation::Here){
+    void scan(const uint8_t* pilot,size_t bytes,unsigned start,unsigned end,uint32_t now,Relation relation=Relation::Here,unsigned delay=0){
         n=0;complete=false;std::memset(reaches,0,sizeof(reaches));
         if(!ready() || start>=Count || end>Count || now<14400)return;
         complete=true;
         for(int i=-1;i<int(lines.count()) && i<31;++i)if(Sections[start]&(1u<<(i+1))){
             FieldTrips::Table side;
-            if(lines.inspect(i,side,pilot,bytes))table(i,side.tt,start,end,now,relation);else complete=false;
+            if(lines.inspect(i,side,pilot,bytes))table(i,side.tt,start,end,now,relation,delay);else complete=false;
         }
     }
 };

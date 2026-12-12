@@ -162,7 +162,17 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
         assert(t.tap==Tap::Relation && t.i==j);s.relation=boarding::Relation(j);
         s.paint(c,View::Board,0);
     }
-    s.relation=boarding::Relation::Here;
+    assert(s.delay==0);
+    for(unsigned j=0;j<DelayBand::Count;++j){
+        auto r=delayRect(j);auto t=hit(View::Board,r.x+25,r.y+25,0,s.found);
+        assert(t.tap==Tap::Delay && t.i==j && r.y>=relationRect(0).y+relationRect(0).h &&
+               r.y+r.h<=resultRow(View::Board,0).y && r.x+r.w<=510);
+        s.chooseDelay(t.i);s.chooseDelay(t.i);assert(s.delay==j);
+        s.paint(c,View::Board,0);
+        for(auto name:{"0m","+5m","+15m","+30m","+1h"})assert(c.says(name));
+        if(j==2)c.save(folder,"position-delay");
+    }
+    s.chooseDelay(0);s.relation=boarding::Relation::Here;
     for(unsigned off=0;off<s.found;off+=resultCount(View::Board)){
         s.paint(c,View::Board,off);
         if(!off)c.save(folder,"board");
