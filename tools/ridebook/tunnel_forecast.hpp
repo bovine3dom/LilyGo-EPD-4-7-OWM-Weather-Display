@@ -122,7 +122,8 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             }
             leg=leg.remaining(distance,v,pace*rate);
         }else if(launch && distance!=span)
-            leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish);
+            leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish,
+                                    q.limits?q.limits->direction(dir):nullptr,dir*s);
         float dur=leg.duration;
         firstLeg=false;
         if(t<used+dur){

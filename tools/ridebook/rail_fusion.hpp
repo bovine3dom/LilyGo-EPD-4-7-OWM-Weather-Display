@@ -80,10 +80,11 @@ class RailFusion {
         for(unsigned i=0;i<q.n;++i){
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)m.signalStop=false;
             if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
-                m.cruise=q.profile(i-1).goal;
+                float limit=q.ceiling(a.fix.chain);
+                m.cruise=std::min(q.profile(i-1).goal,limit);
                 // Keep the reachable window consistent with the first
                 // braking curve, even after the platform dwell ends.
-                m.entryLimit=q.flags(i)&2?INFINITY:sqrtf(2*LegSpeed::MaxBrake*fabsf(q.stop(i).chain-a.fix.chain));
+                m.entryLimit=q.flags(i)&2?limit:std::min(limit,sqrtf(2*LegSpeed::MaxBrake*fabsf(q.stop(i).chain-a.fix.chain)));
             }
         }
         return m;

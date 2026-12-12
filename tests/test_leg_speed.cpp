@@ -82,4 +82,52 @@ static void calls(int dir){
     assert(before.next==2 && after.next==2 && after.speed<4 && (after.chain-10000)*dir>0);
     assert(before.delay==after.delay && after.delay>5);
 }
-int main(){envelopes();calls(1);calls(-1);std::puts("Leg motion: integrals, service limits, forward and reverse calls and passing speeds agree.");}
+static void restrictions(){
+    // A 36 km/h restriction eastbound, 54 westbound. Acceleration starts
+    // at its far end. Fit the same timetable using different cruise speeds.
+    SpeedStrip::Span spans[]={{4500,120,120},{6500,36,54},{12000,120,120}};
+    SpeedStrip::Knot a[10],b[10];LineLimits sheet;
+    auto data=reinterpret_cast<const uint8_t*>(spans);
+    assert(sheet.forward.build(data,3,false,a) && sheet.back.build(data,3,true,b));
+    float goals[2];
+    for(int dir:{1,-1}){
+        float from=dir>0?0:12000,to=12000-from;
+        Anchor stops[]={{1,from,0,0},{2,to,0,0}};
+        uint8_t bytes[]={0,0,0,0,0,0,1,0,118,2,118,2};
+        RunPlan q{bytes,stops,2,20000};q.limits=&sheet;
+        auto leg=q.profile(0);check(leg);goals[dir>0]=leg.goal;
+        assert(close(leg.duration,630,.1f));
+        float low=dir>0?10:15,begin=dir>0?4500:5500,end=begin+2000;
+        auto speed=[&](float x){return leg.at(leg.timeTo(x)).mps;};
+        assert(close(speed(begin),low) && close(speed(end),low));
+        assert(close(speed(begin-50),sqrtf(low*low+70)) && close(speed(end+50),sqrtf(low*low+55)));
+        assert(close(leg.timeTo(end)-leg.timeTo(begin),2000/low));
+        auto fast=q.profile(0,3);check(fast);
+        assert(fast.duration>400 && close(fast.at(fast.timeTo(begin+500)).mps,low));
+        float middle=begin+1000,chain=from+dir*middle;
+        assert(q.at({20000+uint32_t(lroundf(leg.timeTo(middle))),chain,dir}).seconds==0);
+        // A position fix selects a phase. A fresh speed starts another
+        // ramp but both obey the same restriction, including inside it.
+        for(float x:{500.f,begin-200,begin+500,end+500,11900.f}){
+            auto tail=leg.remaining(leg.span-x,NAN,NAN);
+            assert(close(leg.timeTo(x)+tail.duration,leg.duration,.05f));
+            assert(close(tail.at(5).metres+x,leg.at(leg.timeTo(x)+5).metres,.15f));
+        }
+        auto tail=leg.remaining(leg.span-begin+200,32,28);check(tail);
+        assert(close(tail.at(0).mps,sqrtf(low*low+280)) && close(tail.at(30).mps,low));
+        TunnelAnchor fix{{20200,from+dir*(begin-200),dir},1234,0,0,32};
+        auto f=forecast(q,fix,31234,NAN,28);
+        assert(f.ok && close(f.speed,low) && close(f.chain,fix.fix.chain+dir*tail.at(30).metres,.02f));
+    }
+    assert(goals[1]>goals[0]);
+    // Missing tags leave the ordinary timetable and measured speeds intact.
+    spans[0]={12000,0,0};
+    assert(sheet.forward.build(data,1,false,a));
+    auto free=LegSpeed::scheduled(12000,630);
+    auto same=LegSpeed::scheduled(12000,630,0,0,&sheet.forward);
+    assert(free.duration==same.duration && free.at(302).metres==same.at(302).metres);
+}
+int main(){
+    envelopes();calls(1);calls(-1);restrictions();
+    std::puts("Leg motion: integrals, directed limits, forward and reverse calls and passing speeds agree.");
+}

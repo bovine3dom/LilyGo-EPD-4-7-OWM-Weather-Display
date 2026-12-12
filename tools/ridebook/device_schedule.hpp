@@ -11,7 +11,7 @@ class Timetable {
     std::unique_ptr<uint8_t[]> advance;
     RunPlan materialize(const uint8_t* r,int64_t zero,bool typical)const{
         auto at=u16(r+8);
-        return {calls+6*at,anchors,r[12],zero+u32(r+4),u32(r+4),typical,advance.get()+at};
+        return {calls+6*at,anchors,r[12],zero+u32(r+4),u32(r+4),typical,advance.get()+at,limits};
     }
     const uint8_t* mask(const uint8_t* r)const{return calendar+u32(r)*(calBytes+12);}
     RunPlan dayPlan(unsigned run,unsigned day)const{
@@ -51,12 +51,13 @@ class Timetable {
                std::memchr(strings+off,0,std::min<unsigned>(ns-off,32))!=nullptr;
     }
 public:
+    const LineLimits* limits=nullptr;
     const char* (*otherName)(uint32_t)=nullptr;
     static constexpr unsigned MaxStations=48;
     Anchor anchors[MaxStations]{};unsigned stations=0;uint32_t first=0,until=0,checksum=0;uint64_t tag=0;
     // RDT1 has fixed-width little-endian records; all pointers refer to mapped read-only flash.
-    bool load(const uint8_t* p,size_t bytes){
-        stations=0;tag=0;first=until=checksum=0;calendar=nullptr;calCount=calBytes=0;
+    bool load(const uint8_t* p,size_t bytes,const LineLimits* line=nullptr){
+        limits=line;stations=0;tag=0;first=until=checksum=0;calendar=nullptr;calCount=calBytes=0;
         if(!p || bytes<34)return false;
         bool year=!std::memcmp(p,"RDT2",4);
         if((!year && std::memcmp(p,"RDT1",4)) || (year && bytes<38) || record_crc(p+8,bytes-8)!=u32(p+4))return false;

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include <algorithm>
-#include <cmath>
+#include "line_limits.hpp"
 
 namespace ridebook {
 // A directed running leg. SI units. The same integral gives distance,
 // velocity, arrival time and the inverse clock used by the train picker.
-struct LegSpeed {
-    static constexpr float Power=.55f,Brake=.70f,MaxPower=1.f,MaxBrake=1.1f,Top=100.f;
+struct LegSpeed:TrainRates {
     static constexpr float Fast=30,Slow=120; // seconds to retire each measured residual
     struct Point {float metres,mps;};
     float start,knot,goal,first,second;
@@ -30,7 +28,11 @@ struct LegSpeed {
         float finalSpeed=sqrtf(std::max(0.f,v*v+2*slope*d));
         return 2*d/(v+finalSpeed);
     }
-    Point at(float t)const{
+private:
+    // Retain the unrestricted ramps for a fresh anchor or a change of pace.
+    const SpeedStrip* track=nullptr;
+    float origin=0,freeDuration=0,freeBrakeAt=0;
+    Point freeAt(float t)const{
         if(t>=duration)return {span,finish};
         if(t>=brakeAt){
             float left=duration-t;
@@ -41,7 +43,7 @@ struct LegSpeed {
         if(t<first+second){auto p=ramp(knot,goal,second,t-first);p.metres+=s;return p;}
         return {s+.5f*(knot+goal)*second+goal*(t-first-second),goal};
     }
-    float timeTo(float metres)const{
+    float freeTime(float metres)const{
         if(metres<=0)return 0;
         if(metres>=span)return duration;
         if(std::isfinite(span)){
@@ -57,7 +59,7 @@ struct LegSpeed {
     // Fit a trapezoid under the requested running time. The two missing
     // triangles have areas (peak-u)^2/(2a) and (peak-w)^2/(2b).
     // If even brisk service cannot fit, use the fastest feasible triangle.
-    static LegSpeed scheduled(float metres,float seconds,float u=0,float w=0){
+    static LegSpeed unimpeded(float metres,float seconds,float u,float w){
         if(!(metres>0)){
             LegSpeed p(0,0,0);p.span=p.duration=p.brakeAt=0;return p;
         }
@@ -87,13 +89,13 @@ struct LegSpeed {
     // Join the measured forward run to the reverse service-braking
     // curve at x + (v^2 - finish^2)/(2b) = span. This expression is
     // linear in x on each ramp, so at most two corners need a check.
-    LegSpeed remaining(float distance,float speed,float pace)const{
+    LegSpeed resume(float distance,float speed,float pace)const{
         if(distance<=0){auto p=*this;p.span=p.duration=p.brakeAt=0;return p;}
         // A position without a speed observation picks a phase on the
         // existing leg. Preserve the part of its ramp still to run.
         if(!std::isfinite(speed) && !std::isfinite(pace)){
-            auto p=*this;float t=timeTo(span-distance);
-            p.start=at(t).mps;p.span=distance;p.duration-=t;
+            auto p=*this;float t=freeTime(span-distance);
+            p.start=freeAt(t).mps;p.span=distance;p.duration-=t;
             p.first=std::max(0.f,p.first-t);p.brakeAt=std::max(0.f,p.brakeAt-t);return p;
         }
         if(!std::isfinite(speed))speed=pace;
@@ -127,6 +129,109 @@ struct LegSpeed {
             t+=seconds;x=end;v=w;return false;
         };
         if(!corner(p.knot,p.first) && !corner(p.goal,p.second))join(0);
+        return p;
+    }
+
+    struct Sample {Point point{};float seconds=0,braking=0;};
+    // Merge the train's ramps with the precomputed track envelope. On
+    // each overlap the two lines in v² cross at most once. Integrate the
+    // lower line exactly with dt = 2 dx / (v0 + v1). The inverse visits
+    // the same pieces, so a position and its timetable clock agree.
+    Sample walk(float target,bool byDistance)const{
+        unsigned j=track->interval(origin);
+        float x=0,v=sqrtf(std::min(start*start,track->squared(j,origin)));
+        Sample result;
+        auto piece=[&](float end,float squared){
+            if(end<=x)return false;
+            float w=sqrtf(std::max(0.f,squared)),dx=end-x,dt=2*dx/(v+w);
+            if(byDistance?target<=end:target<=result.seconds+dt){
+                if(byDistance){
+                    float f=std::clamp((target-x)/dx,0.f,1.f);
+                    float u=sqrtf(std::max(0.f,(1-f)*v*v+f*w*w));
+                    result.point={target,u};if(f>0)result.seconds+=2*f*dx/(v+u);
+                }else{
+                    float t=target-result.seconds;
+                    result.point=ramp(v,w,dt,t);result.point.metres+=x;result.seconds=target;
+                }
+                return true;
+            }
+            result.seconds+=dt;x=end;v=w;return false;
+        };
+        float motor=start*start;
+        auto rampTo=[&](float end,float speed){
+            float wanted=speed*speed;
+            while(end>x){
+                float next=track->points[j+1].x-origin;
+                if(next<=x && j+2<track->count){++j;continue;}
+                float z=j+2<track->count?std::min(next,end):end;
+                float u=track->squared(j,origin+x),w=track->squared(j,origin+z);
+                float y=z==end?wanted:motor+(wanted-motor)*((z-x)/(end-x));
+                float a=motor-u,b=y-w;
+                if((a<0 && b>0) || (a>0 && b<0)){
+                    float f=a/(a-b);
+                    if(piece(x+(z-x)*f,u+(w-u)*f))return true;
+                }
+                if(piece(z,std::min(w,y)))return true;
+                motor=y;
+            }
+            return false;
+        };
+        float stop=freeDuration-freeBrakeAt,peak=finish+brake*stop;
+        float corner=std::clamp(span-.5f*(peak+finish)*stop,0.f,span);
+        float one=.5f*(start+knot)*first,two=one+.5f*(knot+goal)*second;
+        if((one<corner && rampTo(one,knot)) || (two<corner && rampTo(two,goal)) ||
+           rampTo(corner,peak))return result;
+        result.braking=result.seconds;
+        if(!rampTo(span,finish))result.point={span,finish};
+        return result;
+    }
+    void restrictTo(const SpeedStrip* strip,float from){
+        track=strip;origin=from;
+        if(!track || !(span>0) || !track->binds(from,from+span,std::max({start,knot,goal,finish})))return;
+        freeDuration=duration;freeBrakeAt=brakeAt;
+        auto run=walk(INFINITY,true);
+        duration=run.seconds;brakeAt=run.braking;
+    }
+public:
+    Point at(float t)const{
+        if(!freeDuration)return freeAt(t);
+        if(t>=duration)return {span,finish};
+        return walk(t,false).point;
+    }
+    float timeTo(float metres)const{
+        if(!freeDuration)return freeTime(metres);
+        if(metres<=0)return 0;
+        if(metres>=span)return duration;
+        return walk(metres,true).seconds;
+    }
+    static LegSpeed scheduled(float metres,float seconds,float u=0,float w=0,
+                              const SpeedStrip* strip=nullptr,float from=0){
+        auto fit=[&](float t){
+            auto p=unimpeded(metres,t,u,w);p.restrictTo(strip,from);return p;
+        };
+        auto best=fit(seconds);
+        if(!best.freeDuration || best.duration<=seconds+.05f || seconds<=0)return best;
+        // Spend available slack on faster track. Solve for the free
+        // running time by a bounded secant search. If the published time
+        // is too short, keep the fastest physically feasible arrival.
+        float t=seconds,err=best.duration-seconds,slope=1,lo=0,hi=seconds;
+        for(int i=0;i<6;++i){
+            float next=std::clamp(t-err/slope,lo,hi);
+            if(next==t)break;
+            auto p=fit(next);float delta=p.duration-seconds;
+            if(fabsf(delta)<fabsf(best.duration-seconds))best=p;
+            if(fabsf(delta)<.05f || (next==0 && delta>0))break;
+            if(delta>0)hi=next;else lo=next;
+            slope=std::max(.01f,(delta-err)/(next-t));
+            t=next;err=delta;
+        }
+        return best;
+    }
+    LegSpeed remaining(float distance,float speed,float pace)const{
+        auto base=*this;
+        if(freeDuration){base.duration=freeDuration;base.brakeAt=freeBrakeAt;base.freeDuration=0;}
+        auto p=base.resume(distance,speed,pace);
+        p.restrictTo(track,origin+span-distance);
         return p;
     }
 };

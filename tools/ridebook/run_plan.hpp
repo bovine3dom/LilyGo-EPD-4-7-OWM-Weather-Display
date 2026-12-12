@@ -83,6 +83,12 @@ struct TrainList {
 struct RunPlan {
     const uint8_t* calls=nullptr;const Anchor* stations=nullptr;unsigned n=0;int64_t start=0;uint32_t clockBase=0;bool typical=false;
     const uint8_t* advance=nullptr;
+    const LineLimits* limits=nullptr;
+    int direction()const{return stop(n-1).chain>stop(0).chain?1:-1;}
+    float ceiling(float chain)const{
+        if(!limits)return LegSpeed::Top;
+        int dir=direction();return limits->direction(dir)->speed(dir*chain);
+    }
     const Anchor& stop(unsigned i)const{return stations[calls[6*i]];}
     int64_t publishedArr(unsigned i)const{return start+u16(calls+6*i+2);}
     int64_t arr(unsigned i)const{return publishedArr(i)-(advance && i && i+1<n?advance[i]:0);}
@@ -94,7 +100,7 @@ struct RunPlan {
     // even when a short timing section borders a much faster one.
     float passageSpeed(unsigned i,float rate)const{
         if(!(flags(i)&2))return 0;
-        float v=LegSpeed::Top;
+        float v=ceiling(stop(i).chain);
         auto limit=[&](unsigned j,float a){
             float d=fabsf(stop(j+1).chain-stop(j).chain);
             float seconds=std::max(1.f,float(arr(j+1)-dep(j)));
@@ -105,8 +111,10 @@ struct RunPlan {
         return v;
     }
     LegSpeed profile(unsigned i,float rate=1,float through=NAN)const{
+        int dir=direction();
         auto leg=LegSpeed::scheduled(fabsf(stop(i+1).chain-stop(i).chain),float(arr(i+1)-dep(i))/rate,
-                                     passageSpeed(i,rate),passageSpeed(i+1,rate));
+                                     passageSpeed(i,rate),passageSpeed(i+1,rate),
+                                     limits?limits->direction(dir):nullptr,dir*stop(i).chain);
         // A slow approach can reach a timing point below its target
         // speed. Continue at the speed actually reached on this path.
         if(std::isfinite(through) && fabsf(leg.start-through)>.01f)return leg.remaining(leg.span,through,NAN);
@@ -119,7 +127,7 @@ struct RunPlan {
     }
     Passage at(Position p,unsigned firstCall=0,bool forSearch=false)const{
         if(!active(p.utc) || !std::isfinite(p.chain) || p.chain<0 || firstCall>=n)return {};
-        int dir=stop(n-1).chain>stop(0).chain?1:-1;
+        int dir=direction();
         if(p.dir && p.dir!=dir)return {};
         // In the platform zone arrival and departure are distinct events. Give the meter priority there.
         constexpr float platform=315;
