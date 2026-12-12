@@ -15,12 +15,13 @@ The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) keeps the ma
 | Walensee GPS observations (compressed, including directory entry) | 11,240 |
 | 25 field timetables and rail paths, including Brünig and Thunersee | 252,087 |
 | Directional speed limits for the 25 field lines and Zürich–Chur | 3,497 |
+| Connected platform tracks for 194 station cross-sections | 6,802 |
 | Zürich–Chur annual calendar and recurrent weekday profiles | 47,395 |
 | Full service names and terminal times for the picker (compressed, including directory entry) | 20,812 |
 | Physical passenger station index (compressed, including directory entry) | 17,540 |
 | Swiss railway height profiles | 2,666 |
 
-The [speed sheet](../../../firmware/atlas_pro/speeds.bin) contains 720 intervals. It uses data from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. See the [build steps and checks](../../../docs/rail-fusion.md#use-the-line-speed).
+The [speed sheet](../../../firmware/atlas_pro/speeds.bin) contains 720 intervals. The [station file](../../../firmware/atlas_pro/tracks.bin) contains 828 [platform track candidates](../../../docs/rail-fusion.md#distinguish-platform-tracks). Both files use data from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. See the [build steps and checks](../../../docs/rail-fusion.md#use-the-line-speed).
 
 The shared map has **67,728 rail nodes, 70,709 edges and 12,357 place, station and summit labels**. The graph takes 326,438 bytes, names take 181,471 bytes and the broad shade layer takes 372,869 bytes.
 

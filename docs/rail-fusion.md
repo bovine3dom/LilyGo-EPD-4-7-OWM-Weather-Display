@@ -15,7 +15,7 @@ In automatic mode, keep the possible trains. Show the identified service or the 
 
 ### Update the joint distribution
 
-Use one state `x = (dated run, phase, rail distance, speed, delay)` on the active timetable section. For an observation `y`, use this Bayesian update:
+Use one state `x = (dated run, phase, rail distance, speed, delay, platform track)` on the active timetable section. The platform track applies during a stop. For an observation `y`, use this Bayesian update:
 
 ```text
 predicted(x) = integral transition(x | previous, elapsed) * posterior(previous) d(previous)
@@ -61,7 +61,7 @@ Open **Main menu → Position evidence**. Zero is the median distance. Positive 
 
 Tap **Show probability band on map**. Both views read the [same cumulative distribution](../tools/ridebook/rail_density.hpp) as the marker. Each column of the profile shows the probability in its distance interval. The map uses the probability in one pixel of travel. The width scale uses the cube root of the ratio to the peak. A [one-sided approach](../examples/field-atlas/switzerland/density-stop.png) stays visible beside the short bar at the stop. The marker uses the median along the railway. At a tie it uses the lower supported distance. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg.
 
-A solid train marker means that at least 90% of the probability lies within 25 m of the median. Count both interval edges. The centre opens when the probability falls below 90%, the path set is partial or the forecast has expired. This check also runs with the band hidden. In the `FUSION` log, `p25` gives the probability and `hollow` gives the marker state. The independent graph tracker uses its track state.
+A solid service marker requires at least 90% of the probability within 25 m of the median along the railway. Count both interval edges. At a stop, the [platform check](#distinguish-platform-tracks) also requires 90% support for the displayed track. Unknown tracks, an incomplete path set or an expired forecast give an open centre. These checks also run with the band hidden. In the `FUSION` log, `p25` gives the longitudinal probability and `hollow` gives the marker state. The independent graph tracker uses its track state.
 
 The [IR27 test](../tests/test_boarding.cpp) uses the Olten–Luzern timetable with synthetic fixes. The marker stays solid after 5 s of signal loss (99.8% within 25 m). At 40 s the probability is 20.5%. At 120 s it is 6.7%. The centre is open at both times. The next fix fills the centre. IR27 remains the only train throughout the test.
 
@@ -70,6 +70,16 @@ The [ICE 100 replay](../tests/test_boarding.cpp) uses the printed Spiez time of 
 A station hint starts the same model with the rider's [delay interval](offline-rides.md#choose-a-train-before-the-first-fix). Initially, half the probability lies on each side of the button value. For **0m**, the first half lies exactly on time. The station relation restricts the interval. For example, **Previous** requires a departure by the observation time. The model distributes the remaining probability over the compatible times. A tunnel observation updates the weights of these same paths. A compatible fix supplies position. The service clock retains the earlier delay observation with increasing uncertainty. The SD-only rail tracker uses its own model. The probability band covers onboard timetable paths.
 
 Open the page again to hide the band. USB `u` opens the page. USB `U` changes the band setting and returns to the last map.
+
+### Distinguish platform tracks
+
+A train selection fixes the service. Several tracks can still serve that train. At a stop, divide the probability at its rail distance among those tracks. Each starts with the same share. The map uses the median across the tracks at the median rail distance. The profile on **Position evidence** sums across the tracks. The map band gives each rail its own stroke. Zoom in to separate close rails. Look for `tracks` and `ptrack` in the `FUSION` log. At a mapped stop, these give the number of alternatives and the conditional probability of the displayed one.
+
+The [track builder](../tools/ridebook/platform_tracks.py) follows connected OSM ways with the same gauge. It checks the direction at each switch. A through path must connect to both approaches. A terminal path uses one approach. The builder keeps nearby parallel tracks with numeric `railway:track_ref` values. It merges references on the same rail. The field pack contains 194 cross-sections. A station can occur on several lines. These are geometric candidates. Operating instructions and temporary platform assignments can restrict the actual choice.
+
+Use the latest raw stationary fix for the component across the tracks. Let `d` be the transverse distance from the fix to a rail and `σ` the larger of 12 m and the reported error. The [track weights](../tools/ridebook/platform_tracks.hpp) are proportional to `1 / (1 + d² / (2 σ²))`. Consecutive stationary fixes can share a bias. Each fix replaces the previous transverse observation. A measured stop can be partway along a platform. Keep its distance along the line. Use the connected straight portion common to all candidates, up to 220 m on either side of the reference. Outside this extent, keep the platform unresolved.
+
+The [Luzern replay](../tests/test_platform_tracks.cpp) selects IRLEX 2968 to Engelberg 15 seconds before departure. The metre-gauge approach connects to tracks 12, 13 and 14. With the timetable alone, `p25=1.000` and `ptrack=0.333`. The [marker has an open centre](../examples/field-atlas/switzerland/density-luzern.png). The host checks the marker and nearby text on the follow map and at eight bearings for each of three zoom levels. A second test supplies five stationary fixes 95 m along track 12. It checks the measured distance, the three track weights, the map strokes and the marker.
 
 ## Put the marker on the railway
 
@@ -201,11 +211,17 @@ The recorded IR26 signal loss at the Gotthard summit lasted **571–591 seconds*
 
 The [speed sheet](../firmware/atlas_pro/speeds.bin) covers the 25 field lines and Zürich–Chur. It gives a limit in both directions for 1,698.5 of 1,715.2 route km. This sum includes shared track. The two limits differ on 33.5 km. For example, a 5.34 km section near Engelberg has a limit of 40 km/h in one direction and 45 km/h in the other.
 
-Use the same local OSM extracts as the map build. Set `CACHE` to the field build directory. Use the field Python environment. Run this command from the project root after you build `book.bin` and `travel.bin`:
+Use the same local OSM extracts as the map build. Set `CACHE` to the field build directory. Use the field Python environment. Run these commands from the project root after you build `book.bin`, `year.bin` and `travel.bin`:
 
 ```sh
-OSMIUM_POOL_THREADS=1 python3 tools/ridebook/pack_limits.py "$CACHE" firmware/atlas_pro/speeds.bin
+export CACHE
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 35 -- sh -ec '
+  export OSMIUM_POOL_THREADS=1 OPENBLAS_NUM_THREADS=1
+  python3 tools/ridebook/pack_limits.py "$CACHE" firmware/atlas_pro/speeds.bin
+  python3 tools/ridebook/platform_tracks.py "$CACHE" firmware/atlas_pro/tracks.bin'
 ```
+
+Check for `RIDE platform tracks ready` on USB. The [platform data](../firmware/atlas_pro/tracks.bin) uses the same journey and pilot checks as the speed sheet.
 
 The [builder](../tools/ridebook/pack_limits.py) matches pairs of track vertices. It uses the original OSM nodes for Zürich–Chur and the simplified field graph for the other lines. It reads numeric [railway speed tags](https://wiki.openstreetmap.org/wiki/OpenRailwayMap/Tagging), converts mph to km/h and reverses the directions when necessary. A zero value means unknown. The badge checks the pilot path and journey book checksums at boot. Look for `RIDE speed limits lines=26` on USB.
 
@@ -215,7 +231,17 @@ The [builder](../tools/ridebook/pack_limits.py) matches pairs of track vertices.
 
 The [field check](../tests/test_line_limits.cpp) sampled 2,340 distinct timed legs for 12–13 December 2026, including 1,146 in reverse. Positions changed by more than 10 m on 903 legs. The calculated running time exceeded the timetable by more than one second on 265 legs. Treat these differences as model conflicts. Check the actual route, speed tags and stop times before you infer a real delay. The SD-only rail tracker uses separate data.
 
-For example, IC1 704 on 12 December has 1,560 seconds from Olten to Bern. The fast line fits this time. The quickest run on the local line takes 1,922 seconds in the same model. Both records have the same station IDs and UTC times. Use the difference to check the choice of path. The current estimator applies line speeds within the active section. A future route selector can compare this evidence across sections.
+### Compare paths for one service
+
+For each available path, calculate the fastest running time `F` under the directional limits, acceleration and braking. Let `T` be the time from the published departure to the next published arrival. Use the original arrival before the dwell adjustment. The [path cost](../tools/ridebook/run_plan.hpp) is in natural log units:
+
+- For `F ≤ T`, use `0.5 × (1 − F/T)`. This favours the slower feasible path by at most 1.65:1. Faster lines can have spare time for traffic.
+- For `F > T`, use `min(3.4, log(1 + ((F − T)/(30 + 0.02 × T))²))`, with times in seconds. A large shortfall costs up to 30:1. GPS evidence can still support the path.
+- Use zero cost for legs with unknown limits, approximate times or passing points.
+
+Apply the cost once to the candidate's log likelihood for the current leg. Within 315 m of a call, compare the outbound legs. **From / To** sums the costs between the chosen calls to compare duplicate entries for one departure. A tie favours the longer section. The badge compares the routes in the onboard timetable. A selected service stays selected.
+
+For example, IC1 704 on 12 December has 1,560 seconds from Olten to Bern. The fast line fits this time. The quickest run on the local line takes 1,922 seconds in the same model. The [replay](../tests/test_line_limits.cpp) starts with the local section active. The matching list and **From / To** each return one entry for IC1 704 on the fast path.
 
 ### Compare forecast horizons
 
