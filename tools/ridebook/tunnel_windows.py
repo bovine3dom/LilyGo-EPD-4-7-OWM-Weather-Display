@@ -12,7 +12,6 @@ from statistics import median
 import struct
 import zlib
 from zoneinfo import ZoneInfo
-from field_alignment import field_index
 
 ROOT=Path(__file__).resolve().parents[2]/'firmware/atlas_pro'
 TUNNEL='tunnel';SURFACE='mapped surface';UNKNOWN='unknown'
@@ -77,6 +76,7 @@ def combine(variants):
     return merge(out)
 
 def timetable(book,mapfile,day,train,lines,delay,pace=None):
+    from field_alignment import field_index
     tz=ZoneInfo('Europe/Zurich');mid=lambda d:int(datetime.combine(d,time(),tz).timestamp())
     paths,index=field_index(book,mid(day),mid(day+timedelta(days=1)),label=train);edges=structures(mapfile);legs=[]
     for (_,dep,arr),options in sorted(index.items(),key=lambda entry:entry[0][1:]):
