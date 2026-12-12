@@ -44,7 +44,7 @@ The `h752_gnss` image at `67ba029` runs the [passive survey](../firmware/atlas_p
 1. Use live GPS in normal mode. Allow at least 20 minutes for fresh pairs. Keep the existing ride log active.
 2. On USB, send `Q`. Read `RXSKY`. `bearings` counts usable GPS directions. `updates` counts accepted arcs. `compared` counts forecasts checked against a subsequent direction. `within5` counts agreements within five degrees. `breaks` counts detected interruptions. The counters cover the current boot.
 3. For an older [ride log](gnss-acquisition.md), run `sky_refresh.py` with `--ride FILE --site Engelberg` on the host. This check uses a fixed approximate site. The field code uses the receiver reference and its uptime. Both compare each report before the update.
-4. Check the signal levels against mapped and rotated horizons on a separate ride. Keep predicted directions, measured signal strength and numeric ranges separate. A direction from the module is a calculation. A signal measurement provides separate evidence. Use the existing position filter until the terrain comparison demonstrates an improvement.
+4. Check the signal levels against mapped and rotated horizons on a separate ride. Keep predicted directions, measured signal strength and numeric ranges separate. A direction from the module is a calculation. A signal measurement provides separate evidence. Use separate rides to measure the effect on position error.
 
 The single indoor raw survey from 11 December contained ten usable GPS directions. It supplied only one epoch. The replay produced zero forecasts.
 
@@ -55,13 +55,27 @@ The [field experiment](../firmware/atlas_pro/src/flash_skyline_device.inc) uses 
 1. Use the normal live map and the ride recorder. The first test starts after 30 seconds. The badge pauses the test for endurance mode, playback and power tests.
 2. On USB, look for `RXSHADOW`. Check the reported direction count and the three ray counts. A complete skyline has 72 rays. Check `peak` for the longest step in microseconds.
 3. Copy the [ride log](offline-flight.md) to private storage. Run `python3 tools/ridebook/shadow_report.py CAPTURE`. Supply a `.ride` file or one session folder from `FIELDLOG`.
-4. Check `recent_fix/surface/reported` first. Compare the fraction of strong signals for clear and blocked directions. Review blank or zero signal levels separately. Compare the same groups on another ride before using the results for navigation.
+4. Check `recent_fix/surface/reported` first. Compare the fraction of strong signals for clear and blocked directions. Review blank or zero signal levels separately. Compare the same groups on another ride to check the weight for navigation.
 
 The badge saves a snapshot of the estimated position and recent GSV observations. It uses the strongest signal per satellite in the last 2.2 seconds. A missing GPS direction can use a valid short forecast for that satellite. The report separates these samples from samples with receiver directions only. It also separates estimates, held receiver coordinates and cold starts from positions with a recent fix. A recent fix has an age of three seconds or less. The centre is the displayed estimate, which can include a rail correction.
 
 On a mapped surface interval, the badge checks points 2 km in each direction along the same route. Each point needs 100 m of clearance from each end of its interval. The test skips mapped tunnels. It marks a site outside the active route as unchecked. A second control rotates the sky by 180° at the centre. Each control counts a satellite only when one prediction says clear and the other says blocked. All four columns use the **centre** prediction as the label for the measured signal. A strong signal has a level of at least 25 dB-Hz. A blank signal field can have several causes.
 
-The [tile walker](../firmware/atlas_pro/src/flash_skyline.h) processes one tile position per available display interval. It yields to touch, UART traffic and receiver tests. It discards work after 4.5 seconds. The comparison takes one 80-byte record per 30 seconds, or 9,600 bytes per hour. Field build `7cd9830` also saves up to three [vehicle records](offline-flight.md#use-the-observations) per survey. The combined limit is 38,400 bytes per hour. Vehicle records can cover a cold start or a predicted tunnel. The results go to the log only. Check step times, signal levels and battery use on the badge.
+The [tile walker](../firmware/atlas_pro/src/flash_skyline.h) processes one tile position per available display interval. It yields to touch, UART traffic and receiver tests. It discards work after 4.5 seconds. The comparison takes one 80-byte record per 30 seconds, or 9,600 bytes per hour. Field build `7cd9830` also saves up to three [vehicle records](offline-flight.md#use-the-observations) per survey. The combined limit is 38,400 bytes per hour. Vehicle records can cover a cold start or a predicted tunnel. The control comparisons go to the log. The [live comparison](#compare-live-rail-positions) uses a separate record. Check step times, signal levels and battery use on the badge.
+
+### Compare live rail positions
+
+The `h752_gnss` build can use reception during a gap in measured positions. This works in the normal awake mode on the onboard map. It uses flash terrain. The recorder can be full.
+
+1. After 12 seconds without a position fix, use a stable receiver interval. Check the latest GSV reports and GGA quality. A full list with zero signals can supply darkness. A missing page or a break in receiver data gives unknown reception. A paired tunnel fade takes priority over this test.
+2. Keep the service, phase and position cells at the observation tick. Require a complete distribution. Each eligible cell must lie at least 150 m inside a mapped surface or tunnel interval. With both types present, multiply the mass deep in a tunnel by 0.25 for sustained strong reception. Use a factor of 2 for sustained zero signals with an unknown entrance. Use each comparison once per gap.
+3. For terrain, take up to 32 surface sites. Use cells up to 400 m long with at least 0.05% of the mass. Nearby centres within 60 m can share a site. Trace the required directions for signals of at least 25 dB-Hz. A direction must be clear at one site and blocked at another. A missing signal gives zero directional evidence.
+4. Sum the votes at each site. A positive sum gives a factor of 1.25, a negative sum gives 0.8 and a tie gives 1. The factor applies once to the whole group of satellites. Use up to three such updates per gap. Successive updates require 90 seconds and 500 m of travel between medians. These initial weights need field calibration.
+5. Apply the result to the original cells. A new fix, a change of service or a break in reception during the calculation cancels the update. Sum over cells and phases to update the train odds. The map uses the same [joint distribution](rail-fusion.md#update-the-joint-distribution).
+
+On USB, read `BELIEF SKY`. Compare `before` and `after` at the same tick. The [type 17 record](offline-flight.md#use-the-observations) stores the result. In the aggregate report, check `live.applied` and `live.median_shift_abs_m`. Compare the next measured position with the forecast to check accuracy.
+
+The [host replay](../tests/test_flash_skyline.cpp) uses GPS 11 from the Engelberg return and the IRLEX 2975 timetable at 14:02. It supplies the recorded bearing and signal level as a test GSV message. With **0m**, the six sampled sites agree. With a simulated **+15m** selection, the eight sites include clear and blocked directions. The median moves 142 m towards Luzern. This measures the response to the observation. The actual delay remains unknown.
 
 ### Badge check, 12 December 2026
 

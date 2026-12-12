@@ -43,12 +43,15 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 14 | [Normal battery use](field-power.md#measure-card-activity-on-a-ride). Each record holds the changes for one measured interval. |
 | 15 | [Satellite shadows](sky-forecast.md#use-the-terrain-in-flash). The badge compares the same signals at the centre, two points along the line and a rotated sky. |
 | 16 | Individual GPS and GLONASS observations from the same survey. Each row holds up to 13 satellite reports. |
+| 17 | [Live rail visibility](sky-forecast.md#compare-live-rail-positions). Compare the median before and after the observation at the same tick. |
 
 From field build `7cd9830`, bytes 16–19 of type 2 hold four counts: GP positive, GL positive, GP at least 25 dB-Hz and GL at least 25 dB-Hz. Check bits 0 and 1 of `systems` for current GP and GL reports. Earlier builds store `0xffffffff` in this word. Use [sky_trace.py](../tools/ridebook/sky_trace.py) for the comparison.
 
 Type 16 uses `flags=1`. Group fragments by boot and snapshot tick within each continuous recording. Other record types can occur between fragments. Check the CRC and header on each fragment. `sigma_m` gives the fragment index, starting at zero. `systems` gives the fragment count (1–3). `listed` counts stored vehicles (1–39). `view` counts all vehicles observed. Use complete groups only. A missing group gives unknown reception.
 
 Bytes 16–67 contain little-endian 32-bit words. Bits 0–7 give the satellite ID. Bits 8–16 and 17–23 give azimuth and elevation in degrees. The pair 361, 0 indicates a missing direction. Bits 24–30 give the signal level in dB-Hz. Value 127 indicates a blank field. Bit 31 identifies GP (0) or GL (1). Type 16 keeps the original directions even when type 15 uses a forecast.
+
+Type 17 uses `sigma_m=1`. Flag 1 means the badge applied the observation. Flag 2 means it compared tunnel and surface cells. Flag 4 identifies darkness in that comparison. The field `prior_chain_m` gives the original median. The field `measured_chain_or_unused_m` holds the updated median, or −1 for an unused comparison. Both values are predictions. The field `view` counts sites. The field `listed` counts strong directions with opposite predictions. The fields `date`, `station` and `quality` use the type 15 timing and tile units. The field `age_ms` gives elapsed calculation time, including the wait between steps.
 
 Type 15 uses `sigma_m=1`. The two low flag bits select an unknown site (0), a recent fix (1), a map estimate (2) or a receiver reference (3). Flag 4 indicates a mapped surface interval. `ms` and `utc` refer to the snapshot. `receiver_tod_ms` gives the fix age in ms. `date` and `station` give the total calculation time and longest step in microseconds. The centre uses `x` and `y`. The surface test also stores the section and chain distance.
 
