@@ -95,6 +95,14 @@ class Acquisition(unittest.TestCase):
                      run(row(13,33000,boot=BOOT)), run(row(12,33000,boot=BOOT,flags=4))):
             self.assertFalse(any(s['fades'] for s in report(data)['segments']))
 
+    def test_receiver_power_boundary(self):
+        blob = sample(10000) + row(12, 15000, boot=BOOT, flags=1) + row(12, 60000, boot=BOOT, flags=5)
+        s, = report(blob + sample(65000, rx=5000) + sample(130000, rx=70000))['segments']
+        self.assertTrue(s['clock']['consistent_candidate'])
+        self.assertEqual(s['clock']['comparisons']['endurance_boundaries'], 1)
+        self.assertEqual(s['clock']['comparisons']['uptime_discontinuities'], 0)
+        self.assertEqual(s['nav']['channels']['gps']['repeat_strong_sv'], 4)
+
     def test_single_sample_flank_is_diagnostic_only(self):
         weak = b''.join(rf(i * 10000, 'weak') for i in range(1, 8))
         s, = report(rf(0) + weak + rf(80000) + rf(90000))['segments']

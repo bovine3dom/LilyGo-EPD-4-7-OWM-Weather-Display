@@ -101,6 +101,7 @@ class Epoch:
     tick: int
     parts: dict
     nearby: object = None
+    window: int = 0
 
     def gps_time(self):
         """Tentative UTC seconds. NAV-CLOCK uses ms; NAV-SOL uses s. Keep flag 7 as an empirical filter."""
@@ -145,7 +146,9 @@ def packets(segment):
     # GGA comes from the preceding RF/context sample. It has a different clock from NAV.
     samples = sorted((r for r in segment.rows if r.kind in (2, 11, 12)), key=lambda r: segment.elapsed(r.ms))
     times = [segment.elapsed(r.ms) for r in samples]
+    boundaries = [segment.elapsed(r.ms) for r in samples if r.kind == 12]
     for e in epochs:
+        e.window = bisect_right(boundaries, e.t)
         i = bisect_right(times, e.t) - 1
         if i >= 0 and samples[i].kind != 12 and e.t - times[i] <= 5.5:
             e.nearby = samples[i]
@@ -158,7 +161,9 @@ def clock_check(segment, epochs):
     times = []
     for a, b in zip(epochs, epochs[1:]):
         dt = b.t - a.t
-        if 5 <= dt <= 300:
+        if a.window != b.window:
+            checks['endurance_boundaries'] += 1
+        elif 5 <= dt <= 300:
             rx = tick_delta(b.tick, a.tick) / 1000
             checks['uptime_pairs'] += 1
             checks['uptime_discontinuities'] += abs(rx - dt) > 5
@@ -276,7 +281,7 @@ def nav(epochs, timeline):
             if system in previous:
                 old, hi, eph = previous[system]
                 delta = e.t - old.t
-                if 10 <= delta <= 190 and abs(tick_delta(e.tick, old.tick) / 1000 - delta) <= 5:
+                if e.window == old.window and 10 <= delta <= 190 and abs(tick_delta(e.tick, old.tick) / 1000 - delta) <= 5:
                     same = hi & strong
                     stats['repeat_strong_sv'] += len(same)
                     stats['gained_ephemeris'] += len((same - eph) & orbit)
