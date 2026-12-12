@@ -124,6 +124,42 @@ class Network:
                     heappush(q, (cost+d, b, c, v))
         return seen
 
+    def extension(self, links, xy, u, start, end, ref):
+        """Straight portion of the numbered rail on one side of the stop."""
+        # Store length along the reference axis and lateral displacement.
+        # Stop at a fork, the end of the number or the first tight bend.
+        x, y = xy
+        normal = (-u[1], u[0])
+        def side(direction):
+            a, b = (start, end) if direction > 0 else (end, start)
+            points = []
+            length, shift = 0, 0
+            while True:
+                bx, by = self.xy[b]
+                delta = bx-x, by-y
+                along = direction*dot(delta, u)
+                if along < -1 or (points and along <= points[-1][0]):
+                    break
+                if along > 1:
+                    if abs(dot(delta, normal)) > .55*along+1:
+                        break
+                    d = min(220, int(along))
+                    dy = round(d*dot(delta, normal)/along)
+                    if any(abs(t*dy/d-v) > 1.5 for t, v in points):
+                        break
+                    length, shift = d, dy
+                    if d == 220:
+                        break
+                    points.append((along, dot(delta, normal)))
+                choices = links[ref, b]-{a}
+                if len(choices) != 1:
+                    break
+                a, b = b, next(iter(choices))
+                if b == start or b == end:
+                    break
+            return length, shift
+        return (*side(-1), *side(1))
+
     def tracks(self, path, chain):
         j = max(1, min(len(path.xy)-1, bisect_left(path.d, chain)))
         a, b = path.xy[j-1:j+1]
@@ -140,9 +176,12 @@ class Network:
         def connected(a, b):
             return (left is None or (a, b) in left) and (right is None or (b, a) in right)
         by_ref = {}
+        links = defaultdict(set)
         for a, b, ref in segments:
             if not (connected(a, b) or connected(b, a)):
                 continue
+            links[ref, a].add(b)
+            links[ref, b].add(a)
             x, y = self.xy[a]
             i, k = self.xy[b]
             v = unit((x, y), (i, k))
@@ -156,14 +195,15 @@ class Network:
             lateral = dot(offset, (-u[1], u[0]))
             if along > 25 or abs(lateral) > 140:
                 continue
-            item = (along, abs(lateral), lateral, xy)
+            ends = (a, b) if dot(v, u) > 0 else (b, a)
+            item = (along, abs(lateral), lateral, xy, ends)
             by_ref[ref] = min(item, by_ref.get(ref, item))
         # A track can change reference at the station centre. Count a
         # physical rail once. Prefer the piece nearest the cross-section.
         unique = []
-        for ref, (_, _, lateral, xy) in sorted(by_ref.items(), key=lambda pair: (pair[1], pair[0])):
+        for ref, (_, _, lateral, xy, ends) in sorted(by_ref.items(), key=lambda pair: (pair[1], pair[0])):
             if all(abs(lateral-prev[0]) > 2.5 for prev in unique):
-                unique.append((lateral, ref, xy))
+                unique.append((lateral, ref, xy, self.extension(links, xy, u, *ends, ref)))
         return u, sorted(unique)
 
 
@@ -180,17 +220,17 @@ def build(directory, graph, verbose=False):
             if not 2 <= len(tracks) <= 32:
                 continue
             if verbose:
-                print(path.title, station, chain, len(tracks), [(r, round(lat)) for lat, r, xy in tracks])
-            section.extend(struct.pack('<iBbb',chain,len(tracks),round(-127*u[1]),round(127*u[0])))
-            for _, _, xy in tracks:
-                section.extend(struct.pack('<ii',*xy))
+                print(path.title, station, chain, len(tracks), [(r, round(lat), ext) for lat, r, xy, ext in tracks])
+            section.extend(struct.pack('<iBbb', chain, len(tracks), round(-127*u[1]), round(127*u[0])))
+            for _, _, xy, ext in tracks:
+                section.extend(struct.pack('<iiBbBb', *xy, *ext))
         sections.append(section)
     offsets = [0]
     for section in sections:
         offsets.append(offsets[-1]+len(section))
     crc = zlib.crc32((directory/'travel.bin').read_bytes())
     _, pilot_crc = pilot_path(directory/'book.bin')
-    raw = struct.pack('<4sIIH',b'PLT1',crc,pilot_crc,len(sections))+struct.pack(f'<{len(offsets)}H',*offsets)+b''.join(sections)
+    raw = struct.pack('<4sIIH',b'PLT2',crc,pilot_crc,len(sections))+struct.pack(f'<{len(offsets)}H',*offsets)+b''.join(sections)
     return struct.pack('<4sI',b'ZLB1',len(raw))+zlib.compress(raw,9)
 
 

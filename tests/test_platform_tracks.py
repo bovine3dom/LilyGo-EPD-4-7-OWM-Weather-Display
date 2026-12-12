@@ -43,12 +43,25 @@ class PlatformTracks(unittest.TestCase):
         for direction in (1, -1):
             path = RailPath('through',[(-1400*direction,0,0),(0,0,1400),(1400*direction,0,2800)])
             _, tracks = self.net.tracks(path, 1400)
-            self.assertEqual([r for _,r,_ in tracks], ['10','20'][::direction])
+            self.assertEqual([r for _,r,_,_ in tracks], ['10','20'][::direction])
+            self.assertTrue(all(ext == (100, 0, 100, 0) for _,_,_,ext in tracks))
 
     def test_terminal(self):
         path = RailPath('terminus',[(-1400,0,0),(0,0,1400)])
         _, tracks = self.net.tracks(path, 1400)
-        self.assertEqual([r for _,r,_ in tracks], ['10','20','40'])
+        self.assertEqual([r for _,r,_,_ in tracks], ['10','20','40'])
+
+    def test_extension(self):
+        from collections import defaultdict
+        links = defaultdict(set)
+        self.net.xy.update({12: (130, 1), 13: (150, 25), 14: (160, -1)})
+        links['10', 11].add(12)
+        links['10', 12].add(13)
+        def extent():
+            return self.net.extension(links, (0, 0), (1, 0), 10, 11, '10')
+        self.assertEqual(extent(), (100, 0, 130, 1))  # bend
+        links['10', 11].add(14)
+        self.assertEqual(extent(), (100, 0, 100, 0))  # fork
 
 
 if __name__ == '__main__':

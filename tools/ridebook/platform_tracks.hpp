@@ -11,31 +11,57 @@ namespace ridebook {
 struct CrossFix {float east=0,north=0,chain=0,sigma=0;};
 struct PlatformTracks {
     struct Point {float east,north;};
+    static constexpr unsigned Stride=12;
     const uint8_t* p=nullptr;
+    float shift=0;
     static float metres(const uint8_t* src){int32_t v;std::memcpy(&v,src,4);return float(v);}
     unsigned count()const{return p?p[4]:0;}
-    float chain()const{return metres(p);}
+    float chain()const{return metres(p)+shift;}
     float nx()const{return int8_t(p[5])/127.f;}
     float ny()const{return int8_t(p[6])/127.f;}
-    Point point(unsigned i)const{return {metres(p+7+8*i),metres(p+11+8*i)};}
+    const uint8_t* extent(unsigned i)const{return p+7+Stride*i+8+(shift>0?2:0);}
+    Point point(unsigned i)const{
+        auto q=p+7+Stride*i;
+        Point r{metres(q),metres(q+4)};
+        if(!shift)return r;
+        auto e=extent(i);
+        float side=int8_t(e[1])*(fabsf(shift)/e[0]);
+        return {r.east+shift*ny()+side*nx(),r.north-shift*nx()+side*ny()};
+    }
+    // A measurement may be partway down the platform. Keep every
+    // alternative, and use only the common, ordered stretch of track.
+    PlatformTracks along(float s)const{
+        if(!p)return {};
+        PlatformTracks t{p,s-metres(p)};
+        if(!t.shift)return t;
+        Point previous{};
+        for(unsigned i=0;i<count();++i){
+            if(fabsf(t.shift)>*t.extent(i))return {};
+            Point a=t.point(i);
+            if(i && (a.east-previous.east)*nx()+(a.north-previous.north)*ny()<2)return {};
+            previous=a;
+        }
+        return t;
+    }
 };
 struct TrackTable {
     const uint8_t* begin=nullptr;
     const uint8_t* end=nullptr;
+    static unsigned size(const uint8_t* p){return 7+PlatformTracks::Stride*p[4];}
     bool valid()const{
         for(auto p=begin;p!=end;){
-            if(end-p<7 || p[4]<2 || p[4]>32 || end-p<7+8*p[4])return false;
+            if(end-p<7 || p[4]<2 || p[4]>32 || end-p<size(p))return false;
             PlatformTracks t{p};float d=t.nx()*t.nx()+t.ny()*t.ny();
             if(d<.97f || d>1.03f)return false;
-            p+=7+8*p[4];
+            p+=size(p);
         }
         return true;
     }
     template<class F> void each(F f)const{
-        for(auto p=begin;p!=end;p+=7+8*p[4])f(PlatformTracks{p});
+        for(auto p=begin;p!=end;p+=size(p))f(PlatformTracks{p});
     }
     PlatformTracks at(float s)const{
-        for(auto p=begin;p!=end;p+=7+8*p[4])if(PlatformTracks::metres(p)==s)return {p};
+        for(auto p=begin;p!=end;p+=size(p))if(PlatformTracks::metres(p)==s)return {p};
         return {};
     }
 };

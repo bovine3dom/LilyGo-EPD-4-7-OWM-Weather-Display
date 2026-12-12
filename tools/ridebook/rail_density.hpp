@@ -42,7 +42,8 @@ struct PositionDensity {
     bool partial=false;
     TrackTable tracks;
     CrossFix crossFix;
-    void clear(){n=0;total=0;partial=false;tracks={};crossFix={};}
+    PlatformTracks measuredStop;
+    void clear(){n=0;total=0;partial=false;tracks={};crossFix={};measuredStop={};}
     void project(RunKey key,const float* position,const MotionLaw& law,float weight,int dir,bool platform,bool alternate,float atStop=0){
         if(!(weight>0) || n>=Limit)return;
         unsigned i=n++;
@@ -72,7 +73,14 @@ struct PositionDensity {
     // Each dwell is a point in the along-track marginal. Split its mass
     // across real track alternatives only when projecting into map space.
     float atom(float chain)const{return std::max(0.f,below(chain,true)-below(chain));}
-    TrackLaw platforms(float chain)const{return {tracks.at(chain),crossFix};}
+    TrackLaw platforms(float chain)const{
+        if(measuredStop.count() && measuredStop.chain()==chain)return {measuredStop,crossFix};
+        return {tracks.at(chain),crossFix};
+    }
+    template<class F> void eachStop(F f)const{
+        tracks.each(f);
+        if(measuredStop.count())f(measuredStop);
+    }
     // Probability in the pixel interval [lo,hi). This also works for atoms.
     float probability(float lo,float hi)const{
         float sum=0;

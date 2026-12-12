@@ -252,6 +252,7 @@ public:
         if(cached && checked==now)return envelope;
         checked=now;cached=true;envelope={};posterior.clear();posterior.partial=partial;
         float best=-1,clock=0,v1=0,v2=0,stopped=0;
+        uint32_t heldStation=0;
         for(unsigned j=0;j<n;++j){
             auto& m=modes[j];auto q=tt.plan(m.key);Motion move(m,a,now);
             PhasePosterior base;auto& state=conditional(ride,m,a,base);
@@ -290,7 +291,10 @@ public:
                             lag1+=law.mass(i-1)*(previousLag+lag)*.5f;
                             lag2+=law.mass(i-1)*(previousLag*previousLag+previousLag*lag+lag*lag)/3;
                         }
-                        if(wasPlatform && sample.platform && x[i]==x[i-1])platformMass+=law.mass(i-1);
+                        if(wasPlatform && sample.platform && x[i]==x[i-1]){
+                            platformMass+=law.mass(i-1);
+                            if(a.fix.utc && x[i]==a.fix.chain)heldStation=sample.atStation;
+                        }
                         v1+=w*(previous+v)/2;
                         v2+=w*((previous*previous+previous*v+v*v)/3+(sample.blend?move.independent:0));
                         stopped+=w*.5f*(int(wasStopped)+int(v<.5f));
@@ -309,6 +313,14 @@ public:
         envelope.positionSpread=posterior.spread(f.chain);
         envelope.nearby=posterior.nearby(f.chain);
         posterior.tracks=tt.tracks;posterior.crossFix=a.crossFix;
+        // A measured stand keeps its along-track coordinate. Attach
+        // the cross-section for this call, never a nearby passing stop.
+        if(heldStation && !tt.tracks.at(a.fix.chain).count()){
+            for(unsigned i=0;i<tt.stations;++i)if(tt.anchors[i].id==heldStation){
+                posterior.measuredStop=tt.tracks.at(tt.anchors[i].chain).along(a.fix.chain);
+                break;
+            }
+        }
         // A timetable identifies the stop. A single chosen service
         // can still have multiple possible physical platform tracks.
         if(f.platform)envelope.trackProbability=0;

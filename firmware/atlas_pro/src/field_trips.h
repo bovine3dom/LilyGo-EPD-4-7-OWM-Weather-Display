@@ -85,14 +85,14 @@ public:
         }
         knots=std::move(storage);speeds=std::move(lines);return true;
     }
-    // PLT1: field CRC, pilot path CRC, section count, byte offsets.
+    // PLT2: field CRC, pilot path CRC, section count, byte offsets.
     bool loadTracks(const uint8_t* src,size_t len,uint32_t bookCrc,Part pilot){
         if(!n || !src || !pilot.p || len<9 || std::memcmp(src,"ZLB1",4))return false;
         size_t size=val<uint32_t>(src+4),start=14+2*(n+2);
         if(size<start || size>65535)return false;
         Ptr raw(static_cast<uint8_t*>(ps_malloc(size)));auto p=raw.get();
         if(!p || tinfl_decompress_mem_to_mem(p,size,src+8,len-8,TINFL_FLAG_PARSE_ZLIB_HEADER)!=size ||
-           std::memcmp(p,"PLT1",4) || val<uint32_t>(p+4)!=bookCrc ||
+           std::memcmp(p,"PLT2",4) || val<uint32_t>(p+4)!=bookCrc ||
            val<uint32_t>(p+8)!=ridebook::record_crc(pilot.p,pilot.len) || val<uint16_t>(p+12)!=n+1 ||
            val<uint16_t>(p+14))return false;
         size_t left=start;

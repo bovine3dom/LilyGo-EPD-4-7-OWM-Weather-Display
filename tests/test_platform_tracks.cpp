@@ -82,6 +82,36 @@ int main(int argc,char** argv){
     }
     auto departed=bank.at(tt,s,{},hint.at+220000);
     assert(departed.point.ok && !departed.point.platform && !departed.trackCount);
+    // Stand 95 m along a numbered track. The measured position should
+    // survive, with all three rail choices on the same station slice.
+    assert(!t.along(250).count() && !t.along(-90).count());
+    auto shifted=t.along(95);assert(shifted.count()==3);
+    auto observed=shifted.point(0);
+    assert(hypotf(observed.east-a.east,observed.north-a.north)>94);
+    RideSession actual;actual.pin(key,hint);
+    for(unsigned j=0;j<5;++j){
+        uint32_t tick=1000+j*1000;
+        actual.fix(tt,tick,uint32_t(q.dep(0)-15+j),0,95,observed.east,observed.north,4);
+        assert(actual.position.utc);
+        TunnelAnchor anchor{actual.position,tick,0,0,0,4};
+        anchor.crossFix={observed.east,observed.north,95,4};
+        auto held=bank.at(tt,actual,anchor,tick);
+        auto distribution=bank.current(tt,actual,anchor,tick);
+        assert(distribution && held.point.platform && held.point.chain==95 && held.trackCount==3);
+        assert(held.nearby>.99f && !held.precise());
+        auto tracksHere=distribution->platforms(95);
+        assert(tracksHere.probability(0)>tracksHere.probability(1));
+        assert(tracksHere.probability(1)>tracksHere.probability(2) && tracksHere.probability(0)<.5f);
+        assert(!distribution->atom(0) && distribution->atom(95)>.99f);
+        assert(m.service(held,true,true,false,pose) && m.hollow());
+        auto pt=shifted.point(tracksHere.median());
+        assert(held.trackProbability==tracksHere.probability(tracksHere.median()));
+        assert(m.pose.p.x==pt.east && m.pose.p.y==pt.north);
+        Page page{int32_t(pt.east),int32_t(pt.north),1,0,1,0,1,0,0};
+        unsigned n=drawRibbon(dst,clean.data(),page,{},true,MapRows-TripRows,*distribution,fields.length(line),
+            [&](float x){return pose(x,1,0,field::Coasting);});
+        assert(n==3);
+    }
     std::printf("%u station cross-sections; Luzern IRLEX 2968: 1 pinned run, 3 tracks, p25 %.3f, selected rail %.3f.\n",
         groups,e.nearby,e.trackProbability);
 }

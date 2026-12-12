@@ -26,11 +26,11 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     // Remove it once from the longitudinal ribbon and give its mass
     // to the corresponding physical tracks below.
     struct Stop {ridebook::PlatformTracks tracks;float mass;};
-    Stop stops[ridebook::Timetable::MaxStations];unsigned stopCount=0;
+    Stop stops[ridebook::Timetable::MaxStations+1];unsigned stopCount=0;
     float pixel=page.scale,peak=0;
-    d.tracks.each([&](ridebook::PlatformTracks t){
+    d.eachStop([&](ridebook::PlatformTracks t){
         float mass=d.atom(t.chain());
-        if(!(mass>0) || stopCount>=ridebook::Timetable::MaxStations)return;
+        if(!(mass>0) || stopCount>=ridebook::Timetable::MaxStations+1)return;
         stops[stopCount++]={t,mass};
         ridebook::TrackLaw law(t,d.crossFix);
         for(unsigned i=0;i<t.count();++i)peak=std::max(peak,mass*law.probability(i));
