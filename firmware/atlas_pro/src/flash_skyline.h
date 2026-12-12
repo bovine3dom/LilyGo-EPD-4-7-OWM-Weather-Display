@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <climits>
+#include "elevation.h"
+#include "ride_flight.h"
+#include "../../../tools/ridebook/sky_arc.hpp"
+
+namespace badge {
+// Walk the rays in order of tile distance. Each ray moves monotonically away from its start tile.
+// A step decodes at most one flash tile, regardless of the number of candidate locations.
+class FlashHorizon {
+    enum { Step=90, First=3, Last=166, Side=ElevGrid::Side };
+    struct Ray {
+        int16_t dx,dy; // one 90 m step, in chart metres times 128
+        uint8_t at;
+        float rise;
+        int east(int x)const{return x+((at*dx+64)>>7);}
+        int north(int y)const{return y+((at*dy+64)>>7);}
+    } rays[72];
+    int x=0,y=0,base=0;
+    bool starting=false;
+    static int tile(int p){return p>=0?p/Side:-1-((-p-1)/Side);}
+    static int height(const ElevGrid& g,int x,int y){
+        int i=(x-g.x+g.cell/2)/g.cell,j=(y-g.y+g.cell/2)/g.cell;
+        return g.height(i,j);
+    }
+public:
+    uint8_t angles[72]{},valid=0;
+    bool active=false;
+    void reset(){active=starting=false;valid=0;memset(angles,255,sizeof(angles));}
+    void begin(float u,float v){
+        reset();
+        if(!(fabsf(u)<1000000 && fabsf(v)<1000000))return;
+        x=96*lroundf(u/96);y=96*lroundf(v/96);
+        starting=active=true;
+        float east=.68072087f/cosf((47.1f+y/111132.f)*ridebook::sky::Rad);
+        for(int i=0;i<72;++i){
+            float a=i*5*ridebook::sky::Rad;
+            rays[i]={int16_t(lroundf(Step*128*east*sinf(a))),int16_t(lroundf(Step*128*cosf(a))),First,0};
+        }
+    }
+    bool next(int& tx,int& ty){
+        if(!active)return false;
+        int cx=tile(x),cy=tile(y);
+        if(starting){tx=cx;ty=cy;return true;}
+        int best=INT_MAX;
+        for(auto& ray:rays)if(ray.at<=Last){
+            int a=tile(ray.east(x)),b=tile(ray.north(y));
+            int d=abs(a-cx)+abs(b-cy);
+            if(d<best){best=d;tx=a;ty=b;}
+        }
+        if(best==INT_MAX)active=false;
+        return active;
+    }
+    void consume(int tx,int ty,const ElevGrid* grid){
+        if(!active)return;
+        if(starting){
+            if(tile(x)!=tx || tile(y)!=ty)return;
+            int h=grid?height(*grid,x,y):INT16_MIN;
+            if(h==INT16_MIN){active=false;return;}
+            base=4*h+2;starting=false;
+        }
+        for(int i=0;i<72;++i){
+            auto& ray=rays[i];
+            while(ray.at<=Last){
+                int u=ray.east(x),v=ray.north(y);
+                if(tile(u)!=tx || tile(v)!=ty)break;
+                int h=grid?height(*grid,u,v):INT16_MIN;
+                if(h==INT16_MIN){ray.at=Last+1;break;}
+                float d=Step*ray.at;
+                ray.rise=std::max(ray.rise,(4*h-base)/d-d/12742000.f);
+                if(++ray.at>Last){angles[i]=uint8_t(lroundf(atanf(ray.rise)/ridebook::sky::Rad));++valid;}
+            }
+        }
+    }
+};
+
+struct ShadowCounts {
+    uint8_t clear=0,strongClear=0,silentClear=0,blocked=0,strongBlocked=0,silentBlocked=0;
+    void add(ridebook::sky::Exposure exposure,unsigned power){
+        if(exposure==ridebook::sky::Exposure::Clear){++clear;strongClear+=power>=25;silentClear+=!power;}
+        if(exposure==ridebook::sky::Exposure::Blocked){++blocked;strongBlocked+=power>=25;silentBlocked+=!power;}
+    }
+};
+static_assert(sizeof(ShadowCounts)==6);
+
+class FlashSkyline {
+    struct Direction {uint16_t az;uint8_t el,guard,cn;};
+    Direction directions[64];
+    ElevGrid grid; // independent of the renderer's working tile
+public:
+    FlashHorizon sites[3]; // estimated site, 2 km down-chain, 2 km up-chain
+    // All usable directions at the centre, then only opposite calls vs -2 km, +2 km and rotated sky.
+    ShadowCounts result[4];
+    uint8_t n=0,forecasts=0,tiles=0;
+    void reset(){
+        n=forecasts=tiles=0;
+        for(auto& s:sites)s.reset();
+        for(auto& r:result)r={};
+    }
+    void add(unsigned az,unsigned el,unsigned power,unsigned guard=0){
+        if(n>=64 || az>360 || !el || el>90 || power>99 || guard>10)return;
+        directions[n++]={uint16_t(az),uint8_t(el),uint8_t(guard),uint8_t(power)};
+        forecasts+=guard>0;
+    }
+    bool step(Terrain& relief){
+        int x=0,y=0;
+        for(auto& site:sites)if(site.next(x,y)){
+            // Avoid Terrain::load: its last resort on the Europe image is a card read.
+            bool ok=relief.detail.load(x,y,grid) || relief.core.load(x,y,grid);
+            for(auto& s:sites)s.consume(x,y,ok?&grid:nullptr);
+            ++tiles;return false;
+        }
+        using namespace ridebook::sky;
+        for(auto& counts:result)counts={};
+        for(unsigned i=0;i<n;++i){
+            auto& d=directions[i];
+            Bearing b{float(d.az),float(d.el),float(d.guard)};
+            auto centre=b.exposure(sites[0].angles);
+            if(centre==Exposure::Unknown)continue;
+            result[0].add(centre,d.cn);
+            for(unsigned j=1;j<4;++j){
+                if(j==3)b.az=(d.az+180)%360;
+                auto other=b.exposure(sites[j==3?0:j].angles);
+                if(other!=Exposure::Unknown && centre!=other)result[j].add(centre,d.cn);
+            }
+        }
+        return true;
+    }
+    // Type 15. Preserve the sample tick and coordinates. Keep the 24 counters in bytes 40..63.
+    void pack(FlightRow& r,uint32_t elapsedMs,uint32_t totalUs,uint32_t peakUs,uint8_t seen)const{
+        static_assert(offsetof(FlightRow,prior)==40 && offsetof(FlightRow,line)==40+sizeof(result));
+        memcpy(reinterpret_cast<uint8_t*>(&r)+40,result,sizeof(result));
+        r.date=totalUs;r.station=peakUs;r.quality=tiles;
+        r.signal=sites[0].valid;r.good=sites[1].valid;r.used=sites[2].valid;
+        r.kind=15;r.sigma=1;r.groups=forecasts;r.listed=n;r.view=seen;
+        r.fourth=std::min(127u,elapsedMs/100);
+    }
+};
+} // namespace badge

@@ -38,8 +38,13 @@ int main(){
     };
     sample(0,2000,78,82);sample(900000,902000,104,77);
     assert(survey.updates==1 && survey.compared==0);
+    float x,y;
+    assert(survey.reference(900200,x,y) && fabsf(x)<100000 && fabsf(y)<100000);
+    assert(survey.forecast(900200,2,place,b) && b.guard==2);
+    assert(!survey.forecast(1100000,2,place,b) && !survey.reference(1100000,x,y));
     sample(1800000,1802000,117,71);
     assert(survey.bearings==3 && survey.compared==1 && survey.within5==1);
     sample(1950000,100,124,69);
     assert(survey.breaks==1 && survey.compared==1);
+    assert(!survey.forecast(1950200,2,place,b));
 }

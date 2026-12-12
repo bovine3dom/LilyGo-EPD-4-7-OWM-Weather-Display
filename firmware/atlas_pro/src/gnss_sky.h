@@ -13,7 +13,12 @@ class GnssSky {
     static constexpr uint32_t Fresh=5500;
     struct Seen {uint32_t t=0;bool valid=false;void mark(uint32_t now){t=now;valid=true;}bool fresh(uint32_t now)const{return valid && now-t<=Fresh;}};
     // One entry per talker, vehicle and signal. Two GSV signals from one satellite count as one vehicle.
-    struct SV {uint32_t at=0;uint16_t key=0;uint8_t sig=0,cn=0;};SV sv[128]{};
+    struct SV {
+        uint32_t at=0;uint16_t key=0;uint8_t sig=0,cn=0;
+#ifdef H752_GNSS_LAB
+        uint16_t az=361;uint8_t el=0;
+#endif
+    };SV sv[128]{};
     Seen groups[SkyReading::Systems],gga,gsa,rmc;int q=-1,used=-1,dim=-1;char valid='?',mode='?';
     static int decimal(const char* p,int max){if(!*p)return -1;int n=0;for(;*p;++p){if(*p<'0' || *p>'9')return -1;n=n*10+(*p-'0');if(n>max)return -1;}return n;}
     static int system(const char* h){
@@ -23,12 +28,30 @@ class GnssSky {
         for(int i=0;i<SkyReading::Systems;++i)if(!strncmp(h,names[i],2))return i;
         return -1;
     }
-    void save(uint32_t now,int key,int signal,int power){
+    SV* save(uint32_t now,int key,int signal,int power){
         SV* dest=nullptr;for(auto& x:sv){if(x.key==key && x.sig==signal){dest=&x;break;}
             if(!x.key || now-x.at>Fresh)dest=&x;}
         if(dest)*dest={now,uint16_t(key),uint8_t(signal),uint8_t(power)};
+        return dest;
     }
 public:
+#ifdef H752_GNSS_LAB
+    template<class Visit> void directions(uint32_t now,Visit visit)const{
+        // A 5.5 s window is useful for the RF summary. Use a tighter window for a moving train.
+        constexpr unsigned Window=2200;
+        bool distinct=false;
+        for(int i=0;i<6;++i)if(groups[i].fresh(now) && now-groups[i].t<=Window)distinct=true;
+        for(auto& x:sv){
+            unsigned group=x.key/1024;
+            if(!x.key || now-x.at>Window || !groups[group].fresh(now) || (group==6 && distinct))continue;
+            bool best=true;
+            auto rank=[](const SV& v){return 2*v.cn+(v.el>0);};
+            for(auto& other:sv)if(other.key==x.key && now-other.at<=Window &&
+                (rank(other)>rank(x) || (rank(other)==rank(x) && &other<&x))){best=false;break;}
+            if(best)visit(group,x.key%1024,x.az,x.el,x.cn);
+        }
+    }
+#endif
     enum Ant {Unreported,Init,Unknown,Ok,Short,Open};Ant antenna=Unreported;bool casicText=false,ubloxText=false;
     static const char* antName(Ant a){const char* n[]={"unreported","init","unknown","ok","short","open"};return n[a];}
     void note(char* const* f,unsigned n,uint32_t now){
@@ -47,7 +70,14 @@ public:
             unsigned fields=n-4;if(sys<0 || page<1 || page>pages || decl<0 || fields>17 || fields%4>1)return;
             unsigned sig=fields%4?uint8_t(f[n-1][0]):0;groups[sys].mark(now);
             for(unsigned k=4;k+3<n;k+=4){int id=decimal(f[k],999),cn=decimal(f[k+3],99);
-                if(id>0 && (cn>=0 || !*f[k+3]))save(now,sys*1024+id,sig,std::max(0,cn));}
+                if(id<=0 || (cn<0 && *f[k+3]))continue;
+                auto dest=save(now,sys*1024+id,sig,std::max(0,cn));
+                if(!dest)continue;
+#ifdef H752_GNSS_LAB
+                int el=decimal(f[k+1],90),az=decimal(f[k+2],360);
+                if(el>0 && az>=0){dest->el=el;dest->az=az;}
+#endif
+            }
         }
     }
     SkyReading sample(uint32_t now){SkyReading r;

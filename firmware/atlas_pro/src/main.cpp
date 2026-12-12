@@ -23,6 +23,7 @@
 #ifdef H752_GNSS_LAB
 #include <Preferences.h>
 #include "sky_survey.h"
+#include "flash_skyline.h"
 #endif
 #include "refresh_budget.h"
 #include "trip_screens.h"
@@ -1029,6 +1030,9 @@ void show(uint32_t now){
     if(changed || moved || status || clockChanged || heightChanged || serviceChanged)present(now);
 }
 #include "endurance_device.inc"
+#ifdef H752_GNSS_LAB
+#include "flash_skyline_device.inc"
+#endif
 }
 void setup(){
     Serial.begin(115200);bootId=esp_random();powerReport();
@@ -1104,6 +1108,9 @@ void loop(){uint32_t now=millis();if(ready){
         if(!sdChecked && now>=25000)checkCard(now);
 #ifdef H752_CODEC_PROBE
         codec.tick(now,h752::supply(battery)==h752::Supply::Usb,!testOwns && !lowPower && !ui.waiting() && !replay.active() && bench.phase==badge::Bench::Idle);
+#endif
+#ifdef H752_GNSS_LAB
+        shadowTick(millis());
 #endif
         if(testNapNext && view==View::BatteryTest){testNapNext=false;sleepNow(false,true);return;}
         if(restLater && view==View::BatteryTest && now-restAt>=60000){

@@ -11,6 +11,7 @@ class SkySurvey {
     ridebook::sky::Site site{0,0};
     uint32_t previous=0,badgeAt=0,origin=0,siteAt=0;
     bool started=false,located=false;
+    float lon=0,lat=0;
     void clock(uint32_t ms,uint32_t rx){
         int64_t gap=uint32_t(ms-badgeAt),step=uint32_t(rx-previous);
         if(!started || gap>2100000 || step>gap+5000 || gap>step+5000 || rx<previous){
@@ -28,8 +29,17 @@ public:
         double xyz[3];memcpy(xyz,p+24,sizeof(xyz));
         float x=xyz[0],y=xyz[1],z=xyz[2],r=hypotf(x,y),norm=hypotf(r,z);
         if(!(norm>6100000 && norm<6600000))return;
-        site=ridebook::sky::Site(atan2f(y,x)/ridebook::sky::Rad,atan2f(z,r*.99330562f)/ridebook::sky::Rad);
+        lon=atan2f(y,x)/ridebook::sky::Rad;lat=atan2f(z,r*.99330562f)/ridebook::sky::Rad;
+        site=ridebook::sky::Site(lon,lat);
         siteAt=rx;located=true;
+    }
+    bool reference(uint32_t ms,float& x,float& y)const{
+        if(!located || ms-badgeAt>180000 || previous-siteAt>300000-(ms-badgeAt))return false;
+        x=(lon-9.f)*(111320.f*.68072087f);y=(lat-47.1f)*111132.f;return true;
+    }
+    bool forecast(uint32_t ms,unsigned sv,const ridebook::sky::Site& observer,ridebook::sky::Bearing& b)const{
+        if(!started || ms-badgeAt>180000)return false;
+        return gps.predict(sv,(previous-origin+(ms-badgeAt))/1000,observer,b);
     }
     void channels(uint32_t ms,const uint8_t* p,unsigned n){
         if(n<8 || p[4]>32 || p[5]>p[4] || n!=8u+12*p[4] || p[6]!=0)return;

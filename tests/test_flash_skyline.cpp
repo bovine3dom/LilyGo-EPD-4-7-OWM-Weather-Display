@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile the actual field loop against a simulated receiver, UI, and flash map.
+#ifndef H752_GNSS_LAB
+#define H752_GNSS_LAB
+#endif
+#include "../firmware/atlas_pro/src/flash_skyline.h"
+#include "../firmware/atlas_pro/src/sky_survey.h"
+#include "../firmware/atlas_pro/src/nmea.h"
+#include "../firmware/atlas_pro/src/raw_flight.h"
+#include "../firmware/atlas_pro/src/field_trips.h"
+#include "../tools/ridebook/rail_radio.hpp"
+#include <cassert>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace badge {struct Bench {enum {Idle};int phase=Idle;};}
+namespace {
+badge::Bench bench;
+badge::GnssSky sky;
+badge::SkySurvey skySurvey;
+badge::Terrain relief;
+badge::FieldTrips regions;
+ridebook::RailPortals portals;
+struct {bool known=false;} gpsClock;
+struct {bool busy=false;bool occupied(){return busy;}} ui;
+struct {bool available(){return false;}} Serial1;
+struct {bool active(){return false;}} replay;
+struct {bool room(unsigned n,unsigned reserve)const{return n==129 && reserve==12000;}} rideMedia;
+uint32_t bootId=17,lastTick=0,lastFix=30000;
+bool hasFix=true,testOwns=false,tripped=false,rail=true,lowPower=false,ecoActive=false,redraw=false;
+enum class View {Rail,Endurance};View view=View::Rail;
+bool receiverBusy(){return false;}
+uint32_t micros(){static unsigned us=0;return us+=10;}
+struct Estimate {field::Pose pose;bool visible;} position;
+Estimate positionAt(uint32_t){return position;}
+std::vector<badge::FlightRow> rows;
+void flightAdd(badge::FlightRow r){rows.push_back(r);}
+#include "../firmware/atlas_pro/src/flash_skyline_device.inc"
+
+void receive(std::string text,uint32_t now){
+    badge::Nmea nmea;badge::NavFix fix;
+    uint8_t sum=0;for(auto c:text)sum^=c;
+    char end[8];snprintf(end,sizeof(end),"*%02X\r\n",sum);
+    for(auto c:"$"+text+end)nmea.feed(c,now,fix,&sky);
+}
+void directions(){
+    receive("GPGSV,1,1,03,02,46,071,15,04,22,056,,06,,,27,1",UINT32_MAX-900);
+    receive("GPGSV,1,1,01,02,46,071,33,2",UINT32_MAX-900);
+    receive("GNGSV,1,1,01,02,46,071,33",UINT32_MAX-900);
+    unsigned seen=0;
+    sky.directions(60,[&](unsigned group,unsigned sv,unsigned az,unsigned el,unsigned cn){
+        assert(!group);++seen;
+        if(sv==2)assert(az==71 && el==46 && cn==33);
+        else if(sv==4)assert(az==56 && el==22 && !cn);
+        else assert(sv==6 && az==361 && !el && cn==27);
+    });
+    assert(seen==3);
+    sky.directions(1500,[](auto...){assert(false);});
+    assert(sky.sample(1500).listed==3);
+    sky={};
+}
+void ridge(){
+    badge::ElevGrid g;assert(g.alloc());g.cell=96;g.n=128;
+    badge::FlashHorizon h;
+    for(int missing:{0,1,2}){
+        h.begin(-4*96,-2*96);
+        int x,y,steps=0;
+        while(h.next(x,y)){
+            assert(++steps<=16);
+            g.x=x*g.Side;g.y=y*g.Side;
+            for(int j=0;j<=g.n;++j)for(int i=0;i<=g.n;++i)
+                g.z.get()[j*129+i]=g.y+j*96>=768?250:0;
+            h.consume(x,y,(x==-1 && (missing==1?y==0:missing==2 && y==-1))?nullptr:&g);
+        }
+        if(!missing)assert(h.valid==72 && h.angles[0]>=43 && h.angles[0]<=48 && h.angles[36]==0);
+        if(missing==1)assert(h.valid<72 && h.valid>0 && h.angles[0]==255 && h.angles[36]==0);
+        if(missing==2)assert(!h.valid && steps==1);
+    }
+    h.begin(NAN,0);assert(!h.active);
+}
+void counts(const char* out){
+    badge::FlashSkyline scan;scan.reset();
+    for(unsigned i=0;i<2;++i){
+        auto& s=scan.sites[i];s.valid=72;
+        for(int k=0;k<72;++k)s.angles[k]=((k<4 || k>68)!=bool(i))?40:0;
+    }
+    scan.add(0,20,0);scan.add(180,20,30);scan.add(360,35,28,2);scan.add(0,90,25);
+    scan.add(0,0,45);scan.add(361,25,30);scan.add(5,60,21,11);
+    assert(scan.step(relief) && scan.n==4 && scan.forecasts==1);
+    assert(scan.step(relief) && scan.result[0].clear==2 && scan.result[0].strongClear==2);
+    assert(scan.result[0].blocked==1 && scan.result[0].silentBlocked==1);
+    for(auto k:{1,3})assert(scan.result[k].strongClear==1 && scan.result[k].silentBlocked==1);
+    assert(!scan.result[2].clear && !scan.result[2].blocked);
+    badge::FlightRow r;r.tod=100;r.flags=5;r.line=0;r.chain=2500;
+    scan.pack(r,900,5700,1200,5);
+    assert(r.kind==15 && r.view==5 && r.line==0 && r.groups==1 && r.sigma==1 && r.listed==4);
+    if(out){
+        r.crc=ridebook::record_crc((uint8_t*)&r,76);
+        std::ofstream f(out,std::ios::binary);assert(f.write((char*)&r,sizeof(r)));
+    }
+}
+using Bytes=std::vector<uint8_t>;
+Bytes read(const std::string& path){
+    std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};
+}
+void binding(std::string app,const char* path){
+    auto b=read(app+"/travel.bin"),g=read(app+"/swiss.bin"),p=read(app+"/portals.bin");
+    auto base=read(app+"/terrain.bin"),detail=read(path);
+    ridebook::Timetable table;
+    assert(regions.begin(b.data(),b.size()) && regions.open(0,table,nullptr,0));
+    assert(portals.open(p.data(),p.size(),badge::mapCrc(b.data(),b.size()),badge::mapCrc(g.data(),g.size()),regions.count()));
+    assert(relief.core.open({base.data(),base.size()}) && relief.detail.open({detail.data(),detail.size()}));
+    float surface=-1,bore=-1;
+    for(float s=2500;s<regions.length(0);s+=100){
+        if(portals.at(0,s).kind==ridebook::RailPortals::Bore)bore=s;
+        if(ShadowTrial::surface(0,s) && ShadowTrial::surface(0,s-2000) && ShadowTrial::surface(0,s+2000))surface=s;
+    }
+    assert(surface>0 && bore>0);
+    position={regions.pose(0,bore,1,0,field::Coasting),true};
+    ShadowTrial check;assert(!check.start(30000));
+    position={regions.pose(0,surface,1,0,field::Coasting),true};
+    receive("GPGSV,1,1,02,02,68,071,33,04,10,056,",30000);
+    lastTick=30000;
+    ui.busy=true;check.tick(lastTick);ui.busy=false;
+    ecoActive=true;check.tick(lastTick);ecoActive=false;
+    assert(!check.pending && !check.attempted && rows.empty());
+    shadowTick(lastTick);
+    position={};sky={}; // The train moves and all signals drop before the first tile.
+    for(int i=0;i<60;++i){lastTick+=40;shadowTick(lastTick);shadowTick(lastTick+1);}
+    assert(rows.size()==1);
+    auto& r=rows.front();
+    assert(r.ms==30000 && r.tod==0 && r.flags==5 && r.listed==2 && r.view==2 && r.kind==15);
+    assert(r.quality>1 && r.quality<=24 && r.signal==72 && r.good==72 && r.used==72);
+    assert(r.date==10u*(r.quality+2) && r.station==10 && !relief.grid.cached);
+    hasFix=false;
+    receive("GPGSV,1,1,01,02,46,071,27",60000);
+    shadowTick(lastTick=60000);shadowTick(lastTick=60040);
+    assert(rows.size()==2 && rows.back().flags==0 && rows.back().x==INT32_MIN &&
+           rows.back().listed==1 && !rows.back().signal && !rows.back().quality);
+}
+}
+int main(int argc,char** argv){
+    assert(argc==3 || argc==4);
+    directions();ridge();counts(argc==4?argv[3]:nullptr);binding(argv[1],argv[2]);
+    puts("Flash sky: live directions, missing terrain, controls, frozen sample and tile scheduling passed.");
+}
