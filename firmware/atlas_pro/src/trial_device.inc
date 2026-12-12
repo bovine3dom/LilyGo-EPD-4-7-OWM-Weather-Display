@@ -103,7 +103,7 @@ void startLoad(){
     if(load==btst::TouchOff){ui.touchEnabled(false);touch.sleep();touchPaused=true;}
     trialListen(cfg.gps);if(!uartMuted)while(Serial1.available())Serial1.read();trialNmea={};listenAt=millis();
     int err=loads.start(load);trialStage.reference=loads.reference;trialStage.cpu=getCpuFrequencyMhz();
-    if(load==btst::Schedule && !scheduleLoad.start(yearStart,size_t(yearEnd-yearStart)))err=-107;
+    if(load==btst::Schedule && !scheduleLoad.start(annual.p,annual.len))err=-107;
     trialRun.result.rows[i]={};trialRun.result.rows[i].skipped=err;
     trialRun.enter(millis());clearBucket=0;redraw=true;
     if(!err)writeStage(false);

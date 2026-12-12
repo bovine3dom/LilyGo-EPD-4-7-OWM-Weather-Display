@@ -25,7 +25,8 @@ def compress(directory):
     parts['ENDS']=(directory/'endpoints.bin').read_bytes()
     parts['PLCS']=(directory/'places.bin').read_bytes()
     parts['RPLY']=(directory/'replay.bin').read_bytes()
-    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','DIDS'),('BINS','DBNS'),('F024','ZF24'),('F032','ZF32'),('RIDX','DRIX'),('PATH','DPTH'),('SCHD','ZTIM'),('ENDS','ZEND'),('PLCS','ZPLC'),('RPLY','ZRPL')]:
+    parts['YEAR']=(directory/'year.bin').read_bytes()
+    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','DIDS'),('BINS','DBNS'),('F024','ZF24'),('F032','ZF32'),('RIDX','DRIX'),('PATH','DPTH'),('SCHD','ZTIM'),('ENDS','ZEND'),('PLCS','ZPLC'),('RPLY','ZRPL'),('YEAR','ZYER')]:
         raw=parts.pop(original)
         stride={'ZVRT':8,'ZEDG':9,'DIDS':4,'DBNS':12,'DRIX':8,'DPTH':12}.get(packed,0)
         if stride:

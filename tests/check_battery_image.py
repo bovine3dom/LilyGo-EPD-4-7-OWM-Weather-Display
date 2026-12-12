@@ -37,7 +37,8 @@ def main():
     a[b'ENDS']=(directory/'endpoints.bin').read_bytes();extra=0
     a[b'PLCS']=(directory/'places.bin').read_bytes();assert a[b'PLCS'] not in app
     a[b'RPLY']=(directory/'replay.bin').read_bytes();assert a[b'RPLY'] not in app
-    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'DIDS'),(b'BINS',b'DBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'DRIX'),(b'PATH',b'DPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
+    a[b'YEAR']=(directory/'year.bin').read_bytes();assert a[b'YEAR'] not in app
+    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'DIDS'),(b'BINS',b'DBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'DRIX'),(b'PATH',b'DPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL'),(b'YEAR',b'ZYER')):
         tag={b'VERT':b'DVRT',b'EDGE':b'DEDG'}.get(old)
         if tag in b:new=tag
         if old==b'VERT' and b'CVRT' in b:new=b'CVRT'
@@ -56,14 +57,14 @@ def main():
             b[old]=bytes(v)
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
-    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','heights','portals','swiss','year','zones_flash','scenic','lakes','terrain','close')]):
+    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','heights','portals','swiss','zones_flash','scenic','lakes','terrain','close')]):
         assert app.count(blob)==1
     partition=(build/'partitions.bin').read_bytes()
     entries=[struct.unpack_from('<HBBII16sI',partition,i) for i in range(0,len(partition)-31,32) if partition[i:i+2]==b'\xaa\x50']
     byname={name.rstrip(b'\0'):(offset,size) for _,_,_,offset,size,name,_ in entries}
     assert byname[b'nvs']==(0x9000,0x5000) and byname[b'app0']==(0x10000,0x640000) and byname[b'app1']==(0x650000,0x640000)
     assert byname[b'spiffs']==(0xc90000,0x360000)
-    print(f'{len(a)} source sections verified. Net flash saving {len(full)+sum(len(a[k]) for k in (b"PLCS",b"ENDS",b"RPLY"))-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
+    print(f'{len(a)} source sections verified. Net flash saving {len(full)+sum(len(a[k]) for k in (b"PLCS",b"ENDS",b"RPLY",b"YEAR"))-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
     print(f'Image {len(app):,} B; {0x640000-len(app):,} B free; sha256 {hashlib.sha256(app).hexdigest()}')
     print(f'Partitions sha256 {hashlib.sha256(partition).hexdigest()}')
 

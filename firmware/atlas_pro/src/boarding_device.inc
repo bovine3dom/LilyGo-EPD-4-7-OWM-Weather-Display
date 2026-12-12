@@ -7,7 +7,7 @@ void boardingInput(badge::Target target,uint32_t now){
     auto open=[&](View v){s.open(v);selectView(v);};
     auto scan=[&](View v){
         if(!s.observed)s.observed=uint32_t(time(nullptr));
-        d.scan(yearStart,size_t(yearEnd-yearStart),s.start,s.end,s.observed,s.relation);
+        d.scan(annual.p,annual.len,s.start,s.end,s.observed,s.relation);
         open(v);
     };
     switch(target.tap){

@@ -19,10 +19,14 @@ static Part section(const std::vector<uint8_t>& raw,const char* tag){
     assert(false);return {};
 }
 int main(int argc,char** argv){
-    assert(argc==2);std::ifstream f(argv[1],std::ios::binary);assert(f);
+    assert(argc==3);std::ifstream f(argv[1],std::ios::binary);assert(f);
     std::vector<uint8_t> b{std::istreambuf_iterator<char>(f),{}};
     auto v=section(b,"VERT"),e=section(b,"EDGE"),bins=section(b,"BINS"),refs=section(b,"EIDS");
     Book map;assert(map.begin());
+    auto year=map.annualTimetable();
+    std::ifstream annual(argv[2],std::ios::binary);assert(annual);
+    std::vector<uint8_t> expected{std::istreambuf_iterator<char>(annual),{}};
+    assert(year.p && year.len==expected.size() && !memcmp(year.p,expected.data(),year.len));
     size_t n=v.len/8,m=e.len/9,visited=0;
     assert(n>0 && m>32768 && n<=65536 && m<=65536 && m*2>65535);
     std::vector<std::vector<unsigned>> adjacency(n);

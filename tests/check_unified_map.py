@@ -22,7 +22,7 @@ def run(tmp,edition=None):
         subprocess.run([exe,*argv],check=True)
     if edition:
         test('europe','test_europe_badge.cpp',[edition,tmp,APP],['-Itests/atlas_sd','-lcrypto'])
-    test('pilot-index','test_pilot_index.cpp',[APP/'book.bin'])
+    test('pilot-index','test_pilot_index.cpp',[APP/'book.bin',APP/'year.bin'])
     test('boarding','test_boarding.cpp',[APP,tmp])
     test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
     test('zones','test_world_clock.cpp',[APP/'zones.bin',APP/'zones_flash.bin'])

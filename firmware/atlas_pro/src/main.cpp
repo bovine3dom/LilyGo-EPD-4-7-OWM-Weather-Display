@@ -105,7 +105,7 @@ bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
 badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop();
 h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 badge::BootTap boot;badge::PanelTouch touch;badge::PanelUI ui(screen,touch);badge::LightLevel light;
-extern const uint8_t yearStart[] asm("_binary_year_bin_start"),yearEnd[] asm("_binary_year_bin_end");
+badge::Part annual;
 extern const uint8_t zoneStart[] asm("_binary_zones_flash_bin_start"),zoneEnd[] asm("_binary_zones_flash_bin_end");
 badge::GpsClock gpsClock;badge::WorldZones zones;badge::ZoneLatch zone;bool clockReported=false;
 #ifdef H752_CODEC_PROBE
@@ -505,7 +505,7 @@ void clearSource(uint32_t now){
     hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
     current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();
 }
-bool switchLine(int line){if(!regions.open(line,timetable,yearStart,size_t(yearEnd-yearStart)))return false;timetable.otherName=otherStation;return true;}
+bool switchLine(int line){if(!regions.open(line,timetable,annual.p,annual.len))return false;timetable.otherName=otherStation;return true;}
 void toggleReplay(uint32_t now){
     if(!replay.available())return;
     if(!replay.active()){
@@ -555,7 +555,7 @@ void scanTrains(uint32_t now,unsigned& sheet,bool first=false){
         if(cardPicker){++pickerEdition;sheet=0;return;}
     }
     ++pickerEdition;if(!triedEnds){triedEnds=true;auto p=book.serviceEnds();if(!ends.open(p.p,p.len))Serial.println("RIDE service endpoints unavailable");}
-    picker.update(regions,book,yearStart,size_t(yearEnd-yearStart),ends,sightings,timetable,trip,now,sheet,first,riderBetweenTables());
+    picker.update(regions,book,annual.p,annual.len,ends,sightings,timetable,trip,now,sheet,first,riderBetweenTables());
     junctionCount=picker.sections>1 && picker.complete?int(picker.list.total):-1;flightChoices(now,true);
 }
 bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
@@ -563,7 +563,7 @@ bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     if(key.run<0){if(!manual)return false;trip.hint={};through.n=0;++trip.revision;bool ok=trip.useTrain(timetable,key,now);flightEvent(now,4);return ok;}
     if(train.line==cur && manual && trip.useTrain(timetable,key,now)){through.n=0;flightEvent(now,4);return true;}
     badge::FieldTrips::Table scratch;const ridebook::Timetable* tt=&timetable;
-    if(train.line!=cur){if(!regions.inspect(train.line,scratch,yearStart,size_t(yearEnd-yearStart)))return false;tt=&scratch.tt;}
+    if(train.line!=cur){if(!regions.inspect(train.line,scratch,annual.p,annual.len))return false;tt=&scratch.tt;}
     auto q=badge::JunctionPicker::query(regions,book,sightings,train.line,*tt,trip,now);
     auto list=tt->match(q.events,q.trail,q.p,q.native?trip.service:ridebook::Service{}, {},key);
     if(!q.p.utc || !list.includes || q.p.utc!=sightings.last.utc)return false;
@@ -815,7 +815,7 @@ void accept(const badge::NavFix& r,uint32_t now){
         if(wanted!=pendingLine){pendingLine=wanted;lineVotes=0;voteAt=now-300;}
         if(now-voteAt>=300){++lineVotes;voteAt=now;}
         if((!hasFix || lineVotes>=2) && trip.selected.run>=0)through.take(timetable,trip.selected,places);
-        if((!hasFix || lineVotes>=2) && regions.open(wanted,timetable,yearStart,size_t(yearEnd-yearStart))){
+        if((!hasFix || lineVotes>=2) && regions.open(wanted,timetable,annual.p,annual.len)){
             timetable.otherName=otherStation;trip.changeLine();radioTrack={};anchor={};strip.reset();probe={};contender={};junctionCount=-1;lineVotes=0;pendingLine=-3;
             throughAt=now-3000;here=supported.line==wanted?supported:regions.on(wanted,raw,unit,r.speed,0,r.speed<=2?260:175);
             Serial.printf("RIDE field line=%d %s stations=%u\n",wanted,regions.title(wanted),timetable.stations);
@@ -1120,7 +1120,8 @@ void setup(){
 #endif
     bootRadioStage("uart-open");
     if(!book.begin() || !(base=(uint8_t*)ps_malloc(field::Plane)) || !(frame=(uint8_t*)ps_malloc(field::Plane))){Serial.println("ATLAS portrait allocation/pack failure");return;}
-    if(timetable.load(yearStart,size_t(yearEnd-yearStart)))Serial.printf("RIDE full edition through UTC %u; offline weekday profiles ready\n",timetable.until-1);
+    annual=book.annualTimetable();
+    if(timetable.load(annual.p,annual.len))Serial.printf("RIDE full edition through UTC %u; offline weekday profiles ready\n",timetable.until-1);
     else{auto table=book.diagnostic("SCHD");if(!timetable.load(table.p,table.len))Serial.println("RIDE timetable unavailable");}
     if(!swiss.begin(swissStart,size_t(swissEnd-swissStart))){Serial.println("MAP rail pack unavailable");return;}
     else Serial.printf("MAP CH ready nodes=%u edges=%u relief_m=%u psram_free=%u\n",swiss.nodeCount(),swiss.edgeCount(),swiss.cellSize(),ESP.getFreePsram());
