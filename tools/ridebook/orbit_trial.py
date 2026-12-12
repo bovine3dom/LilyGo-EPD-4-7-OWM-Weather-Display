@@ -113,7 +113,7 @@ def clearance(lines, skyline):
     return np.degrees(np.arcsin(np.clip(up, -1, 1))) - skyline[cells]
 
 
-def trial(folder, profiles=None):
+def trial(folder, profiles=None, export_final=None):
     manifest = json.loads((folder/'orbits.json').read_bytes())
     def get(name):
         if Path(name).name != name:
@@ -162,6 +162,11 @@ def trial(folder, profiles=None):
             lost, clear, extra, predicted = map(int, np.sum(shadow[age], axis=0))
             row.update(false_block_pct=pct(lost, clear), false_clear_pct=pct(extra, predicted))
         rows.append(row)
+    if export_final is not None:
+        # Fixed 32-slot GPS epochs, including unavailable PRNs as NaNs, for the firmware skyline replay.
+        with export_final.open('xb') as f:
+            for day in DATES:
+                days[day].astype('<f4').tofile(f)
     return dict(days=len(days), sites=list(SITES), ages=rows)
 
 
@@ -169,10 +174,11 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
     p.add_argument('--profiles', type=Path, help='local JSON object: site name to 72 terrain angles')
+    p.add_argument('--export-final', type=Path, help='write ECEF metres to a new file for check_flash_skyline')
     args = p.parse_args()
     profiles = None
     if args.profiles:
         profiles = {k:np.asarray(v, dtype=float) for k,v in json.loads(args.profiles.read_bytes()).items()}
         if any(a.shape != (72,) or not np.all((0 <= a) & (a <= 90)) for a in profiles.values()):
             p.error('supply complete sky profiles')
-    print(json.dumps(trial(args.folder, profiles), indent=2, allow_nan=False))
+    print(json.dumps(trial(args.folder, profiles, args.export_final), indent=2, allow_nan=False))
