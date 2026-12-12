@@ -7,24 +7,9 @@ from pathlib import Path
 import struct
 import zlib
 
-from field_alignment import RailPath, field_index
+from field_alignment import field_index, pilot_path
 from line_pace import index, limits, pack, unpack
 from tunnel_windows import ROOT
-
-
-def pilot_path(book):
-    b = book.read_bytes()
-    magic, version, count = struct.unpack_from('<4sHH', b)
-    if (magic, version) == (b'FATL', 1):
-        for tag, start, size, crc in struct.iter_unpack('<4sIII', b[8:8+16*count]):
-            if tag != b'PATH':
-                continue
-            path = b[start:start+size]
-            if len(path) != size or zlib.crc32(path) != crc:
-                break
-            pts = [(round(x), round(y), d) for x, y, d in struct.iter_unpack('<fff', path)]
-            return RailPath('Zürich-Chur', pts), crc
-    raise ValueError('pilot route')
 
 
 def pilot_rates(path, source):
