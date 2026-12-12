@@ -57,6 +57,8 @@ A second check used the [real Gotthard recording](field-gnss.md) from 11 Decembe
 
 ## Check terrain against the sky
 
+See the [GPS forecast trials](sky-forecast.md) for historical orbit errors, the two-bearing test and the European rail horizons.
+
 The optional terrain check samples the scheduled surface route every 15 seconds. It computes a horizon every 5 degrees from terrain 270 m to 15 km away. It uses the local surface height plus two metres. The sky fraction measures solid angle above this horizon. The carriage, nearby buildings and the antenna pattern can reduce reception further.
 
 The common outbound pattern had a median visible sky fraction of **72.5%** on mapped surface track. The lowest sample was **57.9%** near the long tunnel. These are terrain estimates. Satellite counts also depend on time and direction.
