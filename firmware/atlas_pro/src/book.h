@@ -36,7 +36,25 @@ template<class Chain,class XY> Location alongRail(unsigned n,Chain chain,XY poin
 }
 class Book {
     Part vert,edges,bins,refs,proj,route,pages,images,font,demo,ridx,schedule,face24,face32;
-    uint32_t *offsets=nullptr,*adj=nullptr;uint8_t* routeBits=nullptr;
+    uint32_t *offsets=nullptr,*adj=nullptr;
+    uint16_t* adj16=nullptr;uint8_t* routeBits=nullptr;
+    // Only call for a writable, expanded section. The offset directory stays 32-bit.
+    // EDGE contains two node IDs and a flag byte. EIDS contains one edge ID.
+    static bool packIds(Part& part,unsigned stride,unsigned limit){
+        auto raw=const_cast<uint8_t*>(part.p);
+        size_t used=0;
+        for(size_t at=0;at<part.len;at+=stride){
+            for(unsigned k=0;k<stride/4;++k){
+                uint32_t id=val<uint32_t>(raw+at+4*k);
+                if(id>=limit || id>UINT16_MAX)return false;
+                uint16_t compact=uint16_t(id);
+                memcpy(raw+used,&compact,2);used+=2;
+            }
+            if(stride==9)raw[used++]=raw[at+8];
+        }
+        auto small=static_cast<uint8_t*>(ps_realloc(raw,used));
+        part={small?small:raw,used};return true;
+    }
     Part section(const char* tag){
         size_t bytes=size_t(book_end-book_start);if(bytes<8)return {};unsigned n=val<uint16_t>(book_start+6);
         if(bytes<8+16*n || memcmp(book_start,"FATL\1\0",6))return {};
@@ -70,9 +88,19 @@ public:
         route=lookup("PATH","ZPTH",150000);pages=section("PRT2");images=section("IMGS");font=section("FONT");demo=section("DEMO");ridx=lookup("RIDX","ZRIX",150000);
         size_t n=vert.len/8,m=edges.len/9;
         if(!n || !m || !bins.len || !refs.len || route.len<24 || bool(pages.len)!=bool(images.len) || pages.len%sizeof(Page) || ridx.len/8+1!=route.len/12 || font.len!=95*16 || demo.len!=4 || proj.len!=32)return false;
-        offsets=(uint32_t*)ps_calloc(n+1,4);adj=(uint32_t*)ps_malloc(2*m*4);auto fill=(uint32_t*)ps_malloc(n*4);
+        if(vert.len%8 || edges.len%9 || bins.len%12 || refs.len%4 || ridx.len%8)return false;
+        for(size_t i=0;i<bins.len;i+=12){
+            size_t a=val<uint32_t>(bins.p+i+4),z=val<uint32_t>(bins.p+i+8);
+            if(a>refs.len/4 || z>refs.len/4-a)return false;
+        }
+        // The small pilot graph coexists with the national railway. Preserve larger and flash-backed books.
+        bool compact=n<=65536 && m<=65536 && !section("EDGE").p && !section("EIDS").p;
+        if(compact && (!packIds(edges,9,n) || !packIds(refs,4,m)))return false;
+        if(compact)adj16=(uint16_t*)ps_malloc(2*m*2);
+        else adj=(uint32_t*)ps_malloc(2*m*4);
+        offsets=(uint32_t*)ps_calloc(n+1,4);auto fill=(uint32_t*)ps_malloc(n*4);
         routeBits=(uint8_t*)ps_calloc((m+7)/8,1);
-        if(!offsets || !adj || !fill || !routeBits){free(fill);return false;}
+        if(!offsets || (!adj && !adj16) || !fill || !routeBits){free(fill);return false;}
         for(size_t i=0;i<ridx.len;i+=8){
             unsigned id=val<uint32_t>(ridx.p+i),pos=val<uint32_t>(ridx.p+i+4);
             if(id>=m || pos>=route.len/12-1){free(fill);return false;}routeBits[id/8]|=1<<(id%8);
@@ -80,12 +108,18 @@ public:
         for(size_t i=0;i<m;++i){auto e=edge(i);if(unsigned(e.a)>=n || unsigned(e.b)>=n){free(fill);return false;}++offsets[e.a+1];++offsets[e.b+1];}
         for(size_t i=1;i<=n;++i)offsets[i]+=offsets[i-1];
         memcpy(fill,offsets,n*4);
-        for(size_t i=0;i<m;++i){auto e=edge(i);adj[fill[e.a]++]=i;adj[fill[e.b]++]=i;}free(fill);return true;
+        for(size_t i=0;i<m;++i){auto e=edge(i);
+            if(adj16){adj16[fill[e.a]++]=uint16_t(i);adj16[fill[e.b]++]=uint16_t(i);}
+            else{adj[fill[e.a]++]=i;adj[fill[e.b]++]=i;}}
+        free(fill);return true;
     }
     bool onRoute(int id) const{return routeBits[id/8]&(1<<(id%8));}
     field::V node(int i) const{auto p=vert.p+8*i;return {float(val<int32_t>(p)),float(val<int32_t>(p+4))};}
-    field::Edge edge(int i) const{auto p=edges.p+9*i;return {int(val<uint32_t>(p)),int(val<uint32_t>(p+4)),p[8]};}
-    template<class F> void incident(int n,F f) const{for(auto j=offsets[n];j<offsets[n+1];++j)f(adj[j]);}
+    field::Edge edge(int i) const{
+        if(adj16){auto p=edges.p+5*i;return {int(val<uint16_t>(p)),int(val<uint16_t>(p+2)),p[4]};}
+        auto p=edges.p+9*i;return {int(val<uint32_t>(p)),int(val<uint32_t>(p+4)),p[8]};
+    }
+    template<class F> void incident(int n,F f) const{for(auto j=offsets[n];j<offsets[n+1];++j)f(adj16?adj16[j]:adj[j]);}
     template<class F> void nearby(field::V p,float r,F f) const{
         for(int x=floorf((p.x-r)/512);x<=floorf((p.x+r)/512);++x)for(int y=floorf((p.y-r)/512);y<=floorf((p.y+r)/512);++y){
             int l=0,h=bins.len/12;while(l<h){int mid=(l+h)/2;auto q=bins.p+12*mid;
@@ -93,7 +127,8 @@ public:
             if(l==int(bins.len/12))continue;
             auto q=bins.p+12*l;
             if(val<int16_t>(q)!=x || val<int16_t>(q+2)!=y)continue;
-            unsigned start=val<uint32_t>(q+4),n=val<uint32_t>(q+8);for(unsigned j=start;j<start+n;++j)f(val<uint32_t>(refs.p+4*j));
+            unsigned start=val<uint32_t>(q+4),n=val<uint32_t>(q+8);
+            for(unsigned j=start;j<start+n;++j)f(adj16?val<uint16_t>(refs.p+2*j):val<uint32_t>(refs.p+4*j));
         }
     }
     field::V project(double lon,double lat) const{return {float((lon-val<double>(proj.p))*val<double>(proj.p+16)),float((lat-val<double>(proj.p+8))*val<double>(proj.p+24))};}

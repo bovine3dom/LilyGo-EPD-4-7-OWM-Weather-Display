@@ -24,7 +24,9 @@ struct ElevGrid {
     bool alloc(){if(!in)in.reset((uint8_t*)ps_malloc(40000));if(!raw)raw.reset((uint8_t*)ps_malloc(2*Max));
         if(!z)z.reset((int16_t*)ps_malloc(2*Max));
         if(!tones)tones.reset((uint8_t*)ps_malloc(Max));
-        return in && raw && z && tones;}
+        if(in && raw && z && tones)return true;
+        // A failed tile allocation must release its share of the renderer and logger budget.
+        in.reset();raw.reset();z.reset();tones.reset();cached=nullptr;return false;}
     int height(int i,int j)const{return z.get()[j*(n+1)+i];} // in four-metre units; INT16_MIN = no data
     int tone(int i,int j){
         unsigned at=j*n+i;auto& v=tones.get()[at];if(v)return v-1;
