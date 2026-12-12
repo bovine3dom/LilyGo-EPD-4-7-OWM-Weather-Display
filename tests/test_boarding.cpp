@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/boarding_screen.h"
 #include <zlib.h>
+#include "../tools/ridebook/rail_fusion.hpp"
+#include "../firmware/atlas_pro/src/trip_strip.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -57,6 +59,28 @@ int main(int argc,char** argv){
     assert(menu.n && !strcmp(menu.rows[0].train,"LIX 2930"));
     auto express=menu.rows[0];assert(express.dep==dep+64*60 && express.arr==dep+172*60);
     assert(lines.open(express.line,tt,nullptr,0));auto br=tt.plan(express.key);
+    // Giswil: last fix at 15:35:22, 159 m from the station reference, no settled visit.
+    // The projected offset below reproduces the observed -105 s prediction on the departing leg.
+    auto g=br.stop(3);assert(g.id==8508312 && br.dep(3)-br.arr(3)==120);
+    const auto utc=uint32_t(br.arr(3)+22),tick=UINT32_MAX-20000;
+    ridebook::RideSession rider;rider.started=true;rider.selected=express.key;rider.lastUtc=utc;rider.lastAt=tick;
+    ridebook::TunnelAnchor fix{{utc,g.chain+149,1,0},tick,0,0,1.8f,18};
+    rider.position=rider.compared=fix.fix;
+    ridebook::RailFusion bank;
+    auto at=[&](uint32_t ms){return bank.at(tt,rider,fix,tick+ms).point;};
+    auto first=bank.at(tt,rider,fix,tick+6100);char footer[66];
+    badge::TripStrip{}.format(footer,rider,tt,tick+6100,&first.point);
+    std::cout<<"Giswil at +6.1 s: marker "<<first.point.speed<<" m/s, wait weight "<<first.departure.waiting<<", "<<footer<<"\n";
+    assert(first.departure.waiting>.99f && first.speedKnown && strstr(footer,"15:43  ~on time"));
+    for(unsigned t:{0u,6100u,40000u,97000u,97999u}){
+        auto current=bank.at(tt,rider,fix,tick+t);auto f=current.point;
+        assert(current.departure.waiting==first.departure.waiting && current.speedKnown);
+        assert(f.ok && f.platform && f.atStation==g.id && f.chain==fix.fix.chain && !f.speed && f.delay==0);
+        assert(f.next==4 && !bank.ahead(tt,rider,fix,tick+t,97999-t).speed);
+    }
+    assert(!at(98000).speed && at(108000).speed>0 && at(108000).chain>fix.fix.chain);
+    assert(at(458000).platform && at(458000).atStation==br.stop(4).id);
+    assert(!rider.events.n && !rider.meter.visit_count && !rider.meter.visit_ms);
     auto turning=boarding::projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
     assert(boarding::projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);

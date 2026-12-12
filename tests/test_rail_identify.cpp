@@ -125,6 +125,41 @@ static void sharedStops(){
     assert(s.service.candidates==18 && !s.coast.n && !scheduleCoast(crowded.tt,s,a,a.at+45000).ok);
     s=before(twins.tt);s.changeLine();assert(!at(45).ok && !s.coast.n);
 }
+static void departureEvidence(){
+    Pack p({{Local},{Request},{Approx},{Passing},{Express},{Reverse}});
+    auto plan=[&](int run){return p.tt.plan({run,Date});};
+    auto q=plan(0);auto t=uint32_t(q.dep(1)-90);
+    RideSession s;s.started=true;s.selected={0,Date};s.lastUtc=t;
+    TunnelAnchor a{{t,5150,1},tick(20),0,0,20,6};
+    auto infer=[&](const TunnelAnchor& x){return RailFusion{}.at(p.tt,s,x,x.at+20000);};
+    auto single=infer(a);
+    assert(single.departure.call==1 && single.departure.waiting>.9f && single.point.platform);
+    assert(single.point.chain==a.fix.chain && single.positionSpread>50); // The moving path still contributes.
+    auto motion=a;motion.paceFrom={t-15,5005,1};
+    auto moving=infer(motion);
+    assert(moving.departure.waiting<.5f && !moving.point.platform && moving.point.chain>a.fix.chain);
+    assert(!moving.speedKnown && moving.positionSpread>single.positionSpread);
+    auto coarse=motion;coarse.sigma=60;
+    assert(infer(coarse).point.platform);
+    for(auto invalid:{Position{t-15,5005,-1},Position{t-121,5005,1},Position{t,5005,1},
+                      Position{t-15,4900,1},Position{t-15,5005,1,12}}){
+        auto x=a;x.paceFrom=invalid;assert(infer(x).departure.waiting==single.departure.waiting);
+    }
+    auto beyond=a;beyond.fix.chain+=750;
+    assert(!infer(beyond).point.platform);
+    auto due=a;due.fix.utc+=90;
+    assert(infer(due).departure.call<0 && !infer(due).point.platform);
+    for(int k:{1,2,3,4})assert(departureBelief(plan(k),a.fix,a.mps,a.sigma,{},0).call<0);
+    auto usual=q;usual.typical=true;assert(!departureRule(usual,1).utc && !departureRule(q,2).utc);
+    auto reverse=plan(5);TunnelAnchor b{{uint32_t(reverse.dep(0)-90),9850,-1},123,0,0,NAN,6};
+    assert(forecast(reverse,b,20123).platform && forecast(reverse,b,100123).chain<b.fix.chain);
+    // A real departure supersedes the prior, including when the service is only a guess.
+    assert(s.events.add({12,t-1,true}));assert(scheduleCoast(p.tt,s,a,a.at+20000).speed>0);
+    s.selected={};s.service.guess={0,Date};
+    auto observed=infer(a);
+    assert(observed.departure.waiting<.01f && observed.point.speed>0);
+    assert(!s.meter.visit_count && s.events.n==1);
+}
 static void fusedMotion(){
     Pack p({{Local},{Express,36060}});RideSession s;for(int t=0;t<=20;++t)fix(s,p.tt,t);
     TunnelAnchor a{s.position,tick(20),0,0,100/3.6f};RailFusion bank;
@@ -156,4 +191,4 @@ static void fusedMotion(){
     auto end=expressBank.at(fast.tt,expressRide,entry,800123);
     assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread>2000 && !innovation(end,25000,6,1,0).ok);
 }
-int main(){fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+int main(){departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

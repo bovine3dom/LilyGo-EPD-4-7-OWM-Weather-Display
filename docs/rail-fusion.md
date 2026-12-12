@@ -15,6 +15,21 @@ Use one display train: the rider's choice, the identified service, or the best s
 
 The [implementation](../tools/ridebook/rail_fusion.hpp) keeps up to 16 candidate models. It fits delay from the measured ride history when the anchor or candidate list changes. Once per second it checks the spread; between checks it evaluates the chosen trajectory at display time. Repainting, sleeping, or reading the predicted position supplies no new measurement. The weights and uncertainty limits are engineering settings. They need calibration on independent journeys.
 
+### Compare movement with a published departure
+
+For each dated train, compare two possible states at the last fix. The train can be at the platform or on the next leg. A platform can extend past its station reference. A position past that reference alone gives weak evidence for movement.
+
+The [evidence model](../tools/ridebook/rail_belief.hpp) adds log odds. These initial settings need calibration:
+
+- Before a regular published departure, give waiting odds of 1,000:1. Apply this time limit to future stops and to the fast side of the timing range. Estimated times, passing points and request stops have separate rules.
+- Compare the distance along the track with the combined uncertainty of the fix and platform position. Use 120 m for the platform standard deviation.
+- Limit the evidence from one speed sample to 30:1. Compare two positions on the outgoing leg over 15–120 seconds of continuous movement. Use the stronger of these two measurements. They share receiver data.
+- Give an open measured visit a weight of 100:1 for waiting. Give a measured departure a weight of 100,000:1 for movement.
+
+Show the more likely path. Include the difference between both paths in the position and speed uncertainty. Keep the weights fixed until new evidence arrives. In the `FUSION` log, `anchor_call` is the zero-based stop index and `anchor_wait` is the waiting weight at the fix. An index of −1 means the time limit was inactive.
+
+The [Giswil replay](../tests/test_boarding.cpp) uses the LIX 2930 timetable and the observed signal loss at 15:35:22. A test position 149 m past the station reference reproduces the former forecast of arrival 105 seconds early. The new forecast holds that position until 15:37. It gives Kaiserstuhl OW an arrival of 15:43. Only measured visits supply dwell statistics.
+
 ## Put the marker on the railway
 
 Keep these inputs separate: timed GPS observations and their accuracy, measured Doppler speed, measured station stops, receiver signal transitions, published tracks and timetables, and the rider's service selection. The previous estimate summarizes earlier inputs. Use it to predict the next state once. Each screen refresh reads that state. It supplies zero new evidence.

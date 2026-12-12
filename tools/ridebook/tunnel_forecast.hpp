@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "ride_session.hpp"
+#include "rail_belief.hpp"
 #include "leg_speed.hpp"
 namespace ridebook {
 // Only receiver measurements create anchors. Forecasts are for the display.
@@ -27,19 +27,21 @@ inline int dwell(const RunPlan& q,unsigned i){
     if(i+1==q.n || q.flags(i)&2)return 0;
     int printed=int(q.dep(i)-q.arr(i));return printed?printed:(q.flags(i)&4)?0:60;
 }
-inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag=NAN,float pace=NAN){
+// An explicit start compares waiting at a call with running on its outbound leg.
+inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
+                              int start,bool waiting,float advance=0){
     Forecast out;
     if(q.n<2 || !a.fix.utc || !q.active(a.fix.utc) || q.typical || !std::isfinite(a.fix.chain) || a.mps<0)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
     if((a.fix.dir && a.fix.dir!=dir) || dir*(s-q.stop(0).chain)<-85 || dir*(s-q.stop(q.n-1).chain)>85)return out;
-    int i=-1;bool platform=false;
-    for(unsigned j=0;j<q.n;++j){
+    int i=start;bool platform=waiting;
+    for(unsigned j=0;start<0 && j<q.n;++j){
         if(a.mps<1 && !(q.flags(j)&2) && (a.station==q.stop(j).id || (!a.station && fabsf(s-q.stop(j).chain)<=65))){
             i=j;platform=true;s=q.stop(j).chain;break;}
         if(dir*(s-q.stop(j).chain)>=0)i=j;
     }
-    if(i<0 || (a.mps<1 && !platform) || (a.fix.stationOnly && !platform))return out;
-    float t=(now-a.at)*.001f,used=0;
+    if(i<0 || (start<0 && a.mps<1 && !platform) || (a.fix.stationOnly && !platform))return out;
+    float t=(now-a.at)/1000.f,used=0;
     bool firstLeg=true;
     auto arrival=[&](unsigned next,float eta){
         // Report the next passenger call. A timing point can end a leg without a dwell.
@@ -51,13 +53,15 @@ inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,flo
         if(unsigned(i+1)==q.n){arrival(i,used);return out;}
         bool launch=platform;
         if(platform){
-            float remaining=float(std::max(0,dwell(q,i)-int(used==0 && a.station==q.stop(i).id?a.observed:0)));
-            if(!(q.flags(i)&6))remaining=std::max(remaining,float(q.dep(i)-a.fix.utc)-used);
-            // An old delay estimate can refine a departure inside the dwell window. A fresh
-            // platform observation bounds that window, even if the train has made up time.
-            if(firstLeg && !a.station && !a.observed && std::isfinite(lag) && q.dep(i)>q.arr(i)){
-                float expected=float(q.dep(i)-a.fix.utc)+lag;
-                remaining=std::max(float(std::max<int64_t>(0,q.dep(i)-a.fix.utc)),std::clamp(expected,0.f,float(dwell(q,i))));}
+            float length=dwell(q,i),observed=firstLeg && a.station==q.stop(i).id?a.observed:0;
+            float remaining=std::max(0.f,length-observed);
+            // A fix during a stop gives a presence time. The arrival could be earlier.
+            if(firstLeg && !a.station && !a.observed && (waiting || (std::isfinite(lag) && q.dep(i)>q.arr(i)))){
+                float expected=float(q.dep(i)-a.fix.utc)+(std::isfinite(lag)?lag:0);
+                remaining=std::clamp(expected,0.f,length);
+            }
+            // The fast side of the timing envelope advances the train, while UTC stays fixed.
+            remaining=std::max(remaining,departureRule(q,i).remaining(a.fix.utc,used-advance));
             if(t<used+remaining){arrival(i+1,used+remaining+float(q.arr(i+1)-q.dep(i)));return out;}
             used+=remaining;platform=false;
         }
@@ -68,7 +72,7 @@ inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,flo
         LegSpeed running(mean,a.mps,pace);float dur=anchored?running.timeTo(distance):float(runtime);
         firstLeg=false;
         if(t<used+dur){
-            float dt=t-used;auto p=anchored?running.at(dt):fullLeg(span,dur,dt,launch,!(q.flags(i+1)&2));
+            float dt=t-used;auto p=anchored?running.at(dt):fullLeg(distance,dur,dt,launch,!(q.flags(i+1)&2));
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
             out.speed=p.mps;out.scheduleMps=anchored?mean:p.mps;
             arrival(i+1,used+dur);return out;
@@ -77,15 +81,20 @@ inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,flo
     }
     return {};
 }
+inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag=NAN,float pace=NAN,
+                         const RideSession* ride=nullptr){
+    auto start=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,ride);
+    return forecastPhase(q,a,now,lag,pace,start.call,start.held());
+}
 inline Forecast scheduleCoast(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now){
     if(!a.fix.utc)return {};
     auto ref=ride.reference(); // A pin, a confirmed run, or a single survivor supported by movement.
-    if(ref.run>=0)return forecast(tt.plan(ref),a,now);
+    if(ref.run>=0)return forecast(tt.plan(ref),a,now,NAN,NAN,&ride);
     auto& set=ride.coast;
     if(set.n<2 || set.n!=ride.service.candidates || (!a.fix.dir && !a.station))return {};
     Forecast first;uint32_t next=0;float low=INFINITY,high=-INFINITY,slow=INFINITY,fast=0;
     for(unsigned j=0;j<set.n;++j){
-        auto q=tt.plan(set.keys[j]);auto f=forecast(q,a,now);
+        auto q=tt.plan(set.keys[j]);auto f=forecast(q,a,now,NAN,NAN,&ride);
         if(!f.ok || f.next<0)return {};
         auto call=q.stop(f.next).id;
         if(!j){first=f;next=call;}
