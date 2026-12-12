@@ -651,6 +651,7 @@ bool touchInput(uint32_t now){
     redraw=true;
     if(a.from!=(splash?View::Sources:view))return true;
     if(a.kind==badge::UiAction::Home){nav.home();changedView();return true;}
+    if(a.edits){stationSearch.edit(view,a.keys,a.edits);nav.sheet=0;return true;}
     if(badge::searchView(view) || a.target.tap==badge::Tap::Find){boardingInput(a.target,now);return true;}
     if(a.kind==badge::UiAction::S3){
         if(view==View::Trains && a.duration<badge::Navigation::Hold){nav.sheet=a.target.i;changedView();}

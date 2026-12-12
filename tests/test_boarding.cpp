@@ -31,6 +31,16 @@ int main(int argc,char** argv){
     constexpr uint32_t dep=1797080520;
     auto scan=[&](unsigned start,unsigned end,uint32_t now){menu.scan(pilot.data(),pilot.size(),start,end,now);assert(menu.complete);};
     boarding::Screen screen(lines,sites);screen.start=eng;WorldZones zones;
+    // One batch can contain duplicate letters, corrections and spaces.
+    {boarding::Screen input(lines,sites);input.open(View::Board);
+        std::vector<uint8_t> batch;
+        for(char key:std::string("arth gg<oldau")){
+            auto pos=strchr(input.Letters,key);
+            batch.push_back(pos?pos-input.Letters:27);
+        }
+        input.edit(View::Board,batch.data(),batch.size());
+        assert(!strcmp(input.text,"arth goldau") && input.found && input.hits[0]==find("arthgold"));
+    }
     auto z=bytes(app+"zones.bin");unsigned long size=val<uint32_t>(z.data()+4);std::vector<uint8_t> data(size);
     assert(uncompress(data.data(),&size,z.data()+8,z.size()-8)==Z_OK && zones.begin(data.data(),size));
     strcpy(screen.text,"121220261402");assert(screen.clockUTC(zones)==dep);

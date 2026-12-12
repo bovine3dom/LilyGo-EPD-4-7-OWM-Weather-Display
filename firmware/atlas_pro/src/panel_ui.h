@@ -12,16 +12,17 @@ class PanelUI {
     EPD_Painter1bit& glass;PanelTouch& sensor;Pulse* pulse=nullptr;TaskHandle_t task=nullptr;
     SemaphoreHandle_t mutex=nullptr;bool parked=false,touchOn=true;uint32_t buttonTick=0;
     struct Guard {SemaphoreHandle_t m;explicit Guard(SemaphoreHandle_t s):m(s){xSemaphoreTake(m,portMAX_DELAY);}~Guard(){xSemaphoreGive(m);}};
-    void run(){for(;;){bool asleep;
+    void run(){for(;;){bool asleep;unsigned pollMs=24;
         {Guard g(mutex);asleep=parked;if(!asleep){
             // Use the shared HAL bus lock and private RX buffers. Wire's RX cursor belongs to the application.
             if(touchOn){Contacts c{};auto e=sensor.poll(c);pulse->touch(e,c,millis());}
             auto now=millis();pulse->tick(now);
+            if(pulse->keyboard())pollMs=10;
             if(now-buttonTick>=35){buttonTick=now;uint8_t reg=1,bits=0;size_t got=0;
                 bool ok=i2cWriteReadNonStop(0,0x20,&reg,1,&bits,1,40,&got)==ESP_OK && got==1;
                 panelGood=ok?int(bool(bits&0x40)):-1;if(ok)pulse->button(!(bits&4),millis());}
         }}
-        ulTaskNotifyTake(pdTRUE,asleep?portMAX_DELAY:pdMS_TO_TICKS(24));
+        ulTaskNotifyTake(pdTRUE,asleep?portMAX_DELAY:pdMS_TO_TICKS(pollMs));
     }}
 public:
     std::atomic<int> panelGood{-1};

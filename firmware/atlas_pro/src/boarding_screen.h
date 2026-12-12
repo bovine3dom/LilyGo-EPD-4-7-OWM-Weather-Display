@@ -27,13 +27,18 @@ struct Screen {
             std::snprintf(text,sizeof(text),"%c%c%02u%.4s",date[4]==' '?'0':date[4],date[5],month,date+7);
         }
     }
-    void key(View v,unsigned index){
+    void edit(View v,const uint8_t* keys,unsigned count){
         bool clock=v==View::SetClock;size_t n=std::strlen(text);error=false;
-        if(index==(clock?9u:27u)){if(n)text[n-1]=0;}
-        else if(n<(clock?12:sizeof(text)-1) && index<(clock?11u:27u)){
-            text[n]=clock?Digits[index]:Letters[index];text[n+1]=0;}
+        for(unsigned j=0;j<count;++j){
+            unsigned index=keys[j];
+            if(index==(clock?9u:27u)){if(n)--n;}
+            else if(n<(clock?12:sizeof(text)-1) && index<(clock?11u:27u))
+                text[n++]=clock?Digits[index]:Letters[index];
+        }
+        text[n]=0;
         if(!clock)filter(v);
     }
+    void key(View v,uint8_t index){edit(v,&index,1);}
     int zoneId(const WorldZones& zones)const{
         auto a=dir.point(start);return zones.locate(47.1+a.north/111132.,9.+a.east/(111320.*.68072087));
     }

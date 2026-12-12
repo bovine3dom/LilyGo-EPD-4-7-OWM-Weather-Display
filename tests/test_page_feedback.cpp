@@ -95,6 +95,44 @@ static void gestures(){
     b.hit.view=View::BatteryTest;b.publish();n=b.panel.writes;b.down(80,707,1200);b.up(1224);assert(!b.ui.waiting() && b.panel.writes==n);
     b.hit.testing=true;b.publish();b.down(440,900,1300);b.up(1324);assert(b.ui.take(1424).target.tap==Tap::TestStop);
 }
+static void typing(){
+    for(auto view:{View::Board,View::Alight,View::SetClock}){
+        Bench b;b.hit.view=view;b.hit.rows=5;b.publish();
+        uint32_t t=UINT32_MAX-40;
+        auto key=[&](unsigned i){auto r=keyRect(view,i);
+            b.down(r.x+18,r.y+20,t);b.up(t+19);t+=35;};
+        auto old=b.panel.pixels;b.panel.idle=false;
+        key(1);only(old,b.panel.pixels,keyRect(view,1));
+        auto first=b.ui.take(t);
+        assert(first.from==view && first.edits==1 && first.keys[0]==1 && !b.ui.waiting());
+        // The application is still searching. Type ahead with a repeated
+        // key and a correction while the panel is also busy.
+        unsigned erase=view==View::SetClock?9:27;
+        key(3);key(3);key(erase);key(2);
+        auto result=view==View::SetClock?keyRect(view,11):resultRow(view,0);
+        b.down(result.x+20,result.y+10,t);b.up(t+19);t+=35;
+        assert(b.ui.waiting() && !b.ui.publish(b.page.data(),b.hit,t));
+        auto a=b.ui.take(t);assert(a.from==view && a.edits==4 && a.keys[0]==3 && a.keys[1]==3 &&
+            a.keys[2]==erase && a.keys[3]==2 && !b.ui.waiting());
+        auto r=keyRect(view,4);b.down(r.x+20,r.y+20,t);
+        b.hit.rows=1;b.publish(t+5);b.up(t+19);t+=35;
+        assert(b.ui.take(t).keys[0]==4);
+        b.publish(t);
+        b.down(result.x+20,result.y+10,t);b.up(t+19);t+=35;
+        assert(!b.ui.waiting()); // stale result on the physical panel
+        key(0);assert(b.ui.take(t).edits==1);b.publish(t);
+        b.panel.idle=true;b.down(result.x+20,result.y+10,t);b.up(t+19);
+        auto select=b.ui.take(t+150);assert(!select.edits && select.target.tap==(view==View::SetClock?Tap::Key:Tap::Result));
+        b.hit.view=View::Menu;b.publish(t+160);b.ui.tick(t+200);
+        assert(!b.ui.keyboard() && b.ui.take(t+201).kind==UiAction::None);
+    }
+    Bench b;b.hit.view=View::Board;b.publish();
+    b.down(26,660,10);b.up(20);b.down(26,660,35);b.down(88,660,45);b.up(55);
+    assert(b.ui.take(57).edits==1); // a drag across keys cancels
+    b.down(26,660,61);b.up(70);b.ui.touch(TouchReport::Home,{},71);
+    assert(b.ui.take(180).kind==UiAction::Home && !b.ui.waiting());
+    std::cout<<"Keyboard: edits during stalled search, correction, overlapping repaints and stale rows passed.\n";
+}
 static void physical(){
     Bench b;b.ui.button(true,100);b.ui.button(true,165);only(b.page,b.panel.pixels,menuRow(0));
     b.ui.button(false,220);b.ui.button(false,285);only(b.page,b.panel.pixels,menuRow(1));
@@ -106,4 +144,4 @@ static void physical(){
     b.publish(1660);b.ui.tick(1661);b.down(88,320,1700);++b.hit.edition;assert(!b.ui.publish(b.page.data(),b.hit,1720));
     b.down(300,600,1740);b.up(1764);assert(!b.ui.waiting());b.publish(1770);assert(b.panel.pixels==b.page);
 }
-int main(int argc,char** argv){stalled(argc>1?argv[1]:"");timing();gestures();physical();std::cout<<"Feedback timing, bounds, local focus, cancellation, panel clear and sleep checks passed.\n";}
+int main(int argc,char** argv){stalled(argc>1?argv[1]:"");timing();gestures();typing();physical();std::cout<<"Feedback timing, bounds, local focus, cancellation, panel clear and sleep checks passed.\n";}

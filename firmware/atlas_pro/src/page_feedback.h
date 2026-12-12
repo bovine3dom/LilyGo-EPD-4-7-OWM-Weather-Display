@@ -49,6 +49,9 @@ struct HitPage {
 };
 struct UiAction {
     enum Kind {None,Touch,Home,S3} kind=None;Target target{};uint32_t duration=0;View from=View::Sources;
+    // Editing keys have fixed geometry across search results. The touch
+    // task can collect a whole query while the application scans stations.
+    uint8_t keys[48]{};unsigned edits=0;
 };
 struct UiTiming {uint32_t inputs=0,steps=0,pageMs=0;int32_t inkMs=-1;};
 // Keep the first and latest samples of each finger configuration. A release always ends a stroke.
@@ -86,7 +89,7 @@ inline void feedbackInk(uint8_t* buf,HitRect r,int phase){
 // All methods run under one short UI mutex. Only publish() reads an application frame; the caller
 // owns it until that copy completes. The painter takes its own copy of each submitted target.
 template<class Panel> class PageFeedback {
-    enum Mode {Quiet,Auto,Queued,Loading,Finishing};Mode mode=Quiet;Panel& panel;uint8_t *clean,*scratch;
+    enum Mode {Quiet,Auto,Queued,Loading,Finishing,Editing};Mode mode=Quiet;Panel& panel;uint8_t *clean,*scratch;
     HitPage page{};UiAction action{};HitRect rim{};int phase=-1;uint32_t since=0,last=0;
     UiTiming counts{};bool measure=false,visible=false,seen=false,muted=false,clearing=false,drag=false,swallow=false;
     bool raw=false,down=false,armed=false;uint32_t stable=0,buttonAt=0;
@@ -97,6 +100,19 @@ template<class Panel> class PageFeedback {
     }
     void outline(HitRect r){if(!sameRect(rim,r)){rim=r;send();}}
     bool accepts()const{return visible && (mode==Quiet || mode==Auto || (mode==Finishing && panel.isIdle()));}
+    bool editable(Target t)const{
+        return keyboard() && t.tap==Tap::Key && !(page.view==View::SetClock && t.i==11) &&
+               mode!=Queued && mode!=Loading;
+    }
+    void append(Target t,uint32_t now){
+        if(mode!=Editing){mode=Editing;action={UiAction::Touch,t,0,page.view};phase=-1;}
+        if(action.edits==sizeof(action.keys))return;
+        if(!action.edits){since=now;measure=true;}
+        action.keys[action.edits++]=uint8_t(t.i);++counts.inputs;
+        // The down stroke has already flashed the border. Deliver the key
+        // immediately, even while the preceding page is still settling.
+        last=now;seen=true;
+    }
     void endStroke(){if(drag)strokes.push({});drag=false;}
     void loseContact(){swallow|=gesture.pressed();gesture={};endStroke();armed=false;}
     void accept(UiAction a,uint32_t now,bool local=false){
@@ -108,7 +124,9 @@ public:
     static constexpr size_t Bytes=960*540/8;static constexpr uint32_t FlashMs=90,StepMs=200;
     PageFeedback(Panel& p,uint8_t* c,uint8_t* s):panel(p),clean(c),scratch(s){std::memset(clean,0,Bytes);}
     UiTiming timing()const{return counts;}
-    bool waiting()const{return mode==Queued;}
+    bool keyboard()const{return visible && !page.testing &&
+        (page.view==View::Board || page.view==View::Alight || page.view==View::SetClock);}
+    bool waiting()const{return mode==Queued || (mode==Editing && action.edits);}
     bool occupied()const{return gesture.pressed() || raw || down || waiting();}
     bool maintenanceOK()const{return !occupied() && mode==Quiet && !muted;}
     void beginClear(){clearing=true;}
@@ -117,7 +135,7 @@ public:
     void seed(const uint8_t* f){std::memcpy(clean,f,Bytes);}
     void reset(){mode=Quiet;action={};rim={};phase=-1;measure=visible=false;gesture={};strokes={};drag=swallow=raw=down=armed=false;}
     void load(uint32_t now,bool user){
-        if(mode==Queued || mode==Loading)return;
+        if(mode==Queued || mode==Loading || mode==Editing)return;
         if(user){loseContact();strokes={};rim={};mode=Loading;since=last=now;phase=0;send();}
         else if(mode==Quiet || mode==Finishing){mode=Auto;since=last=now;}
     }
@@ -144,20 +162,31 @@ public:
         last=now;++counts.steps;phase=(phase+1)&7;if(mode!=Auto)rim={};send();
     }
     UiAction take(uint32_t now){
-        tick(now);if(!waiting() || clearing || (!muted && (!seen || now-since<FlashMs)))return {};
+        if(mode==Editing && action.edits){
+            auto batch=action;action.edits=0;return batch;
+        }
+        tick(now);if(mode!=Queued || clearing || (!muted && (!seen || now-since<FlashMs)))return {};
         mode=Loading;return action;
     }
     bool motion(Contacts& c){return strokes.pop(c);}
     void touch(TouchReport::Event e,const Contacts& c,uint32_t now){
         if(e==TouchReport::None)return;
-        if(e==TouchReport::Home){loseContact();accept({UiAction::Home},now);return;}
+        if(e==TouchReport::Home){
+            loseContact();
+            if(mode==Editing){mode=Quiet;action={};}
+            accept({UiAction::Home},now);return;
+        }
         if(e==TouchReport::Cancel){if(gesture.pressed()){loseContact();outline({});}return;}
         if(e==TouchReport::Up){auto t=gesture.release();endStroke();swallow=false;
-            if(t.tap!=Tap::None)accept({UiAction::Touch,t},now,t.tap==Tap::Dim || t.tap==Tap::Bright);
+            if(editable(t))append(t,now);
+            else if(t.tap!=Tap::None)accept({UiAction::Touch,t},now,t.tap==Tap::Dim || t.tap==Tap::Bright);
             else if(accepts() && !down)outline({});
             return;}
-        if(!accepts() || down || swallow){swallow=true;return;}
         Point p=c.p[0];auto t=page.at(p);
+        // Only the fixed keys can cross a keyboard repaint. A result row
+        // can refer to a different station after the next search.
+        bool settling=keyboard() && !gesture.pressed() && !panel.isIdle();
+        if((!gesture.pressed() && (!accepts() || settling) && !editable(t)) || down || swallow){swallow=true;return;}
         if(!gesture.pressed()){origin=p;finger=c.id[0];drag=page.canDrag && t.tap==Tap::Menu && (c.n==1 || c.p[1].y<(page.extra?896:920));}
         gesture.contact(p,t,c.n==1 && c.id[0]==finger);
         if(drag){strokes.push(c);int dx=p.x-origin.x,dy=p.y-origin.y;if(dx*dx+dy*dy>=49)gesture.cancel();}
