@@ -42,7 +42,8 @@ def run(tmp,edition=None):
     test('sky-arc','test_sky_arc.cpp',[])
     shadow=tmp/'shadow.ride'
     test('flash-sky','test_flash_skyline.cpp',[APP,FIELD/'terrain-detail.bin',shadow])
-    subprocess.run([sys.executable,'tests/test_shadow_report.py'],cwd=ROOT,env=dict(os.environ,SHADOW_FIXTURE=str(shadow)),check=True)
+    for script in ('test_shadow_report.py','test_sky_trace.py'):
+        subprocess.run([sys.executable,'tests/'+script],cwd=ROOT,env=dict(os.environ,SHADOW_FIXTURE=str(shadow)),check=True)
     raw=tmp/'casic.ride';test('raw-gnss','test_gnss_raw.cpp',[raw])
     subprocess.run([sys.executable,'tests/test_raw_gnss.py'],cwd=ROOT,env=dict(os.environ,RAW_GNSS_FIXTURE=str(raw)),check=True)
     subprocess.run([sys.executable,'tests/test_range_factor.py'],cwd=ROOT,check=True)
