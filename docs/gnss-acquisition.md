@@ -77,6 +77,14 @@ After arrival, samples with four or more signals at 25 dB-Hz continued for 460 s
 
 After a [long sleep](field-power.md#overnight-discharge-12-december-2026), six consecutive receiver polls agreed to within 0.091 s. Both receiver messages agreed on the same stale time. Each clock flag was 7. The retained badge clock placed the reports about 4,950 s later. Between 329.6 and 394.6 s after wake the receiver advanced its time by an extra 4,933.851 s. Its position stayed in the held state. The remaining difference was about 16 s. The replay guard caught the conflict both before and after the step.
 
+### Check a station hint after a walk
+
+The [field picker](../firmware/atlas_pro/src/junction_picker.h) uses the time of its last railway observation. Its search can include a departure up to 15 minutes after that observation. BOOT sleep retains the search. A restart opens the recorder and starts a new live search.
+
+In the Engelberg test, all 92 walking fixes had the same nearest station. Their distances from the station were 442–688 m. The [station detector](../tools/ridebook/station_places.hpp) used 250 m plus 6–7 m of reported uncertainty for a new observation. The replay found zero station hits and zero railway hits. The picker had zero matches before the first restart.
+
+A host test supplied the station position at several different times. With the old walking time, the picker omitted the return service. With a time three minutes before departure, it listed the return service first. For a future manual search, use the earlier position to rank nearby stations. Use the requested departure time or a checked current clock for the list. Keep the original position, time and dwell history unchanged.
+
 ### Separate the two receiver lists
 
 Field build `7cd9830` keeps separate GPS (GP) and GLONASS (GL) counts in the [ride log](offline-flight.md#use-the-observations). Use the first command for this log. Use the second command for a local serial recording with `RF` lines.

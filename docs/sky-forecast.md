@@ -111,6 +111,23 @@ python3 tools/ridebook/sky_sequence.py 2026-12-12 Engelberg Luzern Engelberg \
 
 For real observations, replace `--final FILE` with `--capture "$RIDE" --from-slot N --departure-s S`. Select the first slot of a continuous segment. Supply the actual departure relative to its start. The report separates GSV and CASIC observations. The same satellite can occur in both. Check the rotated sky as a control.
 
+### Compare the same satellite at two places
+
+The Engelberg return test used receiver channel reports from the first 34 minutes of the scheduled run. The test used the speed profile, a ten-second guard and the European terrain file. The train supplied the possible route. The reports supplied the satellite directions and signal levels. The badge had zero measured fixes in this interval.
+
+At 1,527.9 s after scheduled departure, the receiver reported GPS 11 at 25 dB-Hz. Its calculated azimuth was 82° and its elevation was 31°. Keep this observation time fixed for both positions.
+
+| Possible position | Terrain elevation in the direction of GPS 11 | Result |
+| --- | ---: | --- |
+| Scheduled position near Dallenwil | 22–23° | Clear |
+| About 1.4 km before Grafenort in the direction of travel | 39–44° | Blocked |
+
+The second position corresponds to 770 s on the running profile. The signal favours the first position over the second. Reflections can also give a signal behind a ridge. Of 196 eligible surface samples at ten-second intervals, 161 gave a clear view, 32 were uncertain and three were blocked. These samples represent route coverage. Their counts give no probability of a particular position.
+
+For the two-minute comparison, the earlier position gave 153 comparable GPS directions. The later one gave 182. At both offsets, all comparable pairs had the same visibility class. The test could distinguish some distant alternatives. It left the two-minute delay unresolved.
+
+For a replay, use one observation for each satellite at each epoch. Give a common prediction at both places equal weight. Check repeated reports from one satellite as a sequence. Group a complete loss of reception into one possible tunnel event. Keep the train time, the estimated position and the terrain test separate from the measured fixes.
+
 ## European terrain file
 
 The VM built `europe.sky` from 20 [Mapterhorn elevation regions](europe-terrain.md) and 8,009,514 [surface rail edges](europe-rail-map.md). It kept **4,271,586** distinct rail cells in **116,193** blocks. The reader checked every record. The file size is **367,646,248 bytes**. Of these cells, 339 have a partial horizon. The remaining cells have all 72 directions. This experimental file stays outside edition 8. The field test calculates its own horizon from flash.
