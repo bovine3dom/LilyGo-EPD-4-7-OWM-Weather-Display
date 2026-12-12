@@ -18,7 +18,10 @@ def sha(p):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('build',type=Path);p.add_argument('--previous',required=True)
     p.add_argument('--previous-sha',required=True);p.add_argument('--usb',required=True);p.add_argument('--rsync-path',default='rsync')
-    p.add_argument('--op',required=True,help='unique operation ID; reuse it to resume transfer');p.add_argument('--start',action='store_true')
+    p.add_argument('--op',required=True,help='unique operation ID; reuse it to resume transfer')
+    action=p.add_mutually_exclusive_group()
+    action.add_argument('--start',action='store_true')
+    action.add_argument('--local-only',action='store_true',help='Prepare checksummed files on this machine and stop before SSH')
     p.add_argument('--terrain-detail',type=Path,help='Install this ELV1 fine map in the verified empty data partition')
     p.add_argument('--firmware-commit',help='full Git commit for the supplied application source, when known')
     a=p.parse_args()
@@ -43,6 +46,9 @@ def main():
     if a.terrain_detail:
         shutil.copyfile(a.terrain_detail,base/'terrain-detail.bin');files.append('terrain-detail.bin')
     (base/'SHA256SUMS').write_text(''.join(f'{sha(base/k)}  {k}\n' for k in files));files+=['SHA256SUMS']
+    if a.local_only:
+        print('Local operation:',base)
+        return
     ssh=['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=5','-p','2222'];host='127.0.0.1'
     dest=f'.local/state/lilygo-flash/incoming/{a.op}'
     def remote(cmd):subprocess.run(ssh+[host,cmd],check=True)

@@ -64,7 +64,12 @@ def install(mount,layers,dry=False,checkpoint=lambda _:None):
         objects[h]=(path,n)
     needed=sum(n for _,n in objects.values());print(f'{needed:,} new data bytes; {len(objects)} changed objects.')
     if entries==prev['layers']:return gen
-    if shutil.disk_usage(mount).free<needed+CHUNK:raise ValueError('more free space is required for this edition')
+    m={'format':1,'generation':gen+1,'layers':entries}
+    data=body({'edition':m,'sha256':hashlib.sha256(body(m)).hexdigest()})+b'\n'
+    if 'europe-terrain' in entries and (len(data)>16384 or gen>=0x7fffffff):
+        raise ValueError('Edition exceeds the badge manifest limit')
+    reserve=20*CHUNK if 'ride-index' in entries else CHUNK
+    if shutil.disk_usage(mount).free<needed+reserve:raise ValueError('more free space is required for this edition')
     if dry:return gen+1
     root.mkdir(exist_ok=True);sync_dir(mount)
     for h,(source,n) in objects.items():
@@ -77,8 +82,7 @@ def install(mount,layers,dry=False,checkpoint=lambda _:None):
             if path.stat().st_size!=n or digest(path)!=h:raise ValueError('layer verification failed')
             path.replace(dest);sync_dir(dest.parent);sync_dir(dest.parent.parent);checkpoint('object')
         finally:path.unlink(missing_ok=True)
-    m={'format':1,'generation':gen+1,'layers':entries};sync_dir(root)
-    data=body({'edition':m,'sha256':hashlib.sha256(body(m)).hexdigest()})+b'\n'
+    sync_dir(root)
     dest=root/f'edition{1-slot}.json'
     with tempfile.NamedTemporaryFile(dir=root,suffix='.part',delete=False) as f:
         temp=Path(f.name);f.write(data);f.flush();os.fsync(f.fileno())
@@ -96,10 +100,12 @@ def copy_edition(source,mount,generation,apply=False):
     if not ed or ed[0][0]!=generation:raise ValueError('Check the requested source edition and all its objects')
     layers={k:object_at(root,v['sha256']) for k,v in ed[0][2]['layers'].items()}
     notes=[]
-    for key,label in (('terrain-credits','Mapterhorn'),('scenery-credits','Scenery')):
+    for key,label,ext in (('terrain-credits','Mapterhorn','txt'),('scenery-credits','Scenery','txt'),
+                          ('rail-notices','Rail','md'),('rail-sources','Sources','json'),
+                          ('planet-rail-credits','Timetables','gz')):
         note=layers.get(key)
         if note:
-            alias=mount/'FIELDATLAS'/'credits'/(label+'-'+note.stem+'.txt')
+            alias=mount/'FIELDATLAS'/'credits'/(label+'-'+note.stem+'.'+ext)
             if alias.exists() and digest(alias)!=note.stem:raise ValueError('Recover the existing credit file first')
             notes.append((note,alias))
     gen=install(mount,layers,dry=not apply)

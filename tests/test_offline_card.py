@@ -36,6 +36,7 @@ class Offline(unittest.TestCase):
             note=base/'note';note.write_text('Source credits');r=base/'terrain';r.write_bytes(b'grid')
             scenery=base/'scenery-note';scenery.write_text('GeoNames / Natural Earth / OpenStreetMap')
             ride=target/'ride';ride.write_bytes(b'ride');layers={'europe-terrain':r,'terrain-credits':note,'scenery-credits':scenery}
+            layers.update({'rail-notices':note,'rail-sources':note,'planet-rail-credits':note})
             install(stage,layers);self.assertEqual(copy_edition(stage,target,1),1)
             self.assertEqual(list(target.iterdir()),[ride])
             with self.assertRaises(ValueError):copy_edition(stage,target,5,True)
@@ -44,8 +45,18 @@ class Offline(unittest.TestCase):
             self.assertEqual(editions(stage/'FIELDATLAS')[0][2],editions(target/'FIELDATLAS')[0][2])
             credits=target/'FIELDATLAS/credits';alias,=credits.glob('Mapterhorn-*.txt');self.assertEqual(alias.read_bytes(),note.read_bytes())
             places,=credits.glob('Scenery-*.txt');self.assertEqual(places.read_bytes(),scenery.read_bytes())
+            for ext in ('md','json','gz'):
+                alias,=credits.glob('*.'+ext);self.assertEqual(alias.read_bytes(),note.read_bytes())
             places.write_text('keep');self.assertRaises(ValueError,copy_edition,stage,target,1,True)
             self.assertEqual(ride.read_bytes(),b'ride')
+    def test_badge_manifest_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d);card=base/'card';card.mkdir();a=base/'file';a.write_bytes(b'grid')
+            self.assertEqual(install(card,{'europe-terrain':a}),1)
+            with self.assertRaisesRegex(ValueError,'manifest limit'):
+                install(card,{f'tile-{n}':a for n in range(200)})
+            self.assertEqual(len(editions(card/'FIELDATLAS')),1)
+
     def test_full_card_and_profile_evidence(self):
         with tempfile.TemporaryDirectory() as d:
             dest=Path(d);a=dest/'map';a.write_bytes(b'abc')
