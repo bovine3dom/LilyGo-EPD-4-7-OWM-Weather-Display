@@ -32,8 +32,9 @@ def compress(directory):
             # Keep each byte's difference from the same column in the preceding record.
             delta=raw[:stride]+bytes((v-prev)&255 for v,prev in zip(raw[stride:],raw))
             b=zlib.compress(delta,9);plain=zlib.compress(raw,9) if packed in ('ZVRT','ZEDG') else None
-            if plain is None or len(b)<len(plain):packed={'ZVRT':'DVRT','ZEDG':'DEDG','DIDS':'DIDS'}[packed]
-            else:b=plain
+            if plain is not None:
+                if len(b)<len(plain):packed='D'+packed[1:]
+                else:b=plain
         else:b=zlib.compress(raw,9)
         parts[packed]=struct.pack('<I',len(raw))+b
     # Preserve the timestamp on incremental builds.
