@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included by the GNSS diagnostic build. Raw payloads stay in the local USB and badge logs.
+badge::SkySurvey skySurvey;
 bool labCookie(uint32_t value){Preferences p;if(!p.begin("gnss-lab",false))return false;
     bool ok=p.putUInt("restore",value)==sizeof(value);p.end();return ok;}
 // NVS commits once per verified restoration. The diagnostic remains useful with the USB cable out.
@@ -19,6 +20,9 @@ void labSaved(const badge::ReceiverLab* current=nullptr){
         (unsigned long)r.seen[1],(unsigned long)r.fixed[2],(unsigned long)r.seen[2]);
 }
 void labEvent(const badge::ReceiverLab& l,const char* event){
+    if(!strcmp(event,"status"))Serial.printf("RXSKY bearings=%lu updates=%lu compared=%lu within5=%lu breaks=%lu\n",
+        (unsigned long)skySurvey.bearings,(unsigned long)skySurvey.updates,(unsigned long)skySurvey.compared,
+        (unsigned long)skySurvey.within5,(unsigned long)skySurvey.breaks);
     if(!strcmp(event,"fixed-test-restored") || !strcmp(event,"partial-test-restored"))labSaved(&l);
     else if(!strcmp(event,"status") || !strcmp(event,"armed"))labSaved();
     Serial.printf("RXLAB ms=%lu round=%lu stage=%s event=%s gg=%u fixed=%u usb=%d try=%u dirty=%d done=%d ack=%u nak=%u table=%u rates=%d,%d,%d,%d ctrl=%u ranges=%u valid_pr=%u geom=%u crc=%u partial=%u layout=%u\n",
@@ -30,6 +34,8 @@ void labEvent(const badge::ReceiverLab& l,const char* event){
 }
 void labData(uint32_t now,uint32_t round,badge::CasicSample::Part part,const uint8_t* src,unsigned n){
     flightRaw(now,round,part,src,n);
+    if(part==badge::CasicSample::Sol)skySurvey.solution(now,src,n);
+    if(part==badge::CasicSample::Gps)skySurvey.channels(now,src,n);
     if(!Serial || h752::supply(battery)!=h752::Supply::Usb)return;
     // One short line per chunk also survives the framing of the laptop's serial logger.
     for(unsigned off=0;off<n;off+=64){unsigned count=std::min(n-off,64u);char hex[129];constexpr char digits[]="0123456789abcdef";

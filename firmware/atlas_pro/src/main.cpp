@@ -22,6 +22,7 @@
 #include "gnss_probe.h"
 #ifdef H752_GNSS_LAB
 #include <Preferences.h>
+#include "sky_survey.h"
 #endif
 #include "refresh_budget.h"
 #include "trip_screens.h"
