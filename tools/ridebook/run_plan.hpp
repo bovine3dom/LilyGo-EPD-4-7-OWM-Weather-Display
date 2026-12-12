@@ -17,18 +17,35 @@ struct Evidence {
         items[n++]=e;return true;
     }
 };
-// A train's prior density at a given delay, relative to its on-time peak.
-// Integrate the linear pieces over the observation's along-track time interval.
+// Relative running-time density. Each side of the on-time peak has
+// area Early/2. Keep the peak continuous, with a long, light late tail.
 struct SchedulePrior {
-    static constexpr int Early=300,Late=3600;
-    static float density(float t){return std::max(0.f,1.f+(t<0?t/Early:-t/Late));}
+    static constexpr int Early=300,Late=3600,Knee=4*Early/5;
+    static constexpr float Shoulder=float(Early-Knee)/Late;
+    static float density(float t){
+        if(t<=0)return std::max(0.f,1+t/Early);
+        if(t<=Knee)return 1-(1-Shoulder)*t/Knee;
+        return std::max(0.f,Shoulder*(Late-t)/(Late-Knee));
+    }
+    static float cdf(float t){
+        if(t<=0){float f=density(t);return .5f*f*f;}
+        if(t<=Knee)return .5f+t*(1+density(t))/(2*Early);
+        return 1-density(t)*(Late-t)/(2*Early);
+    }
+    static float quantile(float p){
+        if(p<=.5f)return Early*(sqrtf(std::max(0.f,2*p))-1);
+        if(p>=cdf(Knee))return Late-sqrtf(std::max(0.f,1-p)*(2*Early)*(Late-Knee)/Shoulder);
+        float area=(p-.5f)*Early;
+        return 2*area/(1+sqrtf(std::max(0.f,1-2*(1-Shoulder)*area/Knee)));
+    }
     static float overlap(float t,float radius){
         if(!(radius>.25f))return density(t);
+        // Integrate locally to retain precision for a small interval in the tail.
         auto area=[&](float lo,float hi){
             float a=std::max(lo,t-radius),b=std::min(hi,t+radius);
             return b>a?(b-a)*.5f*(density(a)+density(b)):0.f;
         };
-        return (area(-Early,0)+area(0,Late))/(2*radius);
+        return (area(-Early,0)+area(0,Knee)+area(Knee,Late))/(2*radius);
     }
 };
 struct RunKey {int run=-1;uint32_t date=0;};

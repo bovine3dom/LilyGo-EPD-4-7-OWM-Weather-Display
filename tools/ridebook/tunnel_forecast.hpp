@@ -40,7 +40,7 @@ inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
 }
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
-                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1){
+                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -85,7 +85,8 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             float length=dwell(q,i),observed=firstLeg && a.station==q.stop(i).id?a.observed:0;
             float remaining=std::max(0.f,length-observed);
             // A fix during a stop gives a presence time. The arrival could be earlier.
-            if(hint)remaining=firstLeg?0:length;
+            if(firstLeg && timedRelease)remaining=std::max(0.f,float(q.dep(i)-origin)+lag);
+            else if(hint)remaining=firstLeg?0:length;
             else if(firstLeg && !a.station && !a.observed && (waiting || (std::isfinite(lag) && q.dep(i)>q.arr(i)))){
                 float expected=float(q.dep(i)-a.fix.utc)+(std::isfinite(lag)?lag:0);
                 remaining=std::clamp(expected,0.f,length);

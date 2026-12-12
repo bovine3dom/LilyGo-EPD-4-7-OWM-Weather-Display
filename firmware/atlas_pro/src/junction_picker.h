@@ -129,13 +129,14 @@ public:
             if(!manual && !q.p.utc)return;
             available=true;typical|=tt.typical(q.p.utc);++sections;
             ridebook::TrainList::Item cursor;
-            do{auto result=manual?s.choices(tt,now):tt.match(q.events,q.trail,q.p,q.native?s.service:ridebook::Service{},cursor);
+            bool joint=manual || (q.native && s.coast.n && s.coast.epoch==q.p.utc);
+            do{auto result=joint?s.choices(tt,now,cursor):tt.match(q.events,q.trail,q.p,q.native?s.service:ridebook::Service{},cursor);
                 for(unsigned j=0;j<result.n;++j){auto item=result.items[j];auto plan=tt.plan(item.key);auto route=ends.route(tt,item.key,plan);
                     // Mapped fallback names refer to the open table. Regional names also live in the global directory.
                     auto stable=[&](ridebook::PickerEnd& end,unsigned k){auto id=plan.stop(k).id;if(line>=0 && end.name==tt.name(id)){
                         const char* text=f.station(id);end.name=text?text:"?";}};
                     stable(route.from,0);stable(route.to,plan.n-1);
-                    Row r{{line,item.key},line==cur?s.ranked(item.key,item.rank):item.rank,item.minutes,std::fabs(plan.stop(plan.n-1).chain-q.p.chain)>315,{},route};
+                    Row r{{line,item.key},item.rank,item.minutes,std::fabs(plan.stop(plan.n-1).chain-q.p.chain)>315,{},route};
                     std::snprintf(r.name,sizeof(r.name),"%s",tt.label(item.key.run));if(line==cur)homeRank=std::min(homeRank,r.rank);offer(r,cur);
                 }
                 if(!result.more() || !result.n)break;

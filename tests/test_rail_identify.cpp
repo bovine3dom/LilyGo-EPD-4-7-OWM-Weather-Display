@@ -14,7 +14,7 @@ struct Pack {
     std::vector<uint8_t> b{'R','D','T','1'};Timetable tt;
     void put(uint64_t v,int n){for(int j=0;j<n;++j)b.push_back(uint8_t(v>>(8*j)));}
     // A 250 s approach and a one-minute stop. The feed prints only departure.
-    explicit Pack(const std::vector<Run>& runs,unsigned localTime=310,unsigned printedDwell=0){
+    explicit Pack(const std::vector<Run>& runs,unsigned localTime=310,unsigned printedDwell=0,unsigned expressTime=500){
         put(0,4);put(Day,4);put(Day+86400,4);put(7,8);
         for(unsigned n:{1u,3u,unsigned(runs.size()),16u,8u})put(n,2);
         put(Day,4);put(Date,4);
@@ -22,7 +22,7 @@ struct Pack {
         unsigned starts[]={0,2,5,8,11,14};
         for(auto r:runs){put(1,4);put(r.base,4);put(starts[r.pat],2);put(6,2);put(r.pat==Express || r.pat==Reverse?2:3,1);}
         auto call=[&](unsigned k,unsigned flag,unsigned at,unsigned wait=0){put(k,1);put(flag,1);put(at,2);put(at+wait,2);};
-        call(0,0,0);call(2,0,500);for(unsigned f:{0,4,1,2}){call(0,0,0);call(1,f,localTime,printedDwell);call(2,0,500);}
+        call(0,0,0);call(2,0,expressTime);for(unsigned f:{0,4,1,2}){call(0,0,0);call(1,f,localTime,printedDwell);call(2,0,500);}
         call(2,0,0);call(0,0,500);for(char c:{'A','\0','B','\0','C','\0','R','\0'})b.push_back(c);
         auto crc=record_crc(b.data()+8,b.size()-8);for(int i=0;i<4;++i)b[4+i]=uint8_t(crc>>(i*8));
         assert(tt.load(b.data(),b.size()));
@@ -106,7 +106,13 @@ static void historical(){
     // At B, the local is on time. The express alone fits the earlier pace.
     Position latest{Day+36450,5000,1};auto one=tt.match({},{},latest);
     assert(one.total==2 && one.service.guess.run==1); // The latest fix on its own favours the local.
-    auto full=tt.match({},t,latest);assert(full.total==2 && full.service.guess.run==0 && full.items[0].key.run==0);
+    auto full=tt.match({},t,latest);
+    for(int k=0;k<2;++k){
+        DelayState fit;fit.fit(tt.plan({k,Date}),{},t,latest);
+        printf("History: %s delay %.1f s, log likelihood %+.3f, schedule overlap %.3f, score %d.\n",
+               k?"local":"express",fit.seconds,fit.logEvidence,fit.integrate(),fit.score());
+    }
+    assert(full.total==2 && full.service.guess.run==0 && full.items[0].key.run==0);
     RideSession s;s.started=true;s.trail=t;s.position=s.compared=latest;s.lastAt=1000;s.lastUtc=latest.utc;s.service=full.service;
     assert(s.reference().run<0);s.pause(5000);
     for(unsigned ms:{120000u,300000u,7200000u}){
@@ -253,17 +259,23 @@ static void riderLock(){
 static void timetablePrior(){
     using P=SchedulePrior;
     assert(P::density(-300)==0 && P::density(3600)==0 && P::density(0)==1);
-    assert(P::density(-150)==.5f && P::density(1800)==.5f);
+    assert(P::density(-150)==.5f && P::density(1800)>0 && P::density(1800)<.1f);
     assert(P::density(-400)==0 && P::density(7200)==0);
-    assert(P::overlap(-150,30)==.5f && P::overlap(1800,90)==.5f);
+    assert(P::overlap(-150,30)==.5f && fabsf(P::overlap(1800,90)-P::density(1800))<1e-6f);
     assert(P::overlap(-310,40)>0 && P::overlap(0,40)<1);
-    // A prior ratio of 2:1 remains 2:1 on identical innovations. Two
-    // independent contradictions change the odds twice; a duplicate changes nothing.
+    double early=0,lateArea=0;
+    for(int t=-300;t<3600;++t)(t<0?early:lateArea)+=P::density(t+.5f);
+    assert(fabs(early-lateArea)<.01 && P::cdf(0)==.5f && P::quantile(.5f)==0);
+    for(int i=0;i<=1000;++i)assert(fabsf(P::cdf(P::quantile(i*.001f))-i*.001f)<.00001f);
+    // The odds include the schedule once. Repeating consistent samples
+    // sharpens the clock likelihood without exponentiating the prior.
     DelayState late,onTime,wrong;
     for(unsigned i=0;i<20;++i){
         auto t=Day+60*i;
         late.observation(t,1800,30);onTime.observation(t,0,30);
-        assert(std::abs(late.score()-onTime.score()-416)<=1);
+        float odds=expf((onTime.score()-late.score())/600.f);
+        float expected=P::density(1800);
+        assert(odds>=.99f*expected && odds<1.2f*expected);
         int score=late.score();late.observation(t,0,3);assert(late.score()==score);
     }
     wrong.observation(Day,0,30);wrong.observation(Day+60,250,30);
@@ -279,9 +291,40 @@ static void timetablePrior(){
            alternatives.items[1].rank-alternatives.items[0].rank>3500);
     Pack p({{Express,34200},{Express,36150},{Express,36000}});
     auto list=p.tt.match({},{},{Day+36250,5000,1});
-    assert(list.total==3 && list.items[0].key.run==2 && !list.items[0].rank);
-    assert(list.items[1].rank==list.items[2].rank);
-    assert(fabsf(expf(-list.items[1].rank/600.f)-.5f)<.001f);
+    assert(list.total==3 && list.items[0].key.run==2 && list.items[1].key.run==1);
+    for(auto& row:list.items)if(row.key.run>=0){
+        DelayState fit;fit.fit(p.tt.plan(row.key),{},{},{Day+36250,5000,1});
+        DelayProfile profile;float mass=fit.integrate(&profile);
+        assert(fabsf(logf(mass)+row.rank/600.f)<.001f && profile.scale>0);
+        for(int j=1;j<=MotionLaw::Cells;++j)assert(profile.lag[j]<=profile.lag[j-1]);
+    }
+}
+static void clockProjection(){
+    // A long leg leaves room for both tails. Read the actual projected
+    // map distribution, including the late side of the rider's train.
+    Pack p({{Express}},310,0,11000);p.tt.anchors[2].chain=220000;
+    RunKey key{0,Date};auto q=p.tt.plan(key);RailFusion bank;
+    StationHint h;h.key=key;h.end=1;h.at=1000;h.utcMs=(q.dep(0)+5200)*1000;
+    RideSession s;s.pin(key,h);
+    for(unsigned now:{1000u,31000u,601000u}){
+        auto f=bank.at(p.tt,s,{},now);
+        PositionDensity d;bank.describe(p.tt,s,{},now,d);
+        assert(f.point.ok && d.n==1 && f.point.chain==d.median());
+        auto m=d.median();float back=m-d.paths[0].low,ahead=d.paths[0].high-m;
+        assert(back>10*ahead && ahead>5000 && fabsf(d.below(m)-.5f)<.0001f);
+        printf("Unobserved mid-leg: %.0f m behind, %.0f m ahead, %.3f behind median.\n",back,ahead,d.below(m));
+    }
+    // One static measurement during a published dwell. The service
+    // identity is certain, but the eventual departure can be late.
+    Pack stop({{Local}});auto plan=stop.tt.plan(key);
+    s={};s.started=true;s.pin(key);bank.reset();
+    TunnelAnchor a{{uint32_t(plan.dep(1)-2),5000,1,0,6,0},123,0,0,0,6};
+    for(unsigned ms:{0u,1000u,11000u}){
+        auto f=bank.at(stop.tt,s,a,a.at+ms);PositionDensity d;bank.describe(stop.tt,s,a,a.at+ms,d);
+        assert(f.point.ok && d.n==1 && f.point.chain==d.median());
+        if(ms<2000)assert(d.paths[0].low==5000 && d.paths[0].high==5000);
+        else assert(d.below(5000,true)>0 && d.below(5000,true)<.5f);
+    }
 }
 static void jointPosition(){
     // Same physical observation, two dated trains. Only the local has a
@@ -313,6 +356,10 @@ static void jointPosition(){
     auto fused=bank.at(p.tt,s,a,now);
     PositionDensity d;bank.describe(p.tt,s,a,now,d);
     assert(fused.fades && d.n>=2 && d.paths[0].key.run==1 && d.median()==fused.point.chain);
+    // Sum over positions and phases to recover exactly the picker odds.
+    float weights[2]{};
+    for(unsigned i=0;i<d.n;++i)weights[d.paths[i].key.run]+=d.paths[i].mass;
+    assert(fabsf(logf(weights[1]/weights[0])-(ranked.items[1].rank-ranked.items[0].rank)/600.f)<.00001f);
     assert(s.reference().run<0 && s.useTrain(p.tt,express,now));
     auto pin=bank.at(p.tt,s,a,now);
     PositionDensity only;bank.describe(p.tt,s,a,now,only);
@@ -362,16 +409,16 @@ static void kinematics(){
         a.speedVar=fix.vv;a.cross=fix.xv;
         auto tight=a;tight.sigma=6;
         RailFusion bank;
-        assert(bank.at(p.tt,s,tight,tight.at).precise && bank.at(p.tt,s,tight,tight.at+5000).precise);
-        assert(!bank.at(p.tt,s,tight,tight.at+40000).precise);
+        assert(bank.at(p.tt,s,tight,tight.at).precise() && bank.at(p.tt,s,tight,tight.at+5000).precise());
+        assert(!bank.at(p.tt,s,tight,tight.at+40000).precise());
         bank.reset();
         for(int dt:{0,1,5,10,20,40,120}){
             uint32_t now=a.at+1000*dt;
             auto e=bank.at(p.tt,s,a,now);
             PositionDensity d;bank.describe(p.tt,s,a,now,d);
             assert(e.point.ok && d.n==1 && e.point.chain==d.median());
-            assert(e.precise==d.precise(e.point.chain));
-            if(dt>=20)assert(!e.precise);
+            assert(e.nearby==d.nearby(e.point.chain));
+            if(dt>=20)assert(!e.precise());
             assert(fabsf(e.point.chain-a.fix.chain-dir*20*dt)<.01f);
             auto v=fix.after(dt,3.6f);
             assert(fabsf(e.positionSpread-sqrtf(v.xx))<.1f);
@@ -402,4 +449,4 @@ static void railDensity(){
     PositionDensity overlap;overlap.add({},100,50,.5f,false);overlap.add({},150,50,.5f,false);
     assert(overlap.density(125)>overlap.density(100) && overlap.density(125)>overlap.density(150));
 }
-int main(){arrivalImport();kinematics();riderLock();jointPosition();timetablePrior();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+int main(){arrivalImport();kinematics();riderLock();jointPosition();timetablePrior();clockProjection();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

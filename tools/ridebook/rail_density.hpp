@@ -99,9 +99,9 @@ struct PositionDensity {
         return below(a,true)>=.5f?a:b;
     }
     // Include both edges: a train at a platform can have a point mass.
-    bool precise(float centre)const{
-        return !partial && total>0 && std::isfinite(centre) &&
-               below(centre+25,true)-below(centre-25)>=.90f;
+    float nearby(float centre)const{
+        if(partial || !(total>0) || !std::isfinite(centre))return NAN;
+        return below(centre+25,true)-below(centre-25);
     }
     float spread(float centre)const{
         float sum=0;for(unsigned i=0;i<n;++i)sum+=paths[i].mass*paths[i].secondMoment(centre);

@@ -31,10 +31,11 @@ struct MotionLaw {
     }
     float at(int i)const{return cdf[Cells]?cdf[i]:normal(i);}
     float mass(int i)const{return at(i+1)-at(i);}
-    float median()const{
-        int i=0;while(i+1<Cells && at(i+1)<.5f)++i;
-        return z(i)+(z(i+1)-z(i))*(.5f-at(i))/mass(i);
+    float quantile(float p)const{
+        int i=0;while(i+1<Cells && (at(i+1)<p || !mass(i)))++i;
+        return mass(i)>0?z(i)+(z(i+1)-z(i))*(p-at(i))/mass(i):z(i);
     }
+    float median()const{return quantile(.5f);}
 };
 
 // Conditional errors about a moving rail trajectory, in metres and seconds.

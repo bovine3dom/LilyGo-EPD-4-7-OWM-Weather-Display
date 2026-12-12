@@ -21,7 +21,9 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
     if(age>21600000)return {};
     return {p,now-uint32_t(age),station,0,mps,std::max(12.f,p.spread)};
 }
-struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0;float shift=0;bool scheduleOnly=false,precise=false;};
+struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0;float shift=0;bool scheduleOnly=false;float nearby=NAN;
+    bool precise()const{return !pastEnd && nearby>=.90f;}
+};
 // Signed prior-predictive residuals. Use an actual receiver epoch only, before updating the ride.
 // A train can be predictably slow relative to its schedule: paceZ and speedZ answer different questions.
 struct Innovation {bool ok=false;float along=NAN,positionZ=NAN,speedDelta=NAN,speedZ=NAN,paceZ=NAN;};
@@ -39,10 +41,11 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
 // An RF update reweights the same cells that a map query projects.
 class RailFusion {
     struct Mode {
-        RunKey key;DelayState lag;DepartureBelief departure;
+        RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
         float weight=0,pace=NAN,cruise=0;bool signalStop=false;
         float spread(const TunnelAnchor& a,uint32_t age)const{
-            return sqrtf((lag.at?lag.variance+DelayState::Drift*(a.fix.utc-lag.at):900.f)+DelayState::Drift*(age*.001f));
+            float since=lag.at?float(a.fix.utc-lag.at):0;
+            return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
         }
     };
     Mode modes[CoastKeys::Limit]{};
@@ -51,11 +54,17 @@ class RailFusion {
     PositionDensity posterior;
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
         Mode m;m.key=key;if(!a.fix.utc)return m;
-        m.lag.fit(q,ride.events,ride.trail,a.fix);m.pace=legPace(q,a);
+        if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
+        else{
+            auto p=a.fix;p.mps=a.mps;p.spread=a.sigma;
+            m.lag.fit(q,ride.events,ride.trail,p,a.paceFrom,a.station);
+        }
+        m.pace=legPace(q,a);
         // A rail measurement now supplies position. Keep the rider's
         // earlier delay as one uncertain observation of the service clock.
         const auto& h=ride.hint;
         if(ride.fromCall() && sameRun(key,h.key) && h.delay.valid() && h.observed && h.observed<=a.fix.utc){
+            m.lag.platform={};
             float v=std::max(1.f,h.delay.variance())+DelayState::Drift*(a.fix.utc-h.observed);
             if(m.lag.at){
                 float prior=m.lag.variance+DelayState::Drift*(a.fix.utc-m.lag.at);
@@ -65,7 +74,8 @@ class RailFusion {
             }else{m.lag.seconds=h.delay.mean();m.lag.variance=v;}
             m.lag.at=a.fix.utc;
         }
-        m.departure=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&ride.events);
+        m.lag.integrate(&m.clock);
+        m.departure=m.lag.departure;
         m.signalStop=!m.departure.held() && a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
         for(unsigned i=0;i<q.n;++i){
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)m.signalStop=false;
@@ -94,7 +104,7 @@ class RailFusion {
         if(!a.fix.utc){
             auto h=hint;
             if(h.delay.valid())h.lag=h.delay.quantile(1-MotionLaw::percentile(z));
-            else h.lag-=int(lroundf(z*30));
+            else h.lag+=int(lroundf(SchedulePrior::quantile(1-MotionLaw::percentile(z))));
             // An early running path gains time on the way. A negative
             // boarding delay would violate the departure rule.
             float rate=1;
@@ -104,11 +114,18 @@ class RailFusion {
             }
             return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate);
         }
-        float lag=m.lag.at?m.lag.seconds:NAN;
-        bool waitHere=m.departure.held()!=alternate;
-        float rate=std::clamp(1+z*move.rate,.02f,3.f),offset=waitHere?0:z*a.sigma;
+        // The fix locates the train now. Only the additional uncertainty
+        // from motion follows the conditional clock. Use the same quantile
+        // for distance, pace and release so a path cannot swap its delay.
+        float lag=m.clock.sample(z);
+        float progress=m.clock.scale>0?(m.clock.median()-lag)/m.clock.scale:z;
+        int stop=m.lag.platform.call;
+        bool waitHere=stop>=0 || m.departure.held()!=alternate;
+        float rate=std::clamp(1+progress*move.rate,.02f,3.f),offset=waitHere?0:z*a.sigma;
         Forecast f;
-        if(!m.signalStop || waitHere){
+        if(stop>=0){
+            f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true);
+        }else if(!m.signalStop || waitHere){
             f=forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,offset,nullptr,rate);
         }else{
             // After a measured stand between stations, marginalise a signal
@@ -171,13 +188,15 @@ public:
             }
         };
         if(rf.count() || post.n){
-            if(a.fix.utc && ride.started){
+            if(ride.selected.run>=0){
+                if(a.fix.utc || (ride.fromCall() && ride.hint.line==rf.line()))fit(ride.selected);
+            }else if(a.fix.utc && ride.started){
                 for(unsigned j=0;j<ride.coast.n;++j)fit(ride.coast.keys[j]);
                 if(!ride.coast.n)fit(ride.service.guess);
                 auto key=ride.reference();bool included=false;
                 for(unsigned j=0;j<ride.coast.n;++j)included|=sameRun(ride.coast.keys[j],key);
                 if(!included)fit(key);
-            }else if(ride.fromCall() && ride.hint.line==rf.line())fit(ride.selected);
+            }
         }
         if(post.n)++ride.revision;
     }
@@ -244,7 +263,7 @@ public:
                 }
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
                 float previousLag=0,lag1=0,lag2=0;
-                bool bounded=start && hint.delay.valid();
+                bool bounded=start;
                 bool wasStopped=false,wasPlatform=false;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);
@@ -277,7 +296,7 @@ public:
         f.chain=posterior.median();
         if(display.run<0)f.next=-1;
         envelope.positionSpread=posterior.spread(f.chain);
-        envelope.precise=!envelope.pastEnd && posterior.precise(f.chain);
+        envelope.nearby=posterior.nearby(f.chain);
         envelope.clockSpread=clock/posterior.total;
         envelope.speedSpread=sqrtf(std::max(0.f,(v2-2*f.speed*v1)/posterior.total+f.speed*f.speed));
         float hold=stopped/posterior.total;

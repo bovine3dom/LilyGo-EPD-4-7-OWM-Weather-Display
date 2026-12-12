@@ -31,6 +31,25 @@ inline NotBefore departureRule(const RunPlan& q,unsigned i){
     return {q.dep(i),1000.f};
 }
 
+// A first observation at a platform gives an interval, not an arrival
+// timestamp. Condition the running clock on presence at this time. A train
+// that arrives early waits for its advertised departure.
+struct PlatformClock {
+    int call=-1;
+    float low=0,high=0;
+    float delay(float p)const{return SchedulePrior::quantile(low+p*(high-low));}
+    static PlatformClock observe(const RunPlan& q,unsigned i,Position p){
+        if(!departureRule(q,i).utc || !(p.mps<1 || p.stationOnly==q.stop(i).id) ||
+           (p.stationOnly!=q.stop(i).id && fabsf(p.chain-q.stop(i).chain)>65))return {};
+        int64_t t=p.utc;
+        float lo=t<=q.dep(i)?0:SchedulePrior::cdf(float(t-q.dep(i)));
+        // A departure-only origin places no upper bound on the delay.
+        float hi=!i && q.arr(i)==q.dep(i)?1:SchedulePrior::cdf(float(t-q.arr(i)));
+        if(hi<=lo)return {};
+        return {int(i),lo,hi};
+    }
+};
+
 // Two possible phases of the same train: still at the call, or already moving away.
 // Resolve the phase at the measurement epoch. Repainting advances the winning trajectory
 // without making its previous predictions into new observations.
@@ -84,6 +103,13 @@ inline DepartureBelief departureBelief(const RunPlan& q,Position p,float mps,flo
         break;
     }
     wait.logWeight+=visit.logWeight;
+    // A stationary measurement near the platform supplies no evidence
+    // of an early exit. Keep a second phase for measured outward motion.
+    if(offset<=315 && (mps<1 || station==stop.id || p.stationOnly==stop.id) &&
+       !(mps>=1) && !progress.logWeight && visit.logWeight>=0){
+        if(factors)*factors={rule.odds,position.weight(),1,visit.weight()};
+        return {i,1,1};
+    }
     if(factors)*factors={rule.odds,position.weight(),expf(std::min(speed.logWeight,progress.logWeight)),visit.weight()};
     // Marginalise the two phases for the train weight. The running
     // likelihood is the reference. A station hit is already timed.

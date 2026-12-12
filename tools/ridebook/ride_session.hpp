@@ -8,11 +8,29 @@ namespace ridebook {
 struct CoastKeys {
     static constexpr unsigned Limit=TrainList::Limit;
     RunKey keys[Limit]{};int rank[Limit]{},history[Limit]{};unsigned n=0;
+    DelayState fits[Limit]{};uint32_t epoch=0;
+    int index(RunKey key)const{
+        for(unsigned i=0;i<n;++i)if(sameRun(keys[i],key))return int(i);
+        return -1;
+    }
+    const DelayState* fit(RunKey key,uint32_t utc)const{
+        int i=index(key);return i>=0 && epoch && utc==epoch?fits+i:nullptr;
+    }
+    // Refresh the retained hypotheses on each measurement. The more
+    // expensive search for new services can run less frequently.
+    void update(const Timetable& tt,const Evidence& events,const Trail& trail,Position p){
+        epoch=p.utc;
+        for(unsigned i=0;i<n;++i){
+            fits[i].fit(tt.plan(keys[i]),events,trail,p);
+            rank[i]=fits[i].score();
+        }
+    }
     int gain(RunKey key)const{
         for(unsigned i=0;i<n;++i)if(sameRun(keys[i],key))return history[i];
         return 0;
     }
     void remember(const TrainList& list){
+        epoch=0;
         if(list.skipped || list.total!=list.n || list.n>Limit){n=0;return;}
         int retained[Limit];
         for(unsigned j=0;j<list.n;++j)retained[j]=gain(list.items[j].key);
@@ -102,6 +120,8 @@ struct RideSession {
         selected=key;hint=call;++revision;
         service={};static_cast<RunKey&>(service)=key;service.candidates=1;
         int gain=coast.gain(key);
+        if(auto fit=coast.fit(key,coast.epoch);fit && !call.observed)coast.fits[0]=*fit;
+        else coast.epoch=0;
         coast.n=1;coast.keys[0]=key;coast.rank[0]=0;coast.history[0]=gain;
         auto p=joint.find(key);
         if(p && !call.observed && !call.utcMs){joint.runs[0]=*p;joint.n=1;}
@@ -110,6 +130,7 @@ struct RideSession {
     bool bound()const{return selected.run>=0 || (service.confirmed && service.run>=0);}
     int ranked(RunKey key,int raw)const{
         if(selected.run>=0)return sameRun(key,selected)?0:INT32_MAX;
+        if(int i=coast.index(key);i>=0 && coast.epoch)raw=coast.rank[i];
         auto p=joint.find(key);
         return coast.n==service.candidates && raw!=INT32_MAX?raw-coast.gain(key)-(p?p->gain:0):raw;
     }
@@ -139,6 +160,16 @@ struct RideSession {
             return list;
         }
         auto p=pickerPosition(now);if(!p.utc)return {};
+        if(coast.n && coast.n==service.candidates && coast.epoch==p.utc){
+            TrainList list;list.service=service;list.service.guess=suggestion();
+            for(unsigned i=0;i<coast.n;++i){
+                auto key=coast.keys[i];auto q=tt.plan(key);auto x=q.at(p);
+                int16_t minutes=x.phase==Phase::Between?int16_t(std::lround(x.seconds/60.f)):int16_t(INT16_MIN);
+                list.offer({key,q.stop(q.n-1).id,ranked(key,coast.rank[i]),minutes},after);
+                list.includes|=sameRun(key,wanted);
+            }
+            return list;
+        }
         auto list=tt.match(events,trail,p,service,after,wanted);
         if(list.total==coast.n && list.n==list.total){
             for(unsigned j=0;j<list.n;++j){auto& item=list.items[j];item.rank=ranked(item.key,item.rank);}
@@ -149,6 +180,7 @@ struct RideSession {
     bool useTrain(const Timetable& tt,RunKey key,uint32_t now){
         if(sameRun(selected,key))return true;
         auto p=pickerPosition(now);
+        if(selected.run<0 && key.run>=0 && coast.fit(key,p.utc)){pin(key);return true;}
         // Validate an explicit replacement against the observations. The
         // previous selection supplies no evidence for automatic matching.
         auto list=tt.match(events,trail,p,selected.run>=0?Service{}:service,{},key);
@@ -159,6 +191,7 @@ struct RideSession {
             if(fromCall())joint.n=0;
             selected={};hint={};++revision;
             service=list.service;coast.remember(list);compared=p;searchAt=now;
+            if(p.utc)coast.update(tt,events,trail,p);
         }
         return true;
     }
@@ -259,6 +292,14 @@ struct RideSession {
                 auto list=tt.match(events,trail,compared,service);service=list.service;coast.remember(list);
             }
             searchAt=now;++revision;
+        }
+        if(position.utc){
+            compared=position;
+            if(selected.run>=0)coast.epoch=0;
+            else if(coast.n){
+                coast.update(tt,events,trail,position);
+                if(service.run<0)service.guess=suggestion();
+            }
         }
         if(utc && !tt.covers(utc) && selected.run<0){service={};joint.n=coast.n=0;compared={};}
         if(prev.utc && !position.utc)++revision;

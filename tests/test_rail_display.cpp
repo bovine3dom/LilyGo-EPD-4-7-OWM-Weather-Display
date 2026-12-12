@@ -20,16 +20,16 @@ static void confidenceInk(){
     estimate.point={true,false,5000,25,1};
     ridebook::PositionDensity law;
     law.add({},5000,8,1,false);
-    assert(law.precise(law.median()));
-    law.partial=true;assert(!law.precise(law.median()));
-    law.clear();law.add({},5000,40,1,false);assert(!law.precise(law.median()));
+    assert(law.nearby(law.median())>.99f);
+    law.partial=true;assert(std::isnan(law.nearby(law.median())));
+    law.clear();law.add({},5000,40,1,false);assert(law.nearby(law.median())<.5f);
     law.clear();law.add({},5000,0,.8f,true);law.add({},4975,0,.1f,false);law.add({},5025,0,.1f,false);
-    assert(law.precise(law.median()));
-    law.add({},5300,0,.2f,false);assert(!law.precise(law.median()));
+    assert(law.nearby(law.median())==1);
+    law.add({},5300,0,.2f,false);assert(law.nearby(law.median())<.9f);
     std::vector<uint8_t> base(field::Plane,0xaa),frame(field::Plane);
     field::Marker marker(base.data(),frame.data(),900,540);
     for(int h:{-1,0,13,48})for(bool precise:{false,true,false}){
-        estimate.precise=precise;
+        estimate.nearby=precise?.90f:.8999f;
         assert(e.service(estimate,true,false,true,w.project) && e.pose.state==field::Coasting);
         assert(marker.move(400,270,h,e.hollow()));
         assert(bool(frame[270*field::Stride+50]&0x80)==precise);

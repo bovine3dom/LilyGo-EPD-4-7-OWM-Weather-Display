@@ -1,22 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "rail_belief.hpp"
+#include "rail_kinematics.hpp"
 
 namespace ridebook {
-// A dated train has a persistent delay and a likelihood of the observations
-// so far. The picker uses the normaliser of the same update that estimates
-// the clock for the rail trajectory. Times and standard deviations are in s.
+// Quantile transport. Positive z points forward along the line, so the
+// clock runs from late to early. Each endpoint stays on the same path
+// when an RF observation changes the mass between two endpoints.
+struct DelayProfile {
+    float lag[MotionLaw::Cells+1]{},scale=0;
+    float sample(float z)const{
+        int l=0,r=MotionLaw::Cells;
+        while(r-l>1){int m=(l+r)/2;if(z<MotionLaw::z(m))r=m;else l=m;}
+        float f=(z-MotionLaw::z(l))/(MotionLaw::z(r)-MotionLaw::z(l));
+        return lag[l]+(lag[r]-lag[l])*f;
+    }
+    float median()const{return lag[MotionLaw::Half];}
+    void measure(){
+        float sum=0;
+        for(int i=0;i<MotionLaw::Cells;++i){
+            float a=lag[i]-median(),b=lag[i+1]-median();
+            sum+=(MotionLaw::normal(i+1)-MotionLaw::normal(i))*(a*a+a*b+b*b)/3;
+        }
+        scale=sqrtf(sum);
+    }
+};
+
+// The robust clock filter compresses the likelihood of the observations.
+// Integrate this likelihood against the timetable once, after replay.
 struct DelayState {
     float seconds=0,variance=0,logEvidence=0;
     uint32_t at=0;
+    PlatformClock platform;
+    DepartureBelief departure;
     static constexpr float Drift=1.f; // s² of delay per second
-    void observation(uint32_t t,float z,float noise,bool interval=false,float hi=0,float radius=0){
+    void observation(uint32_t t,float z,float noise,bool interval=false,float hi=0){
         if(!t || (at && t<=at))return;
+        platform={};
         if(interval)z=std::clamp(at?seconds:0.f,z,hi);
         if(!at){
-            // Introduce the timetable prior once. The small broad component
-            // keeps disrupted services available for a later observation.
-            logEvidence=logf(std::max(.0001f,SchedulePrior::overlap(z,radius)));
             seconds=z;variance=noise*noise;at=t;return;
         }
         float pred=variance+Drift*(t-at),err=z-seconds;
@@ -38,9 +60,18 @@ struct DelayState {
         auto x=q.at(p);
         if(x.phase==Phase::Between){
             float noise=std::clamp(.10f*(x.upper-x.lower),25.f,180.f);
-            observation(p.utc,float(x.seconds),hypotf(noise,x.radius),false,0,x.radius);
+            observation(p.utc,float(x.seconds),hypotf(noise,x.radius));
         }else if(x.phase==Phase::Platform){
             for(unsigned j=0;j<q.n;++j)if(q.stop(j).id==x.toward && !(q.flags(j)&1)){
+                if(!at){
+                    platform=PlatformClock::observe(q,j,p);
+                    if(platform.call>=0){
+                        seconds=platform.delay(.5f);
+                        float spread=(platform.delay(.75f)-platform.delay(.25f))/1.349f;
+                        variance=std::max(144.f,spread*spread);at=p.utc;
+                        break;
+                    }
+                }
                 observation(p.utc,float(int64_t(p.utc)-q.dep(j)),35,true,float(int64_t(p.utc)-q.arr(j)));
                 break;
             }
@@ -48,7 +79,7 @@ struct DelayState {
     }
     // Replay the retained observations in timestamp order. A timed visit
     // takes priority over a position from the same receiver epoch.
-    void fit(const RunPlan& q,const Evidence& events,const Trail& trail,Position last){
+    void fit(const RunPlan& q,const Evidence& events,const Trail& trail,Position last,Position previous={},uint32_t station=0){
         *this={};unsigned i=0,j=0;
         while(i<events.n || j<trail.n){
             if(i<events.n && (j==trail.n || events.items[i].utc<=trail.points[j].utc)){
@@ -66,10 +97,43 @@ struct DelayState {
             position(q,last);
             // A fix far beyond a platform before departure is evidence
             // against this train, as well as against its waiting phase.
-            auto phase=departureBelief(q,last,last.mps,last.spread,paceOrigin(trail,last),last.stationOnly,&events);
-            logEvidence+=logf(phase.evidence);
+            if(!previous.utc)previous=paceOrigin(trail,last);
+            departure=departureBelief(q,last,last.mps,last.spread,previous,station?station:last.stationOnly,&events);
+            logEvidence+=logf(departure.evidence);
         }
     }
-    int score()const{return at?int(lroundf(-600*logEvidence)):INT32_MAX;}
+    // The total is the likelihood for the train. Divide each cell by
+    // this same total to obtain the conditional distribution of delay.
+    // The timetable scan only needs the integral. The retained trains
+    // also use the inverse CDF for the trajectories and the map.
+    float integrate(DelayProfile* profile=nullptr)const{
+        using M=MotionLaw;
+        if(!at || platform.call>=0){
+            if(profile){
+                for(int i=0;i<=M::Cells;++i){
+                    float p=1-M::normal(i);
+                    profile->lag[i]=at?platform.delay(p):SchedulePrior::quantile(p);
+                }
+                profile->measure();
+            }
+            return at?platform.high-platform.low:1.f;
+        }
+        M law;float sigma=sqrtf(variance),a=seconds-sigma*M::z(0);
+        for(int i=1;i<=M::Cells;++i){
+            float b=seconds-sigma*M::z(i);
+            float prior=SchedulePrior::overlap(.5f*(a+b),.5f*(a-b));
+            // Broad disruption channel. A measured train can run over an hour late.
+            law.cdf[i]=law.cdf[i-1]+(M::normal(i)-M::normal(i-1))*std::max(.0001f,prior);
+            a=b;
+        }
+        float total=law.cdf[M::Cells];
+        if(profile){
+            for(float& v:law.cdf)v/=total;
+            for(int i=0;i<=M::Cells;++i)profile->lag[i]=seconds-sigma*law.quantile(M::normal(i));
+            profile->measure();
+        }
+        return total;
+    }
+    int score()const{return at?int(lroundf(-600*(logEvidence+logf(integrate())))):INT32_MAX;}
 };
 }
