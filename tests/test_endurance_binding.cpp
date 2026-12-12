@@ -52,7 +52,7 @@ bool gpsPower(bool on){rail=on;onCalls+=on;return true;}struct {} nmea,batch,fix
 void recordRide(int){}struct{void finish(void(*)(int)){++finishes;}}rideEpochs;
 void flightCardTick(uint32_t,bool safe,bool force){assert(safe && force && rail);++flushed;}
 std::vector<::badge::FlightRow> logRows;::badge::FlightRow flightBase(uint32_t t,unsigned k){::badge::FlightRow r;r.ms=t;r.kind=k;return r;}
-void flightAdd(::badge::FlightRow r){logRows.push_back(r);}bool riderBetweenTables(){return false;}
+void flightAdd(::badge::FlightRow r){logRows.push_back(r);}
 void clearComplete(){}void show(uint32_t){assert(!ui.parked && screen.on);++shows;redraw=false;}
 void enduranceStop();void selectView(View v){view=v;enduranceStop();}
 int esp_light_sleep_start(){assert(ext && timerMs && ui.parked && !screen.on && touch.asleep && !rail && !Serial1.on && !pwm);
