@@ -8,8 +8,8 @@ import json
 from pathlib import Path
 import subprocess
 import numpy as np
-from orbit_history import DATES
-from orbit_trial import SITES, clearance, final_positions, separation, sight
+from orbit_history import AGES, DATES, start
+from orbit_trial import SITES, clearance, final_positions, forecast, separation, sight, yuma
 
 
 def angles(v):
@@ -40,8 +40,8 @@ def describe(error):
     return row
 
 
-def evaluate(probe, folder, profiles, lat_error=0):
-    # No almanac. Each window starts with an empty state and two earlier integer-degree sky reports.
+def evaluate(probe, folder, profiles, lat_error=0, seed_age=None):
+    # Each window starts with an empty state and two earlier integer-degree sky reports.
     manifest = json.loads((folder/'orbits.json').read_bytes())
     errors = defaultdict(list)
     counts = Counter()
@@ -52,13 +52,20 @@ def evaluate(probe, folder, profiles, lat_error=0):
         if sha256(raw).hexdigest() != manifest['files'][name]['sha256']:
             raise ValueError('SP3 digest')
         xyz = final_positions(raw, day)
+        source = xyz
+        if seed_age is not None:
+            c, = [c for c in manifest['cases'] if c['day'] == day.isoformat() and c['age'] == seed_age]
+            raw = (folder/c['seed']).read_bytes()
+            if sha256(raw).hexdigest() != manifest['files'][c['seed']]['sha256'] or c['toa'] > start(day)-seed_age*86400:
+                raise ValueError('check seed date and digest')
+            source = forecast(yuma(raw, c['toa']), c['toa'], start(day)+900*np.arange(96))
         for place, site in SITES.items():
             lines = []
             lon, lat, _ = site
             true = sight(xyz, site)
-            observed = np.rint(angles(true))
+            observed = np.rint(angles(sight(source, site)))
             high = true[..., 2] >= np.sin(np.radians(10))
-            visible = high & (clearance(true, profiles[place]) > 5)
+            visible = high & (clearance(true, profiles[place]) > 5) & (observed[..., 1] > 0)
             when, sv = np.nonzero(high[1:-max(leads)])
             for i, j in zip(when, sv):
                 k = i+1
@@ -112,6 +119,7 @@ if __name__ == '__main__':
     mode.add_argument('--ride', type=Path)
     p.add_argument('--profiles', type=Path)
     p.add_argument('--lat-error', type=float, default=0)
+    p.add_argument('--seed-age', type=int, choices=AGES, help='simulate receiver bearings calculated from an old almanac')
     p.add_argument('--site', choices=sorted(SITES), help='approximate receiver location during the recording')
     a = p.parse_args()
     if a.ride:
@@ -123,5 +131,5 @@ if __name__ == '__main__':
         profiles = {k:np.asarray(v, dtype=float) for k,v in json.loads(a.profiles.read_bytes()).items()}
         if any(v.shape != (72,) or not np.all((0 <= v) & (v <= 90)) for v in profiles.values()):
             p.error('supply complete sky profiles')
-        result = evaluate(a.probe, a.orbits, profiles, a.lat_error)
+        result = evaluate(a.probe, a.orbits, profiles, a.lat_error, a.seed_age)
     print(json.dumps(result, indent=2, allow_nan=False))
