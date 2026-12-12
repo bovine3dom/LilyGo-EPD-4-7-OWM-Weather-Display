@@ -82,6 +82,14 @@ Under the on-time assumption, six fixes fell in two windows where both clocks pu
 
 On the Rotkreuz path, the median speed error was 0.9 m/s with the uniform clock and 1.1 m/s with the profile. For ten 30-second pairs, median motion error was 98 m and 66 m respectively. For three 120-second pairs, it was 395 m and 432 m. Use additional recordings to check both clocks.
 
+#### Test a common position offset
+
+The `offset_trial` check uses up to one minute at the start of the first continuous recording. It needs at least four GPS observations, speed of at least 8 m/s and at least 80 m of movement. Each observation must be within 400 m of the candidate railway. A gap over 16 seconds ends the initial sample.
+
+For each measurement, subtract the nearest point on that path. Freeze the two median components of the resulting offsets. The test needs an offset of at least 45 m. All initial offsets must agree with the median vector within 45 m. Subtract this vector from subsequent measurements on the specified leg for up to ten minutes. Compare the original and translated distances to the candidate railway. Include close returns and count each increase in distance.
+
+On IC21 the initial 13 fixes gave a 205 m offset on the Rotkreuz path. The largest deviation from this vector was 3.1 m. The Küssnacht path failed the initial distance check. On the next 86 fixes, the median distance to the Rotkreuz path fell from 214 m to 29 m. The count within 50 m rose from 2 to 71. Two fixes got worse. This measures the persistence of a lateral offset on one ride. Absolute position and distance along the track need an independent reference. The badge retains the original measurements.
+
 Keep the train identity and rail path as separate choices. Several passenger railways can connect the same pair of stops in the scheduled time. An express can take a longer route with higher speed limits. A disagreement with one path gives a reason to compare the others. The experiment runs on the host. A path needs further checks for operational direction, restrictions, construction and service type before use in the badge timetable.
 
 #### Field coverage and a Riviera test

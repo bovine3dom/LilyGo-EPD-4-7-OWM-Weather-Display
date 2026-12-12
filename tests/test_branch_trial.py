@@ -7,7 +7,7 @@ import unittest
 from test_flight_report import row, rf
 from branch_trial import (ROOT, Leg, RailPath, batches, candidate, comparison, field_lines,
                           lateral, network, options, search, select, stretch, timing,
-                          consensus, contrasts, SURFACE, TUNNEL)
+                          consensus, contrasts, offset_trial, SURFACE, TUNNEL)
 
 
 class BranchTrial(unittest.TestCase):
@@ -70,6 +70,21 @@ class BranchTrial(unittest.TestCase):
         for p in paths:
             clock = timing(p,rates)
             self.assertEqual((clock.time(p.start),clock.time(p.end)),(0,leg.duration))
+
+    def test_freeze_offset_before_scoring_later_fixes(self):
+        points = stretch(self.leg)
+        start = [(t,(3500-20*t,205),20) for t in range(0,37,3)]
+        later = [(65,(2200,200),20),(70,(2100,230),20),(75,(2000,0),20)]
+        a = offset_trial(points,[start,later])
+        self.assertEqual((a['training_fixes'],a['later_fixes'],a['magnitude_m']),(13,3,205))
+        self.assertEqual((a['worse'],a['translated_median_m'],a['translated_under_50m']),(1,25,2))
+        # Change only the returns. The learnt value must stay frozen even for a return on the track.
+        b = offset_trial(points,[start,[(250,(1000,0),0),(700,(500,400),5)]])
+        self.assertEqual((b['later_fixes'],b['magnitude_m'],b['worse']),(1,205,1))
+        self.assertEqual(offset_trial(points,[start[:3]])['status'],'insufficient motion')
+        self.assertEqual(offset_trial(points,[start])['status'],'awaiting later fixes')
+        self.assertEqual(offset_trial([(500,1000),(3500,1000)],[start])['status'],'outside search')
+        self.assertEqual(offset_trial(points,[start+[(39,(2800,0),20)]])['status'],'small or inconsistent offset')
 
     def test_require_both_clocks_and_both_paths(self):
         points = [(3500,0),(2500,0),(1500,0),(500,0)]

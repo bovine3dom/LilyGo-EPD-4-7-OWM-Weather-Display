@@ -131,16 +131,58 @@ def timing(leg,rates):
     return profile(compress(leg.path,rates),leg.start,leg.end,leg.duration)
 
 
-def lateral(p, points):
-    best = inf
+def residual(p, points):
+    best,offset = inf,None
     for a,b in zip(points,points[1:]):
         x,y = b[0]-a[0],b[1]-a[1]
         sq = x*x+y*y
         if not sq:
             continue
         t = min(1,max(0,((p[0]-a[0])*x+(p[1]-a[1])*y)/sq))
-        best = min(best,dist(p,(a[0]+x*t,a[1]+y*t)))
-    return best
+        delta = (p[0]-a[0]-x*t,p[1]-a[1]-y*t)
+        error = dist(delta,(0,0))
+        if error<best:
+            best,offset = error,delta
+    return best,offset
+
+
+def lateral(p, points):
+    return residual(p,points)[0]
+
+
+def offset_trial(points, groups):
+    """Freeze a single cross-track translation. Score its persistence only on subsequent fixes."""
+    if not groups:
+        return None
+    start = groups[0][0][0]
+    train = []
+    for t,p,v in groups[0]:
+        if t-start>=60 or (train and t-train[-1][0]>16) or v is None or v<8:
+            break
+        train.append((t,p))
+    result = dict(training_fixes=len(train))
+    if len(train)<4 or dist(train[0][1],train[-1][1])<80:
+        return dict(result,status='insufficient motion')
+    offsets = [residual(p,points) for _,p in train]
+    if any(d>400 for d,_ in offsets):
+        return dict(result,status='outside search')
+    bias = tuple(map(median,zip(*(v for _,v in offsets))))
+    scatter = max(dist(v,bias) for _,v in offsets)
+    size = dist(bias,(0,0))
+    result.update(magnitude_m=round(size,1),worst_scatter_m=round(scatter,1))
+    if size<45 or scatter>45:
+        return dict(result,status='small or inconsistent offset')
+    # This diagnostic can check continuity across a restart on the same supplied leg.
+    # Limit the test to the next ten minutes and include the close returns that break the model.
+    end = train[-1][0]
+    later = [p for g in groups for t,p,_ in g if end<t<=end+600]
+    if not later:
+        return dict(result,status='awaiting later fixes')
+    raw = [lateral(p,points) for p in later]
+    trial = [lateral((x-bias[0],y-bias[1]),points) for x,y in later]
+    return dict(result,status='scored',later_fixes=len(later),worse=sum(t>r for r,t in zip(raw,trial)),
+                original_median_m=round(median(raw),1),translated_median_m=round(median(trial),1),
+                original_under_50m=sum(d<50 for d in raw),translated_under_50m=sum(d<50 for d in trial))
 
 
 def batches(data,leg,delay,first):
@@ -181,6 +223,7 @@ def comparison(leg,pace,groups):
     gaps = [lateral(p,points) for _,p,_ in samples]
     out = dict(length_m=round(abs(leg.end-leg.start)),known_pct=round(100*pace.known,1),
                unscaled_s=round(leg.duration/pace.stretch),within_300m=sum(d<=300 for d in gaps),
+               offset_trial=offset_trial(points,groups),
                median_lateral_m=mid(gaps),max_lateral_m=round(max(gaps),1) if gaps else None)
     for shaped,key in ((False,'uniform'),(True,'profile')):
         errors = [dist(p,along(t,shaped)) for t,p,_ in samples]
