@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "../../../tools/field_atlas/motion_horizon.hpp"
+#include "../../../tools/ridebook/leg_speed.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -18,11 +19,14 @@ struct LineMotion {
         float v=speed<.5f?0:line==id && dir==d && dt>0 && dt<4?mps+(speed-mps)*(dt/(1.4f+dt)):speed;
         line=id;dir=d;chain=s;mps=v;at=now;
     }
-    Coast predict(int id,uint32_t now,float length)const{
+    Coast predict(int id,uint32_t now,float length,const ridebook::LineLimits* limits=nullptr)const{
         if(id<0 || line!=id || (!dir && mps>0) || !(length>0))return {};
-        float age=(now-at)*.001f,s=chain+dir*mps*std::min(age,field::UnassistedSeconds);
+        float age=(now-at)*.001f,t=std::min(age,field::UnassistedSeconds);
+        auto p=limits && dir?ridebook::LegSpeed::coast(mps,t,*limits->direction(dir),dir*chain):
+                              ridebook::LegSpeed::Point{mps*t,mps};
+        float s=chain+dir*p.metres;
         bool supported=age<=field::UnassistedSeconds && s>=0 && s<=length;
-        return {true,std::clamp(s,0.f,length),supported?mps:0,dir,supported};
+        return {true,std::clamp(s,0.f,length),supported?p.mps:0,dir,supported};
     }
 };
 }

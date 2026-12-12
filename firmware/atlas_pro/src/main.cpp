@@ -239,7 +239,7 @@ MapEstimate positionAt(uint32_t now){
         auto estimate=railFusion.at(timetable,trip,anchor,now);
         if(e.service(estimate,false,fresh && live.s>=0 && live.lateral2<=400*400,gap,project))return e;
     }
-    if(gap && region && !seat.independent() && !seat.atStation()){auto c=motion.predict(regions.active(),now,regions.length(regions.active()));
+    if(gap && region && !seat.independent() && !seat.atStation()){auto c=motion.predict(line,now,regions.length(line),regions.limits(line));
         if(c.ok){e.pose=regions.pose(regions.active(),c.chain,c.dir,c.speed,c.speedKnown?field::Coasting:field::Stale);
             e.loc={c.chain,c.dir,0};e.source=c.speedKnown?"line-coast":"held";e.speedKnown=c.speedKnown;}}
     if(e.pose.state==field::Stale || e.pose.state==field::Fork){e.speedKnown=false;e.source="held";}

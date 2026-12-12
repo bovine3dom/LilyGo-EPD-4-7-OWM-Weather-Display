@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../tools/ridebook/tunnel_forecast.hpp"
+#include "../firmware/atlas_pro/src/line_motion.h"
 #include <cassert>
 #include <cstdio>
 using namespace ridebook;
@@ -113,6 +114,12 @@ static void restrictions(){
             assert(close(leg.timeTo(x)+tail.duration,leg.duration,.05f));
             assert(close(tail.at(5).metres+x,leg.at(leg.timeTo(x)+5).metres,.15f));
         }
+        badge::LineMotion motion;motion.observe(1,from+dir*(begin-200),0,dir,25,true,100);
+        auto coast=motion.predict(1,30100,12000,&sheet);
+        assert(coast.speedKnown && close(coast.speed,low));
+        auto old=motion.predict(1,120100,12000,&sheet);
+        assert(!old.speedKnown && old.chain==motion.predict(1,240100,12000,&sheet).chain);
+        assert(close(LegSpeed::coast(4,45,*sheet.direction(dir),dir*from).metres,180));
         auto tail=leg.remaining(leg.span-begin+200,32,28);check(tail);
         assert(close(tail.at(0).mps,sqrtf(low*low+280)) && close(tail.at(30).mps,low));
         TunnelAnchor fix{{20200,from+dir*(begin-200),dir},1234,0,0,32};

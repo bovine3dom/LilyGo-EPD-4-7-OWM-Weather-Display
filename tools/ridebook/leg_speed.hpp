@@ -232,6 +232,16 @@ public:
         }
         return best;
     }
+    // With only a known line and a last speed, keep that speed as
+    // the target. A higher posted limit supplies no motive to speed up.
+    static Point coast(float v,float seconds,const SpeedStrip& strip,float from){
+        v=std::min(v,Top);
+        if(v<=0 || seconds<=0)return {0,std::min(v,strip.speed(from))};
+        LegSpeed p(v,v,v);p.span=v*seconds;p.finish=v;
+        p.duration=p.brakeAt=seconds;
+        p.restrictTo(&strip,from);
+        return p.at(seconds);
+    }
     LegSpeed remaining(float distance,float speed,float pace)const{
         auto base=*this;
         if(freeDuration){base.duration=freeDuration;base.brakeAt=freeBrakeAt;base.freeDuration=0;}
