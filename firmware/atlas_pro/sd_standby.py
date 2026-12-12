@@ -6,7 +6,7 @@ import hashlib
 
 
 def standby(env, node):
-    src = Path(node.get_abspath())
+    src = Path(node.srcnode().get_abspath())
     raw = src.read_bytes()
     if hashlib.sha256(raw).hexdigest() != "aaaade8f55c0c33ab702d08eb1cc8a9bdbaab000eda95f2cfaef041f082c465b":
         raise RuntimeError("Review Arduino SD driver teardown for this version")
