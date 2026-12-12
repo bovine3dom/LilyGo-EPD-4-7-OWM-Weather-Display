@@ -69,7 +69,9 @@ class RouteGeometry(unittest.TestCase):
             p=r['points'];self.assertEqual(p[2]['page_reads'],0)
             for rec,expect in zip([p[0],p[1],p[3]],positions):
                 self.assertEqual((rec['lat_e6'],rec['lon_e6']),tuple(round(v*1e6) for v in expect))
-            self.assertEqual(p[1]['reference_service_s'],25*3600+300*call+150)
+            # The two intermediate calls reserve 30 s at the platform.
+            running=270 if call<2 else 300
+            self.assertEqual(p[1]['reference_service_s'],25*3600+300*call+running//2)
         for args in [(100,3,'outside leg'),(999,0,'unknown dated run'),(301,0,'missing shape or anchors'),(302,0,'missing shape or anchors')]:
             self.assertEqual(self.lookup(*args[:2])['status'],args[2])
         self.assertEqual(self.lookup(100,part=2)['status'],'unknown dated run')
@@ -91,7 +93,7 @@ class RouteGeometry(unittest.TestCase):
         self.assertEqual(fix(103,47000000,8000000,0,10000,50)['progress_cm'],0)
         self.assertEqual(fix(210,47000000,8000000,0,2600000,50)['status'],'window too wide')
         a=fix(100,47002020,8000000,0,40000,40)
-        self.assertEqual(a['status'],'ok');self.assertAlmostEqual(a['reference_service_s'],25*3600+150,delta=1)
+        self.assertEqual(a['status'],'ok');self.assertAlmostEqual(a['reference_service_s'],25*3600+135,delta=1)
         self.assertLess(a['lateral_m'],3)
     def test_copy_deterministic_and_faults(self):
         d=self.d;r=route_pack.build(d/'rail',d/'catalog',d/'anchors',d/'copy')

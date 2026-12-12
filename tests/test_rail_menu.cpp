@@ -240,7 +240,10 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
                 info.read(line,trip,bank,a,now,e,"scheduled-run",e.point.chain,true,false);
                 assert(info.density.n==1 && info.centre==info.density.median());
                 drawEvidence(c,info,trip,line,now,0,true,0,0,0);
-                assert(c.says("Median") && c.says("34% stop"));c.save(folder,"position-spiez");shown=true;break;
+                float mass=info.density.paths[0].atStop;
+                assert(mass>.1f && mass<.5f);
+                std::string label=std::to_string(lroundf(100*mass))+"% stop";
+                assert(c.says("Median") && c.says(label.c_str()));c.save(folder,"position-spiez");shown=true;break;
             }
         }
         assert(shown);

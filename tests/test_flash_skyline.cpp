@@ -186,7 +186,8 @@ void combined(uint32_t departure,int line){
     }
 }
 // Use the measured GPS 11 direction and strength from the Engelberg
-// return. Vary only the rider's assumed delay, logger room and UI timing.
+// return. Exercise both delay buttons at the recorded time. Add a
+// simulated 20 s clock offset to test the informative terrain case.
 void moving(const char* out){
     int line=-1;
     for(unsigned i=0;i<regions.count();++i)if(!strcmp(regions.title(i),"Engelberg"))line=i;
@@ -197,10 +198,11 @@ void moving(const char* out){
     auto plan=timetable.plan(key);assert(plan.n>=2 && plan.clock(plan.dep(0))==14*3600+120);
     constexpr uint32_t t=1600000;
     float reference=0;
-    for(int mode=0;mode<5;++mode){
+    for(int mode=0;mode<6;++mode){
+        bool shifted=mode>0 && mode<5;
         radioTrack={};sky={};trip={};railFusion.reset();hasFix=false;
         ridebook::StationHint h;
-        h.line=line;h.key=key;h.at=t-1527900;h.utcMs=1000*plan.dep(0);h.end=plan.n-1;
+        h.line=line;h.key=key;h.at=t-1527900-(shifted?20000:0);h.utcMs=1000*plan.dep(0);h.end=plan.n-1;
         h.delay=ridebook::DelayBand::choose(mode?2:0);
         trip.pin(key,h);
         auto before=railFusion.at(timetable,trip,anchor,t);
@@ -233,12 +235,12 @@ void moving(const char* out){
         if(rideMedia.full){assert(rows.empty());continue;}
         assert(rows.size()==2 && rows[0].kind==16 && rows[1].kind==17);
         auto& r=rows[1];
-        assert(r.ms==t && r.listed==unsigned(mode!=0) && r.flags==unsigned(applied));
+        assert(r.ms==t && r.listed==unsigned(shifted) && r.flags==unsigned(applied));
         assert(r.age>0 && r.age<4500 && r.quality>=1 && r.quality<12);
-        if(mode<=1){
+        if(mode<=1 || mode==5){
             printf("GPS 11, %s: %u positions, %u opposite bearings, %.1f -> %.1f m, %d tiles.\n",
-                   mode?"+15 min":"on time",r.view,r.listed,before.point.chain,after.point.chain,r.quality);
-            if(out){
+                   shifted?"+15 min, clock +20 s":mode?"+15 min":"on time",r.view,r.listed,before.point.chain,after.point.chain,r.quality);
+            if(out && mode<=1){
                 r.crc=ridebook::record_crc((uint8_t*)&r,76);
                 std::ofstream f(out,std::ios::binary|std::ios::app);
                 assert(f.write((char*)&r,sizeof(r)));
