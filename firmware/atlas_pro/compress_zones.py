@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 import zlib
 
-PAGE=4096
+PAGE=8192
 
 
 def pages(raw):
@@ -26,7 +26,7 @@ def build(directory):
     z=src.read_bytes();data=zlib.decompress(z[8:]);magic,version,n=struct.unpack_from('<4sHH',data)
     if z[:4]!=b'ZLB1' or len(data)!=int.from_bytes(z[4:8],'little') or (magic,version)!=(b'FATL',1) or n>64:
         raise ValueError('World zone directory')
-    result=bytearray(struct.pack('<4sHH',b'ZPG1',1,n))+bytearray(16*n)
+    result=bytearray(struct.pack('<4sHH',b'ZPG2',1,n))+bytearray(16*n)
     for i in range(n):
         key,start,size,crc=struct.unpack_from('<4sIII',data,8+16*i);raw=data[start:start+size]
         if len(raw)!=size or zlib.crc32(raw)!=crc:raise ValueError('World zone section')

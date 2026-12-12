@@ -8,7 +8,7 @@ namespace badge {
 // 1-degree roots and six levels of shared 2x2 nodes. All tables stay in mapped flash.
 class WorldZones {
 public:
-    static constexpr unsigned Page=4096, Scratch=7*Page;
+    static constexpr unsigned Page=8192, Scratch=7*Page;
     using Inflate=bool (*)(uint8_t*,size_t,const uint8_t*,size_t);
 private:
     struct Section {const uint8_t* p=nullptr;unsigned n=0,bytes=0;};
@@ -36,7 +36,7 @@ private:
     }
 public:
     bool begin(const uint8_t* data,size_t n,uint8_t* scratch=nullptr,Inflate decode=nullptr){
-        *this={};if(!data || n<8 || std::memcmp(data,decode?"ZPG1\1\0":"FATL\1\0",6) || (decode && !scratch))return false;
+        *this={};if(!data || n<8 || std::memcmp(data,decode?"ZPG2\1\0":"FATL\1\0",6) || (decode && !scratch))return false;
         cache=scratch;expand=decode;
         unsigned sections=word(data+6);if(sections>64 || n<8+16*sections)return false;
         auto get=[&](const char* tag)->Section{
