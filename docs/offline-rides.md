@@ -45,6 +45,17 @@ For each eligible train, calculate a signed delay at each timed observation. A s
 
 [Replay tests](../tests/test_rail_identify.cpp) include two services at the same location. The last fix favours the local. The log favours the consistently late express. The rider can select either after two minutes, five minutes or two hours without a fix. Reset trip starts a new log.
 
+### Choose a train before the first fix
+
+1. Tap the map footer. Tap **From / To**.
+2. Type part of the boarding station name. Select a station. For example, type `brunig` for **Brünig-Hasliberg**.
+3. If **Set local time** opens, check the date. The initial value is the build date. Enter the local time at the boarding station. Tap **OK**.
+4. Select a later stop or tap **Any stop**. Select the train by number and departure time.
+
+**Plan** on the map identifies a timetable estimate. The marker follows the scheduled route and waits at scheduled stops. The recorder uses measured positions for dwell times. A GPS fix supplies the time and position when reception returns. Tap the footer and **Use automatic** to release the selection.
+
+The [field directory](../firmware/atlas_pro/src/boarding.h) contains 314 stations with timetable calls. It uses the longest-route order from *departures*. A search includes platforms within 350 m. It looks for direct rides in one timetable section. It checks departures from four hours ago to two hours ahead and arrivals up to one hour ago. The list shows up to 30 trains. The [builder](../tools/ridebook/boarding_index.py) uses the file `make_station_list/friendly_stations_with_distance.json` from *departures*. Run it again after a field timetable change.
+
 ### Optional station hint (host trial)
 
 Try `python3 tools/ridebook/station_hint.py goschenen` to find **Göschenen**. Try `arthgold` to find **Arth-Goldau**. The [search tool](../tools/ridebook/station_hint.py) reads the 1,941 physical stations in the field pack. Lowercase input accepts either case. Plain letters accept accents. A query with punctuation uses the punctuation you typed. Use `--near STATION_ID` on its own for the nearest stations. Supply a *departures* rank file with `--ranks` to give stations on long services priority in name matches. The result is a station ID for an optional rider hint. The trial runs on the host. A measured fix or stop stays a separate observation.
