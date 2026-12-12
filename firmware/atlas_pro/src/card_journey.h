@@ -74,6 +74,7 @@ public:
     unsigned rows()const{return list.rows(manual);}
     bool hasWork()const{return count || more || loadLeg;}
     bool changingPage()const{return more;}
+    void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
         head=count=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=false;passage.clear();ride.reset();choice={};staging={};publish();

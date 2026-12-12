@@ -110,6 +110,8 @@ static void exercise(){
     replay.running=true;assert(!europeanTimes() && !europeanTrack());replay.running=false;
     j.reset();assert(!j.stops.n && !j.manual && !j.list.n);sample(73,5,true);
     assert(!europeanTrack() && !europeanTimes());
+    Page preview{};assert(previewAtlas(preview) && preview.scale==3 && !j.visits());
+    auto m=mounts;assert(previewAtlas(preview) && mounts==m && !j.visits() && !europeanTimes());
     puts("Measured epochs: field bypass, London snap, picker during a gap, 18 s observed dwell, departure and reset passed");
 }
 }

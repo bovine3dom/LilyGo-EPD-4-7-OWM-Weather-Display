@@ -55,7 +55,7 @@ public:
         // Station clocks take precedence near either platform. Two measured fixes check progress.
         if(distance<12000 || leg.lengthCm()-distance<12000){estimated=false;return;}
         int64_t expected;
-        if(!coherent || !route.referencePassageUtc(leg,depart,arrive,distance,expected))return;
+        if(!coherent || !route.referencePassageUtc(leg,depart,arrive,distance,expected)){estimated=false;return;}
         delay=int(fix.utc-expected);estimated=true;
     }
 };

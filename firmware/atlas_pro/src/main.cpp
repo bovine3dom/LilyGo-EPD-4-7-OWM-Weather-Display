@@ -607,13 +607,14 @@ void mapInput(const badge::Contacts& contacts){
         detached=true;manualView=view;manualPage=moved;manualDirty=true;
     }
 }
+uint32_t cardPageAt=0;
 void pickDisplayed(unsigned i,uint32_t now){
     auto shown=visiblePicks[i%5];nav.sheet=i;
     if(!i){selectView(pickerParent);return;}
     if(visibleCardPicker || cardPicker){
         if(visibleCardPicker && cardPicker && visibleEdition==pickerEdition && cardRide){
             if(cardRide->select(i))selectView(pickerParent);
-            else{nav.sheet=0;redraw=false;}
+            else{nav.sheet=0;redraw=false;cardPageAt=now;}
         }
         return;
     }
@@ -692,6 +693,13 @@ void input(uint32_t now){
         case 'j':badge::exportRides();break;
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
+        case 'A':
+            if(!ready || testOwns || ecoActive || bench.phase!=badge::Bench::Idle || lowPower || !rail ||
+               tripped || receiverBusy() || replay.active() || ui.occupied() || h752::supply(battery)!=h752::Supply::Usb){
+                Serial.println("SDCHECK busy");break;}
+            ui.load(true);redraw=true;
+            if(previewAtlas(manualPage)){selectView(View::Rail);manualView=view;detached=manualDirty=true;}
+            break;
         case 'l':if(ready && !testOwns)flightStatus(false);break;
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
         case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
@@ -1088,6 +1096,9 @@ void loop(){uint32_t now=millis();if(ready){
         else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));if(!ui.waiting())junctionVote(now);}
         now=millis();bool cardSafe=!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting();
         if(cardSafe)cardWork(now);
+        if(view==View::Trains && cardPicker && cardRide->changingPage() && now-cardPageAt>5000){
+            cardRide->cancelPage();redraw=true;
+        }
         now=millis();flightCardTick(now,cardSafe && !ui.waiting());
         if(!sdChecked && now>=25000)checkCard(now);
 #ifdef H752_CODEC_PROBE

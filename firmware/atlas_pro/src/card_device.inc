@@ -26,6 +26,30 @@ void cardObserve(const badge::RideReading& r,bool onGraph){
     if(!cardRide){auto p=ps_malloc(sizeof(eur::CardJourney));if(p)cardRide.reset(new(p) eur::CardJourney);}
     if(cardRide)cardRide->add({r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma});
 }
+// USB diagnostic: keep both test stops in a separate reader. Only the detached camera can change.
+bool previewAtlas(badge::Page& page){
+    auto start=millis();auto before=sdTerrain.starts,bytes=sdTerrain.readBytes;
+    sdTerrain.beginFrame();bool opened=sdTerrain.open(relief);
+    bool ok=false,manual=false;eur::CardTrain pick;unsigned matches=0;
+    if(opened && sdTerrain.timetableId()){
+        auto p=ps_malloc(sizeof(eur::RideLookup));
+        if(p){
+            badge::MapBuf<eur::RideLookup> temp(new(p) eur::RideLookup);
+            eur::sd::StationRide ride;eur::TrainPage result;
+            const eur::sd::Observation stops[]={{4583210,903180,1797156780,eur::sd::Event::Arrival},
+                                              {4580900,907230,1797157260,eur::sd::Event::Arrival}};
+            ok=ride.restore(stops,2) && temp->begin(sdTerrain.rideFiles()) && temp->find(ride,result,pick,manual);
+            matches=result.total;
+        }
+    }
+    sdTerrain.finish(relief);
+    Serial.printf("SDCHECK read=%u matches=%u train=%s next=%s minutes=%d mounts=%u bytes=%u elapsed_ms=%u\n",
+        unsigned(ok),matches,pick.label,pick.next.name,pick.minutes(),unsigned(sdTerrain.starts-before),
+        unsigned(sdTerrain.readBytes-bytes),unsigned(millis()-start));
+    auto centre=book.project(-5.4319,56.8724);
+    if(!opened || !sdTerrain.known || !sdTerrain.bounds.contains(centre))return false;
+    page={int32_t(lroundf(centre.x)),int32_t(lroundf(centre.y)),3,0,1,0,0,0,0};return true;
+}
 void cardWork(uint32_t now){
     if(!hasFix || touchMap || ui.occupied())return;
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(now);
