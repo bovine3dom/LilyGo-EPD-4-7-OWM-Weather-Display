@@ -12,6 +12,16 @@ using Bytes=std::vector<uint8_t>;
 static Bytes bytes(const char* p){std::ifstream f(p,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 static void observations(){
     constexpr auto start=UINT32_MAX-9000;
+    for(bool bright:{false,true}){
+        RailRadio exit;
+        for(int t=0;t<=20;t+=5)exit.sample(start+t*1000,0,3,17,t<10?5:0,t<10?3:0,0);
+        if(bright)exit.sample(start+25000,0,3,17,5,3,0);
+        assert(exit.inside() && !exit.reacquired(start+26000,1) && !exit.reacquired(start+38000,0));
+        assert(exit.reacquired(start+26000,0) && !exit.reacquired(start+27000,0));
+        assert(!exit.inside() && exit.pairs()==1 && exit.event(0).exit-start==(bright?22500u:23000u));
+        for(unsigned t=30;t<=60;t+=5)exit.sample(start+t*1000,0,3,17,5,3,0);
+        assert(exit.count()==1 && exit.event(0).complete);
+    }
     for(int interrupt=0;interrupt<=6;++interrupt){
         RailRadio radio;
         for(unsigned t=0;t<=75;t+=5){

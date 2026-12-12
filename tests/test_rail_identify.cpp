@@ -349,7 +349,17 @@ static void jointPosition(){
         return now;
     };
     for(int t=0;t<110;t+=5)feed(t,t>=65 && t<105);
+    // The GPS fix returns after just one bright summary. Both ways to
+    // close this bracket must give exactly the same service likelihood.
+    auto resumed=s;auto early=rf;uint32_t backAt=a.at+106000;
+    assert(early.reacquired(backAt,0));
+    bank.condition(p.tt,resumed,a,backAt,early,map);
+    int completed=resumed.joint.find(express)->gain;
+    assert(completed>0 && resumed.joint.find(express)->observed);
+    resumed.fix(p.tt,backAt,a.fix.utc+106,72,6500,6500,0,6,1);
+    assert(!resumed.joint.n && resumed.coast.gain(express)==completed);
     auto now=feed(110,false);
+    assert(s.joint.find(express)->gain==completed);
     assert(rf.pairs()==1 && s.joint.n && s.displayTrain().run==1);
     auto ranked=s.choices(p.tt,now);
     assert(ranked.n==2 && ranked.items[0].key.run==1 && ranked.service.guess.run==1);

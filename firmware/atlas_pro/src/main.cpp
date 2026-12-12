@@ -756,6 +756,12 @@ void recordRide(const badge::RideReading& r){
     float planChain=NAN;
     if(r.line==line && anchor.fix.utc && r.tick-anchor.at>3000 && !seat.independent() && trip.displayTrain().run>=0){
         auto prior=railFusion.at(timetable,trip,anchor,r.tick);if(prior.point.ok)planChain=prior.point.chain;}
+    // Keep the innovation blind to the new observation. Then finish any
+    // blackout before record() marginalises the old cells into train odds.
+    if(!replay.active() && r.utc && r.line==line && r.sigma>=0 && r.sigma<=60 && radioTrack.reacquired(r.tick,line)){
+        ridebook::RailFusion::condition(timetable,trip,anchor,r.tick,radioTrack,portals);
+        Serial.printf("BELIEF RF exit=fix pairs=%u\n",radioTrack.pairs());
+    }
     unsigned eventCount=trip.events.n;uint32_t prevEvent=eventCount?trip.events.items[eventCount-1].utc:0,version=trip.revision;
     r.record(timetable,trip,line,&places);if(trip.revision!=version){flightChoices(r.tick,false);flightStation(r.tick,eventCount,prevEvent);}
     if(r.line==line && r.sigma<=60 && r.sigma>=0){

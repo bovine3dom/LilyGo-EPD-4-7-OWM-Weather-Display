@@ -181,8 +181,14 @@ public:
             // partial fade from the last completed state as its bracket grows.
             static_cast<PhasePosterior&>(*x)=x->completed;
             for(unsigned j=0;j<rf.count();++j){
-                auto& e=rf.event(j);
-                if((a.fix.utc && now-e.entry>now-a.at) || (x->observed && int32_t(e.entry-x->lastExit)<=0))continue;
+                auto e=rf.event(j);
+                if(x->observed && int32_t(e.entry-x->lastExit)<=0)continue;
+                // The last real fix can fall inside the entrance bracket
+                // between receiver summaries. Start there, never before it.
+                if(a.fix.utc && now-e.entry>now-a.at){
+                    if(a.at-e.entry>5500 || now-e.exit>=now-a.at)continue;
+                    e.entry=a.at;
+                }
                 conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line());
                 if(e.complete){x->completed=*x;x->observed=true;x->lastExit=e.exit;}
             }

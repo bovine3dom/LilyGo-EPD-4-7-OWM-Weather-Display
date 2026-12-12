@@ -45,6 +45,11 @@ class RailRadio {
     int route=-1,previous=0,base=0;unsigned n=0,dim=0,bright=0;
     uint32_t last=0,firstBack=0,scored=0;
     bool live=false;
+    void finish(uint32_t firstLight){
+        pending.exit+=(firstLight-pending.exit)/2;pending.complete=true;
+        if(n==Limit){std::move(data+1,data+n,data);--n;}
+        data[n++]=pending;dim=bright=0;
+    }
 public:
     int line()const{return route;}
     unsigned pairs()const{return n;}
@@ -52,6 +57,14 @@ public:
     unsigned count()const{return n+unsigned(inside());}
     const Fade& event(unsigned i)const{return i<n?data[i]:pending;}
     void interrupt(){live=false;previous=base=dim=bright=0;}
+    // A real position solution can arrive before either of the next
+    // five-second summaries. Close the bracket on the old trajectory.
+    bool reacquired(uint32_t now,int line){
+        if(!inside() || line!=route || now-last>12000)return false;
+        finish(bright?firstBack:now);
+        base=previous=0;scored=now;
+        return true;
+    }
     bool sample(uint32_t now,int line,unsigned groups,int listed,int seen,int good,int quality){
         bool dirty=false;
         if(route!=line){*this={};route=line;dirty=true;}
@@ -78,9 +91,7 @@ public:
             if(!bright)firstBack=now;
             if(++bright==2){
                 if(inside()){
-                    pending.exit+=(firstBack-pending.exit)/2;pending.complete=true;
-                    if(n==Limit){std::move(data+1,data+n,data);--n;}
-                    data[n++]=pending;dirty=true;
+                    finish(firstBack);dirty=true;
                 }
                 base=std::min(previous,seen);dim=bright=0;
             }
