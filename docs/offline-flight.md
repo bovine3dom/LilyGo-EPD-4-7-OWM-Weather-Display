@@ -42,6 +42,13 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 13 | BOOT or timed sleep. `age_ms` gives the interval. `x` holds the signed gauge current in mA just before peripheral restart. `y` holds both expander input bytes. Bit 0 gives the GNSS enable state and bit 14 gives panel power-good. `flags` holds the wake cause. The [endurance report](../tools/ridebook/endurance_report.py) decodes these rows in `boot_sleeps`. |
 | 14 | [Normal battery use](field-power.md#measure-card-activity-on-a-ride). Each record holds the changes for one measured interval. |
 | 15 | [Satellite shadows](sky-forecast.md#use-the-terrain-in-flash). The badge compares the same signals at the centre, two points along the line and a rotated sky. |
+| 16 | Individual GPS and GLONASS observations from the same survey. Each row holds up to 13 satellite reports. |
+
+From field build `7cd9830`, bytes 16–19 of type 2 hold four counts: GP positive, GL positive, GP at least 25 dB-Hz and GL at least 25 dB-Hz. Check bits 0 and 1 of `systems` for current GP and GL reports. Earlier builds store `0xffffffff` in this word. Use [sky_trace.py](../tools/ridebook/sky_trace.py) for the comparison.
+
+Type 16 uses `flags=1`. Group fragments by boot and snapshot tick within each continuous recording. Other record types can occur between fragments. Check the CRC and header on each fragment. `sigma_m` gives the fragment index, starting at zero. `systems` gives the fragment count (1–3). `listed` counts stored vehicles (1–39). `view` counts all vehicles observed. Use complete groups only. A missing group gives unknown reception.
+
+Bytes 16–67 contain little-endian 32-bit words. Bits 0–7 give the satellite ID. Bits 8–16 and 17–23 give azimuth and elevation in degrees. The pair 361, 0 indicates a missing direction. Bits 24–30 give the signal level in dB-Hz. Value 127 indicates a blank field. Bit 31 identifies GP (0) or GL (1). Type 16 keeps the original directions even when type 15 uses a forecast.
 
 Type 15 uses `sigma_m=1`. The two low flag bits select an unknown site (0), a recent fix (1), a map estimate (2) or a receiver reference (3). Flag 4 indicates a mapped surface interval. `ms` and `utc` refer to the snapshot. `receiver_tod_ms` gives the fix age in ms. `date` and `station` give the total calculation time and longest step in microseconds. The centre uses `x` and `y`. The surface test also stores the section and chain distance.
 
@@ -78,6 +85,21 @@ python3 tools/ridebook/decode_flight.py davos.ride > davos.csv
 ```
 
 The output contains precise locations and times. Keep the binary capture and CSV in private storage. The decoder reports the index of a damaged record and continues with subsequent records.
+
+### Check a private export on the laptop
+
+Use the [local summary](../tools/ridebook/ride_brief.py) to check reception on a metered connection. The report contains counts, elapsed times and battery statistics. Coordinates, service numbers, clock readings and receiver packets stay on the laptop. The tool limits output to 8 KiB. It lists the six longest segments and the three most recent endurance sessions and sleeps.
+
+1. On the development machine, make a new Python archive. Copy only this archive to a trusted directory on the laptop after approval.
+2. On the laptop, set `APP` to the recording build's `firmware.bin`. Set `RIDE` to the private export. Use Python 3.10 or later.
+
+```sh
+python3 tools/ridebook/ride_brief.py --bundle brief.pyz
+# On the laptop:
+python3 -I -S brief.pyz "$RIDE" --app "$APP"
+```
+
+The app check selects the last consecutive boots with the matching ELF fingerprint. For a known start, use `--from-slot N` instead. For one card session that starts after the boot marker, omit both options. Check the SD copy for later records when flash mirroring ends.
 
 ### Read the satellite packets
 

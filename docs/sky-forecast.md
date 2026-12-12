@@ -61,7 +61,7 @@ The badge saves a snapshot of the estimated position and recent GSV observations
 
 On a mapped surface interval, the badge checks points 2 km in each direction along the same route. Each point needs 100 m of clearance from each end of its interval. The test skips mapped tunnels. It marks a site outside the active route as unchecked. A second control rotates the sky by 180° at the centre. Each control counts a satellite only when one prediction says clear and the other says blocked. All four columns use the **centre** prediction as the label for the measured signal. A strong signal has a level of at least 25 dB-Hz. A blank signal field can have several causes.
 
-The [tile walker](../firmware/atlas_pro/src/flash_skyline.h) processes one tile position per available display interval. It yields to touch, UART traffic and receiver tests. It discards work after 4.5 seconds. The recorder can add one 80-byte row every 30 seconds, or 9,600 bytes per hour. The results go to the log only. Check step times, signal levels and battery use on the badge.
+The [tile walker](../firmware/atlas_pro/src/flash_skyline.h) processes one tile position per available display interval. It yields to touch, UART traffic and receiver tests. It discards work after 4.5 seconds. The comparison takes one 80-byte record per 30 seconds, or 9,600 bytes per hour. Field build `7cd9830` also saves up to three [vehicle records](offline-flight.md#use-the-observations) per survey. The combined limit is 38,400 bytes per hour. Vehicle records can cover a cold start or a predicted tunnel. The results go to the log only. Check step times, signal levels and battery use on the badge.
 
 ### Field coverage and comparison opportunities
 
@@ -78,6 +78,32 @@ The second check used the eight historical GPS days above. Each site saw 768 set
 | All field routes | 746,496 | 37,767 | 5.1% |
 
 Only 2,391 eligible samples had opposite predictions at both comparison points. These counts measure opportunities in the geometry. A field test must measure the actual signals inside the carriage. Use the results as occasional evidence alongside other observations.
+
+### Compare a moving train with a two-minute shift
+
+The [sequence test](../tools/ridebook/sky_sequence.py) follows one train at three schedule positions: the reference, two minutes earlier and two minutes later. It compares each alternative separately at the same instant. It uses the [speed profile](gnss-acquisition.md#compare-two-running-clocks) between calls. Each reference day supplies start times at 15-minute intervals. The test interpolates the GPS satellite positions between published epochs.
+
+Each comparison needs an exact horizon cell on the surface for both positions and for points ten seconds before and after each. The test checks the nearest three azimuth bins and uses a 5° margin. It counts a possible positive signal when the satellite is clear at the reference and blocked at the alternative. An absent signal can have many causes.
+
+| Route | Eligible comparisons | At this instant | In the last ten samples | Two or more distinct satellites in ten samples |
+| --- | ---: | ---: | ---: | ---: |
+| Gotthard north | 49,104 | 2,239 | 6,482 | 1,099 |
+| Gotthard base | 50,048 | 699 | 4,628 | 186 |
+| Gotthard mountain | 123,888 | 1,724 | 10,331 | 963 |
+| Luzern to Engelberg | 61,752 | 528 | 3,281 | 48 |
+| Genova to Ventimiglia | 124,584 | 664 | 2,111 | 85 |
+
+Samples are 30 seconds apart. Each five-minute window includes the current sample and nine earlier samples. Missing comparisons take a slot. The count starts after ten samples. Windows overlap. The Engelberg fraction rose from 0.86% to 5.31%. These numbers measure opportunities for a signal to distinguish positions. Actual reception and the reliability of the direction reports need a separate field test.
+
+After the host build below, set `SPEED` to the field speed file. Run the following command in the field map Python environment.
+
+```sh
+python3 tools/ridebook/sky_sequence.py 2026-12-12 Engelberg Luzern Engelberg \
+  --service 'IRLEX 2958' --profile "$SPEED" --sky "$OUT/europe.sky" \
+  --probe "$OUT/sky_check" --final "$OUT/gps-final.f32"
+```
+
+For real observations, replace `--final FILE` with `--capture "$RIDE" --from-slot N --departure-s S`. Select the first slot of a continuous segment. Supply the actual departure relative to its start. The report separates GSV and CASIC observations. The same satellite can occur in both. Check the rotated sky as a control.
 
 ## European terrain file
 

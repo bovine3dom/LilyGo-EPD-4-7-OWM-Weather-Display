@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Examine a ride before the first GNSS fix
 
-Use the GNSS reports to check each step from reception to a position on the map. Keep each ride file private. The files can contain exact positions, times and train numbers. The two analysis tools below read local files. They report counts and relative times. They leave the badge settings and the ride files unchanged.
+Use the GNSS reports to check each step from reception to a position on the map. Keep each ride file private. The files can contain exact positions, times and train numbers. The analysis tools below read local files. They report counts and relative times. They leave the badge settings and the ride files unchanged.
 
 ## Read the field log
 
@@ -54,6 +54,42 @@ On 12 December, 17 Luzern–Engelberg services share the 43-minute pattern. The 
 A synthetic recording at ten-second intervals recovered all four passages in each direction. With one passage removed, it recovered the other three. This test checks the algorithm on the schedule used to generate the observations. It leaves service identity open.
 
 A second check used the [real Gotthard recording](field-gnss.md) from 11 December. At five-second intervals the detector found a 571–591 s loss and one shorter false lead. At ten-second intervals, only one of the two sampling phases retained the long loss. At fifteen seconds, all three phases missed it. `brief_flank_only` retains a second list for inspection. It permits a single strong sample at a boundary and requires at least 45 seconds of observed loss. It recovered the long event in the other ten-second phase and one fifteen-second phase. It also produced extra events. The route fit uses the stricter list only.
+
+### Separate the two receiver lists
+
+Field build `7cd9830` keeps separate GPS (GP) and GLONASS (GL) counts in the [ride log](offline-flight.md#use-the-observations). Use the first command for this log. Use the second command for a local serial recording with `RF` lines.
+
+```sh
+python3 tools/ridebook/sky_trace.py "$RIDE"
+python3 tools/ridebook/sky_trace.py "$SERIAL" --serial --halves --day 2026-12-11 \
+  --service 'IR26 2319' --line 'Gotthard north' --line 'Gotthard mountain' --line Locarno
+```
+
+Check `skipped`. Each sample needs a recent report from both lists. A blank signal field differs from a measured zero in the individual vehicle log. A computed direction can persist through a loss of reception.
+
+The 11 December IR26 replay used a 90-second margin on each side of the scheduled portals. The host clock gave an approximate time for each continuous block. Of 78 samples inside the predicted tunnel, 77 had zero positive GP signals. Of those, 73 still had a GL signal of at least 25 dB-Hz. Four had zero positive signals on both lists. Of 454 predicted surface samples, 19 had zero positive GP signals.
+
+The GP test requires ten seconds of reception on each side and at least 15 seconds of observations with zero GP signals. At five-second intervals it found a 571–581 s loss. At ten-second intervals it found that loss in both sampling phases. The combined detector found it in one. The GP test also found eight interruptions in total, versus two for the combined detector. Keep these events as evidence for comparison with the route. A GP signal alone gives little information about position.
+
+### Compare two running clocks
+
+Use [line_pace.py](../tools/ridebook/line_pace.py) to make a local speed file. Set `CACHE` to the field build directory and `OUT` to a new scratch directory. The builder reads the Swiss and Riviera OSM rail extracts. Use two CPU threads for the builder with `OSMIUM_POOL_THREADS=1`. The output includes a checksum of the dated journey book.
+
+```sh
+OSMIUM_POOL_THREADS=1 python3 tools/ridebook/line_pace.py "$CACHE" "$OUT/field.spe"
+python3 tools/ridebook/tunnel_windows.py 2026-12-11 'IC21 684' --line 'Gotthard base' --profile "$OUT/field.spe"
+```
+
+Repeat the second command with the default clock. The same `--profile` option works with `sky_trace.py` and `acquisition_route.py`. The default distributes time in proportion to distance. The second clock uses the speed tags on the same directed rail edges. It uses 50 m steps or less, acceleration of 0.55 m/s² and braking of 0.70 m/s². It scales the result to the published running time. Both clocks retain the scheduled arrival, dwell and departure.
+
+The field speed file uses **4,886 bytes** for 597 ranges on 23 sections. Speed tags cover 99% of the forward distance. Of 1,953 distinct directed legs and durations, 190 have a schedule faster than the unscaled model. Check the route and direction as well as the speed tags. Use both clocks as possible explanations of the observations.
+
+| Recorded passage | Uniform clock | Speed profile | Observation |
+| --- | ---: | ---: | --- |
+| IC21 684, Gotthard base | 1,678 s | 1,176 s | The recording starts inside a loss. The first measured GGA fix came 506 s before the uniform exit prediction and 95 s before the profile prediction. |
+| IR26 2319, summit | 572 s | 522 s | The recorded GP loss lasted 571–581 s. |
+
+On IC21 the profile moved the predicted exit 411 seconds earlier. The first positive GP signal preceded the first measured fix by 60 seconds. Neither observation locates the portal precisely. Test the two clocks on further rides before changing the badge predictor.
 
 ## Check terrain against the sky
 
