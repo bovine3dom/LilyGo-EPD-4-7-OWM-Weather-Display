@@ -30,6 +30,7 @@ def run(tmp,edition=None):
     test('endurance-binding','test_endurance_binding.cpp',[])
     subprocess.run([sys.executable,'tests/test_endurance_report.py'],cwd=ROOT,check=True)
     test('leg-speed','test_leg_speed.cpp',[])
+    test('line-limits','test_line_limits.cpp',[APP])
     test('field-radio','test_field_radio.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin'])
     test('field-fusion','test_field_trips.cpp',[APP/'travel.bin',APP/'year.bin'])
     test('calendar','test_long_calendar.cpp',[APP/'year.bin'])

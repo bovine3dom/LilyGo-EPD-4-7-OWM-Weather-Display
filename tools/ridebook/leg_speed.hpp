@@ -214,13 +214,18 @@ public:
         // Spend available slack on faster track. Solve for the free
         // running time by a bounded secant search. If the published time
         // is too short, keep the fastest physically feasible arrival.
-        float t=seconds,err=best.duration-seconds,slope=1,lo=0,hi=seconds;
-        for(int i=0;i<6;++i){
-            float next=std::clamp(t-err/slope,lo,hi);
+        // All free times below the quickest triangle give the same
+        // motion. Keep that plateau outside the search bracket.
+        float minimum=unimpeded(metres,0,u,w).duration;
+        float t=seconds,err=best.duration-seconds,slope=1,lo=minimum,hi=seconds;
+        for(int i=0;i<16 && hi-lo>.001f;++i){
+            float next=t-err/slope;
+            if(next<=lo && lo==minimum)next=lo;
+            else if(!(lo<next && next<hi) || i>=6)next=(lo+hi)*.5f;
             if(next==t)break;
             auto p=fit(next);float delta=p.duration-seconds;
             if(fabsf(delta)<fabsf(best.duration-seconds))best=p;
-            if(fabsf(delta)<.05f || (next==0 && delta>0))break;
+            if(fabsf(delta)<.05f || (next==minimum && delta>0))break;
             if(delta>0)hi=next;else lo=next;
             slope=std::max(.01f,(delta-err)/(next-t));
             t=next;err=delta;

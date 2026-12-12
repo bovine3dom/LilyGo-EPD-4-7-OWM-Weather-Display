@@ -38,7 +38,7 @@ static void history(){
     std::vector<uint32_t> saved;log.each([&](auto& s){saved.push_back(s.ms);});
     assert(saved.size()==FusionLog::Limit && saved.back()==r.ms && saved[1]-saved[0]==13000);
 }
-static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const RailPortals& map,int line){
+static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
     unsigned from=to-1;int dir=q.stop(to).chain>q.stop(from).chain?1:-1;
     auto leg=q.profile(from);float mean=leg.goal;
     uint32_t tick=UINT32_MAX-12345,utc=uint32_t(q.dep(from)+145+180); // measured three minutes late
@@ -71,15 +71,17 @@ static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const R
     assert(fabsf(five.point.chain-trueS)<fabsf(s+dir*8*300-trueS));
     std::printf("IR26 withheld synthetic speed: entry %.0f, +30 s %.0f, +120 s %.0f, +300 s %.0f km/h. At +300 s: released error %.0f m; still restricted %.0f m, speed innovation %+.1f sigma.\n",
         start.point.speed*3.6f,shortGap.point.speed*3.6f,two.point.speed*3.6f,five.point.speed*3.6f,early.along,slow.along,slow.speedZ);
-    // Field cross-check: only the entry RF observation seeds the hypothetical portal anchor.
+}
+// Field cross-check: only the entry RF observation seeds the hypothetical portal anchor.
+static void passage(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const RailPortals& map,int line){
+    unsigned from=to-1;int dir=q.direction();auto leg=q.profile(from);uint32_t tick=UINT32_MAX-12345;
     // The independent EXIT RF transition on Dec 11 bounded the blackout duration at 571..591 s.
     RailPortals::Span bore{};for(unsigned i=0;i<map.count(line);++i){auto z=map.span(line,i);
         if(z.kind==RailPortals::Bore && z.lo>=std::min(q.stop(to).chain,q.stop(from).chain) && z.hi<=std::max(q.stop(to).chain,q.stop(from).chain) && z.hi-z.lo>bore.hi-bore.lo)bore=z;}
     assert(bore.hi-bore.lo>14000);TunnelAnchor portal{{uint32_t(q.dep(from)+50),dir>0?bore.lo:bore.hi,dir,0},tick,0,0,NAN};
     unsigned exit=0;for(;exit<700;++exit){auto f=forecast(q,portal,tick+exit*1000);assert(f.ok);
         if(dir*(f.chain-(dir>0?bore.hi:bore.lo))>=0)break;}
-    // The scheduled cruise overestimates this journey's speed. Check
-    // both elapsed-time error and coverage of the withheld transition.
+    // Compare the same withheld transition with and without the speed sheet.
     float length=bore.hi-bore.lo;
     unsigned linear=unsigned(ceilf(length*leg.duration/leg.span));
     RideSession test;test.started=true;test.selected=key;
@@ -91,7 +93,7 @@ static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const R
         return dir>0?1-d->below(bore.hi):d->below(bore.lo,true);
     };
     float lo=crossing(571),hi=crossing(591);
-    std::printf("Gotthard exit: profile %u s, uniform %u s; recorded RF interval 571..591 s, predicted CDF %.3f..%.3f.\n",exit,linear,lo,hi);
+    std::printf("Gotthard exit (%s): profile %u s, uniform %u s; recorded RF interval 571..591 s, predicted CDF %.3f..%.3f.\n",q.limits?"speed sheet":"control",exit,linear,lo,hi);
     assert(linear>=571 && linear<=591 && exit>=511 && exit<=651);
     assert(lo<hi && lo<.975f && hi>.025f);
 }
@@ -134,6 +136,12 @@ int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;a
     for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Gotthard mountain"){
         Timetable tt;assert(fields.open(i,tt,nullptr,0));for(int j=0;*tt.label(j);++j)if(std::string(tt.label(j))=="IR26 2319"){
             RunKey key{j,20261211};auto q=tt.plan(key);for(unsigned n=2;n+1<q.n;++n)if(std::string(tt.name(q.stop(n).id))=="Airolo"){
-                speeds(tt,key,q,n,portals,i);labels(book,graph,tt,key,q,n,argv[4],std::filesystem::path(argv[1]).parent_path());return 0;}}}
+                speeds(tt,key,q,n);passage(tt,key,q,n,portals,i);
+                auto app=std::filesystem::path(argv[1]).parent_path();
+                auto sheet=bytes((app/"speeds.bin").c_str());
+                assert(fields.loadLimits(sheet.data(),sheet.size(),record_crc(travel.data(),travel.size()),book.diagnostic("PATH")));
+                assert(fields.open(i,tt,nullptr,0));q=tt.plan(key);assert(q.limits);
+                passage(tt,key,q,n,portals,i);
+                labels(book,graph,tt,key,q,n,argv[4],app);return 0;}}}
     return 1;
 }
