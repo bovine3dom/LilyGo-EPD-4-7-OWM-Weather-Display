@@ -33,6 +33,38 @@ static void delayChoices(){
     auto left=DelayBand::choose(1,180,240),right=DelayBand::choose(1,420,590);
     assert(left.quantile(.5f)==210 && right.quantile(.5f)==505);
 }
+// Keep the real IR27 timetable. Supply synthetic measurements at the
+// scheduled mean speed so a repeatable gap changes only the uncertainty.
+static void ir27Gap(FieldTrips& fields,const boarding::Departure& row){
+    using namespace ridebook;
+    Timetable tt;assert(fields.open(row.line,tt,nullptr,0));auto q=tt.plan(row.key);
+    unsigned leg=row.board;auto duration=[&](unsigned i){return q.arr(i+1)-q.dep(i);};
+    for(unsigned i=leg+1;i<row.end;++i)if(duration(i)>duration(leg))leg=i;
+    assert(duration(leg)>360);
+    float velocity=(q.stop(leg+1).chain-q.stop(leg).chain)/duration(leg);
+    int dir=velocity>0?1:-1;float mps=fabsf(velocity);
+    auto pose=[&](float x,int direction,float speed,field::State state){return fields.pose(row.line,x,direction,speed,state);};
+    RideSession s;RailFusion bank;
+    auto sample=[&](unsigned sec){
+        auto x=q.stop(leg).chain+(120+sec)*velocity;
+        auto at=pose(x,dir,mps,field::Tracked);
+        uint32_t t=1000+1000*sec;
+        s.fix(tt,t,uint32_t(q.dep(leg)+120+sec),3.6f*mps,x,at.p.x,at.p.y,3,dir);
+        assert(s.position.utc);
+        return TunnelAnchor{s.position,t,0,0,mps,3};
+    };
+    auto a=sample(0);assert(s.useTrain(tt,row.key,a.at));
+    for(unsigned gap:{0u,5u,40u,120u,121u}){
+        if(gap==121)a=sample(gap);
+        auto now=1000+1000*gap;auto e=bank.at(tt,s,a,now);PositionDensity law;
+        bank.describe(tt,s,a,now,law);MapEstimate map;
+        assert(map.service(e,s.bound(),now==a.at,now!=a.at,pose) && map.visible);
+        assert(law.n==1 && sameRun(law.paths[0].key,row.key) && law.total==1);
+        assert(s.choices(tt,now).total==1 && law.median()==map.loc.s);
+        assert(e.nearby==law.nearby(map.loc.s) && map.hollow()==(gap>=40 && gap<=120));
+        printf("IR27 gap t+%us: %.1f m spread, %.3f within 25 m, %s.\n",gap,e.positionSpread,e.nearby,map.hollow()?"hollow":"solid");
+    }
+}
 int main(int argc,char** argv){
     delayChoices();
     assert(argc>=2);std::string app=std::string(argv[1])+"/";
@@ -287,6 +319,7 @@ int main(int argc,char** argv){
     for(unsigned j:{0u,4u}){
         menu.scan(pilot.data(),pilot.size(),olten,luzern,ir+3600*(j==4)-60,boarding::Relation::Here,j);
         assert(menu.n && !strcmp(menu.rows[0].train,"IR27 2483") && menu.rows[0].dep==ir && menu.rows[0].arr==ir+2400);
+        if(!j)ir27Gap(lines,menu.rows[0]);
     }
     scan(find("bern"),olten,arrival-120);
     auto pick=std::find_if(menu.rows,menu.rows+menu.n,[](const auto& x){return !strcmp(x.train,"ICE 100");});
