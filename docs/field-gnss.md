@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Check GNSS reception on the H752-01
 
+For an offline journey, [check acquisition before the first fix](gnss-acquisition.md). Use the same procedure when the badge clock is unset.
+
 ## Read the receiver
 
 Use the live GPS source. The serial logger on the laptop collects the reports automatically. Leave the badge awake. Send `?` for a sample. The following fields separate receiver measurements from the position drawn on the map.

@@ -1,0 +1,77 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Examine a ride before the first GNSS fix
+
+Use the GNSS reports to check each step from reception to a position on the map. Keep each ride file private. The files can contain exact positions, times and train numbers. The two analysis tools below read local files. They report counts and relative times. They leave the badge settings and the ride files unchanged.
+
+## Read the field log
+
+1. Copy `FIELDLOG` from the card to private storage. Keep the original file order. Select one session folder with numbered `.RID` files. For several sessions from one boot, use [the card reader](offline-flight.md#record-to-the-sd-card) to combine the sessions and the internal copy.
+2. Set `RIDE` to the session folder or to an exported `.ride` file. Run the commands from the repository root. Use the Python environment for the field map. Set `DEM` to the directory of local Copernicus 90 m tiles. The terrain check uses NumPy and Rasterio.
+3. Run each analysis on the same input. On the shared VM, submit each command through `sogotf --cpu shared --threads 1 --approx-execution-time 5 --`.
+
+```sh
+umask 077
+python3 tools/ridebook/acquisition.py "$RIDE" --timeline
+python3 tools/ridebook/acquisition_route.py 2026-12-12 Engelberg Luzern Engelberg "$RIDE" --dem "$DEM"
+python3 tools/ridebook/acquisition_route.py 2026-12-12 Engelberg Engelberg Luzern "$RIDE"
+```
+
+The first name after the date selects the field section. The next two names give the start and end stations. Omit `--dem` for a timing check. Omit the ride path to see only the scheduled patterns. Use `--from-slot N` for an internal export that contains older recordings. `N` is the record count before the test.
+
+4. Read `start_slot` for each continuous segment. A boot, a recorded sleep, a large backwards time step or a damaged record starts a new segment. A trip reset changes the railway model and leaves the receiver history available. All times with suffix `_s` use seconds. Each segment starts at zero.
+5. For a known departure, use `--from-slot N --one-segment --departure-s S` on the route command. For example, use `-120` when the recording started two minutes after departure. Use `--service 'IRLEX 2958' --delay-s 180` in place of `--departure-s` to test that train with a three-minute delay. This example needs a consistent receiver clock and a recording in the scheduled interval.
+6. For a combined `.ride`, run `python3 tools/ridebook/endurance_report.py "$RIDE"`. Compare the first fix and timeout counts with receiver-on time. Use `python3 tools/gnss_wire/field_lab_report.py --ride "$RIDE"` to check residual changes and numeric distance packets.
+
+## Find the first missing measurement
+
+The installed `06c804f` field build records signal snapshots in type 2 records. The interval is usually 10 seconds. Changes in GGA quality can give shorter intervals. The normal map also requests a solution, clock and channel list about every 65 seconds on battery. It alternates GPS and GLONASS. The five-fix trigger applies to the separate [raw output test](field-gnss.md#field-test-triggered-by-a-measured-fix). Endurance mode suspends the binary survey. It records acquisition windows in type 12 records. Treat receiver-off time as a gap.
+
+| Observation | Next check |
+| --- | --- |
+| Missing RF reports, or `unknown` reception | Check recorder continuity, boot events, endurance windows and packet integrity. A missing report gives no evidence about the sky. |
+| `weak` reception with live reports | Compare the time with mapped tunnels, cuts, station roofs and time outside the train. |
+| Repeated samples with four or more signals at 25 dB-Hz and GGA 0 | Check the channel flags during `strong_no_fix_window_s`. The threshold selects samples for comparison. |
+| `strong_without_range_flag` | The receiver reports signal strength. Check if the same satellite appears again with a valid internal distance. |
+| `strong_range_without_ephemeris` | Check `gained_ephemeris` and `lost_ephemeris` on repeat observations of the same satellites. Look for an interruption in receiver uptime. |
+| `four_both_without_2d_3d` | Inspect the reported satellite directions and `possible_pdop`. Check how many channels the receiver actually used. |
+| `measured_sol_near_q0` | Compare the binary solution with GGA and the accepted fixes. The preceding GGA snapshot can be up to 5.5 seconds old. Check for a transition first. |
+| Measured positions and `accepted_fixes` | Check [railway replay](offline-flight.md#review-a-ride-offline) for a position or route error after acquisition. |
+
+Each binary epoch uses one request and one receiver uptime. The decoder keeps different epochs and constellations separate. `both` counts distinct satellites with a valid range flag and an ephemeris prediction. The flag says that the receiver has a measurement. A range solver needs its numeric value. `possible_pdop` estimates the effect of sky geometry on a 3D solution with one unknown clock. It assumes equal range errors. It uses the reported directions above the horizon. A smaller value indicates better geometry. A missing or singular geometry leaves this check open.
+
+Check position and velocity states separately. [CASIC NAV-SOL, §2.7.3](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf) distinguishes input, coarse, held, projected, quick, 2D, 3D and combined estimates. Only states 6 and 7 count as measured 2D and 3D solutions here. Keep a velocity-only candidate for comparison with the next measured position. Keep the map prediction separate from these observations.
+
+## Check time and tunnel evidence
+
+During the 11 December indoor test, the badge started at 19:45:43 UTC. The badge clock was unset. A GPS clock report arrived at badge time 35.356 seconds. GPS week 2448, time of week 503196000 ms and a leap correction of 18 s gave 19:46:18 UTC. The implied boot time agreed with the independent record to within a second. The position state was external input on the next solution poll. The receiver could supply useful time during this outage.
+
+The decoder checks the GPS entry of NAV-CLOCK (§2.7.6). It uses milliseconds there and seconds in NAV-SOL. Flag byte 7 is an empirical filter. The clock test needs at least three plausible samples over at least one minute. The implied segment start times must span at most three seconds. The tool checks receiver uptime, same-epoch GPS solution times and any accepted fixes. A consistent clock can still have a common date error. Check the service date and a separate time reference before using the result.
+
+For an unknown departure, the route tool compares observed signal losses with pairs of mapped portals. Each loss needs reception on both sides. A gap over 16 seconds or an endurance event resets the detector. The tool tries one common time shift per pattern in five-second steps. It keeps the order of the passages. Each fade and each tunnel can contribute once. Two matched pairs are the minimum for a `free_fit`. Read `same_count_bands_s` for alternative shifts. These bands show compatible scores. They give no statistical confidence level. Use an independent departure time to check the result.
+
+On 12 December, 17 Luzern–Engelberg services share the 43-minute pattern. The four expected intervals after departure are 01:05–02:25, 05:23–06:19, 08:25–10:12 and 31:22–39:42. The common return pattern takes 47 minutes. It has the long interval at 03:18–11:38. These estimates use scheduled dwell and constant speed between calls. The final climb includes a rack section. Actual speed can change within a leg.
+
+A synthetic recording at ten-second intervals recovered all four passages in each direction. With one passage removed, it recovered the other three. This test checks the algorithm on the schedule used to generate the observations. It leaves service identity open.
+
+A second check used the [real Gotthard recording](field-gnss.md) from 11 December. At five-second intervals the detector found a 571–591 s loss and one shorter false lead. At ten-second intervals, only one of the two sampling phases retained the long loss. At fifteen seconds, all three phases missed it. `brief_flank_only` retains a second list for inspection. It permits a single strong sample at a boundary and requires at least 45 seconds of observed loss. It recovered the long event in the other ten-second phase and one fifteen-second phase. It also produced extra events. The route fit uses the stricter list only.
+
+## Check terrain against the sky
+
+The optional terrain check samples the scheduled surface route every 15 seconds. It computes a horizon every 5 degrees from terrain 270 m to 15 km away. It uses the local surface height plus two metres. The sky fraction measures solid angle above this horizon. The carriage, nearby buildings and the antenna pattern can reduce reception further.
+
+The common outbound pattern had a median visible sky fraction of **72.5%** on mapped surface track. The lowest sample was **57.9%** near the long tunnel. These are terrain estimates. Satellite counts also depend on time and direction.
+
+With a specified departure, `sky` compares each reported satellite direction with the horizon at three scheduled positions. The default offsets are −30, 0 and +30 seconds. A clear or blocked result needs agreement in adjacent azimuth bins and a five-degree margin. The tool rotates the sky by 180 degrees for a control. Compare the fractions at 25 dB-Hz in the two tests. Check the angles for a stale receiver reference. Use the comparison as a diagnostic until it predicts held-out journeys reliably.
+
+## Hardware and independent results
+
+- [LilyGO pin map](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md) and [H752-01 schematic, page 2](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf): GPS and LoRa share the switched supply. The UART uses GPIO 43 and 44. This unit speaks CASIC at 9,600 bit/s and reports URANUS5 V5.3.0.0. This identifies the L76K family among the two board options. Check the antenna orientation and backup supply on the actual module.
+- [Quectel L76K hardware design, §1.3](https://files.waveshare.com/upload/d/db/Quectel_L76K_Hardware_Design_V1.0.pdf): acquisition −148 dBm, reacquisition −160 dBm, tracking −162 dBm. The 14 dB difference between acquisition and tracking corresponds to a factor of about 25 in signal power. GSV reports carrier-to-noise density in dB-Hz. Compare like units.
+- [ESA GPS navigation message](https://gssc.esa.int/navipedia/index.php/GPS_Navigation_Message): legacy GPS transmits clock and ephemeris information in three six-second subframes every 30 seconds. Brief reception can expose a satellite before the receiver reads its orbit.
+- [Independent ESP32-S3 and L76K tests](https://github.com/badriram/l76k-at6558-agnss/blob/main/results/2026-10-17-heltec-l76k.md): the same software version with GPS and BeiDou took 33.5–44.8 s for seven outdoor cold starts. With backup power during a 60 s break, it took 1.6–1.9 s. With initial time, position and fresh orbit data it took 5.3–6.3 s. The conditions included a stationary antenna and open sky. Test backup retention on this board before changing endurance policy.
+- [Extended ephemeris experiment](https://github.com/badriram/open-extended-ephemeris) and [receiver notes](https://github.com/badriram/l76k-at6558-agnss#offline-a-week-of-predicted-orbit-data): a week of predicted GPS data fits in about 220 kB. The author tested fresh broadcast data on an L76K. The predicted data have orbit backtests. A cold start with predicted data still needs a receiver test. Keep assistance optional and expire it. Preserve unaided operation for long offline travel.
+- [Train glazing experiment](https://link.springer.com/article/10.1186/s43020-020-00013-z): a particular high-speed train window caused loss of tracking and reductions up to 20 dB-Hz. The glazing on this route needs its own comparison. First compare several stationary minutes under clear sky with the first minutes on board. Keep the receiver awake through boarding for this test.
+- [Wang, Groves and Ziebart](https://discovery.ucl.ac.uk/1458626/6/ShadowMatching%20Accepted%20Manuscript%20JON%2014-15.pdf) compared smartphone signal levels with predicted building shadows at 20 London sites. The fraction within 5 m across the street rose from about 25% to 54.5%. The railway experiment uses terrain and a scheduled route in place of a city model and an initial smartphone position.
+- [Heirich, DLR](https://elib.dlr.de/104268/1/2016_TrainLocalization_Heirich_HindawiJournal.pdf) combined u-blox LEA-6T solutions, inertial measurements and a track map over 230 km. A particle filter represented different tracks. Each hypothesis had a motion filter. This provides a model for keeping several routes through junctions. [Siebler and Sand](https://elib.dlr.de/103201/1/PID4078967_pre.pdf) modelled along-track positions and receiver clock errors with numeric pseudoranges. See the [badge wire tests](field-gnss.md#h752-raw-distance-wire-test-11-december-2026) for the available outputs.
+
+[Map, elevation and timetable credits](../examples/field-atlas/switzerland/README.md#sources-and-licences).
