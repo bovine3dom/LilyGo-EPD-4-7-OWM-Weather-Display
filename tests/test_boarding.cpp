@@ -63,7 +63,7 @@ int main(int argc,char** argv){
     assert(forecast(2820).platform && !forecast(7500).ok);
     assert(!trip.started && !trip.events.n && !trip.meter.visit_count);
     unsigned st=find("stans",true);std::cout<<"stans: "<<menu.name(st)<<"\n";
-    scan(eng,st,dep+600);assert(menu.n && menu.rows[0].arr==dep+1920);
+    scan(eng,st,dep+600);assert(menu.n && menu.rows[0].arr==dep+1860); // Stans: 14:33 arrival for 14:34 departure
     scan(eng,find("zurich hb"),dep);assert(!menu.n);
     scan(find("zurich hb"),find("chur"),dep);assert(menu.n);
     scan(find("genova piazza"),find("ventimiglia"),dep+86400);assert(menu.n);
@@ -172,6 +172,9 @@ int main(int argc,char** argv){
     auto fixed=bank.at(tt,cold,fresh,fresh.at);
     // The leg starts only 10 m behind this fix: the lower tail ends at the platform.
     assert(fixed.point.chain==fresh.fix.chain && fixed.positionSpread>5 && fixed.positionSpread<=fresh.sigma);
+    auto turning=projected(br,express,(int64_t(express.dep)+73*60)*1000);
+    assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
+    assert(projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);
     cold.changeLine();assert(!cold.fromCall());
     // A cross-border train must keep its own identity through the turn at Bern.
     // Test the directed no-fix picker after both the origin and a later call.
@@ -190,13 +193,19 @@ int main(int argc,char** argv){
             // both an on-time approach and the recorded +131 s scenario.
             float west=plan.stop(1).chain,spiez=plan.stop(2).chain;
             float mean=(spiez-west)/(plan.arr(2)-plan.dep(1));
-            assert(plan.arr(2)==plan.dep(2) && plan.dep(2)==ice+24*60);
+            for(unsigned k:{2u,3u}){
+                assert(plan.publishedArr(k)==plan.dep(k) && plan.arr(k)+60==plan.dep(k));
+                auto dwell=projected(plan,*select,(plan.dep(k)-20)*1000);
+                assert(dwell.platform && dwell.atStation==plan.stop(k).id && dwell.delay==0);
+                assert(!projected(plan,*select,(plan.dep(k)+20)*1000).platform);
+            }
+            assert(plan.dep(2)==ice+24*60 && plan.dep(3)==ice+35*60);
             for(int lag:{0,131}){
                 uint32_t first=uint32_t(plan.dep(1)+480);
                 ridebook::TunnelAnchor entry{{first,west+(480-lag)*mean,1},tick,0,0,mean,15};
                 ridebook::RideSession train;train.started=true;train.selected=select->key;
                 ridebook::RailFusion model;
-                for(int seconds:{-60,-10,-1,0,10,60,130,165,240}){
+                for(int seconds:{-70,-60,-10,-1,0,10,60,130,165,240}){
                     uint32_t at=tick+uint32_t((plan.dep(2)-first+seconds)*1000);
                     auto e=model.at(service,train,entry,at);
                     ridebook::PositionDensity p;model.describe(service,train,entry,at,p);
@@ -204,10 +213,10 @@ int main(int argc,char** argv){
                     assert(p.below(e.point.chain)<=.5001f && p.below(e.point.chain,true)>=.4999f);
                     float incoming=p.below(spiez),departed=1-p.below(spiez,true);
                     if(seconds<=0)assert(departed==0 && p.paths[0].high<=spiez);
-                    if(!lag && seconds==-10)assert(incoming>.5f && incoming<.9f);
+                    if(!lag && seconds==-70)assert(incoming>.5f && incoming<.9f);
                     if(!seconds && !lag)assert(e.point.chain==spiez);
                     if(seconds==240)assert(departed>.5f && e.point.chain>spiez);
-                    if(seconds==-10 || seconds==0 || seconds==165)
+                    if(seconds==-70 || seconds==0 || seconds==165)
                         std::printf("Spiez lag %d t%+d: approach %.4f, platform %.4f, departed %.4f, median %+.1f m\n",
                             lag,seconds,incoming,1-incoming-departed,departed,e.point.chain-spiez);
                 }
@@ -287,8 +296,5 @@ int main(int argc,char** argv){
         auto good=filter.at(service,bern,back,back.at);
         assert(good.point.ok && !good.scheduleOnly && good.point.chain==back.fix.chain);
     }
-    auto turning=projected(br,express,(int64_t(express.dep)+73*60)*1000);
-    assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
-    assert(projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);
     std::cout<<n<<" mapped places. Dated boarding, directed stops, walking gap and schedule-only movement passed.\n";
 }

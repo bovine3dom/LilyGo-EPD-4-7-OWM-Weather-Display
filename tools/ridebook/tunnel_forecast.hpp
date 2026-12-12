@@ -28,7 +28,7 @@ inline float legPace(const RunPlan& q,const TunnelAnchor& a){
 struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;float scheduleMps=0;bool blend=false;float gpsWeight=0,paceWeight=0;};
 inline int dwell(const RunPlan& q,unsigned i){
     if(i+1==q.n || q.flags(i)&2)return 0;
-    int printed=int(q.dep(i)-q.arr(i));return printed?printed:(q.flags(i)&4)?0:60;
+    return int(q.dep(i)-q.arr(i));
 }
 // A section can start at a reversal. A fix on the incoming railway can be
 // close to the outbound section yet have the opposite direction of travel.
@@ -85,7 +85,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             float length=dwell(q,i),observed=firstLeg && a.station==q.stop(i).id?a.observed:0;
             float remaining=std::max(0.f,length-observed);
             // A fix during a stop gives a presence time. The arrival could be earlier.
-            if(hint)remaining=firstLeg?0:float(q.dep(i)-q.arr(i));
+            if(hint)remaining=firstLeg?0:length;
             else if(firstLeg && !a.station && !a.observed && (waiting || (std::isfinite(lag) && q.dep(i)>q.arr(i)))){
                 float expected=float(q.dep(i)-a.fix.utc)+(std::isfinite(lag)?lag:0);
                 remaining=std::clamp(expected,0.f,length);

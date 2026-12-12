@@ -103,6 +103,12 @@ class FullLookup(unittest.TestCase):
         self.assertEqual(at['total'],1);self.assertIsNone(at['candidates'][0]['occurrence']);self.assertNotIn('next',at['candidates'][0])
         train=self.lookup(obs(C,'14:00'),obs(A,'14:02'),early=600,late=600)['candidates'][0]
         self.assertEqual((train['call'],train['delta_s'],train['next']),(2,-480,None))
+        # The arrival posting, call detail and next arrival use the same
+        # inferred minute, including the boundary between two hour buckets.
+        at_c=self.lookup(obs(C,'13:59'),early=0,late=0)['candidates'][0]
+        self.assertEqual((at_c['arrival_utc'],at_c['departure_utc']),(DAY+'T13:59:00Z',DAY+'T14:00:00Z'))
+        self.assertEqual(self.lookup(obs(A,'13:50'),early=0,late=0)['candidates'][0]['next_arrival_utc'],at_c['arrival_utc'])
+        self.assertEqual(self.lookup(obs(C,'14:00','dep'),early=0,late=0)['total'],1)
         # Two measured arrivals at the loop station need two distinct calls.
         self.assertEqual(self.lookup(obs(A,'14:10'),obs(A,'14:13'),early=300,late=300)['total'],0)
         self.assertEqual(self.lookup(obs(A,'13:50'),obs(A,'14:10'))['candidates'][0]['call'],2)

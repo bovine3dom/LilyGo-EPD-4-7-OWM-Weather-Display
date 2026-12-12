@@ -13,15 +13,16 @@ struct Run {Pattern pat;unsigned base=36000;};
 struct Pack {
     std::vector<uint8_t> b{'R','D','T','1'};Timetable tt;
     void put(uint64_t v,int n){for(int j=0;j<n;++j)b.push_back(uint8_t(v>>(8*j)));}
-    explicit Pack(const std::vector<Run>& runs,unsigned localTime=250){
+    // A 250 s approach and a one-minute stop. The feed prints only departure.
+    explicit Pack(const std::vector<Run>& runs,unsigned localTime=310,unsigned printedDwell=0){
         put(0,4);put(Day,4);put(Day+86400,4);put(7,8);
         for(unsigned n:{1u,3u,unsigned(runs.size()),16u,8u})put(n,2);
         put(Day,4);put(Date,4);
         for(int i=0;i<3;++i){put(11+i,4);put(5000*i,4);put(5000*i,4);put(0,4);put(i*2,2);}
         unsigned starts[]={0,2,5,8,11,14};
         for(auto r:runs){put(1,4);put(r.base,4);put(starts[r.pat],2);put(6,2);put(r.pat==Express || r.pat==Reverse?2:3,1);}
-        auto call=[&](unsigned k,unsigned flag,unsigned at){put(k,1);put(flag,1);put(at,2);put(at,2);};
-        call(0,0,0);call(2,0,500);for(unsigned f:{0,4,1,2}){call(0,0,0);call(1,f,localTime);call(2,0,500);}
+        auto call=[&](unsigned k,unsigned flag,unsigned at,unsigned wait=0){put(k,1);put(flag,1);put(at,2);put(at+wait,2);};
+        call(0,0,0);call(2,0,500);for(unsigned f:{0,4,1,2}){call(0,0,0);call(1,f,localTime,printedDwell);call(2,0,500);}
         call(2,0,0);call(0,0,500);for(char c:{'A','\0','B','\0','C','\0','R','\0'})b.push_back(c);
         auto crc=record_crc(b.data()+8,b.size()-8);for(int i=0;i<4;++i)b[4+i]=uint8_t(crc>>(i*8));
         assert(tt.load(b.data(),b.size()));
@@ -34,6 +35,18 @@ static void fix(RideSession& s,const Timetable& tt,int t,int trouble=0){
     bool bad=t==50;
     s.fix(tt,tick(t),trouble==2 && bad?0:Day+36200+t,trouble==3 && bad?7:72,x,x,0,trouble==4 && bad?100:6,
           trouble==5 && bad?-1:1,!(trouble==6 && bad));
+}
+static void arrivalImport(){
+    for(unsigned seconds:{0u,1u,59u,60u,90u,120u,250u}){
+        Pack p({{Local},{Passing},{Request}},seconds);
+        for(int run:{0,1,2}){
+            auto q=p.tt.plan({run,Date});
+            assert(q.arr(0)==q.dep(0) && q.arr(2)==q.dep(2));
+            assert(q.dep(1)==Day+36000+seconds && q.publishedArr(1)==q.dep(1));
+            assert(q.arr(1)>=q.dep(0) && q.dep(1)-q.arr(1)==(run?0:std::min(60u,seconds/2)));
+            assert(dwell(q,1)==q.dep(1)-q.arr(1));
+        }
+    }
 }
 static void witness(){
     Pack p({{Express},{Local},{Reverse}});auto& tt=p.tt;
@@ -57,7 +70,8 @@ static void witness(){
     for(int t=0;t<=100;++t)fix(s,optional.tt,t);
     auto l=s.choices(optional.tt,tick(100));assert(s.service.run<0 && l.total==4 && !s.service.estimateAt);
     for(unsigned i=0;i<l.n;++i)assert(l.items[i].key.run>0);
-    Evidence e;e.add({12,Day+36250,true});auto at=optional.tt.match(e,{}, {Day+36300,6000,1});
+    auto depart=uint32_t(optional.tt.plan({0,Date}).dep(1));
+    Evidence e;e.add({12,depart,true});auto at=optional.tt.match(e,{}, {depart+38,6000,1});
     assert(at.total==2 && at.items[0].key.run==0 && at.items[1].key.run==1);
     assert(s.split(tick(101),[](const RideMeter&){return true;}));assert(!s.trail.passed && !s.trail.n && !s.service.candidates);
 }
@@ -87,7 +101,7 @@ static void dense(){
     assert(!pager.select(two.tt,s,tick(72),row) && row==0 && s.selected.run<0 && pager.list.total==1);
 }
 static void historical(){
-    Pack pack({{Express},{Local}},450);auto& tt=pack.tt;Trail t;
+    Pack pack({{Express},{Local}},450,20);auto& tt=pack.tt;Trail t;
     for(int x:{800,1600,2400,3200,4100})t.points[t.n++]={Day+36120+unsigned(x/20),float(x),1};
     // At B, the local is on time. The express alone fits the earlier pace.
     Position latest{Day+36450,5000,1};auto one=tt.match({},{},latest);
@@ -345,4 +359,4 @@ static void railDensity(){
     PositionDensity overlap;overlap.add({},100,50,.5f,false);overlap.add({},150,50,.5f,false);
     assert(overlap.density(125)>overlap.density(100) && overlap.density(125)>overlap.density(150));
 }
-int main(){kinematics();timetablePrior();jointPosition();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+int main(){arrivalImport();kinematics();timetablePrior();jointPosition();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

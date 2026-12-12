@@ -64,8 +64,10 @@ struct TrainList {
 // A view into one run on its actual GTFS service day. It lives only for the current query.
 struct RunPlan {
     const uint8_t* calls=nullptr;const Anchor* stations=nullptr;unsigned n=0;int64_t start=0;uint32_t clockBase=0;bool typical=false;
+    const uint8_t* advance=nullptr;
     const Anchor& stop(unsigned i)const{return stations[calls[6*i]];}
-    int64_t arr(unsigned i)const{return start+u16(calls+6*i+2);}
+    int64_t publishedArr(unsigned i)const{return start+u16(calls+6*i+2);}
+    int64_t arr(unsigned i)const{return publishedArr(i)-(advance && i && i+1<n?advance[i]:0);}
     int64_t dep(unsigned i)const{return start+u16(calls+6*i+4);}
     uint32_t clock(int64_t absolute)const{return clockBase+uint32_t(absolute-start);}
     uint8_t flags(unsigned i)const{return calls[6*i+1];}

@@ -11,7 +11,7 @@ struct ThroughSelection {
         while(digits<len && s[len-1-digits]>='0' && s[len-1-digits]<='9')++digits;
         if(q.typical || !q.n || q.n>64 || digits<3 || len>=sizeof(label))return;
         date=chosen.date;std::memcpy(label,s,len+1);
-        for(unsigned j=0;j<q.n;++j)if(!(q.flags(j)&3))calls[n++]={places.canonical(q.stop(j).id),uint32_t(q.arr(j)),uint32_t(q.dep(j))};
+        for(unsigned j=0;j<q.n;++j)if(!(q.flags(j)&3))calls[n++]={places.canonical(q.stop(j).id),uint32_t(q.publishedArr(j)),uint32_t(q.dep(j))};
     }
     RunKey on(const Timetable& tt,Position measured,const StationPlaces& places)const{
         RunKey found;if(!n || !measured.utc)return found;
@@ -19,7 +19,7 @@ struct ThroughSelection {
             if(q.typical || q.at(measured,0,true).phase==Phase::Unknown)continue;
             bool shared=false;for(unsigned j=0;j<q.n && !shared;++j){if(q.flags(j)&3)continue;
                 uint32_t id=places.canonical(q.stop(j).id);
-                for(unsigned k=0;k<n;++k)if(calls[k].id==id && calls[k].arr==q.arr(j) && calls[k].dep==q.dep(j)){shared=true;break;}}
+                for(unsigned k=0;k<n;++k)if(calls[k].id==id && calls[k].arr==q.publishedArr(j) && calls[k].dep==q.dep(j)){shared=true;break;}}
             if(shared){if(found.run>=0)return {};found=key;}}
         return found;
     }

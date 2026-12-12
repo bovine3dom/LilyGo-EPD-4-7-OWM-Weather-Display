@@ -8,8 +8,10 @@ namespace ridebook {
 class Timetable {
     const uint8_t *days=nullptr,*stat=nullptr,*runs=nullptr,*calls=nullptr,*strings=nullptr;
     unsigned nd=0,nr=0,nc=0,ns=0,calCount=0,calBytes=0;const uint8_t* calendar=nullptr;
+    std::unique_ptr<uint8_t[]> advance;
     RunPlan materialize(const uint8_t* r,int64_t zero,bool typical)const{
-        return {calls+6*u16(r+8),anchors,r[12],zero+u32(r+4),u32(r+4),typical};
+        auto at=u16(r+8);
+        return {calls+6*at,anchors,r[12],zero+u32(r+4),u32(r+4),typical,advance.get()+at};
     }
     const uint8_t* mask(const uint8_t* r)const{return calendar+u32(r)*(calBytes+12);}
     RunPlan dayPlan(unsigned run,unsigned day)const{
@@ -71,12 +73,21 @@ public:
             anchors[i]={u32(a),float(int32_t(u32(a+4))),float(int32_t(u32(a+8))),float(int32_t(u32(a+12)))};
         }
         for(unsigned i=0;i<nc;++i){auto c=calls+6*i;if(c[0]>=na || c[1]>7 || u16(c+2)>u16(c+4))return false;}
+        // Import a working arrival once per shared call pattern. Preserve the
+        // source clock for through-service joins and every published departure.
+        advance.reset(new(std::nothrow) uint8_t[nc]{});if(!advance)return false;
         for(unsigned i=0;i<nr;++i){
             auto r=runs+i*13;unsigned at=u16(r+8);
             if((year?u32(r)>=calCount:(!u32(r) || (nd<32 && (u32(r)>>nd)))) || u32(r+4)>172800 || !goodText(u16(r+10)) ||
                r[12]<2 || at+r[12]>nc)return false;
             auto c=calls+6*at;int dir=anchors[c[6*(r[12]-1)]].chain>anchors[c[0]].chain?1:-1;
-            for(unsigned k=1;k<r[12];++k,c+=6)if(u16(c+8)<u16(c+4) || (anchors[c[6]].chain-anchors[c[0]].chain)*dir<=0)return false;
+            for(unsigned k=1;k<r[12];++k,c+=6){
+                if(u16(c+8)<u16(c+4) || (anchors[c[6]].chain-anchors[c[0]].chain)*dir<=0)return false;
+                // Leave at least half the leg for travel on short hops. Pass
+                // and request calls retain their explicit times.
+                if(k+1<r[12] && !(c[7]&6) && u16(c+8)==u16(c+10))
+                    advance[at+k]=uint8_t(std::min(60,(u16(c+8)-u16(c+4))/2));
+            }
         }
         if(!index())return false;
         first=u32(p+8);until=u32(p+12);tag=u64(p+16);checksum=u32(p+4);stations=na;return true;
@@ -108,7 +119,7 @@ public:
             }
         }
     }
-    size_t indexBytes()const{return stations?nr*sizeof(uint16_t)+ng*sizeof(Group):0;}
+    size_t indexBytes()const{return stations?nr*sizeof(uint16_t)+ng*sizeof(Group)+nc:0;}
     // Count every survivor; the cursor only bounds the page kept in RAM. The known train gets the
     // longer delay window only after two observed stations have corroborated its identity.
     TrainList match(const Evidence& h,const Trail& trail,Position p,Service known={},

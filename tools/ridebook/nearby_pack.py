@@ -135,6 +135,10 @@ def _tables(m,p,records,bits,start,stop,mf,nd,dst,civil_header,table,sorter):
         for i,(platform,arr,dep,flags,label) in enumerate(stops):
             site=platforms[platform][0]
             if not 0<=flags<=(31 if mixed else 15):raise ValueError('Unsupported call flags')
+            # Apply the same working clock as Timetable::load before the
+            # arrival index, hour buckets and maximum dwell are built.
+            if 0<i<len(stops)-1 and arr==dep and (flags&15) in (0,1,4):
+                arr-=min(60,(arr-stops[i-1][2])//2)
             append(calls,CALL,site,arr,dep,words.add(label),flags)
             if site in cover and flags<16 and flags!=5:sorter.add(site,arr,dep,nr,i,im)
         nc+=len(stops);nr+=1

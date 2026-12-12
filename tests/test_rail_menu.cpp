@@ -221,7 +221,7 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
                 if(q.n!=6 || q.dep(0)!=1797091140)continue;
                 float mean=(q.stop(2).chain-q.stop(1).chain)/(q.arr(2)-q.dep(1));
                 a={{uint32_t(q.dep(1)+480),q.stop(1).chain+480*mean,1},1000,0,0,mean,15};
-                uint32_t now=a.at+1000*(q.dep(2)-a.fix.utc-10);
+                uint32_t now=a.at+1000*(q.arr(2)-a.fix.utc-10);
                 e=bank.at(line,trip,a,now);
                 info.read(line,trip,bank,a,now,e,"scheduled-run",e.point.chain,true,false);
                 assert(info.density.n==1 && info.centre==info.density.median());
