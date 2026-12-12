@@ -132,6 +132,76 @@ class Choices:
             self.clear()
 
 
+def stationary(data, start_s, end_s):
+    """Check a known stationary interval in one boot. Distances measure scatter around the median."""
+    if not 0 <= start_s < end_s <= U32//1000:
+        raise ValueError('supply increasing non-negative seconds from one boot')
+    boot = prior = None
+    samples, marked, speeds, predicted = [], [], [], []
+    raw = Counter()
+    expected = with_fix = changes = departures = confirmed = count = 0
+    radio = Radio()
+    for r in slots(data):
+        if r is None or r.kind in (5, 13):
+            prior = None
+            radio.finish()
+            continue
+        if not start_s*1000 <= r.ms < end_s*1000:
+            continue
+        if boot is not None and boot != r.boot:
+            raise ValueError('select a stationary interval from one boot')
+        boot = r.boot
+        count += 1
+        if r.kind == 1:
+            if xy(r):
+                samples.append((r.x_m, r.y_m))
+            if r.measured_dmps >= 0:
+                speeds.append(r.measured_dmps/10)
+        if r.kind == 6 and r.flags & 16:
+            departures += 1
+        if r.kind != 2:
+            continue
+        radio.feed(r)
+        confirmed += bool(r.flags & 2 and not r.flags & 1)
+        if xy(r):
+            marked.append((r.x_m, r.y_m))
+            if r.flags & 64 and r.predicted_dmps >= 0:
+                predicted.append(r.predicted_dmps/10)
+        # Interpolate receiver state only between consecutive, valid
+        # reports. Missing samples supply neither outage nor lock time.
+        if 0 <= r.quality <= 6:
+            locked = 1 <= r.quality <= 5
+            raw['fix' if locked else 'no_fix'] += 1
+            if adjacent(prior, r, 16000):
+                earlier = 1 <= prior.quality <= 5
+                dt = elapsed(prior, r)
+                expected += dt
+                with_fix += dt*(int(locked)+int(earlier))/2
+                changes += locked != earlier
+            prior = r
+        else:
+            prior = None
+    if not count:
+        raise ValueError('no records in this interval')
+    radio.finish()
+
+    def extremes(values):
+        return dict(stats(values), maximum=round(max(values), 2) if values else None)
+
+    def scatter(points):
+        if len(points) < 2:
+            return extremes([])
+        x, y = (median(axis) for axis in zip(*points))
+        return extremes([hypot(a-x, b-y) for a, b in points])
+
+    return dict(observed_s=expected/1000, fix_s=with_fix/1000, transitions=changes, reports=dict(raw),
+                raw_scatter_m=scatter(samples), marker_scatter_m=scatter(marked),
+                speed_mps=extremes(speeds), predicted_mps=extremes(predicted),
+                raw_over_2mps=sum(s > 2 for s in speeds), marker_over_2mps=sum(s > 2 for s in predicted),
+                zero_signal_span_s=stats(radio.durations), auto_confirmed_samples=confirmed,
+                departures=departures)
+
+
 def report(data):
     kinds, boots = Counter(), set()
     gps = Counter(dict.fromkeys(('epochs', 'dated', 'doppler', 'aligned', 'without_projection', 'repeated_epochs'), 0))
@@ -231,12 +301,15 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('capture', type=Path)
     p.add_argument('--json', action='store_true', help='include counts, percentiles and uncertainty checks')
+    p.add_argument('--still', type=int, nargs=2, metavar=('START', 'END'),
+                   help='report a stationary interval in seconds since boot, as JSON')
     a = p.parse_args()
     try:
-        result = report(a.capture.read_bytes())
+        data = a.capture.read_bytes()
+        result = stationary(data, *a.still) if a.still else report(data)
     except (ValueError, OSError) as exc:
         p.exit(2, f'{exc}\n')
-    if a.json:
+    if a.json or a.still:
         print(json.dumps(result, indent=2, allow_nan=False))
     else:
         display(result)

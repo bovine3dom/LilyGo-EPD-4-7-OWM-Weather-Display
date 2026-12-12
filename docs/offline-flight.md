@@ -63,6 +63,18 @@ On types 1–8, flags `1`, `2`, `4` and `8` indicate rider selection, confirmati
 
 Type 9 uses its own flags. Bits 0–3 select the report: identity (0), orbits (1), GPS (2), GLONASS (3), hardware (4), clock (5), geodetic position (6), Earth-centred solution (7), geometry before ranges (8), raw ranges (9), geometry after ranges (10), GPS ephemeris (11) or GLONASS ephemeris (12). A type 9 with `sigma_m` equal to 1 uses `station` for the survey round ID. Bits 4–6 give the result: success (0), timeout (1), rejected (2) or unknown layout (3). Bit 7 records receipt of an acknowledgement, including a rejection. The six value slots are `x`, `y`, `chain`, `prior`, `speed` and `planned`, in that order. On type 9 these are receiver diagnostics. Use `tools/ridebook/nav_health.py` to read their names and to separate missing data from measured zeros.
 
+## Measure drift at rest
+
+Leave the badge in one position near a window. Use USB power, the SD card and the live map. Turn the light off. Use automatic matching. Note when the test starts. Press BOOT once before you move the badge. This saves the last batch. The next wake continues the ride.
+
+Collect the SD session as shown below. Select the stationary interval in seconds from the start of this boot. Include the start and exclude the end. For example, start at five minutes and use the next eight hours:
+
+```sh
+python3 tools/ridebook/flight_report.py trip.ride --still 300 29100
+```
+
+The report gives estimated time with a fix and the number of lock changes. It uses adjacent receiver reports up to 16 seconds apart. A clock step, sleep, trip reset or damaged row ends a sequence. Compare the raw and marker distances from their respective median positions. These distances measure scatter. A constant position error requires an independent reference. Check the peak speeds and the sample counts above 2 m/s. Check automatic matches and measured departures against the known stationary interval.
+
 ## Export after the ride
 
 For an SD export, put the badge to sleep before you remove the card. Use a card reader to copy `FIELDLOG` to private storage. Run the [card collector](../tools/ridebook/card_ride.py) on a session folder in the copy. It checks record CRCs, marks torn records and creates a new private file.

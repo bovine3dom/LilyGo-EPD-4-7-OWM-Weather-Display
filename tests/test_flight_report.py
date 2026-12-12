@@ -9,7 +9,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import Reading, ROW, FIELDS, slots, records
-from flight_report import report, U32, MISSING_XY
+from flight_report import report, stationary, U32, MISSING_XY
 from replay_flight import ASSETS, verify
 
 
@@ -32,6 +32,35 @@ def rf(t, state, **kw):
 
 
 class FlightReport(unittest.TestCase):
+    def test_stationary_window(self):
+        data = (row(1, 2000, x_m=50000, y_m=-300, measured_dmps=500) +
+                rf(10000, 'strong', x_m=45, y_m=29, flags=66, predicted_dmps=30) +
+                row(1, 12400, x_m=31, y_m=17, measured_dmps=21) +
+                row(1, 15400, x_m=37, y_m=25, measured_dmps=2) +
+                rf(20000, 'zero') + rf(30000, 'zero') + rf(40000, 'zero') +
+                row(6, 40100, flags=16) + rf(85000, 'strong', flags=3) +
+                row(1, 90000, x_m=9000, y_m=700, measured_dmps=100))
+        out = stationary(data, 10, 90)
+        self.assertEqual((out['observed_s'], out['fix_s'], out['transitions']), (30, 5, 1))
+        self.assertEqual(out['raw_scatter_m']['median'], 5)
+        self.assertEqual(out['speed_mps']['maximum'], 2.1)
+        self.assertEqual(out['predicted_mps']['maximum'], 3)
+        self.assertIsNone(out['marker_scatter_m']['maximum'])
+        self.assertEqual(out['marker_scatter_m']['n'], 0)
+        self.assertEqual(out['zero_signal_span_s']['median'], 20)
+        for key in ('raw_over_2mps', 'marker_over_2mps', 'auto_confirmed_samples', 'departures'):
+            self.assertEqual(out[key], 1)
+        for fail in (data+row(2, 10010, boot=43), b''):
+            with self.assertRaises(ValueError):
+                stationary(fail, 10, 90)
+
+    def test_stationary_breaks(self):
+        for gap in (row(5, 12000), row(13, 12000), b'?' * 80, rf(12000, 'missing')):
+            data = rf(10000, 'zero') + gap + rf(20000, 'strong') + rf(30000, 'strong')
+            out = stationary(data, 0, 40)
+            self.assertEqual((out['observed_s'], out['fix_s'], out['transitions']), (10, 10, 0))
+            self.assertEqual(out['zero_signal_span_s']['n'], 0)
+
     def test_format_compatibility_and_torn_write(self):
         a, b = row(1, 0), row(2, 10000)
         torn = a[:25] + b'\xff' * 55
