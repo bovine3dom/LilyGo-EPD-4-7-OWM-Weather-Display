@@ -142,6 +142,21 @@ int main(int argc,char** argv){
     auto fixed=bank.at(tt,cold,fresh,fresh.at);
     assert(fixed.point.chain==fresh.fix.chain && fixed.positionSpread==fresh.sigma);
     cold.changeLine();assert(!cold.fromCall());
+    // A cross-border train must keep its own identity through the turn at Bern.
+    // Test the directed no-fix picker after both the origin and a later call.
+    constexpr uint32_t ice=1797091140;
+    auto olten=find("olten");
+    for(auto site:{interlaken,find("spiez"),find("thun")}){
+        unsigned age=site==interlaken?180:site==find("spiez")?1500:2400;
+        menu.scan(pilot.data(),pilot.size(),site,olten,ice+age,boarding::Relation::Previous);
+        auto select=std::find_if(menu.rows,menu.rows+menu.n,[](const auto& x){return !strcmp(x.train,"ICE 100");});
+        assert(select!=menu.rows+menu.n && select->arr==ice+91*60);
+        ridebook::Timetable service;assert(lines.open(select->line,service,nullptr,0));
+        auto plan=service.plan(select->key);assert(plan.n==6 && plan.dep(0)==ice);
+        assert(plan.stop(4).id==8507000 && plan.dep(4)-plan.arr(4)==480);
+        auto wait=projected(plan,*select,(plan.dep(4)-1)*1000);
+        assert(wait.platform && wait.atStation==8507000 && wait.next==5);
+    }
     auto turning=projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
     assert(projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);

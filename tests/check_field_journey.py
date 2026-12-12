@@ -26,7 +26,8 @@ def visit(seq,places):
 
 
 # Public station IDs for the Saturday rides. The closed pair can be part of a longer train.
-SATURDAY={b'Rigi':(8505004,8505000),b'Engelberg':(8505000,8508399),display('Brünig'):(8505000,8507492)}
+SATURDAY={b'Rigi':(8505004,8505000),b'Engelberg':(8505000,8508399),display('Brünig'):(8505000,8507492),
+          b'Thunersee':(8507492,8507000)}
 def leg_calls(calls,pair):
     ends=[i for i,c in enumerate(calls) if c and c[0] in pair]
     for i,j in zip(ends,ends[1:]):

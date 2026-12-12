@@ -1,5 +1,5 @@
 {
-  "bytes": 2666,
+  "bytes": 2952,
   "step_m": 128,
   "lines": {
     "Bözberg": {
@@ -121,6 +121,11 @@
       "samples": 566,
       "matched": 547,
       "knots": 58
+    },
+    "Thunersee": {
+      "samples": 950,
+      "matched": 799,
+      "knots": 71
     }
   }
 }

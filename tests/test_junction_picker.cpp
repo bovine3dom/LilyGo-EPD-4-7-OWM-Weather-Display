@@ -98,5 +98,16 @@ int main(int argc,char** argv){
         if(!i)assert(f.open(berg,tt,nullptr,0));
         search(1000);assert(count("LIX 2930")==1);
     }
+    // On the inbound Brünig section the picker can already see the outgoing ICE.
+    assert(f.open(brunig,tt,nullptr,0));auto ost=express.stop(9);
+    log={};log.add({1797091140,1000,{ost.east,ost.north},{},0,7,ost.id});
+    search(300000);assert(count("ICE 100")==1);
+    auto lake=line("Thunersee");assert(lake>=0 && f.open(lake,tt,nullptr,0));
+    for(unsigned k=0;k<tt.stations;++k){
+        auto& a=tt.anchors[k];if(a.id!=8507483 && a.id!=8507100 && a.id!=8507000)continue;
+        log={};log.add({a.id==8507483?1797092580u:a.id==8507100?1797093240u:1797094560u,1000,
+                        {a.east,a.north},{},0,7,a.id});
+        search(300000);assert(count("ICE 100")==1);
+    }
     std::cout<<"Saturday Engelberg: both directions in the picker at departure and after a 10-minute GPS gap.\n";
 }
