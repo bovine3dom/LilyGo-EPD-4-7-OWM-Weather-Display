@@ -162,6 +162,32 @@ int main(int argc,char** argv){
             if(argc>2)preview::save(frame.data(),argv[2],manual?"density-rotate":"density-map");
             marker.move(-40,-40,0,true);assert(!memcmp(ink,frame.data(),field::Plane));
             assert(!drawRibbon(ink,c.fb,p,names,manual,MapRows,{},book.routeLength(),project) && !memcmp(ink,c.fb,field::Plane));
+            // An approaching service can already have a large point mass
+            // at a platform. Keep the whole approach on its real side.
+            using ridebook::MotionLaw;
+            assert(ribbonWidth(0)==0 && ribbonWidth(1)==17 && ribbonWidth(1.f/512)>0);
+            for(int j=0;j<=1000;++j)assert(ribbonWidth(j*.001f)==int(lroundf(17*cbrtf(j*.001f))));
+            for(int dir:{-1,1}){
+                float x[MotionLaw::Cells+1];
+                for(int j=0;j<=MotionLaw::Cells;++j)
+                    x[j]=70000+dir*std::min(0.f,-148+420*MotionLaw::z(j));
+                d.clear();d.project({},x,{},1,dir,false,false);
+                assert(d.median()==70000-dir*148 && d.probability(69999,70001)>.34f);
+                auto sample=[&](float s){
+                    // Half a pixel at the call is shared with the last incoming slice.
+                    assert((s-70000)*dir<=p.scale*.51f);
+                    return project(s);
+                };
+                unsigned count=drawRibbon(ink,c.fb,p,names,manual,MapRows-TripRows,d,book.routeLength(),sample);
+                std::cout<<"Asymmetric ribbon: dir="<<dir<<" strokes="<<count<<std::endl;
+                assert(count>100);
+                if(argc>2 && dir==1 && !manual){
+                    auto at=project(d.median());auto z=p.pixel(at.p);
+                    field::Marker tip(ink,frame.data(),MapRows-TripRows,540);
+                    tip.move(int(z.y),539-int(z.x),field::headingFor(p.panelDir(at.d)),true);
+                    preview::save(frame.data(),argv[2],"density-stop");
+                }
+            }
         }
     }
     save(countryPage(),false,"switzerland");save(rivieraPage(),false,"liguria");

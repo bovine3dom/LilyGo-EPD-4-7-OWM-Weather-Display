@@ -4,6 +4,18 @@
 #include "../../../tools/ridebook/rail_density.hpp"
 
 namespace badge {
+// A single platform pixel can contain more mass than hundreds of
+// approach pixels combined. Use a single cube-root scale for the whole
+// map. Compare with cubed half-pixel thresholds to round on the S3.
+inline int ribbonWidth(float relative){
+    int lo=0,hi=17;
+    while(lo<hi){
+        int mid=(lo+hi)/2;
+        float limit=(mid+.5f)/17;
+        if(relative>=limit*limit*limit)lo=mid+1;else hi=mid;
+    }
+    return lo;
+}
 // Work in distance along the railway. At a hairpin, two nearby map pixels
 // can have very different likelihoods. One common scale preserves relative peaks.
 template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,const Page& page,
@@ -42,7 +54,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             auto pose=project(s);auto z=page.pixel(pose.p);
             float outside=std::max(fabsf(z.x-270)-270,fabsf(z.y-rows*.5f)-rows*.5f);
             if(outside>30){s+=(outside-26)*page.scale*.85f;continue;}
-            int width=std::min(17,int(lroundf(17*d.density(s,pixel)/peak)));
+            int width=ribbonWidth(d.density(s,pixel)/peak);
             if(width<=0)continue;
             // Normal to the track in portrait screen space. A white keyline
             // separates the two wings from relief, and keeps the central rail visible.
