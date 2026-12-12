@@ -66,19 +66,33 @@ public:
     bool open(int which,ridebook::Timetable& tt,const uint8_t* pilot,size_t plen){
         Table t;if(!inspect(which,t,pilot,plen))return false;use(which,std::move(t),tt);return true;
     }
-    OnLine on(unsigned i,field::V p,field::V course,float speed,int lastDir,float radius=170)const{
+    OnLine on(unsigned i,field::V p,field::V course,float speed,int lastDir,float radius=170,
+              const ridebook::RunPlan& run={})const{
         OnLine best;if(i>=n)return best;auto e=entry(i);
         if(p.x<val<int32_t>(e+32)-radius || p.y<val<int32_t>(e+36)-radius || p.x>val<int32_t>(e+40)+radius || p.y>val<int32_t>(e+44)+radius)return best;
         bool directed=speed>2 && field::dot(course,course)>.8f;
+        // A service can use only part of the polyline. At a reversal the
+        // same track occurs twice, once in each compass direction.
+        float lo=0,hi=length(i);int forward=0;
+        if(run.n>=2){
+            lo=run.stop(0).chain;hi=run.stop(run.n-1).chain;
+            forward=hi>lo?1:-1;if(forward<0)std::swap(lo,hi);
+            lo=std::max(0.f,lo);hi=std::min(hi,length(i));
+        }
         auto a=path(i);unsigned np=points(i);for(unsigned j=1;j<np;++j,a+=12){
+            if(s(a)>hi)break;
+            if(s(a+12)<lo)continue;
             auto start=xy(a);auto end=xy(a+12);
             if(p.x<std::min(start.x,end.x)-radius || p.x>std::max(start.x,end.x)+radius ||
                p.y<std::min(start.y,end.y)-radius || p.y>std::max(start.y,end.y)+radius)continue;
             auto d=end-start;float physical=field::norm(d);if(physical<.1f)continue;
             auto u=d*(1/physical);float t=std::clamp(field::dot(p-start,u),0.f,physical);
+            if(forward){float m=physical/(s(a+12)-s(a));
+                t=std::clamp(t,std::max(0.f,(lo-s(a))*m),std::min(physical,(hi-s(a))*m));}
             auto err=p-(start+u*t);float d2=field::dot(err,err),alignment=field::dot(course,u);
             if(d2>radius*radius)continue;
             float cost=d2+(directed?std::max(0.f,1-alignment*alignment)*4000:0);
+            if(directed && alignment*forward<0)cost+=-alignment*forward*4000;
             if(cost<best.cost)best={int(i),{s(a)+(s(a+12)-s(a))*t/physical,directed?(fabsf(alignment)>.55f?(alignment>0?1:-1):0):lastDir,d2},cost};
         }
         return best;

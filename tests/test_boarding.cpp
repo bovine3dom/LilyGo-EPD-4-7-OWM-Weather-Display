@@ -4,6 +4,7 @@
 #include "../tools/ridebook/rail_fusion.hpp"
 #include "../firmware/atlas_pro/src/trip_strip.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
+#include "../firmware/atlas_pro/src/rail_display.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -230,6 +231,61 @@ int main(int argc,char** argv){
         }
         auto wait=projected(plan,*select,(plan.dep(4)-1)*1000);
         assert(wait.platform && wait.atStation==8507000 && wait.next==5);
+    }
+    // Bern: the incoming and outgoing legs share track. A lateral GPS error
+    // can put the network marker on a nearby terminus. Condition on ICE 100.
+    constexpr uint32_t arrival=1797094560,departure=1797095040;
+    scan(find("bern"),olten,arrival-120);
+    auto pick=std::find_if(menu.rows,menu.rows+menu.n,[](const auto& x){return !strcmp(x.train,"ICE 100");});
+    assert(pick!=menu.rows+menu.n && pick->board==4 && pick->dep==departure);
+    auto train=pick->key;int line=pick->line;ridebook::Timetable service;
+    assert(lines.open(line,service,nullptr,0));auto q=service.plan(train);
+    const float stop=q.stop(4).chain;
+    auto project=[&](float s,int d,float v,field::State k){return lines.pose(line,s,d,v,k);};
+    auto enter=project(stop-220,1,7,field::Tracked);
+    auto leave=enter;leave.d=leave.d*(-1);
+    ridebook::RideSession bern;bern.started=true;bern.selected=train;
+    ridebook::RailFusion filter;
+    for(bool outbound:{false,true}){
+        auto path=outbound?leave:enter;
+        auto raw=path.p+field::V{path.d.y,-path.d.x}*85;
+        auto hit=lines.on(line,raw,path.d,7,0,400,q);
+        assert(hit.line==line && hit.loc.dir==1 && (hit.loc.s>stop)==outbound);
+        RideReading obs{0,tick,outbound?departure+45:arrival-60,line,25.2f,6,raw,{},false};
+        ridebook::TunnelAnchor a{};
+        serviceAnchor(a,{},obs,q,hit.loc);
+        assert(a.fix.utc==obs.utc && a.sigma>50 && a.fix.chain==hit.loc.s);
+        auto now=tick+(outbound?0:180000);
+        auto result=filter.at(service,bern,a,now);
+        MapEstimate map;map.visible=true;map.pose.p=raw;
+        assert(map.service(result,bern.bound(),outbound,!outbound,project) && map.visible);
+        ridebook::PositionDensity p;filter.describe(service,bern,a,now,p);
+        assert(p.n && p.median()==map.loc.s && map.loc.s==result.point.chain);
+        assert(outbound?map.loc.s>stop:map.loc.s==stop);
+        assert(field::norm(map.pose.p-raw)>45);
+        assert(!bern.meter.visit_count && !bern.events.n);
+    }
+    // A clipped departure-only section can retain an opposite-direction fix
+    // received during station search. Use the actual rider observation through
+    // the wait and departure, until a compatible measurement arrives.
+    for(unsigned i=0;i<lines.count();++i)if(!strcmp(lines.title(i),"Mittelland fast")){
+        assert(lines.open(i,service,nullptr,0));int run=0;
+        while(*service.label(run) && strcmp(service.label(run),"ICE 100"))++run;
+        ridebook::RunKey key{run,20261212};auto clipped=service.plan(key);
+        assert(clipped.n==2 && clipped.dep(0)==departure);
+        bern.changeLine();bern.selected=key;bern.hint.key=key;bern.hint.line=i;bern.hint.end=1;
+        bern.hint.utcMs=int64_t(arrival-120)*1000;bern.hint.at=tick;bern.hint.observed=arrival-120;
+        ridebook::TunnelAnchor opposite{{arrival-60,clipped.stop(0).chain-240,1},tick+60000,0,0,7,9};
+        assert(!ridebook::onRun(clipped,opposite));
+        for(unsigned seconds:{180u,599u,730u}){
+            auto now=tick+seconds*1000;auto position=filter.at(service,bern,opposite,now);
+            ridebook::PositionDensity d;filter.describe(service,bern,ridebook::measuredAnchor(service,bern,opposite,now),now,d);
+            assert(position.scheduleOnly && d.n && d.median()==position.point.chain);
+            assert(seconds<600?position.point.platform:position.point.chain<clipped.stop(0).chain);
+        }
+        auto back=opposite;back.fix.dir=-1;back.fix.utc=departure+60;back.at=tick+660000;
+        auto good=filter.at(service,bern,back,back.at);
+        assert(good.point.ok && !good.scheduleOnly && good.point.chain==back.fix.chain);
     }
     auto turning=projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);

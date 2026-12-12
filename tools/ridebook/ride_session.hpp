@@ -66,6 +66,7 @@ struct RideSession {
     StationStill stationWindow;PlaceHit place;uint32_t nearFixes=0,speedFixes=0,positionFixes=0;
     uint64_t elapsed(uint32_t now) const {return started?meter.elapsed_ms+uint32_t(now-lastAt):0;}
     RunKey reference()const{return selected.run>=0?selected:static_cast<RunKey>(service);}
+    bool bound()const{return selected.run>=0 || (service.confirmed && service.run>=0);}
     int ranked(RunKey key,int raw)const{
         auto p=joint.find(key);
         return coast.n==service.candidates && raw!=INT32_MAX?raw-coast.gain(key)-(p?p->gain:0):raw;

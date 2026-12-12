@@ -2,7 +2,25 @@
 #pragma once
 #include "book.h"
 #include "line_motion.h"
+#include "../../../tools/ridebook/rail_fusion.hpp"
 namespace badge {
+struct MapEstimate {
+    bool scheduleOnly=false,queried=false;
+    field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false,visible=false;
+    // A selected train has support only on its own route. An empty
+    // distribution must never expose an old marker from the wider graph.
+    template<class Project> bool service(ridebook::RailEstimate estimate,bool bound,bool fresh,bool gap,Project project){
+        auto& f=estimate.point;
+        if(!bound && (!f.ok || (!gap && !fresh)))return false;
+        *this={};queried=true;train=estimate;
+        if(!f.ok){source="route-unresolved";return true;}
+        loc={f.chain,f.dir,0};pose=project(f.chain,f.dir,f.speed,field::Coasting);
+        visible=true;speedKnown=train.speedKnown;scheduleOnly=train.scheduleOnly;
+        source=fresh && !scheduleOnly?"rail + fix":train.fades?"rail + signal":scheduleOnly?"rider-schedule":
+            train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
+        return true;
+    }
+};
 // This state constrains the displayed position. Its output never enters the ride recorder or the matcher.
 class RailDisplay {
     field::Pose held{},stationPose{};field::V stop{},walkFrom{},boardFrom{};LineMotion lane;
@@ -20,7 +38,7 @@ public:
         if(measuredStop && (!measured || kmh<=2)){
             if(!platform){stop=raw;platform=true;}
             stationAt=now;walkingSample=false;
-            if(!rail && !verified){foot=true;stationPose={raw,{},0,-1,field::Free};}
+            if(!picked && !rail && !verified){foot=true;stationPose={raw,{},0,-1,field::Free};}
         }
         if(platform && measured && v>4 && (verified || (on.s>=0 && on.lateral2<55*55)))platform=walkingSample=false;
         if(platform && now-stationAt>600000)platform=walkingSample=false;
@@ -60,16 +78,14 @@ public:
         // Keep a display-only rail point when a wide network match later loses support.
         if(verified || (!fit && graph.edge>=0 && graph.state==field::Coasting)){held=graph;rail=true;}
     }
-    template<class Project> Result railPoint(uint32_t now,int line,float length,field::Pose graph,Location live,
-                                              bool hasPlan,field::Pose plan,Location planLoc,bool planSpeed,Project project)const{
+    // Only the unbound map uses the network proposal or its last known point.
+    template<class Project> Result railPoint(uint32_t now,int line,float length,field::Pose graph,Location live,Project project)const{
         if(foot)return {true,stationPose,{},"station",false};
-        if(other)hasPlan=false;
         if(graph.edge>=0 && graph.state!=field::Free)return {true,graph,live,"track",graph.state==field::Coasting};
         auto along=lane.predict(line+1,now,length);
-        if(along.ok && (now-lane.at<=3500 || !hasPlan)){
+        if(along.ok){
             auto p=project(along.chain,along.dir,along.speed,along.speedKnown?field::Coasting:field::Stale);
             return {true,p,{along.chain,along.dir,0},along.speedKnown?"rail-projection":"rail-hold",along.speedKnown};}
-        if(hasPlan)return {true,plan,planLoc,"rail-schedule",planSpeed};
         if(rail){auto p=held;p.v=0;p.state=field::Stale;return {true,p,{},"rail-hold",false};}
         return {};
     }

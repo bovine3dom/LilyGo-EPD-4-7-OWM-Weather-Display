@@ -214,14 +214,18 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     }
 }
 #include "card_device.inc"
-struct MapEstimate {
-    bool scheduleOnly=false,queried=false;
-    field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false,visible=false;
-};
+using badge::MapEstimate;
 MapEstimate positionAt(uint32_t now){
     MapEstimate e;e.loc=live;if(lowPower)return e;
-    bool fromCall=trip.fromCall() && trip.hint.line==regions.active() && !anchor.fix.utc;
+    bool fromCall=trip.fromCall() && trip.hint.line==regions.active();
     if(!hasFix && !fromCall)return e;
+    const int line=regions.active();
+    auto project=[&](float s,int d,float v,field::State k){return linePose(line,s,d,v,k);};
+    bool fresh=hasFix && anchor.fix.utc && now-anchor.at<=3000;
+    if(trip.bound() && !seat.atStation() && !riderBetweenTables()){
+        e.service(railFusion.at(timetable,trip,anchor,now),true,fresh,!hasFix || now-lastFix>3000,project);
+        return e;
+    }
     if(!fromCall && europeanTrack()){
         e.loc={};e.visible=cardNet && cardNet->predict(now*.001f,e.pose);e.source=e.visible?"card-track":"finding-rail";
         e.speedKnown=e.visible && e.pose.state==field::Coasting;return e;
@@ -231,26 +235,17 @@ MapEstimate positionAt(uint32_t now){
     auto graph=!hasFix?field::Pose{}:netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);e.pose=graph;e.visible=hasFix;
     if(!netTrack && e.pose.state==field::Coasting)e.loc=book.projectedLocation(e.pose,e.loc);
     e.source=gap?"track-coast":netTrack && netTracker.wideMatch()?"wide-rail":"receiver";e.speedKnown=e.pose.state==field::Coasting;
-    if((fromCall && gap) || (!riderBetweenTables() && !seat.atStation() && !seat.independent() && (region || !netTrack) && (seat.hasRail() || anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150))))
-        {e.queried=true;e.train=railFusion.at(timetable,trip,anchor,now);}
-    auto& f=e.train.point;
-    if(!hasFix && !f.ok)return {};
-    // A live fix and an outage use the same posterior median. Retain the
-    // graph fallback when this observation belongs to a different railway.
-    bool onService=f.ok && (gap || (anchor.fix.utc && now-anchor.at<=3000 && live.s>=0 && live.lateral2<=400*400));
-    if(onService){e.loc={f.chain,f.dir,0};e.pose=region?regions.pose(regions.active(),f.chain,f.dir,f.speed,field::Coasting):
-            book.routePose(f.chain,f.dir,f.speed,field::Coasting);
-        e.scheduleOnly=fromCall;e.visible=true;e.speedKnown=e.train.speedKnown;
-        e.source=!gap?"rail + fix":e.train.fades?"rail + signal":fromCall?"rider-schedule":e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
-        return e;
-    }else if(gap && region && !seat.independent() && !seat.atStation()){auto c=motion.predict(regions.active(),now,regions.length(regions.active()));
+    if(!riderBetweenTables() && !seat.atStation() && !seat.independent() && (region || !netTrack) &&
+       (seat.hasRail() || anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150))){
+        auto estimate=railFusion.at(timetable,trip,anchor,now);
+        if(e.service(estimate,false,fresh && live.s>=0 && live.lateral2<=400*400,gap,project))return e;
+    }
+    if(gap && region && !seat.independent() && !seat.atStation()){auto c=motion.predict(regions.active(),now,regions.length(regions.active()));
         if(c.ok){e.pose=regions.pose(regions.active(),c.chain,c.dir,c.speed,c.speedKnown?field::Coasting:field::Stale);
             e.loc={c.chain,c.dir,0};e.source=c.speedKnown?"line-coast":"held";e.speedKnown=c.speedKnown;}}
     if(e.pose.state==field::Stale || e.pose.state==field::Fork){e.speedKnown=false;e.source="held";}
-    if(seat.atStation() || (graph.edge<0 && !(gap && f.ok))){int line=regions.active();
-        auto project=[&](float s,int d,float v,field::State k){return linePose(line,s,d,v,k);};
-        auto track=seat.railPoint(now,line,lineLength(line),graph,live,f.ok,f.ok?project(f.chain,f.dir,f.speed,field::Coasting):field::Pose{},
-            {f.chain,f.dir,0},e.train.speedKnown,project);
+    if(seat.atStation() || graph.edge<0){
+        auto track=seat.railPoint(now,line,lineLength(line),graph,live,project);
         e.pose=track.pose;e.loc=track.loc;e.source=track.source;e.speedKnown=track.speed;e.visible=track.visible;
     }return e;
 }
@@ -561,7 +556,7 @@ void scanTrains(uint32_t now,unsigned& sheet,bool first=false){
 bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     const int cur=regions.active();auto key=train.key;
     if(key.run<0){if(!manual)return false;trip.hint={};through.n=0;++trip.revision;bool ok=trip.useTrain(timetable,key,now);flightEvent(now,4);return ok;}
-    if(train.line==cur && manual && trip.useTrain(timetable,key,now)){through.n=0;flightEvent(now,4);return true;}
+    if(train.line==cur && manual && trip.useTrain(timetable,key,now)){through.n=0;seat={};flightEvent(now,4);return true;}
     badge::FieldTrips::Table scratch;const ridebook::Timetable* tt=&timetable;
     if(train.line!=cur){if(!regions.inspect(train.line,scratch,annual.p,annual.len))return false;tt=&scratch.tt;}
     auto q=badge::JunctionPicker::query(regions,book,sightings,train.line,*tt,trip,now);
@@ -571,7 +566,7 @@ bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     auto& sight=sightings.last;trip.changeLine();trip.events=q.events;trip.trail=q.trail;trip.compared=q.p;
     if(!trip.inGap && trip.lastAt==sight.tick && now-sight.tick<=ridebook::RideMeter::MaxGap)trip.position=q.p;
     trip.service=list.service;trip.coast.remember(list);trip.searchAt=now;if(manual)trip.selected=key;
-    anchor={q.p,sight.tick,0,0,sight.kmh/3.6f,sight.sigma};radioTrack={};railFusion.reset();motion={};strip.reset();
+    anchor={q.p,sight.tick,0,0,sight.kmh/3.6f,sight.sigma};seat={};radioTrack={};railFusion.reset();motion={};strip.reset();
     live=badge::JunctionLog::locate(regions,book,train.line,sight);
     if(train.line>=0)motion.observe(train.line,live.s,live.lateral2,q.p.dir,sight.kmh/3.6f,std::isfinite(sight.kmh),sight.tick);
     through.n=0;lineVotes=0;pendingLine=-3;if(!detached)redraw=true;
@@ -779,8 +774,14 @@ void recordRide(const badge::RideReading& r){
     else if(line<0 && !netTrack && std::isfinite(r.kmh)){
         auto p=tracker.predict(r.tick*.001f);if(p.state==field::Tracked)v=p.v;
     }
-    if(line>=0 || !netTrack)badge::anchorRide(anchor,r,timetable,trip,line,&places,v);
+    auto previous=anchor;
+    if(line>=0 || !netTrack || trip.bound())badge::anchorRide(anchor,r,timetable,trip,line,&places,v);
     else anchor={};
+    if(line>=0 && r.line==line && trip.bound() && !seat.atStation()){
+        auto q=timetable.plan(trip.reference());
+        auto sample=regions.on(line,r.raw,r.course,r.kmh/3.6f,0,400,q);
+        badge::serviceAnchor(anchor,previous,r,q,sample.loc);
+    }
 }
 void accept(const badge::NavFix& r,uint32_t now){
     resumeCamera=false;
@@ -805,8 +806,10 @@ void accept(const badge::NavFix& r,uint32_t now){
        (here.line<0 || here.loc.lateral2>45*45))
         supported=regions.supported(prior,raw,unit,r.speed,netTracker.predict(fix.t));
     if(supported.line==prior && prior>=0)here=supported;
-    bool pinnedHere=here.line>=0 && trip.selected.run>=0 && here.loc.lateral2<=155*155 &&
-        timetable.plan(trip.selected).at({r.unixSeconds?r.unixSeconds:trip.lastUtc,here.loc.s,here.loc.dir,0},0,true).phase!=ridebook::Phase::Unknown;
+    // A nearby parallel line is a proposal for a different service. Keep
+    // the current table while the selected train can explain the position.
+    bool pinnedHere=trip.bound() && !seat.atStation() && prior>=0 &&
+        regions.on(prior,raw,unit,r.speed,0,400,timetable.plan(trip.reference())).line>=0;
     if(!pinnedHere && !(prior<0 && pilot.s>=0) && !(here.line>=0 && here.cost<75*75)){
         auto nearest=supported.line>=0?supported:regions.nearest(raw,unit,r.speed);
         wanted=badge::observedLine(prior,pilot,here,nearest);

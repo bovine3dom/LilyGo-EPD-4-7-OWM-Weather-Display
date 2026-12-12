@@ -38,6 +38,7 @@ using Choice=ridebook::StationHint;
 struct Departure:Choice {
     uint32_t dep,arr;char train[32];uint32_t at,to;
     unsigned score,previous;uint32_t left;
+    unsigned coverage;
 };
 class Directory {
     using Place=ridebook::Anchor;
@@ -51,7 +52,11 @@ class Directory {
     void offer(Departure row){
         unsigned i=0;
         for(;i<n;++i){auto& old=rows[i];
-            if(old.dep==row.dep && old.arr==row.arr && old.to==row.to && !strcmp(row.train,old.train))return;
+            if(old.dep==row.dep && old.arr==row.arr && old.to==row.to && !strcmp(row.train,old.train)){
+                // Keep the approach when a through run also has a clipped entry at this station.
+                if(row.coverage>old.coverage)old=row;
+                return;
+            }
             if(row.score<old.score || (row.score==old.score && row.dep<old.dep))break;}
         if(i==Limit)return;
         if(n<Limit)++n;
@@ -91,7 +96,7 @@ class Directory {
                     if(end==Count || near(point(k),point(end))){last=j;if(end!=Count)break;}
                 }
                 if(last==board)continue;
-                Departure row{};row.key=key;row.line=line;row.board=board;row.end=last;
+                Departure row{};row.key=key;row.line=line;row.board=board;row.end=last;row.coverage=p.n;
                 row.relation=relation;row.observed=now;row.call=i;
                 row.dep=stamp;row.arr=p.arr(last);row.at=p.clock(stamp);row.to=dest[&p.stop(last)-tt.anchors];
                 row.previous=dest[&p.stop(board)-tt.anchors];row.left=p.clock(startTime);

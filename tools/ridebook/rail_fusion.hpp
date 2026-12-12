@@ -7,6 +7,9 @@ namespace ridebook {
 // The picker can outlive a separate speed anchor. Recover a real timed position or station event
 // from the same ride. Reconstruct its original device tick, even if the rider picks the train later.
 inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,TunnelAnchor live,uint32_t now){
+    // The rider's call remains a time observation when the last measured
+    // direction belongs to the arriving train on a departure-only section.
+    if(ride.fromCall() && live.fix.utc && !onRun(tt.plan(ride.selected),live))return {};
     if(live.fix.utc || ride.fromCall() || !ride.started || !ride.lastUtc || (ride.displayTrain().run<0 && !ride.coast.n))return live;
     auto p=ride.position.utc?ride.position:ride.compared;uint32_t station=0;float mps=NAN;
     if(ride.events.n){auto e=ride.events.items[ride.events.n-1];auto stop=ride.tableAnchor(tt,e.station);
@@ -18,7 +21,7 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
     if(age>21600000)return {};
     return {p,now-uint32_t(age),station,0,mps,std::max(12.f,p.spread)};
 }
-struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0;float shift=0;};
+struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0;float shift=0;bool scheduleOnly=false;};
 // Signed prior-predictive residuals. Use an actual receiver epoch only, before updating the ride.
 // A train can be predictably slow relative to its schedule: paceZ and speedZ answer different questions.
 struct Innovation {bool ok=false;float along=NAN,positionZ=NAN,speedDelta=NAN,speedZ=NAN,paceZ=NAN;};
@@ -102,7 +105,10 @@ class RailFusion {
             f.blend=false;if(ms==now-a.at)f.speed=0;
             f.delay+=int(lroundf(wait));
         }
-        if(f.ok)f.chain=a.reachable(now,f.dir,waitHere).limit(f.chain);
+        if(f.ok){
+            float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
+            f.chain=std::clamp(a.reachable(now,f.dir,waitHere).limit(f.chain),std::min(first,last),std::max(first,last));
+        }
         return f;
     }
     static void conditionPhase(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
@@ -246,6 +252,7 @@ public:
         }
         if(best<0 || !posterior.total){envelope={};return envelope;}
         auto& f=envelope.point;
+        envelope.scheduleOnly=start;
         f.chain=posterior.median();
         if(display.run<0)f.next=-1;
         envelope.positionSpread=posterior.spread(f.chain);

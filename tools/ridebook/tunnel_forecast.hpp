@@ -30,6 +30,14 @@ inline int dwell(const RunPlan& q,unsigned i){
     if(i+1==q.n || q.flags(i)&2)return 0;
     int printed=int(q.dep(i)-q.arr(i));return printed?printed:(q.flags(i)&4)?0:60;
 }
+// A section can start at a reversal. A fix on the incoming railway can be
+// close to the outbound section yet have the opposite direction of travel.
+inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
+    if(q.n<2 || !a.fix.utc || !q.active(a.fix.utc) || !std::isfinite(a.fix.chain) || a.mps<0)return false;
+    float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
+    int dir=last>first?1:-1;
+    return (!a.fix.dir || a.fix.dir==dir) && dir*(a.fix.chain-first)>=-85 && dir*(a.fix.chain-last)<=85;
+}
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
                               int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1){
@@ -45,8 +53,10 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         auto ms=hint->clock(now)-int64_t(hint->lag)*1000;
         if(ms<q.dep(start)*1000-7200000 || ms>q.arr(end)*1000+3600000)return out;
         t=(ms-q.dep(start)*1000)*.001f;
-    }else if(!a.fix.utc || !q.active(a.fix.utc) || !std::isfinite(s) || a.mps<0 ||
-             (a.fix.dir && a.fix.dir!=dir) || dir*(s-q.stop(0).chain)<-85 || dir*(s-q.stop(end).chain)>85)return out;
+    }else{
+        if(!onRun(q,a))return out;
+        s=q.stop(0).chain+dir*std::clamp(dir*(s-q.stop(0).chain),0.f,dir*(q.stop(end).chain-q.stop(0).chain));
+    }
     int i=start;bool platform=waiting;
     for(unsigned j=0;start<0 && j<q.n;++j){
         if(a.mps<1 && !(q.flags(j)&2) && (a.station==q.stop(j).id || (!a.station && fabsf(s-q.stop(j).chain)<=65))){

@@ -53,6 +53,22 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
         }
     }
 }
+// Condition the measurement on the chosen service. The network estimate
+// and the raw observation in the trip journal remain independent of the pin.
+inline void serviceAnchor(ridebook::TunnelAnchor& anchor,const ridebook::TunnelAnchor& prior,
+                          const RideReading& r,const ridebook::RunPlan& run,Location on){
+    if(!r.utc || !run.active(r.utc) || r.sigma<0 || r.sigma>60)return;
+    const bool current=anchor.fix.utc==r.utc && anchor.at==r.tick;
+    const bool aligned=on.s>=0 && (r.kmh<=7.2f || !std::isfinite(r.kmh) || on.dir);
+    if(current && ridebook::onRun(run,anchor) &&
+       (anchor.station || (aligned && std::fabs(on.s-r.loc.s)<1)))return;
+    if(current)anchor=ridebook::onRun(run,prior)?prior:ridebook::TunnelAnchor{};
+    if(!aligned || on.lateral2>400*400)return;
+    float sigma=hypotf(r.sigma,sqrtf(on.lateral2));
+    float v=r.kmh/3.6f;
+    ridebook::TunnelAnchor sample{{r.utc,on.s,on.dir,0,sigma,v},r.tick,0,0,v,sigma};
+    if(ridebook::onRun(run,sample))anchor=sample;
+}
 inline Location pilotLocation(const Book& map,const NavFix& r,field::V raw,field::V unit){
     float strip=std::clamp(3*r.sigma,45.f,100.f);
     return map.locate({raw,unit,r.speed,-1,field::Free},0,!r.hasSpeed || r.speed<=2?260.f:strip);
