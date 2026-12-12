@@ -82,6 +82,12 @@ During the 90-minute BOOT sleep on battery, remaining capacity fell from **1,392
 
 To reproduce the stage report, run `python3 tools/field_atlas/trial_report.py examples/field-atlas/switzerland/battery-20261211-9f2cb48f.txt`.
 
+## Overnight discharge, 12 December 2026
+
+On the SD recording build `4667f93`, the gauge fell from 1,488 to 495 mAh during 29,244.701 seconds of BOOT sleep on battery. This gives **122.2 mA**. The first reading after wake was −122 mA. The one sleep interval kept the same boot ID and the same panel and renderer counters. The two boundary samples read the peripheral flags before shutdown and after restart. They give no evidence of the supply states during sleep.
+
+The standby build keeps the card deselected after a verified close. Arduino-ESP32 2.0.14 calls `GO_IDLE_STATE` (CMD0) on driver release. A [project-local build step](../firmware/atlas_pro/sd_standby.py) removes that final reset. All initialisation resets and file synchronisation remain. [Washington University measured increased SD current after teardown on ESP32-S3](https://neurotechhub.wustl.edu/micro-sd-card-low-power-showdown-part-ii/). This is a hypothesis for the badge. The build also releases pins to the unpowered radio and samples the gauge and expander before peripheral restart. Use a battery-only BOOT sleep to check the result. Compare capacity across a longer sleep to measure average current.
+
 ## Measure an ordinary ride
 
 Use the live map on battery for a few minutes. The badge samples at five-second intervals. It stores 720 samples in PSRAM, about one hour of awake use. USB can be absent throughout that hour. A reboot or power cut clears the trace. BOOT light sleep retains it. The trace contains power and workload data, without coordinates, train IDs or station names.

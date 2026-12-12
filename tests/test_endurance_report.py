@@ -20,6 +20,16 @@ class EnduranceReport(unittest.TestCase):
         self.assertEqual((r['windows'], r['useful'], r['median_first_fix_s'], r['gauge_drop_mAh']), (1, 1, 5, 2))
         self.assertEqual((r['asleep_pct'], r['receiver_off_pct']), (40, 50))
 
+    def test_pre_restore_gauge_and_pin_state(self):
+        data = row(13, 100000, flags=2, x_m=-4, y_m=0, measured_dmps=1491, age_ms=98765)
+        data += row(13, 120000, x_m=-122, y_m=0x4001)
+        data += row(13, 140000, y_m=-1)
+        a, b, c = report(data)['boot_sleeps']
+        self.assertEqual((a['gap_s'], a['before_restore_mA'], a['remaining_mAh']), (98.77, -4, 1491))
+        self.assertEqual((a['gps_enable'], a['panel_good']), (False, False))
+        self.assertEqual((b['gps_enable'], b['panel_good']), (True, True))
+        self.assertIsNone(c['gps_enable']); self.assertIsNone(c['before_restore_mA'])
+
     def test_incomplete_capture_and_power_change(self):
         data = event(0, 1, 0, 0) + bytes(80) + event(1000, 4, 0, 1000)
         data += row(2, 22, boot=45) + event(30, 1, 0, 0, boot=45) + event(530, 5, 0, 500, boot=45, source=1)

@@ -9,7 +9,7 @@ from decode_flight import slots
 
 
 def report(data):
-    sessions = []
+    sessions, boot_sleeps = [], []
     start = end = None
     cuts = 0
     def seal(completed):
@@ -37,6 +37,13 @@ def report(data):
             continue
         if start is not None and r.boot != start.boot:
             seal(False)
+        if r.kind == 13:
+            pins = r.y_m
+            boot_sleeps.append(dict(gap_s=round(r.age_ms / 1000, 2), wake_cause=r.flags,
+                                    before_restore_mA=None if r.x_m == -(1 << 31) else r.x_m,
+                                    gps_enable=bool(pins & 1) if pins >= 0 else None,
+                                    panel_good=bool(pins & 0x4000) if pins >= 0 else None,
+                                    remaining_mAh=r.measured_dmps if r.measured_dmps >= 0 else None))
         if r.kind != 12 or not 1 <= r.flags <= 5:
             continue
         if r.flags == 1 or (end is not None and (r.x_m < end.x_m or r.y_m < end.y_m or r.station < end.station)):
@@ -50,7 +57,7 @@ def report(data):
         if r.flags == 5:
             seal(True)
     seal(False)
-    return dict(sessions=sessions, damaged_slots=cuts)
+    return dict(sessions=sessions, boot_sleeps=boot_sleeps, damaged_slots=cuts)
 
 
 if __name__ == '__main__':
