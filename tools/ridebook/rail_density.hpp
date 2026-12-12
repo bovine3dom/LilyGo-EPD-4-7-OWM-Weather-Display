@@ -10,7 +10,7 @@ struct PositionDensity {
     static constexpr int N=MotionLaw::Cells;
     struct Path {
         RunKey key;
-        float chain,sigma,mass,low,high;
+        float chain,sigma,mass,low,high,atStop;
         bool platform,alternate;
         float x[N+1];
         MotionLaw law;
@@ -41,11 +41,11 @@ struct PositionDensity {
     float total=0;
     bool partial=false;
     void clear(){n=0;total=0;partial=false;}
-    void project(RunKey key,const float* position,const MotionLaw& law,float weight,int dir,bool platform,bool alternate){
+    void project(RunKey key,const float* position,const MotionLaw& law,float weight,int dir,bool platform,bool alternate,float atStop=0){
         if(!(weight>0) || n>=Limit)return;
         unsigned i=n++;
         while(i && paths[i-1].mass<weight){paths[i]=paths[i-1];--i;}
-        auto& p=paths[i];p.key=key;p.mass=weight;p.platform=platform;p.alternate=alternate;
+        auto& p=paths[i];p.key=key;p.mass=weight;p.platform=platform;p.alternate=alternate;p.atStop=atStop;
         for(int j=0;j<=N;++j){
             p.x[j]=dir>0?position[j]:position[N-j];
             p.law.cdf[j]=dir>0?law.at(j):1-law.at(N-j);
@@ -56,7 +56,7 @@ struct PositionDensity {
         p.sigma=sqrtf(p.secondMoment(p.chain));
         total+=weight;
     }
-    // A receiver observation alone has no dated motion or stop constraint.
+    // Reference distribution for synthetic rendering and integration tests.
     void add(RunKey key,float chain,float sigma,float weight,bool platform,bool alternate=false){
         if(!std::isfinite(chain) || !std::isfinite(sigma) || sigma<0)return;
         float x[N+1];for(int i=0;i<=N;++i)x[i]=chain+MotionLaw::z(i)*sigma;

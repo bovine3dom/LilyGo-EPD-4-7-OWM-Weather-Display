@@ -77,7 +77,14 @@ class RailFusion {
                                uint32_t now,bool alternate,float z,const Motion& move){
         if(!a.fix.utc){
             auto h=hint;h.lag-=int(lroundf(z*30));
-            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h);
+            // An early running path gains time on the way. A negative
+            // boarding delay would violate the departure rule.
+            float rate=1;
+            if(h.lag<0 && h.board<q.n){
+                float elapsed=(h.clock(now)-1000*q.dep(h.board))*.001f-h.lag;
+                rate-=h.lag/std::max(120.f,elapsed);h.lag=0;
+            }
+            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate);
         }
         float lag=m.lag.at?m.lag.seconds:NAN;
         bool waitHere=m.departure.held()!=alternate;
@@ -202,7 +209,8 @@ public:
                 float weight=m.weight*(alt?state.other:1-state.other);if(!(weight>0))continue;
                 auto& law=state.law[alt];
                 auto path=[&](float z){return trajectory(q,m,hint,a,now,alt,z,move);};
-                auto f=path(law.median());
+                float middle=law.median();
+                auto f=path(middle);
                 if(!f.ok){posterior.partial=true;continue;}
                 bool preferred=display.run>=0?sameRun(display,m.key) && (alt==unsigned(state.other>.5f)):weight>best;
                 if(preferred){
@@ -213,7 +221,8 @@ public:
                     envelope.pastEnd=f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
                         !start && int64_t(a.fix.utc)+(now-a.at)/1000>q.arr(q.n-1)+f.delay+120;
                 }
-                float x[MotionLaw::Cells+1],previous=0;bool wasStopped=false;
+                float x[MotionLaw::Cells+1],previous=0,platformMass=0;
+                bool wasStopped=false,wasPlatform=false;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);
                     auto sample=path(z);if(!sample.ok)sample=f;
@@ -221,16 +230,17 @@ public:
                     // Ordered support, including flat stretches at stations.
                     if(i && (x[i]-x[i-1])*f.dir<0)x[i]=x[i-1];
                     float v=sample.speed;
-                    if(f.blend && sample.blend)v=std::max(0.f,f.speed+move.correlated*(z-law.median()));
+                    if(f.blend && sample.blend)v=std::max(0.f,f.speed+move.correlated*(z-middle));
                     if(i){
                         float w=weight*law.mass(i-1);
+                        if(wasPlatform && sample.platform && x[i]==x[i-1])platformMass+=law.mass(i-1);
                         v1+=w*(previous+v)/2;
                         v2+=w*((previous*previous+previous*v+v*v)/3+(sample.blend?move.independent:0));
                         stopped+=w*.5f*(int(wasStopped)+int(v<.5f));
                     }
-                    previous=v;wasStopped=v<.5f;
+                    previous=v;wasStopped=v<.5f;wasPlatform=sample.platform;
                 }
-                posterior.project(m.key,x,law,weight,f.dir,f.platform,alt);
+                posterior.project(m.key,x,law,weight,f.dir,f.platform,alt,platformMass);
                 clock+=weight*m.spread(a,start?0:now-a.at);
             }
         }

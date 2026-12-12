@@ -212,6 +212,24 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
         auto e=bank.at(line,trip,a,a.at+85000);
         info.read(line,trip,bank,a,a.at+85000,e,"scheduled-run",e.point.chain,true,false);
         drawEvidence(c,info,trip,line,a.at+85000,0,false,1,4,12);c.save(folder,"position-run");
+        // Spiez: one train, with some mass still approaching and some at the platform.
+        bool shown=false;
+        for(unsigned j=0;j<fields.count() && !shown;++j){
+            assert(fields.open(j,line,nullptr,0));
+            for(int k=0;*line.label(k);++k)if(!strcmp(line.label(k),"ICE 100")){
+                trip.changeLine();trip.selected={k,20261212};q=line.plan(trip.selected);
+                if(q.n!=6 || q.dep(0)!=1797091140)continue;
+                float mean=(q.stop(2).chain-q.stop(1).chain)/(q.arr(2)-q.dep(1));
+                a={{uint32_t(q.dep(1)+480),q.stop(1).chain+480*mean,1},1000,0,0,mean,15};
+                uint32_t now=a.at+1000*(q.dep(2)-a.fix.utc-10);
+                e=bank.at(line,trip,a,now);
+                info.read(line,trip,bank,a,now,e,"scheduled-run",e.point.chain,true,false);
+                assert(info.density.n==1 && info.centre==info.density.median());
+                drawEvidence(c,info,trip,line,now,0,true,0,0,0);
+                assert(c.says("Median") && c.says("34% stop"));c.save(folder,"position-spiez");shown=true;break;
+            }
+        }
+        assert(shown);
     }
     s.dir.scan(annual.data(),annual.size(),s.start,boarding::Count,dep);
     for(unsigned off=0;off<s.dir.n;off+=Results)s.paint(c,View::Departures,off);

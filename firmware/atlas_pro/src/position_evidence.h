@@ -11,23 +11,19 @@ struct PositionEvidence {
     ridebook::TunnelAnchor anchor;
     int dir=1;
     float centre=-1;
-    bool clockOnly=false,receiverOnly=false;
+    bool clockOnly=false;
     const char* source="";char hint[60]{};
     // Read the bank only when this frame used it. A track change or a new selection
     // can otherwise expose the previous railway's cached distances.
     void read(const ridebook::Timetable& tt,const ridebook::RideSession& trip,const ridebook::RailFusion& bank,
               const ridebook::TunnelAnchor& live,uint32_t now,const ridebook::RailEstimate& e,
               const char* origin,float marker,bool queried,bool planOnly){
-        estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;receiverOnly=false;centre=marker;anchor={};
+        estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;centre=marker;anchor={};
         auto& d=density;d.clear();
         auto& p=e.point;
         if(queried){
             anchor=ridebook::measuredAnchor(tt,trip,live,now);
-            bank.describe(tt,trip,anchor,now,d);
-            if(!d.n && anchor.fix.utc && now-anchor.at<=3000 && anchor.fix.chain>=0){
-                receiverOnly=true;
-                d.add({},anchor.fix.chain,anchor.sigma,1,false);
-            }
+            if(p.ok && p.chain==marker)bank.describe(tt,trip,anchor,now,d);
         }
         if(d.n)centre=d.median();
         dir=p.dir?p.dir:anchor.fix.dir?anchor.fix.dir:1;
@@ -73,14 +69,16 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
             int h=peak>0?int(lroundf(66*bins[59+s.dir*i]/peak)):0;if(h)c.box(268+4*i,252-h,4,h);
         }
         c.box(32,252,476,2);c.box(269,254,2,7);
-        ink.line(264,16,"-%.0f m",span);c.text(246,264,16,"Centre");
+        ink.line(264,16,"-%.0f m",span);c.text(246,264,16,"Median");
         char right[20];std::snprintf(right,sizeof(right),"+%.0f m",span);c.text(508-8*int(strlen(right)),264,16,right);
         unsigned first=(sheet%((d.n+3)/4))*4;
-        ink.line(300,16,"%s   /   distance from centre%s",d.partial?"Partial set":"Path weights",d.n>4?"   (tap for more)":"");
+        ink.line(300,16,"%s   /   distance from median%s",d.partial?"Partial set":"Path weights",d.n>4?"   (tap for more)":"");
         for(unsigned j=first;j<d.n && j<first+4;++j){
             auto& p=d.paths[j];int y=326+36*int(j-first);
             ink.line(y,24,"%5.1f%%  %.13s",100*p.mass/d.total,label(p.key));
-            c.text(296,y,24,s.receiverOnly?"fix":p.platform?"stop":"run");
+            char phase[12];int stop=std::clamp(int(lroundf(100*p.atStop)),0,100);
+            std::snprintf(phase,sizeof(phase),"%d%% stop",stop);
+            c.text(296,y,24,!stop?"run":stop==100?"stop":phase);
             char dx[20];std::snprintf(dx,sizeof(dx),"%+.0f m",(p.chain-s.centre)*s.dir);
             c.text(508-12*int(strlen(dx)),y,24,dx);
         }
@@ -110,7 +108,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         if(e.fades)ink.line(655,16,"Tunnel fits %u   /   shift %+.0f s   /   spread %.0f m",e.fades,e.shift,e.positionSpread);
         else if(std::isfinite(e.measuredLag))ink.line(655,16,"Lag %+.0f s   /   time spread %.0f s   /   position %.0f m",e.measuredLag,e.clockSpread,e.positionSpread);
         else ink.line(655,16,"Position spread %.0f m",e.positionSpread);
-    }else if(d.n)ink.line(622,24,"%s",s.receiverOnly?"GPS on the line":"Several possible paths");
+    }else if(d.n)ink.line(622,24,"Several possible paths");
     else ink.line(622,24,"Waiting for a timed service");
     c.box(32,690,476,1);
     if(e.departure.call>=0 && unsigned(e.departure.call)<q.n){
