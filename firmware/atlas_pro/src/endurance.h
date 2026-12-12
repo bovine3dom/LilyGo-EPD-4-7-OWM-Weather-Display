@@ -13,8 +13,8 @@ struct Span {float lo=0,hi=0;bool bore=false;};
 struct Scene {
     float x=0,y=0,mpp=40,mps=0,chain=-1,sigma=NAN,speedSigma=NAN;
     int dir=0;bool visible=false,model=false,trusted=false,platform=false,station=false,goodSky=false,weakSky=false,open=false;
-    Span tunnel{};int call=-1,run=-1,line=-1;uint32_t date=0;
-    int64_t minute=-1;uint32_t minuteIn=Horizon,phaseIn=Horizon;
+    Span tunnel{};int call=-1,run=-1,line=-1,speedKind=0,kmh=-1;uint32_t date=0;
+    int64_t minute=-1;uint32_t minuteIn=Horizon,phaseIn=Horizon,speedIn=Horizon;
 };
 enum Reason {Acquisition,Uncertain,Age,Call,Surprise,Bore,Retry};
 struct Plan {uint32_t gps=0,ink=0;Reason why=Acquisition;};
@@ -23,8 +23,9 @@ struct Ink {
     void stamp(const Scene& s){last=s;set=true;}
     uint32_t due(const Scene& s)const{
         if(!set || last.visible!=s.visible || last.platform!=s.platform || last.station!=s.station ||
-           last.call!=s.call || last.run!=s.run || last.line!=s.line || last.date!=s.date || last.minute!=s.minute)return 0;
-        auto next=std::min(s.minuteIn,s.phaseIn);
+           last.call!=s.call || last.run!=s.run || last.line!=s.line || last.date!=s.date || last.minute!=s.minute ||
+           last.speedKind!=s.speedKind || (s.kmh>=0 && last.kmh>=0 && std::abs(last.kmh-s.kmh)>=10))return 0;
+        auto next=std::min({s.minuteIn,s.phaseIn,s.speedIn});
         if(!s.visible || !(s.mpp>0))return next;
         float metres=PixelStep*s.mpp-std::hypot(s.x-last.x,s.y-last.y);
         if(metres<=0)return 0;
