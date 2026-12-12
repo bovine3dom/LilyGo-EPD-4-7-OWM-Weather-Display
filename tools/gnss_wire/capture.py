@@ -21,10 +21,48 @@ PHASES=('baseline','text-version','binary-version','rate-table','gps-control-1',
 
 QUIET=('baseline','initial-table','quiet-gsv','quiet-table','periodic-control','control-off','once-ranges','once-geometry','periodic-ranges','ranges-table','ranges-off','periodic-geometry','geometry-table','geometry-off','restore','restore-table','restore-retry','final-table','gps-control')
 FAST=('baseline','initial-port','select-fast','host-fast','fast-port','fast-gps-control','fast-ranges-1','fast-geometry-1','fast-sol-control','fast-ranges-2','fast-geometry-2','select-original','host-original','restored-port','guard','restore-retry','host-retry','final-port')
+LEGACY=FAST[:5]+('initial-table','fast-gps-control','once-meas-1','poll-meas','once-meas-2',
+                 'periodic-meas','meas-table','meas-off','restore-table','meas-retry','final-table',
+                 'fast-sol-control')+FAST[11:]
 def header(data):
-    phases={b'1':PHASES,b'2':QUIET,b'3':FAST}.get(bytes(data[8:9]))
+    phases={b'1':PHASES,b'2':QUIET,b'3':FAST,b'4':LEGACY}.get(bytes(data[8:9]))
     if not data.startswith(MAGIC) or not phases:raise ValueError('wire version')
     return phases,struct.Struct(f'<{3+len(phases)}I')
+
+def legacy_meas(payload):
+    """CASIC 2017 §2.12.1. Preserve all 32 channels, including code lock alone."""
+    if len(payload)!=1040:
+        raise ValueError('legacy MEAS payload length')
+    tow,week,bds,gps,glo=struct.unpack_from('<di3B',payload)
+    rows=[]
+    for pr,rate,tdcp,valid,cn,sv,system,channel in struct.iter_unpack('<ddd5B3x',payload[16:]):
+        rows.append(dict(pr_m=pr,rate_mps=rate,tdcp_cycles=tdcp,valid=valid,cn=cn,
+                         sv=sv,system=system,channel=channel))
+    return dict(week=week,tow_s=tow,available=dict(bds=bds,gps=gps,glo=glo),channels=rows)
+
+
+def legacy_summary(payloads):
+    """Return counts only. Keep the epoch and measurements in the private capture."""
+    valid=Counter();sizes=Counter();numeric=Counter();paired=set();epochs=set();decoded=0
+    for payload in payloads:
+        sizes[len(payload)]+=1
+        if len(payload)!=1040:continue
+        row=legacy_meas(payload);decoded+=1
+        gps=set()
+        for channel in row['channels']:
+            flag=channel['valid'];valid[flag]+=1
+            if flag<=8 or not 1e6<channel['pr_m']<1e8:continue
+            system,sv=channel['system'],channel['sv']
+            numeric[system]+=1
+            if system==0 and 1<=sv<=32:gps.add(sv)
+        epoch=row['week'],row['tow_s']
+        if epoch[0]>0 and 0<=epoch[1]<604800:
+            epochs.add(epoch)
+            # Never pool two singletons, even when timestamps appear equal.
+            if len(gps)>=2:paired.add(epoch)
+    return dict(frames=len(payloads),sizes=sizes,decoded=decoded,validity=valid,numeric_by_system=numeric,
+                distinct_epochs=len(epochs),two_gps_epochs=len(paired))
+
 
 def report(data):
     phases,h=header(data)
@@ -32,6 +70,7 @@ def report(data):
     n,over,frame,drop,*offset=h.unpack_from(data,9);raw=data[9+h.size:-8]
     if n!=len(raw) or n>65536 or not data.endswith(END) or offset!=sorted(offset) or offset[-1]>n:raise ValueError('incomplete capture')
     out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ports={},port_rows=defaultdict(list),gga_by_phase=defaultdict(Counter),ranges=[],svpos_frames=0)
+    legacy=[];table_rows=Counter()
     frames=defaultdict(Counter);nmea=bad_nmea=bad_sync=bad_sum=0;i=0
     while i<n:
         phase=phases[bisect_right(offset,i)]
@@ -45,7 +84,9 @@ def report(data):
             frames[phase][k]+=1
             if (g,m,size)==(6,0,8):
                 port,mask,mode,baud=struct.unpack('<BBHI',p);row=dict(port=port,mask=mask,mode=mode,baud=baud);out['ports'][phase]=row;out['port_rows'][phase].append(row)
+            if (g,m)==(7,0):legacy.append(p)
             if g==6 and m==1 and size and size%4==0:
+                table_rows[phase]+=size//4
                 for c,d,rate in struct.iter_unpack('<BBH',p):
                     key=f'{c:02x}/{d:02x}';out['rates'][key]=rate;out['tables'][phase][key]=rate
             if (g,m)==(1,0x20) and size>=8 and size==8+12*p[4]:
@@ -82,14 +123,25 @@ def report(data):
                         elif re.fullmatch(r'V\d+(?:\.\d+){1,5}',tok):out['software'].append(tok)
                 continue
         i+=1
-    if phases==FAST:
+    if legacy or phases==LEGACY:out['legacy_meas']=legacy_summary(legacy)
+    if phases in (FAST,LEGACY):
         def ports(phase):return sorted((r['port'],r['mask'],r['mode'],r['baud']) for r in out['port_rows'].get(phase,[]))
         initial=ports('initial-port');fast=ports('fast-port');final=ports('final-port')
         out['fast_verified']=len(initial)==len(fast) and initial!=fast and all(a==b or (a[:3]==b[:3] and (a[3],b[3])==(9600,38400)) for a,b in zip(initial,fast))
         out['port_restored']=any(r[3]==9600 for r in initial) and final==initial
-    if phases==QUIET:
+    if phases in (QUIET,LEGACY):
         initial=out['tables'].get('initial-table',{});final=out['tables'].get('final-table',{})
         out['rates_restored']=len(initial)>=4 and initial==final
+        if phases==LEGACY:
+            def complete(phase):
+                return (len(out['tables'].get(phase,{}))==table_rows[phase]==38
+                        and frames[phase]['05/01 for 06/01']>0)
+            expected={'07/00':0,'01/20':0,'03/10':0,'03/11':0,'4e/03':1}
+            out['legacy_ready']=(out['fast_verified'] and complete('initial-table')
+                                 and all(initial.get(k)==v for k,v in expected.items()))
+            out['periodic_verified']=(out['legacy_ready'] and complete('meas-table')
+                                      and out['tables']['meas-table']=={**initial,'07/00':4})
+            out['rates_restored'] &= complete('initial-table') and complete('final-table')
     out.update(phases={s:frames[s] for s in phases},software=sorted(set(out['software'])),nmea_valid=nmea,nmea_bad_checksum=bad_nmea,
                casic_bad_header=bad_sync,casic_bad_checksum=bad_sum)
     return out

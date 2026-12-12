@@ -41,6 +41,63 @@ class Wire(unittest.TestCase):
             for k,v in [('initial-port',port(9600)+secondary),('fast-port',secondary+port(38400)),('final-port',other+final)]:rows[c.FAST.index(k)]=v
             return c.report(wire(b''.join(rows),[sum(map(len,rows[:j])) for j in range(1,len(rows))],b'3'))
         good=check(port(9600));self.assertTrue(good['fast_verified'] and good['port_restored']);self.assertFalse(check(port(9600,0x23))['port_restored']);self.assertFalse(check(port(9600),port(115200,3,1))['port_restored'])
+    def test_legacy_meas_keeps_all_channels_and_separates_epochs(self):
+        def message(week,tow,*channels):
+            p=bytearray(1040)
+            struct.pack_into('<di3B',p,0,tow,week,2,3,4)
+            for i,(sv,system,valid,pr) in enumerate(channels):
+                struct.pack_into('<ddd5B3x',p,16+32*i,pr,-567.25,4.125,valid,29,sv,system,i)
+            return p
+        r=21995207.0
+        data=message(2300,40.5,(2,0,9,r),(6,0,10,r+15),(13,0,3,r),(14,0,5,r),
+                     (15,0,8,r),(20,0,9,float('nan')),(22,2,9,r),(23,1,10,r))
+        self.assertRaises(ValueError,c.legacy_meas,data[:-1])
+        item=c.legacy_meas(data)
+        self.assertEqual((item['week'],item['tow_s'],len(item['channels'])),(2300,40.5,32))
+        self.assertEqual(item['available'],dict(gps=3,bds=2,glo=4))
+        self.assertEqual(item['channels'][3],dict(pr_m=r,rate_mps=-567.25,tdcp_cycles=4.125,
+                                                  valid=5,cn=29,sv=14,system=0,channel=3))
+        one=c.legacy_summary([data])
+        self.assertEqual(one['numeric_by_system'],{0:2,1:1,2:1})
+        self.assertEqual(one['validity'],{0:24,3:1,5:1,8:1,9:3,10:2})
+        other=[message(2300,41,(1,0,9,r),(3,2,9,r)),message(2300,41,(2,0,9,r)),
+               message(2300,42,(3,0,9,r),(3,0,9,r)),message(2300,43,(4,0,9,r),(5,0,5,r)),
+               message(2300,float('nan'),(6,0,9,r),(7,0,9,r))]
+        raw=b''.join(cas(7,0,p) for p in [data,data,*other,bytes(16)])
+        raw+=cas(7,1,data)+cas(3,0,data)
+        corrupt=bytearray(cas(7,0,data));corrupt[40]^=1
+        report=c.report(wire(raw+corrupt,[0]*6+[123]+[len(raw)]*(len(c.LEGACY)-8),b'4'))
+        result=report['legacy_meas']
+        self.assertEqual((result['frames'],result['decoded'],result['distinct_epochs'],
+                          result['two_gps_epochs']),(8,7,4,1))
+        self.assertEqual(report['casic_bad_checksum'],1)
+        self.assertEqual(report['ranges'],[])
+        self.assertNotIn(str(int(r)),str(result))
+        self.assertFalse(report['legacy_ready'])
+
+    def test_legacy_controls_and_recovery(self):
+        def ports(baud):
+            return cas(6,0,struct.pack('<BBHI',0,255,2240,baud))+cas(6,0,struct.pack('<BBHI',1,7,2240,115200))
+        def table(rate,ack=True):
+            rows=[(7,0,rate),(1,32,0),(3,16,0),(3,17,0),(78,3,1)]+[(8,i,0) for i in range(33)]
+            return b''.join(cas(6,1,struct.pack('<BBH',*r)) for r in rows)+(cas(5,1,bytes([6,1,0,0])) if ack else b'')
+        def check(**changes):
+            rows={'initial-port':ports(9600),'fast-port':ports(38400),'final-port':ports(9600),
+                  'initial-table':table(0),'meas-table':table(4),'final-table':table(0),
+                  'poll-meas':cas(5,0,bytes([7,0,0,0]))}
+            rows.update(changes)
+            chunks=[rows.get(k,b'') for k in c.LEGACY]
+            return c.report(wire(b''.join(chunks),[sum(map(len,chunks[:i])) for i in range(1,len(chunks))],b'4'))
+        v=check()
+        self.assertTrue(v['legacy_ready'] and v['periodic_verified'] and v['rates_restored'] and v['port_restored'])
+        self.assertEqual(v['phases']['poll-meas']['05/00 for 07/00'],1)
+        self.assertEqual(v['legacy_meas']['frames'],0)
+        self.assertFalse(check(**{'initial-table':table(1)})['legacy_ready'])
+        self.assertFalse(check(**{'meas-table':table(4,False)})['periodic_verified'])
+        self.assertFalse(check(**{'meas-table':table(0)})['periodic_verified'])
+        self.assertFalse(check(**{'final-table':table(4)})['rates_restored'])
+        self.assertFalse(check(**{'final-port':ports(38400)})['port_restored'])
+
     def test_rates_and_private_sentences(self):
         def table(gsv):return b''.join(cas(6,1,struct.pack('<BBH',a,b,k)) for a,b,k in [(3,16,0),(3,17,0),(1,32,0),(78,3,gsv)])
         def nmea(s):

@@ -9,7 +9,16 @@
 #include "soc/usb_serial_jtag_reg.h"
 extern void ets_delay_us(uint32_t),ets_set_user_start(void*),software_reset(void);
 static uint8_t capture[65536];
-#if defined(FAST_TRIAL)
+#if defined(LEGACY_TRIAL)
+// Reuse the verified baud change and the recovery sequence. At 9600
+// baud even a single 1050-byte legacy MEAS frame takes over a second.
+#define FAST_TRIAL
+#define RESTORE_AT 16
+static const uint8_t when[]={2,5,6,7,10,13,15,19,23,26,28,36,37,39,40,42,44,45,47,50,52,53,55};
+#define END_MS 58000
+#define MAGIC "H752WIRE4"
+#elif defined(FAST_TRIAL)
+#define RESTORE_AT 10
 // Only the baud rate changes. Both rates are supported by the field application's receiver search.
 static const uint8_t when[]={2,5,6,7,10,12,16,20,22,26,30,31,33,36,39,40,42};
 #define END_MS 45000
@@ -51,24 +60,67 @@ static int port(unsigned start,unsigned end,uint32_t rate,uint32_t* word){
             le(b+2)+le(b+6)+rate!=le(b+14) || (b[7]&0x23)!=0x23)continue;
         *word=le(b+6);return 1;}return 0;
 }
+#ifdef LEGACY_TRIAL
+// Accept the known idle 38-row receiver, including an explicit 07/00=0.
+// The only periodic change is 07/00, at most once every four epochs.
+static int legacy_idle(unsigned start,unsigned end){
+    unsigned seen=0,count=0;uint16_t ids[38];
+    for(unsigned i=start;i+14<=end;i++){
+        const uint8_t* b=capture+i;
+        if(b[0]!=0xba || b[1]!=0xce || b[2]!=4 || b[3] || le(b+2)+le(b+6)!=le(b+10))continue;
+        if(b[4]==5 && b[5]==1 && b[6]==6 && b[7]==1)seen|=32;
+        if(b[4]==6 && b[5]==1){
+            uint16_t key=(b[6]<<8)|b[7],rate=b[8]|(b[9]<<8);
+            if(count==38)return 0;
+            for(unsigned k=0;k<count;k++)if(ids[k]==key)return 0;
+            ids[count++]=key;
+            if(key==0x0700 && !rate)seen|=1;
+            if(key==0x0120 && !rate)seen|=2;
+            if(key==0x0310 && !rate)seen|=4;
+            if(key==0x0311 && !rate)seen|=8;
+            if(key==0x4e03 && rate==1)seen|=16;
+        }
+        i+=13;
+    }
+    return count==38 && seen==63;
+}
+#endif
 static void query(unsigned i,const uint32_t* off,unsigned n){
+#ifdef LEGACY_TRIAL
+    static int idle;
+#endif
     static int touched,confirmed,back;static uint32_t original;uint32_t seen=0;
     switch(i){
     case 0:touched=confirmed=back=0;packet(6,0,-1);break;
     case 1:touched=port(off[0],n,9600,&original);if(touched)port_rate(1);break;
     case 2:if(touched)baud(1);break;
     case 3:if(touched)packet(6,0,-1);break;
-    case 4:confirmed=touched && port(off[3],n,38400,&seen) && seen==original;if(confirmed)packet(1,0x20,65535);break;
+    case 4:
+        confirmed=touched && port(off[3],n,38400,&seen) && seen==original;
+#ifdef LEGACY_TRIAL
+        idle=0;if(confirmed)packet(6,1,-1);break;
+    case 5:idle=confirmed && legacy_idle(off[4],n);if(confirmed)packet(1,0x20,65535);break;
+    case 6:case 8:if(idle)packet(7,0,65535);break;
+    case 7:if(idle)packet(7,0,-1);break;
+    case 9:if(idle)packet(7,0,4);break;
+    case 10:case 12:case 14:if(confirmed)packet(6,1,-1);break;
+    case 11:if(idle)packet(7,0,0);break;
+    case 13:if(idle && !legacy_idle(off[12],n))packet(7,0,0);break;
+    case 15:if(confirmed)packet(1,2,65535);break;
+#else
+        if(confirmed)packet(1,0x20,65535);
+        break;
     case 5:case 8:if(confirmed)packet(3,0x10,65535);break;
     case 6:case 9:if(confirmed)packet(3,0x11,65535);break;
     case 7:if(confirmed)packet(1,2,65535);break;
-    case 10:if(touched)port_rate(0);break;
-    case 11:if(touched)baud(0);break;
-    case 12:packet(6,0,-1);break;
-    case 13:back=port(off[12],n,9600,&seen) && (!touched || seen==original);if(touched && !back)baud(1);break;
-    case 14:if(touched && !back)port_rate(0);break;
-    case 15:if(touched && !back)baud(0);break;
-    case 16:packet(6,0,-1);break;
+#endif
+    case RESTORE_AT:if(touched)port_rate(0);break;
+    case RESTORE_AT+1:if(touched)baud(0);break;
+    case RESTORE_AT+2:packet(6,0,-1);break;
+    case RESTORE_AT+3:back=port(off[RESTORE_AT+2],n,9600,&seen) && (!touched || seen==original);if(touched && !back)baud(1);break;
+    case RESTORE_AT+4:if(touched && !back)port_rate(0);break;
+    case RESTORE_AT+5:if(touched && !back)baud(0);break;
+    case RESTORE_AT+6:packet(6,0,-1);break;
     }
 }
 #elif defined(QUIET_TRIAL)
@@ -129,7 +181,7 @@ void stub_main(void){
         if(err){h[1]+=!!(err&UART_RXFIFO_OVF_INT_RAW);h[2]+=!!(err&UART_FRM_ERR_INT_RAW);REG_WRITE(UART_INT_CLR_REG(0),err);}
         for(unsigned k=0;k<128 && REG_GET_FIELD(UART_STATUS_REG(0),UART_RXFIFO_CNT);k++){uint8_t b=REG_READ(UART_FIFO_REG(0));if(n<sizeof(capture))capture[n++]=b;else h[3]++;}
         if(ms%10000==0)usb((const uint8_t*)"H752TICK\n",9);
-        if(i<sizeof(when) && ms==1000u*when[i]){h[4+i]=n;if(n>=128)query(i,h+4,n);++i;}
+        if(i<sizeof(when) && ms==1000u*when[i]){h[4+i]=n;if(h[4]>=128)query(i,h+4,n);++i;}
         ets_delay_us(1000);
     }
     h[0]=n;const char magic[]=MAGIC;if(usb((const uint8_t*)magic,9) && usb((uint8_t*)h,sizeof(h)) && usb(capture,n))usb((const uint8_t*)"ENDWIRE1",8);

@@ -6,7 +6,7 @@ out=$(realpath -m "$1"); mkdir -p "$out"; here=$(CDPATH= cd -- "$(dirname -- "$0
 packages=${PLATFORMIO_PACKAGES_DIR:-$HOME/.platformio/packages}; sdk=$packages/framework-arduinoespressif32/tools/sdk/esp32s3
 stub=$packages/tool-esptoolpy/flasher_stub; cc=$packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf-gcc
 export CCACHE_DIR=${CCACHE_DIR:-$HOME/.cache/ccache}
-mode=""; case ${2:-read-only} in read-only) ;; quiet) mode=-DQUIET_TRIAL ;; fast) mode=-DFAST_TRIAL ;; *) exit 2 ;; esac
+mode=""; case ${2:-read-only} in read-only) ;; quiet) mode=-DQUIET_TRIAL ;; fast) mode=-DFAST_TRIAL ;; legacy) mode=-DLEGACY_TRIAL ;; *) exit 2 ;; esac
 ccache "$cc" $mode -std=c99 -Os -Wall -Wextra -Werror -fno-builtin -mtext-section-literals -mlongcalls -ffunction-sections \
     -I"$sdk/include/soc/esp32s3/include" -I"$sdk/include/soc/include" -I"$sdk/include/esp_common/include" -I"$sdk/qio_opi/include" \
     -c "$here/range_probe.c" -o "$out/probe.o"
