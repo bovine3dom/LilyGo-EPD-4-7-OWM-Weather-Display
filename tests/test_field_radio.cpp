@@ -12,6 +12,19 @@ using Bytes=std::vector<uint8_t>;
 static Bytes bytes(const char* p){std::ifstream f(p,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 static void observations(){
     constexpr auto start=UINT32_MAX-9000;
+    for(int seen:{0,1,7}){
+        RailRadio view;
+        for(int t=0;t<=10;t+=5){
+            auto ms=start+t*1000;
+            view.sample(ms,0,1,7,seen,seen,0);
+            if(t<10)assert(view.sky(ms)==SkyState::Unavailable);
+        }
+        auto kind=seen==0?SkyState::Dark:seen==1?SkyState::Signals:SkyState::Strong;
+        assert(view.sky(start+10000)==kind && !view.inside());
+        assert(view.sky(start+17000)==SkyState::Unavailable);
+        view.sample(start+15000,0,0,-1,-1,-1,-1);
+        assert(view.sky(start+15000)==SkyState::Unavailable);
+    }
     for(bool bright:{false,true}){
         RailRadio exit;
         for(int t=0;t<=20;t+=5)exit.sample(start+t*1000,0,3,17,t<10?5:0,t<10?3:0,0);
@@ -31,6 +44,7 @@ static void observations(){
             radio.sample(start+t*1000,t>=35 && interrupt==6?1:0,t==35 && interrupt==1?0:3,17,
                          low?0:6,low?0:3,t==35 && interrupt==4?-1:0);
             if(!interrupt && t==30)assert(radio.inside() && !radio.pairs());
+            if(!interrupt && t>=15 && t<70)assert(radio.sky(start+t*1000)==SkyState::Unavailable);
             assert(!radio.sample(start+t*1000,radio.line(),3,17,0,0,0));
         }
         if(interrupt)assert(!radio.count());

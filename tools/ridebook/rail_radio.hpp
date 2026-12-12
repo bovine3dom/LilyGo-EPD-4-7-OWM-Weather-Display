@@ -39,11 +39,13 @@ inline RFLevel reception(unsigned groups,int listed,int seen,int good,int qualit
 struct Fade {
     uint32_t entry=0,exit=0;bool complete=false;unsigned dark=0,zero=0;
 };
+enum class SkyState {Unavailable,Dark,Signals,Strong};
 class RailRadio {
     static constexpr unsigned Limit=4;
     Fade data[Limit]{},pending{};
     int route=-1,previous=0,base=0;unsigned n=0,dim=0,bright=0;
-    uint32_t last=0,firstBack=0,scored=0;
+    uint32_t last=0,firstBack=0,scored=0,steady=0,since=0;
+    SkyState level=SkyState::Unavailable;
     bool live=false;
     void finish(uint32_t firstLight){
         pending.exit+=(firstLight-pending.exit)/2;pending.complete=true;
@@ -57,18 +59,26 @@ public:
     unsigned count()const{return n+unsigned(inside());}
     const Fade& event(unsigned i)const{return i<n?data[i]:pending;}
     void interrupt(){live=false;previous=base=dim=bright=0;}
+    // A pass through a portal already accounts for the change in reception.
+    // Use stable intervals away from those brackets for visibility tests.
+    SkyState sky(uint32_t now)const{
+        if(!live || dim || now-last>6500 || last-steady<10000)return SkyState::Unavailable;
+        if(level==SkyState::Dark && last-since<10000)return SkyState::Unavailable;
+        if(level==SkyState::Strong && last-since<4500)return SkyState::Signals;
+        return level;
+    }
     // A real position solution can arrive before either of the next
     // five-second summaries. Close the bracket on the old trajectory.
     bool reacquired(uint32_t now,int line){
         if(!inside() || line!=route || now-last>12000)return false;
         finish(bright?firstBack:now);
-        base=previous=0;scored=now;
+        interrupt();scored=now;
         return true;
     }
     bool sample(uint32_t now,int line,unsigned groups,int listed,int seen,int good,int quality){
         bool dirty=false;
         if(route!=line){*this={};route=line;dirty=true;}
-        if(live && last==now)return false;
+        if(live && now-last<4000)return false;
         while(n && now-data[0].exit>=600000){
             std::move(data+1,data+n,data);--n;dirty=true;
         }
@@ -80,6 +90,11 @@ public:
             if(missing)return dirty;
         }
         bool lit=good>0 || (quality>0 && quality<6);
+        SkyState next=quality>0 && quality<6?SkyState::Unavailable:
+            !seen?SkyState::Dark:seen>=4 && good>=2?SkyState::Strong:SkyState::Signals;
+        if(!live || dim)steady=now;
+        if(!live || dim || level!=next)since=now;
+        level=next;
         bool low=base && (quality==0 || quality==6) && (!good || (seen<=2 && seen*2<=base));
         if(!low && dim==1){dim=0;base=0;}
         if(low){

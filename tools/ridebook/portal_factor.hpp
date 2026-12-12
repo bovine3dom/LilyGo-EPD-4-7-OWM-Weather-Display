@@ -34,18 +34,14 @@ struct PortalFactor {
     static float update(MotionLaw& law,const Fade& e,const RailPortals& map,int line,Path path){
         float odds=e.zero>=2?64.f:e.dark>=2?9.f:3.f;
         if(!e.complete)odds=sqrtf(odds);
-        float mass[MotionLaw::Cells],sum=0;
+        float likelihood[MotionLaw::Cells];
         for(int i=0;i<MotionLaw::Cells;++i){
             float z=.5f*(MotionLaw::z(i)+MotionLaw::z(i+1));
             auto a=path(e.entry,z),b=path(e.exit,z);
             float portal=-1;
-            float likelihood=1+odds*alignment(map,line,a,b,e.complete,portal);
-            mass[i]=law.mass(i)*likelihood;sum+=mass[i];
+            likelihood[i]=1+odds*alignment(map,line,a,b,e.complete,portal);
         }
-        if(sum<=1.00001f)return 1;
-        float acc=0;
-        for(int i=0;i<MotionLaw::Cells;++i){acc+=mass[i];law.cdf[i+1]=acc/sum;}
-        return sum;
+        return law.condition(likelihood);
     }
 };
 }

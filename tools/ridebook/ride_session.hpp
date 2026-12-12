@@ -84,18 +84,39 @@ struct StationHint {
 struct PhasePosterior {
     MotionLaw law[2];
     float other=0;
-    int gain=0;unsigned fades=0;
+    int gain=0;unsigned fades=0,views=0;
+    // Integrate over motion, then departure phase. Keep the train marginal
+    // in the same log units as the timetable fit.
+    template<class Update> float condition(Update update){
+        float main=(1-other)*update(0);
+        float alt=other>0?other*update(1):0;
+        float evidence=main+alt;
+        other=alt/evidence;
+        gain+=int(lroundf(600.f*logf(evidence)));
+        return evidence;
+    }
 };
 struct RunTiming:PhasePosterior {
     RunKey key;PhasePosterior completed;
     uint32_t lastExit=0;
     bool observed=false;
 };
+// Reception from the same carriage and adjacent terrain is correlated.
+struct ViewHistory {
+    float chain=0;uint32_t at=0;
+    unsigned panels=0;
+    bool lit=false,dark=false;
+    bool distinct(uint32_t now,float s)const{
+        return !panels || (panels<3 && now-at>=90000 && fabsf(s-chain)>=500);
+    }
+};
 struct JointTiming {
+    ViewHistory views;
     RunTiming runs[CoastKeys::Limit+1]{};unsigned n=0;uint32_t at=0,fix=0;
     RunTiming* get(RunKey key,float prior){
         for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];
         if(n==CoastKeys::Limit+1)return nullptr;
+        if(!n)views={};
         auto& r=runs[n++];r={};r.key=key;r.completed.other=prior;return &r;
     }
     const RunTiming* find(RunKey key)const{

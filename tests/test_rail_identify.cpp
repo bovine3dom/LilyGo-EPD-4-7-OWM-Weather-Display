@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Focused device-matcher tests: real samples, required vs optional calls, and a dense interchange.
 #include "../firmware/atlas_pro/src/train_picker.h"
-#include "../tools/ridebook/rail_fusion.hpp"
+#include "../tools/ridebook/rail_view.hpp"
 #include <cassert>
 #include <cstdio>
 #include <set>
@@ -326,6 +326,67 @@ static void clockProjection(){
         else assert(d.below(5000,true)>0 && d.below(5000,true)<.5f);
     }
 }
+static void visibility(const RailPortals& map){
+    // Identical track, two schedules. The local is still at the platform
+    // while some express trajectories are deep inside the mapped bore.
+    Pack p({{Local},{Express,36060}});
+    for(int seen:{0,6}){
+        RideSession s;for(int t=0;t<=20;++t)fix(s,p.tt,t);
+        TunnelAnchor a{s.position,tick(20),0,0,20,7};
+        uint32_t now=a.at+80000;RailFusion bank;RailRadio rf;
+        for(int t=10;t>=0;t-=5)rf.sample(now-1000*t,0,3,14,seen,seen/2,0);
+        auto initial=bank.at(p.tt,s,a,now);
+        auto probability=[&](){
+            auto d=bank.current(p.tt,s,a,now);assert(d && d->n>=2);
+            return d->probability(5750,6250);
+        };
+        auto prior=probability();assert(prior>0 && prior<1);
+        RailView view;assert(view.freeze(bank,p.tt,s,a,now,rf,map,false) && view.comparesBore());
+        auto stale=rf;stale.interrupt();
+        assert(!view.apply(p.tt,s,a,now,stale) && !view.apply(p.tt,s,a,now+4501,rf));
+        int rank=s.ranked({1,Date},0);
+        assert(view.apply(p.tt,s,a,now,rf) && !view.apply(p.tt,s,a,now,rf));
+        assert(!bank.current(p.tt,s,a,now));
+        auto final=bank.at(p.tt,s,a,now);
+        auto posterior=probability();
+        int after=s.ranked({1,Date},0);
+        assert(seen?(posterior<prior && after>rank):(posterior>prior && after<rank));
+        assert(initial.point.ok && final.point.ok && !final.fades && !s.events.n);
+        assert(!view.freeze(bank,p.tt,s,a,now,rf,map,false));
+        auto list=s.choices(p.tt,now);
+        float mass[2]{};auto d=bank.current(p.tt,s,a,now);
+        for(unsigned j=0;j<d->n;++j)mass[d->paths[j].key.run]+=d->paths[j].mass;
+        assert(fabsf(logf(mass[list.items[0].key.run]/mass[list.items[1].key.run])-
+                    (list.items[1].rank-list.items[0].rank)/600.f)<.00001f);
+        printf("P(deep in bore) %.3f -> %.3f with %d signals; express score %+d.\n",prior,posterior,seen,after-rank);
+    }
+    // A directional contrast applies to the actual position cells in both
+    // directions. Advancing the display clock during the scan is harmless.
+    Pack express({{Express},{Reverse}});
+    for(int dir:{-1,1}){
+        RideSession s;s.started=true;s.pin({dir>0?0:1,Date});
+        TunnelAnchor a{{Day+36100,dir>0?2000.f:8000.f,dir},UINT32_MAX-4000,0,0,20,12};
+        uint32_t now=a.at+185000;RailFusion bank;RailRadio rf;
+        for(int t=10;t>=0;t-=5)rf.sample(now-1000*t,0,1,6,1,1,0);
+        auto& tt=express.tt;
+        auto initial=bank.at(tt,s,a,now);
+        RailView view;assert(view.freeze(bank,tt,s,a,now,rf,map,true) && view.count>1);
+        assert(!view.apply(tt,s,a,now,rf));
+        float low=1e6f,high=0;
+        for(unsigned j=0;j<view.count;++j){low=std::min(low,view.chain[j]);high=std::max(high,view.chain[j]);}
+        for(unsigned j=0;j<view.count;++j)view.vote[j]=view.chain[j]>.5f*(low+high)?1:-1;
+        bank.at(tt,s,a,now+1500);
+        auto newer=a;newer.fix.utc++;newer.at++;
+        assert(!view.apply(tt,s,newer,now+1500,rf));
+        assert(view.apply(tt,s,a,now+1500,rf));
+        auto changed=bank.at(tt,s,a,now);auto d=bank.current(tt,s,a,now);
+        assert(changed.views==1 && !changed.fades && d && d->n==1 && d->median()==changed.point.chain);
+        assert(changed.point.chain>initial.point.chain && !view.freeze(bank,tt,s,a,now,rf,map,true));
+        assert(s.joint.views.panels==1 && s.joint.find(s.selected)->views==1);
+        bank.condition(tt,s,a,now+2000,rf,map);
+        assert(bank.at(tt,s,a,now).point.chain==changed.point.chain);
+    }
+}
 static void jointPosition(){
     // Same physical observation, two dated trains. Only the local has a
     // platform call before the next bore. Neither service is identified yet.
@@ -342,6 +403,7 @@ static void jointPosition(){
     }
     auto crc=record_crc(b.data()+8,b.size()-8);memcpy(b.data()+4,&crc,4);
     RailPortals map;assert(map.open(b.data(),b.size(),1,2,1));
+    visibility(map);
     RailRadio rf;RailFusion bank;
     auto feed=[&](int seconds,bool low){
         auto now=a.at+1000*seconds;

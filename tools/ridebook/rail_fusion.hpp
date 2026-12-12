@@ -21,7 +21,7 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
     if(age>21600000)return {};
     return {p,now-uint32_t(age),station,0,mps,std::max(12.f,p.spread)};
 }
-struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0;float shift=0;bool scheduleOnly=false;float nearby=NAN;
+struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0,views=0;float shift=0;bool scheduleOnly=false;float nearby=NAN;
     bool precise()const{return !pastEnd && nearby>=.90f;}
 };
 // Signed prior-predictive residuals. Use an actual receiver epoch only, before updating the ride.
@@ -151,14 +151,7 @@ class RailFusion {
                 return trajectory(q,m,hint,a,t,other,z,t==e.entry?enter:exit);
             });
         };
-        // Bayes: weight each path by its observation likelihood and sum
-        // over progress, then phase. Carry the train marginal in log space.
-        float main=(1-state.other)*update(0);
-        float other=state.other>0?state.other*update(1):0;
-        float evidence=main+other;
-        state.other=other/evidence;
-        state.gain+=int(lroundf(600.f*logf(evidence)));
-        if(evidence>1.005f)++state.fades;
+        if(state.condition(update)>1.005f)++state.fades;
     }
     static const PhasePosterior& conditional(const RideSession& ride,const Mode& m,const TunnelAnchor& a,PhasePosterior& base){
         if(ride.joint.fix==a.fix.utc)if(auto p=ride.joint.find(m.key))return *p;
@@ -206,13 +199,16 @@ public:
         }
         if(post.n)++ride.revision;
     }
-    // Copy the actual distribution for this frame. A stale query gives no
-    // data, so a new selection cannot display the preceding service's band.
-    void describe(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now,PositionDensity& out)const{
-        out.clear();
+    // Read the actual distribution for this frame. A stale query gives no
+    // data, so a new selection cannot use the preceding service's band.
+    const PositionDensity* current(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now)const{
         if(!cached || !n || checked!=now || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt ||
-           (!a.fix.utc && !hint.utcMs) || a.fix.utc!=anchorUtc || !sameRun(held,ride.displayTrain()))return;
-        out=posterior;
+           (!a.fix.utc && !hint.utcMs) || a.fix.utc!=anchorUtc || !sameRun(held,ride.displayTrain()))return nullptr;
+        return &posterior;
+    }
+    void describe(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now,PositionDensity& out)const{
+        if(auto d=current(tt,ride,a,now))out=*d;
+        else out.clear();
     }
     Forecast ahead(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now,uint32_t ms)const{
         if(!cached || !envelope.point.ok || !n || winner>=n || tt.tag!=tag || ride.revision!=revision)return {};
@@ -262,7 +258,8 @@ public:
                 if(preferred){
                     best=weight;winner=j;envelope.point=f;envelope.departure=m.departure;
                     if(m.departure.call>=0)envelope.departure.waiting=m.departure.held()?1-state.other:state.other;
-                    envelope.fades=state.fades;envelope.shift=state.fades?float(f.delay-path(0).delay):0;
+                    envelope.fades=state.fades;envelope.views=state.views;
+                    envelope.shift=(state.fades || state.views)?float(f.delay-path(0).delay):0;
                     envelope.measuredLag=m.lag.at?m.lag.seconds:NAN;
                     envelope.pastEnd=f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
                         !start && int64_t(a.fix.utc)+(now-a.at)/1000>q.arr(q.n-1)+f.delay+120;

@@ -36,6 +36,19 @@ struct MotionLaw {
         return mass(i)>0?z(i)+(z(i+1)-z(i))*(p-at(i))/mass(i):z(i);
     }
     float median()const{return quantile(.5f);}
+    // Multiply the existing masses by a positive observation likelihood.
+    // Return its integral even when it is below one. Constant likelihood
+    // changes train odds while leaving the conditional CDF bit-for-bit intact.
+    float condition(const float (&likelihood)[Cells]){
+        bool equal=true;float sums[Cells],s=0;
+        for(int i=0;i<Cells;++i){
+            equal&=likelihood[i]==likelihood[0];
+            s+=mass(i)*likelihood[i];sums[i]=s;
+        }
+        if(equal)return likelihood[0];
+        for(int i=0;i<Cells;++i)cdf[i+1]=sums[i]/s;
+        return s;
+    }
 };
 
 // Conditional errors about a moving rail trajectory, in metres and seconds.

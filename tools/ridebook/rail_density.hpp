@@ -11,7 +11,7 @@ struct PositionDensity {
     struct Path {
         RunKey key;
         float chain,sigma,mass,low,high,atStop;
-        bool platform,alternate;
+        bool platform,alternate,reverse;
         float x[N+1];
         MotionLaw law;
         // Strict CDF, or inclusive CDF when requested. Repeated coordinates
@@ -45,7 +45,7 @@ struct PositionDensity {
         if(!(weight>0) || n>=Limit)return;
         unsigned i=n++;
         while(i && paths[i-1].mass<weight){paths[i]=paths[i-1];--i;}
-        auto& p=paths[i];p.key=key;p.mass=weight;p.platform=platform;p.alternate=alternate;p.atStop=atStop;
+        auto& p=paths[i];p.key=key;p.mass=weight;p.platform=platform;p.alternate=alternate;p.reverse=dir<0;p.atStop=atStop;
         for(int j=0;j<=N;++j){
             p.x[j]=dir>0?position[j]:position[N-j];
             p.law.cdf[j]=dir>0?law.at(j):1-law.at(N-j);
