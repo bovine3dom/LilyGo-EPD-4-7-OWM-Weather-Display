@@ -23,6 +23,8 @@ def report(data):
         sessions.append(dict(complete=completed and start.flags == 1, elapsed_s=round(elapsed / 1000, 1),
                              asleep_s=round(sleep / 1000, 1) if measured else None,
                              receiver_on_s=round(gps / 1000, 1) if measured else None,
+                             asleep_pct=round(100 * sleep / elapsed, 2) if measured and elapsed >= sleep and elapsed else None,
+                             receiver_off_pct=round(100 * (elapsed - gps) / elapsed, 2) if measured and elapsed >= gps and elapsed else None,
                              naps=end.station - start.station, windows=windows, useful=useful, timeouts=misses,
                              median_first_fix_s=median(first) if first else None,
                              gauge_drop_mAh=capacity[0] - capacity[1] if start.systems == end.systems == 0 and all(0 <= n < 32767 for n in capacity) else None))

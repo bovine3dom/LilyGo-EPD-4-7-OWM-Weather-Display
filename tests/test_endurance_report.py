@@ -18,6 +18,7 @@ class EnduranceReport(unittest.TestCase):
         r, = report(data)['sessions']
         self.assertEqual((r['complete'], r['elapsed_s'], r['asleep_s'], r['receiver_on_s'], r['naps']), (True, 20, 8, 10, 2))
         self.assertEqual((r['windows'], r['useful'], r['median_first_fix_s'], r['gauge_drop_mAh']), (1, 1, 5, 2))
+        self.assertEqual((r['asleep_pct'], r['receiver_off_pct']), (40, 50))
 
     def test_incomplete_capture_and_power_change(self):
         data = event(0, 1, 0, 0) + bytes(80) + event(1000, 4, 0, 1000)
@@ -26,6 +27,8 @@ class EnduranceReport(unittest.TestCase):
         self.assertEqual(result['damaged_slots'], 1)
         self.assertEqual([r['complete'] for r in runs], [False, False, True])
         self.assertEqual(runs[1]['timeouts'], 1)
+        self.assertIsNone(runs[1]['asleep_pct'])
+        self.assertIsNone(runs[1]['receiver_off_pct'])
         self.assertIsNone(runs[2]['gauge_drop_mAh'])
         self.assertEqual(report(row(1, 40))['sessions'], [])
 

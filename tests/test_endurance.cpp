@@ -59,7 +59,9 @@ static void windows(){
 // Exercise the planner for eight synthetic hours. Advance the CPU straight to the next deadline while the rail is off.
 static void day(){
     Policy p;unsigned windows=0,miss=0,good=0,inks=0,drawOnly=0,inside=0,offSecs=0,clockOnly=0,recovered=0;bool awaiting=false;
+    unsigned moved=0,fromSleep=0,shared=0,motionOnly=0;
     for(unsigned t=0;t<28800;){unsigned hour=t/3600,j=t%3600;bool station=j>=2400 && j<2580,bore=j>=600 && j<1200;
+        bool napped=t && !p.attempt; // a window that ends on this tick was already awake
         auto s=track();s.platform=station;s.mps=station?0:24;s.chain=24.f*(hour*3420+j-int(std::clamp(int(j)-2400,0,180)));
         s.x=s.chain;s.call=hour*2+(j>=2400);s.tunnel={24.f*(hour*3420+600),24.f*(hour*3420+1200),bore};
         unsigned now=t*1000;s.goodSky=s.open=!bore;s.weakSky=bore;s.minute=t/60;s.minuteIn=(60-t%60)*1000;
@@ -67,12 +69,26 @@ static void day(){
         if(j>=600 && j<1200)awaiting=true;
         if(p.attempt){if(!bore && now-p.began>=5000){p.observe(now,12,4,s.chain,false);if(awaiting){++recovered;awaiting=false;}}
             auto r=p.outcome(now,s);if(r!=Policy::Listening){good+=r==Policy::Useful;miss+=r==Policy::Miss;p.finish(now,r,s);}}
-        auto a=p.plan(now,s);if(!a.ink){++inks;if(!p.attempt && a.gps)++drawOnly;if(station)++clockOnly;p.ink.stamp(s);a=p.plan(now,s);}
+        auto a=p.plan(now,s);if(!a.ink){
+            ++inks;if(!p.attempt && a.gps)++drawOnly;if(station)++clockOnly;
+            if(p.ink.set && std::hypot(s.x-p.ink.last.x,s.y-p.ink.last.y)>=PixelStep*s.mpp){
+                ++moved;
+                if(napped){
+                    ++fromSleep;
+                    // Would the same tick still need GPS or new ink with the marker held still?
+                    auto held=s;held.x=p.ink.last.x;held.y=p.ink.last.y;
+                    if(!a.gps || !p.ink.due(held))++shared;else ++motionOnly;
+                }
+            }
+            p.ink.stamp(s);a=p.plan(now,s);
+        }
         if(!a.gps && !p.attempt){++windows;inside+=bore;p.begin(now);}
         if(p.attempt){++t;continue;}
         unsigned dt=std::max(1u,std::min(a.gps,a.ink)/1000);dt=std::min(dt,28800-t);offSecs+=dt;t+=dt;
     }
     assert(recovered==8 && good>100 && miss>=8 && inside>0 && inside<windows/5 && offSecs>20000 && drawOnly>800 && clockOnly>8);
+    assert(motionOnly && shared && motionOnly+shared==fromSleep && fromSleep<=moved && moved<=inks);
+    std::printf("Six pixels: %u crossings, %u from sleep (%u motion alone, %u shared), %u already awake.\n",moved,fromSleep,motionOnly,shared,moved-fromSleep);
     std::printf("Synthetic 8 h: %u GPS windows (%u useful, %u timeout), %u starts inside bores, %u/8 exits reacquired; %u receiver-off seconds, %u ink deadlines (%u radio-off).\n",windows,good,miss,inside,recovered,offSecs,inks,drawOnly);
 }
 int main(){ink();opportunities();bootstrap();windows();day();}
