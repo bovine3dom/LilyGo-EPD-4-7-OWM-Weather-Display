@@ -48,13 +48,17 @@ For each eligible train, calculate a signed delay at each timed observation. A s
 ### Choose a train before the first fix
 
 1. Tap the map footer. Tap **From / To**.
-2. Type part of the boarding station name. Select a station. For example, type `brunig` for **Brünig-Hasliberg**.
+2. Choose **Previous**, **Here** or **Next**. Type part of the station name. Tap the station when it appears.
 3. If **Set local time** opens, check the date. The initial value is the build date. Enter the local time at the boarding station. Tap **OK**.
-4. Select a later stop or tap **Any stop**. Select the train by number and departure time.
+4. Select your destination or tap **Any stop**. Select the train by number and time.
+
+Use [Next](../examples/field-atlas/switzerland/position-next.png) for the station you will reach next. The list shows arrival times there. You can select the last stop of the train. For **Previous**, choose the last passenger stop. For **Here**, choose your current station. These lists show departures.
+
+The badge uses the time when you tap the station. A clock entry supplies this time after a cold start. **Previous** and **Next** identify the two ends of the current leg. The search gives priority to services on that leg at the specified time. It keeps alternatives up to one hour late. A stop that the train passes without a passenger call stays inside the leg.
 
 **Plan** on the map identifies a timetable estimate. The marker follows the scheduled route and waits at scheduled stops. The recorder uses measured positions for dwell times. A GPS fix supplies the time and position when reception returns. Tap the footer and **Use automatic** to release the selection.
 
-The [field directory](../firmware/atlas_pro/src/boarding.h) contains 314 stations with timetable calls. It uses the longest-route order from *departures*. A search includes platforms within 350 m. It looks for direct rides in one timetable section. It checks departures from four hours ago to two hours ahead and arrivals up to one hour ago. The list shows up to 30 trains. The [builder](../tools/ridebook/boarding_index.py) uses the file `make_station_list/friendly_stations_with_distance.json` from *departures*. Run it again after a field timetable change.
+The [field directory](../firmware/atlas_pro/src/boarding.h) contains 314 stations with timetable calls. It gives priority to exact names, then prefixes, then other matches. Each group uses the longest-route order from *departures*. A search includes platforms within 350 m. It looks for direct rides in one timetable section. It checks departures from four hours ago to two hours ahead and arrivals up to one hour ago. The list shows up to 30 trains. The [builder](../tools/ridebook/boarding_index.py) uses the file `make_station_list/friendly_stations_with_distance.json` from *departures*. Run it again after a field timetable change.
 
 ### Optional station hint (host trial)
 
