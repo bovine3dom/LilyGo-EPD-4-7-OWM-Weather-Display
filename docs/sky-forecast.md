@@ -75,7 +75,7 @@ The `h752_gnss` build can use reception during a gap in measured positions. This
 
 On USB, read `BELIEF SKY`. Compare `before` and `after` at the same tick. The [type 17 record](offline-flight.md#use-the-observations) stores the result. In the aggregate report, check `live.applied` and `live.median_shift_abs_m`. Compare the next measured position with the forecast to check accuracy.
 
-The [host replay](../tests/test_flash_skyline.cpp) uses GPS 11 from the Engelberg return and the IRLEX 2975 timetable at 14:02. It supplies the recorded bearing and signal level as a test GSV message. With **0m**, the six sampled sites agree. With a simulated **+15m** selection, the eight sites include clear and blocked directions. The median moves 142 m towards Luzern. This measures the response to the observation. The actual delay remains unknown.
+The [host replay](../tests/test_flash_skyline.cpp) uses GPS 11 from the Engelberg return and the IRLEX 2975 timetable at 14:02. It supplies the recorded bearing and signal level as a test GSV message. With 30 seconds of inferred dwell, the six sampled sites agree for **0m**. The eight sites also agree for **+15m**. The median stays at the same position in both cases. Add 20 seconds to the test clock with **+15m**. The nine sampled sites now include clear and blocked directions. The median moves 137 m towards Luzern. This checks the response to a simulated time change. The actual delay remains unknown.
 
 ### Badge check, 12 December 2026
 

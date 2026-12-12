@@ -65,7 +65,7 @@ A solid train marker means that at least 90% of the probability lies within 25 m
 
 The [IR27 test](../tests/test_boarding.cpp) uses the Olten–Luzern timetable with synthetic fixes. The marker stays solid after 5 s of signal loss (99.8% within 25 m). At 40 s the probability is 20.5%. At 120 s it is 6.7%. The centre is open at both times. The next fix fills the centre. IR27 remains the only train throughout the test.
 
-The [ICE 100 replay](../tests/test_boarding.cpp) uses the printed Spiez time of 17:23 for both events. The working arrival is 17:22. At 17:21:50 the [synthetic approach](../examples/field-atlas/switzerland/position-spiez.png) puts 65.5% on the approach and 34.5% at the stop. The median is 148 m short of Spiez. At 17:23 the platform share is 88.5%. The share beyond Spiez is zero in both frames. A second replay uses the 131-second predicted delay from the field log.
+The [ICE 100 replay](../tests/test_boarding.cpp) uses the printed Spiez time of 17:23 for both events. The working arrival is 17:22:30. At 17:22:20 the [synthetic approach](../examples/field-atlas/switzerland/position-spiez.png) puts 57.9% on the approach and 42.1% at the stop. The median is 19 m short of Spiez. At 17:23 the platform share is 78.8%. The share beyond Spiez is zero in both frames. A second replay uses the 131-second predicted delay from the field log.
 
 A station hint starts the same model with the rider's [delay interval](offline-rides.md#choose-a-train-before-the-first-fix). Initially, half the probability lies on each side of the button value. For **0m**, the first half lies exactly on time. The station relation restricts the interval. For example, **Previous** requires a departure by the observation time. The model distributes the remaining probability over the compatible times. A tunnel observation updates the weights of these same paths. A compatible fix supplies position. The service clock retains the earlier delay observation with increasing uncertainty. The SD-only rail tracker uses its own model. The probability band covers onboard timetable paths.
 
@@ -203,13 +203,13 @@ The [offline masked replay](offline-flight.md#hide-gps-to-test-a-longer-predicti
 
 These are **synthetic controls** from the 21-minute Walensee receiver trace with automatic train identification. Each column gives median position error in metres on the same intervals.
 
-| Time hidden | Scored intervals | Previous service model | Service curve | Hold track position | Last speed along track |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 30 s | 38 | 15 | 31 | 542 | 9 |
-| 2 min | 9 | 105 | 342 | 2,101 | 773 |
-| 5 min | 3 | 349 | 747 | 6,010 | 4,446 |
+| Time hidden | Scored intervals | Previous model | Curve, 60 s dwell | Curve, 30 s dwell | Hold track position | Last speed along track |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 s | 38 | 15 | 31 | 16 | 542 | 9 |
+| 2 min | 9 | 105 | 342 | 128 | 2,101 | 773 |
+| 5 min | 3 | 349 | 747 | 215 | 6,010 | 4,446 |
 
-The [trace generator](../tools/field_atlas/make_gps_replay.py) uses ramps of up to 24 seconds and a minimum dwell of 25 seconds. The previous service model gave smaller errors on this trace at all three horizons. The five-minute result has three examples. Use independent rides to assess the transition from measured speed to timetable speed. The [Davos and pilot tests](../tests/test_flight_mask.cpp) also cover a scheduled dwell, an unexpected stand, a return on a different line and a rider correction entered during a mask. A change to a hidden observation leaves the forecast that preceded it intact.
+The [trace generator](../tools/field_atlas/make_gps_replay.py) uses ramps of up to 24 seconds and a minimum dwell of 25 seconds. The 30-second estimate reduced the error at all three horizons relative to the 60-second estimate. The two estimates apply only to [calls with equal times](offline-rides.md). The five-minute result has three examples. Use independent rides to assess the transition from measured speed to timetable speed. The [Davos and pilot tests](../tests/test_flight_mask.cpp) also cover a scheduled dwell, an unexpected stand, a return on a different line and a rider correction entered during a mask. A change to a hidden observation leaves the forecast that preceded it intact.
 
 ## Which stops appear on the map
 
