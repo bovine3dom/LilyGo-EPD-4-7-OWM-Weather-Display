@@ -47,6 +47,26 @@ def latest(data, image):
     return first
 
 
+def select_boot(data, boot):
+    """Keep the original slot boundaries within a single run, including torn records."""
+    first = last = None
+    finished = False
+    for i, r in enumerate(slots(data)):
+        if r is None:
+            continue
+        if r.boot != boot:
+            finished = first is not None
+            continue
+        if finished:
+            raise ValueError('boot occurs in separate runs; select one recording')
+        if first is None:
+            first = i
+        last = i
+    if first is None:
+        raise ValueError('boot absent from recording')
+    return data[first*ROW.size:(last+1)*ROW.size]
+
+
 def inspect(s):
     rf, events = radio(s)
     epochs, counts = packets(s)
@@ -113,7 +133,9 @@ def channel_report(data, first=0, still=None):
                 battery += r.kind == 14 and r.systems == 1
                 sleeps += r.kind == 13
         data = bytes(kept)
-        out.update(requested_s=end-start, battery_windows=battery, sleeps=sleeps)
+        observed = out['stationary']['observed_s']
+        out.update(requested_s=end-start, battery_windows=battery, sleeps=sleeps,
+                   receiver_coverage_pct=round(100*observed/(end-start), 2))
     audit, counts = ResidualAudit(), Counter()
     for s in segments(data):
         epochs, c = packets(s)
@@ -133,6 +155,7 @@ def main():
     select = parser.add_mutually_exclusive_group()
     select.add_argument('--app',type=Path,help='select the latest run of the recording application')
     select.add_argument('--from-slot',type=int,default=0)
+    select.add_argument('--boot',type=lambda x:int(x,16),metavar='HEX',help='select one recorded boot ID')
     select.add_argument('--bundle',type=Path,help='write a new offline Python archive')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--channels',action='store_true',help='check for distances and repeated satellite residuals')
@@ -149,6 +172,8 @@ def main():
     data = load(a.capture)
     first = latest(data,a.app.read_bytes()) if a.app else a.from_slot
     try:
+        if a.boot is not None:
+            data = select_boot(data, a.boot)
         result = channel_report(data, first, a.still) if a.channels or a.still else brief(data, first)
     except ValueError as error:
         parser.error(str(error))

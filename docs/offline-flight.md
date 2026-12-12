@@ -65,13 +65,21 @@ Type 9 uses its own flags. Bits 0–3 select the report: identity (0), orbits (1
 
 ## Measure drift at rest
 
-Leave the badge in one position near a window. Use USB power, the SD card and the live map. Turn the light off. Use automatic matching. Note when the test starts. Press BOOT once before you move the badge. This saves the last batch. The next wake continues the ride.
+Leave the badge in one position near a window. Use USB power, the SD card and the live map. Turn the light off. Use automatic matching. Note when the test starts. To save the last batch, press BOOT once before you move the badge. The next wake continues the ride. For an overnight run, select a fixed interval that ends well before morning. This keeps high speed errors in the sample even if you move the badge before you press BOOT.
 
 Collect the SD session as shown below. Select the stationary interval in seconds from the start of this boot. Include the start and exclude the end. For example, start at five minutes and use the next eight hours:
 
 ```sh
 python3 tools/ridebook/flight_report.py trip.ride --still 300 29100
 ```
+
+To check drift and [satellite residuals](field-gnss.md#test-the-satellite-residuals) together, use the known boot ID and the selected interval. For example:
+
+```sh
+python3 tools/ridebook/ride_brief.py trip.ride --boot f6e5d8b0 --still 10800 25200
+```
+
+Check `receiver_coverage_pct`, `sleeps`, `battery_windows` and `damaged_slots` first. The coverage value is the percentage of the requested interval with adjacent receiver reports. It includes periods of signal loss. The boot ID selects one run even if a later boot has similar timestamps.
 
 The report gives estimated time with a fix and the number of lock changes. It uses adjacent receiver reports up to 16 seconds apart. A clock step, sleep, trip reset or damaged row ends a sequence. Compare the raw and marker distances from their respective median positions. These distances measure scatter. A constant position error requires an independent reference. Check the peak speeds and the sample counts above 2 m/s. Check automatic matches and measured departures against the known stationary interval.
 

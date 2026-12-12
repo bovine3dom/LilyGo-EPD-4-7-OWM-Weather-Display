@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from test_flight_report import row
 from test_acquisition import BOOT, UTC, sample, rf
-from ride_brief import brief, bundle, channel_report, latest
+from ride_brief import brief, bundle, channel_report, latest, select_boot
 from test_raw_gnss import chunks, rxm
 
 
@@ -48,10 +48,21 @@ class Brief(unittest.TestCase):
         self.assertEqual(result['requested_s'], 14400)
         self.assertEqual(result['stationary']['speed_mps']['maximum'], 9.1)
         self.assertEqual(result['stationary']['observed_s'], 10)
+        self.assertEqual(result['receiver_coverage_pct'], 0.07)
         self.assertEqual(result['battery_windows'], 1)
         self.assertEqual(result['residuals']['gps:held']['reports'], 1)
         with self.assertRaises(ValueError):
             channel_report(blob+row(2,start*1000,boot=123456),still=(start,25200))
+
+    def test_boot_selection_uses_the_known_evening_start(self):
+        boot = 0xffeeddcc
+        night = marker(boot)+bytes(80)+row(2, 20000, boot=boot)
+        data = marker(123)+night+marker(456)
+        self.assertEqual(select_boot(data,boot),night)
+        with self.assertRaises(ValueError):
+            select_boot(data,321)
+        with self.assertRaises(ValueError):
+            select_boot(data+night,boot)
 
     def test_select_latest_build(self):
         blob = marker(5,78)+row(1,700,boot=5)+marker(6)+row(1,800,boot=6)+marker(7)
@@ -104,6 +115,10 @@ class Brief(unittest.TestCase):
                 self.assertEqual(json.loads(compact),channel_report(blob,still=(0,120) if len(mode)>1 else None))
                 self.assertLessEqual(len(compact),8192)
                 self.assertNotIn(b'1234567',compact)
+            capture.write_bytes(marker(42)+blob+marker(43))
+            selected = subprocess.check_output([sys.executable,'-I','-S',script,capture,
+                                                '--boot',f'{BOOT:08x}','--still','0','120'],cwd=root)
+            self.assertEqual(json.loads(selected),channel_report(blob,still=(0,120)))
             self.assertLessEqual(len(result),8192)
             for key in (b'payload',b'1234567',b'boot_id',b'utc',b'firmware.bin'):
                 self.assertNotIn(key,result)

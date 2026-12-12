@@ -93,7 +93,7 @@ The badge compares entries, partial fades and exits on one section. A scan that 
 
 ### Use partial satellite ranges as evidence for track positions
 
-The [raw receiver log](offline-flight.md#read-the-satellite-packets) supplies a measured distance and time for each usable satellite. The [host experiment](../tools/ridebook/range_factor.py) scores the existing track hypotheses at that epoch. Each hypothesis has an Earth-centred WGS84 position and a prior probability from the trip model. Several railway branches or several passages on one line can have positive prior weight.
+A valid `RXM-MEASX` packet in the [raw receiver log](offline-flight.md#read-the-satellite-packets) would supply a measured distance and time for each usable satellite. The [L76K field tests](field-gnss.md#test-the-satellite-residuals) returned channel status and residuals only. The [host experiment](../tools/ridebook/range_factor.py) scores the existing track hypotheses at that epoch. Each hypothesis has an Earth-centred WGS84 position and a prior probability from the trip model. Several railway branches or several passages on one line can have positive prior weight.
 
 For each GPS satellite, add its clock correction to the measured distance. Subtract the ionosphere and troposphere corrections. Compare this with the geometric distance from the candidate point. Fit one common receiver clock error to all the residuals in this epoch. The remaining residuals supply one likelihood for the candidate. This uses each satellite once. One satellite gives a neutral weight when the receiver clock error is unknown. Two candidate positions with the same range differences keep their prior odds. Use the full receiver solution as a held-out label when evaluating these same ranges.
 
