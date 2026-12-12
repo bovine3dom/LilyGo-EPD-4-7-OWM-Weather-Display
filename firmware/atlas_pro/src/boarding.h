@@ -10,8 +10,11 @@ namespace badge::boarding {
 constexpr unsigned Count=sizeof(Site)/sizeof(*Site);
 static_assert(Count==sizeof(Sections)/sizeof(*Sections));
 // The field names use Latin-1. The keyboard supplies plain, lower-case searches.
-inline bool matches(const char* name,const char* query){
-    if(!*query)return true;
+// Preserve the station rank inside a match class. An exact Giswil search
+// must put it ahead of a more frequent Hergiswil service.
+inline unsigned matchClass(const char* name,const char* query){
+    if(!*query)return 1;
+    unsigned best=0;
     for(bool spaces:{false,true}){
         char folded[66];
         unsigned out=0;
@@ -24,9 +27,11 @@ inline bool matches(const char* name,const char* query){
             if((c>='a' && c<='z') || (c>='0' && c<='9') || c==' ')folded[out++]=char(c);
             else if(spaces)folded[out++]=' ';
         }
-        folded[out]=0;if(std::strstr(folded,query))return true;
+        folded[out]=0;
+        if(!std::strcmp(folded,query))return 3;
+        if(auto at=std::strstr(folded,query))best=std::max(best,at==folded?2u:1u);
     }
-    return false;
+    return best;
 }
 enum class Relation {Previous,Here,Next};
 struct Choice {
@@ -136,8 +141,13 @@ public:
     bool ready()const{return sites.checksum()==PlaceCRC && lines.count()>0;}
     unsigned search(const char* text,bool onward,uint16_t* out)const{
         if(!ready())return 0;
-        unsigned found=0;
-        for(unsigned k=0;k<Count;++k)if((!onward || reaches[k]) && matches(name(k),text))out[found++]=k;
+        unsigned found=0,exact=0,prefix=0;
+        for(unsigned k=0;k<Count;++k)if(!onward || reaches[k]){
+            unsigned quality=matchClass(name(k),text);if(!quality)continue;
+            unsigned pos=quality==3?exact:quality==2?prefix:found;
+            std::memmove(out+pos+1,out+pos,(found-pos)*sizeof(*out));out[pos]=k;
+            ++found;exact+=quality==3;prefix+=quality>=2;
+        }
         return found;
     }
     void scan(const uint8_t* pilot,size_t bytes,unsigned start,unsigned end,uint32_t now,Relation relation=Relation::Here){

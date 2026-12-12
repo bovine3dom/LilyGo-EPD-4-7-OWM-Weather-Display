@@ -88,6 +88,7 @@ int main(int argc,char** argv){
         return boarding::Departure{};
     };
     unsigned giswil=find("giswil"),kaiser=find("kaiserstuhl ow");
+    assert(!strcmp(menu.name(giswil),"Giswil")); // exact name before Hergiswil NW
     auto mid=uint32_t(br.dep(3)+180);
     auto prev=contextual(giswil,interlaken,mid,boarding::Relation::Previous);
     auto next=contextual(kaiser,interlaken,mid,boarding::Relation::Next);
