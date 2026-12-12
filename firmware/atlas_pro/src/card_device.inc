@@ -8,7 +8,7 @@ unsigned printedRide=0;
 bool printedWaiting=false;
 bool europeanTrack(){return awayFromGraph && !replay.active() && sdTerrain.known && sdTerrain.bounds.contains(receiverCentre);}
 bool europeanTimes(){
-    return cardRide && !replay.active() && (cardRide->manual ||
+    return trip.selected.run<0 && cardRide && !replay.active() && (cardRide->manual ||
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
 void cardObserve(const badge::RideReading& r,bool onGraph){

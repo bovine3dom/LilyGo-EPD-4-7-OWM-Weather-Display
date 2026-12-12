@@ -15,10 +15,10 @@ class CardJourney {
     TrainPage staging;
     CardTrain automatic;
     char edition[65]{};
-    bool retry=false,more=false,loadLeg=false;
+    bool retry=false,more=false,loadLeg=false,refreshOnClear=false;
     void prepareLeg(RideFiles files){
         loadLeg=false;
-        passage.prepare(files,search,choice,page.table==0 && page.n && (manual || page.total==1));
+        passage.prepare(files,search,choice,page.table==0 && page.status==sd::Status::Ok && page.total==1);
     }
     uint32_t retryAt=0;
     int64_t stretch=0;
@@ -47,7 +47,15 @@ class CardJourney {
         if(last>=stretch)visit.last_ms=beforeStretch+1000*(last-stretch);
     }
     void publish(){
-        page=staging;list={};list.total=page.total;list.skipped=page.skipped;
+        page=staging;list={};
+        if(manual){
+            page.n=page.total=1;page.skipped=0;page.trains[0]=choice;
+            list.service.candidates=list.total=list.n=1;
+            static_cast<ridebook::RunKey&>(list.service)=key(choice);
+            list.items[0]={key(choice),0,0,page.status==sd::Status::Ok?int16_t(choice.minutes()):int16_t(INT16_MIN)};
+            ++revision;return;
+        }
+        list.service.candidates=list.total=page.total;list.skipped=page.skipped;
         for(unsigned i=0;i<page.n;++i){
             auto& t=page.trains[i];
             list.items[list.n++]={key(t),0,t.match.score,int16_t(t.minutes())};
@@ -77,13 +85,15 @@ public:
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
-        head=count=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=false;passage.clear();ride.reset();choice={};staging={};publish();
+        head=count=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
             // Run ordinals belong to one file. Keep measured stops and look them up again.
-            memcpy(edition,id,65);loadLeg=more=manual=error=retry=false;passage.clear();choice={};staging={};publish();
-            more=ride.size()!=0;
+            memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
+            if(manual){staging.table=UINT32_MAX;refreshOnClear=true;}
+            else{choice={};more=ride.size()!=0;}
+            publish();
         }
     }
     void gap(){ride.gap();}
@@ -111,12 +121,12 @@ public:
             }
         }
         auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
-        auto pick=choice;bool fixed=manual;
-        if(failed || !begin() || !search.find(ride,staging,pick,fixed,page.table,after)){
+        auto pick=choice;if(manual)refreshOnClear=true;
+        if(failed || !begin() || !search.find(ride,staging,pick,manual,page.table,after)){
             ride=before;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
         }
         if(!paging){head=(head+1)%Slots;--count;}
-        retry=more=error=false;choice=pick;manual=fixed;publish();
+        retry=more=error=false;choice=pick;publish();
         if(!after)prepareLeg(files);
         if(!paging)measure(true,station);
         return true;
@@ -126,11 +136,14 @@ public:
         unsigned offset=1+unsigned(manual);
         if(i>=rows())return false;
         if(!i)return true;
-        if(i<offset){choice=automatic;manual=false;}
+        if(i<offset){
+            manual=false;choice=automatic;
+            if(refreshOnClear){staging={};choice={};more=ride.size()!=0;refreshOnClear=retry=false;}
+        }else if(manual)return true;
         else if(i-offset<page.n){choice=page.trains[i-offset];manual=true;}
         else{more=true;retry=false;return false;}
-        passage.clear();loadLeg=page.table==0 && (manual || page.total==1);
-        ++revision;return true;
+        publish();passage.clear();loadLeg=page.table==0 && page.total==1;
+        return true;
     }
     ridebook::PickerRoute route(ridebook::RunKey k,const char*& name,const WorldZones& zones)const{
         for(unsigned i=0;i<page.n;++i){
@@ -149,6 +162,7 @@ public:
         return "No train fits these stops yet.";
     }
     void footer(char (&out)[66],const WorldZones& zones)const{
+        if(manual && page.status!=sd::Status::Ok){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
         char lead[30]={},clock[16]={},delta[18]={};bool utc;
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);

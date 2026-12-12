@@ -74,7 +74,11 @@ static void stations(){
     atlas.beginFrame();assert(lookup.begin(atlas.rideFiles()));
     assert(lookup.find(ride,page,pick,manual,0,&after) && page.skipped==12 && page.n==12);
     assert(sd::same(first,pick.match.at.key));pick=page.trains[5];manual=true;auto wanted=pick.match.at.key;
-    assert(lookup.find(ride,page,pick,manual,0) && manual && sd::same(wanted,pick.match.at.key));end();
+    assert(lookup.find(ride,page,pick,manual,0) && manual && sd::same(wanted,pick.match.at.key));
+    assert(page.total==1 && page.status==sd::Status::Ok);
+    sd::Observation elsewhere{5395830,-109300,stamp(12,0,2,2,2031),E::Present};
+    assert(ride.restore(&elsewhere,1) && lookup.find(ride,page,pick,manual,0));
+    assert(page.total==1 && sd::same(wanted,pick.match.at.key) && page.status!=sd::Status::Ok);end();
     manual=false;
     query({{5395830,-109300,stamp(12,0,2,2,2031),E::Present}},0,"York");
     assert(page.table==1 && pick.usual());
@@ -86,7 +90,7 @@ auto& sdTerrain=atlas;auto& relief=dem;
 field::V receiverCentre;
 bool detached=false,redraw=false,hasFix=true,touchMap=false;
 Navigation nav;View& view=nav.view;View pickerParent=View::Rail;unsigned pickerEdition=0;
-ridebook::Timetable timetable;ridebook::PickerEnds ends;
+ridebook::Timetable timetable;ridebook::PickerEnds ends;ridebook::RideSession trip;
 struct Playback {bool running=false;bool active(){return running;}} replay;
 struct Ui {bool occupied(){return false;}void load(bool){}} ui;
 #include "../firmware/atlas_pro/src/card_device.inc"
@@ -147,7 +151,7 @@ static void live(const std::string& assets){
     stop(5153100,-12600,stamp(12,5),false);auto m=mounts;
     assert(journey.list.total==30);journey.gap();
     for(unsigned i=0;i<200;++i){journey.footer(text,zones);assert(strlen(text)<=63 && !journey.hasWork());}
-    assert(journey.select(3) && journey.manual && m==mounts);
+    assert(journey.select(3) && journey.manual && m==mounts && journey.list.total==1 && journey.page.total==1);
     assert(journey.select(1) && !journey.manual);
     assert(!journey.select(journey.rows()-1) && journey.changingPage());
     atlas.beginFrame();assert(journey.tick(t,atlas.rideFiles()));end();assert(journey.list.skipped==12);
@@ -161,7 +165,9 @@ static void live(const std::string& assets){
         [](ridebook::RunKey k,const char*& name){return journey.route(k,name,zones);});
     preview::save(fb.data(),output,"london-picker");
     journey.bind("0000000000000000000000000000000000000000000000000000000000000000");
-    assert(!journey.list.n && !journey.manual && journey.visits()==1);
+    assert(journey.list.n==1 && journey.manual && journey.visits()==1);
+    journey.footer(text,zones);assert(strstr(text,"Selected: "));
+    assert(journey.select(1) && !journey.manual && !journey.list.n && journey.hasWork());
     journey.reset();
 }
 static void drive(const std::vector<sd::ReceiverEpoch>& fixes){
@@ -213,8 +219,10 @@ static void between(){
             atlas.beginFrame();journey.tick(now,atlas.rideFiles());end();now+=1000;
         }
         auto& page=journey.page;if(page.table || !page.n)continue;
-        for(unsigned i=0;i<page.n;++i){
-            assert(journey.select(i+1+int(journey.manual)));
+        auto count=page.n;
+        for(unsigned i=0;i<count;++i){
+            if(journey.manual)assert(journey.select(1));
+            assert(journey.select(i+1) && journey.page.total==1);
             atlas.beginFrame();auto files=atlas.rideFiles();journey.tick(now,files);end();
             auto& t=journey.choice;if(!journey.passage.ready() || t.next.utc-t.departure<120)continue;
             atlas.beginFrame();files=atlas.rideFiles();assert(lookup.begin(files));uint8_t ed[32],id[32],flags;

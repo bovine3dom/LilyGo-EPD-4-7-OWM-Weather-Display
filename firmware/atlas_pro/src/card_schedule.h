@@ -154,15 +154,30 @@ public:
     }
     // Prefer the dated planet. A regional calendar can fill a hole, including a supported usual weekday.
     // Keep a query in a single identity space: a run index from one file means nothing in another.
-    bool find(const sd::StationRide& ride,TrainPage& result,CardTrain& choice,bool& manual,
+    bool find(const sd::StationRide& ride,TrainPage& result,CardTrain& choice,bool manual,
               unsigned source=UINT32_MAX,const sd::Match* after=nullptr){
         auto log=ride.observations();unsigned n=ride.size();if(!n)return false;
         result={};result.status=sd::Status::OutsideDates;
+        if(manual){
+            // A station observation can update the call on this exact train.
+            // Retain its identity across a bad hit or a change of edition.
+            result.table=source;result.total=result.n=1;
+            if(source<tables && covers(source,log[n-1])){
+                if(!select(source))return false;
+                sd::Match pinned;
+                auto status=search.query(card,*this,log,n,450,300,900,answer,nullptr,&choice.match.at.key,&pinned,true);
+                if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
+                if(status==sd::Status::Ok && pinned.score!=INT32_MAX){
+                    if(!detail(pinned,choice))return false;
+                    result.status=status;
+                }else result.status=sd::Status::NoStation;
+            }
+            result.trains[0]=choice;return true;
+        }
         for(unsigned k=0;k<tables;++k){
             if((after && source!=k) || !covers(k,log[n-1]))continue;
             if(!select(k))return false;
-            sd::Match pinned{};bool want=manual && k==source;
-            auto status=search.query(card,*this,log,n,450,300,900,answer,after,want?&choice.match.at.key:nullptr,&pinned);
+            auto status=search.query(card,*this,log,n,450,300,900,answer,after);
             if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
             if(status==sd::Status::TooDense){result.status=status;break;}
             if(status!=sd::Status::Ok)continue;
@@ -170,15 +185,11 @@ public:
             if(!answer.shown)continue;
             result.table=k;result.n=answer.shown;result.total=answer.total;result.skipped=answer.skipped;
             for(unsigned i=0;i<result.n;++i)if(!detail(answer.best[i],result.trains[i]))return false;
-            if(!after){
-                manual=want && pinned.score!=INT32_MAX;
-                if(manual){if(!detail(pinned,choice))return false;}
-                else choice=result.trains[0];
-            }
+            if(!after)choice=result.trains[0];
             return true;
         }
         if(after)return false;
-        choice={};manual=false;return true;
+        choice={};return true;
     }
 };
 }

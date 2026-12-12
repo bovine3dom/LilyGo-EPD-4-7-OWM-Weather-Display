@@ -62,7 +62,7 @@ class StationSearch {
     template <class Read>
     Status query(StationCard &card, Read &rd, const Observation *obs, unsigned n, unsigned radius,
                  unsigned early, unsigned late, Answer &out, const Match *after = nullptr,
-                 const Key *wanted = nullptr, Match *found = nullptr) {
+                 const Key *wanted = nullptr, Match *found = nullptr, bool onlyWanted = false) {
         out = {};
         if (found)
             *found = {{}, INT32_MAX, false};
@@ -77,7 +77,9 @@ class StationSearch {
                 return status;
             order[j] = j;
         }
-        if (n > 1) {
+        if (onlyWanted && wanted) {
+            seeds[ns++] = *wanted;
+        } else if (n > 1) {
             // Start the bounded identity set at a quiet observation. Try another if a hub overflows.
             for (unsigned k = 1; k < n; ++k) {
                 unsigned at = k, cur = order[k];
@@ -120,7 +122,7 @@ class StationSearch {
             Node *prev = paths[1 - j % 2];
             unsigned used = 0;
             auto status = card.visit(rd, areas[j], obs[j], early, late, [&](Hit h) {
-                if (n > 1 && !std::binary_search(seeds, seeds + ns, h.key, before))
+                if (ns && !std::binary_search(seeds, seeds + ns, h.key, before))
                     return true;
                 int32_t cost = absd(h.delta);
                 if (j) {
