@@ -96,7 +96,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         char speed[20]="unknown";if(std::isfinite(a.mps))std::snprintf(speed,sizeof(speed),"%.0f km/h",a.mps*3.6f);
         ink.line(550,16,"Speed %s   /   fix spread %.0f m   /   %u events",speed,a.sigma,trip.events.n);
     }else{
-        ink.line(518,24,"%s",e.fades?"Timetable + reception":s.clockOnly?"Timetable only":"Waiting for a timed rail fix");
+        ink.line(518,24,"%s",(e.fades || e.views)?"Timetable + reception":s.clockOnly?"Timetable only":"Waiting for a timed rail fix");
         if(s.clockOnly)ink.line(550,16,"Time spread %.0f s",e.clockSpread);
     }
     c.box(32,582,476,1);
@@ -105,7 +105,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     if(f.ok && unsigned(f.next)<q.n){
         char time[12];scheduleClock(time,q.clock(q.arr(f.next)));
         ink.line(622,24,"%.21s  %s  %+d s",tt.name(q.stop(f.next).id),time,f.delay);
-        if(e.fades)ink.line(655,16,"Tunnel fits %u   /   shift %+.0f s   /   spread %.0f m",e.fades,e.shift,e.positionSpread);
+        if(e.fades || e.views)ink.line(655,16,"Tunnel %u / sky %u / shift %+.0f s / spread %.0f m",e.fades,e.views,e.shift,e.positionSpread);
         else if(std::isfinite(e.measuredLag))ink.line(655,16,"Lag %+.0f s   /   time spread %.0f s   /   position %.0f m",e.measuredLag,e.clockSpread,e.positionSpread);
         else ink.line(655,16,"Position spread %.0f m",e.positionSpread);
     }else if(d.n)ink.line(622,24,"Several possible paths");

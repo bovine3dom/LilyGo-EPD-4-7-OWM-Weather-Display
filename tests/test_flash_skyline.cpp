@@ -24,18 +24,26 @@ badge::SkySurvey skySurvey;
 badge::Terrain relief;
 badge::FieldTrips regions;
 ridebook::RailPortals portals;
+ridebook::Timetable timetable;
+ridebook::RailFusion railFusion;
+ridebook::RailRadio radioTrack;
+ridebook::RideSession trip;
+ridebook::TunnelAnchor anchor;
 struct {bool known=false;} gpsClock;
 struct {bool busy=false;bool occupied(){return busy;}} ui;
 struct {bool available(){return false;}} Serial1;
 struct {bool active(){return false;}} replay;
-struct {bool room(unsigned n,unsigned reserve)const{return n==132 && reserve==12000;}} rideMedia;
+struct {bool full=false;bool room(unsigned n,unsigned reserve)const{return !full && n==132 && reserve==12000;}} rideMedia;
 uint32_t bootId=17,lastTick=0,lastFix=30000;
 bool hasFix=true,testOwns=false,tripped=false,rail=true,lowPower=false,ecoActive=false,redraw=false;
 enum class View {Rail,Endurance};View view=View::Rail;
 bool receiverBusy(){return false;}
 uint32_t micros(){static unsigned us=0;return us+=10;}
-struct Estimate {field::Pose pose;bool visible;} position;
-Estimate positionAt(uint32_t){return position;}
+struct Estimate {field::Pose pose;bool visible;bool queried=false;ridebook::RailEstimate train{};} position;
+Estimate positionAt(uint32_t now){
+    if(position.queried)position.train=railFusion.at(timetable,trip,anchor,now);
+    return position;
+}
 std::vector<badge::FlightRow> rows;
 void flightAdd(badge::FlightRow r){rows.push_back(r);}
 #include "../firmware/atlas_pro/src/flash_skyline_device.inc"
@@ -114,6 +122,12 @@ void counts(const char* out){
     assert(scan.result[0].blocked==1 && scan.result[0].silentBlocked==1);
     for(auto k:{1,3})assert(scan.result[k].strongClear==1 && scan.result[k].silentBlocked==1);
     assert(!scan.result[2].clear && !scan.result[2].blocked);
+    ridebook::RailView view;view.count=3;std::fill_n(view.vote,3,0);
+    // Opposite clear/blocked predictions, a blank, one direction near the
+    // horizon, and one that is clear at both sites. Only one contrast.
+    assert(scan.compare(scan.sites,view)==1 && view.vote[0]==1 && view.vote[1]==-1 && !view.vote[2]);
+    bool needed[72]{};
+    assert(scan.rays(needed) && needed[71] && needed[0] && needed[1] && needed[36] && !needed[12]);
     badge::FlightRow r;r.tod=100;r.flags=5;r.line=0;r.chain=2500;
     scan.pack(r,900,5700,1200,5);
     assert(r.kind==15 && r.view==5 && r.line==0 && r.groups==1 && r.sigma==1 && r.listed==4);
@@ -128,7 +142,66 @@ using Bytes=std::vector<uint8_t>;
 Bytes read(const std::string& path){
     std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};
 }
-void binding(std::string app,const char* path){
+// Use the measured GPS 11 direction and strength from the Engelberg
+// return. Vary only the rider's assumed delay, logger room and UI timing.
+void moving(const char* out){
+    int line=-1;
+    for(unsigned i=0;i<regions.count();++i)if(!strcmp(regions.title(i),"Engelberg"))line=i;
+    assert(line>=0 && regions.open(line,timetable,nullptr,0));
+    ridebook::RunKey key;
+    for(int k=0;*timetable.label(k);++k)if(!strcmp(timetable.label(k),"IRLEX 2969") &&
+        timetable.plan({k,20261212}).n)key={k,20261212};
+    auto plan=timetable.plan(key);assert(plan.n>=2);
+    constexpr uint32_t t=1600000;
+    float reference=0;
+    for(int mode=0;mode<5;++mode){
+        radioTrack={};sky={};trip={};railFusion.reset();hasFix=false;
+        ridebook::StationHint h;
+        h.line=line;h.key=key;h.at=t-1527900;h.utcMs=1000*plan.dep(0);h.end=plan.n-1;
+        h.delay=ridebook::DelayBand::choose(mode?2:0);
+        trip.pin(key,h);
+        auto before=railFusion.at(timetable,trip,anchor,t);
+        position={regions.pose(line,before.point.chain,-1,0,field::Coasting),true,true};
+        for(int i=10;i>=0;i-=5)radioTrack.sample(t-1000*i,line,1,6,1,1,0);
+        receive("GPGSV,1,1,01,11,31,082,25",t);
+        rideMedia.full=mode==2;
+        rows.clear();
+        ShadowTrial trial;trial.tick(lastTick=t);
+        assert(trial.pending && trial.frozen && trial.panel.count>=2);
+        if(mode==3)radioTrack.interrupt();
+        if(mode==4)++trip.revision;
+        sky={};
+        while(trial.pending){
+            lastTick+=40;
+            assert(lastTick-t<4500);
+            positionAt(lastTick);trial.tick(lastTick);
+        }
+        auto after=railFusion.at(timetable,trip,anchor,t);
+        bool applied=mode==1 || mode==2;
+        assert(after.views==unsigned(applied) && trip.joint.n==unsigned(applied));
+        assert(!trip.started && !trip.position.utc && !trip.events.n && !trip.meter.visit_count);
+        if(applied){
+            assert(before.point.chain-after.point.chain>50 && before.point.chain-after.point.chain<300);
+            if(mode==1)reference=after.point.chain;
+            else assert(reference==after.point.chain);
+        }else assert(before.point.chain==after.point.chain);
+        if(rideMedia.full){assert(rows.empty());continue;}
+        assert(rows.size()==2 && rows[0].kind==16 && rows[1].kind==17);
+        auto& r=rows[1];
+        assert(r.ms==t && r.listed==unsigned(mode!=0) && r.flags==unsigned(applied));
+        assert(r.age>0 && r.age<4500 && r.quality>=1 && r.quality<12);
+        if(mode<=1){
+            printf("GPS 11, %s: %u positions, %u opposite bearings, %.1f -> %.1f m, %d tiles.\n",
+                   mode?"+15 min":"on time",r.view,r.listed,before.point.chain,after.point.chain,r.quality);
+            if(out){
+                r.crc=ridebook::record_crc((uint8_t*)&r,76);
+                std::ofstream f(out,std::ios::binary|std::ios::app);
+                assert(f.write((char*)&r,sizeof(r)));
+            }
+        }
+    }
+}
+void binding(std::string app,const char* path,const char* out){
     auto b=read(app+"/travel.bin"),g=read(app+"/swiss.bin"),p=read(app+"/portals.bin");
     auto base=read(app+"/terrain.bin"),detail=read(path);
     ridebook::Timetable table;
@@ -166,10 +239,11 @@ void binding(std::string app,const char* path){
     receive("GLGSV,1,1,01,65,22,121,36",90000);
     shadowTick(lastTick=90000);shadowTick(lastTick=90040);shadowTick(lastTick=90080);
     assert(rows.size()==5 && rows.back().kind==16 && rows.back().listed==1);
+    moving(out);
 }
 }
 int main(int argc,char** argv){
     assert(argc==3 || argc==4);
-    directions();ridge();counts(argc==4?argv[3]:nullptr);binding(argv[1],argv[2]);
+    directions();ridge();counts(argc==4?argv[3]:nullptr);binding(argv[1],argv[2],argc==4?argv[3]:nullptr);
     puts("Flash sky: live directions, missing terrain, controls, frozen sample and tile scheduling passed.");
 }

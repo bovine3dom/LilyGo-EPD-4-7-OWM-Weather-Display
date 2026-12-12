@@ -21,11 +21,14 @@ struct Vec {
 enum class Exposure {Unknown,Clear,Blocked};
 struct Bearing {
     float az=0,el=0,guard=0;
+    int radius()const{
+        float width=el+guard>=90?180.f:asinf(fminf(1.f,sinf(guard*Rad)/cosf(el*Rad)))/Rad;
+        return int(ceilf(width/5))+1;
+    }
     // Keep a 5 degree terrain margin in addition to the age allowance. Check the whole azimuth cone.
     Exposure exposure(const uint8_t (&skyline)[72])const{
         if(!(az>=0 && az<=360 && el>0 && el<=90 && guard>=0 && guard<=10))return Exposure::Unknown;
-        float width=el+guard>=90?180.f:asinf(fminf(1.f,sinf(guard*Rad)/cosf(el*Rad)))/Rad;
-        int n=int(ceilf(width/5))+1,k=int(lroundf(az/5));
+        int n=radius(),k=int(lroundf(az/5));
         unsigned lo=90,hi=0;
         for(int i=k-n;i<=k+n;++i){
             unsigned h=skyline[(i+72)%72];

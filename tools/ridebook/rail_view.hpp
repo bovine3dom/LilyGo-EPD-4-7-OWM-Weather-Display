@@ -30,6 +30,7 @@ public:
     float chain[Sites];
     int8_t vote[Sites]; // one bounded, correlated panel of directions
     bool comparesBore()const{return bore!=1;}
+    bool blackout()const{return bore>1;}
     bool freeze(const RailFusion& bank,const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,
                 uint32_t now,const RailRadio& rf,const RailPortals& map,bool bearings){
         count=n=0;bore=1;line=rf.line();light=rf.sky(now);

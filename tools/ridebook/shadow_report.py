@@ -44,13 +44,37 @@ def contrast(rows):
     return dict(epochs=sum(bool(a[0]+a[3]) for a in rows), clear=levels(c, s, z), blocked=levels(b, t, u))
 
 
+def live_change(r):
+    # Type 17 uses the same instant for both projections. Flag 0 means
+    # the badge made a comparison and kept the prior.
+    used = bool(r.flags & 1)
+    if not (r.sigma_m == 1 and r.flags in (0, 1, 2, 3, 6, 7) and r.line >= 0 and
+            r.prior_chain_m >= 0 and 0 <= r.quality <= 127 and r.station <= r.date and
+            r.age_ms <= 4500 and r.view <= 32 and r.listed <= 64 and
+            (r.view >= 2 or (r.flags & 2 and not r.listed)) and
+            (not used or r.listed or r.flags & 2) and (r.measured_chain_or_unused_m >= 0) == used):
+        raise ValueError('invalid live sky observation')
+    return abs(r.measured_chain_or_unused_m - r.prior_chain_m) if used else None
+
+
 def report(blob):
     damaged = invalid = total = 0
     groups = defaultdict(list)
     work, peak, tiles = [], [], []
+    panels, changes = [], []
     for r in slots(blob):
         if r is None:
             damaged += 1
+            continue
+        if r.kind == 17:
+            try:
+                delta = live_change(r)
+            except ValueError:
+                invalid += 1
+                continue
+            panels.append(r)
+            if delta is not None:
+                changes.append(delta)
             continue
         if r.kind != 15:
             continue
@@ -76,7 +100,13 @@ def report(blob):
                               bearings=sum(r.listed for r in rows), forecasts=sum(r.systems for r in rows),
                               complete_skylines=sum(r.signals == 72 for r in rows),
                               **{k: contrast(v) for k, v in zip(CONTROLS, zip(*calls))})
-    return dict(epochs=total, damaged_ride_rows=damaged, invalid_shadow_rows=invalid, tiles=stats(tiles),
+    active = dict(panels=len(panels), applied=len(changes),
+                  opposite_bearings=sum(r.listed for r in panels),
+                  lit_vs_bore=sum((r.flags & 7) == 3 for r in panels),
+                  dark_vs_bore=sum((r.flags & 7) == 7 for r in panels),
+                  median_shift_abs_m=stats(changes), sites=stats([r.view for r in panels]),
+                  peak_step_us=stats([r.station for r in panels]), elapsed_ms=stats([r.age_ms for r in panels]))
+    return dict(epochs=total, live=active, damaged_ride_rows=damaged, invalid_shadow_rows=invalid, tiles=stats(tiles),
                 work_us=stats(work), peak_step_us=stats(peak), worst_step_us=max(peak, default=None), groups=summaries)
 
 

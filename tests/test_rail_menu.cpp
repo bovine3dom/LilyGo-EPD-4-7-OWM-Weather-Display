@@ -207,6 +207,10 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
         info.read(line,trip,bank,{},1000,clock,"rider-schedule",clock.point.chain,true,true);
         assert(info.density.n==1 && info.clockOnly);
         drawEvidence(c,info,trip,line,1000,0,false,0,0,12);c.save(folder,"position-plan");
+        info.estimate.views=3;info.estimate.fades=12;info.estimate.shift=-3599;info.estimate.positionSpread=10235;
+        drawEvidence(c,info,trip,line,1000,0,true,1,1,12);
+        assert(c.says("Timetable + reception") && c.says("Tunnel 12 / sky 3 / shift -3599 s / spread 10235 m"));
+        c.save(folder,"position-sky");
         TunnelAnchor a{{uint32_t(q.arr(3)+22),q.stop(3).chain+149,1},1000,0,0,1.8f,18};
         for(auto now:{7100u,121000u,601000u}){
             auto e=bank.at(line,trip,a,now);

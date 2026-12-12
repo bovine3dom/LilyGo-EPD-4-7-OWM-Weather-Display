@@ -4,6 +4,7 @@
 #include "elevation.h"
 #include "ride_flight.h"
 #include "../../../tools/ridebook/sky_arc.hpp"
+#include "../../../tools/ridebook/rail_view.hpp"
 
 namespace badge {
 // Walk the rays in order of tile distance. Each ray moves monotonically away from its start tile.
@@ -28,13 +29,14 @@ public:
     uint8_t angles[72]{},valid=0;
     bool active=false;
     void reset(){active=starting=false;valid=0;memset(angles,255,sizeof(angles));}
-    void begin(float u,float v){
+    void begin(float u,float v,const bool* needed=nullptr){
         reset();
         if(!(fabsf(u)<1000000 && fabsf(v)<1000000))return;
         x=96*lroundf(u/96);y=96*lroundf(v/96);
         starting=active=true;
         float east=.68072087f/cosf((47.1f+y/111132.f)*ridebook::sky::Rad);
         for(int i=0;i<72;++i){
+            if(needed && !needed[i]){rays[i].at=Last+1;continue;}
             float a=i*5*ridebook::sky::Rad;
             rays[i]={int16_t(lroundf(Step*128*east*sinf(a))),int16_t(lroundf(Step*128*cosf(a))),First,0};
         }
@@ -109,7 +111,10 @@ struct ShadowCounts {
 static_assert(sizeof(ShadowCounts)==6);
 
 class FlashSkyline {
-    struct Direction {uint16_t az;uint8_t el,guard,cn;};
+    struct Direction {
+        uint16_t az;uint8_t el,guard,cn;
+        bool useful()const{return cn>=25 && el+5+guard<90;}
+    };
     Direction directions[64];
     ElevGrid grid; // independent of the renderer's working tile
 public:
@@ -127,14 +132,50 @@ public:
         directions[n++]={uint16_t(az),uint8_t(el),uint8_t(guard),uint8_t(power)};
         forecasts+=guard>0;
     }
-    bool step(Terrain& relief){
+    bool collect(Terrain& relief,FlashHorizon* h,unsigned count){
         int x=0,y=0;
-        for(auto& site:sites)if(site.next(x,y)){
+        for(unsigned i=0;i<count;++i)if(h[i].next(x,y)){
             // Avoid Terrain::load: its last resort on the Europe image is a card read.
             bool ok=relief.detail.load(x,y,grid) || relief.core.load(x,y,grid);
-            for(auto& s:sites)s.consume(x,y,ok?&grid:nullptr);
+            for(unsigned j=0;j<count;++j)h[j].consume(x,y,ok?&grid:nullptr);
             ++tiles;return false;
         }
+        return true;
+    }
+    // Trace only the cones around strong signals. A missing vehicle, a
+    // blank strength and a direction by itself all have zero weight.
+    bool rays(bool (&needed)[72])const{
+        bool any=false;
+        for(unsigned i=0;i<n;++i){
+            auto& d=directions[i];if(!d.useful())continue;
+            ridebook::sky::Bearing b{float(d.az),float(d.el),float(d.guard)};
+            int width=b.radius(),k=lroundf(b.az/5);
+            for(int j=-width;j<=width;++j)needed[(k+j+72)%72]=true;
+            any=true;
+        }
+        return any;
+    }
+    unsigned compare(const FlashHorizon* h,ridebook::RailView& panel)const{
+        using namespace ridebook::sky;
+        unsigned signals=0;
+        for(unsigned i=0;i<n && panel.count;++i){
+            auto& d=directions[i];if(!d.useful())continue;
+            Bearing b{float(d.az),float(d.el),float(d.guard)};
+            bool clear=false,blocked=false;
+            int8_t sign[ridebook::RailView::Sites];
+            for(unsigned j=0;j<panel.count;++j){
+                auto e=b.exposure(h[j].angles);
+                clear|=e==Exposure::Clear;blocked|=e==Exposure::Blocked;
+                sign[j]=e==Exposure::Clear?1:e==Exposure::Blocked?-1:0;
+            }
+            if(!clear || !blocked)continue;
+            ++signals;
+            for(unsigned j=0;j<panel.count;++j)panel.vote[j]+=sign[j];
+        }
+        return signals;
+    }
+    bool step(Terrain& relief){
+        if(!collect(relief,sites,3))return false;
         using namespace ridebook::sky;
         for(auto& counts:result)counts={};
         for(unsigned i=0;i<n;++i){

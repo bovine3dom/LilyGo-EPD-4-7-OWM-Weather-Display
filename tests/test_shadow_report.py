@@ -30,6 +30,17 @@ class ShadowReport(unittest.TestCase):
         self.assertNotIn('12345678', str(a))
         self.assertNotIn('7654321', str(a))
 
+    def test_live_bore_comparisons(self):
+        def panel(flags, shift):
+            return row(17, 1000, line=4, flags=flags, sigma_m=1, quality=0, listed=0, age_ms=100,
+                       prior_chain_m=12036, measured_chain_or_unused_m=12036+shift)
+        r = report(panel(7, -27) + panel(3, 11) + panel(0, 72) + panel(4, 1))
+        self.assertEqual((r['epochs'], r['invalid_shadow_rows']), (0, 2))
+        a = r['live']
+        self.assertEqual((a['lit_vs_bore'], a['dark_vs_bore'], a['applied']), (1, 1, 2))
+        self.assertEqual(a['median_shift_abs_m']['median'], 19)
+        self.assertNotIn('12036', str(a))
+
     def test_compare_disagreements_only(self):
         counts = bytes([2, 1, 0, 1, 0, 1] + [1, 1, 0, 1, 0, 1] + [0]*12)
         a = report(sample(counts=counts))['groups']['recent_fix/unchecked/reported']
@@ -42,7 +53,10 @@ class ShadowReport(unittest.TestCase):
     @unittest.skipUnless('SHADOW_FIXTURE' in os.environ, 'set SHADOW_FIXTURE to the device test output')
     def test_firmware_fixture(self):
         a = report(Path(os.environ['SHADOW_FIXTURE']).read_bytes())
-        self.assertEqual(a['epochs'], 1)
+        self.assertEqual((a['epochs'], a['invalid_shadow_rows']), (1, 0))
+        v = a['live']
+        self.assertEqual((v['panels'], v['applied'], v['opposite_bearings']), (2, 1, 1))
+        self.assertTrue(50 < v['median_shift_abs_m']['median'] < 300)
         b = a['groups']['recent_fix/surface/includes_forecast']
         self.assertEqual((b['bearings'], b['forecasts']), (4, 1))
         self.assertEqual(b['centre']['clear']['at_least_25'], 2)

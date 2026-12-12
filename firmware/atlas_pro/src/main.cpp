@@ -273,10 +273,10 @@ void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
     if((hasFix || trip.fromCall()) && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
-        Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d\n",
+        Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d fades=%u sky=%u\n",
             e.source,regions.active(),(unsigned long)(hasFix?now-lastFix:UINT32_MAX),e.pose.v,f.ok?f.scheduleMps:NAN,
             f.ok?e.train.positionSpread:NAN,f.ok?e.train.speedSpread:NAN,e.train.measuredLag,f.delay,measuredSpeed.kmh(now)>=0 || e.speedKnown,
-            e.train.departure.call,e.train.departure.waiting,e.train.nearby,e.hollow());
+            e.train.departure.call,e.train.departure.waiting,e.train.nearby,e.hollow(),e.train.fades,e.train.views);
     }
     Serial.printf("GNSS baud=%d rail=%d bytes=%lu valid=%lu bad=%lu rmc=%lu gga=%lu fix=%lu used=%d view=%d q=%d age_ms=%ld\n",
         baud,rail,(unsigned long)nmea.bytes,(unsigned long)nmea.good,(unsigned long)nmea.bad,(unsigned long)nmea.rmc,
@@ -996,7 +996,7 @@ void show(uint32_t now){
         else if(solution.scheduleOnly){
             auto run=timetable.plan(trip.selected);char clock[12];badge::scheduleClock(clock,run.clock(run.arr(model.next)));
             char note[14]="Plan";
-            if(solution.train.fades)std::snprintf(note,sizeof(note),"~%+ds",model.delay);
+            if(solution.train.fades || solution.train.views)std::snprintf(note,sizeof(note),"~%+ds",model.delay);
             else if(model.delay)std::snprintf(note,sizeof(note),"Plan +%dm",std::min(999,(model.delay+30)/60));
             std::snprintf(tripLine,sizeof(tripLine),"%.16s  > %.20s  %.5s  %.11s",timetable.label(trip.selected.run),timetable.name(run.stop(model.next).id),clock,note);
         }else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
