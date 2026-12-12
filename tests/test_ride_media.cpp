@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/ride_media.h"
+#include "../firmware/atlas_pro/src/card_power.h"
 #include "../firmware/atlas_pro/src/ride_volume.h"
 #include <array>
 #include <cassert>
@@ -54,4 +55,29 @@ void volume(){std::map<uint32_t,Sector> blocks;uint32_t sectorCount=61132800;aut
     put(m.data()+458,0xffffffff);assert(!check());put(m.data()+458,61124608);m[450]=0xee;assert(!check());m[450]=12;
     put(b.data()+36,1);assert(!check());put(b.data()+36,9000);put(b.data()+44,0);assert(!check());put(b.data()+44,2);
     m=b;assert(check() && v.start==0);m[510]=0;assert(!check());}
-int main(){media();volume();puts("Eight-hour SD saturation, CRC, reserved flash, unplug/full card, retry, sleep and FAT32 volume guards passed.");}
+static void activity(const char* out){
+    CardPower a;CardCounters c{};FlightRow r;
+    FILE* f=out?fopen(out,"wb"):nullptr;assert(!out || f);
+    auto sample=[&](uint32_t t,int rem=850,int current=-100,unsigned light=0){
+        auto ready=a.sample(t,rem,current,3800,0,light,true,c,r);
+        if(ready && f){r.boot=987;r.run=710;r.candidates=240;r.crc=ridebook::record_crc((uint8_t*)&r,76);
+            assert(fwrite(&r,80,1,f)==1);}
+        return ready;};
+    assert(!sample(0) && !sample(3000) && !sample(18000)); // a long gap discards a partial interval
+    a.gap();uint32_t t=UINT32_MAX-40000;c.bytes=UINT32_MAX-1023;
+    assert(!sample(t));
+    for(unsigned i=1;i<=12;++i){
+        t+=5000;c.frames+=40;
+        if(i==7){++c.reads;c.bytes+=4096;c.readMs+=600;c.hits+=32;c.bases++;}
+        assert(sample(t,i<12?850:848,i<=6?-100:-140)==(i==12));
+    }
+    assert(r.kind==14 && r.flags==1 && r.date==60000 && r.predicted==-118 && r.course==2);
+    assert(r.age==4096 && r.chain==1 && r.prior==600 && r.station==32 && r.delay==1 && r.tod==480);
+    ++c.writes;c.writeMs+=120;c.synced+=50;
+    for(unsigned i=1;i<=12;++i){t+=5000;assert(sample(t,-1,-140,i==7)==(i==12));}
+    assert(r.flags==3 && r.course==INT16_MIN && r.x==1 && r.y==120 && r.spread==50 && !r.chain && !r.age);
+    for(unsigned i=1;i<=12;++i){t+=5000;assert(sample(t,845,-140)==(i==12));}
+    assert(!r.x && !r.chain && r.flags==1 && r.predicted==-140);
+    if(f)fclose(f);
+}
+int main(int argc,char** argv){activity(argc>1?argv[1]:nullptr);media();volume();puts("Eight-hour SD saturation, CRC, reserved flash, unplug/full card, retry, sleep and FAT32 volume guards passed.");}

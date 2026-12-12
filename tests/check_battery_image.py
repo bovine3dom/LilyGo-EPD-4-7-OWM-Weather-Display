@@ -21,7 +21,7 @@ def parts(data):
     assert pos==len(data);return out
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--env',choices=('h752_rail','h752_codec'),default='h752_rail');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--env',choices=('h752_rail','h752_gnss','h752_codec'),default='h752_rail');a=p.parse_args()
     directory=HERE/'firmware/atlas_pro';build=directory/'.pio/build'/a.env
     app=(build/'firmware.bin').read_bytes();full=(directory/'book.bin').read_bytes()
     packed=(directory/'book_flash.bin').read_bytes();a,b=parts(full),parts(packed)

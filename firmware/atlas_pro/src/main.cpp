@@ -42,6 +42,7 @@
 #include "trial_store.h"
 #include "trial_radios.h"
 #include "card_terrain.h"
+#include "card_power.h"
 #include "card_journey.h"
 #include "card_network.h"
 #include "trial_map.h"
@@ -301,10 +302,22 @@ void benchTransition(badge::Bench::Phase old){
 void stopBench(){auto old=bench.phase;bench.phase=badge::Bench::Idle;benchTransition(old);}
 #include "trial_device.inc"
 int trialTraceTag(){return testOwns?32+int(trialRun.step):int(bench.phase);}
+badge::CardPower cardPower;
+void measureCardPower(int remaining){
+    if(!ready || testOwns || ecoActive || bench.phase!=badge::Bench::Idle || replay.active() ||
+       !rideMedia.room() || h752::supply(battery)!=h752::Supply::Battery){cardPower.gap();return;}
+    badge::CardCounters c{rideCard.starts,rideCard.activeMs,rideMedia.synced,rideMedia.errors,sdTerrain.starts,
+        sdTerrain.activeMs,sdTerrain.readBytes,sdTerrain.hits(),uint32_t(screen.framesCompleted()),work.bases};
+    badge::FlightRow r;
+    if(cardPower.sample(millis(),remaining,int16_t(battery.ma),battery.mv,uint8_t(view),actualLight(),rail,c,r)){
+        r.boot=bootId;r.run=ESP.getFreePsram()/1024;r.candidates=ESP.getMaxAllocPsram()/1024;
+        flightAdd(r);
+    }
+}
 void powerCheck(){
     battery=h752::sample();const char* action=h752::policy(battery,tripped);h752::print(action,battery);
     auto reading=h752::powerReading(battery);
-    capturePower(battery,reading.clock.remaining);batteryTime=batteryClock.update(reading,millis());
+    capturePower(battery,reading.clock.remaining);measureCardPower(reading.clock.remaining);batteryTime=batteryClock.update(reading,millis());
     Serial.printf("BAT time flow=%d min=%d approx=%d tte=%d ttf=%d\n",int(batteryTime.flow),batteryTime.minutes,
                   batteryTime.approximate,reading.clock.empty,reading.clock.full);
     bool was=lowPower;
@@ -371,7 +384,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
             detachInterrupt(digitalPinToInterrupt(0));esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
             rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);ui.wake(frame);trialFault("Sleep test could not start.");redraw=true;return;}
     }
-    capturePower(before,rem,1);
+    capturePower(before,rem,1);cardPower.gap();
     if(cardRide)cardRide->gap();
     rideEpochs={};trip.pause(millis());int64_t start=esp_timer_get_time();peripheralsOff();
     Serial.printf("POWER light sleep boot=%08lx test=%d\n",(unsigned long)bootId,timerTest);
@@ -661,6 +674,9 @@ void input(uint32_t now){
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
         case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
         case 'v':if(!testOwns){storageReport();auto u=ui.timing();
+            Serial.printf("SDUSE atlas=%u atlas_ms=%u bytes=%u hits=%u log=%u log_ms=%u psram_free=%u psram_largest=%u\n",
+                unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
+                rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
             Serial.printf("PANEL view=%u frames=%lu ui_inputs=%lu ink_idle_ms=%ld page_submit_ms=%lu spinner_steps=%lu\n",
                 unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;
