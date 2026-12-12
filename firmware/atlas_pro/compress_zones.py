@@ -26,11 +26,15 @@ def build(directory):
     z=src.read_bytes();data=zlib.decompress(z[8:]);magic,version,n=struct.unpack_from('<4sHH',data)
     if z[:4]!=b'ZLB1' or len(data)!=int.from_bytes(z[4:8],'little') or (magic,version)!=(b'FATL',1) or n>64:
         raise ValueError('World zone directory')
-    result=bytearray(struct.pack('<4sHH',b'ZPG2',1,n))+bytearray(16*n)
+    result=bytearray(struct.pack('<4sHH',b'ZPG3',1,n))+bytearray(16*n)
     for i in range(n):
         key,start,size,crc=struct.unpack_from('<4sIII',data,8+16*i);raw=data[start:start+size]
         if len(raw)!=size or zlib.crc32(raw)!=crc:raise ValueError('World zone section')
-        encoded=pages(raw) if key==b'ROOT' or key.startswith(b'NOD') else raw
+        if key==b'TIME':
+            if not raw or len(raw)>40960:raise ValueError('World zone transition size')
+            encoded=struct.pack('<I',len(raw))+zlib.compress(raw,9)
+        elif key==b'ROOT' or key.startswith(b'NOD'):encoded=pages(raw)
+        else:encoded=raw
         struct.pack_into('<4sIII',result,8+16*i,key,len(result),len(encoded),zlib.crc32(encoded));result.extend(encoded)
     tmp=dst.with_suffix('.tmp');tmp.write_bytes(result);tmp.replace(dst)
 

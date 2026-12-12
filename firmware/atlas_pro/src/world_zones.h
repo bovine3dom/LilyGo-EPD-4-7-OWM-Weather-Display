@@ -8,7 +8,7 @@ namespace badge {
 // 1-degree roots and six levels of shared 2x2 nodes. All tables stay in mapped flash.
 class WorldZones {
 public:
-    static constexpr unsigned Page=8192, Scratch=7*Page;
+    static constexpr unsigned Page=8192, Transitions=40960, Scratch=7*Page+Transitions;
     using Inflate=bool (*)(uint8_t*,size_t,const uint8_t*,size_t);
 private:
     struct Section {const uint8_t* p=nullptr;unsigned n=0,bytes=0;};
@@ -36,7 +36,7 @@ private:
     }
 public:
     bool begin(const uint8_t* data,size_t n,uint8_t* scratch=nullptr,Inflate decode=nullptr){
-        *this={};if(!data || n<8 || std::memcmp(data,decode?"ZPG2\1\0":"FATL\1\0",6) || (decode && !scratch))return false;
+        *this={};if(!data || n<8 || std::memcmp(data,decode?"ZPG3\1\0":"FATL\1\0",6) || (decode && !scratch))return false;
         cache=scratch;expand=decode;
         unsigned sections=word(data+6);if(sections>64 || n<8+16*sections)return false;
         auto get=[&](const char* tag)->Section{
@@ -53,6 +53,12 @@ public:
         };
         root=grid("ROOT");zones=get("ZONE");names=get("NAME");groups=get("GRUP");times=get("TIME");limit=get("LIMT");
         for(unsigned i=0;i<6;++i){char k[]="NOD0";k[3]+=i;nodes[i]=grid(k);if(!nodes[i].p || nodes[i].n%8){root={};return false;}}
+        if(expand){
+            if(times.n<5){root={};return false;}
+            unsigned bytes=dword(times.p);auto out=cache+7*Page;
+            if(!bytes || bytes>Transitions || !expand(out,bytes,times.p+4,times.n-4)){root={};return false;}
+            times={out,bytes};
+        }
         if(root.n!=2*360*180 || zones.n<4 || zones.n%4 || !names.n || names.p[names.n-1] ||
            groups.n<4 || groups.n%2 || times.n%6 || limit.n!=8){root={};return false;}
         return true;

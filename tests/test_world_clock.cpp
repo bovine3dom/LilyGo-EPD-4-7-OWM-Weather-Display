@@ -30,6 +30,10 @@ int main(int argc,char** argv){
         auto inflate=[](uint8_t* dest,size_t n,const uint8_t* src,size_t len){
             unsigned long bytes=n;return uncompress(dest,&bytes,src,len)==Z_OK && bytes==n;};
         assert(!pg.begin(data.data(),data.size(),nullptr,inflate));
+        // A damaged transition table must leave the reader unusable.
+        data.back()^=1;
+        assert(!pg.begin(data.data(),data.size(),buf.data(),inflate) && pg.locate(47,8)<0);
+        data.back()^=1;
         assert(pg.begin(data.data(),data.size(),buf.data(),inflate));
         // Every root, all six child levels, page changes, and both sides of zone boundaries.
         for(int lat=0;lat<180*64;lat+=7)for(int lon=0;lon<360*64;lon+=5){
