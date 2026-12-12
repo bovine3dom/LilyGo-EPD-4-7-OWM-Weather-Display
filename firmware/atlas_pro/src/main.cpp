@@ -15,6 +15,7 @@
 #include "ride_media.h"
 #include "sd_ride.h"
 #include "fusion_log.h"
+#include "endurance.h"
 #include "../../../tools/ridebook/rail_radio.hpp"
 #include "../../../tools/ridebook/through_selection.hpp"
 #include "gps_replay.h"
@@ -93,6 +94,7 @@ bool riderBetweenTables(){return through.n && trip.selected.run<0;}
 bool splash=true,cardVisible=false,manualClear=false,refreshDue=false,retryPage=false;uint32_t cardAt=0,tripDrawAt=0;float fixCorrection=-1;badge::SpeedReading measuredSpeed;
 badge::RefreshBudget refresh;h752::BatteryClock batteryClock;h752::BatteryTime batteryTime;
 bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
+badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop();
 h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 badge::BootTap boot;badge::PanelTouch touch;badge::PanelUI ui(screen,touch);badge::LightLevel light;
 extern const uint8_t yearStart[] asm("_binary_year_bin_start"),yearEnd[] asm("_binary_year_bin_end");
@@ -315,6 +317,8 @@ void powerCheck(){
 }
 void toggleReplay(uint32_t now);
 void changedView(){
+    if(view!=View::Endurance)enduranceStop();
+    if(view==View::Endurance)detached=false;
     ui.load(true);
     if(replay.active() && view==View::BatteryTest)toggleReplay(millis());
     if(view!=View::BatteryTest)leaveTrial("Test paused. Resume when ready.");
@@ -558,6 +562,7 @@ void apply(badge::Act action,uint32_t now){
 void mapInput(const badge::Contacts& contacts){
     if(!contacts.n){if(chartGesture.moving())manualDirty=true;chartGesture.end();touchMap=false;return;}
     if(splash || !badge::mapView(view) || !swiss.ready() || current<0)return;
+    if(view==View::Endurance)selectView(View::Terrain);
     if(!touchMap){scrollSheet.forget();touchMap=true;}
     bool manual=detached && manualView==view;auto camera=manual?manualPage:displayed;badge::Page moved;
     if(chartGesture.update(contacts,camera,moved,sdTerrain.bounds)){
@@ -617,7 +622,7 @@ void checkCard(uint32_t now){
     sdChecked=true;sdAt=now;badge::card::probe();
 }
 void input(uint32_t now){
-    if(boot.sample(digitalRead(0)==LOW,now)){sleepNow();return;}
+    if(boot.sample(digitalRead(0)==LOW,now)){if(view==View::Endurance)selectView(View::Terrain);else sleepNow();return;}
     if(touchInput(now) || ui.waiting())return;
     if(nav.timeout(now))changedView();
     while(Serial.available())switch(Serial.read()){
@@ -635,7 +640,8 @@ void input(uint32_t now){
             selectView(View::Menu);bench.arm(now);Serial.println("BENCH armed: unplug USB within two minutes; leave menu open");}break;
         case 'x':stopBench();leaveTrial("Test paused. Resume when ready.");break;
         case 'p':selectView(View::Power);break; // open confirmation only
-        case 'z':sleepNow(true);return; // three-second timer test; BOOT can also wake it
+        case 'e':if(!testOwns)selectView(view==View::Endurance?View::Terrain:View::Endurance);break;
+        case 'z':if(view==View::Endurance)selectView(View::Terrain);sleepNow(true);return; // three-second timer test; BOOT can also wake it
         case 'm':nav.focus=badge::Choice::Rail;selectView(View::Menu);break;
         case 'j':badge::exportRides();break;
         case 'y':if(ready && !testOwns)junctionReport(now);break;
@@ -656,15 +662,17 @@ void input(uint32_t now){
     }
 }
 void recordRide(const badge::RideReading& r){
-    flightFix(r);int line=regions.active();
+    flightFix(r);int line=regions.active();bool surprise=false;
     // Score the incoming measurement against the forecast made WITHOUT it. The recorder, anchor
     // and service selection still describe the preceding epoch here.
     if(!replay.active() && r.line==line && r.aligned && r.loc.s>=0 && r.sigma<=60 && anchor.fix.utc && r.utc>anchor.fix.utc &&
        std::abs(int64_t(r.utc)-anchor.fix.utc-int64_t((r.tick-anchor.at)/1000))<=2){
         auto prior=railFusion.at(timetable,trip,anchor,r.tick);auto obs=ridebook::innovation(prior,r.loc.s,r.sigma,r.loc.dir,r.kmh/3.6f);
+        surprise=obs.ok && (fabsf(obs.positionZ)>=3 || fabsf(obs.speedZ)>=3 || fabsf(obs.paceZ)>=3);
         fusionLog.add({r.tick,r.tick-anchor.at,line,trip.displayTrain().run,prior.point.platform,r.kmh/3.6f,
             prior.point.speed,prior.point.scheduleMps,obs},printInnovation);
     }
+    if(!replay.active())ecoPolicy.observe(r.tick,r.sigma,r.line,r.aligned?r.loc.s:-1,surprise);
     float planChain=NAN;
     if(r.line==line && anchor.fix.utc && r.tick-anchor.at>3000 && !seat.independent() && !riderBetweenTables() && trip.displayTrain().run>=0){
         auto prior=railFusion.at(timetable,trip,anchor,r.tick);if(prior.point.ok)planChain=prior.point.chain;}
@@ -785,9 +793,9 @@ void gps(uint32_t now){
         if(lowPower || !rail)return;
         drainReceiver(now);
 #ifdef H752_GNSS_LAB
-        labTick(now);
+        if(!ecoActive)labTick(now);
 #else
-        bool enabled=rideMedia.room() && bench.phase==badge::Bench::Idle &&
+        bool enabled=!ecoActive && rideMedia.room() && bench.phase==badge::Bench::Idle &&
             rxProbe.family!=badge::ReceiverProbe::Ublox && nmea.gga && now-nmea.lastGood<(rxProbe.survey.busy()?6500u:3000u) && (!rxProbe.tried || now-lastPoll>=4000);
         rxProbe.survey.tick(now,enabled,nmea.quality>=1 && nmea.quality<=5,
             [](const uint8_t* b,size_t n){Serial1.write(b,n);},
@@ -866,7 +874,7 @@ void show(uint32_t now){
     }
     if(redraw || now-clockAt>=750){auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);gpsClock.format(clockLine,utc,zones.offset(zone.id,utc));clockAt=now;}
     bool extra=!seat.atStation() && (!netTrack || regional || junctionCount>0) && *tripLine;
-    bool terrain=view==View::Terrain,manual=detached && manualView==view;
+    bool terrain=view==View::Terrain || view==View::Endurance,manual=detached && manualView==view;
     bool reframe=!vectorBase;badge::Page camera=displayed;
     if(manual){
         reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=100);
@@ -912,7 +920,7 @@ void show(uint32_t now){
         }
         work.drawMs+=millis()-renderStart;vectorBase=true;
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
-        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
+        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(view==View::Endurance)book.flag(base,ecoActive?"BOOT: live map":"Endurance map");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
         current=0;marker=new(markerMem) field::Marker(base,frame,badge::MapRows-(twoRows?badge::TripRows:0),540);redraw=false;prevStatus[0]=0;
         Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
             displayed.scale,(unsigned long)screen.framesCompleted());}
@@ -946,6 +954,7 @@ void show(uint32_t now){
         badge::paintTripLine(ink,tripLine);strcpy(paintedTrip,tripLine);}
     if(changed || moved || status || clockChanged || heightChanged || serviceChanged)present(now);
 }
+#include "endurance_device.inc"
 }
 void setup(){
     Serial.begin(115200);bootId=esp_random();powerReport();
@@ -1009,7 +1018,7 @@ void setup(){
 void loop(){uint32_t now=millis();if(ready){
         input(now);
         if(retryPage && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
-        if(redraw && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
+        if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
     }
     if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){gnssReport(now);if(sleepCount)powerReport();}}
     if(ready){
@@ -1023,6 +1032,7 @@ void loop(){uint32_t now=millis();if(ready){
         if(testNapNext && view==View::BatteryTest){testNapNext=false;sleepNow(false,true);return;}
         if(restLater && view==View::BatteryTest && now-restAt>=60000){
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
+        if(enduranceCycle(millis())){delay(1);return;}
         if(now-lastTick>=40 && !ui.waiting()){lastTick=now;show(now);
             if((refreshDue || manualClear) && !testOwns && ui.clearIdle())clearComplete();}
     }delay(1);}

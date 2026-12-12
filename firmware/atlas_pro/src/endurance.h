@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace badge::eco {
+// Relative millisecond deadlines. All intervals are much shorter than half a millis() wrap.
+constexpr uint32_t Horizon=300000, PixelStep=6;
+inline uint32_t left(uint32_t interval,uint32_t elapsed){return elapsed>=interval?0:interval-elapsed;}
+inline uint32_t ms(float seconds){return uint32_t(std::clamp(seconds*1000.f,0.f,float(Horizon)));}
+struct Span {float lo=0,hi=0;bool bore=false;};
+struct Scene {
+    float x=0,y=0,mpp=40,mps=0,chain=-1,sigma=NAN,speedSigma=NAN;
+    int dir=0;bool visible=false,model=false,trusted=false,platform=false,station=false,goodSky=false;
+    Span tunnel{};int call=-1,run=-1,line=-1;uint32_t date=0;
+    int64_t minute=-1;uint32_t minuteIn=Horizon,phaseIn=Horizon;
+};
+enum Reason {Acquisition,Uncertain,Age,Call,Surprise,Bore,Retry};
+struct Plan {uint32_t gps=0,ink=0;Reason why=Acquisition;};
+struct Ink {
+    Scene last{};bool set=false;
+    void stamp(const Scene& s){last=s;set=true;}
+    uint32_t due(const Scene& s)const{
+        if(!set || last.visible!=s.visible || last.platform!=s.platform || last.station!=s.station ||
+           last.call!=s.call || last.run!=s.run || last.line!=s.line || last.date!=s.date || last.minute!=s.minute)return 0;
+        auto next=std::min(s.minuteIn,s.phaseIn);
+        if(!s.visible || !(s.mpp>0))return next;
+        float metres=PixelStep*s.mpp-std::hypot(s.x-last.x,s.y-last.y);
+        if(metres<=0)return 0;
+        if(s.mps>.25f)next=std::min(next,std::max(350u,ms(metres/s.mps)));
+        return next;
+    }
+};
+// Earliest plausible exit: use the front of the uncertainty band and a fast running speed.
+// A real recent fix inside the same bore overrides the reception prior.
+inline uint32_t shelter(const Scene& s,float spread){
+    if(!s.model || !s.trusted || !s.tunnel.bore || (s.dir!=1 && s.dir!=-1) || !std::isfinite(spread) || spread<0)return 0;
+    float band=std::max(80.f,2*spread);
+    if(s.chain-band<=s.tunnel.lo || s.chain+band>=s.tunnel.hi)return 0;
+    float metres=(s.dir>0?s.tunnel.hi-s.chain:s.chain-s.tunnel.lo)-band;
+    float fast=std::max(22.f,s.mps+2*std::max(3.f,s.speedSigma));
+    return ms(metres/fast-8); // start listening before the first plausible portal
+}
+// Sample the frozen timetable trajectory. Bisect the next call or phase change to within one second.
+template<class Preview> uint32_t phaseDue(int call,bool platform,Preview predict){
+    uint32_t last=0;
+    for(uint32_t t:{5000u,15000u,30000u,60000u,120000u}){
+        auto f=predict(t);if(!f.ok)return Horizon;
+        if(f.next!=call || f.platform!=platform){uint32_t hi=t;
+            while(hi-last>1000){auto mid=(last+hi)/2;auto p=predict(mid);
+                if(!p.ok || p.next!=call || p.platform!=platform)hi=mid;else last=mid;}
+            return hi;
+        }last=t;
+    }return Horizon;
+}
+struct Policy {
+    Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false;
+    uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,misses=0;
+    float fixSigma=60,fixChain=-1;int fixLine=-2;
+    void begin(uint32_t now){attempt=true;began=now;got=false;attemptFixes=0;}
+    void observe(uint32_t t,float sigma,int line,float chain,bool surprise){
+        if(surprise){shocked=true;shockAt=t;}
+        if(!std::isfinite(sigma) || sigma<=0 || sigma>60 || (measured && int32_t(t-fixAt)<=0))return;
+        measured=true;fixAt=t;fixSigma=sigma;fixLine=line;fixChain=chain;
+        if(attempt && int32_t(t-began)>=0){if(!got || t-lastEpoch>3500)streakAt=t;
+            got=true;lastEpoch=t;++attemptFixes;}
+    }
+    bool surprising(uint32_t now)const{return shocked && now-shockAt<90000;}
+    enum Outcome {Listening,Useful,Miss};
+    Outcome outcome(uint32_t now,const Scene& s)const{
+        const uint32_t age=now-began;
+        if(got && now-lastEpoch<=3500 && lastEpoch-streakAt>=2000 && age>=(s.platform || s.station || surprising(now)?25000u:8000u))return Useful;
+        // Give a cold receiver and a receiver with useful sky time to finish a solution.
+        uint32_t budget=(!measured || now-fixAt>900000)?120000:60000;
+        if(s.goodSky || (got && now-lastEpoch<=5000))budget=std::max(budget,150000u);
+        return age>=budget?Miss:Listening;
+    }
+    void finish(uint32_t now,Outcome result){attempt=false;tried=true;ended=now;misses=result==Useful?0:std::min(4u,misses+1);}
+    Plan plan(uint32_t now,const Scene& s)const{
+        Plan p;p.ink=ink.due(s);uint32_t age=now-fixAt;
+        float rate=s.model && std::isfinite(s.speedSigma)?std::max(1.f,s.speedSigma):4+.18f*std::max(0.f,s.mps);
+        float spread=s.model && std::isfinite(s.sigma)?s.sigma:std::hypot(fixSigma,age*.001f*rate);
+        if(measured){float budget=std::clamp(s.mpp*8,120.f,600.f);
+            p.gps=left(s.trusted && s.model?180000u:s.model?75000u:45000u,age);p.why=Age;
+            auto info=ms((budget-spread)/rate);if(info<p.gps){p.gps=info;p.why=Uncertain;}
+            if(s.station || s.platform || s.phaseIn<=20000){auto d=left(22000,age);if(d<=p.gps){p.gps=d;p.why=Call;}}
+            if(surprising(now)){p.gps=std::min(p.gps,left(14000,age));p.why=Surprise;}
+            p.gps=std::max(p.gps,left(12000,age)); // separate good windows even with a broad train posterior
+        }
+        if(misses){auto wait=left(30000u<<(misses-1),now-ended);if(wait>p.gps){p.gps=wait;p.why=Retry;}}
+        bool heardInside=measured && age<90000 && s.line==fixLine && fixChain>s.tunnel.lo && fixChain<s.tunnel.hi;
+        if(measured && !heardInside && !surprising(now)){
+            auto later=shelter(s,spread);if(later>p.gps){p.gps=later;p.why=Bore;}}
+        // A mistaken train, tunnel, or failed antenna must not suppress all probes.
+        if(tried || measured)p.gps=std::min(p.gps,left(Horizon,tried && measured?std::min(age,now-ended):tried?now-ended:age));
+        return p;
+    }
+};
+}

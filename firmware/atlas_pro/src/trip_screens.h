@@ -51,16 +51,16 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
     c.box(405,45,12,12);c.box(409,37,4,5);c.box(409,60,4,5);c.box(397,49,5,4);c.box(420,49,5,4);
     for(unsigned i=0;i<3;++i){HitRect r{390+int(i)*15,72,11,7};if(i<light)c.box(r.x,r.y,r.w,r.h);else outline(c,r,1);}
     c.text(32,122,16,"MAPS");c.text(32,379,16,"RIDE");c.text(32,638,16,"TOOLS");
-    const char* names[]={"Zoom map","Overview map","Terrain map","GPS replay","Trip details","Matching trains","Saved rides","Reset trip",
-                         "Battery test","Sources","Power off"};
+    const char* names[]={"Zoom map","Overview map","Terrain map","Endurance map","Trip details","Matching trains","Saved rides","Reset trip",
+                         "GPS replay","Battery test","Sources","Power off"};
     static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Dim));
     for(unsigned i=0;i<unsigned(Choice::Dim);++i){
-        int y=menuRow(i).y;if(i==unsigned(focus)){
-            c.box(30,y,480,2);c.box(30,y+54,480,2);c.box(30,y,2,56);c.box(508,y,2,56);
-            for(int j=0;j<9;++j)c.box(48+j,y+18+j,1,18-2*j);
+        auto r=menuRow(i);int cy=r.y+r.h/2;if(i==unsigned(focus)){
+            outline(c,r);
+            for(int j=0;j<9;++j)c.box(48+j,cy-9+j,1,18-2*j);
         }
-        c.text(82,y+14,24,names[i]);
-        if(i==unsigned(Choice::Replay)){outline(c,{438,y+16,46,24});c.box(replay?463:442,y+20,17,16);}
+        c.text(82,cy-12,24,names[i]);
+        if(i==unsigned(Choice::Replay)){outline(c,{438,cy-12,46,24});c.box(replay?463:442,cy-8,17,16);}
     }
     foot(c,"Tap S3: next    Hold S3: open","Or touch a row. Tap BOOT for sleep.");
 }

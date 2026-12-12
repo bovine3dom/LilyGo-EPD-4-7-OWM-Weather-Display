@@ -41,6 +41,9 @@ public:
     void touchEnabled(bool on){Guard g(mutex);touchOn=on;if(!on)pulse->touch(TouchReport::Cancel,{},millis());}
     void panelOff(bool off){Guard g(mutex);pulse->mute(off);}
     void park(){Guard g(mutex);parked=true;pulse->reset();}
+    // Keep the accepted page and hit targets during an automatic nap. Finish every ink transition first.
+    bool tryNap(){Guard g(mutex);if(parked || !pulse->maintenanceOK() || !glass.isIdle())return false;parked=true;return true;}
+    void resumeNap(){Guard g(mutex);parked=false;xTaskNotifyGive(task);}
     void wake(const uint8_t* terminal){Guard g(mutex);pulse->seed(terminal);parked=false;xTaskNotifyGive(task);}
     // Pay a deferred maintenance clear even if the destination stays completely still.
     bool clearIdle(){

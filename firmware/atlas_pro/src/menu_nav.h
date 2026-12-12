@@ -2,18 +2,18 @@
 #pragma once
 #include <cstdint>
 namespace badge {
-enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest};
-enum class Choice {Rail,Overview,Terrain,Replay,Trip,Trains,History,Reset,BatteryTest,Sources,Power,Dim,Bright,Count};
+enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance};
+enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Replay,BatteryTest,Sources,Power,Dim,Bright,Count};
 enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff,ToggleReplay};
 enum class Notice {None,Saved,Empty,Failed};
-inline bool mapView(View v){return v==View::Rail || v==View::Terrain || v==View::Overview;}
+inline bool mapView(View v){return v==View::Rail || v==View::Terrain || v==View::Overview || v==View::Endurance;}
 struct Navigation {
     View view=View::Rail,lastMap=View::Rail;Choice focus=Choice::Rail;Notice notice=Notice::None;
     unsigned sheet=0;uint32_t confirmAt=0;static constexpr uint32_t Hold=650,Expire=15000;
     void enter(View v){view=v;if(mapView(v))lastMap=v;notice=Notice::None;sheet=0;}
     void home(){
         if(view==View::Menu){enter(lastMap);return;}
-        focus=lastMap==View::Terrain?Choice::Terrain:lastMap==View::Overview?Choice::Overview:Choice::Rail;
+        focus=lastMap==View::Endurance?Choice::Endurance:lastMap==View::Terrain?Choice::Terrain:lastMap==View::Overview?Choice::Overview:Choice::Rail;
         enter(View::Menu);
     }
     bool timeout(uint32_t now){
@@ -36,7 +36,7 @@ struct Navigation {
         if(view!=View::Menu){
             switch(view){
                 case View::Rail:focus=Choice::Rail;break;case View::Overview:focus=Choice::Overview;break;
-                case View::Terrain:focus=Choice::Terrain;break;case View::Trip:focus=Choice::Trip;break;
+                case View::Endurance:focus=Choice::Endurance;break;case View::Terrain:focus=Choice::Terrain;break;case View::Trip:focus=Choice::Trip;break;
                 case View::History:focus=Choice::History;break;case View::Sources:focus=Choice::Sources;break;
                 default:break;
             }
@@ -45,7 +45,7 @@ struct Navigation {
         if(duration<Hold){focus=Choice((unsigned(focus)+1)%unsigned(Choice::Count));return Act::None;}
         switch(focus){
             case Choice::Rail:enter(View::Rail);break;case Choice::Overview:enter(View::Overview);break;
-            case Choice::Terrain:enter(View::Terrain);break;case Choice::Replay:enter(lastMap);return Act::ToggleReplay;case Choice::Trip:enter(View::Trip);break;
+            case Choice::Endurance:enter(View::Endurance);break;case Choice::Terrain:enter(View::Terrain);break;case Choice::Replay:enter(lastMap);return Act::ToggleReplay;case Choice::Trip:enter(View::Trip);break;
             case Choice::Trains:enter(View::Trains);return Act::ListTrains;
             case Choice::History:enter(View::History);break;
             case Choice::Reset:enter(View::Confirm);confirmAt=now;break;

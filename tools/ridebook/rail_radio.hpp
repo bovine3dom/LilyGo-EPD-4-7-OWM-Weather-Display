@@ -12,6 +12,11 @@ public:
     Span span(int line,unsigned i)const{auto p=rows+5*(u16(offset+2*line)+i);float lo=0,hi;
         if(i)std::memcpy(&lo,p-5,4);
         std::memcpy(&hi,p,4);return {lo,hi,p[4]};}
+    Span at(int line,float chain)const{
+        unsigned l=0,r=count(line);if(!(chain>=0) || !r)return {0,0,Unknown};
+        while(l<r){unsigned m=(l+r)/2;if(span(line,m).hi<=chain)l=m+1;else r=m;}
+        return l<count(line)?span(line,l):Span{0,0,Unknown};
+    }
     bool open(const uint8_t* b,size_t bytes,uint32_t book,uint32_t map,unsigned n){
         *this={};size_t head=18+2*(n+1);if(!b || !n || n>128 || bytes<head || (bytes-head)%5 || std::memcmp(b,"RF01",4) ||
             record_crc(b+8,bytes-8)!=u32(b+4) || book!=u32(b+8) || map!=u32(b+12) || u16(b+16)!=n)return false;

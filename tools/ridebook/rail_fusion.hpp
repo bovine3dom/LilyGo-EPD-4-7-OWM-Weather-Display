@@ -79,6 +79,12 @@ class RailFusion {
         f.speed*=moving;f.delay+=int(lroundf(wait));return f;
     }
 public:
+    // Read the current representative trajectory at a later tick. Keep the live cache and observations intact.
+    Forecast ahead(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now,uint32_t ms)const{
+        if(!cached || !envelope.point.ok || !n || winner>=n || tt.tag!=tag || ride.revision!=revision)return {};
+        auto a=measuredAnchor(tt,ride,live,now);if(a.at!=anchorAt || a.fix.utc!=anchorUtc)return {};
+        auto p=phase(tt,winner,a,now+ms);if(ride.displayTrain().run<0)p.next=-1;return p;
+    }
     RailEstimate at(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now){
         auto a=measuredAnchor(tt,ride,live,now);if(!a.fix.utc || !ride.started)return {};
         auto ref=ride.reference(),display=ride.displayTrain(),radio=ride.tunnelGuess;

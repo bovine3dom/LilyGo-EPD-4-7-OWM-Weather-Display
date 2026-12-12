@@ -71,6 +71,7 @@ public:
     template<class F> void drain(uint32_t now,F emit){
         if(waiting && int32_t(now-pending.tick)>=1200)send(pending,emit);
     }
+    template<class F> void finish(F emit){if(waiting)send(pending,emit);}
     uint32_t observedThrough(uint32_t now)const{return waiting?pending.tick:now;}
 };
 // Pilot replay with a measured speed and the corridor's own anchor table.
