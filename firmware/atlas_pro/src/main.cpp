@@ -1077,7 +1077,7 @@ void show(uint32_t now){
     bool hide=outside || lowPower || waiting;
     int heading=p.v>.8f && p.state!=field::Free?field::headingFor(v):-1;
     int mx=hide?-40:int(lroundf(uv.y)),my=hide?-40:539-int(lroundf(uv.x));
-    bool moved=marker->move(mx,my,heading,p.state!=field::Tracked);
+    bool moved=marker->move(mx,my,heading,solution.hollow());
     // The speed instrument reports a fresh receiver speed, including at a fork where the marker waits.
     int speed=!lowPower && hasFix?measuredSpeed.kmh(now):-1;
     bool estimated=!lowPower && (hasFix || solution.scheduleOnly) && speed<0 && solution.speedKnown;

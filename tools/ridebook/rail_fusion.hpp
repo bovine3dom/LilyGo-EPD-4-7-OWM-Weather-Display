@@ -21,7 +21,7 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
     if(age>21600000)return {};
     return {p,now-uint32_t(age),station,0,mps,std::max(12.f,p.spread)};
 }
-struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0;float shift=0;bool scheduleOnly=false;};
+struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0;float shift=0;bool scheduleOnly=false,precise=false;};
 // Signed prior-predictive residuals. Use an actual receiver epoch only, before updating the ride.
 // A train can be predictably slow relative to its schedule: paceZ and speedZ answer different questions.
 struct Innovation {bool ok=false;float along=NAN,positionZ=NAN,speedDelta=NAN,speedZ=NAN,paceZ=NAN;};
@@ -277,6 +277,7 @@ public:
         f.chain=posterior.median();
         if(display.run<0)f.next=-1;
         envelope.positionSpread=posterior.spread(f.chain);
+        envelope.precise=!envelope.pastEnd && posterior.precise(f.chain);
         envelope.clockSpread=clock/posterior.total;
         envelope.speedSpread=sqrtf(std::max(0.f,(v2-2*f.speed*v1)/posterior.total+f.speed*f.speed));
         float hold=stopped/posterior.total;

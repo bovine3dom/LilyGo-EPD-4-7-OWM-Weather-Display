@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/rail_display.h"
+#include "../tools/field_atlas/ink.hpp"
+#include <vector>
 #include <cassert>
 #include <iostream>
 using namespace badge;
@@ -13,7 +15,30 @@ struct World {
         seat.observe(t,{x,y},{1,0},v*3.6f,7,0,on,graph,alt?2.f:std::fabs(y)<=150?std::fabs(y):-1,stop,pin,end,NAN,project,[&](auto b){return search(b);});}
     RailDisplay::Result ink(uint32_t tick)const{return seat.railPoint(tick,0,end,graph,on,project);}
 };
-int main(){World w;w.fix(1000,2500,10000,18);assert(!w.ink(1000).visible);
+static void confidenceInk(){
+    World w;MapEstimate e;ridebook::RailEstimate estimate;
+    estimate.point={true,false,5000,25,1};
+    ridebook::PositionDensity law;
+    law.add({},5000,8,1,false);
+    assert(law.precise(law.median()));
+    law.partial=true;assert(!law.precise(law.median()));
+    law.clear();law.add({},5000,40,1,false);assert(!law.precise(law.median()));
+    law.clear();law.add({},5000,0,.8f,true);law.add({},4975,0,.1f,false);law.add({},5025,0,.1f,false);
+    assert(law.precise(law.median()));
+    law.add({},5300,0,.2f,false);assert(!law.precise(law.median()));
+    std::vector<uint8_t> base(field::Plane,0xaa),frame(field::Plane);
+    field::Marker marker(base.data(),frame.data(),900,540);
+    for(int h:{-1,0,13,48})for(bool precise:{false,true,false}){
+        estimate.precise=precise;
+        assert(e.service(estimate,true,false,true,w.project) && e.pose.state==field::Coasting);
+        assert(marker.move(400,270,h,e.hollow()));
+        assert(bool(frame[270*field::Stride+50]&0x80)==precise);
+        assert(!marker.move(400,270,h,e.hollow()));
+    }
+    assert(marker.move(-40,-40,0,true) && base==frame);
+    e={};e.pose.state=field::Tracked;assert(!e.hollow());e.pose.state=field::Stale;assert(e.hollow());
+}
+int main(){confidenceInk();World w;w.fix(1000,2500,10000,18);assert(!w.ink(1000).visible);
     w.fix(2000,2500,2,18,true);float last=2500;
     for(int i=1;i<=5;++i){w.fix(2000+i*1000,2500+i*19,70+i*7,18);auto r=w.ink(w.t);assert(r.visible && r.pose.p.y==0 && r.pose.p.x>last+10);last=r.pose.p.x;}
     auto t=w.t;w.fix(t+1000,last+68,300,18);auto lake=w.ink(w.t);assert(lake.visible && lake.pose.p.y==0 && lake.pose.p.x>last+20 && lake.pose.p.x<last+68);

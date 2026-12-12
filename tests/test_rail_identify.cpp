@@ -360,12 +360,18 @@ static void kinematics(){
         RideSession s;s.started=true;s.selected={dir>0?0:1,Date};
         TunnelAnchor a{{Day+36100,dir>0?2000.f:8000.f,dir},UINT32_MAX-4000,0,0,20,15};
         a.speedVar=fix.vv;a.cross=fix.xv;
+        auto tight=a;tight.sigma=6;
         RailFusion bank;
+        assert(bank.at(p.tt,s,tight,tight.at).precise && bank.at(p.tt,s,tight,tight.at+5000).precise);
+        assert(!bank.at(p.tt,s,tight,tight.at+40000).precise);
+        bank.reset();
         for(int dt:{0,1,5,10,20,40,120}){
             uint32_t now=a.at+1000*dt;
             auto e=bank.at(p.tt,s,a,now);
             PositionDensity d;bank.describe(p.tt,s,a,now,d);
             assert(e.point.ok && d.n==1 && e.point.chain==d.median());
+            assert(e.precise==d.precise(e.point.chain));
+            if(dt>=20)assert(!e.precise);
             assert(fabsf(e.point.chain-a.fix.chain-dir*20*dt)<.01f);
             auto v=fix.after(dt,3.6f);
             assert(fabsf(e.positionSpread-sqrtf(v.xx))<.1f);
