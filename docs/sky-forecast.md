@@ -63,6 +63,12 @@ On a mapped surface interval, the badge checks points 2 km in each direction alo
 
 The [tile walker](../firmware/atlas_pro/src/flash_skyline.h) processes one tile position per available display interval. It yields to touch, UART traffic and receiver tests. It discards work after 4.5 seconds. The comparison takes one 80-byte record per 30 seconds, or 9,600 bytes per hour. Field build `7cd9830` also saves up to three [vehicle records](offline-flight.md#use-the-observations) per survey. The combined limit is 38,400 bytes per hour. Vehicle records can cover a cold start or a predicted tunnel. The results go to the log only. Check step times, signal levels and battery use on the badge.
 
+### Badge check, 12 December 2026
+
+On the first badge run (`7cd9830`), only 47,979 bytes of PSRAM were free. The survey stopped at the first tile with zero valid angles. Field build `90f3055` stores small rail indices as 16-bit values in RAM. The [index check](../tests/test_pilot_index.cpp) compared both representations. They gave the same edge, adjacency and cell data. The smaller index saves 581,272 bytes.
+
+The badge then reported 505,975 free bytes after three surveys. Each survey used nine tile steps and returned 72 centre angles in 106–108 ms of work. The longest step took 16.7 ms. The source was the receiver reference (`source=3`). The two rail controls were inactive. This tests the terrain calculation. Use samples with a measured position to check the accuracy of the sky predictions.
+
 ### Field coverage and comparison opportunities
 
 The [host check](../tests/check_flash_skyline.cpp) sampled the stored routes at 1 km intervals, starting at 500 m. It applied the same surface and clearance tests. All 1,012 sample sites had 72 valid angles. The three sites together needed at most 22 tile steps per snapshot. The separate European file contained the exact grid cell for 1,011 sites. Of 72,792 comparable directions, 72,738 agreed within 5° (99.93%). The median absolute difference was 0° and the 95th percentile was 2°. The maps can share elevation sources. This check measures consistency between the two calculations.
