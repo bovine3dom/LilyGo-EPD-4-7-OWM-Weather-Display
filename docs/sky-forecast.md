@@ -48,9 +48,40 @@ The `h752_gnss` image at `67ba029` runs the [passive survey](../firmware/atlas_p
 
 The single indoor raw survey from 11 December contained ten usable GPS directions. It supplied only one epoch. The replay produced zero forecasts.
 
+## Use the terrain in flash
+
+The [field experiment](../firmware/atlas_pro/src/flash_skyline_device.inc) uses the Swiss and Riviera map in the badge. It reads two elevation banks in flash. The banks contain 904 base tiles and 446 detail tiles. A separate grid uses up to 123,205 bytes of PSRAM. The renderer keeps its own grid. The SD recorder uses the existing write schedule.
+
+1. Use the normal live map and the ride recorder. The first test starts after 30 seconds. The badge pauses the test for endurance mode, playback and power tests.
+2. On USB, look for `RXSHADOW`. Check the reported direction count and the three ray counts. A complete skyline has 72 rays. Check `peak` for the longest step in microseconds.
+3. Copy the [ride log](offline-flight.md) to private storage. Run `python3 tools/ridebook/shadow_report.py CAPTURE`. Supply a `.ride` file or one session folder from `FIELDLOG`.
+4. Check `recent_fix/surface/reported` first. Compare the fraction of strong signals for clear and blocked directions. Review blank or zero signal levels separately. Compare the same groups on another ride before using the results for navigation.
+
+The badge saves a snapshot of the estimated position and recent GSV observations. It uses the strongest signal per satellite in the last 2.2 seconds. A missing GPS direction can use a valid short forecast for that satellite. The report separates these samples from samples with receiver directions only. It also separates estimates, held receiver coordinates and cold starts from positions with a recent fix. A recent fix has an age of three seconds or less. The centre is the displayed estimate, which can include a rail correction.
+
+On a mapped surface interval, the badge checks points 2 km in each direction along the same route. Each point needs 100 m of clearance from each end of its interval. The test skips mapped tunnels. It marks a site outside the active route as unchecked. A second control rotates the sky by 180° at the centre. Each control counts a satellite only when one prediction says clear and the other says blocked. All four columns use the **centre** prediction as the label for the measured signal. A strong signal has a level of at least 25 dB-Hz. A blank signal field can have several causes.
+
+The [tile walker](../firmware/atlas_pro/src/flash_skyline.h) processes one tile position per available display interval. It yields to touch, UART traffic and receiver tests. It discards work after 4.5 seconds. The recorder can add one 80-byte row every 30 seconds, or 9,600 bytes per hour. The results go to the log only. Check step times, signal levels and battery use on the badge.
+
+### Field coverage and comparison opportunities
+
+The [host check](../tests/check_flash_skyline.cpp) sampled the stored routes at 1 km intervals, starting at 500 m. It applied the same surface and clearance tests. All 1,012 sample sites had 72 valid angles. The three sites together needed at most 22 tile steps per snapshot. The separate European file contained the exact grid cell for 1,011 sites. Of 72,792 comparable directions, 72,738 agreed within 5° (99.93%). The median absolute difference was 0° and the 95th percentile was 2°. The maps can share elevation sources. This check measures consistency between the two calculations.
+
+The second check used the eight historical GPS days above. Each site saw 768 sets of satellite positions. The test rounded directions to whole degrees and used GPS satellites at least 5° above horizontal. Each eligible sample had at least one surface comparison point. An opposite prediction means that at least one satellite changed from clear to blocked, or from blocked to clear, at that point.
+
+| Route | Eligible site-times | At least one opposite prediction | Fraction |
+| --- | ---: | ---: | ---: |
+| Gotthard north | 18,432 | 4,068 | 22.1% |
+| Engelberg | 16,128 | 1,741 | 10.8% |
+| Ponente | 36,096 | 990 | 2.7% |
+| Côte d’Azur | 8,448 | 880 | 10.4% |
+| All field routes | 746,496 | 37,767 | 5.1% |
+
+Only 2,391 eligible samples had opposite predictions at both comparison points. These counts measure opportunities in the geometry. A field test must measure the actual signals inside the carriage. Use the results as occasional evidence alongside other observations.
+
 ## European terrain file
 
-The VM built `europe.sky` from 20 [Mapterhorn elevation regions](europe-terrain.md) and 8,009,514 [surface rail edges](europe-rail-map.md). It kept **4,271,586** distinct rail cells in **116,193** blocks. The reader checked every record. The file size is **367,646,248 bytes**. Of these cells, 339 have a partial horizon. The remaining cells have all 72 directions. This experimental file stays outside edition 8. The current firmware survey uses receiver packets only.
+The VM built `europe.sky` from 20 [Mapterhorn elevation regions](europe-terrain.md) and 8,009,514 [surface rail edges](europe-rail-map.md). It kept **4,271,586** distinct rail cells in **116,193** blocks. The reader checked every record. The file size is **367,646,248 bytes**. Of these cells, 339 have a partial horizon. The remaining cells have all 72 directions. This experimental file stays outside edition 8. The field test calculates its own horizon from flash.
 
 `SKY1` uses the 96 m field chart grid. Project longitude and latitude with the field chart, divide by 96 and round to the nearest vertex. The builder follows each surface edge across this grid. It samples terrain every 90 m from 270 m to about 15 km, with a latitude correction for east–west distances and a correction for Earth curvature. Each byte gives the horizon elevation in whole degrees. Azimuth starts at north and increases clockwise in five-degree steps. Value 255 marks incomplete terrain. Tunnel intervals use the railway structure data separately.
 
@@ -66,12 +97,14 @@ On the shared VM, submit each command to `sogotf` with a time estimate and the r
 
 ```sh
 python3 tools/ridebook/orbit_history.py "$OUT/orbits"
-python3 tools/ridebook/orbit_trial.py "$OUT/orbits"
+python3 tools/ridebook/orbit_trial.py "$OUT/orbits" --export-final "$OUT/gps-final.f32"
 python3 tools/field_atlas/sky_grid.py "$REGIONS" "$OUT/europe.sgr"
 g++ -std=c++17 -O3 -fopenmp tools/field_atlas/sky_pack.cpp -lz -o "$OUT/sky_pack"
 g++ -std=c++17 -O3 tools/field_atlas/sky_check.cpp -lz -o "$OUT/sky_check"
 "$OUT/sky_pack" "$OUT/europe.sgr" "$EDGES" "$OUT/europe.sky"
 "$OUT/sky_check" "$OUT/europe.sky"
+g++ -std=c++17 -O2 -Itests/atlas_fake -Itests/h752_fake tests/check_flash_skyline.cpp -lz -o "$OUT/check_flash"
+"$OUT/check_flash" firmware/atlas_pro examples/field-atlas/switzerland/terrain-detail.bin "$OUT/europe.sky" "$OUT/gps-final.f32"
 export PYTHONPATH=tools/ridebook
 python3 -c 'from orbit_trial import SITES; [print(n,*p[:2]) for n,p in SITES.items()]' | \
   "$OUT/sky_check" "$OUT/europe.sky" --points > "$OUT/sites.json"
