@@ -59,7 +59,7 @@ def run(tmp,edition=None):
     test('route-estimate','test_route_estimate.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin',tmp])
     test('choice','test_rail_identify.cpp',[])
     test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])
-    test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin'])
+    test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin',APP/'travel.bin',APP/'speeds.bin'])
     test('feedback','test_page_feedback.cpp',[tmp])
     test('menu','test_rail_menu.cpp',[APP/'book.bin',tmp,APP/'travel.bin',APP/'year.bin'])
 

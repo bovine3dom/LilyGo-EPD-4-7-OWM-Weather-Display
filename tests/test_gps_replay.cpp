@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/gps_replay.h"
+#include "../firmware/atlas_pro/src/field_trips.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
 #include "../firmware/atlas_pro/src/trip_strip.h"
 #include <cassert>
@@ -10,11 +11,15 @@
 using namespace badge;
 static std::vector<uint8_t> file(const char* path){std::ifstream s(path,std::ios::binary);assert(s);return {std::istreambuf_iterator<char>(s),{}};}
 int main(int argc,char** argv){
-    assert(argc==4);auto trace=file(argv[1]),year=file(argv[2]),stations=file(argv[3]);Book map;assert(map.begin());
+    assert(argc==6);auto trace=file(argv[1]),year=file(argv[2]),stations=file(argv[3]);Book map;assert(map.begin());
     assert(!map.diagnostic("PRT2").len && !map.diagnostic("IMGS").len);uint8_t dummy=0;assert(!map.load(0,&dummy));
     auto embedded=map.replayTrace();assert(embedded.p && embedded.len==trace.size() && !memcmp(embedded.p,trace.data(),trace.size()));
     GpsReplay rx;assert(!rx.open(embedded.p,embedded.len-1));assert(rx.open(embedded.p,embedded.len));
     ridebook::Timetable tt;ridebook::StationPlaces places;assert(tt.load(year.data(),year.size()) && places.begin(stations.data(),stations.size()));
+    auto travel=file(argv[4]),speeds=file(argv[5]);FieldTrips fields;
+    assert(fields.begin(travel.data(),travel.size()));
+    assert(fields.loadLimits(speeds.data(),speeds.size(),ridebook::record_crc(travel.data(),travel.size()),map.diagnostic("PATH")));
+    tt.limits=fields.limits(-1);assert(tt.limits);
     ridebook::RideSession trip;Nmea nmea;FixBatch batch;EpochTicks ticks;RideEpochs epochs;TripStrip strip;field::Tracker<Book> filter(map);
     uint32_t first=2123;rx.start(first);int n=0,stops=0,earliest=-1,guess=-1,confirmed=-1,missing=0,dwell=0;bool tunnelPicker=false,delayed=false,measured=false;float coasting=0;field::V last{};
     auto record=[&](RideReading r){r.record(tt,trip,-1,&places);};int seconds=val<uint32_t>(trace.data()+8);
