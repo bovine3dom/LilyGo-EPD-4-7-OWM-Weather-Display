@@ -36,6 +36,21 @@ class RailPath:
         d=min(self.d[-1],max(0,metres));j=max(1,bisect_left(self.d,d));a,b=self.xy[j-1:j+1];t=(d-self.d[j-1])/(self.d[j]-self.d[j-1])
         return lonlat(a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]))
 
+def pilot_path(book):
+    b = book.read_bytes()
+    magic, version, count = struct.unpack_from('<4sHH', b)
+    if (magic, version) == (b'FATL', 1):
+        for tag, start, size, crc in struct.iter_unpack('<4sIII', b[8:8+16*count]):
+            if tag != b'PATH':
+                continue
+            path = b[start:start+size]
+            if len(path) != size or zlib.crc32(path) != crc:
+                break
+            pts = [(round(x), round(y), d) for x, y, d in struct.iter_unpack('<fff', path)]
+            return RailPath('Zürich-Chur', pts), crc
+    raise ValueError('pilot route')
+
+
 @dataclass(frozen=True)
 class Leg:
     line:int; start:int; end:int; label:str
