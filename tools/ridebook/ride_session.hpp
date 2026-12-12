@@ -2,14 +2,22 @@
 #pragma once
 #include "device_schedule.hpp"
 #include "station_places.hpp"
+#include "rail_kinematics.hpp"
 namespace ridebook {
 // Keys from the most recent measured query. A partial candidate list cannot establish agreement.
 struct CoastKeys {
     static constexpr unsigned Limit=TrainList::Limit;
-    RunKey keys[Limit]{};int rank[Limit]{};unsigned n=0;
+    RunKey keys[Limit]{};int rank[Limit]{},history[Limit]{};unsigned n=0;
+    int gain(RunKey key)const{
+        for(unsigned i=0;i<n;++i)if(sameRun(keys[i],key))return history[i];
+        return 0;
+    }
     void remember(const TrainList& list){
-        n=0;if(list.skipped || list.total!=list.n || list.n>Limit)return;
-        for(unsigned j=0;j<list.n;++j){rank[n]=list.items[j].rank;keys[n++]=list.items[j].key;}
+        if(list.skipped || list.total!=list.n || list.n>Limit){n=0;return;}
+        int retained[Limit];
+        for(unsigned j=0;j<list.n;++j)retained[j]=gain(list.items[j].key);
+        n=list.n;
+        for(unsigned j=0;j<n;++j){rank[j]=list.items[j].rank;keys[j]=list.items[j].key;history[j]=retained[j];}
     }
 };
 // A dated rider observation can start the same trajectory as a rail fix.
@@ -22,16 +30,26 @@ struct StationHint {
     int64_t utcMs=0;uint32_t at=0;
     int64_t clock(uint32_t now)const{return utcMs+int32_t(now-at);}
 };
-// The conditional time peaks and the integrated likelihood belong to one run.
-// This is derived state. The matcher always starts from the measured history.
-struct TimingPeak {float shift=0,sigma=0;};
-struct RunTiming {
-    RunKey key;TimingPeak peak,second;
-    float other=0;int gain=0;unsigned fades=0;
-    bool flipped=false;
+// P(motion | phase, run), P(other phase | run), and the marginal
+// observation likelihood for the dated run. Preserve the completed result
+// while an entrance observation awaits its exit.
+struct PhasePosterior {
+    MotionLaw law[2];
+    float other=0;
+    int gain=0;unsigned fades=0;
+};
+struct RunTiming:PhasePosterior {
+    RunKey key;PhasePosterior completed;
+    uint32_t lastExit=0;
+    bool observed=false;
 };
 struct JointTiming {
     RunTiming runs[CoastKeys::Limit+1]{};unsigned n=0;uint32_t at=0,fix=0;
+    RunTiming* get(RunKey key,float prior){
+        for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];
+        if(n==CoastKeys::Limit+1)return nullptr;
+        auto& r=runs[n++];r={};r.key=key;r.completed.other=prior;return &r;
+    }
     const RunTiming* find(RunKey key)const{
         for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];
         return nullptr;
@@ -50,10 +68,10 @@ struct RideSession {
     RunKey reference()const{return selected.run>=0?selected:static_cast<RunKey>(service);}
     int ranked(RunKey key,int raw)const{
         auto p=joint.find(key);
-        return p && coast.n==service.candidates && raw!=INT32_MAX?raw-p->gain:raw;
+        return coast.n==service.candidates && raw!=INT32_MAX?raw-coast.gain(key)-(p?p->gain:0):raw;
     }
     RunKey suggestion()const{
-        if(!joint.n || !coast.n || coast.n!=service.candidates)return service.guess;
+        if(!coast.n || coast.n!=service.candidates)return service.guess;
         RunKey best;int score=INT32_MAX;
         for(unsigned j=0;j<coast.n;++j){
             int r=ranked(coast.keys[j],coast.rank[j]);
@@ -72,7 +90,7 @@ struct RideSession {
     TrainList choices(const Timetable& tt,uint32_t now,TrainList::Item after={},RunKey wanted={})const{
         auto p=pickerPosition(now);if(!p.utc)return {};
         auto list=tt.match(events,trail,p,service,after,wanted);
-        if(joint.n && list.total==coast.n && list.n==list.total){
+        if(list.total==coast.n && list.n==list.total){
             for(unsigned j=0;j<list.n;++j){auto& item=list.items[j];item.rank=ranked(item.key,item.rank);}
             std::sort(list.items,list.items+list.n,TrainList::before);list.service.guess=suggestion();
         }
@@ -157,7 +175,12 @@ struct RideSession {
             if(!direction && !station && slow)direction=prev.dir;
             position={utc,chain,direction,onLine?0u:station->id,std::max(sigma,coarse)};
         }
-        if(position.utc && joint.n){joint.n=0;++revision;}
+        if(position.utc && joint.n){
+            // A new rail measurement locates us again. Marginalise the old
+            // progress into the identity of each surviving train exactly once.
+            for(unsigned j=0;j<coast.n;++j)if(auto p=joint.find(coast.keys[j]))coast.history[j]+=p->gain;
+            joint.n=0;++revision;
+        }
         Visit closed;meter.fix(now,kmh,place.id,&closed,places?&ev:nullptr);lastAt=now;inGap=false;
         Event prior=events.n?events.items[events.n-1]:Event{};
         // Match the timetable's own provider ID. The archived visit keeps its physical place ID.
@@ -185,7 +208,6 @@ struct RideSession {
     }
     void idle(uint32_t now){if(started && int32_t(now-lastAt)>0 && now-lastAt>(inGap?60000u:rawEpochs?StationEvidence::MaxGap:RideMeter::MaxGap))pause(now);}
     void wake(uint32_t now,uint64_t skipped){
-        if(skipped>=600000 || now-joint.at>=600000)joint.n=0;
         stationWindow={};place={};position={};trail.interrupt();++revision;armedAtSplit=false;if(started){meter.resume(now,skipped);lastAt=now;inGap=true;gate={};}}
     template<class Archive> bool split(uint32_t now,Archive archive){
         if(started && !meter.new_trip(now,archive))return false;

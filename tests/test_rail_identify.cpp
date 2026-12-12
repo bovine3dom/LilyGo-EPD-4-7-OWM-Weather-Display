@@ -89,7 +89,8 @@ static void dense(){
 static void historical(){
     Pack pack({{Express},{Local}},450);auto& tt=pack.tt;Trail t;
     for(int x:{800,1600,2400,3200,4100})t.points[t.n++]={Day+36120+unsigned(x/20),float(x),1};
-    Position latest{Day+36370,5000,1};auto one=tt.match({},{},latest);
+    // At B, the local is on time. The express alone fits the earlier pace.
+    Position latest{Day+36450,5000,1};auto one=tt.match({},{},latest);
     assert(one.total==2 && one.service.guess.run==1); // The latest fix on its own favours the local.
     auto full=tt.match({},t,latest);assert(full.total==2 && full.service.guess.run==0 && full.items[0].key.run==0);
     RideSession s;s.started=true;s.trail=t;s.position=s.compared=latest;s.lastAt=1000;s.lastUtc=latest.utc;s.service=full.service;
@@ -141,7 +142,7 @@ static void departureEvidence(){
     PositionDensity d;
     bank.describe(p.tt,s,motion,motion.at+20000,d);
     assert(d.n==2 && !d.partial && fabsf(d.total-1)<.00001f);
-    assert(d.paths[0].chain==moving.point.chain && d.paths[1].alternate && d.paths[1].platform);
+    assert(d.median()==moving.point.chain && d.paths[1].alternate && d.paths[1].platform);
     assert(fabsf(d.paths[1].mass-moving.departure.waiting)<.00001f);
     DepartureFactors factors;
     departureBelief(q,a.fix,a.mps,a.sigma,motion.paceFrom,0,&s,&factors);
@@ -180,7 +181,7 @@ static void fusedMotion(){
     uint32_t now=a.at+55000;auto local=bank.at(p.tt,s,a,now);
     assert(local.point.ok && local.point.platform && local.point.chain==5000 && local.point.speed==0);
     PositionDensity pair;bank.describe(p.tt,s,a,now,pair);
-    assert(pair.n==2 && pair.paths[0].platform && !pair.paths[1].platform);
+    assert(pair.n==2 && pair.paths[0].platform && !pair.paths[1].platform && local.point.chain==pair.median());
     assert(!local.speedKnown && local.speedSpread>0); // the competing express can be moving
     assert(s.useTrain(p.tt,{1,Date},now));auto express=bank.at(p.tt,s,a,now);
     assert(!express.point.platform && express.point.chain>5000 && express.point.speed>0);
@@ -198,13 +199,14 @@ static void fusedMotion(){
     Pack many(std::vector<Run>(18,{Local}));s={};for(int t=0;t<=20;++t)fix(s,many.tt,t);
     assert(!s.coast.n);s.service.guess={0,Date};auto uncertain=RailFusion{}.at(many.tt,s,a,now);
     assert(uncertain.point.platform && !uncertain.speedKnown);
-    // At 180 km/h, timing uncertainty can span kilometres on a long leg while all modes agree on speed.
+    // At 180 km/h the running-time residual grows from a real speed observation.
+    // The delay of the service is a different variable.
     Pack fast({{Express}});fast.tt.anchors[2].chain=25000;RideSession expressRide;expressRide.started=true;expressRide.selected={0,Date};
     TunnelAnchor entry{{Day+36040,2000,1,0},123,0,0,50};RailFusion expressBank;
     auto cruising=expressBank.at(fast.tt,expressRide,entry,120123);
-    assert(cruising.point.speed==50 && cruising.speedSpread>6 && cruising.positionSpread>2000 && cruising.speedKnown);
+    assert(cruising.point.speed==50 && cruising.speedSpread>6 && cruising.positionSpread>650 && cruising.positionSpread<800 && cruising.speedKnown);
     auto end=expressBank.at(fast.tt,expressRide,entry,800123);
-    assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread>2000 && !innovation(end,25000,6,1,0).ok);
+    assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread==0 && !innovation(end,25000,6,1,0).ok);
 }
 static void timetablePrior(){
     using P=SchedulePrior;
@@ -251,10 +253,11 @@ static void jointPosition(){
     assert(ranked.n==2 && ranked.items[0].key.run==1 && ranked.service.guess.run==1);
     auto fused=bank.at(p.tt,s,a,now);
     PositionDensity d;bank.describe(p.tt,s,a,now,d);
-    assert(fused.fades && d.n>=2 && d.paths[0].key.run==1 && d.paths[0].chain==fused.point.chain);
+    assert(fused.fades && d.n>=2 && d.paths[0].key.run==1 && d.median()==fused.point.chain);
     assert(s.reference().run<0 && s.useTrain(p.tt,express,now));
     auto pin=bank.at(p.tt,s,a,now);
-    assert(pin.point.chain==fused.point.chain && pin.point.delay==fused.point.delay);
+    // Pinning conditions on one service; its median can differ from the mixture.
+    assert(pin.point.chain==d.paths[0].chain && pin.point.delay==fused.point.delay);
     for(int i=0;i<20;++i){
         bank.condition(p.tt,s,a,now,rf,map);
         auto unchanged=bank.at(p.tt,s,a,now);
@@ -267,7 +270,45 @@ static void jointPosition(){
     auto next=a;next.at=now+1000;next.fix.utc+=116;next.fix.chain=6800;
     auto back=bank.at(p.tt,s,next,next.at);
     assert(back.point.chain==next.fix.chain && !back.fades);
-    s.changeLine();assert(!s.joint.n && s.displayTrain().run<0);
+    int gain=s.joint.find(express)->gain;assert(gain>0);
+    s.fix(p.tt,next.at,next.fix.utc,72,6800,6800,0,6,1);
+    assert(!s.joint.n && s.coast.gain(express)==gain);
+    bank.condition(p.tt,s,next,next.at,rf,map);
+    assert(s.coast.gain(express)==gain && !s.joint.find(express)->gain);
+    s.changeLine();assert(!s.joint.n && !s.coast.gain(express) && s.displayTrain().run<0);
+}
+static void kinematics(){
+    // Cross covariance matters. The transition composes across a split
+    // interval and stays positive semidefinite even for subsecond steps.
+    RailCovariance fix{225,4,.64f};
+    for(float t:{.01f,.2f,1.f,10.f,45.f,120.f}){
+        auto one=fix.after(t,3),two=fix.after(.3f*t,3).after(.7f*t,3);
+        assert(fabsf(one.xx-two.xx)<.0001f*one.xx && fabsf(one.xv-two.xv)<.001f);
+        assert(fabsf(one.vv-two.vv)<.00001f && one.xv*one.xv<=one.xx*one.vv);
+        assert(one.xx>RailCovariance({225,0,.64f}).after(t,3).xx);
+    }
+    Pack p({{Express},{Reverse}});
+    for(int dir:{1,-1}){
+        RideSession s;s.started=true;s.selected={dir>0?0:1,Date};
+        TunnelAnchor a{{Day+36100,dir>0?2000.f:8000.f,dir},UINT32_MAX-4000,0,0,20,15};
+        a.speedVar=fix.vv;a.cross=fix.xv;
+        RailFusion bank;
+        for(int dt:{0,1,5,10,20,40,120}){
+            uint32_t now=a.at+1000*dt;
+            auto e=bank.at(p.tt,s,a,now);
+            PositionDensity d;bank.describe(p.tt,s,a,now,d);
+            assert(e.point.ok && d.n==1 && e.point.chain==d.median());
+            assert(fabsf(e.point.chain-a.fix.chain-dir*20*dt)<.01f);
+            auto v=fix.after(dt,3.6f);
+            assert(fabsf(e.positionSpread-sqrtf(v.xx))<.1f);
+            if(dt<=10)assert(e.positionSpread<22);
+            auto bounds=a.reachable(now,dir,false);
+            assert(d.paths[0].low>=bounds.low && d.paths[0].high<=bounds.high);
+            assert(dir>0?d.paths[0].low>=a.fix.chain-60:d.paths[0].high<=a.fix.chain+60);
+            assert(d.probability(-1,10001)==1);
+            if(dir>0)std::printf("Motion t+%d: %.1f m, %.2f m/s; delay spread %.1f s.\n",dt,e.positionSpread,e.speedSpread,e.clockSpread);
+        }
+    }
 }
 static void railDensity(){
     PositionDensity d;
@@ -275,7 +316,16 @@ static void railDensity(){
     assert(fabsf(d.density(1000)-2*d.density(2000))<.00001f && d.density(1500)==0);
     float integral=0;for(int s=0;s<3000;++s)integral+=d.density(float(s));
     assert(fabsf(integral-1)<.001f);
+    // A stopped train is an atom, including on an exact pixel boundary.
+    PositionDensity atom;atom.add({},1000,0,.6f,true);atom.add({},2000,15,.4f,false);
+    assert(atom.median()==1000 && atom.probability(900,1000)==0 && atom.probability(1000,1001)==.6f);
+    assert(atom.below(1000)==0 && atom.below(1000,true)==.6f && atom.below(1500)==.6f);
+    // Many individually small alternatives can place the median far from
+    // the highest peak, even with no mass between the peaks.
+    PositionDensity mix;mix.add({},100,0,.35f,true);
+    for(int j=0;j<30;++j)mix.add({},1000+j,0,.022f,false);
+    assert(mix.median()>=1000 && mix.median()<1030 && !mix.probability(101,1000));
     PositionDensity overlap;overlap.add({},100,50,.5f,false);overlap.add({},150,50,.5f,false);
     assert(overlap.density(125)>overlap.density(100) && overlap.density(125)>overlap.density(150));
 }
-int main(){timetablePrior();jointPosition();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+int main(){kinematics();timetablePrior();jointPosition();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

@@ -19,7 +19,7 @@ struct PositionEvidence {
               const ridebook::TunnelAnchor& live,uint32_t now,const ridebook::RailEstimate& e,
               const char* origin,float marker,bool queried,bool planOnly){
         estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;receiverOnly=false;centre=marker;anchor={};
-        auto& d=density;d.total=0;d.n=0;d.partial=false;
+        auto& d=density;d.clear();
         auto& p=e.point;
         if(queried){
             anchor=ridebook::measuredAnchor(tt,trip,live,now);
@@ -29,7 +29,7 @@ struct PositionEvidence {
                 d.add({},anchor.fix.chain,anchor.sigma,1,false);
             }
         }
-        if(centre<0 && d.n)centre=d.paths[0].chain;
+        if(d.n)centre=d.median();
         dir=p.dir?p.dir:anchor.fix.dir?anchor.fix.dir:1;
     }
 };
@@ -60,12 +60,17 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     }
     if(d.n){
         // Profile on the same axis as the map, with a tick under the current position.
-        float span=50,peak=d.peak();
-        for(unsigned j=0;j<d.n;++j){auto& p=d.paths[j];span=std::max(span,fabsf(p.chain-s.centre)+3*p.sigma);}
+        float span=50;
+        for(unsigned j=0;j<d.n;++j){auto& p=d.paths[j];span=std::max({span,p.high-s.centre,s.centre-p.low});}
         span=ceilf(span/50)*50;
+        float width=span/59,peak=0,bins[119];
         for(int i=-59;i<=59;++i){
-            float rho=d.density(s.centre+s.dir*span*i/59);
-            int h=std::min(66,int(lroundf(66*rho/peak)));if(h)c.box(268+4*i,252-h,4,h);
+            float a=s.centre+(i-.5f)*width;
+            bins[i+59]=d.probability(a,s.centre+(i+.5f)*width);
+            peak=std::max(peak,bins[i+59]);
+        }
+        for(int i=-59;i<=59;++i){
+            int h=peak>0?int(lroundf(66*bins[59+s.dir*i]/peak)):0;if(h)c.box(268+4*i,252-h,4,h);
         }
         c.box(32,252,476,2);c.box(269,254,2,7);
         ink.line(264,16,"-%.0f m",span);c.text(246,264,16,"Centre");
@@ -94,7 +99,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         ink.line(550,16,"Speed %s   /   fix spread %.0f m   /   %u events",speed,a.sigma,trip.events.n);
     }else{
         ink.line(518,24,"%s",e.fades?"Timetable + reception":s.clockOnly?"Timetable only":"Waiting for a timed rail fix");
-        if(s.clockOnly)ink.line(550,16,"Time spread %.0f s   /   position floor 120 m",e.clockSpread);
+        if(s.clockOnly)ink.line(550,16,"Time spread %.0f s",e.clockSpread);
     }
     c.box(32,582,476,1);
     if(trip.selected.run>=0)ink.line(596,16,"TIMETABLE   /   selected train: %.24s",label(key));

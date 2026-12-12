@@ -159,7 +159,8 @@ int main(int argc,char** argv){
     cold.started=true;
     ridebook::TunnelAnchor fresh{{uint32_t(br.dep(b)+31),br.stop(b).chain+10,1},tick+31000,0,0,4,6};
     auto fixed=bank.at(tt,cold,fresh,fresh.at);
-    assert(fixed.point.chain==fresh.fix.chain && fixed.positionSpread==fresh.sigma);
+    // The leg starts only 10 m behind this fix: the lower tail ends at the platform.
+    assert(fixed.point.chain==fresh.fix.chain && fixed.positionSpread>5 && fixed.positionSpread<=fresh.sigma);
     cold.changeLine();assert(!cold.fromCall());
     // A cross-border train must keep its own identity through the turn at Bern.
     // Test the directed no-fix picker after both the origin and a later call.
@@ -174,6 +175,32 @@ int main(int argc,char** argv){
         auto plan=service.plan(select->key);assert(plan.n==6 && plan.dep(0)==ice);
         assert(plan.stop(4).id==8507000 && plan.dep(4)-plan.arr(4)==480);
         if(site==interlaken){
+            // The real ICE 100 stop at Spiez has equal GTFS times. Project
+            // both an on-time approach and the recorded +131 s scenario.
+            float west=plan.stop(1).chain,spiez=plan.stop(2).chain;
+            float mean=(spiez-west)/(plan.arr(2)-plan.dep(1));
+            assert(plan.arr(2)==plan.dep(2) && plan.dep(2)==ice+24*60);
+            for(int lag:{0,131}){
+                uint32_t first=uint32_t(plan.dep(1)+480);
+                ridebook::TunnelAnchor entry{{first,west+(480-lag)*mean,1},tick,0,0,mean,15};
+                ridebook::RideSession train;train.started=true;train.selected=select->key;
+                ridebook::RailFusion model;
+                for(int seconds:{-60,-10,-1,0,10,60,130,165,240}){
+                    uint32_t at=tick+uint32_t((plan.dep(2)-first+seconds)*1000);
+                    auto e=model.at(service,train,entry,at);
+                    ridebook::PositionDensity p;model.describe(service,train,entry,at,p);
+                    assert(e.point.ok && p.n==1 && p.median()==e.point.chain);
+                    assert(p.below(e.point.chain)<=.5001f && p.below(e.point.chain,true)>=.4999f);
+                    float incoming=p.below(spiez),departed=1-p.below(spiez,true);
+                    if(seconds<=0)assert(departed==0 && p.paths[0].high<=spiez);
+                    if(!lag && seconds==-10)assert(incoming>.5f && incoming<.9f);
+                    if(!seconds && !lag)assert(e.point.chain==spiez);
+                    if(seconds==240)assert(departed>.5f && e.point.chain>spiez);
+                    if(seconds==-10 || seconds==0 || seconds==165)
+                        std::printf("Spiez lag %d t%+d: approach %.4f, platform %.4f, departed %.4f, median %+.1f m\n",
+                            lag,seconds,incoming,1-incoming-departed,departed,e.point.chain-spiez);
+                }
+            }
             // A verified railway and a NEW receiver point, 188 m to one side.
             // The marker is deliberately 30 m behind. It must not be used as GPS.
             auto course=lines.pose(select->line,plan.stop(1).chain+3000,1,16,field::Coasting);

@@ -65,13 +65,13 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
         out.paceZ=(doppler-f.scheduleMps)/hypotf(std::max(2.f,.18f*f.scheduleMps),1.f);}
     return out;
 }
-// A small bank of conditional trajectories on ONE measured line. A candidate is a whole dated train,
-// including running and platform phases. Keep the representative on one actual path through a station.
+// One conditional distribution per dated train and departure phase.
+// The motion coordinate z is shared across observations on a trajectory.
+// An RF update reweights the same cells that a map query projects.
 class RailFusion {
     struct Mode {
-        RunKey key;DelayState lag;DepartureBelief departure;RunTiming timing;
-        float weight=0,pace=NAN,within=-1,otherWidth=-1;bool signalStop=false;
-        float other()const{return timing.fades?timing.other:departure.alternative();}
+        RunKey key;DelayState lag;DepartureBelief departure;
+        float weight=0,pace=NAN,cruise=0;bool signalStop=false;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             return sqrtf((lag.at?lag.variance+DelayState::Drift*(a.fix.utc-lag.at):900.f)+DelayState::Drift*(age*.001f));
         }
@@ -79,101 +79,128 @@ class RailFusion {
     Mode modes[CoastKeys::Limit]{};
     uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{};
     StationHint hint;bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
+    PositionDensity posterior;
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
         Mode m;m.key=key;if(!a.fix.utc)return m;
         m.lag.fit(q,ride,a);m.pace=legPace(q,a);
         m.departure=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&ride);
         m.signalStop=!m.departure.held() && a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
-        for(unsigned i=0;m.signalStop && i<q.n;++i)
+        for(unsigned i=0;i<q.n;++i){
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)m.signalStop=false;
+            if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1))
+                m.cruise=fabsf(q.stop(i).chain-q.stop(i-1).chain)/float(q.arr(i)-q.dep(i-1));
+        }
         return m;
     }
+    // Predict once for this time, then project the cells through running,
+    // braking, waiting and departure. All paths use the actual UTC.
+    struct Motion {
+        float rate=0,correlated=0,independent=0;
+        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now){
+            if(!a.fix.utc)return;
+            float age=(now-a.at)*.001f,cruise=std::max(2.f,.18f*m.cruise);
+            if(std::isfinite(m.pace))cruise=hypotf(cruise,.5f*fabsf(m.pace-m.cruise)*std::max(0.f,1-age/180));
+            auto p=a.covariance(cruise).after(age,cruise);
+            float sigma=sqrtf(std::max(.01f,p.xx));
+            float travel=LegSpeed(m.cruise,a.mps,m.pace).at(age).metres;
+            rate=std::max(0.f,sigma-a.sigma)/std::max(1.f,travel);
+            correlated=p.xv/sigma;independent=std::max(0.f,p.vv-correlated*correlated);
+        }
+    };
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
-                               uint32_t now,bool alternate,float advance){
+                               uint32_t now,bool alternate,float z,const Motion& move){
+        if(!a.fix.utc){
+            auto h=hint;h.lag-=int(lroundf(z*30));
+            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h);
+        }
         float lag=m.lag.at?m.lag.seconds:NAN;
-        if(!a.fix.utc)return forecastPhase(q,a,now,lag,NAN,-1,false,advance,&hint);
         bool waitHere=m.departure.held()!=alternate;
-        if(!m.signalStop || waitHere)return forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,advance);
-        // A measured stand between calls has an unknown release time. E[min(hold,t)] for an
-        // exponential hold is tau*(1-exp(-t/tau)). The derivative gives the moving probability.
-        float age=(now-a.at)*.001f,moving=-expm1f(-age/90.f),wait=90.f*moving;
-        auto start=a;start.mps=NAN;auto f=forecastPhase(q,start,now-uint32_t(std::min(float(now-a.at),wait*1000)),lag,NAN,m.departure.call,false,advance);
-        f.blend=false;f.speed*=moving;f.delay+=int(lroundf(wait));return f;
-    }
-    Forecast phase(const Timetable& tt,unsigned j,const TunnelAnchor& a,uint32_t now,bool alternate=false,float advance=0)const{
-        auto& m=modes[j];auto& r=m.timing;
-        float delay=alternate?r.second.shift:r.peak.shift;
-        if(a.fix.utc)delay=std::min(delay,(now-a.at)*.001f);
-        bool otherPhase=m.departure.alternative()>.0001f && (alternate!=r.flipped);
-        auto f=trajectory(tt.plan(m.key),m,hint,a,now-int32_t(lroundf(delay*1000)),otherPhase,std::max(0.f,advance-delay));
-        if(f.ok)f.delay+=int(lroundf(delay));
+        float rate=std::clamp(1+z*move.rate,.02f,3.f),offset=waitHere?0:z*a.sigma;
+        Forecast f;
+        if(!m.signalStop || waitHere){
+            f=forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,offset,nullptr,rate);
+        }else{
+            // After a measured stand between stations, marginalise a signal
+            // hold with a 90 s mean. Some paths have yet to start moving.
+            float wait=-90*logf(std::max(.00001f,.5f*erfcf(-z*.70710678f)));
+            uint32_t ms=std::min(now-a.at,uint32_t(wait*1000));
+            auto start=a;start.mps=NAN;
+            f=forecastPhase(q,start,now-ms,lag,NAN,m.departure.call,false,offset,nullptr,rate);
+            f.blend=false;if(ms==now-a.at)f.speed=0;
+            f.delay+=int(lroundf(wait));
+        }
+        if(f.ok)f.chain=a.reachable(now,f.dir,waitHere).limit(f.chain);
         return f;
     }
+    static void conditionPhase(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
+                               PhasePosterior& state,const Fade& e,const RailPortals& map,int line){
+        Motion enter(m,a,e.entry),exit(m,a,e.exit);
+        auto update=[&](unsigned other){
+            return PortalFactor::update(state.law[other],e,map,line,[&](uint32_t t,float z){
+                return trajectory(q,m,hint,a,t,other,z,t==e.entry?enter:exit);
+            });
+        };
+        // Bayes: weight each path by its observation likelihood and sum
+        // over progress, then phase. Carry the train marginal in log space.
+        float main=(1-state.other)*update(0);
+        float other=state.other>0?state.other*update(1):0;
+        float evidence=main+other;
+        state.other=other/evidence;
+        state.gain+=int(lroundf(600.f*logf(evidence)));
+        if(evidence>1.005f)++state.fades;
+    }
+    static const PhasePosterior& conditional(const RideSession& ride,const Mode& m,const TunnelAnchor& a,PhasePosterior& base){
+        if(ride.joint.fix==a.fix.utc)if(auto p=ride.joint.find(m.key))return *p;
+        base.other=m.departure.alternative();return base;
+    }
 public:
-    // One joint update per receiver observation. Rebuild the likelihood from
-    // raw timing brackets, never from a previous best train or displayed point.
+    void reset(){built=cached=false;n=0;posterior.clear();}
     static void condition(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
                           const RailRadio& rf,const RailPortals& map){
         auto a=measuredAnchor(tt,ride,live,now);
-        auto& post=ride.joint;unsigned old=post.n;post.n=0;post.at=now;post.fix=a.fix.utc;
+        auto& post=ride.joint;
+        if(post.fix!=a.fix.utc)post.n=0;
+        post.at=now;post.fix=a.fix.utc;
         auto fit=[&](RunKey key){
-            if(key.run<0 || post.find(key))return;
+            if(key.run<0)return;
             auto q=tt.plan(key);if(!q.n || q.typical)return;
             auto m=prior(key,q,ride,a);
-            float alt=m.departure.alternative();
-            uint32_t age=a.fix.utc?now-a.at:UINT32_MAX;
-            float sigma=m.spread(a,a.fix.utc?age:0);
-            auto compare=[&](bool other){
-                return PortalFactor::fit(rf,map,now,age,sigma,alt<=.0001f,[&](uint32_t t,float advance){
-                    return trajectory(q,m,ride.hint,a,t,other,advance);
-                });
-            };
-            auto r=compare(false);
-            RunTiming x;x.key=key;x.peak=r.main;x.fades=r.fades;
-            float sum=r.evidence;
-            if(alt>.0001f){
-                auto s=compare(true);x.second=s.main;x.fades=std::max(x.fades,s.fades);
-                sum=(1-alt)*r.evidence+alt*s.evidence;
-                x.other=alt*s.evidence/sum;
-                if(x.other>.5f){x.other=1-x.other;x.flipped=true;std::swap(x.peak,x.second);}
-            }else{x.second=r.other;x.other=r.tail;}
-            if(!x.fades)return;
-            // Integrate over position to rank trains. Retain the conditional
-            // peaks above to render position, even with a known train number.
-            x.gain=int(lroundf(600.f*logf(sum)));post.runs[post.n++]=x;
+            auto x=post.get(key,m.departure.alternative());if(!x)return;
+            // Each completed entrance/exit pair makes one update. Rebuild a
+            // partial fade from the last completed state as its bracket grows.
+            static_cast<PhasePosterior&>(*x)=x->completed;
+            for(unsigned j=0;j<rf.count();++j){
+                auto& e=rf.event(j);
+                if((a.fix.utc && now-e.entry>now-a.at) || (x->observed && int32_t(e.entry-x->lastExit)<=0))continue;
+                conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line());
+                if(e.complete){x->completed=*x;x->observed=true;x->lastExit=e.exit;}
+            }
         };
-        if(rf.count()){
+        if(rf.count() || post.n){
             if(a.fix.utc && ride.started){
                 for(unsigned j=0;j<ride.coast.n;++j)fit(ride.coast.keys[j]);
                 if(!ride.coast.n)fit(ride.service.guess);
-                fit(ride.reference());
+                if(!post.find(ride.reference()))fit(ride.reference());
             }else if(ride.fromCall() && ride.hint.line==rf.line())fit(ride.selected);
         }
-        if(post.n || old)++ride.revision;
+        if(post.n)++ride.revision;
     }
-    // Inspect the same paths and weights that produced the uncertainty envelope.
-    // A redraw or debug query leaves the model and the measured ride untouched.
+    // Copy the actual distribution for this frame. A stale query gives no
+    // data, so a new selection cannot display the preceding service's band.
     void describe(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now,PositionDensity& out)const{
-        if(!cached || !n || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt ||
+        out.clear();
+        if(!cached || !n || checked!=now || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt ||
            (!a.fix.utc && !hint.utcMs) || a.fix.utc!=anchorUtc || !sameRun(held,ride.displayTrain()))return;
-        out.partial=partial;
-        for(unsigned j=0;j<n;++j){
-            auto& m=modes[j];if(m.within<0)continue;
-            auto p=phase(tt,j,a,now);if(!p.ok)continue;
-            float other=m.other();
-            if(other>.0001f){
-                auto alt=phase(tt,j,a,now,true);
-                if(alt.ok)out.add(m.key,alt.chain,m.otherWidth,m.weight*other,alt.platform,true);
-                else other=0;
-            }else other=0;
-            out.add(m.key,p.chain,m.within,m.weight*(1-other),p.platform);
-        }
+        out=posterior;
     }
-    // Read the current representative trajectory at a later tick. Keep the live cache and observations intact.
     Forecast ahead(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now,uint32_t ms)const{
         if(!cached || !envelope.point.ok || !n || winner>=n || tt.tag!=tag || ride.revision!=revision)return {};
         auto a=measuredAnchor(tt,ride,live,now);if(a.at!=anchorAt || a.fix.utc!=anchorUtc)return {};
-        auto p=phase(tt,winner,a,now+ms);if(ride.displayTrain().run<0)p.next=-1;return p;
+        auto& m=modes[winner];PhasePosterior base;auto& state=conditional(ride,m,a,base);
+        bool other=state.other>.5f;
+        auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law[other].median(),Motion(m,a,now+ms));
+        if(ride.displayTrain().run<0)p.next=-1;
+        return p;
     }
     RailEstimate at(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now){
         auto a=measuredAnchor(tt,ride,live,now);
@@ -192,71 +219,64 @@ public:
             for(unsigned j=0;j<n;++j){
                 auto key=ref.run>=0 || partial?display:c.keys[j];
                 auto& m=modes[j];m=prior(key,tt.plan(key),ride,a);
-                if(ride.joint.fix==a.fix.utc)if(auto p=ride.joint.find(key))m.timing=*p;
                 float diff=ref.run>=0 || partial?0:float(ride.ranked(key,c.rank[j]))-float(bestRank);
-                m.weight=expf(-std::clamp(diff/600.f,0.f,12.f));
+                m.weight=expf(-diff/600.f);
             }
         }
         if(!n)return {};
-        if(!cached || now-checked>=1000){
-            checked=now;cached=true;envelope={};float weight=0,best=-1,ps=0,vs=0,clock=0;
-            Forecast centre[CoastKeys::Limit];float posVar[CoastKeys::Limit],speedVar[CoastKeys::Limit];bool ended[CoastKeys::Limit]{},motionClear=!partial;
-            const uint32_t age=start?0:now-a.at;
-            for(unsigned j=0;j<n;++j){auto& m=modes[j];const auto q=tt.plan(m.key);auto& f=centre[j];m.within=-1;f=phase(tt,j,a,now);
-                if(!f.ok){if(sameRun(m.key,display))return {};motionClear=false;continue;}
-                float sigma=m.spread(a,age);
-                if(m.signalStop){float released=-expm1f(-float(age)/90000.f);sigma=hypotf(sigma,90*released);
-                    if(m.weight>.15f && released>.08f && released<.92f)motionClear=false;}
-                if(m.timing.peak.sigma>0)sigma=m.timing.peak.sigma;
-                uint32_t dt=uint32_t(start?1000.f*sigma:std::min(float(age),1000.f*sigma));
-                auto lo=phase(tt,j,a,now-dt),hi=phase(tt,j,a,now+dt,false,dt/1000.f);
-                if(!lo.ok || !hi.ok){lo=hi=f;motionClear=false;}
-                float ds=.5f*fabsf(hi.chain-lo.chain),dv=std::max(fabsf(f.speed-lo.speed),fabsf(f.speed-hi.speed));
-                float sec=age*.001f,runSigma=std::max(2.f,.18f*f.scheduleMps);
-                // A sustained mismatch makes the release time of a restriction uncertain.
-                if(!f.platform && std::isfinite(m.pace))runSigma=hypotf(runSigma,.5f*fabsf(m.pace-f.scheduleMps)*std::max(0.f,1-sec/180));
-                float runningNoise=f.platform?0:runSigma*std::min(1.f,sec/30);
-                float spread=runningNoise*std::min(sec,90.f);
-                posVar[j]=ds*ds+(start?120.f*120.f:a.sigma*a.sigma)+spread*spread;speedVar[j]=dv*dv+runningNoise*runningNoise+1;weight+=m.weight;clock+=m.weight*sigma;
-                m.within=sqrtf(posVar[j]);
-                // Spread about the displayed path. The other phase can stay plausible after the
-                // published departure, even when both trajectories now predict a moving train.
-                float other=m.other();m.otherWidth=m.within;
-                if(other>.0001f){
-                    auto alt=phase(tt,j,a,now,true);
-                    if(alt.ok){
-                        float dx=f.chain-alt.chain,v=f.speed-alt.speed;
-                        if(m.timing.fades){
-                            float altSigma=m.timing.second.sigma>0?m.timing.second.sigma:m.spread(a,age);
-                            m.otherWidth=hypotf(hypotf(start?120.f:a.sigma,spread),altSigma*alt.speed);
-                        }
-                        posVar[j]+=other*(dx*dx+m.otherWidth*m.otherWidth-posVar[j]);speedVar[j]+=other*v*v;
-                        if(m.weight*other>.15f && f.platform!=alt.platform)motionClear=false;
-                    }
+        if(cached && checked==now)return envelope;
+        checked=now;cached=true;envelope={};posterior.clear();posterior.partial=partial;
+        float best=-1,clock=0,v1=0,v2=0,stopped=0;
+        for(unsigned j=0;j<n;++j){
+            auto& m=modes[j];auto q=tt.plan(m.key);Motion move(m,a,now);
+            PhasePosterior base;auto& state=conditional(ride,m,a,base);
+            for(unsigned alt=0;alt<2;++alt){
+                float weight=m.weight*(alt?state.other:1-state.other);if(!(weight>0))continue;
+                auto& law=state.law[alt];
+                auto path=[&](float z){return trajectory(q,m,hint,a,now,alt,z,move);};
+                auto f=path(law.median());
+                if(!f.ok){posterior.partial=true;continue;}
+                bool preferred=display.run>=0?sameRun(display,m.key) && (alt==unsigned(state.other>.5f)):weight>best;
+                if(preferred){
+                    best=weight;winner=j;envelope.point=f;envelope.departure=m.departure;
+                    if(m.departure.call>=0)envelope.departure.waiting=m.departure.held()?1-state.other:state.other;
+                    envelope.fades=state.fades;envelope.shift=state.fades?float(f.delay-path(0).delay):0;
+                    envelope.measuredLag=m.lag.at?m.lag.seconds:NAN;
+                    envelope.pastEnd=f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
+                        !start && int64_t(a.fix.utc)+(now-a.at)/1000>q.arr(q.n-1)+f.delay+120;
                 }
-                if(sameRun(m.key,display) || (display.run<0 && best<m.weight)){winner=j;best=m.weight;}
-                if(f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
-                    !start && int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120){motionClear=false;ended[j]=true;
-                    // The timetable path ends here. The train could have continued into another section.
-                    float beyond=float(int64_t(a.fix.utc)+age/1000-q.arr(q.n-1)-f.delay-120)*12;posVar[j]+=beyond*beyond;m.within=hypotf(m.within,beyond);}
-                if(m.weight>.15f && (lo.platform!=hi.platform || f.platform!=lo.platform))motionClear=false;
+                float x[MotionLaw::Cells+1],previous=0;bool wasStopped=false;
+                for(int i=0;i<=MotionLaw::Cells;++i){
+                    float z=MotionLaw::z(i);
+                    auto sample=path(z);if(!sample.ok)sample=f;
+                    x[i]=sample.chain;
+                    // Ordered support, including flat stretches at stations.
+                    if(i && (x[i]-x[i-1])*f.dir<0)x[i]=x[i-1];
+                    float v=sample.speed;
+                    if(f.blend && sample.blend)v=std::max(0.f,f.speed+move.correlated*(z-law.median()));
+                    if(i){
+                        float w=weight*law.mass(i-1);
+                        v1+=w*(previous+v)/2;
+                        v2+=w*((previous*previous+previous*v+v*v)/3+(sample.blend?move.independent:0));
+                        stopped+=w*.5f*(int(wasStopped)+int(v<.5f));
+                    }
+                    previous=v;wasStopped=v<.5f;
+                }
+                posterior.project(m.key,x,law,weight,f.dir,f.platform,alt);
+                clock+=weight*m.spread(a,start?0:now-a.at);
             }
-            if(best<0 || !weight)return {};
-            for(unsigned j=0;j<n;++j){if(!centre[j].ok)continue;
-                float ds=centre[j].chain-centre[winner].chain,dv=centre[j].speed-centre[winner].speed;
-                if(display.run<0 && (fabsf(ds)>75 || fabsf(dv)>2.5f || centre[j].platform!=centre[winner].platform))return {};
-                ps+=modes[j].weight*(ds*ds+posVar[j]);vs+=modes[j].weight*(dv*dv+speedVar[j]);
-                if(modes[j].weight>.15f && centre[j].platform!=centre[winner].platform)motionClear=false;}
-            envelope={centre[winner],sqrtf(ps/weight),sqrtf(vs/weight),clock/weight,false};
-            envelope.pastEnd=ended[winner];envelope.departure=modes[winner].departure;
-            envelope.fades=modes[winner].timing.fades;envelope.shift=modes[winner].timing.peak.shift;
-            if(modes[winner].lag.at)envelope.measuredLag=modes[winner].lag.seconds;
-            envelope.speedKnown=motionClear && envelope.speedSpread<=std::max(6.f,.30f*centre[winner].speed);
-            // A broad position on one long running leg can still have a useful speed.
         }
-        auto result=envelope;
-        if(result.point.ok){result.point=phase(tt,winner,a,now);if(display.run<0)result.point.next=-1;}
-        return result;
+        if(best<0 || !posterior.total){envelope={};return envelope;}
+        auto& f=envelope.point;
+        f.chain=posterior.median();
+        if(display.run<0)f.next=-1;
+        envelope.positionSpread=posterior.spread(f.chain);
+        envelope.clockSpread=clock/posterior.total;
+        envelope.speedSpread=sqrtf(std::max(0.f,(v2-2*f.speed*v1)/posterior.total+f.speed*f.speed));
+        float hold=stopped/posterior.total;
+        envelope.speedKnown=!posterior.partial && !envelope.pastEnd && (hold<.15f || hold>.85f) &&
+            envelope.speedSpread<=std::max(6.f,.30f*f.speed);
+        return envelope;
     }
 };
 }

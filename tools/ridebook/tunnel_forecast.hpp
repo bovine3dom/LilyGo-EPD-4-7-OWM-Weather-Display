@@ -2,9 +2,20 @@
 #pragma once
 #include "rail_belief.hpp"
 #include "leg_speed.hpp"
+#include "rail_kinematics.hpp"
 namespace ridebook {
 // Only receiver measurements create anchors. Forecasts are for the display.
-struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=NAN,sigma=12;Position paceFrom{};};
+struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=NAN,sigma=12;Position paceFrom{};
+    float cross=0,speedVar=1;
+    RailCovariance covariance(float cruiseSigma)const{
+        return {sigma*sigma,cross,std::isfinite(mps)?speedVar:std::max(speedVar,cruiseSigma*cruiseSigma)};
+    }
+    RailWindow reachable(uint32_t now,int dir,bool waiting)const{
+        if(!fix.utc)return {};
+        return RailWindow::reachable(fix.chain,dir,(now-at)*.001f,waiting?0.f:mps,
+                                     std::max(sigma,1.f),sqrtf(speedVar));
+    }
+};
 // Keep a real earlier position from the same uninterrupted run of fixes. Gaps, duplicates and
 // station clusters supply no running pace. Snapshot it before the recorder goes idle.
 inline Position paceOrigin(const Trail& trail,Position p){
@@ -29,7 +40,7 @@ inline int dwell(const RunPlan& q,unsigned i){
 }
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
-                              int start,bool waiting,float advance=0,const StationHint* hint=nullptr){
+                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -51,6 +62,12 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         if(dir*(s-q.stop(j).chain)>=0)i=j;
     }
     if(i<0 || (start<0 && a.mps<1 && !platform) || (a.fix.stationOnly && !platform))return out;
+    if(offset && !platform && unsigned(i)<end){
+        // Perturb the actual anchor on its leg. A tail that reaches a call
+        // enters that call, including its dwell and departure constraint.
+        float along=dir*(s-q.stop(i).chain)+offset;
+        s=q.stop(i).chain+dir*std::clamp(along,0.f,dir*(q.stop(i+1).chain-q.stop(i).chain));
+    }
     float used=0;
     bool firstLeg=true;
     auto arrival=[&](unsigned next,float eta){
@@ -71,10 +88,10 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                 float expected=float(q.dep(i)-a.fix.utc)+(std::isfinite(lag)?lag:0);
                 remaining=std::clamp(expected,0.f,length);
             }
-            // The fast side of the timing envelope advances the train, while UTC stays fixed.
-            auto rule=departureRule(q,i);
-            float guard=t-advance<rule.utc-origin?advance:0;
-            remaining=std::max(remaining,rule.remaining(origin,used-guard));
+            // All paths have the same wall clock. A fast run can arrive
+            // earlier and wait longer. Only a measured exit can start the
+            // already-departed alternative before a published departure.
+            remaining=std::max(remaining,departureRule(q,i).remaining(origin,used));
             if(t<used+remaining){arrival(i+1,used+remaining+float(q.arr(i+1)-q.dep(i)));return out;}
             used+=remaining;platform=false;
         }
@@ -82,10 +99,11 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         auto runtime=q.arr(i+1)-q.dep(i);
         if(!(span>0) || runtime<=0 || ((q.flags(i)|q.flags(i+1))&1))return {};
         float mean=span/float(runtime);bool anchored=firstLeg && !launch;
-        LegSpeed running(mean,a.mps,pace);float dur=anchored?running.timeTo(distance):float(runtime);
+        LegSpeed running(mean,a.mps,pace);float dur=(anchored?running.timeTo(distance):float(runtime))/rate;
         firstLeg=false;
         if(t<used+dur){
-            float dt=t-used;auto p=anchored?running.at(dt):fullLeg(distance,dur,dt,launch,!(q.flags(i+1)&2));
+            float dt=t-used;auto p=anchored?running.at(dt*rate):fullLeg(distance,dur,dt,launch,!(q.flags(i+1)&2));
+            if(anchored)p.mps*=rate;
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
             out.speed=p.mps;out.scheduleMps=anchored?mean:p.mps;
             if(anchored){

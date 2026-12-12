@@ -208,9 +208,9 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     ridebook::RailFusion::condition(timetable,trip,anchor,now,radioTrack,portals);
     if(radioTrack.count()){
         auto key=trip.displayTrain();auto p=trip.joint.find(key);
-        Serial.printf("BELIEF RF fades=%u inside=%d train=%s supported=%u shift_s=%.1f sigma_s=%.1f other=%.3f\n",
+        Serial.printf("BELIEF RF fades=%u inside=%d train=%s supported=%u log_gain=%.3f other=%.3f\n",
             radioTrack.count(),radioTrack.inside(),key.run<0?"--":timetable.label(key.run),
-            p?p->fades:0,p?p->peak.shift:0,p?p->peak.sigma:0,p?p->other:0);
+            p?p->fades:0,p?p->gain/600.f:0,p?p->other:0);
     }
 }
 #include "card_device.inc"
@@ -235,13 +235,14 @@ MapEstimate positionAt(uint32_t now){
         {e.queried=true;e.train=railFusion.at(timetable,trip,anchor,now);}
     auto& f=e.train.point;
     if(!hasFix && !f.ok)return {};
-    if(gap && f.ok){e.loc={f.chain,f.dir,0};e.pose=region?regions.pose(regions.active(),f.chain,f.dir,f.speed,field::Coasting):
+    // A live fix and an outage use the same posterior median. Retain the
+    // graph fallback when this observation belongs to a different railway.
+    bool onService=f.ok && (gap || (anchor.fix.utc && now-anchor.at<=3000 && live.s>=0 && live.lateral2<=400*400));
+    if(onService){e.loc={f.chain,f.dir,0};e.pose=region?regions.pose(regions.active(),f.chain,f.dir,f.speed,field::Coasting):
             book.routePose(f.chain,f.dir,f.speed,field::Coasting);
         e.scheduleOnly=fromCall;e.visible=true;e.speedKnown=e.train.speedKnown;
-        e.source=e.train.fades?"rail + signal":fromCall?"rider-schedule":e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
-        if(fromCall)return e;
-    }else if(!gap && f.ok && e.train.speedKnown && measuredSpeed.kmh(now)<0 && live.s>=0 && live.lateral2<=100*100 && e.pose.edge>=0){
-        e.pose.v=f.speed;e.speedKnown=true;e.source="fix+run-speed";
+        e.source=!gap?"rail + fix":e.train.fades?"rail + signal":fromCall?"rider-schedule":e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
+        return e;
     }else if(gap && region && !seat.independent() && !seat.atStation()){auto c=motion.predict(regions.active(),now,regions.length(regions.active()));
         if(c.ok){e.pose=regions.pose(regions.active(),c.chain,c.dir,c.speed,c.speedKnown?field::Coasting:field::Stale);
             e.loc={c.chain,c.dir,0};e.source=c.speedKnown?"line-coast":"held";e.speedKnown=c.speedKnown;}}
@@ -499,7 +500,7 @@ void clearSource(uint32_t now){
 #ifdef H752_GNSS_LAB
     if(rail)interruptReceiverLab(now);
 #endif
-    through.n=0;tracker.reset();netTracker.reset();seat={};anchor={};radioTrack={};railFusion={};motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
+    through.n=0;tracker.reset();netTracker.reset();seat={};anchor={};radioTrack={};railFusion.reset();motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
     probe={};picker={};sightings={};contender={};junctionAt=junctionUtc=0;junctionCount=-1;sky={};rxProbe.reset();lastRxQuality=-1;strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
     hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
     current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();
@@ -544,7 +545,7 @@ void splitTrip(uint32_t now){
     bool had=trip.started;
     bool ok=trip.split(now,archiveRide);
     if(ok){if(cardRide && !replay.active())cardRide->reset();
-        flightEvent(now,5);through.n=0;rideEpochs={};probe={};anchor={};radioTrack={};railFusion={};strip.reset();
+        flightEvent(now,5);through.n=0;rideEpochs={};probe={};anchor={};radioTrack={};railFusion.reset();strip.reset();
         sightings.split(now);picker={};contender={};junctionAt=0;junctionUtc=sightings.last.utc;junctionCount=-1;motion={};seat={};}
     nav.saved(ok,had);Serial.printf("RIDE split=%s had_readings=%d\n",ok?"ok":"failed",had);
 }
@@ -570,7 +571,7 @@ bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     auto& sight=sightings.last;trip.changeLine();trip.events=q.events;trip.trail=q.trail;trip.compared=q.p;
     if(!trip.inGap && trip.lastAt==sight.tick && now-sight.tick<=ridebook::RideMeter::MaxGap)trip.position=q.p;
     trip.service=list.service;trip.coast.remember(list);trip.searchAt=now;if(manual)trip.selected=key;
-    anchor={q.p,sight.tick,0,0,sight.kmh/3.6f,sight.sigma};radioTrack={};railFusion={};motion={};strip.reset();
+    anchor={q.p,sight.tick,0,0,sight.kmh/3.6f,sight.sigma};radioTrack={};railFusion.reset();motion={};strip.reset();
     live=badge::JunctionLog::locate(regions,book,train.line,sight);
     if(train.line>=0)motion.observe(train.line,live.s,live.lateral2,q.p.dir,sight.kmh/3.6f,std::isfinite(sight.kmh),sight.tick);
     through.n=0;lineVotes=0;pendingLine=-3;if(!detached)redraw=true;
@@ -841,6 +842,7 @@ void accept(const badge::NavFix& r,uint32_t now){
     auto reading=badge::rideReading(r,now,raw,observation,regions.active());reading.course=unit;
     if(regional && !reading.aligned && supported.line==regions.active())
         reading.coarse=sqrtf(observation.lateral2+r.sigma*r.sigma);
+    if(netTrack)reading.filtered(netTracker,matched);else reading.filtered(tracker,matched);
     rideEpochs.push(reading,recordRide);
     probe.note(now);
     if(!hasFix || loc.dir==live.dir){reverseCount=0;}

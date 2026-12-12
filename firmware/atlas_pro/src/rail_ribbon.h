@@ -9,8 +9,9 @@ namespace badge {
 template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,const Page& page,
         const LabelFrames& labels,bool detached,int rows,const ridebook::PositionDensity& d,float length,Project project){
     std::memcpy(dst,clean,field::Plane);
-    float peak=d.peak();
-    if(!(peak>0) || !(length>0) || !(page.scale>0))return 0;
+    if(!(length>0) || !(page.scale>0))return 0;
+    float pixel=page.scale,peak=d.peak(pixel);
+    if(!(peak>0))return 0;
     CardInk c{dst,{}};SheetInk ink{c};
     unsigned strokes=0,n=0;
     struct Slice {field::V xy,v;int width;} slices[96];
@@ -24,16 +25,16 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         }
         n=0;
     };
-    // Visit the union of the four-sigma intervals once. Jump over empty stretches,
+    // Visit the union of the supported pixels once. Jump over empty stretches,
     // including the off-screen part of a long approach. Bound the work on winding lines.
     float left=0;
     while(left<length){
         float a=length,b=left;
         for(unsigned i=0;i<d.n;++i){auto& p=d.paths[i];
-            if(p.chain+4*p.sigma>left)a=std::min(a,std::max(left,p.chain-4*p.sigma));}
+            if(p.high+.5f*pixel>left)a=std::min(a,std::max(left,p.low-.5f*pixel));}
         if(a>=length)break;
         for(unsigned i=0;i<d.n;++i){auto& p=d.paths[i];
-            if(p.chain-4*p.sigma<=a)b=std::max(b,std::min(length,p.chain+4*p.sigma));}
+            if(p.low-.5f*pixel<=a)b=std::max(b,std::min(length,p.high+.5f*pixel));}
         if(b<=left)break;
         float step=std::min(page.scale*.85f,(b-a)/8.f);
         step=std::max({.125f,step,(b-a)/4096.f});
@@ -41,7 +42,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             auto pose=project(s);auto z=page.pixel(pose.p);
             float outside=std::max(fabsf(z.x-270)-270,fabsf(z.y-rows*.5f)-rows*.5f);
             if(outside>30){s+=(outside-26)*page.scale*.85f;continue;}
-            int width=std::min(17,int(lroundf(17*d.density(s)/peak)));
+            int width=std::min(17,int(lroundf(17*d.density(s,pixel)/peak)));
             if(width<=0)continue;
             // Normal to the track in portrait screen space. A white keyline
             // separates the two wings from relief, and keeps the central rail visible.

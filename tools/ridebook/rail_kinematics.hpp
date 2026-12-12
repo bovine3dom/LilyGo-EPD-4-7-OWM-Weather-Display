@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <cmath>
+
+namespace ridebook {
+// A bounded numerical distribution for progress on one directed rail path.
+// Each cell carries probability, uniformly between its projected endpoints.
+// Equal endpoints put the whole cell at a single position (a platform).
+struct MotionLaw {
+    static constexpr int Half=12,Cells=2*Half;
+    float cdf[Cells+1]{};
+    static float z(int i){
+        constexpr float knots[]={0,.2f,.4f,.6f,.8f,1,1.2f,1.5f,1.8f,2.2f,2.6f,3.2f,4};
+        // Unit variance for the piecewise uniform reference law.
+        return (i<Half?-1:1)*.99073613f*knots[std::abs(i-Half)];
+    }
+    static float normal(int i){
+        constexpr float c[]={.5f,.57926473f,.65543159f,.72576118f,.78816285f,.84136637f,.88495471f,
+                             .93322024f,.96409908f,.98612734f,.99537019f,.99934449f,1};
+        return i<Half?1-c[Half-i]:c[i-Half];
+    }
+    float at(int i)const{return cdf[Cells]?cdf[i]:normal(i);}
+    float mass(int i)const{return at(i+1)-at(i);}
+    float median()const{
+        int i=0;while(i+1<Cells && at(i+1)<.5f)++i;
+        return z(i)+(z(i+1)-z(i))*(.5f-at(i))/mass(i);
+    }
+};
+
+// Conditional errors about a moving rail trajectory, in metres and seconds.
+// ds = v dt, dv = -v dt / Tau + sqrt(2/Tau) * cruiseSigma dW.
+// Preserve the position/speed cross term from the receiver's Kalman update.
+struct RailCovariance {
+    float xx=0,xv=0,vv=1;
+    static constexpr float Tau=45;
+    RailCovariance after(float seconds,float cruiseSigma)const{
+        if(!(seconds>0))return *this;
+        float z=seconds/Tau,u=-expm1f(-z),decay=1-u,travel=Tau*u,variance=cruiseSigma*cruiseSigma;
+        // The difference is O(z^3). Avoid cancellation on sub-second updates.
+        float noise=z<.05f?z*z*z*(2.f/3-z*(.5f-z*7.f/30)):2*z-2*u-u*u;
+        return {xx+2*travel*xv+travel*travel*vv+variance*Tau*Tau*noise,
+                decay*(xv+travel*vv)+variance*Tau*u*u,
+                decay*decay*vv+variance*u*(2-u)};
+    }
+};
+
+// Physical support of a directed path. At a reversal the ordered rail distance
+// continues to increase even though the train changes its compass heading.
+struct RailWindow {
+    float low=-INFINITY,high=INFINITY;
+    static RailWindow reachable(float chain,int dir,float seconds,float speed,float sigma,float speedSigma){
+        // Conservative passenger-train envelope. The field graph has no posted line speeds.
+        constexpr float Power=1.5f,Brake=2.f,Top=100.f;
+        bool measured=std::isfinite(speed) && speed>=0;
+        float slow=measured?std::max(0.f,speed-4*speedSigma):0;
+        float fast=measured?speed+4*speedSigma:Top;
+        float cap=std::max(Top,fast);
+        float brake=std::min(seconds,slow/Brake),power=std::min(seconds,(cap-fast)/Power);
+        float near=slow*brake-.5f*Brake*brake*brake-4*sigma;
+        float far=fast*power+.5f*Power*power*power+cap*(seconds-power)+4*sigma;
+        return dir<0?RailWindow{chain-far,chain-near}:RailWindow{chain+near,chain+far};
+    }
+    float limit(float chain)const{return std::clamp(chain,low,high);}
+};
+}

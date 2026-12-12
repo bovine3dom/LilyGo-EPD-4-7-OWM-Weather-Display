@@ -75,6 +75,11 @@ public:
     float nearestMetres=-1;
     explicit Tracker(const G& graph,bool train=true):g(graph),railMode(train) {}
     bool acceptedRail(float t)const{return count && !misses && old[0].verified && last.t==t;}
+    bool covarianceAt(float t,float& xx,float& xv,float& vv)const{
+        if(!acceptedRail(t))return false;
+        auto& h=old[0];xx=h.p00;xv=h.p01;vv=h.p11;
+        return xx>0 && vv>0 && xv*xv<=xx*vv;
+    }
     bool wideMatch()const{return WideNetwork && count && old[0].remote && old[0].verified;}
     void reset(){count=misses=visits=0;started=standing=false;last={};lastReceived=lastTrain=-1;
         nearest=-1;nearestMetres=-1;cursor={};before.epoch=-1;}

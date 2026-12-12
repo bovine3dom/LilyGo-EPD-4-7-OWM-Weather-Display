@@ -9,6 +9,17 @@ struct RideReading {
     uint32_t tod,tick,utc; int line;
     float kmh,sigma; field::V raw; Location loc; bool aligned;field::V course{};
     int32_t latE5=0,lonE5=0;float coarse=0;
+    float shift=0,velocity=NAN;ridebook::RailCovariance filter{};
+    // Carry the single Kalman update for this receiver epoch across a gap.
+    // The raw point still supplies the trip journal and timetable comparison.
+    template<class Tracker> void filtered(const Tracker& t,const field::Pose& pose){
+        if((!aligned && !coarse) || !loc.dir || pose.edge<0 || field::dot(pose.d,course)<.9f)return;
+        ridebook::RailCovariance p;
+        if(!t.covarianceAt(tick*.001f,p.xx,p.xv,p.vv))return;
+        float offset=field::dot(pose.p-raw,pose.d);
+        if(fabsf(offset)>std::max(20.f,3*sigma))return;
+        shift=loc.dir*offset;velocity=pose.v;filter=p;
+    }
     void record(const ridebook::Timetable& tt,ridebook::RideSession& trip,int active,
                 const ridebook::StationPlaces* places)const{
         auto a=line==active?loc:Location{};
@@ -20,11 +31,14 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
                        const ridebook::RideSession& trip,int active,const ridebook::StationPlaces* places,float filtered=NAN){
     if(r.line!=active)return;
     const auto& p=trip.position;
+    if(anchor.fix.utc && r.utc && std::abs(int64_t(r.utc)-anchor.fix.utc-int64_t((r.tick-anchor.at)/1000))>5)anchor={};
     if(!p.utc || p.utc!=r.utc || trip.lastAt!=r.tick){
         if(r.utc && r.aligned && r.loc.s>=0 && !std::isfinite(r.kmh)){
             // GGA is a measured position. Missing Doppler speed is not an observed stop.
             anchor={{r.utc,r.loc.s,r.loc.dir,0},r.tick,0,0,NAN,r.sigma};
-        }else if(anchor.fix.utc && r.utc && !r.aligned && int32_t(r.tick-anchor.at)>3500)anchor={};
+        }
+        // A rejected fix supplies no replacement for the last measured state.
+        // Keep its tick, velocity and covariance until a new rail observation.
         return;
     }
     ridebook::Visit open;auto stop=trip.meter.current_stop(open)?trip.tableAnchor(tt,open.station,places):nullptr;
@@ -32,7 +46,12 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
     if(speed || (stop && p.stationOnly==stop->id)){
         float v=speed && r.kmh>=1.8f?(std::isfinite(filtered) && filtered>=0?filtered:r.kmh/3.6f):0.f;
         anchor={p,r.tick,stop?stop->id:0u,stop?uint32_t(open.observed_ms()/1000):0u,v,std::max(r.sigma,p.spread),ridebook::paceOrigin(trip.trail,p)};
-    }else if(anchor.fix.utc && (r.tick-anchor.at>3500 || fabsf(anchor.fix.chain-p.chain)>120))anchor={};
+        if(r.filter.xx>0 && !stop && speed && r.kmh>=1.8f){
+            anchor.fix.chain=std::max(0.f,p.chain+r.shift);anchor.mps=r.velocity;
+            anchor.sigma=std::max(r.coarse,sqrtf(r.filter.xx));
+            anchor.cross=r.filter.xv;anchor.speedVar=r.filter.vv;
+        }
+    }
 }
 inline Location pilotLocation(const Book& map,const NavFix& r,field::V raw,field::V unit){
     float strip=std::clamp(3*r.sigma,45.f,100.f);

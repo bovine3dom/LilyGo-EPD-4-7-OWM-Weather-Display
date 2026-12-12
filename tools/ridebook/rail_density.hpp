@@ -1,42 +1,106 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "ride_session.hpp"
+#include "rail_kinematics.hpp"
 
 namespace ridebook {
-// A read-only view of the bounded bank. All distances refer to the SAME section.
-// Each path has its own centre and spread. A second possible departure splits
-// its service's weight between two paths. The selected path is still the marker.
+// The posterior in metres along one railway. The marker, profile and map
+// integrate these same cells. A stopped train can have a point mass.
 struct PositionDensity {
+    static constexpr int N=MotionLaw::Cells;
     struct Path {
         RunKey key;
-        float chain,sigma,mass;
+        float chain,sigma,mass,low,high;
         bool platform,alternate;
+        float x[N+1];
+        MotionLaw law;
+        // Strict CDF, or inclusive CDF when requested. Repeated coordinates
+        // are deliberate: the jump is the probability of being at that stop.
+        float below(float s,bool inclusive=false)const{
+            if(s<low || (!inclusive && s==low))return 0;
+            if(s>high || (inclusive && s==high))return 1;
+            int a=0,b=N;
+            while(b-a>1){
+                int j=(a+b)/2;
+                if(x[j]<s || (inclusive && x[j]==s))a=j;else b=j;
+            }
+            return law.at(a)+law.mass(a)*((s-x[a])/(x[b]-x[a]));
+        }
+        float secondMoment(float origin)const{
+            float sum=0;
+            for(int i=0;i<N;++i){
+                float a=x[i]-origin,b=x[i+1]-origin;
+                sum+=law.mass(i)*(a*a+a*b+b*b)/3;
+            }
+            return sum;
+        }
     };
-    Path paths[2*CoastKeys::Limit];
+    static constexpr unsigned Limit=2*CoastKeys::Limit;
+    Path paths[Limit];
     unsigned n=0;
     float total=0;
     bool partial=false;
-    void add(RunKey key,float chain,float sigma,float weight,bool platform,bool alternate=false){
-        if(!(weight>0) || !std::isfinite(chain) || !std::isfinite(sigma) || n>=2*CoastKeys::Limit)return;
+    void clear(){n=0;total=0;partial=false;}
+    void project(RunKey key,const float* position,const MotionLaw& law,float weight,int dir,bool platform,bool alternate){
+        if(!(weight>0) || n>=Limit)return;
         unsigned i=n++;
         while(i && paths[i-1].mass<weight){paths[i]=paths[i-1];--i;}
-        paths[i]={key,chain,std::max(1.f,sigma),weight,platform,alternate};
+        auto& p=paths[i];p.key=key;p.mass=weight;p.platform=platform;p.alternate=alternate;
+        for(int j=0;j<=N;++j){
+            p.x[j]=dir>0?position[j]:position[N-j];
+            p.law.cdf[j]=dir>0?law.at(j):1-law.at(N-j);
+        }
+        p.low=p.x[0];p.high=p.x[N];
+        int m=0;while(m+1<N && p.law.at(m+1)<.5f)++m;
+        p.chain=p.x[m]+(p.x[m+1]-p.x[m])*((.5f-p.law.at(m))/p.law.mass(m));
+        p.sigma=sqrtf(p.secondMoment(p.chain));
         total+=weight;
     }
-    // Gaussian approximation to each path's timing and measurement spread.
-    // Divide by sigma: equal mass in a narrow interval has a higher peak.
-    float density(float s)const{
+    // A receiver observation alone has no dated motion or stop constraint.
+    void add(RunKey key,float chain,float sigma,float weight,bool platform,bool alternate=false){
+        if(!std::isfinite(chain) || !std::isfinite(sigma) || sigma<0)return;
+        float x[N+1];for(int i=0;i<=N;++i)x[i]=chain+MotionLaw::z(i)*sigma;
+        project(key,x,{},weight,1,platform,alternate);
+    }
+    float below(float s,bool inclusive=false)const{
+        float sum=0;
+        for(unsigned j=0;j<n;++j)sum+=paths[j].mass*paths[j].below(s,inclusive);
+        return total?sum/total:0;
+    }
+    // Probability in the pixel interval [lo,hi). This also works for atoms.
+    float probability(float lo,float hi)const{
         float sum=0;
         for(unsigned j=0;j<n;++j){
-            auto& p=paths[j];float z=(s-p.chain)/p.sigma;
-            if(fabsf(z)<4)sum+=p.mass/p.sigma*expf(-.5f*z*z);
+            const auto& p=paths[j];if(hi<=p.low || lo>p.high)continue;
+            sum+=p.mass*(p.below(hi)-p.below(lo));
         }
-        return total?sum*(.39894228f/total):0;
+        return total?sum/total:0;
     }
-    float peak()const{
+    float density(float s,float width=1)const{
+        return probability(s-width*.5f,s+width*.5f)/width;
+    }
+    float peak(float width=1)const{
         float top=0;
-        for(unsigned i=0;i<n;++i)top=std::max(top,density(paths[i].chain));
+        for(unsigned i=0;i<n;++i)for(float s:paths[i].x)top=std::max(top,density(s,width));
         return top;
+    }
+    float median()const{
+        if(!n)return NAN;
+        if(n==1)return paths[0].chain;
+        float a=paths[0].low,b=paths[0].high;
+        for(unsigned j=1;j<n;++j){a=std::min(a,paths[j].low);b=std::max(b,paths[j].high);}
+        // Lower median: on an exact tie choose a supported endpoint, never
+        // the midpoint of an empty stretch of track.
+        for(int k=0;k<32;++k){
+            float s=.5f*(a+b);
+            if(s==a || s==b)break;
+            if(below(s,true)<.5f)a=s;else b=s;
+        }
+        return below(a,true)>=.5f?a:b;
+    }
+    float spread(float centre)const{
+        float sum=0;for(unsigned i=0;i<n;++i)sum+=paths[i].mass*paths[i].secondMoment(centre);
+        return total?sqrtf(sum/total):0;
     }
 };
 }
