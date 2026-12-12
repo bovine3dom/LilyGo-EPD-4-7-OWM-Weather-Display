@@ -46,6 +46,40 @@ The next firmware candidate searches the general rail graph out to 400 m during 
 
 The [graph replay](../tools/ridebook/flight_tracks.cpp) compares the previous and candidate searches on the same recorded GPS epochs. It uses the receiver time to preserve the sampling interval. The previous network search placed zero of the 13 fixes on rail. The candidate kept the first three open and placed the next ten on rail. The badge sampled one fix every three seconds for this export. The result describes a host replay of those samples. The Davos recorder image on the badge still uses the previous search.
 
+### Check the branch independently of the train number
+
+The [branch replay](../tools/ridebook/branch_trial.py) asks a different question: can a second path between the same two calls explain the observations? It selects the train and adjacent passenger calls from the dated field book. It generates paths before it opens the ride log. The host can run this check with the badge offline.
+
+1. Use the field map Python environment. Set `CACHE` to the trusted field build directory with `journey/network.pickle` and the two local OSM rail extracts. Set `RIDE` to a private export. Use the same field chart and timetable edition as the recording.
+2. Select the service date, section, first call, second call and train number. Supply `--delay-s` for an independently known delay. The default assumes an on-time train. Use `--from-slot` to select the start of the ride.
+3. On the shared VM, submit this job through `sogotf` with two CPU threads.
+
+```sh
+OSMIUM_POOL_THREADS=1 python3 tools/ridebook/branch_trial.py "$CACHE" \
+  2026-12-11 Rigi Arth-Goldau Luzern --service 'IC21 684' --capture "$RIDE"
+```
+
+The first path uses the field book. A second search uses the OSM rail connections, track gauge, crossover cost and directional speed tags. The search keeps the incoming edge at a switch. It excludes turns over 90°. A further search adds 50% to the cost near known paths. A new path needs at least 1 km of edges with both endpoints outside the 400 m corridors. These costs find alternatives. The [running clocks](gnss-acquisition.md#compare-two-running-clocks) use the actual paths and the same station times.
+
+Check the distance from each raw GPS fix to each path first. This comparison uses geometry alone. Then compare the position and Doppler speed errors for the two clocks. For the motion check, subtract the measured change in position from the predicted change over 30 or 120 seconds. A constant receiver offset cancels in this test. Each interval can share an endpoint with the next. A gap at the required end time, a restart, a sleep or a trip reset limits the usable pairs.
+
+#### IC21 684, 11 December 2026
+
+The 26-minute leg from Arth-Goldau to Luzern had two paths. The original book and the planet source curve both follow the line via Küssnacht. The [edition 8 reader](route-geometry.md) returned a valid 27.61 km curve for vehicle 3389365, section 0, call 2. The graph search also found a longer route via Rotkreuz. Both paths fit the scheduled time under the unscaled speed model.
+
+The two recording blocks contain 99 measured positions over part of this leg. The first 13 are the samples in the short recorder check above. The other 86 follow a restart. The table gives the results with zero assumed delay.
+
+| Path | Length | Fixes within 300 m | Median distance to path | Median position error, uniform | Median position error, profile |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Via Küssnacht | 27.70 km | 2 | 2,026 m | 3,313 m | 2,686 m |
+| Via Rotkreuz | 34.58 km | 99 | 207 m | 1,209 m | 530 m |
+
+On the second block alone, all 86 fixes were within 265 m of the Rotkreuz path. Two were within 300 m of the Küssnacht path. This result supports the Rotkreuz approach. The first part of the leg and the source of the GPS offset remain open.
+
+On the Rotkreuz path, the median speed error was 0.9 m/s with the uniform clock and 1.1 m/s with the profile. For ten 30-second pairs, median motion error was 98 m and 66 m respectively. For three 120-second pairs, it was 395 m and 432 m. Use additional recordings to check both clocks.
+
+Keep the train identity and rail path as separate choices. Several passenger railways can connect the same pair of stops in the scheduled time. An express can take a longer route with higher speed limits. A disagreement with one path gives a reason to compare the others. The experiment runs on the host. A path needs further checks for operational direction, restrictions, construction and service type before use in the badge timetable.
+
 ## Find trains on shared track
 
 A timetable section stores distances along one railway. Two sections can cover the same platforms or the same pair of tracks. The [picker](../firmware/atlas_pro/src/junction_picker.h) keeps measured positions in map coordinates. It projects the latest observation onto each nearby railway. For each projection it queries the dated timetable with the observed direction and its own distances. Up to ten recent position samples, spaced 30 seconds apart, help rank the services. The query keeps samples from the contiguous part of that railway and station events that the section can identify. The active section also has the ride recorder's longer history.

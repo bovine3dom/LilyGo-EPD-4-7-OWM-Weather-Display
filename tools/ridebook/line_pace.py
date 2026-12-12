@@ -37,8 +37,12 @@ def limits(tags):
 
 
 def index(paths, sources):
-    import national
     want = {k for p in paths for a,b in zip(p.xy,p.xy[1:]) for k in ((a,b),(b,a))}
+    return edge_limits(want, sources)
+
+
+def edge_limits(want, sources):
+    import national
     rates = {}
     def way(tags):
         v, w = limits(tags)
