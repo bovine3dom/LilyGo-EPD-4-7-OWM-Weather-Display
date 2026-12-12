@@ -192,8 +192,9 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
         onward.paint(c,View::Departures,0);c.save(folder,"position-arrivals");
         drawEvidence(c,info,trip,line,0,0,false,0,0,0);c.save(folder,"position-wait");
         trip.started=true;trip.selected=row.key;
-        RailEstimate clock;clock.point=boarding::projected(q,row,(q.arr(3)+22)*1000);
-        info.read(line,trip,bank,{},1000,clock,"rider-schedule",clock.point.chain,false,true);
+        trip.hint=row;trip.hint.utcMs=(q.arr(3)+21)*1000;
+        auto clock=bank.at(line,trip,{},1000);
+        info.read(line,trip,bank,{},1000,clock,"rider-schedule",clock.point.chain,true,true);
         assert(info.density.n==1 && info.clockOnly);
         drawEvidence(c,info,trip,line,1000,0,false,0,0,12);c.save(folder,"position-plan");
         TunnelAnchor a{{uint32_t(q.arr(3)+22),q.stop(3).chain+149,1},1000,0,0,1.8f,18};

@@ -46,7 +46,8 @@ void boardingInput(badge::Target target,uint32_t now){
             if(!switchLine(row.line)){d.complete=false;break;}
             if(!same){trip.changeLine();motion={};seat={};live={};radioTrack={};}
             if(!same || (anchor.fix.utc<row.observed && now-anchor.at>3000))anchor={};
-            through.n=0;trip.selected=row.key;++trip.revision;boardingChoice=row;
+            through.n=0;trip.selected=row.key;++trip.revision;trip.hint=row;
+            trip.hint.utcMs=badge::clockUs()/1000;trip.hint.at=millis();
             railFusion={};strip.reset();
             junctionCount=-1;contender={};lineVotes=0;pendingLine=-3;detached=false;
             flightEvent(now,4);selectView(nav.lastMap==View::Endurance?View::Terrain:nav.lastMap);

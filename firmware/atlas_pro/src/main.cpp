@@ -224,37 +224,32 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     }
 }
 #include "card_device.inc"
-badge::boarding::Choice boardingChoice;
 struct MapEstimate {
     bool scheduleOnly=false,queried=false;
     field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false,visible=false;
 };
 MapEstimate positionAt(uint32_t now){
     MapEstimate e;e.loc=live;if(lowPower)return e;
-    if(!replay.active() && boardingChoice.line==regions.active() && ridebook::sameRun(boardingChoice.key,trip.selected) &&
-       !anchor.fix.utc && (!hasFix || now-lastFix>3000)){
-        auto model=badge::boarding::projected(timetable.plan(trip.selected),boardingChoice,badge::clockUs()/1000);
-        if(model.ok){
-            e.train.point=model;e.loc={model.chain,model.dir,0};e.pose=linePose(regions.active(),model.chain,model.dir,model.speed,field::Coasting);
-            e.source="rider-schedule";e.speedKnown=e.visible=e.scheduleOnly=true;return e;
-        }
-    }
-    if(!hasFix)return e;
-    if(europeanTrack()){
+    bool fromCall=trip.fromCall() && trip.hint.line==regions.active() && !anchor.fix.utc;
+    if(!hasFix && !fromCall)return e;
+    if(!fromCall && europeanTrack()){
         e.loc={};e.visible=cardNet && cardNet->predict(now*.001f,e.pose);e.source=e.visible?"card-track":"finding-rail";
         e.speedKnown=e.visible && e.pose.state==field::Coasting;return e;
     }
-    if(awayFromGraph && !replay.active() && !badge::ChartBounds{}.contains(receiverCentre))return e;
-    bool region=regions.active()>=0,gap=now-lastFix>3000;
-    auto graph=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);e.pose=graph;e.visible=true;
+    if(!fromCall && awayFromGraph && !replay.active() && !badge::ChartBounds{}.contains(receiverCentre))return e;
+    bool region=regions.active()>=0,gap=!hasFix || now-lastFix>3000;
+    auto graph=!hasFix?field::Pose{}:netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);e.pose=graph;e.visible=hasFix;
     if(!netTrack && e.pose.state==field::Coasting)e.loc=book.projectedLocation(e.pose,e.loc);
     e.source=gap?"track-coast":netTrack && netTracker.wideMatch()?"wide-rail":"receiver";e.speedKnown=e.pose.state==field::Coasting;
-    if(!riderBetweenTables() && !seat.atStation() && !seat.independent() && (region || !netTrack) && (seat.hasRail() || anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150)))
+    if((fromCall && gap) || (!riderBetweenTables() && !seat.atStation() && !seat.independent() && (region || !netTrack) && (seat.hasRail() || anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150))))
         {e.queried=true;e.train=railFusion.at(timetable,trip,anchor,now);}
     auto& f=e.train.point;
+    if(!hasFix && !f.ok)return {};
     if(gap && f.ok){e.loc={f.chain,f.dir,0};e.pose=region?regions.pose(regions.active(),f.chain,f.dir,f.speed,field::Coasting):
             book.routePose(f.chain,f.dir,f.speed,field::Coasting);
-        e.source=e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";e.speedKnown=e.train.speedKnown;
+        e.scheduleOnly=fromCall;e.visible=true;e.speedKnown=e.train.speedKnown;
+        e.source=fromCall?"rider-schedule":e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
+        if(fromCall)return e;
     }else if(!gap && f.ok && e.train.speedKnown && measuredSpeed.kmh(now)<0 && live.s>=0 && live.lateral2<=100*100 && e.pose.edge>=0){
         e.pose.v=f.speed;e.speedKnown=true;e.source="fix+run-speed";
     }else if(gap && region && !seat.independent() && !seat.atStation()){auto c=motion.predict(regions.active(),now,regions.length(regions.active()));
@@ -274,9 +269,9 @@ uint8_t* densityPixels=nullptr;
 uint32_t densityAt=0;
 void inspectPosition(const MapEstimate& s,uint32_t now){
     evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly);
-    if(s.scheduleOnly && boardingChoice.observed){
+    if(s.scheduleOnly && trip.hint.observed){
         using badge::boarding::Relation;
-        auto& b=boardingChoice;auto q=timetable.plan(b.key);
+        auto& b=trip.hint;auto q=timetable.plan(b.key);
         if(b.call<q.n)std::snprintf(evidence.hint,sizeof(evidence.hint),"%s: %.28s   /   lag %+d s",
             b.relation==Relation::Here?"Here":b.relation==Relation::Previous?"Previous":"Next",timetable.name(q.stop(b.call).id),b.lag);
     }
@@ -487,7 +482,6 @@ struct DemoHistory {
     bool write(unsigned slot,const uint8_t* b,size_t n){if(slot>=ridebook::SavedSlots || n>ridebook::MaxRecord)return false;memcpy(rows[slot],b,n);lengths[slot]=n;return true;}
 };
 struct LiveBookmark {
-    decltype(boardingChoice) boarding=boardingChoice;
     decltype(trip) ride=trip;decltype(tracker) filter=tracker;decltype(netTracker) net=netTracker;
     decltype(anchor) tunnel=anchor;decltype(motion) lineMotion=motion;decltype(live) location=live;decltype(measuredSpeed) speed=measuredSpeed;
     badge::JunctionLog historyFixes=sightings;badge::RailDisplay railSeat=seat;ridebook::ThroughSelection carried=through;
@@ -512,7 +506,6 @@ bool archiveRide(const ridebook::RideMeter& end){
     badge::Store store(true);return writeRide(store,end);
 }
 void clearSource(uint32_t now){
-    boardingChoice={};
 #ifdef H752_GNSS_LAB
     if(rail)interruptReceiverLab(now);
 #endif
@@ -531,7 +524,7 @@ void toggleReplay(uint32_t now){
         bookmark->ride.pause(now);clearSource(now);replay.start(now);
     }else{
         if(!bookmark || !switchLine(bookmark->line))return;
-        replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;boardingChoice=b.boarding;trip.wake(now,now-b.at);
+        replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;trip.wake(now,now-b.at);
         new(&tracker) decltype(tracker)(b.filter);new(&netTracker) decltype(netTracker)(b.net);
         anchor=b.tunnel;motion=b.lineMotion;live=b.location;measuredSpeed=b.speed;gpsClock=b.clock;zone=b.tz;sightings=b.historyFixes;seat=b.railSeat;through=b.carried;
         receiverCentre=b.centre;sawCentre=b.hadCentre;hasFix=b.fixed;netTrack=b.network;lastFix=b.last;b.~LiveBookmark();free(bookmark);bookmark=nullptr;
@@ -561,7 +554,7 @@ void splitTrip(uint32_t now){
     bool had=trip.started;
     bool ok=trip.split(now,archiveRide);
     if(ok){if(cardRide && !replay.active())cardRide->reset();
-        flightEvent(now,5);boardingChoice={};through.n=0;rideEpochs={};probe={};anchor={};radioTrack={};railFusion={};strip.reset();
+        flightEvent(now,5);through.n=0;rideEpochs={};probe={};anchor={};radioTrack={};railFusion={};strip.reset();
         sightings.split(now);picker={};contender={};junctionAt=0;junctionUtc=sightings.last.utc;junctionCount=-1;motion={};seat={};}
     nav.saved(ok,had);Serial.printf("RIDE split=%s had_readings=%d\n",ok?"ok":"failed",had);
 }
@@ -576,7 +569,7 @@ void scanTrains(uint32_t now,unsigned& sheet,bool first=false){
 }
 bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     const int cur=regions.active();auto key=train.key;
-    if(key.run<0){if(!manual)return false;boardingChoice={};through.n=0;++trip.revision;bool ok=trip.useTrain(timetable,key,now);flightEvent(now,4);return ok;}
+    if(key.run<0){if(!manual)return false;trip.hint={};through.n=0;++trip.revision;bool ok=trip.useTrain(timetable,key,now);flightEvent(now,4);return ok;}
     if(train.line==cur && manual && trip.useTrain(timetable,key,now)){through.n=0;flightEvent(now,4);return true;}
     badge::FieldTrips::Table scratch;const ridebook::Timetable* tt=&timetable;
     if(train.line!=cur){if(!regions.inspect(train.line,scratch,yearStart,size_t(yearEnd-yearStart)))return false;tt=&scratch.tt;}

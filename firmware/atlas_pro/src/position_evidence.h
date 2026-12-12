@@ -21,12 +21,7 @@ struct PositionEvidence {
         estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;receiverOnly=false;centre=marker;anchor={};
         auto& d=density;d.total=0;d.n=0;d.partial=false;
         auto& p=e.point;
-        if(planOnly && p.ok){
-            // A cold-start prior only: 30 s of timing error and 120 m of position error.
-            // Keep it out of the measured ride and the service matcher.
-            estimate.positionSpread=hypotf(120.f,p.speed*30.f);
-            d.add(trip.selected,p.chain,estimate.positionSpread,1,p.platform);
-        }else if(queried){
+        if(queried){
             anchor=ridebook::measuredAnchor(tt,trip,live,now);
             bank.describe(tt,trip,anchor,now,d);
             if(!d.n && anchor.fix.utc && now-anchor.at<=3000 && anchor.fix.chain>=0){

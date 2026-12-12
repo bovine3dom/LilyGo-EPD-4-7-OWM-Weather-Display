@@ -12,7 +12,19 @@ struct CoastKeys {
         for(unsigned j=0;j<list.n;++j){rank[n]=list.items[j].rank;keys[n++]=list.items[j].key;}
     }
 };
+// A dated rider observation can start the same trajectory as a rail fix.
+// The monotonic tick carries the clock through a gap, including tick rollover.
+enum class Relation {Previous,Here,Next};
+struct StationHint {
+    RunKey key{};int line=-2;unsigned board=0,end=0,call=0;
+    Relation relation=Relation::Here;
+    uint32_t observed=0;int lag=0;
+    int64_t utcMs=0;uint32_t at=0;
+    int64_t clock(uint32_t now)const{return utcMs+int32_t(now-at);}
+};
 struct RideSession {
+    StationHint hint;
+    bool fromCall()const{return hint.utcMs && selected.run>=0 && sameRun(hint.key,selected);}
     RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected,tunnelGuess;CoastKeys coast;Position position,compared;
     uint32_t lastAt=0,startUtc=0,lastUtc=0,pendingSequence=0,searchAt=0,revision=0;
     uint64_t datedAt=0,arrivalAt=0;uint32_t arrivalStation=0;
@@ -86,7 +98,7 @@ struct RideSession {
         if(utc){
             uint64_t t=elapsed(now);
             if(lastUtc && std::abs(int64_t(utc)-int64_t(lastUtc)-int64_t((t-datedAt)/1000))>5){
-                events={};trail={};service={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;++revision;
+                events={};trail={};service={};hint={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;++revision;
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
             lastUtc=utc;datedAt=t;
@@ -131,7 +143,7 @@ struct RideSession {
     }
     void changeLine(){
         // Chainage belongs to one railway. Keep the rider's meter, measured visits and trip clock.
-        gate={};events={};trail={};service={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
+        gate={};events={};trail={};service={};hint={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
     }
     void pause(uint32_t now){
         stationWindow={};place={};position={};trail.interrupt();++revision;if(started){meter.gap(now);lastAt=now;inGap=true;gate={};}

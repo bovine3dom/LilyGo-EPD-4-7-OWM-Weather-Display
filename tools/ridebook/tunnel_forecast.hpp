@@ -29,11 +29,21 @@ inline int dwell(const RunPlan& q,unsigned i){
 }
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
-                              int start,bool waiting,float advance=0){
+                              int start,bool waiting,float advance=0,const StationHint* hint=nullptr){
     Forecast out;
-    if(q.n<2 || !a.fix.utc || !q.active(a.fix.utc) || q.typical || !std::isfinite(a.fix.chain) || a.mps<0)return out;
+    if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
-    if((a.fix.dir && a.fix.dir!=dir) || dir*(s-q.stop(0).chain)<-85 || dir*(s-q.stop(q.n-1).chain)>85)return out;
+    int64_t origin=a.fix.utc;float t=(now-a.at)/1000.f;
+    unsigned end=q.n-1;
+    if(hint){
+        if(hint->board>=hint->end || hint->end>=q.n)return out;
+        start=hint->board;end=hint->end;waiting=true;s=q.stop(start).chain;
+        origin=q.dep(start)+hint->lag;
+        auto ms=hint->clock(now)-int64_t(hint->lag)*1000;
+        if(ms<q.dep(start)*1000-7200000 || ms>q.arr(end)*1000+3600000)return out;
+        t=(ms-q.dep(start)*1000)*.001f;
+    }else if(!a.fix.utc || !q.active(a.fix.utc) || !std::isfinite(s) || a.mps<0 ||
+             (a.fix.dir && a.fix.dir!=dir) || dir*(s-q.stop(0).chain)<-85 || dir*(s-q.stop(end).chain)>85)return out;
     int i=start;bool platform=waiting;
     for(unsigned j=0;start<0 && j<q.n;++j){
         if(a.mps<1 && !(q.flags(j)&2) && (a.station==q.stop(j).id || (!a.station && fabsf(s-q.stop(j).chain)<=65))){
@@ -41,27 +51,28 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         if(dir*(s-q.stop(j).chain)>=0)i=j;
     }
     if(i<0 || (start<0 && a.mps<1 && !platform) || (a.fix.stationOnly && !platform))return out;
-    float t=(now-a.at)/1000.f,used=0;
+    float used=0;
     bool firstLeg=true;
     auto arrival=[&](unsigned next,float eta){
         // Report the next passenger call. A timing point can end a leg without a dwell.
-        while(next+1<q.n && (q.flags(next)&2)){eta+=float(q.arr(next+1)-q.dep(next));++next;}
-        out.next=next;out.delay=int(lroundf(eta))-int(q.arr(next)-a.fix.utc);
+        while(next<end && (q.flags(next)&2)){eta+=float(q.arr(next+1)-q.dep(next));++next;}
+        out.next=next;out.delay=int(lroundf(eta))-int(q.arr(next)-origin);
     };
     for(;unsigned(i)<q.n;++i){
         out={true,platform,s,0,dir,-1,0,platform?q.stop(i).id:0u};
-        if(unsigned(i+1)==q.n){arrival(i,used);return out;}
+        if(unsigned(i)==end){arrival(i,used);return out;}
         bool launch=platform;
         if(platform){
             float length=dwell(q,i),observed=firstLeg && a.station==q.stop(i).id?a.observed:0;
             float remaining=std::max(0.f,length-observed);
             // A fix during a stop gives a presence time. The arrival could be earlier.
-            if(firstLeg && !a.station && !a.observed && (waiting || (std::isfinite(lag) && q.dep(i)>q.arr(i)))){
+            if(hint)remaining=firstLeg?0:float(q.dep(i)-q.arr(i));
+            else if(firstLeg && !a.station && !a.observed && (waiting || (std::isfinite(lag) && q.dep(i)>q.arr(i)))){
                 float expected=float(q.dep(i)-a.fix.utc)+(std::isfinite(lag)?lag:0);
                 remaining=std::clamp(expected,0.f,length);
             }
             // The fast side of the timing envelope advances the train, while UTC stays fixed.
-            remaining=std::max(remaining,departureRule(q,i).remaining(a.fix.utc,used-advance));
+            remaining=std::max(remaining,departureRule(q,i).remaining(origin,used-advance));
             if(t<used+remaining){arrival(i+1,used+remaining+float(q.arr(i+1)-q.dep(i)));return out;}
             used+=remaining;platform=false;
         }

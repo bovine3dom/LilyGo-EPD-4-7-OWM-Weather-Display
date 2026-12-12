@@ -10,6 +10,10 @@
 #include <vector>
 using namespace badge;
 static std::vector<uint8_t> bytes(const std::string& p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+static ridebook::Forecast projected(const ridebook::RunPlan& q,boarding::Choice c,int64_t unixMs){
+    c.utcMs=unixMs;
+    return ridebook::forecastPhase(q,{},0,NAN,NAN,-1,false,0,&c);
+}
 int main(int argc,char** argv){
     assert(argc>=2);std::string app=std::string(argv[1])+"/";
     auto travel=bytes(app+"travel.bin"),pilot=bytes(app+"year.bin"),places=bytes(app+"places.bin");
@@ -40,7 +44,7 @@ int main(int argc,char** argv){
     assert(menu.n && !strcmp(menu.rows[0].train,"IRLEX 2975"));
     auto row=menu.rows[0];assert(row.dep==dep && row.arr==dep+47*60);
     ridebook::Timetable tt;assert(lines.open(row.line,tt,nullptr,0));auto plan=tt.plan(row.key);
-    auto forecast=[&](int seconds){return boarding::projected(plan,row,(int64_t(dep)+seconds)*1000);};
+    auto forecast=[&](int seconds){return projected(plan,row,(int64_t(dep)+seconds)*1000);};
     assert(forecast(-180).platform && forecast(-180).chain==plan.stop(0).chain);
     auto run=forecast(320);assert(run.ok && run.speed>0 && run.dir==-1 && forecast(310).chain>run.chain);
     assert(forecast(1570).platform && forecast(1570).speed==0 && forecast(1630).speed>0);
@@ -94,7 +98,7 @@ int main(int argc,char** argv){
     auto next=contextual(kaiser,interlaken,mid,boarding::Relation::Next);
     assert(prev.board==3 && next.board==3 && prev.observed==mid && !next.lag);
     for(auto x:{prev,next}){
-        auto p=boarding::projected(br,x,int64_t(mid)*1000);
+        auto p=projected(br,x,int64_t(mid)*1000);
         assert(p.ok && p.next==4 && !p.platform && p.chain>g.chain && p.chain<br.stop(4).chain);
     }
     assert(!contextual(luzern,interlaken,express.dep-5,boarding::Relation::Next).observed);
@@ -103,11 +107,11 @@ int main(int argc,char** argv){
     assert(terminal.observed && terminal.end==br.n-1 && terminal.arr==terminal.dep);
     auto late=contextual(kaiser,kaiser,mid+600,boarding::Relation::Next);
     assert(late.observed==mid+600 && late.lag>420);
-    auto actual=boarding::projected(br,late,int64_t(late.observed)*1000);
+    auto actual=projected(br,late,int64_t(late.observed)*1000);
     assert(actual.ok && actual.next==4 && actual.chain<br.stop(4).chain && actual.delay==late.lag);
-    assert(boarding::projected(br,late,(int64_t(late.observed)+75)*1000).platform);
+    assert(projected(br,late,(int64_t(late.observed)+75)*1000).platform);
     auto here=contextual(giswil,interlaken,mid,boarding::Relation::Here);
-    assert(here.lag>=180 && boarding::projected(br,here,int64_t(mid)*1000).atStation==g.id);
+    assert(here.lag>=180 && projected(br,here,int64_t(mid)*1000).atStation==g.id);
     // The following stop can be the destination. Check both sides of the
     // Brienz call, including an observation made before the picker closes.
     auto brienz=find("brienz");assert(!strcmp(menu.name(brienz),"Brienz"));
@@ -117,14 +121,29 @@ int main(int argc,char** argv){
             role==boarding::Relation::Here?br.dep(b)-10:br.dep(b)+180);
         auto pick=contextual(brienz,interlaken,when,role);
         assert(pick.observed==when && pick.call==b && pick.end==br.n-1);
-        auto pos=boarding::projected(br,pick,int64_t(when)*1000);
+        auto pos=projected(br,pick,int64_t(when)*1000);
         assert(pos.ok && pos.platform==(role==boarding::Relation::Here));
         assert(pos.next==int(role==boarding::Relation::Next?b:b+1));
-        auto after=boarding::projected(br,pick,br.dep(b)*1000+30000);
+        auto after=projected(br,pick,br.dep(b)*1000+30000);
         assert(after.ok && after.chain>br.stop(b).chain);
     }
-    auto turning=boarding::projected(br,express,(int64_t(express.dep)+73*60)*1000);
+    // The map, evidence profile and lookahead all use the same path before a first fix.
+    ridebook::RideSession cold;cold.selected=express.key;cold.hint=express;
+    cold.hint.utcMs=br.dep(b)*1000;cold.hint.at=tick;
+    auto before=bank.at(tt,cold,{},tick-5000);
+    auto ahead=bank.ahead(tt,cold,{},tick-5000,35000);
+    auto started=bank.at(tt,cold,{},tick+30000);
+    ridebook::PositionDensity profile;bank.describe(tt,cold,{},tick+30000,profile);
+    assert(before.point.platform && !ahead.platform && ahead.chain==started.point.chain);
+    assert(profile.n==1 && profile.paths[0].chain==ahead.chain && profile.paths[0].sigma==started.positionSpread);
+    assert(!cold.started && !cold.position.utc && !cold.trail.n && !cold.events.n && !cold.meter.visit_count);
+    cold.started=true;
+    ridebook::TunnelAnchor fresh{{uint32_t(br.dep(b)+31),br.stop(b).chain+10,1},tick+31000,0,0,4,6};
+    auto fixed=bank.at(tt,cold,fresh,fresh.at);
+    assert(fixed.point.chain==fresh.fix.chain && fixed.positionSpread==fresh.sigma);
+    cold.changeLine();assert(!cold.fromCall());
+    auto turning=projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
-    assert(boarding::projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);
+    assert(projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);
     std::cout<<n<<" mapped places. Dated boarding, directed stops, walking gap and schedule-only movement passed.\n";
 }

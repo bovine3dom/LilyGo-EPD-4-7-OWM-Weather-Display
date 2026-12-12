@@ -33,33 +33,8 @@ inline unsigned matchClass(const char* name,const char* query){
     }
     return best;
 }
-enum class Relation {Previous,Here,Next};
-struct Choice {
-    ridebook::RunKey key{};int line=-2;unsigned board=0,end=0,call=0;
-    Relation relation=Relation::Here;
-    uint32_t observed=0;int lag=0;
-};
-// A rider choice gives a schedule prior. Never call RideSession::fix or open a measured stop here.
-inline ridebook::Forecast projected(const ridebook::RunPlan& p,const Choice& c,int64_t unixMs){
-    ridebook::Forecast m;
-    unixMs-=int64_t(c.lag)*1000;m.delay=c.lag;
-    if(c.board>=c.end || c.end>=p.n || unixMs<p.dep(c.board)*1000-7200000 || unixMs>p.arr(c.end)*1000+3600000)return m;
-    m.dir=p.stop(c.end).chain>p.stop(c.board).chain?1:-1;
-    for(unsigned i=c.board;i<=c.end;++i){
-        if(i==c.end || unixMs<p.dep(i)*1000){
-            m.platform=true;m.chain=p.stop(i).chain;m.atStation=p.stop(i).id;
-        }else{
-            auto duration=p.arr(i+1)-p.dep(i);if(unixMs>=p.arr(i+1)*1000)continue;
-            if(duration<=0)return {};
-            float from=p.stop(i).chain,span=m.dir*(p.stop(i+1).chain-from);
-            auto step=ridebook::fullLeg(span,duration,(unixMs-1000*p.dep(i))*.001f,!(p.flags(i)&2),!(p.flags(i+1)&2));
-            m.chain=from+m.dir*step.metres;m.speed=m.scheduleMps=step.mps;
-        }
-        m.next=std::min(i+1,c.end);while(unsigned(m.next)<c.end && p.flags(m.next)&2)++m.next;
-        m.ok=true;return m;
-    }
-    return {};
-}
+using Relation=ridebook::Relation;
+using Choice=ridebook::StationHint;
 struct Departure:Choice {
     uint32_t dep,arr;char train[32];uint32_t at,to;
     unsigned score,previous;uint32_t left;

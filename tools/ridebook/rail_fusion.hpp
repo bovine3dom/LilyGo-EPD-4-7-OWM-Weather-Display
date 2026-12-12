@@ -40,7 +40,7 @@ struct DelayState {
 // The picker can outlive a separate speed anchor. Recover a real timed position or station event
 // from the same ride. Reconstruct its original device tick, even if the rider picks the train later.
 inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,TunnelAnchor live,uint32_t now){
-    if(live.fix.utc || !ride.started || !ride.lastUtc || ride.displayTrain().run<0)return live;
+    if(live.fix.utc || ride.fromCall() || !ride.started || !ride.lastUtc || (ride.displayTrain().run<0 && !ride.coast.n))return live;
     auto p=ride.position.utc?ride.position:ride.compared;uint32_t station=0;float mps=NAN;
     if(ride.events.n){auto e=ride.events.items[ride.events.n-1];auto stop=ride.tableAnchor(tt,e.station);
         if(stop && e.utc>=p.utc){p={e.utc,stop->chain,0,e.departure?0u:e.station};
@@ -69,9 +69,10 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
 class RailFusion {
     struct Mode {RunKey key;DelayState lag;DepartureBelief departure;float weight=0,pace=NAN,within=-1;bool signalStop=false;};Mode modes[CoastKeys::Limit]{};
     uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{},shadow{};
-    bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
+    StationHint hint;bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
     Forecast phase(const Timetable& tt,unsigned j,const TunnelAnchor& a,uint32_t now,bool alternate=false,float advance=0)const{
         auto& m=modes[j];auto q=tt.plan(m.key);float lag=m.lag.at?m.lag.seconds:NAN;
+        if(hint.utcMs)return forecastPhase(q,a,now,lag,NAN,-1,false,advance,&hint);
         bool waitHere=m.departure.held()!=alternate;
         if(!m.signalStop || waitHere)return forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,advance);
         // A measured stand between calls has an unknown release time. E[min(hold,t)] for an
@@ -85,7 +86,7 @@ public:
     // A redraw or debug query leaves the model and the measured ride untouched.
     void describe(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now,PositionDensity& out)const{
         if(!cached || !n || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt ||
-           !a.fix.utc || a.fix.utc!=anchorUtc || !sameRun(held,ride.displayTrain()) || !sameRun(shadow,ride.tunnelGuess))return;
+           (!a.fix.utc && !hint.utcMs) || a.fix.utc!=anchorUtc || !sameRun(held,ride.displayTrain()) || !sameRun(shadow,ride.tunnelGuess))return;
         out.partial=partial;
         for(unsigned j=0;j<n;++j){
             auto& m=modes[j];if(m.within<0)continue;
@@ -106,15 +107,19 @@ public:
         auto p=phase(tt,winner,a,now+ms);if(ride.displayTrain().run<0)p.next=-1;return p;
     }
     RailEstimate at(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now){
-        auto a=measuredAnchor(tt,ride,live,now);if(!a.fix.utc || !ride.started)return {};
+        auto a=measuredAnchor(tt,ride,live,now);
+        bool start=!a.fix.utc && ride.fromCall();
+        if(!start && (!a.fix.utc || !ride.started))return {};
         auto ref=ride.reference(),display=ride.displayTrain(),radio=ride.tunnelGuess;
-        if(!built || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt || a.fix.utc!=anchorUtc ||
+        if(!built || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt || a.fix.utc!=anchorUtc || hint.utcMs!=(start?ride.hint.utcMs:0) ||
            !sameRun(held,display) || !sameRun(shadow,radio)){
             built=true;cached=false;tag=tt.tag;revision=ride.revision;anchorAt=a.at;anchorUtc=a.fix.utc;held=display;shadow=radio;
+            hint=start?ride.hint:StationHint{};
             auto& c=ride.coast;bool complete=c.n && c.n==ride.service.candidates;
             partial=ref.run<0 && !complete;
             n=ref.run>=0 || (partial && display.run>=0)?1:complete?c.n:0;
             for(unsigned j=0;j<n;++j){auto& m=modes[j];m.key=ref.run>=0 || partial?display:c.keys[j];
+                if(start){m={};m.key=display;m.weight=1;continue;}
                 auto plan=tt.plan(m.key);m.lag.fit(plan,ride,a);m.pace=legPace(plan,a);
                 m.departure=departureBelief(plan,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&ride);
                 m.signalStop=!m.departure.held() && a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
@@ -129,13 +134,13 @@ public:
         if(!cached || now-checked>=1000){
             checked=now;cached=true;envelope={};float weight=0,best=-1,ps=0,vs=0,clock=0;
             Forecast centre[CoastKeys::Limit];float posVar[CoastKeys::Limit],speedVar[CoastKeys::Limit];bool ended[CoastKeys::Limit]{},motionClear=!partial;
-            const uint32_t age=now-a.at;
+            const uint32_t age=start?0:now-a.at;
             for(unsigned j=0;j<n;++j){auto& m=modes[j];const auto q=tt.plan(m.key);auto& f=centre[j];m.within=-1;f=phase(tt,j,a,now);
                 if(!f.ok){if(sameRun(m.key,display))return {};motionClear=false;continue;}
                 float sigma=sqrtf((m.lag.at?m.lag.variance+DelayState::Drift*(a.fix.utc-m.lag.at):900.f)+DelayState::Drift*(age*.001f));
                 if(m.signalStop){float released=-expm1f(-float(age)/90000.f);sigma=hypotf(sigma,90*released);
                     if(m.weight>.15f && released>.08f && released<.92f)motionClear=false;}
-                uint32_t dt=uint32_t(std::min(float(age),1000.f*sigma));
+                uint32_t dt=start?30000u:uint32_t(std::min(float(age),1000.f*sigma));
                 auto lo=phase(tt,j,a,now-dt),hi=phase(tt,j,a,now+dt,false,dt/1000.f);
                 if(!lo.ok || !hi.ok){lo=hi=f;motionClear=false;}
                 float ds=.5f*fabsf(hi.chain-lo.chain),dv=std::max(fabsf(f.speed-lo.speed),fabsf(f.speed-hi.speed));
@@ -144,7 +149,7 @@ public:
                 if(!f.platform && std::isfinite(m.pace))runSigma=hypotf(runSigma,.5f*fabsf(m.pace-f.scheduleMps)*std::max(0.f,1-sec/180));
                 float runningNoise=f.platform?0:runSigma*std::min(1.f,sec/30);
                 float spread=runningNoise*std::min(sec,90.f);
-                posVar[j]=ds*ds+a.sigma*a.sigma+spread*spread;speedVar[j]=dv*dv+runningNoise*runningNoise+1;weight+=m.weight;clock+=m.weight*sigma;
+                posVar[j]=ds*ds+(start?120.f*120.f:a.sigma*a.sigma)+spread*spread;speedVar[j]=dv*dv+runningNoise*runningNoise+1;weight+=m.weight;clock+=m.weight*sigma;
                 m.within=sqrtf(posVar[j]);
                 // Spread about the displayed path. The other phase can stay plausible after the
                 // published departure, even when both trajectories now predict a moving train.
@@ -159,7 +164,7 @@ public:
                 }
                 if(sameRun(m.key,display) || (display.run<0 && best<m.weight)){winner=j;best=m.weight;}
                 if(f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
-                    int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120){motionClear=false;ended[j]=true;
+                    !start && int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120){motionClear=false;ended[j]=true;
                     // The timetable path ends here. The train could have continued into another section.
                     float beyond=float(int64_t(a.fix.utc)+age/1000-q.arr(q.n-1)-f.delay-120)*12;posVar[j]+=beyond*beyond;m.within=hypotf(m.within,beyond);}
                 if(m.weight>.15f && (lo.platform!=hi.platform || f.platform!=lo.platform))motionClear=false;
