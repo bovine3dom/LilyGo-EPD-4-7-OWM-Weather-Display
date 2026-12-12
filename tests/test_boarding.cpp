@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../firmware/atlas_pro/src/boarding.h"
+#include "../firmware/atlas_pro/src/boarding_screen.h"
+#include <zlib.h>
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -22,6 +23,13 @@ int main(int argc,char** argv){
     unsigned eng=find("engelberg"),luzern=find("luzern");
     constexpr uint32_t dep=1797080520;
     auto scan=[&](unsigned start,unsigned end,uint32_t now){menu.scan(pilot.data(),pilot.size(),start,end,now);assert(menu.complete);};
+    boarding::Screen screen(lines,sites);screen.start=eng;WorldZones zones;
+    auto z=bytes(app+"zones.bin");unsigned long size=val<uint32_t>(z.data()+4);std::vector<uint8_t> data(size);
+    assert(uncompress(data.data(),&size,z.data()+8,z.size()-8)==Z_OK && zones.begin(data.data(),size));
+    strcpy(screen.text,"121220261402");assert(screen.clockUTC(zones)==dep);
+    for(auto invalid:{"12122026146","310220261402","121220262400","121220261460","290320260230"}){
+        strcpy(screen.text,invalid);assert(!screen.clockUTC(zones));
+    }
     scan(eng,boarding::Count,dep-180);
     assert(find("luzern",true)==luzern && !menu.search("zurich",true,out));
     assert(!menu.search("engelberg",true,out));

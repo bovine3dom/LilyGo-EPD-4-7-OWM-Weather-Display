@@ -90,7 +90,9 @@ int main(int argc,char** argv){
     assert(!strcmp(tt.name(turn.id),"Meiringen") && express.dep(7)-express.arr(7)==360);
     auto in=f.pose(brunig,turn.chain-120,1,6,field::Tracked),out=f.pose(brunig,turn.chain+120,1,6,field::Tracked);
     assert(field::dot(in.d,out.d)<-.8f && field::norm(in.p-out.p)<45);
-    assert(field::norm(f.pose(brunig,turn.chain,1,0,field::Tracked).p-field::V{turn.east,turn.north})<120);
+    // This graph ends 156 m west of the station reference. Require a hit inside the live search radius.
+    auto platformHit=f.on(brunig,{turn.east,turn.north},{},0,0);
+    assert(platformHit.line==brunig && std::abs(platformHit.loc.s-turn.chain)<1);
     for(int i:{8,7,1,0}){
         auto stop=express.stop(i);log={};log.add({uint32_t(express.dep(i)),1000,{stop.east,stop.north},{},0,7,stop.id});
         if(!i)assert(f.open(berg,tt,nullptr,0));

@@ -5,6 +5,7 @@
 #include "portrait_preview.h"
 #ifdef H752_RAIL_BOOK
 #include "../firmware/atlas_pro/src/field_trips.h"
+#include "../firmware/atlas_pro/src/boarding_screen.h"
 #endif
 #include <iostream>
 #include <map>
@@ -139,6 +140,36 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
     auto read=[](const char* path){std::ifstream f(path,std::ios::binary);assert(f);return Bytes(std::istreambuf_iterator<char>(f),{});};
     auto pack=read(travel),annual=read(year);FieldTrips fields;assert(fields.begin(pack.data(),pack.size()));
     Book book;auto raw=book.serviceEnds();PickerEnds ends;assert(raw.len && !ends.open(raw.p,raw.len-1) && ends.open(raw.p,raw.len));
+    auto sites=book.stationPlaces();StationPlaces places;assert(places.begin(sites.p,sites.len));
+    boarding::Screen s(fields,places);
+    auto type=[&](View v,const char* q){
+        for(;*q;++q){
+            auto keys=v==View::SetClock?s.Digits:s.Letters;auto key=strchr(keys,*q);assert(key);
+            auto i=unsigned(key-keys);auto r=keyRect(v,i);auto tap=hit(v,r.x+r.w/2,r.y+r.h/2,0,s.count(v));
+            assert(tap.tap==Tap::Key && tap.i==i);s.key(v,i);
+        }
+    };
+    assert(hit(View::Trains,380,54,0,1).tap==Tap::Find);
+    s.open(View::Board);
+    for(unsigned off=0;off<s.found;off+=Results){
+        s.paint(c,View::Board,off);
+        if(!off)c.save(folder,"board");
+        for(unsigned j=0;j<Results && off+j<s.found;++j){
+            auto r=resultRow(View::Board,j);auto t=hit(View::Board,50,r.y+25,off,s.found);
+            assert(t.tap==Tap::Result && t.i==j);
+        }
+    }
+    type(View::Board,"luzern");assert(s.found);s.start=s.hits[0];assert(!strcmp(s.dir.name(s.start),"Luzern"));
+    s.open(View::SetClock);s.text[0]=0;type(View::SetClock,"121220261506");s.paint(c,View::SetClock,0);c.save(folder,"local-time");
+    s.error=true;s.paint(c,View::SetClock,0);
+    constexpr uint32_t dep=1797084360;
+    s.dir.scan(annual.data(),annual.size(),s.start,boarding::Count,dep);
+    s.open(View::Alight);type(View::Alight,"int");s.paint(c,View::Alight,0);c.save(folder,"alight");
+    assert(s.found);s.end=s.hits[0];assert(!strcmp(s.dir.name(s.end),"Interlaken Ost"));
+    s.dir.scan(annual.data(),annual.size(),s.start,s.end,dep);
+    s.open(View::Departures);s.paint(c,View::Departures,0);assert(c.says("15:06  LIX 2930") && c.says("16:54  Interlaken Ost"));
+    c.save(folder,"departures");s.dir.scan(annual.data(),annual.size(),s.start,boarding::Count,dep);
+    for(unsigned off=0;off<s.dir.n;off+=Results)s.paint(c,View::Departures,off);
     Timetable tt;unsigned ir26=0,italy=0,tested=0,variants=0;
     for(int line=-2;line<int(fields.count());++line){
         if(line==-2)assert(tt.load(pilot.data(),pilot.size()));else assert(fields.open(line,tt,annual.data(),annual.size()));
