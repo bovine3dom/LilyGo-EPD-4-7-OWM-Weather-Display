@@ -37,11 +37,11 @@ def main():
     a[b'ENDS']=(directory/'endpoints.bin').read_bytes();extra=0
     a[b'PLCS']=(directory/'places.bin').read_bytes();assert a[b'PLCS'] not in app
     a[b'RPLY']=(directory/'replay.bin').read_bytes();assert a[b'RPLY'] not in app
-    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'DIDS'),(b'BINS',b'ZBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'ZRIX'),(b'PATH',b'ZPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
+    for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'DIDS'),(b'BINS',b'DBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'DRIX'),(b'PATH',b'DPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
         tag={b'VERT':b'DVRT',b'EDGE':b'DEDG'}.get(old)
         if tag in b:new=tag
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
-        stride={b'DVRT':8,b'DEDG':9,b'DIDS':4}.get(new,0)
+        stride={b'DVRT':8,b'DEDG':9,b'DIDS':4,b'DBNS':12,b'DRIX':8,b'DPTH':12}.get(new,0)
         if stride:
             v=bytearray(b[old]);assert len(v)%stride==0
             for i in range(stride,len(v)):v[i]=(v[i]+v[i-stride])&255

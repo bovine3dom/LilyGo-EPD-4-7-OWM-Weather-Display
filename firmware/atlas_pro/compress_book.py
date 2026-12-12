@@ -25,13 +25,13 @@ def compress(directory):
     parts['ENDS']=(directory/'endpoints.bin').read_bytes()
     parts['PLCS']=(directory/'places.bin').read_bytes()
     parts['RPLY']=(directory/'replay.bin').read_bytes()
-    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','DIDS'),('BINS','ZBNS'),('F024','ZF24'),('F032','ZF32'),('RIDX','ZRIX'),('PATH','ZPTH'),('SCHD','ZTIM'),('ENDS','ZEND'),('PLCS','ZPLC'),('RPLY','ZRPL')]:
+    for original,packed in [('VERT','ZVRT'),('EDGE','ZEDG'),('EIDS','DIDS'),('BINS','DBNS'),('F024','ZF24'),('F032','ZF32'),('RIDX','DRIX'),('PATH','DPTH'),('SCHD','ZTIM'),('ENDS','ZEND'),('PLCS','ZPLC'),('RPLY','ZRPL')]:
         raw=parts.pop(original)
-        stride={'ZVRT':8,'ZEDG':9,'DIDS':4}.get(packed,0)
+        stride={'ZVRT':8,'ZEDG':9,'DIDS':4,'DBNS':12,'DRIX':8,'DPTH':12}.get(packed,0)
         if stride:
             # Keep each byte's difference from the same column in the preceding record.
             delta=raw[:stride]+bytes((v-prev)&255 for v,prev in zip(raw[stride:],raw))
-            b=zlib.compress(delta,9);plain=zlib.compress(raw,9) if packed!='DIDS' else None
+            b=zlib.compress(delta,9);plain=zlib.compress(raw,9) if packed in ('ZVRT','ZEDG') else None
             if plain is None or len(b)<len(plain):packed={'ZVRT':'DVRT','ZEDG':'DEDG','DIDS':'DIDS'}[packed]
             else:b=plain
         else:b=zlib.compress(raw,9)
