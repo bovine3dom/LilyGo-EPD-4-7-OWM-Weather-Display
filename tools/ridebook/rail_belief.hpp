@@ -39,8 +39,9 @@ struct DepartureBelief {
     bool held()const{return call>=0 && waiting>.5f;}
     float alternative()const{return call<0?0:held()?1-waiting:waiting;}
 };
+struct DepartureFactors {float timetable=1,position=1,motion=1,visit=1;};
 inline DepartureBelief departureBelief(const RunPlan& q,Position p,float mps,float sigma,
-                                       Position previous,uint32_t station,const RideSession* ride=nullptr){
+                                       Position previous,uint32_t station,const RideSession* ride=nullptr,DepartureFactors* factors=nullptr){
     if(q.n<2 || !p.utc || !q.active(p.utc) || !std::isfinite(p.chain))return {};
     const int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;
     if(p.dir && p.dir!=dir)return {};
@@ -59,7 +60,8 @@ inline DepartureBelief departureBelief(const RunPlan& q,Position p,float mps,flo
     // The station reference and the receiver have separate position uncertainties.
     constexpr float platformSigma=120.f;
     float offset=(p.chain-stop.chain)*dir;
-    wait.gaussian(offset,platformSigma*platformSigma+sigma*sigma);
+    Support position;position.gaussian(offset,platformSigma*platformSigma+sigma*sigma);
+    wait.logWeight+=position.logWeight;
     // The along-track speed and the displacement can share receiver samples. Use the
     // stronger contradiction once. A common station offset cancels in the displacement.
     Support speed,progress;
@@ -73,12 +75,15 @@ inline DepartureBelief departureBelief(const RunPlan& q,Position p,float mps,flo
         if(moved>0)progress.robust(moved,hypotf(1.414214f*sigma,10.f));
     }
     wait.penaliseOnce(speed,progress);
-    if(station==stop.id)wait.favour(100.f);
+    Support visit;
+    if(station==stop.id)visit.favour(100.f);
     if(ride){
         Event event;
         if(ride->lastTimedCall(q,event)==i && event.departure && event.utc<=p.utc)
-            wait.favour(1.f/100000.f);
+            visit.favour(1.f/100000.f);
     }
+    wait.logWeight+=visit.logWeight;
+    if(factors)*factors={rule.odds,position.weight(),expf(std::min(speed.logWeight,progress.logWeight)),visit.weight()};
     return {i,wait.probability()};
 }
 }

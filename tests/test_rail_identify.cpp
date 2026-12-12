@@ -136,7 +136,20 @@ static void departureEvidence(){
     assert(single.departure.call==1 && single.departure.waiting>.9f && single.point.platform);
     assert(single.point.chain==a.fix.chain && single.positionSpread>50); // The moving path still contributes.
     auto motion=a;motion.paceFrom={t-15,5005,1};
-    auto moving=infer(motion);
+    RailFusion bank;
+    auto moving=bank.at(p.tt,s,motion,motion.at+20000);
+    PositionDensity d;
+    bank.describe(p.tt,s,motion,motion.at+20000,d);
+    assert(d.n==2 && !d.partial && fabsf(d.total-1)<.00001f);
+    assert(d.paths[0].chain==moving.point.chain && d.paths[1].alternate && d.paths[1].platform);
+    assert(fabsf(d.paths[1].mass-moving.departure.waiting)<.00001f);
+    DepartureFactors factors;
+    departureBelief(q,a.fix,a.mps,a.sigma,motion.paceFrom,0,&s,&factors);
+    float odds=factors.timetable*factors.position*factors.motion*factors.visit;
+    assert(fabsf(odds/(1+odds)-moving.departure.waiting)<.00001f);
+    assert(bank.at(p.tt,s,motion,motion.at+20000).positionSpread==moving.positionSpread);
+    auto stale=motion;++stale.at;PositionDensity empty;bank.describe(p.tt,s,stale,stale.at+20000,empty);
+    assert(!empty.n && !empty.density(0));
     assert(moving.departure.waiting<.5f && !moving.point.platform && moving.point.chain>a.fix.chain);
     assert(!moving.speedKnown && moving.positionSpread>single.positionSpread);
     auto coarse=motion;coarse.sigma=60;
@@ -166,6 +179,8 @@ static void fusedMotion(){
     assert(s.service.candidates==2 && s.service.guess.run==0 && s.reference().run<0);
     uint32_t now=a.at+55000;auto local=bank.at(p.tt,s,a,now);
     assert(local.point.ok && local.point.platform && local.point.chain==5000 && local.point.speed==0);
+    PositionDensity pair;bank.describe(p.tt,s,a,now,pair);
+    assert(pair.n==2 && pair.paths[0].platform && !pair.paths[1].platform);
     assert(!local.speedKnown && local.speedSpread>0); // the competing express can be moving
     assert(s.useTrain(p.tt,{1,Date},now));auto express=bank.at(p.tt,s,a,now);
     assert(!express.point.platform && express.point.chain>5000 && express.point.speed>0);
@@ -191,4 +206,13 @@ static void fusedMotion(){
     auto end=expressBank.at(fast.tt,expressRide,entry,800123);
     assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread>2000 && !innovation(end,25000,6,1,0).ok);
 }
-int main(){departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+static void railDensity(){
+    PositionDensity d;
+    d.add({},1000,25,.5f,true);d.add({},2000,50,.5f,false);
+    assert(fabsf(d.density(1000)-2*d.density(2000))<.00001f && d.density(1500)==0);
+    float integral=0;for(int s=0;s<3000;++s)integral+=d.density(float(s));
+    assert(fabsf(integral-1)<.001f);
+    PositionDensity overlap;overlap.add({},100,50,.5f,false);overlap.add({},150,50,.5f,false);
+    assert(overlap.density(125)>overlap.density(100) && overlap.density(125)>overlap.density(150));
+}
+int main(){railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

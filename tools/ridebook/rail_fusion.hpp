@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "tunnel_forecast.hpp"
+#include "rail_density.hpp"
 namespace ridebook {
 // Conditional delay state (seconds). The clock advances the variance, not the mean.
 // A stop timestamp measures delay directly. A fix between calls measures an interpolated passage.
@@ -66,7 +67,7 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
 // A small bank of conditional trajectories on ONE measured line. A candidate is a whole dated train,
 // including running and platform phases. Keep the representative on one actual path through a station.
 class RailFusion {
-    struct Mode {RunKey key;DelayState lag;DepartureBelief departure;float weight=0,pace=NAN;bool signalStop=false;};Mode modes[CoastKeys::Limit]{};
+    struct Mode {RunKey key;DelayState lag;DepartureBelief departure;float weight=0,pace=NAN,within=-1;bool signalStop=false;};Mode modes[CoastKeys::Limit]{};
     uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{},shadow{};
     bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
     Forecast phase(const Timetable& tt,unsigned j,const TunnelAnchor& a,uint32_t now,bool alternate=false,float advance=0)const{
@@ -80,6 +81,24 @@ class RailFusion {
         f.speed*=moving;f.delay+=int(lroundf(wait));return f;
     }
 public:
+    // Inspect the same paths and weights that produced the uncertainty envelope.
+    // A redraw or debug query leaves the model and the measured ride untouched.
+    void describe(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now,PositionDensity& out)const{
+        if(!cached || !n || tt.tag!=tag || ride.revision!=revision || a.at!=anchorAt ||
+           !a.fix.utc || a.fix.utc!=anchorUtc || !sameRun(held,ride.displayTrain()) || !sameRun(shadow,ride.tunnelGuess))return;
+        out.partial=partial;
+        for(unsigned j=0;j<n;++j){
+            auto& m=modes[j];if(m.within<0)continue;
+            auto p=phase(tt,j,a,now);if(!p.ok)continue;
+            float other=m.departure.alternative();
+            if(other>.0001f){
+                auto alt=phase(tt,j,a,now,true);
+                if(alt.ok)out.add(m.key,alt.chain,m.within,m.weight*other,alt.platform,true);
+                else other=0;
+            }else other=0;
+            out.add(m.key,p.chain,m.within,m.weight*(1-other),p.platform);
+        }
+    }
     // Read the current representative trajectory at a later tick. Keep the live cache and observations intact.
     Forecast ahead(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now,uint32_t ms)const{
         if(!cached || !envelope.point.ok || !n || winner>=n || tt.tag!=tag || ride.revision!=revision)return {};
@@ -111,7 +130,7 @@ public:
             checked=now;cached=true;envelope={};float weight=0,best=-1,ps=0,vs=0,clock=0;
             Forecast centre[CoastKeys::Limit];float posVar[CoastKeys::Limit],speedVar[CoastKeys::Limit];bool ended[CoastKeys::Limit]{},motionClear=!partial;
             const uint32_t age=now-a.at;
-            for(unsigned j=0;j<n;++j){auto& m=modes[j];const auto q=tt.plan(m.key);auto& f=centre[j];f=phase(tt,j,a,now);
+            for(unsigned j=0;j<n;++j){auto& m=modes[j];const auto q=tt.plan(m.key);auto& f=centre[j];m.within=-1;f=phase(tt,j,a,now);
                 if(!f.ok){if(sameRun(m.key,display))return {};motionClear=false;continue;}
                 float sigma=sqrtf((m.lag.at?m.lag.variance+DelayState::Drift*(a.fix.utc-m.lag.at):900.f)+DelayState::Drift*(age*.001f));
                 if(m.signalStop){float released=-expm1f(-float(age)/90000.f);sigma=hypotf(sigma,90*released);
@@ -126,6 +145,7 @@ public:
                 float runningNoise=f.platform?0:runSigma*std::min(1.f,sec/30);
                 float spread=runningNoise*std::min(sec,90.f);
                 posVar[j]=ds*ds+a.sigma*a.sigma+spread*spread;speedVar[j]=dv*dv+runningNoise*runningNoise+1;weight+=m.weight;clock+=m.weight*sigma;
+                m.within=sqrtf(posVar[j]);
                 // Spread about the displayed path. The other phase can stay plausible after the
                 // published departure, even when both trajectories now predict a moving train.
                 float other=m.departure.alternative();
@@ -141,7 +161,7 @@ public:
                 if(f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
                     int64_t(a.fix.utc)+age/1000>q.arr(q.n-1)+f.delay+120){motionClear=false;ended[j]=true;
                     // The timetable path ends here. The train could have continued into another section.
-                    float beyond=float(int64_t(a.fix.utc)+age/1000-q.arr(q.n-1)-f.delay-120)*12;posVar[j]+=beyond*beyond;}
+                    float beyond=float(int64_t(a.fix.utc)+age/1000-q.arr(q.n-1)-f.delay-120)*12;posVar[j]+=beyond*beyond;m.within=hypotf(m.within,beyond);}
                 if(m.weight>.15f && (lo.platform!=hi.platform || f.platform!=lo.platform))motionClear=false;
             }
             if(best<0 || !weight)return {};
