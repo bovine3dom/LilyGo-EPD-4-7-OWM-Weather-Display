@@ -19,6 +19,9 @@ from raw_gnss import GPS_EPOCH, WEEK, parse, tick_delta, time_tag
 
 STATES = ('invalid', 'input', 'coarse', 'held', 'projected', 'quick', '2D', '3D', 'combined')
 SYSTEMS = ('gps', 'glo')
+CLOCK_SPREAD_S = 3
+# The badge RTC can drift in light sleep. A minute can change the scheduled departure.
+BADGE_GAP_S = 60
 
 
 def load(path):
@@ -183,16 +186,31 @@ def clock_check(segment, epochs):
     spread = max(offsets) - min(offsets) if times else None
     summary = dict(gps_flag_bytes=flags, plausible=len(times), comparisons=checks,
                    offset_spread_s=round(spread, 3) if times else None)
-    stable = (len(times) >= 3 and times[-1][0] - times[0][0] >= 60 and spread <= 3
+    stable = (len(times) >= 3 and times[-1][0] - times[0][0] >= 60 and spread <= CLOCK_SPREAD_S
               and not checks['sol_time_disagreements'] and not checks['uptime_discontinuities'])
-    origin = median(offsets) if stable else None
-    if stable:
-        for kind, name in ((1, 'accepted_fix'), (2, 'badge_clock')):
-            differences = [abs(r.utc - segment.elapsed(r.ms) - origin) for r in segment.rows if r.kind == kind and r.utc]
-            if differences:
-                summary[name] = dict(rows=len(differences), max_difference_s=round(max(differences), 2))
-                if kind == 1 and max(differences) > 5:
-                    stable = False
+    origin = median(offsets) if times else None
+    if spread is not None and spread > CLOCK_SPREAD_S:
+        a, b = max(zip(times, times[1:]), key=lambda pair: abs(pair[1][1] - pair[0][1]))
+        if abs(b[1] - a[1]) > CLOCK_SPREAD_S:
+            summary['largest_step'] = dict(from_s=a[0], to_s=b[0], change_s=round(b[1] - a[1], 3))
+    if times:
+        fixes = [abs(r.utc - segment.elapsed(r.ms) - origin) for r in segment.rows if r.kind == 1 and r.utc]
+        if fixes:
+            summary['accepted_fix'] = dict(rows=len(fixes), max_difference_s=round(max(fixes), 2))
+            stable &= max(fixes) <= 5
+        # Both CASIC replies can agree on the same stale time after wake. RF and poll
+        # context rows carry the badge clock, which keeps running with the receiver off.
+        badge = [r.utc - segment.elapsed(r.ms) for r in segment.rows if r.kind in (2, 11) and r.utc]
+        if badge:
+            reference = median(badge)
+            gap = max(abs(t - reference) for t in offsets)
+            conflict = gap > BADGE_GAP_S
+            summary['badge_clock'] = dict(rows=len(badge), conflict=conflict,
+                                          max_difference_s=round(gap, 2),
+                                          first_nav_delta_s=round(offsets[0] - reference, 2),
+                                          last_nav_delta_s=round(offsets[-1] - reference, 2))
+            if conflict and not fixes:
+                stable = False
     summary['consistent_candidate'] = stable
     return summary, origin if stable else None
 

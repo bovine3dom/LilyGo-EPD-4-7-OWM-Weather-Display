@@ -64,6 +64,16 @@ class Alignment(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyze([plan], segment, service=train, delay=86400)
 
+    def test_retained_time_conflict_needs_an_explicit_departure(self):
+        plan = max(self.outbound, key=lambda a: len(a.services))
+        train, start = plan.services[0]
+        t = 1000 * (start - UTC)
+        segment, = segments(rf(t, utc=start + 4934) + b''.join(sample(t + dt) for dt in (0, 65000, 130000)))
+        with self.assertRaisesRegex(ValueError, 'departure-s'):
+            analyze([plan], segment, service=train)
+        result = analyze([plan], segment, departure=10)
+        self.assertEqual(result['patterns'][0]['assumed_departure_s'], 10)
+
     def test_constant_bad_signal_or_single_fade(self):
         plan = max(self.home, key=lambda a: len(a.services))
         for pairs in (plan.pairs[:1], [(0, 3000)], []):

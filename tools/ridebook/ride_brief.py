@@ -56,6 +56,8 @@ def inspect(s):
                 rf=rf['radio'], fades=len(events), peak_at25=rf['max_at_least_25'],
                 strong_without_fix_s=round(rf['longest_observed_four_at_25_without_fix_s'],1),
                 clock_candidate=clock['consistent_candidate'], sol=info['position'],
+                clock_step_s=clock.get('largest_step', {}).get('change_s'),
+                badge_conflict=clock.get('badge_clock', {}).get('conflict'),
                 paired_max={k:v['max_both'] for k,v in info['channels'].items()},
                 raw_range_frames=counts['ranges_frames'], geometry_frames=counts['sv-before_frames']+counts['sv-after_frames'])
 

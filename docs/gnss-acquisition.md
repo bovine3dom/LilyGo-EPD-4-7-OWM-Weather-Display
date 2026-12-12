@@ -24,7 +24,7 @@ The first name after the date selects the field section. The next two names give
 
 ## Find the first missing measurement
 
-The installed `06c804f` field build records signal snapshots in type 2 records. The interval is usually 10 seconds. Changes in GGA quality can give shorter intervals. The normal map also requests a solution, clock and channel list about every 65 seconds on battery. It alternates GPS and GLONASS. The five-fix trigger applies to the separate [raw output test](field-gnss.md#field-test-triggered-by-a-measured-fix). Endurance mode suspends the binary survey. It records acquisition windows in type 12 records. Treat receiver-off time as a gap.
+Field builds `06c804f` and `90f3055` record signal snapshots in type 2 records. The interval is usually 10 seconds. Changes in GGA quality can give shorter intervals. The normal map also requests a solution, clock and channel list about every 65 seconds on battery. It alternates GPS and GLONASS. The five-fix trigger applies to the separate [raw output test](field-gnss.md#field-test-triggered-by-a-measured-fix). Endurance mode suspends the binary survey. It records acquisition windows in type 12 records. Treat receiver-off time as a gap.
 
 | Observation | Next check |
 | --- | --- |
@@ -47,6 +47,8 @@ During the 11 December indoor test, the badge started at 19:45:43 UTC. The badge
 
 The decoder checks the GPS entry of NAV-CLOCK (§2.7.6). It uses milliseconds there and seconds in NAV-SOL. Flag byte 7 is an empirical filter. The clock test needs at least three plausible samples over at least one minute. The implied segment start times must span at most three seconds. The tool checks receiver uptime, same-epoch GPS solution times and any accepted fixes. A consistent clock can still have a common date error. Check the service date and a separate time reference before using the result.
 
+After sleep, check `badge_clock` and `largest_step`. The badge keeps time from an earlier fix. Types 2 and 11 contain this time. The tool compares each receiver start estimate with the median badge start estimate. `first_nav_delta_s` and `last_nav_delta_s` show the signed differences. A positive value means the receiver is ahead. A difference above 60 seconds in either direction sets `conflict`. This is a guard for timetable selection. Only a measured fix can resolve this conflict automatically. Each dated fix must agree with the receiver estimate within five seconds. The usual clock stability checks also apply. Use `--departure-s` for an independent start time.
+
 For an unknown departure, the route tool compares observed signal losses with pairs of mapped portals. Each loss needs reception on both sides. A gap over 16 seconds or an endurance event resets the detector. The tool tries one common time shift per pattern in five-second steps. It keeps the order of the passages. Each fade and each tunnel can contribute once. Two matched pairs are the minimum for a `free_fit`. Read `same_count_bands_s` for alternative shifts. These bands show compatible scores. They give no statistical confidence level. Use an independent departure time to check the result.
 
 On 12 December, 17 Luzern–Engelberg services share the 43-minute pattern. The four expected intervals after departure are 01:05–02:25, 05:23–06:19, 08:25–10:12 and 31:22–39:42. The common return pattern takes 47 minutes. It has the long interval at 03:18–11:38. These estimates use scheduled dwell and constant speed between calls. The final climb includes a rack section. Actual speed can change within a leg.
@@ -54,6 +56,26 @@ On 12 December, 17 Luzern–Engelberg services share the 43-minute pattern. The 
 A synthetic recording at ten-second intervals recovered all four passages in each direction. With one passage removed, it recovered the other three. This test checks the algorithm on the schedule used to generate the observations. It leaves service identity open.
 
 A second check used the [real Gotthard recording](field-gnss.md) from 11 December. At five-second intervals the detector found a 571–591 s loss and one shorter false lead. At ten-second intervals, only one of the two sampling phases retained the long loss. At fifteen seconds, all three phases missed it. `brief_flank_only` retains a second list for inspection. It permits a single strong sample at a boundary and requires at least 45 seconds of observed loss. It recovered the long event in the other ten-second phase and one fifteen-second phase. It also produced extra events. The route fit uses the stricter list only.
+
+### Engelberg field check, 12 December 2026
+
+The rider confirmed the 43-minute outbound service. In the continuous recording, 39 GPS clock reports gave a spread of 0.342 s. All 92 dated fixes came after the scheduled arrival. Their times agreed with the receiver estimate to within 0.79 s.
+
+| Observation during the scheduled ride | Count |
+| --- | ---: |
+| GGA snapshots with quality 0 | 258 of 258 |
+| Snapshots with zero positive signals | 80 |
+| Snapshots with at least four positive signals | 96 |
+| Snapshots with at least four signals at 25 dB-Hz or above | 3 |
+| Binary polls with the same input position and invalid velocity | 40 of 40 |
+| GPS channel lists with two satellites with both range and ephemeris flags | 8 of 20 |
+| GPS or GLONASS lists with three or more satellites with both flags | 0 of 40 |
+
+The receiver uptime check found zero interruptions. The two-satellite cases supplied flags alone. The raw survey returned zero numeric ranges. The combined fade detector found zero complete passages. A sequence of 42 samples with zero positive signals spanned 410 s near arrival. The start and end differed from both predicted portal pairs. The [moving sky comparison](sky-forecast.md#compare-a-moving-train-with-a-two-minute-shift) found 62 comparable GPS directions at −120 s and 73 at +120 s. Each pair gave the same visibility class at both positions. Keep the train time as an independent input for this recording.
+
+After arrival, samples with four or more signals at 25 dB-Hz continued for 460 s with GGA quality 0. Three GPS channel lists had five or six satellites with both flags. The best possible PDOP was 3.36. The receiver still reported the input position. The next four binary solutions used eight satellites each for 3D position and velocity. Check reception and acquisition separately.
+
+After a [long sleep](field-power.md#overnight-discharge-12-december-2026), six consecutive receiver polls agreed to within 0.091 s. Both receiver messages agreed on the same stale time. Each clock flag was 7. The retained badge clock placed the reports about 4,950 s later. Between 329.6 and 394.6 s after wake the receiver advanced its time by an extra 4,933.851 s. Its position stayed in the held state. The remaining difference was about 16 s. The replay guard caught the conflict both before and after the step.
 
 ### Separate the two receiver lists
 

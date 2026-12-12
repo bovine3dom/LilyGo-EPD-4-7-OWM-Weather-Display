@@ -85,6 +85,34 @@ class Acquisition(unittest.TestCase):
             last = sample(130000, **{'rx': base + 130000, **kw})
             self.assertIsNone(check(first + last)[1])
 
+    def test_stale_clock_after_wake(self):
+        def check(data):
+            s, = segments(row(13, 0, boot=BOOT, age_ms=9056660) + data)
+            return clock_check(s, packets(s)[0])
+        def polls(offset, first=0, count=3):
+            return b''.join(sample(i * 65000, offset=offset) for i in range(first, first + count))
+
+        # SOL and CLOCK agree and advance normally for six polls, even with flag 7.
+        badge = rf(1000, utc=UTC + 17)
+        stale = polls(-4934, count=6)
+        clock, start = check(badge + stale)
+        self.assertIsNone(start)
+        self.assertTrue(clock['badge_clock']['conflict'])
+        self.assertEqual(clock['comparisons']['sol_time_disagreements'], 0)
+        self.assertEqual(clock['offset_spread_s'], 0)
+        # Keep the transition visible without exposing either absolute timestamp.
+        clock, start = check(badge + stale + polls(0, first=6, count=9))
+        self.assertIsNone(start)
+        self.assertEqual(clock['largest_step'], dict(from_s=325, to_s=390, change_s=4934))
+        self.assertTrue(clock['badge_clock']['conflict'])
+        self.assertEqual(clock['badge_clock']['max_difference_s'], 4950)
+        self.assertEqual(clock['badge_clock']['first_nav_delta_s'], -4950)
+        self.assertEqual(clock['badge_clock']['last_nav_delta_s'], -16)
+        self.assertNotIn(str(UTC), json.dumps(clock))
+        self.assertEqual(check(badge + polls(0))[1], UTC)
+        self.assertIsNone(check(rf(0, kind=11, utc=UTC) + polls(3600))[1])
+        self.assertEqual(check(rf(0, utc=UTC + 120) + polls(0) + row(1, 135000, boot=BOOT, utc=UTC + 135))[1], UTC)
+
     def test_rf_wrap_gaps_sleep_and_endurance(self):
         def run(mid=b'', dt=0, start=0):
             def r(i, state):return rf(start + i * 15000 + (dt if i >= 3 else 0), state)

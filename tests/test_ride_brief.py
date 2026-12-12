@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from test_flight_report import row
-from test_acquisition import BOOT, sample, rf
+from test_acquisition import BOOT, UTC, sample, rf
 from ride_brief import brief, bundle, latest
 
 
@@ -45,6 +45,14 @@ class Brief(unittest.TestCase):
         self.assertLess(len(json.dumps(a)),8192)
         with self.assertRaises(ValueError):
             brief(bytes(80))
+
+    def test_repeated_stale_clock(self):
+        blob = rf(0, utc=UTC) + b''.join(sample(t, offset=-4934) for t in (0, 65000, 130000))
+        item, = brief(blob + sample(195000))['longest']
+        self.assertFalse(item['clock_candidate'])
+        self.assertTrue(item['badge_conflict'])
+        self.assertEqual(item['clock_step_s'], 4934)
+        self.assertNotIn(str(UTC), json.dumps(item))
 
     def test_bundle_in_isolated_interpreter(self):
         with tempfile.TemporaryDirectory() as d:

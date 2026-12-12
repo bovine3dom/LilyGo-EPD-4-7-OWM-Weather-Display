@@ -90,6 +90,8 @@ The output contains precise locations and times. Keep the binary capture and CSV
 
 Use the [local summary](../tools/ridebook/ride_brief.py) to check reception on a metered connection. The report contains counts, elapsed times and battery statistics. Coordinates, service numbers, clock readings and receiver packets stay on the laptop. The tool limits output to 8 KiB. It lists the six longest segments and the three most recent endurance sessions and sleeps.
 
+Check `clock_candidate`, `badge_conflict` and `clock_step_s` together. The last two fields give the [retained clock comparison](gnss-acquisition.md#check-time-and-tunnel-evidence) and the largest receiver time step above three seconds. A null value means the comparison or step was absent.
+
 1. On the development machine, make a new Python archive. Copy only this archive to a trusted directory on the laptop after approval.
 2. On the laptop, set `APP` to the recording build's `firmware.bin`. Set `RIDE` to the private export. Use Python 3.10 or later.
 
