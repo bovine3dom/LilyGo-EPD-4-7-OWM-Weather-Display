@@ -73,7 +73,7 @@ def preview(tmp,dest):
     font.draw(out,(8,4),'Walensee reference');font.draw(out,(556,4),'Shared device map');small.draw(out,(8,1000),'Same centre, bearing and 40 m/pixel. Device framebuffer at right.')
     small.draw(out,(8,1021),'© OpenStreetMap contributors · GeoNames · Copernicus DEM');out.save(dest/'unified-walensee.png')
     # The menu capture uses the real Spleen metrics and the same bounds checks as the badge.
-    for name in ('density-map','position-giswil','position-next'):
+    for name in ('density-map','density-stop','position-giswil','position-spiez','position-next','position-delay'):
         Image.open(tmp/(name+'.pbm')).save(dest/(name+'.png'))
     Image.open(tmp/'loading-terrain.pbm').save(dest/'loading-terrain.png')
     Image.open(tmp/'gps-replay-menu.pbm').save(dest/'scenic-menu.png')
