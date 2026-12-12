@@ -562,10 +562,10 @@ void apply(badge::Act action,uint32_t now){
 void mapInput(const badge::Contacts& contacts){
     if(!contacts.n){if(chartGesture.moving())manualDirty=true;chartGesture.end();touchMap=false;return;}
     if(splash || !badge::mapView(view) || !swiss.ready() || current<0)return;
-    if(view==View::Endurance)selectView(View::Terrain);
     if(!touchMap){scrollSheet.forget();touchMap=true;}
     bool manual=detached && manualView==view;auto camera=manual?manualPage:displayed;badge::Page moved;
     if(chartGesture.update(contacts,camera,moved,sdTerrain.bounds)){
+        if(view==View::Endurance)selectView(View::Terrain);
         scrollSheet.capture(base,displayed,badge::MapRows-(twoRows?badge::TripRows:0),manual);
         if(!manual)Serial.println("MAP browse");
         detached=true;manualView=view;manualPage=moved;manualDirty=true;
@@ -920,7 +920,7 @@ void show(uint32_t now){
         }
         work.drawMs+=millis()-renderStart;vectorBase=true;
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
-        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(view==View::Endurance)book.flag(base,ecoActive?"BOOT: live map":"Endurance map");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
+        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(view==View::Endurance)book.flag(base,ecoActive?"BOOT: live map":h752::supply(battery)==h752::Supply::Usb?"Unplug to nap":"Endurance map");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
         current=0;marker=new(markerMem) field::Marker(base,frame,badge::MapRows-(twoRows?badge::TripRows:0),540);redraw=false;prevStatus[0]=0;
         Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
             displayed.scale,(unsigned long)screen.framesCompleted());}

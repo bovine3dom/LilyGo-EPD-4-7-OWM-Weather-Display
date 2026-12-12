@@ -12,7 +12,7 @@ inline uint32_t ms(float seconds){return uint32_t(std::clamp(seconds*1000.f,0.f,
 struct Span {float lo=0,hi=0;bool bore=false;};
 struct Scene {
     float x=0,y=0,mpp=40,mps=0,chain=-1,sigma=NAN,speedSigma=NAN;
-    int dir=0;bool visible=false,model=false,trusted=false,platform=false,station=false,goodSky=false;
+    int dir=0;bool visible=false,model=false,trusted=false,platform=false,station=false,goodSky=false,weakSky=false,open=false;
     Span tunnel{};int call=-1,run=-1,line=-1;uint32_t date=0;
     int64_t minute=-1;uint32_t minuteIn=Horizon,phaseIn=Horizon;
 };
@@ -55,28 +55,36 @@ template<class Preview> uint32_t phaseDue(int call,bool platform,Preview predict
     }return Horizon;
 }
 struct Policy {
-    Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false;
-    uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,misses=0;
-    float fixSigma=60,fixChain=-1;int fixLine=-2;
-    void begin(uint32_t now){attempt=true;began=now;got=false;attemptFixes=0;}
+    Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false,missedBore=false,timedStart=false;int missedLine=-2;
+    uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,streak=0,misses=0;
+    float fixSigma=60,fixChain=-1;int fixLine=-2;uint32_t firstMs=0,leadMs=0;
+    void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=false;firstMs=attemptFixes=streak=0;}
     void observe(uint32_t t,float sigma,int line,float chain,bool surprise){
         if(surprise){shocked=true;shockAt=t;}
         if(!std::isfinite(sigma) || sigma<=0 || sigma>60 || (measured && int32_t(t-fixAt)<=0))return;
         measured=true;fixAt=t;fixSigma=sigma;fixLine=line;fixChain=chain;
-        if(attempt && int32_t(t-began)>=0){if(!got || t-lastEpoch>3500)streakAt=t;
-            got=true;lastEpoch=t;++attemptFixes;}
+        if(attempt && int32_t(t-began)>=0){
+            if(!got){firstMs=t-began;if(timedStart){auto v=std::clamp(firstMs,2000u,90000u);leadMs=leadMs?(3*leadMs+v)/4:v;}}
+            if(!got || t-lastEpoch>3500){streakAt=t;streak=0;}
+            got=true;lastEpoch=t;++streak;++attemptFixes;}
     }
     bool surprising(uint32_t now)const{return shocked && now-shockAt<90000;}
     enum Outcome {Listening,Useful,Miss};
     Outcome outcome(uint32_t now,const Scene& s)const{
         const uint32_t age=now-began;
-        if(got && now-lastEpoch<=3500 && lastEpoch-streakAt>=2000 && age>=(s.platform || s.station || surprising(now)?25000u:8000u))return Useful;
+        uint32_t evidence=s.platform || s.station || surprising(now)?20000u:2000u;
+        // The real picker needs a 20 s, 400 m moving trace. Give an unresolved service a chance to establish it.
+        if(!s.model || !s.trusted)evidence=std::max(evidence,s.mps>3?ms(std::clamp(420.f/s.mps,22.f,48.f)):20000u);
+        if(streak>=3 && now-lastEpoch<=3500 && age>=8000 && lastEpoch-streakAt>=evidence)return Useful;
         // Give a cold receiver and a receiver with useful sky time to finish a solution.
         uint32_t budget=(!measured || now-fixAt>900000)?120000:60000;
+        budget=std::max(budget,2*leadMs);
+        if(!got && s.weakSky && !surprising(now) && shelter(s,s.sigma)>16000)budget=24000;
         if(s.goodSky || (got && now-lastEpoch<=5000))budget=std::max(budget,150000u);
         return age>=budget?Miss:Listening;
     }
-    void finish(uint32_t now,Outcome result){attempt=false;tried=true;ended=now;misses=result==Useful?0:std::min(4u,misses+1);}
+    void finish(uint32_t now,Outcome result,const Scene& s){attempt=false;tried=true;ended=now;misses=result==Useful?0:std::min(4u,misses+1);
+        missedBore=misses && s.model && s.trusted && s.tunnel.bore;missedLine=s.line;}
     Plan plan(uint32_t now,const Scene& s)const{
         Plan p;p.ink=ink.due(s);uint32_t age=now-fixAt;
         float rate=s.model && std::isfinite(s.speedSigma)?std::max(1.f,s.speedSigma):4+.18f*std::max(0.f,s.mps);
@@ -86,9 +94,9 @@ struct Policy {
             auto info=ms((budget-spread)/rate);if(info<p.gps){p.gps=info;p.why=Uncertain;}
             if(s.station || s.platform || s.phaseIn<=20000){auto d=left(22000,age);if(d<=p.gps){p.gps=d;p.why=Call;}}
             if(surprising(now)){p.gps=std::min(p.gps,left(14000,age));p.why=Surprise;}
-            p.gps=std::max(p.gps,left(12000,age)); // separate good windows even with a broad train posterior
+            p.gps=std::max(left(p.gps,leadMs),left(12000,age)); // separate good windows even with a broad train posterior
         }
-        if(misses){auto wait=left(30000u<<(misses-1),now-ended);if(wait>p.gps){p.gps=wait;p.why=Retry;}}
+        if(misses && !(missedBore && s.line==missedLine && s.model && s.trusted && s.open)){auto wait=left(30000u<<(misses-1),now-ended);if(wait>p.gps){p.gps=wait;p.why=Retry;}}
         bool heardInside=measured && age<90000 && s.line==fixLine && fixChain>s.tunnel.lo && fixChain<s.tunnel.hi;
         if(measured && !heardInside && !surprising(now)){
             auto later=shelter(s,spread);if(later>p.gps){p.gps=later;p.why=Bore;}}
