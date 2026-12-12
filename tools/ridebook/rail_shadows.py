@@ -16,8 +16,9 @@ class Shadow:
     exit: tuple
 
 class Detector:
-    def __init__(self, max_step_ms=12000):
+    def __init__(self, max_step_ms=12000, strong_ms=10000):
         self.max_step_ms = max_step_ms
+        self.strong_ms = strong_ms
         self.reset()
 
     def reset(self):
@@ -51,7 +52,7 @@ class Detector:
             self.weak = at
             if self.open_ms is None and self.strong is not None and self.since-self.strong <= 30000 and at-self.since >= 15000:
                 self.open_ms = (self.strong, self.since)
-        if kind == 'strong' and at-self.since >= 10000:
+        if kind == 'strong' and at-self.since >= self.strong_ms:
             self.strong = at
             if self.open_ms is not None:
                 start, self.open_ms = self.open_ms, None

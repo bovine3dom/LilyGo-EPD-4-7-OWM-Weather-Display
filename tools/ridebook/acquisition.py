@@ -61,11 +61,15 @@ def rf_level(r):
 
 def radio(segment):
     window, detector, fades = Window(), Detector(max_step_ms=16000), []
+    # At the slower recorder cadence a brief glimpse of open sky can occupy only one sample.
+    # Keep these weaker hypotheses separate from the detector that supplies route fits.
+    glimpses, possible = Detector(max_step_ms=16000, strong_ms=0), []
     counts = Counter()
     best = None
     for r in segment.rows:
         if r.kind == 12:  # Every endurance window has its own acquisition and power policy.
             detector.reset()
+            glimpses.reset()
             window.boundary()
         if r.kind != 2:
             continue
@@ -77,12 +81,17 @@ def radio(segment):
         event = detector.feed(segment.elapsed(r.ms), r.ms, state)
         if event:
             fades.append(event)
+        weak = glimpses.feed(segment.elapsed(r.ms), r.ms, state)
+        if weak and weak.exit[0] - weak.entry[1] >= 45:
+            possible.append(weak)
     out = window.output()
     summary = {k: out[k] for k in ('radio', 'max_signals', 'max_at_least_25',
                'longest_observed_four_at_25_without_fix_s', 'radio_gaps_over_16s')}
     if best:
         summary['strong_no_fix_window_s'] = best[1:]
     summary.update(reception=counts, fades=[dict(entry_s=e.entry, exit_s=e.exit) for e in fades])
+    summary['brief_flank_only'] = [dict(entry_s=e.entry, exit_s=e.exit) for e in possible
+                                   if all(e.exit[1] < f.entry[0] or f.exit[1] < e.entry[0] for f in fades)]
     return summary, fades
 
 
@@ -171,14 +180,16 @@ def clock_check(segment, epochs):
                    offset_spread_s=round(spread, 3) if times else None)
     stable = (len(times) >= 3 and times[-1][0] - times[0][0] >= 60 and spread <= 3
               and not checks['sol_time_disagreements'] and not checks['uptime_discontinuities'])
-    summary['consistent_candidate'] = stable
     origin = median(offsets) if stable else None
     if stable:
         for kind, name in ((1, 'accepted_fix'), (2, 'badge_clock')):
             differences = [abs(r.utc - segment.elapsed(r.ms) - origin) for r in segment.rows if r.kind == kind and r.utc]
             if differences:
                 summary[name] = dict(rows=len(differences), max_difference_s=round(max(differences), 2))
-    return summary, origin
+                if kind == 1 and max(differences) > 5:
+                    stable = False
+    summary['consistent_candidate'] = stable
+    return summary, origin if stable else None
 
 
 def channels(packet):

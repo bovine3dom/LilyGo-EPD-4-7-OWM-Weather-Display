@@ -68,6 +68,9 @@ class Acquisition(unittest.TestCase):
         self.assertIsNone(check(first)[1])
         stats, origin = check(first + sample(130000, base + 130000))
         self.assertEqual(origin, UTC)
+        full = first + sample(130000, base + 130000)
+        self.assertIsNone(check(full + row(1, 135000, boot=BOOT, utc=UTC + 86400))[1])
+        self.assertEqual(check(full + row(1, 135000, boot=BOOT, utc=UTC + 135))[1], UTC)
         self.assertEqual(stats['comparisons']['uptime_discontinuities'], 0)
         for kw in (dict(flags=3), dict(rx=0), dict(skew=2), dict(offset=9), dict(offset=float('nan'))):
             last = sample(130000, **{'rx': base + 130000, **kw})
@@ -82,6 +85,14 @@ class Acquisition(unittest.TestCase):
         for data in (run(dt=3000), run(rf(33000,'unknown')), run(bytes(80)),
                      run(row(13,33000,boot=BOOT)), run(row(12,33000,boot=BOOT,flags=4))):
             self.assertFalse(any(s['fades'] for s in report(data)['segments']))
+
+    def test_single_sample_flank_is_diagnostic_only(self):
+        weak = b''.join(rf(i * 10000, 'weak') for i in range(1, 8))
+        s, = report(rf(0) + weak + rf(80000) + rf(90000))['segments']
+        self.assertFalse(s['fades'])
+        self.assertEqual(s['brief_flank_only'], [dict(entry_s=(0, 10), exit_s=(70, 80))])
+        s, = report(rf(0) + weak + rf(80000, 'unknown'))['segments']
+        self.assertFalse(s['brief_flank_only'])
 
     def test_damage_card_and_slot_boundary(self):
         data = sample(5000, p=7)
