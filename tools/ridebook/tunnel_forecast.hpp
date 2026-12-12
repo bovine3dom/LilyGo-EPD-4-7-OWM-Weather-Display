@@ -72,9 +72,11 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
     }
     float used=0,through=NAN;
     bool firstLeg=true;
-    auto arrival=[&](unsigned next,float eta){
-        // Report the next passenger call. A timing point can end a leg without a dwell.
-        while(next<end && (q.flags(next)&2)){eta+=q.profile(next,rate).duration;++next;}
+    auto arrival=[&](unsigned next,float eta,float speed=NAN){
+        // Use the same speed through each timing point for the ETA and map.
+        while(next<end && (q.flags(next)&2)){
+            auto leg=q.profile(next,rate,speed);eta+=leg.duration;speed=leg.finish;++next;
+        }
         out.next=next;out.delay=int(lroundf(eta))-int(q.arr(next)-origin);
     };
     for(;unsigned(i)<q.n;++i){
@@ -103,7 +105,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         if(!(span>0) || runtime<=0 || ((q.flags(i)|q.flags(i+1))&1))return {};
         bool anchored=firstLeg && !launch;
         bool measured=anchored && (restart || std::isfinite(a.mps) || std::isfinite(pace));
-        auto reference=q.profile(i,measured?1:rate);
+        auto reference=q.profile(i,measured?1:rate,launch?NAN:through);
         auto leg=reference;
         if(anchored){
             float v=restart?0:a.mps;
@@ -119,9 +121,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                 }
             }
             leg=leg.remaining(distance,v,pace*rate);
-        }else if(!launch && std::isfinite(through) && fabsf(leg.start-through)>.01f)
-            leg=leg.remaining(distance,through,NAN);
-        else if(launch && distance!=span)
+        }else if(launch && distance!=span)
             leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish);
         float dur=leg.duration;
         firstLeg=false;
@@ -139,7 +139,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                         std::clamp(1-(dt-leg.first)/leg.second,0.f,1.f);
                 }
             }
-            arrival(i+1,used+dur);return out;
+            arrival(i+1,used+dur,leg.finish);return out;
         }
         through=leg.finish;used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);
     }

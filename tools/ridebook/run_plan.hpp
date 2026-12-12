@@ -104,9 +104,13 @@ struct RunPlan {
         if(i+1<n)limit(i,LegSpeed::Brake);
         return v;
     }
-    LegSpeed profile(unsigned i,float rate=1)const{
-        return LegSpeed::scheduled(fabsf(stop(i+1).chain-stop(i).chain),float(arr(i+1)-dep(i))/rate,
-                                   passageSpeed(i,rate),passageSpeed(i+1,rate));
+    LegSpeed profile(unsigned i,float rate=1,float through=NAN)const{
+        auto leg=LegSpeed::scheduled(fabsf(stop(i+1).chain-stop(i).chain),float(arr(i+1)-dep(i))/rate,
+                                     passageSpeed(i,rate),passageSpeed(i+1,rate));
+        // A slow approach can reach a timing point below its target
+        // speed. Continue at the speed actually reached on this path.
+        if(std::isfinite(through) && fabsf(leg.start-through)>.01f)return leg.remaining(leg.span,through,NAN);
+        return leg;
     }
     bool active(uint32_t utc)const{return n && int64_t(utc)>=arr(0)-7200 && int64_t(utc)<=dep(n-1)+21600;}
     int eventCall(const Event& e)const{

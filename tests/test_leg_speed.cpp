@@ -64,6 +64,10 @@ static void calls(int dir){
     assert(close(brake.speed,7) && close(brake.chain,10000-dir*35));
     assert(!at(64280).platform && at(64290).platform && at(64290).speed==0);
     assert(at(124000).platform && close(at(134286).speed,5.5f));
+    // A restart between stations accelerates from rest.
+    auto held=a;held.mps=0;
+    auto restart=forecastPhase(q,held,tick+5000,0,NAN,0,false,0,nullptr,1,false,true);
+    assert(close(restart.speed,2.75f) && close((restart.chain-held.fix.chain)*dir,6.875f));
     // Replace the call and its dwell with an exact passing time.
     bytes[7]=2;bytes[10]=44;
     auto left=q.profile(0),right=q.profile(1);check(left);check(right);
@@ -71,5 +75,11 @@ static void calls(int dir){
     a.fix={20000,sites[0].chain,dir};a.station=1;a.mps=0;
     assert(at(299990).next==2 && !at(300000).platform && close(at(300000).chain,10000));
     assert(close(at(299990).speed,at(300010).speed,.03f));
+    // A slow fix just before the timing point leaves too little room
+    // to reach the planned speed. The ETA must survive the crossing.
+    a={{20299,float(10000-dir*5),dir},tick,0,0,2};
+    auto before=at(0),after=at(3000);
+    assert(before.next==2 && after.next==2 && after.speed<4 && (after.chain-10000)*dir>0);
+    assert(before.delay==after.delay && after.delay>5);
 }
 int main(){envelopes();calls(1);calls(-1);std::puts("Leg motion: integrals, service limits, forward and reverse calls and passing speeds agree.");}
