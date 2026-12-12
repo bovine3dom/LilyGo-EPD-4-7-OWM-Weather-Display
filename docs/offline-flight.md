@@ -75,6 +75,8 @@ python3 tools/ridebook/flight_report.py trip.ride --still 300 29100
 
 The report gives estimated time with a fix and the number of lock changes. It uses adjacent receiver reports up to 16 seconds apart. A clock step, sleep, trip reset or damaged row ends a sequence. Compare the raw and marker distances from their respective median positions. These distances measure scatter. A constant position error requires an independent reference. Check the peak speeds and the sample counts above 2 m/s. Check automatic matches and measured departures against the known stationary interval.
 
+Use `raw_displacement_m` to check how the GPS error changes with time. For each fix, the report finds the nearest sample to 5, 30, 120 and 600 seconds later. The tolerances are 2, 3, 5 and 10 seconds. A reported loss of lock or a gap of more than 16 seconds between fixes ends the sequence. Small changes over five seconds and large changes over ten minutes can indicate a shared bias in successive fixes. Pairs can overlap.
+
 ## Export after the ride
 
 For an SD export, put the badge to sleep before you remove the card. Use a card reader to copy `FIELDLOG` to private storage. Run the [card collector](../tools/ridebook/card_ride.py) on a session folder in the copy. It checks record CRCs, marks torn records and creates a new private file.

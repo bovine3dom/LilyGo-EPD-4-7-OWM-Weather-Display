@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Review a badge ride log offline. Report aggregate measurements without coordinates, times or service IDs."""
 import argparse
+from bisect import bisect_left
 from collections import Counter
 import json
 from math import ceil, hypot
@@ -132,6 +133,24 @@ class Choices:
             self.clear()
 
 
+def still_steps(blocks):
+    """Compare motion at different separations within a continuous run of fixes."""
+    lags = {5: 2, 30: 3, 120: 5, 600: 10}  # separation and tolerance in seconds
+    values = {s: [] for s in lags}
+    for block in blocks:
+        ticks = [p.ms for p in block]
+        for i, a in enumerate(block):
+            for seconds, tolerance in lags.items():
+                target = a.ms + 1000*seconds
+                j = bisect_left(ticks, target, i+1)
+                if j == len(ticks) or target-ticks[j-1] < ticks[j]-target:
+                    j -= 1
+                b = block[j]
+                if abs(b.ms-target) <= 1000*tolerance:
+                    values[seconds].append(hypot(a.x_m-b.x_m, a.y_m-b.y_m))
+    return {f'{s}s': stats(distances) for s, distances in values.items()}
+
+
 def stationary(data, start_s, end_s):
     """Check a known stationary interval in one boot. Distances measure scatter around the median."""
     if not 0 <= start_s < end_s <= U32//1000:
@@ -141,9 +160,16 @@ def stationary(data, start_s, end_s):
     raw = Counter()
     expected = with_fix = changes = departures = confirmed = count = 0
     radio = Radio()
+    blocks = [[]]
+
+    def end_block():
+        if blocks[-1]:
+            blocks.append([])
+
     for r in slots(data):
         if r is None or r.kind in (5, 13):
             prior = None
+            end_block()
             radio.finish()
             continue
         if not start_s*1000 <= r.ms < end_s*1000:
@@ -155,6 +181,11 @@ def stationary(data, start_s, end_s):
         if r.kind == 1:
             if xy(r):
                 samples.append((r.x_m, r.y_m))
+                if blocks[-1] and not adjacent(blocks[-1][-1], r, 16000):
+                    end_block()
+                blocks[-1].append(r)
+            else:
+                end_block()
             if r.measured_dmps >= 0:
                 speeds.append(r.measured_dmps/10)
         if r.kind == 6 and r.flags & 16:
@@ -162,6 +193,8 @@ def stationary(data, start_s, end_s):
         if r.kind != 2:
             continue
         radio.feed(r)
+        if not 1 <= r.quality <= 5:
+            end_block()
         confirmed += bool(r.flags & 2 and not r.flags & 1)
         if xy(r):
             marked.append((r.x_m, r.y_m))
@@ -196,6 +229,7 @@ def stationary(data, start_s, end_s):
 
     return dict(observed_s=expected/1000, fix_s=with_fix/1000, transitions=changes, reports=dict(raw),
                 raw_scatter_m=scatter(samples), marker_scatter_m=scatter(marked),
+                raw_displacement_m=still_steps(blocks),
                 speed_mps=extremes(speeds), predicted_mps=extremes(predicted),
                 raw_over_2mps=sum(s > 2 for s in speeds), marker_over_2mps=sum(s > 2 for s in predicted),
                 zero_signal_span_s=stats(radio.durations), auto_confirmed_samples=confirmed,

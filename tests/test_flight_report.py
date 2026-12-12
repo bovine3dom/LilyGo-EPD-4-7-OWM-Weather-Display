@@ -54,6 +54,16 @@ class FlightReport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stationary(fail, 10, 90)
 
+    def test_drift_at_different_intervals(self):
+        def track(start, bias):
+            return b''.join(row(1, start+t*1000, x_m=bias+t, y_m=-10) for t in range(0, 31, 5))
+        data = track(0, 1000) + rf(34000, 'lost fix') + track(35000, 3000)
+        drift = stationary(data, 0, 70)['raw_displacement_m']
+        self.assertEqual(drift['5s'], dict(n=12, median=5, p95=5))
+        self.assertEqual(drift['30s'], dict(n=2, median=30, p95=30))
+        self.assertEqual(drift['120s']['n'], 0)
+        self.assertEqual(drift['600s']['n'], 0)
+
     def test_stationary_breaks(self):
         for gap in (row(5, 12000), row(13, 12000), b'?' * 80, rf(12000, 'missing')):
             data = rf(10000, 'zero') + gap + rf(20000, 'strong') + rf(30000, 'strong')
