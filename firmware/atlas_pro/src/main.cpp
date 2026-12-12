@@ -29,6 +29,7 @@
 #include "trip_screens.h"
 #include "trip_store.h"
 #include "junction_picker.h"
+#include "boarding_screen.h"
 #include "trip_strip.h"
 #include "boot_tap.h"
 #include "badge_clock.h"
@@ -221,11 +222,22 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     }
 }
 #include "card_device.inc"
+badge::boarding::Choice boardingChoice;
 struct MapEstimate {
+    bool scheduleOnly=false;
     field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false,visible=false;
 };
 MapEstimate positionAt(uint32_t now){
-    MapEstimate e;e.loc=live;if(!hasFix || lowPower)return e;
+    MapEstimate e;e.loc=live;if(lowPower)return e;
+    if(!replay.active() && boardingChoice.line==regions.active() && ridebook::sameRun(boardingChoice.key,trip.selected) &&
+       !anchor.fix.utc && (!hasFix || now-lastFix>3000)){
+        auto model=badge::boarding::projected(timetable.plan(trip.selected),boardingChoice,badge::clockUs()/1000);
+        if(model.ok){
+            e.train.point=model;e.loc={model.chain,model.dir,0};e.pose=linePose(regions.active(),model.chain,model.dir,model.speed,field::Coasting);
+            e.source="rider-schedule";e.speedKnown=e.visible=e.scheduleOnly=true;return e;
+        }
+    }
+    if(!hasFix)return e;
     if(europeanTrack()){
         e.loc={};e.visible=cardNet && cardNet->predict(now*.001f,e.pose);e.source=e.visible?"card-track":"finding-rail";
         e.speedKnown=e.visible && e.pose.state==field::Coasting;return e;
@@ -454,6 +466,7 @@ struct DemoHistory {
     bool write(unsigned slot,const uint8_t* b,size_t n){if(slot>=ridebook::SavedSlots || n>ridebook::MaxRecord)return false;memcpy(rows[slot],b,n);lengths[slot]=n;return true;}
 };
 struct LiveBookmark {
+    decltype(boardingChoice) boarding=boardingChoice;
     decltype(trip) ride=trip;decltype(tracker) filter=tracker;decltype(netTracker) net=netTracker;
     decltype(anchor) tunnel=anchor;decltype(motion) lineMotion=motion;decltype(live) location=live;decltype(measuredSpeed) speed=measuredSpeed;
     badge::JunctionLog historyFixes=sightings;badge::RailDisplay railSeat=seat;ridebook::ThroughSelection carried=through;
@@ -478,6 +491,7 @@ bool archiveRide(const ridebook::RideMeter& end){
     badge::Store store(true);return writeRide(store,end);
 }
 void clearSource(uint32_t now){
+    boardingChoice={};
 #ifdef H752_GNSS_LAB
     if(rail)interruptReceiverLab(now);
 #endif
@@ -496,7 +510,7 @@ void toggleReplay(uint32_t now){
         bookmark->ride.pause(now);clearSource(now);replay.start(now);
     }else{
         if(!bookmark || !switchLine(bookmark->line))return;
-        replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;trip.wake(now,now-b.at);
+        replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;boardingChoice=b.boarding;trip.wake(now,now-b.at);
         new(&tracker) decltype(tracker)(b.filter);new(&netTracker) decltype(netTracker)(b.net);
         anchor=b.tunnel;motion=b.lineMotion;live=b.location;measuredSpeed=b.speed;gpsClock=b.clock;zone=b.tz;sightings=b.historyFixes;seat=b.railSeat;through=b.carried;
         receiverCentre=b.centre;sawCentre=b.hadCentre;hasFix=b.fixed;netTrack=b.network;lastFix=b.last;b.~LiveBookmark();free(bookmark);bookmark=nullptr;
@@ -526,7 +540,7 @@ void splitTrip(uint32_t now){
     bool had=trip.started;
     bool ok=trip.split(now,archiveRide);
     if(ok){if(cardRide && !replay.active())cardRide->reset();
-        flightEvent(now,5);through.n=0;rideEpochs={};probe={};anchor={};radioTrack={};railFusion={};strip.reset();
+        flightEvent(now,5);boardingChoice={};through.n=0;rideEpochs={};probe={};anchor={};radioTrack={};railFusion={};strip.reset();
         sightings.split(now);picker={};contender={};junctionAt=0;junctionUtc=sightings.last.utc;junctionCount=-1;motion={};seat={};}
     nav.saved(ok,had);Serial.printf("RIDE split=%s had_readings=%d\n",ok?"ok":"failed",had);
 }
@@ -577,6 +591,7 @@ void junctionReport(uint32_t now){
         sightings.last.utc?long(now-sightings.last.tick):-1L,(unsigned long)trip.pickerPosition(now).utc);
     for(unsigned j=0;j<std::min(32u,picker.list.total);++j){auto r=picker.row(j);Serial.printf("CHOICE %u line=%d %s rank=%d to=%s\n",j,r->train.line,r->name,r->rank,r->route.to.name);}
 }
+#include "boarding_device.inc"
 void apply(badge::Act action,uint32_t now){
     if(action==badge::Act::PowerOff){powerOff();return;}
     changedView();
@@ -630,6 +645,7 @@ bool touchInput(uint32_t now){
     redraw=true;
     if(a.from!=(splash?View::Sources:view))return true;
     if(a.kind==badge::UiAction::Home){nav.home();changedView();return true;}
+    if(badge::searchView(view) || a.target.tap==badge::Tap::Find){boardingInput(a.target,now);return true;}
     if(a.kind==badge::UiAction::S3){
         if(view==View::Trains && a.duration<badge::Navigation::Hold){nav.sheet=a.target.i;changedView();}
         else if(view==View::Trains && a.target.tap==badge::Tap::Train)pickDisplayed(a.target.i,now);
@@ -866,6 +882,7 @@ void gps(uint32_t now){
 }
 badge::HitPage hitPage(){
     badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;
+    if(badge::searchView(view))p.rows=stationSearch.count(view);
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
     p.extra=twoRows;p.canDrag=badge::mapView(p.view) && swiss.ready() && current>=0;p.manual=detached && manualView==view;
     p.testing=testOwns;p.canStart=trialState==0;p.canOff=offDrawn==badge::OffPage::Battery;return p;
@@ -906,7 +923,8 @@ void show(uint32_t now){
             ui.load(false);scanTrains(now,nav.sheet);redraw=true;}
         if(!redraw && (view!=View::Trip || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
-        if(view==View::Menu)badge::drawMenu(ink,nav.focus,light.level,replay.active());
+        if(badge::searchView(view))stationSearch.paint(ink,view,nav.sheet);
+        else if(view==View::Menu)badge::drawMenu(ink,nav.focus,light.level,replay.active());
         else if(view==View::Trains && cardPicker)drawCardPicker(ink);
         else if(view==View::Trains){
             badge::drawTrains(ink,timetable,picker.list,nav.sheet,picker.pinned,
@@ -937,11 +955,14 @@ void show(uint32_t now){
     if(redraw || cardRevision!=printedRide || trip.revision!=stripVersion || now-stripAt>=1000){
         if(cardTimes)cardRide->footer(tripLine,zones);
         else if(riderBetweenTables())std::snprintf(tripLine,sizeof(tripLine),"Selected: %.31s  Next call unavailable",through.label);
-        else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
+        else if(solution.scheduleOnly){
+            auto run=timetable.plan(trip.selected);char clock[12];badge::scheduleClock(clock,run.clock(run.arr(model.next)));
+            std::snprintf(tripLine,sizeof(tripLine),"%.18s  > %.23s  %s  Plan",timetable.label(trip.selected.run),timetable.name(run.stop(model.next).id),clock);
+        }else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
         stripAt=now;stripVersion=trip.revision;
     }
     if(redraw || now-clockAt>=750){auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);gpsClock.format(clockLine,utc,zones.offset(zone.id,utc));clockAt=now;}
-    bool extra=(cardTimes || (!seat.atStation() && (!netTrack || regional || junctionCount>0))) && *tripLine;
+    bool extra=(solution.scheduleOnly || cardTimes || (!seat.atStation() && (!netTrack || regional || junctionCount>0))) && *tripLine;
     bool terrain=view==View::Terrain || view==View::Endurance,manual=detached && manualView==view;
     bool reframe=!vectorBase;badge::Page camera=displayed;
     if(manual){
@@ -1008,7 +1029,7 @@ void show(uint32_t now){
     bool moved=marker->move(mx,my,heading,p.state!=field::Tracked);
     // The speed instrument reports a fresh receiver speed, including at a fork where the marker waits.
     int speed=!lowPower && hasFix?measuredSpeed.kmh(now):-1;
-    bool estimated=!lowPower && hasFix && speed<0 && solution.speedKnown;
+    bool estimated=!lowPower && (hasFix || solution.scheduleOnly) && speed<0 && solution.speedKnown;
     if(estimated)speed=int(lroundf(p.v*3.6f));
     char text[37];h752::footer(text,speed,battery.soc,batteryTime,false,estimated);
     bool status=strcmp(text,prevStatus)!=0;if(status){book.status(frame,text,twoRows);strcpy(prevStatus,text);}

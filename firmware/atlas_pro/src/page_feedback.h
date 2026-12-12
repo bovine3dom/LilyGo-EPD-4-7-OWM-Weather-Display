@@ -19,6 +19,10 @@ struct HitPage {
         switch(t.tap){
         case Tap::Row: return t.i<unsigned(Choice::Dim)?menuRow(t.i):HitRect{};
         case Tap::Train:return trainRow(t.i);
+        case Tap::Find:case Tap::Any:return Find;
+        case Tap::Key:return keyRect(view,t.i);
+        case Tap::Result:return resultRow(view,t.i);
+        case Tap::Prev:return Prev;case Tap::Next:return Next;
         case Tap::Dim:return Less;case Tap::Bright:return More;
         case Tap::Menu:return mapView(view) || view==View::Sources?HitRect{}:Back;
         case Tap::Page:return {20,838,500,110};
