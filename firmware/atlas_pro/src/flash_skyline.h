@@ -75,6 +75,30 @@ public:
     }
 };
 
+// Type 16: keep the original GSV readings for replay, including blank C/N0 and missing directions.
+// The live host can re-evaluate these samples at positions other than the badge's best guess.
+class SkyChannels {
+    static constexpr unsigned PerRow=13;
+    uint32_t data[3*PerRow];
+    uint8_t n=0,sent=0;
+public:
+    static constexpr unsigned MaxRows=3;
+    void reset(){n=sent=0;}
+    bool more()const{return sent*PerRow<n;}
+    void add(unsigned group,unsigned sv,unsigned az,unsigned el,unsigned cn,bool blank){
+        if(group>1 || !sv || sv>255 || az>361 || el>90 || cn>99 || n==MaxRows*PerRow)return;
+        data[n++]=sv | (az<<8) | (el<<17) | ((blank?127u:cn)<<24) | (group<<31);
+    }
+    FlightRow pop(const FlightRow& sample,uint8_t seen){
+        static_assert(offsetof(FlightRow,tod)==16 && 16+4*PerRow<=offsetof(FlightRow,kind));
+        FlightRow r;r.boot=sample.boot;r.ms=sample.ms;r.utc=sample.utc;
+        r.kind=16;r.flags=1;r.groups=(n+PerRow-1)/PerRow;r.listed=n;r.view=seen;
+        unsigned i=sent*PerRow;r.sigma=sent++;
+        memcpy(reinterpret_cast<uint8_t*>(&r)+16,data+i,4*std::min<unsigned>(PerRow,n-i));
+        return r;
+    }
+};
+
 struct ShadowCounts {
     uint8_t clear=0,strongClear=0,silentClear=0,blocked=0,strongBlocked=0,silentBlocked=0;
     void add(ridebook::sky::Exposure exposure,unsigned power){

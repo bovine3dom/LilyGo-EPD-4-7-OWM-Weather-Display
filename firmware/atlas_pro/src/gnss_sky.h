@@ -8,6 +8,11 @@ namespace badge {
 struct SkyReading {
     enum {Systems=7};uint8_t systems=0,bySystem[Systems]{};int16_t listed=-1,signal=-1,over25=-1;
     int8_t best=-1,fourth=-1,quality=-1,used=-1,dimension=-1;char rmc='?',mode='?';
+    uint8_t strong[2]{};
+    // Type 2 uses the spare time-of-day word. Older builds leave it at UINT32_MAX.
+    uint32_t split()const{
+        return bySystem[0] | (uint32_t(bySystem[1])<<8) | (uint32_t(strong[0])<<16) | (uint32_t(strong[1])<<24);
+    }
 };
 class GnssSky {
     static constexpr uint32_t Fresh=5500;
@@ -16,7 +21,7 @@ class GnssSky {
     struct SV {
         uint32_t at=0;uint16_t key=0;uint8_t sig=0,cn=0;
 #ifdef H752_GNSS_LAB
-        uint16_t az=361;uint8_t el=0;
+        uint16_t az=361;uint8_t el=0;bool blank=false;
 #endif
     };SV sv[128]{};
     Seen groups[SkyReading::Systems],gga,gsa,rmc;int q=-1,used=-1,dim=-1;char valid='?',mode='?';
@@ -48,7 +53,7 @@ public:
             auto rank=[](const SV& v){return 2*v.cn+(v.el>0);};
             for(auto& other:sv)if(other.key==x.key && now-other.at<=Window &&
                 (rank(other)>rank(x) || (rank(other)==rank(x) && &other<&x))){best=false;break;}
-            if(best)visit(group,x.key%1024,x.az,x.el,x.cn);
+            if(best)visit(group,x.key%1024,x.az,x.el,x.cn,x.blank);
         }
     }
 #endif
@@ -74,6 +79,7 @@ public:
                 auto dest=save(now,sys*1024+id,sig,std::max(0,cn));
                 if(!dest)continue;
 #ifdef H752_GNSS_LAB
+                dest->blank=cn<0;
                 int el=decimal(f[k+1],90),az=decimal(f[k+2],360);
                 if(el>0 && az>=0){dest->el=el;dest->az=az;}
 #endif
@@ -88,7 +94,9 @@ public:
         for(auto& x:sv){if(!x.key)continue;if(now-x.at>Fresh){x.key=0;continue;}int group=x.key/1024;
             if(!(r.systems&(1<<group)) || (group==6 && (r.systems&63)))continue; // mixed and per-system lists can repeat a vehicle
             int i=0;while(i<n && keys[i]!=x.key)++i;if(i==n){keys[n]=x.key;vals[n++]=x.cn;}else vals[i]=std::max(vals[i],x.cn);}
-        r.listed=n;for(int i=0;i<n;++i){int cn=vals[i];if(!cn)continue;++r.signal;++r.bySystem[keys[i]/1024];if(cn>=25)++r.over25;
+        r.listed=n;for(int i=0;i<n;++i){int cn=vals[i];if(!cn)continue;++r.signal;
+            unsigned group=keys[i]/1024;++r.bySystem[group];
+            if(cn>=25){++r.over25;if(group<2)++r.strong[group];}
             for(auto& v:top)if(cn>v)std::swap(cn,v);}
         r.best=top[0]?top[0]:-1;r.fourth=top[3]?top[3]:-1;return r;
     }

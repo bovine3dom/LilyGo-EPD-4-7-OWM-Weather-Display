@@ -28,7 +28,7 @@ struct {bool known=false;} gpsClock;
 struct {bool busy=false;bool occupied(){return busy;}} ui;
 struct {bool available(){return false;}} Serial1;
 struct {bool active(){return false;}} replay;
-struct {bool room(unsigned n,unsigned reserve)const{return n==129 && reserve==12000;}} rideMedia;
+struct {bool room(unsigned n,unsigned reserve)const{return n==132 && reserve==12000;}} rideMedia;
 uint32_t bootId=17,lastTick=0,lastFix=30000;
 bool hasFix=true,testOwns=false,tripped=false,rail=true,lowPower=false,ecoActive=false,redraw=false;
 enum class View {Rail,Endurance};View view=View::Rail;
@@ -51,8 +51,8 @@ void directions(){
     receive("GPGSV,1,1,01,02,46,071,33,2",UINT32_MAX-900);
     receive("GNGSV,1,1,01,02,46,071,33",UINT32_MAX-900);
     unsigned seen=0;
-    sky.directions(60,[&](unsigned group,unsigned sv,unsigned az,unsigned el,unsigned cn){
-        assert(!group);++seen;
+    sky.directions(60,[&](unsigned group,unsigned sv,unsigned az,unsigned el,unsigned cn,bool blank){
+        assert(!group && blank==(sv==4));++seen;
         if(sv==2)assert(az==71 && el==46 && cn==33);
         else if(sv==4)assert(az==56 && el==22 && !cn);
         else assert(sv==6 && az==361 && !el && cn==27);
@@ -81,6 +81,26 @@ void ridge(){
     }
     h.begin(NAN,0);assert(!h.active);
 }
+void channelRows(std::ofstream& file){
+    badge::SkyChannels capture;badge::FlightRow row;
+    row.boot=8;row.ms=4341;
+    capture.add(0,2,360,90,35,false);capture.add(1,65,361,0,0,true);
+    for(unsigned i=3;i<15;++i)capture.add(0,i,i*10,i,0,false);
+    capture.add(6,84,77,50,24,false);capture.add(1,256,50,40,0,true);
+    for(int k=0;k<2;++k){
+        assert(capture.more());
+        auto r=capture.pop(row,16);
+        assert(r.kind==16 && r.flags==1 && r.sigma==k && r.groups==2 && r.view==16 && r.listed==14);
+        assert(r.ms==row.ms && r.boot==row.boot);
+        r.crc=ridebook::record_crc((uint8_t*)&r,76);
+        if(file.is_open())assert(file.write((char*)&r,sizeof(r)));
+    }
+    assert(!capture.more());
+    capture.reset();
+    for(unsigned j=0;j<90;++j)capture.add(0,j+1,60,30,1,false);
+    for(int i=0;i<3;++i)assert(capture.more() && capture.pop(row,90).listed==39);
+    assert(!capture.more());
+}
 void counts(const char* out){
     badge::FlashSkyline scan;scan.reset();
     for(unsigned i=0;i<2;++i){
@@ -97,10 +117,12 @@ void counts(const char* out){
     badge::FlightRow r;r.tod=100;r.flags=5;r.line=0;r.chain=2500;
     scan.pack(r,900,5700,1200,5);
     assert(r.kind==15 && r.view==5 && r.line==0 && r.groups==1 && r.sigma==1 && r.listed==4);
+    std::ofstream f;
     if(out){
         r.crc=ridebook::record_crc((uint8_t*)&r,76);
-        std::ofstream f(out,std::ios::binary);assert(f.write((char*)&r,sizeof(r)));
+        f.open(out,std::ios::binary);assert(f.write((char*)&r,sizeof(r)));
     }
+    channelRows(f);
 }
 using Bytes=std::vector<uint8_t>;
 Bytes read(const std::string& path){
@@ -130,16 +152,20 @@ void binding(std::string app,const char* path){
     shadowTick(lastTick);
     position={};sky={}; // The train moves and all signals drop before the first tile.
     for(int i=0;i<60;++i){lastTick+=40;shadowTick(lastTick);shadowTick(lastTick+1);}
-    assert(rows.size()==1);
-    auto& r=rows.front();
+    assert(rows.size()==2 && rows[0].kind==16 && rows[0].listed==2 && rows[0].ms==30000);
+    auto& r=rows.back();
     assert(r.ms==30000 && r.tod==0 && r.flags==5 && r.listed==2 && r.view==2 && r.kind==15);
     assert(r.quality>1 && r.quality<=24 && r.signal==72 && r.good==72 && r.used==72);
     assert(r.date==10u*(r.quality+2) && r.station==10 && !relief.grid.cached);
     hasFix=false;
     receive("GPGSV,1,1,01,02,46,071,27",60000);
-    shadowTick(lastTick=60000);shadowTick(lastTick=60040);
-    assert(rows.size()==2 && rows.back().flags==0 && rows.back().x==INT32_MIN &&
+    shadowTick(lastTick=60000);shadowTick(lastTick=60040);shadowTick(lastTick=60080);
+    assert(rows.size()==4 && rows[2].kind==16 && rows.back().flags==0 && rows.back().x==INT32_MIN &&
            rows.back().listed==1 && !rows.back().signal && !rows.back().quality);
+    position={regions.pose(0,bore,1,0,field::Coasting),true};hasFix=true;
+    receive("GLGSV,1,1,01,65,22,121,36",90000);
+    shadowTick(lastTick=90000);shadowTick(lastTick=90040);shadowTick(lastTick=90080);
+    assert(rows.size()==5 && rows.back().kind==16 && rows.back().listed==1);
 }
 }
 int main(int argc,char** argv){

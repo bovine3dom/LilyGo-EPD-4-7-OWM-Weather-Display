@@ -34,6 +34,7 @@ static void sky(){Port p;const auto t=UINT32_MAX-2000;
     auto s=p.sky.sample(t+200);
     assert(s.listed==8 && s.signal==5 && s.over25==4 && s.best==35 && s.fourth==25);
     assert(s.bySystem[0]==3 && s.bySystem[1]==1 && s.bySystem[3]==1 && s.systems==(1+2+8+64));
+    assert(s.split()==0x01020103u);
     p.send("GPGSV,1,1,01,01,40,120,16,5",t+300);s=p.sky.sample(t+301);assert(s.best==32 && s.fourth==25);
     p.send("GPGSV,1,3,08,99,10,100,98",t+400); // invalid page
     p.send("GPGSV,1,1,01,99,10,100,xx",t+400);assert(p.sky.sample(t+401).listed==8);
@@ -46,6 +47,7 @@ static void sky(){Port p;const auto t=UINT32_MAX-2000;
     p.send("GNTXT,01,01,02,ANTENNA OPEN",t+1200);assert(p.sky.antenna==GnssSky::Open);
     p.send("GPTXT,01,01,02,ANTSTATUS=OK",t+1200);assert(p.sky.antenna==GnssSky::Ok);
     s=p.sky.sample(t+8000);assert(s.listed==-1 && s.quality==-1 && s.dimension==-1 && s.mode=='?');
+    assert(s.split()==0 && !s.systems);
     p.send("GNGSV,1,1,00",t+8100);s=p.sky.sample(t+8200);assert(s.listed==0 && s.signal==0 && s.best==-1);
     p.send("GNGSV,1,1,01,12,50,245,21",t+8300);assert(p.sky.sample(t+8500).bySystem[6]==1);
     p.send("GNGGA,broken,,,,,0,00,99,,,,,,",t+9000);assert(p.nmea.ggaUtcMs==UINT32_MAX);

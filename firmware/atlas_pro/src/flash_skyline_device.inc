@@ -2,10 +2,11 @@
 // Passive receiver experiment. Freeze the sky and all candidate sites before starting the tile walk.
 struct ShadowTrial {
     badge::FlashSkyline scan;
+    badge::SkyChannels channels;
     badge::FlightRow row;
     uint32_t attempted=0,frameAt=0,total=0,peak=0;
     uint8_t seen=0;
-    bool pending=false;
+    bool pending=false,compare=false;
     static bool surface(int line,float s){
         auto a=portals.at(line,s);
         return a.kind==ridebook::RailPortals::Open && s-a.lo>=100 && a.hi-s>=100;
@@ -17,10 +18,11 @@ struct ShadowTrial {
         if(!located || !(fabsf(p.x)<1000000 && fabsf(p.y)<1000000)){
             located=false;p={};
         }
-        scan.reset();seen=0;
+        scan.reset();channels.reset();seen=0;
         ridebook::sky::Site observer(9.f+p.x/(111320.f*.68072087f),47.1f+p.y/111132.f);
-        sky.directions(now,[&](unsigned group,unsigned sv,unsigned az,unsigned el,unsigned cn){
+        sky.directions(now,[&](unsigned group,unsigned sv,unsigned az,unsigned el,unsigned cn,bool blank){
             ++seen;
+            channels.add(group,sv,az,el,cn,blank);
             ridebook::sky::Bearing b;
             if(el)scan.add(az,el,cn);
             else if(located && group==0 && skySurvey.forecast(now,sv,observer,b) && b.el>0)
@@ -51,7 +53,7 @@ struct ShadowTrial {
         if(!pending && now-attempted<30000)return;
         if(testOwns || tripped || !rail || lowPower || replay.active() || ecoActive ||
            view==View::Endurance || bench.phase!=badge::Bench::Idle ||
-           !rideMedia.room(1+badge::RawFlight::RoundRoom,badge::RawFlight::Reserve)){
+           !rideMedia.room(1+badge::SkyChannels::MaxRows+badge::RawFlight::RoundRoom,badge::RawFlight::Reserve)){
             pending=false;return;
         }
         if(pending && now-row.ms>4500){pending=false;return;}
@@ -60,8 +62,15 @@ struct ShadowTrial {
         uint32_t begin=micros();
         if(!pending){
             attempted=now;
-            pending=start(now);
+            compare=start(now);
+            pending=compare || channels.more();
             total=peak=micros()-begin;
+            return;
+        }
+        // One log fragment per available frame. Keep the receiver samples even inside a bore.
+        if(channels.more()){
+            flightAdd(channels.pop(row,seen));
+            pending=compare || channels.more();
             return;
         }
         bool done=scan.step(relief);

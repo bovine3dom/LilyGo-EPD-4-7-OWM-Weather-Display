@@ -7,7 +7,7 @@ template<class Flash,class Card> class RideMedia {
     Flash& flash;Card& card;FlightRow* buf=nullptr;bool copy[256]{};bool armed=false,cooling=false,good=false,unmirrored=false;
     uint32_t retry=0,lastSync=0;
     bool onCard()const{return armed && buf && !cooling;}
-    bool toFlash(const FlightRow& r){return flash.room(1,(r.kind==10 || r.kind==15)?RawFlight::Reserve:0) && flash.add(r);}
+    bool toFlash(const FlightRow& r){return flash.room(1,(r.kind==10 || r.kind==15 || r.kind==16)?RawFlight::Reserve:0) && flash.add(r);}
 public:
     static constexpr unsigned Slots=256,FlushRows=192,FlashSpare=24000;
     static constexpr uint32_t MirroredMs=120000,BufferedMs=60000;

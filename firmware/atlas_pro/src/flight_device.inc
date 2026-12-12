@@ -18,6 +18,7 @@ badge::FlightRow flightBase(uint32_t now,uint8_t kind){badge::FlightRow r;r.boot
     auto k=trip.displayTrain();r.run=k.run<0?65535:k.run;r.date=k.date;r.candidates=trip.service.candidates;r.station=trip.place.id;
     r.flags=(trip.selected.run>=0?1:0)|(trip.service.confirmed?2:0)|(riderBetweenTables()?4:0)|(seat.atStation()?8:0);
     auto rf=sky.sample(now);r.quality=rf.quality;r.groups=rf.systems;r.listed=rf.listed<0?255:rf.listed;r.signal=rf.signal;r.good=rf.over25;r.used=rf.used;r.fourth=rf.fourth;
+    if(kind==2)r.tod=rf.split();
     return r;}
 void flightAdd(badge::FlightRow r){if(!rideMedia.add(r))Serial.printf("RIDELOG stopped rows=%u\n",flight.next);}
 void flightEvent(uint32_t now,uint8_t kind){if(!rideMedia.room() || replay.active())return;auto r=flightBase(now,kind);
@@ -33,7 +34,7 @@ void flightFix(const badge::RideReading& obs){if(!rideMedia.room() || replay.act
         r.prior=lroundf(e.point.chain);r.predicted=speed10(e.point.speed);r.planned=speed10(e.point.scheduleMps);r.age=obs.tick-anchor.at;
         r.delay=std::clamp(e.point.delay,-32767,32767);r.spread=std::clamp(long(lroundf(e.positionSpread)),0L,65534L);}}
     flightAdd(r);}
-void flightPose(uint32_t now,uint8_t kind,uint32_t round){auto r=flightBase(now,kind);r.tod=round;if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
+void flightPose(uint32_t now,uint8_t kind,uint32_t round){auto r=flightBase(now,kind);if(kind==11)r.tod=round;if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
     if(e.visible){r.x=lroundf(e.pose.p.x);r.y=lroundf(e.pose.p.y);r.predicted=speed10(e.pose.v);if(e.loc.s>=0)r.prior=lroundf(e.loc.s);}
     if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
     if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
