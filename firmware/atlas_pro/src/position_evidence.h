@@ -115,7 +115,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     c.box(32,690,476,1);
     if(e.departure.call>=0 && unsigned(e.departure.call)<q.n){
         ridebook::DepartureFactors v;
-        ridebook::departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&trip,&v);
+        ridebook::departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&trip.events,&v);
         int i=e.departure.call;char time[12];scheduleClock(time,q.clock(q.dep(i)));
         ink.line(705,16,"AT LAST FIX   /   %.24s departs %s",tt.name(q.stop(i).id),time);
         ink.line(734,24,"Waiting %.1f%%    Left %.1f%%",100*e.departure.waiting,100*(1-e.departure.waiting));

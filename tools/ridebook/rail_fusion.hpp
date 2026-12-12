@@ -4,40 +4,6 @@
 #include "rail_density.hpp"
 #include "portal_factor.hpp"
 namespace ridebook {
-// Conditional delay state (seconds). The clock advances the variance, not the mean.
-// A stop timestamp measures delay directly. A fix between calls measures an interpolated passage.
-struct DelayState {
-    float seconds=0,variance=0;uint32_t at=0;
-    static constexpr float Drift=1.f; // s² of delay per second, initial engineering prior
-    void observation(uint32_t t,float z,float noise,bool interval=false,float hi=0){
-        if(!t || (at && t<=at))return;
-        if(interval)z=std::clamp(at?seconds:0.f,z,hi);
-        if(!at){seconds=z;variance=noise*noise;at=t;return;}
-        float pred=variance+Drift*(t-at),r=noise*noise,err=z-seconds;
-        // Bound the influence of one unexpected passage near a signal or a platform approach.
-        r*=std::max(1.f,err*err/(9.f*(pred+r)));float gain=pred/(pred+r);
-        seconds+=gain*err;variance=pred*(1-gain);at=t;
-    }
-    void position(const RunPlan& q,Position p){
-        auto x=q.at(p);if(x.phase==Phase::Between){
-            // Interpolation across a long express leg has more uncertainty than a timed platform event.
-            float noise=std::clamp(.10f*(x.upper-x.lower),25.f,180.f);
-            observation(p.utc,float(x.seconds),hypotf(noise,x.radius));
-        }else if(x.phase==Phase::Platform){for(unsigned j=0;j<q.n;++j)if(q.stop(j).id==x.toward && !(q.flags(j)&3)){
-            observation(p.utc,float(int64_t(p.utc)-q.dep(j)),35,true,float(int64_t(p.utc)-q.arr(j)));break;}}
-    }
-    void fit(const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
-        *this={};unsigned i=0,j=0;
-        // Merge actual events and sparsely sampled positions once. Station timing takes priority at the same epoch.
-        while(i<ride.events.n || j<ride.trail.n){
-            if(i<ride.events.n && (j==ride.trail.n || ride.events.items[i].utc<=ride.trail.points[j].utc)){
-                auto e=ride.events.items[i++];int k=q.eventCall(e);
-                if(k>=0 && e.utc<=a.fix.utc)observation(e.utc,float(int64_t(e.utc)-(e.departure?q.dep(k):q.arr(k))),12);
-            }else{auto p=ride.trail.points[j++];if(p.utc<a.fix.utc)position(q,p);}
-        }
-        position(q,a.fix);
-    }
-};
 // The picker can outlive a separate speed anchor. Recover a real timed position or station event
 // from the same ride. Reconstruct its original device tick, even if the rider picks the train later.
 inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,TunnelAnchor live,uint32_t now){
@@ -82,8 +48,8 @@ class RailFusion {
     PositionDensity posterior;
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
         Mode m;m.key=key;if(!a.fix.utc)return m;
-        m.lag.fit(q,ride,a);m.pace=legPace(q,a);
-        m.departure=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&ride);
+        m.lag.fit(q,ride.events,ride.trail,a.fix);m.pace=legPace(q,a);
+        m.departure=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,&ride.events);
         m.signalStop=!m.departure.held() && a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
         for(unsigned i=0;i<q.n;++i){
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)m.signalStop=false;
@@ -180,7 +146,9 @@ public:
             if(a.fix.utc && ride.started){
                 for(unsigned j=0;j<ride.coast.n;++j)fit(ride.coast.keys[j]);
                 if(!ride.coast.n)fit(ride.service.guess);
-                if(!post.find(ride.reference()))fit(ride.reference());
+                auto key=ride.reference();bool included=false;
+                for(unsigned j=0;j<ride.coast.n;++j)included|=sameRun(ride.coast.keys[j],key);
+                if(!included)fit(key);
             }else if(ride.fromCall() && ride.hint.line==rf.line())fit(ride.selected);
         }
         if(post.n)++ride.revision;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "ride_session.hpp"
+#include "run_plan.hpp"
 
 namespace ridebook {
 // Relative support in natural log units. Each factor compares two physical hypotheses
@@ -35,13 +35,13 @@ inline NotBefore departureRule(const RunPlan& q,unsigned i){
 // Resolve the phase at the measurement epoch. Repainting advances the winning trajectory
 // without making its previous predictions into new observations.
 struct DepartureBelief {
-    int call=-1;float waiting=NAN; // probability at the last observation
+    int call=-1;float waiting=NAN,evidence=1; // conditional phase and marginal likelihood
     bool held()const{return call>=0 && waiting>.5f;}
     float alternative()const{return call<0?0:held()?1-waiting:waiting;}
 };
 struct DepartureFactors {float timetable=1,position=1,motion=1,visit=1;};
 inline DepartureBelief departureBelief(const RunPlan& q,Position p,float mps,float sigma,
-                                       Position previous,uint32_t station,const RideSession* ride=nullptr,DepartureFactors* factors=nullptr){
+                                       Position previous,uint32_t station,const Evidence* events=nullptr,DepartureFactors* factors=nullptr){
     if(q.n<2 || !p.utc || !q.active(p.utc) || !std::isfinite(p.chain))return {};
     const int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;
     if(p.dir && p.dir!=dir)return {};
@@ -77,13 +77,17 @@ inline DepartureBelief departureBelief(const RunPlan& q,Position p,float mps,flo
     wait.penaliseOnce(speed,progress);
     Support visit;
     if(station==stop.id)visit.favour(100.f);
-    if(ride){
-        Event event;
-        if(ride->lastTimedCall(q,event)==i && event.departure && event.utc<=p.utc)
-            visit.favour(1.f/100000.f);
+    if(events)for(unsigned j=events->n;j>0;--j){
+        auto e=events->items[j-1];if(e.utc>p.utc)continue;
+        int k=q.eventCall(e);if(k<0)continue;
+        if(k==i && e.departure)visit.favour(1.f/100000.f);
+        break;
     }
     wait.logWeight+=visit.logWeight;
     if(factors)*factors={rule.odds,position.weight(),expf(std::min(speed.logWeight,progress.logWeight)),visit.weight()};
-    return {i,wait.probability()};
+    // Marginalise the two phases for the train weight. The running
+    // likelihood is the reference. A station hit is already timed.
+    float evidence=std::min(1.f,(1+wait.weight())/(1+rule.odds));
+    return {i,wait.probability(),evidence};
 }
 }

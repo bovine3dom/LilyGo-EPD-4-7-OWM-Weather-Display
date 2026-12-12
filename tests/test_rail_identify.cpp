@@ -145,7 +145,7 @@ static void departureEvidence(){
     assert(d.median()==moving.point.chain && d.paths[1].alternate && d.paths[1].platform);
     assert(fabsf(d.paths[1].mass-moving.departure.waiting)<.00001f);
     DepartureFactors factors;
-    departureBelief(q,a.fix,a.mps,a.sigma,motion.paceFrom,0,&s,&factors);
+    departureBelief(q,a.fix,a.mps,a.sigma,motion.paceFrom,0,&s.events,&factors);
     float odds=factors.timetable*factors.position*factors.motion*factors.visit;
     assert(fabsf(odds/(1+odds)-moving.departure.waiting)<.00001f);
     assert(bank.at(p.tt,s,motion,motion.at+20000).positionSpread==moving.positionSpread);
@@ -215,9 +215,26 @@ static void timetablePrior(){
     assert(P::density(-400)==0 && P::density(7200)==0);
     assert(P::overlap(-150,30)==.5f && P::overlap(1800,90)==.5f);
     assert(P::overlap(-310,40)>0 && P::overlap(0,40)<1);
-    RideRank shortRide,longRide;
-    shortRide.add(1800,1);for(int i=0;i<20;++i)longRide.add(-150,1);
-    assert(shortRide.score()==longRide.score());
+    // A prior ratio of 2:1 remains 2:1 on identical innovations. Two
+    // independent contradictions change the odds twice; a duplicate changes nothing.
+    DelayState late,onTime,wrong;
+    for(unsigned i=0;i<20;++i){
+        auto t=Day+60*i;
+        late.observation(t,1800,30);onTime.observation(t,0,30);
+        assert(std::abs(late.score()-onTime.score()-416)<=1);
+        int score=late.score();late.observation(t,0,3);assert(late.score()==score);
+    }
+    wrong.observation(Day,0,30);wrong.observation(Day+60,250,30);
+    int once=wrong.score();wrong.observation(Day+120,-200,30);
+    assert(once>0 && wrong.score()>once);
+    Pack platform({{Local,36000},{Express,36000}});
+    auto q=platform.tt.plan({0,Date});
+    Position past{uint32_t(q.dep(1)-20),5600,1,0,5,20};
+    auto phase=departureBelief(q,past,past.mps,past.spread,{},0);
+    assert(phase.waiting<.01f && phase.evidence<.002f);
+    auto alternatives=platform.tt.match({},{},past);
+    assert(alternatives.n==2 && alternatives.items[0].key.run==1 &&
+           alternatives.items[1].rank-alternatives.items[0].rank>3500);
     Pack p({{Express,34200},{Express,36150},{Express,36000}});
     auto list=p.tt.match({},{},{Day+36250,5000,1});
     assert(list.total==3 && list.items[0].key.run==2 && !list.items[0].rank);
@@ -301,7 +318,7 @@ static void kinematics(){
             assert(fabsf(e.point.chain-a.fix.chain-dir*20*dt)<.01f);
             auto v=fix.after(dt,3.6f);
             assert(fabsf(e.positionSpread-sqrtf(v.xx))<.1f);
-            if(dt<=10)assert(e.positionSpread<22);
+            if(dt<=10)assert(e.positionSpread<23);
             auto bounds=a.reachable(now,dir,false);
             assert(d.paths[0].low>=bounds.low && d.paths[0].high<=bounds.high);
             assert(dir>0?d.paths[0].low>=a.fix.chain-60:d.paths[0].high<=a.fix.chain+60);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "rail_belief.hpp"
+#include "ride_session.hpp"
 #include "leg_speed.hpp"
 #include "rail_kinematics.hpp"
 namespace ridebook {
@@ -16,14 +16,6 @@ struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps
                                      std::max(sigma,1.f),sqrtf(speedVar));
     }
 };
-// Keep a real earlier position from the same uninterrupted run of fixes. Gaps, duplicates and
-// station clusters supply no running pace. Snapshot it before the recorder goes idle.
-inline Position paceOrigin(const Trail& trail,Position p){
-    if(p.stationOnly || !p.dir || !trail.first.utc || trail.last.utc!=p.utc)return {};
-    Position best;auto offer=[&](Position x){if(x.utc>=trail.first.utc && x.dir==p.dir && !x.stationOnly &&
-        x.utc<=p.utc && p.utc-x.utc>=15 && p.utc-x.utc<=120 && (!best.utc || x.utc<best.utc))best=x;};
-    offer(trail.first);for(unsigned j=0;j<trail.n;++j)offer(trail.points[j]);return best;
-}
 inline float legPace(const RunPlan& q,const TunnelAnchor& a){
     auto old=a.paceFrom;auto p=a.fix;if(!old.utc || !p.dir || old.dir!=p.dir || old.utc>=p.utc ||
         p.utc-old.utc<15 || p.utc-old.utc>120 || a.station || p.stationOnly)return NAN;
@@ -119,7 +111,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
 }
 inline Forecast forecast(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag=NAN,float pace=NAN,
                          const RideSession* ride=nullptr){
-    auto start=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,ride);
+    auto start=departureBelief(q,a.fix,a.mps,a.sigma,a.paceFrom,a.station,ride?&ride->events:nullptr);
     return forecastPhase(q,a,now,lag,pace,start.call,start.held());
 }
 inline Forecast scheduleCoast(const Timetable& tt,const RideSession& ride,const TunnelAnchor& a,uint32_t now){

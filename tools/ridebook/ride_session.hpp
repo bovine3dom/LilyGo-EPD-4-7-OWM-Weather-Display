@@ -173,7 +173,7 @@ struct RideSession {
         if(tt.covers(utc) && (measured || (ev.settled && station)) && std::isfinite(chain) && chain>=0 &&
            located && (onLine || station) && (!prev.utc || std::fabs(chain-prev.chain)<=120.f+dt*.1f)){
             if(!direction && !station && slow)direction=prev.dir;
-            position={utc,chain,direction,onLine?0u:station->id,std::max(sigma,coarse)};
+            position={utc,chain,direction,onLine?0u:station->id,std::max(sigma,coarse),measured?kmh/3.6f:NAN};
         }
         if(position.utc && joint.n){
             // A new rail measurement locates us again. Marginalise the old
