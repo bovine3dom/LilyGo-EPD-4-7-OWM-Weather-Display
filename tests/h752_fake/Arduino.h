@@ -5,5 +5,5 @@
 inline void* ps_malloc(size_t n){return std::malloc(n);}
 inline void* ps_calloc(size_t n,size_t size){return std::calloc(n,size);}
 inline unsigned long millis(){ return 0; }
-struct TestSerial { void printf(const char*, ...) {} };
+struct TestSerial { void printf(const char*, ...) {} void println(const char*) {} };
 inline TestSerial Serial;

@@ -5,7 +5,18 @@
 #include <cstring>
 namespace badge::card {
 struct ObjectRef {uint32_t bytes=0;char hash[65]{};};
-struct TerrainRef: ObjectRef {uint32_t gen=0;ObjectRef track{},regions{},scenery{};};
+struct RideRefs {
+    static constexpr unsigned Tables=4;
+    ObjectRef index{},stops{},times[Tables]{};
+    ObjectRef* layer(const char* key){
+        if(!strcmp(key,"ride-index"))return &index;
+        if(!strcmp(key,"ride-stops"))return &stops;
+        constexpr const char* names[Tables]={"europe-stations","great-britain-times","irish-rail-times","northern-ireland-times"};
+        for(unsigned k=0;k<Tables;++k)if(!strcmp(key,names[k]))return times+k;
+        return nullptr;
+    }
+};
+struct TerrainRef: ObjectRef {uint32_t gen=0;ObjectRef track{},regions{},scenery{};RideRefs ride{};char digest[65]{};};
 // Read the canonical, sorted JSON emitted by field_atlas/card.py. The hash covers the exact edition bytes.
 template<class Verify> bool terrainRef(const char* body,size_t n,Verify verify,TerrainRef& result){
     if(!body || !n || n>16384)return false;
@@ -22,12 +33,12 @@ template<class Verify> bool terrainRef(const char* body,size_t n,Verify verify,T
         if(strcmp(prev,key)>=0)return false;
         strcpy(prev,key);uint32_t bytes;if(!eat("\":{\"bytes\":") || !number(bytes,1u<<30) || !eat(",\"sha256\":\""))return false;
         const char* h=p;if(!hash() || !eat("\"}"))return false;
-        ObjectRef* layer=!strcmp(key,"europe-terrain")?static_cast<ObjectRef*>(&r):!strcmp(key,"europe-track")?&r.track:!strcmp(key,"field-detail-regions")?&r.regions:!strcmp(key,"europe-scenery")?&r.scenery:nullptr;
+        ObjectRef* layer=!strcmp(key,"europe-terrain")?static_cast<ObjectRef*>(&r):!strcmp(key,"europe-track")?&r.track:!strcmp(key,"field-detail-regions")?&r.regions:!strcmp(key,"europe-scenery")?&r.scenery:r.ride.layer(key);
         if(layer){memcpy(layer->hash,h,64);layer->bytes=bytes;}
     }while(eat(","));
     if(!eat("}}"))return false;
     size_t length=p-start;if(!eat(",\"sha256\":\""))return false;
     const char* h=p;if(!hash() || !eat("\"}\n") || p!=end || !r.bytes || !verify(start,length,h))return false;
-    result=r;return true;
+    memcpy(r.digest,h,64);result=r;return true;
 }
 }

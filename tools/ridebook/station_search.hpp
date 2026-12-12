@@ -61,8 +61,11 @@ class StationSearch {
     // The clock of each observation is the one recorded at that stop. Querying in a tunnel needs no live fix.
     template <class Read>
     Status query(StationCard &card, Read &rd, const Observation *obs, unsigned n, unsigned radius,
-                 unsigned early, unsigned late, Answer &out, const Match *after = nullptr) {
+                 unsigned early, unsigned late, Answer &out, const Match *after = nullptr,
+                 const Key *wanted = nullptr, Match *found = nullptr) {
         out = {};
+        if (found)
+            *found = {{}, INT32_MAX, false};
         if (!obs || !n || n > History || radius > 750 || early > 21600 || late > 21600)
             return Status::BadInput;
         unsigned order[History], ns = 0;
@@ -155,7 +158,10 @@ class StationSearch {
                         multiple |= curr[i].h.seq != best.h.seq && curr[i].score == best.score;
                         ++i;
                     }
-                    out.offer({best.h, best.score, multiple}, after);
+                    Match m{best.h, best.score, multiple};
+                    if (found && wanted && same(*wanted, m.at.key))
+                        *found = m;
+                    out.offer(m, after);
                 }
         }
         return Status::Ok;

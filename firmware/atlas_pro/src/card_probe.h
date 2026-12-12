@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_layout.h"
+#include "fat_cache.h"
 #include <Arduino.h>
 #include <SPI.h>
 #include <sd_diskio.h>
@@ -10,11 +11,13 @@ namespace badge::card {
 // FatFs sees a separate, bounded, write-protected disk. Only this read callback reaches the physical card.
 struct ReadWindow {
     uint8_t raw=0xff;uint32_t base=0,count=0,reads=0,blocked=0,started=0,limit=256,ms=1800;
+    FatCache* fat=nullptr;
     static ReadWindow& self(){static ReadWindow w;return w;}
     static DSTATUS status(BYTE){return STA_PROTECT;}
     static DRESULT read(BYTE,BYTE* dst,uint32_t at,unsigned n){auto& w=self();
         if(!n || n>256 || n>w.limit || w.reads>w.limit-n || !span(at,n,w.count) || millis()-w.started>w.ms)return RES_ERROR;
-        w.reads+=n;return disk_read(w.raw,dst,w.base+at,n);}
+        auto fetch=[&](){w.reads+=n;return disk_read(w.raw,dst,w.base+at,n)==RES_OK;};
+        return (w.fat?w.fat->get(at,n,dst,fetch):fetch())?RES_OK:RES_ERROR;}
     static DRESULT reject(BYTE,const BYTE*,uint32_t,unsigned){++self().blocked;return RES_WRPRT;}
     static DRESULT info(BYTE,BYTE op,void* p){switch(op){case CTRL_SYNC:return RES_OK;
         case GET_SECTOR_COUNT:if(!p)break;*(DWORD*)p=self().count;return RES_OK;
@@ -27,7 +30,7 @@ inline BYTE readDrive(uint8_t raw,const Volume& volume,uint32_t limit=256,uint32
 #if FF_MULTI_PARTITION
     if(VolToPart[proxy].pd!=proxy || VolToPart[proxy].pt)return 0xff;
 #endif
-    ReadWindow::self()={raw,volume.start,volume.sectors,0,0,millis(),limit,ms};
+    ReadWindow::self()={raw,volume.start,volume.sectors,0,0,uint32_t(millis()),limit,ms};
     static const ff_diskio_impl_t ro={ReadWindow::status,ReadWindow::status,ReadWindow::read,ReadWindow::reject,ReadWindow::info};
     ff_diskio_register(proxy,&ro);return proxy;
 }
@@ -50,7 +53,8 @@ inline void probe(){
         Serial.printf("SDCHECK state=identified type=%s sectors=%u sector_bytes=512 sector0_read=%u partition_table=%s volumes=%u\n",unsigned(type)<5?types[type]:"unknown",sectors,unsigned(layout.sector0),layout.table,layout.n);
         for(unsigned i=0;i<layout.n;++i){auto& v=layout.volumes[i];Serial.printf("SDVOLUME index=%u start=%u sectors=%u fs=%s raw_root_read=%u\n",i,v.start,v.sectors,name(v.fs),unsigned(v.rootSectorRead));if(v.fs==Fs::Fat)checkRoot(raw,v);}
     }
-    if(raw!=0xff)sdcard_uninit(raw);digitalWrite(cs,HIGH);digitalWrite(loraCs,HIGH);SPI.end();
+    if(raw!=0xff)sdcard_uninit(raw);
+    digitalWrite(cs,HIGH);digitalWrite(loraCs,HIGH);SPI.end();
     Serial.printf("SDCHECK done ms=%lu mode=read-only\n",(unsigned long)(millis()-start));
 }
 }

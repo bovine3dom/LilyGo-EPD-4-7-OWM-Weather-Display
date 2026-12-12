@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "card_edition.h"
+#include "elevation.h"
+#include "../../../tools/ridebook/station_ride.hpp"
+
+namespace badge::card {
+namespace sd=ridebook::sd;
+// Each context lasts for one read-only SPI session. Results hold values, never FIL pointers.
+struct RideFiles {
+    const RideRefs* refs=nullptr;
+    void* ctx=nullptr;
+    bool (*open)(void*,unsigned,const ObjectRef&,MapBytes&)=nullptr;
+    bool (*verify)(const char*,size_t,const char*)=nullptr;
+};
+struct StopName {
+    int32_t lat=0,lon=0;
+    char name[40]{};
+    int64_t utc=0;
+    bool mapped()const{return lat || lon;}
+};
+struct CardTrain {
+    sd::Match match{};
+    StopName from,to,here,next;
+    char label[32]{};
+    bool approximate=false;
+    bool usual()const{return match.at.basis==sd::Basis::Usual;}
+    int minutes()const{int s=match.at.delta;return (s+(s<0?-30:30))/60;}
+};
+struct TrainPage {
+    static constexpr unsigned Limit=sd::Answer::Keep;
+    CardTrain trains[Limit];
+    unsigned n=0,total=0,skipped=0,table=0;
+    sd::Status status=sd::Status::NoStation;
+    bool more()const{return n+skipped<total;}
+};
+
+// One search workspace, independent of the number of trains on the card. Allocate it in PSRAM.
+class RideLookup {
+    static constexpr unsigned Capacity=85,Page=4096;
+    RideFiles files;
+    MapBytes stops,times;
+    alignas(4) uint8_t directory[512],block[Page];
+    unsigned loaded=UINT32_MAX,table=UINT32_MAX,headerCrc=0;
+    sd::StationCard card;
+    sd::StationSearch search;
+    sd::StationCard::Area area;
+    sd::Answer answer;
+    const uint8_t* entry(unsigned k)const{return directory+48+96*k;}
+    static bool matches(const uint8_t* digest,const ObjectRef& ref){
+        constexpr char hex[]="0123456789abcdef";
+        for(int i=0;i<32;++i)if(hex[digest[i]>>4]!=ref.hash[2*i] || hex[digest[i]&15]!=ref.hash[2*i+1])return false;
+        return true;
+    }
+    bool covers(unsigned k,const sd::Observation& o)const{
+        auto r=entry(k);return o.lon>=val<int32_t>(r+76) && o.lat>=val<int32_t>(r+80) &&
+            o.lon<=val<int32_t>(r+84) && o.lat<=val<int32_t>(r+88);
+    }
+    bool select(unsigned k){
+        if(table==k)return true;
+        table=UINT32_MAX;
+        const auto& ref=files.refs->times[k];auto r=entry(k);
+        if(!files.open(files.ctx,1,ref,times) || times.len!=ref.bytes)return false;
+        headerCrc=sd::le32(r+92);
+        uint8_t edition[32];memcpy(edition,r+32,32);
+        if(!card.open(*this,times.len,edition))return false;
+        table=k;return true;
+    }
+    bool stop(const sd::Call& c,int64_t stamp,StopName& out){
+        auto r=entry(table);unsigned count=sd::le32(r+72);
+        if(c.site>=count)return false;
+        unsigned start=c.site/Capacity,pg=sd::le32(r+68)+start;
+        if(loaded!=pg){
+            loaded=UINT32_MAX;
+            if(!stops.get(pg*Page,block,Page) || memcmp(block,"RDS1",4) || sd::le32(block+4)!=pg ||
+               sd::le16(block+8)!=table || sd::le16(block+10)!=std::min(Capacity,count-start*Capacity) ||
+               sd::crc32(block,Page-4,sd::le32(r+92))!=sd::le32(block+Page-4))return false;
+            loaded=pg;
+        }
+        auto p=block+12+48*(c.site%Capacity);out.lat=val<int32_t>(p);out.lon=val<int32_t>(p+4);
+        if(out.lat< -9000000 || out.lat>9000000 || out.lon< -18000000 || out.lon>18000000 || !p[8] || p[47])return false;
+        memcpy(out.name,p+8,sizeof(out.name));out.utc=stamp;return true;
+    }
+    static void trainName(const char* in,char (&out)[32]){
+        // The stop dictionary already has panel glyphs. Convert the short UTF-8 service label here.
+        unsigned n=0;
+        while(*in && n+1<sizeof(out)){
+            unsigned c=uint8_t(*in++);
+            if(c==0xc3 && (uint8_t(*in)&0xc0)==0x80)c=uint8_t(*in++)+64;
+            else if(c>=128){while((uint8_t(*in)&0xc0)==0x80)++in;c='?';}
+            out[n++]=char(c);
+        }
+        out[n]=0;
+    }
+    bool detail(sd::Match m,CardTrain& out){
+        out={};out.match=m;auto key=m.at.key;int64_t zero=card.dayZero(key.day);
+        sd::Run run;sd::Call c;char name[96];
+        if(!card.run(*this,key.run,run) || !card.call(*this,run,m.at.seq,c) || c.flags>=16 || c.flags==5 ||
+           !card.word(*this,c.word,name) || !stop(c,zero+c.arr,out.here))return false;
+        trainName(name,out.label);
+        if(!card.call(*this,run,0,c) || !stop(c,zero+c.dep,out.from) ||
+           !card.call(*this,run,run.count-1,c) || !stop(c,zero+c.arr,out.to))return false;
+        if(!m.repeated)for(unsigned j=m.at.seq+1;j<run.count;++j){
+            if(!card.call(*this,run,j,c))return false;
+            if((c.flags&15)==5)continue;
+            out.approximate=c.flags&16;
+            return stop(c,zero+c.arr,out.next);
+        }
+        return true;
+    }
+public:
+    bool operator()(uint32_t pg,uint8_t* out){
+        if(pg>=times.len/Page || !times.get(pg*Page,out,Page))return false;
+        return pg || sd::le32(out+Page-4)==headerCrc;
+    }
+    bool begin(RideFiles f){
+        loaded=table=UINT32_MAX;files=f;MapBytes index;
+        if(!f.refs || !f.open || !f.verify || f.refs->index.bytes!=512 || !f.open(f.ctx,0,f.refs->index,index) ||
+           !index.get(0,directory,512) || !f.verify((const char*)directory,512,f.refs->index.hash) ||
+           memcmp(directory,"RDI1",4) || sd::le16(directory+4)!=RideRefs::Tables || sd::le16(directory+6)!=Capacity ||
+           !matches(directory+12,f.refs->stops))return false;
+        unsigned pages=0;
+        for(unsigned i=0;i<RideRefs::Tables;++i){
+            auto r=entry(i);auto& ref=f.refs->times[i];unsigned count=sd::le32(r+72);
+            if(!matches(r,ref) || !ref.bytes || ref.bytes!=sd::le32(r+64) || pages!=sd::le32(r+68) ||
+               !count || count>10000000)return false;
+            pages+=(count+Capacity-1)/Capacity;
+        }
+        return pages==sd::le32(directory+8) && uint64_t(pages)*Page==f.refs->stops.bytes &&
+            f.open(f.ctx,0,f.refs->stops,stops) && stops.len==f.refs->stops.bytes;
+    }
+    sd::Status near(const sd::Observation& o){
+        for(unsigned k=0;k<RideRefs::Tables;++k)if(covers(k,o)){
+            if(!select(k))return sd::Status::Invalid;
+            auto s=card.nearby(*this,o,450,area);
+            if(s!=sd::Status::NoStation && s!=sd::Status::OutsideArea)return s;
+        }
+        return sd::Status::NoStation;
+    }
+    // Prefer the dated planet. A regional calendar can fill a hole, including a supported usual weekday.
+    // Keep a query in a single identity space: a run index from one file means nothing in another.
+    bool find(const sd::StationRide& ride,TrainPage& result,CardTrain& choice,bool& manual,
+              unsigned source=UINT32_MAX,const sd::Match* after=nullptr){
+        auto log=ride.observations();unsigned n=ride.size();if(!n)return false;
+        result={};result.status=sd::Status::OutsideDates;
+        for(unsigned k=0;k<RideRefs::Tables;++k){
+            if((after && source!=k) || !covers(k,log[n-1]))continue;
+            if(!select(k))return false;
+            sd::Match pinned{};bool want=manual && k==source;
+            auto status=search.query(card,*this,log,n,450,300,900,answer,after,want?&choice.match.at.key:nullptr,&pinned);
+            if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
+            if(status==sd::Status::TooDense){result.status=status;break;}
+            if(status!=sd::Status::Ok)continue;
+            result.status=status;
+            if(!answer.shown)continue;
+            result.table=k;result.n=answer.shown;result.total=answer.total;result.skipped=answer.skipped;
+            for(unsigned i=0;i<result.n;++i)if(!detail(answer.best[i],result.trains[i]))return false;
+            if(!after){
+                manual=want && pinned.score!=INT32_MAX;
+                if(manual){if(!detail(pinned,choice))return false;}
+                else choice=result.trains[0];
+            }
+            return true;
+        }
+        if(after)return false;
+        choice={};manual=false;return true;
+    }
+};
+}
