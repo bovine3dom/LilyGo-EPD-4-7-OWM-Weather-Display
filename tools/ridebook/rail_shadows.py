@@ -16,7 +16,11 @@ class Shadow:
     exit: tuple
 
 class Detector:
-    def __init__(self):
+    def __init__(self, max_step_ms=12000):
+        self.max_step_ms = max_step_ms
+        self.reset()
+
+    def reset(self):
         self.wall = self.ms = self.zero = self.strong = self.weak = self.since = self.open_ms = None
         self.elapsed = 0
         self.kind = None
@@ -29,16 +33,16 @@ class Detector:
         return tuple(self.utc(v) for v in self.open_ms) if self.open_ms is not None else None
 
     def feed(self, t, ms, kind):
-        if kind == 'unknown': self.__init__(); return None
+        if kind == 'unknown': self.reset(); return None
         if self.ms is not None:
             step = (ms - self.ms) & 0xffffffff
             if step == 0 and 0 <= t - self.wall <= 12: return None
             # USB can deliver two samples in one read. Device elapsed time measures gaps and dwell.
             # The host supplies UTC. A large clock step, sleep or device gap starts a new baseline.
-            if 0 < step <= 12000 and self.wall <= t and abs(t - self.utc(self.elapsed + step)) <= 12:
+            if 0 < step <= self.max_step_ms and self.wall <= t and abs(t - self.utc(self.elapsed + step)) <= 12:
                 self.elapsed += step
             else:
-                self.__init__()
+                self.reset()
         if self.zero is None: self.zero = t
         self.wall, self.ms = t, ms
         at = self.elapsed
