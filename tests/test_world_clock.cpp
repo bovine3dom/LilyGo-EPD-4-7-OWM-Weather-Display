@@ -6,7 +6,7 @@
 #include <zlib.h>
 using namespace badge;
 int main(int argc,char** argv){
-    assert(argc==2);std::ifstream f(argv[1],std::ios::binary);std::vector<uint8_t> b{std::istreambuf_iterator<char>(f),{}};
+    assert(argc==2 || argc==3);std::ifstream f(argv[1],std::ios::binary);std::vector<uint8_t> b{std::istreambuf_iterator<char>(f),{}};
     assert(b.size()>=8 && !memcmp(b.data(),"ZLB1",4));uint32_t n=0;memcpy(&n,b.data()+4,4);
     std::vector<uint8_t> raw(n);unsigned long size=n;assert(uncompress(raw.data(),&size,b.data()+8,b.size()-8)==Z_OK && size==n);
     WorldZones z;assert(z.begin(raw.data(),size));ZoneLatch latch;
@@ -24,5 +24,19 @@ int main(int argc,char** argv){
     assert(z.offset(ch,1774745940)==60 && z.offset(ch,1774746000)==120 && z.offset(ch,1792889940)==120 && z.offset(ch,1792890000)==60);
     assert(z.offset(ch,0)==WorldZones::Unknown && z.locate(NAN,0)<0 && z.locate(0,200)<0);
     int ma=z.locate(33.59,-7.6);assert(z.offset(ma,1772323200)==0 && z.offset(ma,1782864000)==60);
+    if(argc==3){
+        std::ifstream pages(argv[2],std::ios::binary);std::vector<uint8_t> data{std::istreambuf_iterator<char>(pages),{}};
+        WorldZones pg;std::vector<uint8_t> buf(WorldZones::Scratch);
+        auto inflate=[](uint8_t* dest,size_t n,const uint8_t* src,size_t len){
+            unsigned long bytes=n;return uncompress(dest,&bytes,src,len)==Z_OK && bytes==n;};
+        assert(!pg.begin(data.data(),data.size(),nullptr,inflate));
+        assert(pg.begin(data.data(),data.size(),buf.data(),inflate));
+        // Every root, all six child levels, page changes, and both sides of zone boundaries.
+        for(int lat=0;lat<180*64;lat+=7)for(int lon=0;lon<360*64;lon+=5){
+            auto x=(lon+.5)/64-180,y=90-(lat+.5)/64;
+            int id=z.locate(y,x);assert(pg.locate(y,x)==id && pg.offset(id,1796857200)==z.offset(id,1796857200));
+        }
+        std::printf("Mapped zones: %zu flash bytes, %u scratch bytes instead of %u.\n",data.size(),WorldZones::Scratch,n);
+    }
     assert(!z.begin(raw.data(),4));std::puts("Worldwide GPS zones, DST, quarter hours, Ramadan and border hysteresis passed.");
 }

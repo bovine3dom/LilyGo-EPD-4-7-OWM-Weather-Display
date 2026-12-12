@@ -5,4 +5,6 @@ Import('env')
 project=Path(env.subst('$PROJECT_DIR')).resolve()
 sys.path.insert(0,str(project))
 from compress_book import compress
+from compress_zones import build
 compress(project)
+build(project)

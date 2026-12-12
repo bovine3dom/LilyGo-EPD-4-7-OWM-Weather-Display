@@ -4,4 +4,5 @@
 __pycache__/
 /firmware/atlas_pro/book.bin
 /firmware/atlas_pro/book_flash.bin
+/firmware/atlas_pro/zones_flash.bin
 /firmware/atlas_pro/book-reference.bin

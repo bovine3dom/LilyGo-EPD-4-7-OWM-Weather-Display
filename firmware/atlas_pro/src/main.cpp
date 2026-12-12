@@ -98,14 +98,10 @@ badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop();
 h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 badge::BootTap boot;badge::PanelTouch touch;badge::PanelUI ui(screen,touch);badge::LightLevel light;
 extern const uint8_t yearStart[] asm("_binary_year_bin_start"),yearEnd[] asm("_binary_year_bin_end");
-extern const uint8_t zoneStart[] asm("_binary_zones_bin_start"),zoneEnd[] asm("_binary_zones_bin_end");
+extern const uint8_t zoneStart[] asm("_binary_zones_flash_bin_start"),zoneEnd[] asm("_binary_zones_flash_bin_end");
 badge::GpsClock gpsClock;badge::WorldZones zones;badge::ZoneLatch zone;bool clockReported=false;
 #ifdef H752_CODEC_PROBE
-badge::CodecProbe codec;uint8_t* codecZone=nullptr;size_t codecZoneBytes=0;
-// The field map and logger stay live. The build can lend its rebuildable clock-zone lookup to the USB-only trial.
-void codecZoneLoan(bool borrow){zones={};if(!borrow){
-    size_t n=tinfl_decompress_mem_to_mem(codecZone,codecZoneBytes,zoneStart+8,size_t(zoneEnd-zoneStart)-8,TINFL_FLAG_PARSE_ZLIB_HEADER);
-    bool ok=n==codecZoneBytes && zones.begin(codecZone,n);Serial.printf("CODECZONE restored=%u\n",unsigned(ok));}}
+badge::CodecProbe codec;
 #endif
 View pickerParent=View::Trip;char clockLine[6]={},paintedClock[6]={};uint32_t clockAt=0;
 ridebook::TunnelAnchor anchor{};ridebook::RailFusion railFusion;badge::TripStrip strip;char tripLine[66]={},paintedTrip[66]={};bool twoRows=false;uint32_t stripAt=0,stripVersion=0;
@@ -964,13 +960,10 @@ void show(uint32_t now){
 }
 void setup(){
     Serial.begin(115200);bootId=esp_random();powerReport();
-    size_t count=zoneEnd-zoneStart;unsigned raw=count>=8?badge::val<uint32_t>(zoneStart+4):0;uint8_t* zoneData=nullptr;
-    if(count<8 || memcmp(zoneStart,"ZLB1",4) || raw<8 || raw>2000000 || !(zoneData=(uint8_t*)ps_malloc(raw)) ||
-       tinfl_decompress_mem_to_mem(zoneData,raw,zoneStart+8,count-8,TINFL_FLAG_PARSE_ZLIB_HEADER)!=raw || !zones.begin(zoneData,raw)){
-        zones={};free(zoneData);zoneData=nullptr;Serial.println("CLOCK zone index unavailable");}
-#ifdef H752_CODEC_PROBE
-    if(zoneData){codecZone=zoneData;codecZoneBytes=raw;codec.offerScratch(zoneData,raw,codecZoneLoan);}
-#endif
+    auto zoneData=(uint8_t*)ps_malloc(badge::WorldZones::Scratch);
+    if(!zones.begin(zoneStart,size_t(zoneEnd-zoneStart),zoneData,[](uint8_t* dst,size_t n,const uint8_t* src,size_t len){
+            return tinfl_decompress_mem_to_mem(dst,n,src,len,TINFL_FLAG_PARSE_ZLIB_HEADER)==n;})){
+        zones={};free(zoneData);Serial.println("CLOCK zone index unavailable");}
     rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);boot.begin(digitalRead(0)==LOW,millis());pinMode(11,OUTPUT);digitalWrite(11,LOW);
     Wire.begin(39,40,100000);Wire.setTimeOut(40);
     powerCheck();if(battery.valid())h752::updateReg(h752::Charger,2,0x40,0x40);

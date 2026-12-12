@@ -14,11 +14,14 @@ sys.path[:0]=[str(APP),str(ROOT/'tools/field_atlas')]
 
 def run(tmp):
     from compress_book import compress
+    from compress_zones import build
+    build(APP)
     compress(APP);obj=tmp/'book.o';subprocess.run(['ld','-r','-b','binary','book_flash.bin','-o',obj],cwd=APP,check=True)
     def test(name,source,argv):
         exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz','-o',exe],cwd=ROOT,check=True)
         subprocess.run([exe,*argv],check=True)
     test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
+    test('zones','test_world_clock.cpp',[APP/'zones.bin',APP/'zones_flash.bin'])
     test('endurance','test_endurance.cpp',[])
     test('endurance-binding','test_endurance_binding.cpp',[])
     subprocess.run([sys.executable,'tests/test_endurance_report.py'],cwd=ROOT,check=True)
