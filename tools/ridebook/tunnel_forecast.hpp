@@ -10,9 +10,9 @@ struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps
     RailCovariance covariance(float cruiseSigma)const{
         return {sigma*sigma,cross,std::isfinite(mps)?speedVar:std::max(speedVar,cruiseSigma*cruiseSigma)};
     }
-    RailWindow reachable(uint32_t now,int dir,bool waiting)const{
+    RailWindow reachable(uint32_t now,int dir,bool waiting,float limit=INFINITY)const{
         if(!fix.utc)return {};
-        return RailWindow::reachable(fix.chain,dir,(now-at)*.001f,waiting?0.f:mps,
+        return RailWindow::reachable(fix.chain,dir,(now-at)*.001f,waiting?0.f:std::min(mps,limit),
                                      std::max(sigma,1.f),sqrtf(speedVar));
     }
 };
@@ -40,7 +40,7 @@ inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
 }
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
-                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false){
+                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -70,11 +70,11 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         float along=dir*(s-q.stop(i).chain)+offset;
         s=q.stop(i).chain+dir*std::clamp(along,0.f,dir*(q.stop(i+1).chain-q.stop(i).chain));
     }
-    float used=0;
+    float used=0,through=NAN;
     bool firstLeg=true;
     auto arrival=[&](unsigned next,float eta){
         // Report the next passenger call. A timing point can end a leg without a dwell.
-        while(next<end && (q.flags(next)&2)){eta+=float(q.arr(next+1)-q.dep(next));++next;}
+        while(next<end && (q.flags(next)&2)){eta+=q.profile(next,rate).duration;++next;}
         out.next=next;out.delay=int(lroundf(eta))-int(q.arr(next)-origin);
     };
     for(;unsigned(i)<q.n;++i){
@@ -95,28 +95,53 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             // earlier and wait longer. Only a measured exit can start the
             // already-departed alternative before a published departure.
             remaining=std::max(remaining,departureRule(q,i).remaining(origin,used));
-            if(t<used+remaining){arrival(i+1,used+remaining+float(q.arr(i+1)-q.dep(i)));return out;}
+            if(t<used+remaining){arrival(i+1,used+remaining+q.profile(i,rate).duration);return out;}
             used+=remaining;platform=false;
         }
         float span=dir*(q.stop(i+1).chain-q.stop(i).chain),distance=dir*(q.stop(i+1).chain-s);
         auto runtime=q.arr(i+1)-q.dep(i);
         if(!(span>0) || runtime<=0 || ((q.flags(i)|q.flags(i+1))&1))return {};
-        float mean=span/float(runtime);bool anchored=firstLeg && !launch;
-        LegSpeed running(mean,a.mps,pace);float dur=(anchored?running.timeTo(distance):float(runtime))/rate;
+        bool anchored=firstLeg && !launch;
+        bool measured=anchored && (restart || std::isfinite(a.mps) || std::isfinite(pace));
+        auto reference=q.profile(i,measured?1:rate);
+        auto leg=reference;
+        if(anchored){
+            float v=restart?0:a.mps;
+            if(measured){
+                // Scale the moving portion of this path, then fit the
+                // braking curve. Time scaling after the fit would also
+                // multiply the acceleration and braking rates by rate².
+                leg.goal=std::min(LegSpeed::Top,leg.goal*rate);
+                leg.finish=q.passageSpeed(i+1,rate);
+                if(!restart && std::isfinite(v)){
+                    float bound=4*sqrtf(a.speedVar);
+                    v+=std::clamp(v*(rate-1),-bound,bound);
+                }
+            }
+            leg=leg.remaining(distance,v,pace*rate);
+        }else if(!launch && std::isfinite(through) && fabsf(leg.start-through)>.01f)
+            leg=leg.remaining(distance,through,NAN);
+        else if(launch && distance!=span)
+            leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish);
+        float dur=leg.duration;
         firstLeg=false;
         if(t<used+dur){
-            float dt=t-used;auto p=anchored?running.at(dt*rate):fullLeg(distance,dur,dt,launch,!(q.flags(i+1)&2));
-            if(anchored)p.mps*=rate;
+            float dt=t-used;auto p=leg.at(dt);
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
-            out.speed=p.mps;out.scheduleMps=anchored?mean:p.mps;
+            out.speed=p.mps;out.scheduleMps=p.mps;
             if(anchored){
-                out.blend=true;
-                if(std::isfinite(a.mps))out.gpsWeight=std::max(0.f,1-dt/LegSpeed::Fast);
-                if(std::isfinite(pace))out.paceWeight=std::max(0.f,1-dt/LegSpeed::Slow-out.gpsWeight);
+                if(measured)out.scheduleMps=reference.at(reference.timeTo(span-distance+p.metres)).mps;
+                out.blend=dt<leg.brakeAt;
+                if(out.blend && measured){
+                    float raw=std::max(0.f,1-dt/leg.first);
+                    if(std::isfinite(a.mps))out.gpsWeight=raw;
+                    if(std::isfinite(pace))out.paceWeight=raw-out.gpsWeight+(1-raw)*(1-LegSpeed::Fast/LegSpeed::Slow)*
+                        std::clamp(1-(dt-leg.first)/leg.second,0.f,1.f);
+                }
             }
             arrival(i+1,used+dur);return out;
         }
-        used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);
+        through=leg.finish;used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);
     }
     return {};
 }

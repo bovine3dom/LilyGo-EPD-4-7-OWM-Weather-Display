@@ -7,20 +7,24 @@
 #include <vector>
 using namespace ridebook;
 static void underground(){
-    uint8_t bytes[]={0,0,0,0,0,0, 1,0,100,0,100,0, 2,0,200,0,200,0};
+    // Two 150-second running legs with a minute's dwell at B.
+    uint8_t bytes[]={0,0,0,0,0,0, 1,0,150,0,210,0, 2,0,104,1,104,1};
     Anchor stops[]={{1,0,0,0},{2,2000,0,0},{3,4000,0,0}};
     RunPlan q{bytes,stops,3,20000,36000};
-    TunnelAnchor a{{20050,1000,1,0},1000,0,0,20};
+    auto p=q.profile(0).at(100);
+    TunnelAnchor a{{20100,p.metres,1,0},1000,0,0,p.mps};
     auto at=[&](unsigned sec){return forecast(q,a,1000+1000*sec);};
-    auto m=at(10);assert(m.ok && m.next==1 && m.chain>1199 && m.chain<1201 && !m.delay);
-    m=at(49);assert(!m.platform && m.chain<2000);m=at(50);assert(m.platform && m.chain==2000 && m.next==2 && m.delay==60);
-    assert(at(109).platform && at(111).chain>2000);assert(at(210).platform && at(4000).chain==4000);
-    bytes[10]=190;m=at(135);assert(m.platform && m.delay==0);assert(!at(141).platform);
-    bytes[10]=100;bytes[7]=2;assert(!at(51).platform && at(51).next==2 && !at(51).delay);bytes[7]=0;
-    a={{20135,2000,1,0},1000,2,35,0};assert(at(24).platform && !at(26).platform && at(1).delay==60);
+    auto m=at(10);assert(m.ok && m.next==1 && fabsf(m.chain-p.metres-10*p.mps)<.01f && !m.delay);
+    m=at(49);assert(!m.platform && m.chain<2000 && m.speed<1);
+    m=at(51);assert(m.platform && m.chain==2000 && m.next==2 && !m.delay);
+    assert(at(109).platform && at(111).chain>2000);assert(at(261).platform && at(4000).chain==4000);
+    bytes[10]=240;m=at(135);assert(m.platform && m.delay==0);assert(!at(141).platform);
+    bytes[10]=150;bytes[7]=2;a.mps=NAN;a.fix.chain=q.profile(0).at(100).metres;
+    assert(!at(51).platform && at(51).next==2 && !at(51).delay);bytes[7]=0;bytes[10]=210;
+    a={{20185,2000,1,0},1000,2,35,0};assert(at(24).platform && !at(26).platform && !at(1).delay);
     a.station=0;a.fix.chain=1600;assert(!at(50).ok);a.mps=20;a.fix.dir=-1;assert(!at(50).ok);
     for(auto& s:stops)s.chain=4000-s.chain;
-    a={{20050,3000,-1,0},1000,0,0,20};assert(at(10).chain==2800 && at(50).platform);
+    a={{20100,4000-p.metres,-1,0},1000,0,0,p.mps};assert(fabsf(at(10).chain-(4000-p.metres-10*p.mps))<.01f && at(51).platform);
     q.typical=true;assert(!at(10).ok);q.typical=false;a.fix.utc=0;assert(!at(10).ok);
 }
 int main(int argc,char** argv){

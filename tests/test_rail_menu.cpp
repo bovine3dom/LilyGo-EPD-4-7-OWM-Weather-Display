@@ -311,8 +311,9 @@ static RideSession observations(const Timetable& tt){
 static void progressCard(const Timetable& tt,RideSession ride,Checked& c,const std::string& folder){
     auto a=station(tt,8503206),b=station(tt,8503209);auto begin=ride.lastAt,utc=ride.lastUtc;
     unsigned seconds=1796857200u+38400-utc;
-    for(unsigned j=1;j<=seconds;++j){float f=.5f*j/seconds;
-        ride.fix(tt,begin+1000*j,utc+j,(b.chain-a.chain)*1.8f/seconds,a.chain+f*(b.chain-a.chain),
+    float progress=LegSpeed::scheduled(b.chain-a.chain,480).at(240).metres;
+    for(unsigned j=1;j<=seconds;++j){float f=progress*j/(seconds*(b.chain-a.chain));
+        ride.fix(tt,begin+1000*j,utc+j,progress*3.6f/seconds,a.chain+f*(b.chain-a.chain),
                  a.east+f*(b.east-a.east),a.north+f*(b.north-a.north),7,1);
     }
     assert(ride.progress(tt,ride.lastAt).seconds==300 && ride.service.delay==180 && ride.meter.visit_count==3);

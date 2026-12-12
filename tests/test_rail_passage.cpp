@@ -85,7 +85,9 @@ static void gapRide(Replay& sim){
 }
 static void fastTrain(Replay& sim,const std::string& folder){
     const auto& tt=sim.tt;constexpr int dep=36420,arr=39720; // IC3 765: 10:07 Zürich HB -> 11:02 Sargans, Dec 10
-    constexpr float end=90493.f,mid=end*.5f;
+    constexpr float end=90493.f;
+    auto schedule=LegSpeed::scheduled(end,arr-dep);
+    float mid=schedule.at(1650).metres;
     RideSession s;auto tick=[](int t){return uint32_t(1000*(t+21));};RunKey train;
     for(int t=-20;t<0;++t){sim.fix(s,tick(t),Day+dep+120+t,0,0);
         if(t==-5)train=named(tt,s.freshPosition(tick(t)),"IC3 765");}
@@ -143,7 +145,8 @@ static void fastTrain(Replay& sim,const std::string& folder){
     auto unscheduled=held;unscheduled.events.add({8503206,held.lastUtc,false});
     assert(unscheduled.lastComparison(tt,e,observed) && e.station==8503000 && observed==120);
     assert(unscheduled.progress(tt,held.lastAt).seconds==300);
-    for(int t=1831;t<=2535;++t)sim.fix(s,tick(t),Day+dep+120+t,mid+.25f*end*(t-1830)/705,.25f*end/705);
+    float recovered=schedule.at(2475).metres;
+    for(int t=1831;t<=2535;++t)sim.fix(s,tick(t),Day+dep+120+t,mid+(recovered-mid)*(t-1830)/705,(recovered-mid)/705);
     assert(s.progress(tt,tick(2535)).seconds==180 && s.events.n==1);
     assert(s.useTrain(tt,{},tick(2535)));
     assert((s.progress(tt,tick(2535)).phase==Phase::Between)==(s.service.run>=0));
@@ -166,6 +169,7 @@ static void fastTrain(Replay& sim,const std::string& folder){
     assert(!held.split(held.lastAt+1,[](const RideMeter&){return false;}));assert(held.progress(tt,held.lastAt).seconds==300);
     assert(held.split(held.lastAt+2,[](const RideMeter&){return true;}));assert(held.reference().run<0 && !held.position.utc);
     assert(line(strip,held,tt,held.lastAt).empty());
+    mid=end-mid;
     auto back=named(tt,{Day+37620+1650-180,mid,-1},"IC3 566");auto plan=tt.plan(back);
     RideSession reverse;sim.fix(reverse,2000,Day+37620+1650-180,mid,29,-1);assert(reverse.useTrain(tt,back,2000));
     auto early=reverse.progress(tt,2000);assert(early.phase==Phase::Between && early.toward==8503000 && early.seconds==-180);
@@ -205,7 +209,7 @@ static void automaticJourneys(Replay& sim,const std::string& folder){
     assert(got>=540 && got<580 && ir.service.confirmed && ir.selected.run<0);
     assert(!std::strcmp(tt.label(ir.service.run),"IR35 2363") && ir.meter.visits[1].observed_ms()==83000);
     badge::TripStrip strip;auto row=line(strip,ir,tt,ir.lastAt);
-    assert(row.find("IR35 2363  > W\xe4" "denswil  10:31  ~")==0);
+    assert(row.find("IR35 2363  > W\xe4" "denswil  10:30  ~")==0);
 }
 static void overnight(){
     // One run on the previous service day; its 23:50 first call and >24:00 calls span midnight.
@@ -218,7 +222,7 @@ static void overnight(){
     for(int i=0;i<3;++i){put(i,1);put(0,1);put(times[i][0],2);put(times[i][1],2);}
     for(char c:{'A','\0','B','\0','C','\0','T','\0'})b.push_back(c);
     auto crc=[&]{uint32_t v=record_crc(b.data()+8,b.size()-8);for(int i=0;i<4;++i)b[4+i]=uint8_t(v>>(8*i));};
-    crc();Timetable tt;assert(tt.load(b.data(),b.size()));Position p{Day+840,15000,1};
+    crc();Timetable tt;assert(tt.load(b.data(),b.size()));Position p{Day+840,10000+LegSpeed::scheduled(10000,1200).at(600).metres,1};
     auto k=named(tt,p,"T");assert(k.date==20261209);auto plan=tt.plan(k);auto at=plan.at(p);
     // B departs 2 min past midnight and C is due at 22 past. B's three-minute dwell stays out of the running time.
     assert(at.seconds==120 && at.lower==-480 && at.upper==720 && at.toward==13);
@@ -227,7 +231,8 @@ static void overnight(){
     assert(plan.at({p.utc,10100,1}).phase==Phase::Platform && plan.at({p.utc,22000,1}).phase==Phase::Unknown);
     assert(plan.at({p.utc,5000,1},1).phase==Phase::Unknown);
     b[start+7]=1;crc();assert(tt.load(b.data(),b.size()));assert(tt.plan(k).at(p).phase==Phase::Unknown);
-    b[start+7]=2;crc();assert(tt.load(b.data(),b.size()));assert(tt.plan(k).at(p).seconds==120); // exact non-passenger point
+    b[start+7]=2;crc();assert(tt.load(b.data(),b.size()));
+    p.chain=10000+tt.plan(k).profile(1).at(600).metres;assert(tt.plan(k).at(p).seconds==120); // exact non-passenger point
     RideSession s;s.started=true;s.lastUtc=p.utc;s.lastAt=1000;s.position=p;s.selected=k;badge::TripStrip strip;
     assert(line(strip,s,tt,1000)=="T  > C  24:22  ~2m late");
     s.position.chain=5000;assert(line(strip,s,tt,1000).find("T  > C  24:22")==0); // skip the passing point

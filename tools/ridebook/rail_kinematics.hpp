@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include "leg_speed.hpp"
 
 namespace ridebook {
 // A bounded numerical distribution for progress on one directed rail path.
@@ -73,8 +74,7 @@ struct RailCovariance {
 struct RailWindow {
     float low=-INFINITY,high=INFINITY;
     static RailWindow reachable(float chain,int dir,float seconds,float speed,float sigma,float speedSigma){
-        // Conservative passenger-train envelope. The field graph has no posted line speeds.
-        constexpr float Power=1.5f,Brake=2.f,Top=100.f;
+        constexpr float Power=LegSpeed::MaxPower,Brake=LegSpeed::MaxBrake,Top=LegSpeed::Top;
         bool measured=std::isfinite(speed) && speed>=0;
         float slow=measured?std::max(0.f,speed-4*speedSigma):0;
         float fast=measured?speed+4*speedSigma:Top;

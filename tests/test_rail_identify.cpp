@@ -38,12 +38,13 @@ static void fix(RideSession& s,const Timetable& tt,int t,int trouble=0){
 }
 static void arrivalImport(){
     for(unsigned seconds:{0u,1u,59u,60u,90u,120u,250u}){
+        // The shortest 5 km run with a stop at each end takes 139 whole seconds.
         Pack p({{Local},{Passing},{Request}},seconds);
         for(int run:{0,1,2}){
             auto q=p.tt.plan({run,Date});
             assert(q.arr(0)==q.dep(0) && q.arr(2)==q.dep(2));
             assert(q.dep(1)==Day+36000+seconds && q.publishedArr(1)==q.dep(1));
-            assert(q.arr(1)>=q.dep(0) && q.dep(1)-q.arr(1)==(run?0:std::min(60u,seconds/2)));
+            assert(q.arr(1)>=q.dep(0) && q.dep(1)-q.arr(1)==(run?0:std::min({60,int(seconds/2),std::max(15,int(seconds)-139)})));
             assert(dwell(q,1)==q.dep(1)-q.arr(1));
         }
     }
@@ -83,7 +84,7 @@ static void dense(){
     auto a=s.choices(tt,tick(25));assert(a.n==16 && a.total==18 && a.more() && !a.skipped);
     auto b=s.choices(tt,tick(25),a.items[15]);assert(b.n==2 && b.total==18 && b.skipped==16 && !b.more());
     assert(b.items[1].key.run==17 && s.useTrain(tt,b.items[1].key,tick(25)));
-    assert(!s.hasRange(tick(25)) && s.progress(tt,tick(25)).seconds==900);
+    assert(!s.hasRange(tick(25)) && s.progress(tt,tick(25)).seconds==896);
     assert(s.useTrain(tt,{},tick(25)) && s.hasRange(tick(25)));
     badge::TrainPicker pager;unsigned row=0;pager.update(tt,s,tick(25),row,true);
     row=pager.list.rows(false)-1;assert(!pager.select(tt,s,tick(25),row) && pager.list.skipped==16);
@@ -102,7 +103,8 @@ static void dense(){
 }
 static void historical(){
     Pack pack({{Express},{Local}},450,20);auto& tt=pack.tt;Trail t;
-    for(int x:{800,1600,2400,3200,4100})t.points[t.n++]={Day+36120+unsigned(x/20),float(x),1};
+    auto express=tt.plan({0,Date}).profile(0);
+    for(int seconds:{50,90,130,170,210})t.points[t.n++]={Day+36120+unsigned(seconds),express.at(seconds).metres,1};
     // At B, the local is on time. The express alone fits the earlier pace.
     Position latest{Day+36450,5000,1};auto one=tt.match({},{},latest);
     assert(one.total==2 && one.service.guess.run==1); // The latest fix on its own favours the local.
@@ -133,9 +135,9 @@ static void sharedStops(){
     TunnelAnchor a{s.position,tick(20),0,0,20};s.pause(tick(28));
     auto at=[&](unsigned sec){return scheduleCoast(twins.tt,s,a,a.at+sec*1000);};
     assert(s.service.candidates==2 && s.reference().run<0 && s.coast.n==2);
-    assert(at(28).ok && !at(28).platform);
-    for(unsigned t:{30u,60u,89u}){auto f=at(t);assert(f.ok && f.platform && f.chain==5000 && f.speed==0 && f.atStation==12 && f.next<0);}
-    assert(at(91).chain>5000 && !at(91).platform && s.meter.visit_count==0 && !s.events.n);
+    assert(at(43).ok && !at(43).platform);
+    for(unsigned t:{44u,60u,103u}){auto f=at(t);assert(f.ok && f.platform && f.chain==5000 && f.speed==0 && f.atStation==12 && f.next<0);}
+    assert(at(104).chain>5000 && !at(104).platform && s.meter.visit_count==0 && !s.events.n);
     Pack different({{Local},{Express}});s=before(different.tt);
     assert(!scheduleCoast(different.tt,s,a,a.at+45000).ok); // One calls at B; the other runs through.
     assert(s.useTrain(different.tt,{0,Date},a.at) && scheduleCoast(different.tt,s,a,a.at+45000).platform);
@@ -219,12 +221,12 @@ static void fusedMotion(){
     Pack many(std::vector<Run>(18,{Local}));s={};for(int t=0;t<=20;++t)fix(s,many.tt,t);
     assert(!s.coast.n);s.service.guess={0,Date};auto uncertain=RailFusion{}.at(many.tt,s,a,now);
     assert(uncertain.point.platform && !uncertain.speedKnown);
-    // At 180 km/h the running-time residual grows from a real speed observation.
+    // At 180 km/h average the running-time residual grows from a real speed observation.
     // The delay of the service is a different variable.
     Pack fast({{Express}});fast.tt.anchors[2].chain=25000;RideSession expressRide;expressRide.started=true;expressRide.selected={0,Date};
     TunnelAnchor entry{{Day+36040,2000,1,0},123,0,0,50};RailFusion expressBank;
     auto cruising=expressBank.at(fast.tt,expressRide,entry,120123);
-    assert(cruising.point.speed==50 && cruising.speedSpread>6 && cruising.positionSpread>650 && cruising.positionSpread<800 && cruising.speedKnown);
+    assert(fabsf(cruising.point.speed-62.81f)<.01f && cruising.speedSpread>6 && cruising.positionSpread>650 && cruising.positionSpread<800 && cruising.speedKnown);
     auto end=expressBank.at(fast.tt,expressRide,entry,800123);
     assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread==0 && !innovation(end,25000,6,1,0).ok);
 }
@@ -477,7 +479,10 @@ static void kinematics(){
     Pack p({{Express},{Reverse}});
     for(int dir:{1,-1}){
         RideSession s;s.started=true;s.selected={dir>0?0:1,Date};
-        TunnelAnchor a{{Day+36100,dir>0?2000.f:8000.f,dir},UINT32_MAX-4000,0,0,20,15};
+        // A constant-speed stretch after the departure ramp.
+        auto leg=p.tt.plan(s.selected).profile(0);
+        float speed=leg.goal;
+        TunnelAnchor a{{Day+36000+uint32_t(lroundf(leg.timeTo(2000))),dir>0?2000.f:8000.f,dir},UINT32_MAX-4000,0,0,speed,15};
         a.speedVar=fix.vv;a.cross=fix.xv;
         auto tight=a;tight.sigma=6;
         RailFusion bank;
@@ -491,10 +496,13 @@ static void kinematics(){
             assert(e.point.ok && d.n==1 && e.point.chain==d.median());
             assert(e.nearby==d.nearby(e.point.chain));
             if(dt>=20)assert(!e.precise());
-            assert(fabsf(e.point.chain-a.fix.chain-dir*20*dt)<.01f);
-            auto v=fix.after(dt,3.6f);
-            assert(fabsf(e.positionSpread-sqrtf(v.xx))<.1f);
-            if(dt<=10)assert(e.positionSpread<23);
+            assert(fabsf(e.point.chain-a.fix.chain-dir*speed*dt)<.01f);
+            auto v=fix.after(dt,.18f*speed);
+            // The first moments match continuous propagation until the
+            // measured-speed envelope trims the fastest and slowest tails.
+            float sigma=sqrtf(v.xx);
+            if(dt<=10)assert(fabsf(e.positionSpread-sigma)<.1f && e.positionSpread<24);
+            else assert(e.positionSpread<=sigma && e.positionSpread>.95f*sigma);
             auto bounds=a.reachable(now,dir,false);
             assert(d.paths[0].low>=bounds.low && d.paths[0].high<=bounds.high);
             assert(dir>0?d.paths[0].low>=a.fix.chain-60:d.paths[0].high<=a.fix.chain+60);

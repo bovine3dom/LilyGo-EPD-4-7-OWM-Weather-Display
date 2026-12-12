@@ -42,7 +42,7 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
 class RailFusion {
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
-        float weight=0,pace=NAN,cruise=0;bool signalStop=false;
+        float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY;bool signalStop=false;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
             return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
@@ -79,8 +79,12 @@ class RailFusion {
         m.signalStop=!m.departure.held() && a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
         for(unsigned i=0;i<q.n;++i){
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)m.signalStop=false;
-            if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1))
-                m.cruise=fabsf(q.stop(i).chain-q.stop(i-1).chain)/float(q.arr(i)-q.dep(i-1));
+            if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
+                m.cruise=q.profile(i-1).goal;
+                // Keep the reachable window consistent with the first
+                // braking curve, even after the platform dwell ends.
+                m.entryLimit=q.flags(i)&2?INFINITY:sqrtf(2*LegSpeed::MaxBrake*fabsf(q.stop(i).chain-a.fix.chain));
+            }
         }
         return m;
     }
@@ -133,13 +137,14 @@ class RailFusion {
             float wait=-90*logf(std::max(.00001f,.5f*erfcf(-z*.70710678f)));
             uint32_t ms=std::min(now-a.at,uint32_t(wait*1000));
             auto start=a;start.mps=NAN;
-            f=forecastPhase(q,start,now-ms,lag,NAN,m.departure.call,false,offset,nullptr,rate);
+            f=forecastPhase(q,start,now-ms,lag,NAN,m.departure.call,false,offset,nullptr,rate,false,true);
             f.blend=false;if(ms==now-a.at)f.speed=0;
             f.delay+=int(lroundf(wait));
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
-            f.chain=std::clamp(a.reachable(now,f.dir,waitHere).limit(f.chain),std::min(first,last),std::max(first,last));
+            if(!f.platform)f.chain=a.reachable(now,f.dir,waitHere,m.entryLimit).limit(f.chain);
+            f.chain=std::clamp(f.chain,std::min(first,last),std::max(first,last));
         }
         return f;
     }

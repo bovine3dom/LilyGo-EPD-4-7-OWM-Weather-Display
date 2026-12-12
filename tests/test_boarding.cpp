@@ -109,6 +109,10 @@ int main(int argc,char** argv){
     auto forecast=[&](int seconds){return projected(plan,row,(int64_t(dep)+seconds)*1000);};
     assert(forecast(-180).platform && forecast(-180).chain==plan.stop(0).chain);
     auto run=forecast(320);assert(run.ok && run.speed>0 && run.dir==-1 && forecast(310).chain>run.chain);
+    // Wolfenschiessen to Niederrickenbach: 2306 m in 120 seconds
+    // including the inferred dwell. A brisk run needs at least 94 s.
+    assert(plan.publishedArr(3)==plan.dep(3) && plan.dep(3)-plan.arr(3)==26);
+    assert(!forecast(1293).platform && forecast(1294).platform && forecast(1319).platform);
     assert(forecast(1570).platform && forecast(1570).speed==0 && forecast(1630).speed>0);
     assert(forecast(2820).platform && !forecast(7500).ok);
     assert(!trip.started && !trip.events.n && !trip.meter.visit_count);

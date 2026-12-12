@@ -40,7 +40,7 @@ int main(int argc,char** argv){
         auto r=tt.plan({i,20261213});if(!r.n)continue;
         ++ec13;assert(r.n==3 && r.stop(0).id==8505307 && r.stop(1).id==8301307 && r.stop(2).id==8301700);
         assert(r.clock(r.dep(0))==10*3600+2*60 && r.clock(r.dep(1))==10*3600+10*60);
-        auto p=r.at({uint32_t((r.dep(1)+r.arr(2))/2+120),(r.stop(1).chain+r.stop(2).chain)*.5f,1});
+        auto p=r.at({uint32_t((r.dep(1)+r.arr(2))/2+120),r.stop(1).chain+r.profile(1).at((r.arr(2)-r.dep(1))*.5f).metres,1});
         assert(p.phase==Phase::Between && p.toward==8301700 && p.nextClock==10*3600+51*60 && std::abs(p.seconds-120)<=1);
     }
     assert(ec13==1);
@@ -60,7 +60,9 @@ int main(int argc,char** argv){
     }
     assert(san && q.clock(q.dep(0))==32280 && q.clock(q.arr(q.n-1))==39840);
     unsigned prev=san-1;float span=q.stop(san).chain-q.stop(prev).chain;int dir=span>0?1:-1;
-    float mean=std::abs(span)/float(q.arr(san)-q.dep(prev));float chain=q.stop(san).chain-dir*mean*45;
+    auto approach=q.profile(prev);
+    auto sample=approach.at(approach.duration-45);
+    float mean=sample.mps,chain=q.stop(prev).chain+dir*sample.metres;
     uint32_t utc=q.arr(san)-45+120,tick=900;
     auto pose=fields.pose(coast,chain,dir,mean,field::Tracked);
     auto fix=fields.on(coast,pose.p,pose.d,mean,0);
@@ -92,15 +94,15 @@ int main(int argc,char** argv){
     // An hour late on the coast. A fix of 100 km/h five minutes ago cannot carry us through Sanremo.
     RailFusion bank;RideSession late;late.started=true;late.selected=key;late.lastUtc=uint32_t(q.arr(san)-240+3600);
     late.events.add({q.stop(prev).id,uint32_t(q.dep(prev)+3600),true});
-    TunnelAnchor fast{{late.lastUtc,q.stop(san).chain-dir*mean*240,dir,0},tick,0,0,100/3.6f};
+    TunnelAnchor fast{{late.lastUtc,q.stop(prev).chain+dir*approach.at(approach.duration-240).metres,dir,0},tick,0,0,100/3.6f};
     auto five=bank.at(tt,late,fast,tick+300000);assert(five.point.ok && five.point.platform && five.speedKnown && five.point.speed==0 &&
         std::abs(five.point.delay-3600)<=2 && late.meter.visit_count==0);
     auto peek=bank.ahead(tt,late,fast,tick+300000,120000);auto still=bank.at(tt,late,fast,tick+300000);
     assert(peek.ok && !peek.platform && fabsf(peek.chain-five.point.chain)>10 && still.point.chain==five.point.chain &&
         still.positionSpread==five.positionSpread && late.meter.visit_count==0 && late.lastUtc==fast.fix.utc);
-    float leg=fabsf(q.stop(1).chain-q.stop(0).chain);int d=q.stop(1).chain>q.stop(0).chain?1:-1;
-    auto firstSpeed=leg/float(q.arr(1)-q.dep(0));
-    TunnelAnchor early{{uint32_t(q.dep(0)+3600+40),q.stop(0).chain+d*firstSpeed*40,d,0},tick,0,0,100/3.6f};
+    int d=q.stop(1).chain>q.stop(0).chain?1:-1;
+    auto first=q.profile(0);auto firstSpeed=first.goal;
+    TunnelAnchor early{{uint32_t(q.dep(0)+3600+90),q.stop(0).chain+d*first.at(90).metres,d,0},tick,0,0,100/3.6f};
     late.events={};late.events.add({q.stop(0).id,uint32_t(q.dep(0)+3600),true});late.lastUtc=early.fix.utc;
     auto half=bank.at(tt,late,early,tick+1800000);auto hour=bank.at(tt,late,early,tick+3600000);
     assert(half.point.ok && hour.point.ok && fabsf(hour.point.chain-half.point.chain)>10000);
@@ -126,8 +128,8 @@ int main(int argc,char** argv){
         for(unsigned j=1;j+1<r.n;++j)if(std::string(tt.name(r.stop(j).id))=="Airolo"){ir=k;irPlan=r;station=j;}}
     assert(ir.run>=0 && irPlan.dep(station)-irPlan.arr(station)==60);
     RideSession test;test.selected=ir;int direction=irPlan.stop(station).chain>irPlan.stop(station-1).chain?1:-1;
-    float speed=fabsf(irPlan.stop(station).chain-irPlan.stop(station-1).chain)/(irPlan.arr(station)-irPlan.dep(station-1));
-    TunnelAnchor entrance{{uint32_t(irPlan.dep(station-1)),irPlan.stop(station-1).chain,direction,0},123,0,0,speed};
+    auto origin=irPlan.stop(station-1);
+    TunnelAnchor entrance{{uint32_t(irPlan.dep(station-1)),origin.chain,direction,0},123,origin.id,unsigned(dwell(irPlan,station-1)),0};
     auto minutes=[&](unsigned seconds){return scheduleCoast(tt,test,entrance,123+1000*seconds);};
     assert(!minutes(599).platform && minutes(601).atStation==irPlan.stop(station).id && minutes(659).speed==0 &&
            !minutes(661).platform && test.meter.visit_count==0 && !test.events.n);

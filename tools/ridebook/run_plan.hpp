@@ -3,6 +3,7 @@
 #include "ride_record.hpp"
 #include "route_evidence.hpp"
 #include "regular_week.hpp"
+#include "leg_speed.hpp"
 
 namespace ridebook {
 inline uint16_t u16(const uint8_t* p){return p[0]|uint16_t(p[1])<<8;}
@@ -88,6 +89,25 @@ struct RunPlan {
     int64_t dep(unsigned i)const{return start+u16(calls+6*i+4);}
     uint32_t clock(int64_t absolute)const{return clockBase+uint32_t(absolute-start);}
     uint8_t flags(unsigned i)const{return calls[6*i+1];}
+    // A passing point joins two timed legs at one speed. A passenger
+    // call joins them at rest. The two adjacent distances bound the speed
+    // even when a short timing section borders a much faster one.
+    float passageSpeed(unsigned i,float rate)const{
+        if(!(flags(i)&2))return 0;
+        float v=LegSpeed::Top;
+        auto limit=[&](unsigned j,float a){
+            float d=fabsf(stop(j+1).chain-stop(j).chain);
+            float seconds=std::max(1.f,float(arr(j+1)-dep(j)));
+            v=std::min(v,std::min(rate*d/seconds,sqrtf(2*a*d)));
+        };
+        if(i)limit(i-1,LegSpeed::Power);
+        if(i+1<n)limit(i,LegSpeed::Brake);
+        return v;
+    }
+    LegSpeed profile(unsigned i,float rate=1)const{
+        return LegSpeed::scheduled(fabsf(stop(i+1).chain-stop(i).chain),float(arr(i+1)-dep(i))/rate,
+                                   passageSpeed(i,rate),passageSpeed(i+1,rate));
+    }
     bool active(uint32_t utc)const{return n && int64_t(utc)>=arr(0)-7200 && int64_t(utc)<=dep(n-1)+21600;}
     int eventCall(const Event& e)const{
         if(active(e.utc))for(unsigned i=0;i<n;++i)if(stop(i).id==e.station && !(flags(i)&3))return int(i);
@@ -111,9 +131,15 @@ struct RunPlan {
             // Approximate/untimed calls cannot anchor this estimate. An exact passing time can.
             int64_t left=dep(i),right=arr(i+1);
             if(!forSearch && (((flags(i)|flags(i+1))&1) || right<=left))return {};
-            // Interpolate a short relative interval: a float cannot represent epoch seconds accurately.
-            auto expected=left+std::lround((along/span)*float(right-left));int64_t now=p.utc;
-            return {Phase::Between,stop(i+1).id,int(now-expected),int(now-right),int(now-left),clock(expected),clock(right),p.spread*float(right-left)/span};
+            // The broad search uses only the two bounds. For timing and
+            // likelihoods invert the same motion that drives the map.
+            int64_t now=p.utc;
+            if(forSearch)return {Phase::Between,stop(i+1).id,0,int(now-right),int(now-left)};
+            auto leg=profile(i);
+            float elapsed=leg.timeTo(along);
+            float radius=p.spread/std::max(1.f,leg.at(elapsed).mps);
+            auto expected=left+std::lround(elapsed);
+            return {Phase::Between,stop(i+1).id,int(now-expected),int(now-right),int(now-left),clock(expected),clock(right),radius};
         }
         return {};
     }

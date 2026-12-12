@@ -9,24 +9,28 @@
 #include <string>
 using namespace ridebook::mask;
 static std::vector<uint8_t> bytes(const char* path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
-struct Leg {ridebook::RunKey key;ridebook::RunPlan q;unsigned to;int dir;float mean;};
+struct Leg {ridebook::RunKey key;ridebook::RunPlan q;unsigned to;int dir;float cruise;};
 static Leg choose(const ridebook::Timetable& tt,int dir){
     for(int i=0;*tt.label(i);++i){ridebook::RunKey k{i,20261212};auto q=tt.plan(k);
         for(unsigned j=1;j+1<q.n;++j){float d=dir*(q.stop(j).chain-q.stop(j-1).chain);auto dt=q.arr(j)-q.dep(j-1);
-            if(d>1500 && dt>=135 && d/dt>5 && !((q.flags(j-1)|q.flags(j))&3) && !(q.flags(j)&4))return {k,q,j,dir,d/dt};}}
+            if(d>1500 && dt>=135 && d/dt>5 && !((q.flags(j-1)|q.flags(j))&3) && !(q.flags(j)&4)){
+                auto leg=q.profile(j-1);
+                if(leg.first<=60 && leg.brakeAt>=90)return {k,q,j,dir,leg.goal};
+            }}}
     assert(false);return {};
 }
 static void check(Maps& m,int line,int dir){
     auto t=m.table(line);assert(t);auto l=choose(*t,dir);auto a=l.q.stop(l.to-1),b=l.q.stop(l.to);
-    uint32_t utc=l.q.dep(l.to-1)+40,tick=UINT32_MAX-9000;
+    uint32_t utc=l.q.dep(l.to-1)+60,tick=UINT32_MAX-9000;
     auto fix=[&](unsigned dt,float chain,float speed){auto pose=m.pose(line,chain,dir);FlightRow r;
         r.kind=1;r.boot=17;r.ms=tick+dt*1000;r.utc=utc+dt;r.line=line;r.flags=16;r.run=l.key.run;r.date=l.key.date;
         r.x=std::lround(pose.p.x);r.y=std::lround(pose.p.y);r.chain=std::lround(chain);r.speed=std::lround(speed*10);r.sigma=6;
         r.course=(int(std::lround(std::atan2(pose.d.x,pose.d.y)*57.29578))+360)%360;return r;};
-    auto entry=fix(0,a.chain+dir*40*l.mean,l.mean),exit=fix(30,a.chain+dir*70*l.mean,l.mean);
+    float start=a.chain+dir*l.q.profile(l.to-1).at(60).metres;
+    auto entry=fix(0,start,l.cruise),exit=fix(30,start+dir*30*l.cruise,l.cruise);
     Replay clean(m),changed(m);clean.row(entry);changed.row(entry);
     // These samples and a rider correction occur inside the mask. Only the return coordinates can affect its error.
-    for(int sec=3;sec<30;sec+=3){auto normal=fix(sec,entry.chain+dir*l.mean*sec,l.mean);clean.row(normal);
+    for(int sec=3;sec<30;sec+=3){auto normal=fix(sec,entry.chain+dir*l.cruise*sec,l.cruise);clean.row(normal);
         normal.flags=0;normal.chain=-1;normal.line=-1;normal.run=65535;normal.x+=4000;changed.row(normal);}
     auto manual=entry;manual.kind=4;manual.flags=1;manual.ms+=29000;changed.row(manual);
     clean.row(exit);auto unassigned=exit;unassigned.run=65535;unassigned.line=-1;unassigned.chain=-1;unassigned.flags=0;changed.row(unassigned);
@@ -36,7 +40,7 @@ static void check(Maps& m,int line,int dir){
     Replay restriction(m);restriction.row(entry);auto surprise=entry;surprise.ms=exit.ms;surprise.utc=exit.utc;surprise.speed=0;
     restriction.row(surprise);assert(restriction.scores[0].railHold[0]<2 && restriction.scores[0].service[0]>100);
     // A scheduled platform dwell beats a constant last speed that continues along the rail past that platform.
-    utc=l.q.arr(l.to)-3;auto platformEntry=fix(0,b.chain-dir*60,20);platformEntry.flags|=1;auto stop=fix(30,b.chain,0);
+    utc=l.q.arr(l.to)-14;auto platformEntry=fix(0,b.chain-dir*69,9.8f);platformEntry.flags|=1;auto stop=fix(30,b.chain,0);
     Replay platform(m);platform.row(platformEntry);platform.row(stop);auto& at=platform.scores[0];
     assert(at.manual==1 && at.service.size()==1 && at.service[0]<2 && at.railHold[0]>30 && at.cruise[0]>100);
     for(unsigned mode=0;mode<5;++mode){Replay z(m);z.row(entry);auto r=exit;

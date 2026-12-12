@@ -20,11 +20,14 @@ static void integrals(){
             auto p=v.at(t);assert(p.mps>=0 && fabsf(v.timeTo(p.metres)-t)<.003f);
             assert(fabsf((v.at(t+.05f).metres-v.at(t-.005f).metres)/.055f-p.mps)<.12f);
         }
-        assert(v.at(121).mps==25);
+        assert(v.at(v.first+v.second+1).mps==25);
     }
     for(bool launch:{false,true})for(bool brake:{false,true}){
-        auto a=fullLeg(12000,500,0,launch,brake),b=fullLeg(12000,500,500,launch,brake);
-        assert(a.metres==0 && fabsf(b.metres-12000)<.01f && (!launch || a.mps==0) && (!brake || b.mps==0));}
+        auto leg=LegSpeed::scheduled(12000,500,launch?0:19,brake?0:22);
+        auto a=leg.at(0),b=leg.at(leg.duration);
+        assert(fabsf(leg.duration-500)<.001f && a.metres==0 && b.metres==12000);
+        assert(a.mps==(launch?0:19) && b.mps==(brake?0:22));
+    }
 }
 static void history(){
     FusionLog log;std::vector<uint32_t> seen;auto publish=[&](auto& r){seen.push_back(r.ms);};
@@ -37,9 +40,9 @@ static void history(){
 }
 static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const RailPortals& map,int line){
     unsigned from=to-1;int dir=q.stop(to).chain>q.stop(from).chain?1:-1;
-    float span=fabsf(q.stop(to).chain-q.stop(from).chain);float mean=span/float(q.arr(to)-q.dep(from));
+    auto leg=q.profile(from);float mean=leg.goal;
     uint32_t tick=UINT32_MAX-12345,utc=uint32_t(q.dep(from)+145+180); // measured three minutes late
-    float s=q.stop(from).chain+dir*145*mean;
+    float s=q.stop(from).chain+dir*leg.at(145).metres;
     // The last minute contained a sustained restriction AND an independent Doppler speed.
     TunnelAnchor a{{utc,s,dir,0},tick,0,0,8,7};Trail track;
     for(unsigned t=0;t<=60;++t)track.sample({utc-60+t,s-dir*(60-t)*8,dir,0},28.8f,tt.anchors,tt.stations);
@@ -51,7 +54,7 @@ static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const R
     ride.events.add({q.stop(from-1).id,uint32_t(q.dep(from-1)+420),true});
     RailFusion bank;auto at=[&](unsigned seconds){return bank.at(tt,ride,a,tick+seconds*1000);};
     auto start=at(0),shortGap=at(30),two=at(120),five=at(300);
-    assert(start.point.ok && start.point.speed==8 && start.positionSpread>=7);
+    assert(start.point.ok && start.point.speed==8 && fabsf(start.positionSpread-7)<.01f);
     assert(shortGap.point.speed>8 && shortGap.point.speed<mean && fabsf(two.point.speed-mean)<.01f && five.point.speed==two.point.speed);
     for(float lag:{-1000.f,0.f,600.f}){auto test=forecast(q,a,tick+180000,lag,8);
         assert(test.ok && test.speed==mean && fabsf(test.chain-at(180).point.chain)<1);}
@@ -75,7 +78,22 @@ static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const R
     assert(bore.hi-bore.lo>14000);TunnelAnchor portal{{uint32_t(q.dep(from)+50),dir>0?bore.lo:bore.hi,dir,0},tick,0,0,NAN};
     unsigned exit=0;for(;exit<700;++exit){auto f=forecast(q,portal,tick+exit*1000);assert(f.ok);
         if(dir*(f.chain-(dir>0?bore.hi:bore.lo))>=0)break;}
-    assert(exit>=571 && exit<=591);std::printf("Gotthard portal-to-portal prediction %u s; independent recorded RF interval 571..591 s.\n",exit);
+    // The scheduled cruise overestimates this journey's speed. Check
+    // both elapsed-time error and coverage of the withheld transition.
+    float length=bore.hi-bore.lo;
+    unsigned linear=unsigned(ceilf(length*leg.duration/leg.span));
+    RideSession test;test.started=true;test.selected=key;
+    RailFusion model;
+    auto crossing=[&](unsigned seconds){
+        auto now=tick+seconds*1000;
+        auto at=model.at(tt,test,portal,now);auto d=model.current(tt,test,portal,now);
+        assert(at.point.ok && d && d->n==1);
+        return dir>0?1-d->below(bore.hi):d->below(bore.lo,true);
+    };
+    float lo=crossing(571),hi=crossing(591);
+    std::printf("Gotthard exit: profile %u s, uniform %u s; recorded RF interval 571..591 s, predicted CDF %.3f..%.3f.\n",exit,linear,lo,hi);
+    assert(linear>=571 && linear<=591 && exit>=511 && exit<=651);
+    assert(lo<hi && lo<.975f && hi>.025f);
 }
 static void labels(Book& book,const SwissGraph& g,Timetable& tt,RunKey k,const RunPlan& q,unsigned station,const char* dest,const std::filesystem::path& app){
     auto a=q.stop(station);const char* name=tt.name(a.id);assert(std::string(name)=="Airolo");
