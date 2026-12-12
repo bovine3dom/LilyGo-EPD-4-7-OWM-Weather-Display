@@ -10,10 +10,31 @@ Use one display train: the rider's choice, the identified service, or the best s
 - A fresh measured position and Doppler speed set the moving marker. The track filter combines position, GPS accuracy, speed, direction and graph continuity. A new measured fix after an outage can put the marker back on a different track. The receiver's own estimated solution (GGA quality 6) supplies no position observation.
 - In a signal gap, predict the position and speed of each eligible service from the last measured position. The target running speed is the distance along the railway divided by the time from the previous departure to the next arrival. A recent GPS speed and a measured stretch of running each have a separate lifetime. The run uses separate scheduled arrivals and departures. A regular call with identical published times gets an estimated one-minute dwell. A passing point gets zero dwell. The marker follows the preferred service. A disagreement about stopping increases speed uncertainty. A guessed or scheduled stop adds zero seconds to measured station dwell. For a measured stand between calls, model the unknown release time with an initial mean of 90 seconds. As the observation ages, the possible running time increases and the delay spread grows. A returning GPS speed takes priority. The running-speed prior also has a spread even on a long leg with a constant published average.
 - Maintain a separate delay estimate for each candidate. Ordered platform events and sparse measured passages update a scalar random walk. The mean delay persists; its variance grows with elapsed time. The initial tuning uses 12 seconds of timing noise for a measured platform event and 25–180 seconds for interpolation between stations. A fix in the platform area constrains an interval between arrival and departure. A large residual gets less weight. A cold start uses a measured delay, including a large delay, as its initial value.
-- With a timetable, advance the best train at the predicted schedule time and also evaluate it a timing standard deviation earlier and later. Combine this spread with differences between candidate services. An estimated speed needs a consistent motion phase and a useful speed range. A long express leg can have a large position error while all candidates still predict similar speeds. When only part of the candidate set fits in memory, the named guess can still place the marker. Its speed remains unknown. **A published call is a prior**: it remains useful throughout a gap, but a diversion, an unscheduled signal stop or a changed delay can defeat it.
+- For a dated train, advance the possible positions through each call. A fast path can reach the station first. That path waits until the published departure. The other paths continue to approach. A delay uncertainty of two minutes and a position error of ten metres can occur together.
 - With only an old velocity, let its variance grow. The initial tuning uses `var(v) = 1 + 0.5 × elapsed_seconds` in (m/s)². At a speed standard deviation of 6 m/s (70 seconds) hold the last supported projection and show unknown speed. This limit describes the available evidence. The train can still be moving. A fresh GPS fix or a usable service forecast can move the marker again.
 
-The [implementation](../tools/ridebook/rail_fusion.hpp) keeps up to 16 candidate models. It fits delay from the measured ride history when the anchor or candidate list changes. Once per second it checks the spread; between checks it evaluates the chosen trajectory at display time. Repainting, sleeping, or reading the predicted position supplies no new measurement. The weights and uncertainty limits are engineering settings. They need calibration on independent journeys.
+### Update the joint distribution
+
+Use one state `x = (dated run, phase, rail distance, speed, delay)` on the active timetable section. For an observation `y`, use this Bayesian update:
+
+```text
+predicted(x) = integral transition(x | previous, elapsed) * posterior(previous) d(previous)
+weight(x)    = likelihood(y | x) * predicted(x)
+posterior(x) = weight(x) / integral weight(u) du
+```
+
+Sum over discrete alternatives. A screen refresh only advances time. Sum the weights for one dated run to rank that train. A rider selection conditions the position estimate on that run. For the map, sum over all retained alternatives at each distance along the railway.
+
+The badge uses a bounded approximation:
+
+1. The [clock filter](../tools/ridebook/rail_clock.hpp) reads retained events and passages in time order. It applies the timetable prior once. Relative density falls linearly from the on-time peak to zero at five minutes early and one hour late. A small background component allows a large disruption. Each subsequent timing residual updates the delay and the log likelihood of the service. Two error scales cover routine noise and an occasional poor passage estimate. The filter keeps the combined mean and variance.
+2. The [motion model](../tools/ridebook/rail_kinematics.hpp) carries the accepted track filter's position variance, speed variance and cross covariance. The speed error loses correlation over 45 seconds. Integrate the speed error to get distance error. Bound travel in the measured direction with a 1.5 m/s² acceleration, a 2 m/s² braking rate and a 100 m/s speed envelope. These are engineering limits. This field graph lacks individual line limits.
+3. The [rail filter](../tools/ridebook/rail_fusion.hpp) retains up to 16 runs and two initial departure phases per run. Each phase has 24 probability cells. Project their boundaries through the calls with the same UTC. Probability is uniform in distance within each projected cell. Coincident boundaries put the entire cell at one point. This represents a station stop.
+4. An [observed radio fade](../tools/ridebook/portal_factor.hpp) changes the cell weights. The sum of the updated weights gives the likelihood of each phase. Sum those likelihoods with the phase probabilities to update the service. A longer trace of the same incomplete fade replaces the provisional update. A completed fade contributes once. At the next rail fix, keep its service evidence and start the motion cells at the new measurement.
+
+The same motion coordinate describes several radio observations during one outage. This approximates a persistent fast or slow run. The bounded trail, one active section and finite cells limit the model. The tuning values need calibration on independent journeys. The debug screen identifies a partial candidate set.
+
+The [motion test](../tests/test_rail_identify.cpp) starts at 20 m/s with a position spread of 15 m. The projected spread is 17.3 m after five seconds and 22.6 m after ten. Delay spread stays near 50 seconds. The test checks both travel directions and a tick rollover.
 
 ### Compare movement with a published departure
 
@@ -26,17 +47,19 @@ The [evidence model](../tools/ridebook/rail_belief.hpp) adds log odds. These ini
 - Limit the evidence from one speed sample to 30:1. Compare two positions on the outgoing leg over 15–120 seconds of continuous movement. Use the stronger of these two measurements. They share receiver data.
 - Give an open measured visit a weight of 100:1 for waiting. Give a measured departure a weight of 100,000:1 for movement.
 
-Show the more likely path. Include the difference between both paths in the position and speed uncertainty. Keep the weights fixed until new evidence arrives. In the `FUSION` log, `anchor_call` is the zero-based stop index and `anchor_wait` is the waiting weight at the fix. An index of −1 means the time limit was inactive.
+Include both paths in the position and speed uncertainty. Update their weights only on new evidence. In the `FUSION` log, `anchor_call` is the zero-based stop index and `anchor_wait` is the conditional waiting weight at the fix. An index of −1 means the time limit was inactive.
 
 The [Giswil replay](../tests/test_boarding.cpp) uses the LIX 2930 timetable and the observed signal loss at 15:35:22. A test position 149 m past the station reference reproduces the former forecast of arrival 105 seconds early. The new forecast holds that position until 15:37. It gives Kaiserstuhl OW an arrival of 15:43. Only measured visits supply dwell statistics.
 
 ### Inspect a forecast on the badge
 
-Open **Main menu → Position evidence**. The [Giswil screen](../examples/field-atlas/switzerland/position-giswil.png) shows two paths for one service. Distances increase in the direction of travel. Zero is the centre of the profile. Tap the path list for more rows. Each row gives the share of the displayed paths, the train, its current motion and its position. A partial set uses only the available paths.
+Open **Main menu → Position evidence**. Zero is the median distance. Positive distances are ahead in the direction of travel. Each row gives the share of the displayed paths, the service, the platform share within this path, and the distance of its median from zero. Tap the list for more rows. The [Giswil screen](../examples/field-atlas/switzerland/position-giswil.png) shows two departure phases for one service.
 
-Tap **Show probability band on map**. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg. Each path contributes a bell curve at its distance along the railway. The area of the curve is proportional to the path weight. Both departure phases use the same within-service spread. Add the curves before scaling their widths for the screen. A wide band indicates high relative density. The horizontal profile uses the same sum. The estimates need field calibration.
+Tap **Show probability band on map**. Both views read the [same cumulative distribution](../tools/ridebook/rail_density.hpp) as the marker. Each column of the profile shows the probability in its distance interval. The map uses the probability in one pixel of travel. Width is relative to the peak. The marker uses the median along the railway. At a tie it uses the lower supported distance. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg.
 
-The marker uses the preferred path or the live track fix. It can sit away from the widest part of the band. With the timetable alone, the diagnostic assumes 30 seconds of timing uncertainty and 120 m of position uncertainty. The station hint, predicted delay and original measurement stay separate. The SD-only rail tracker has its own model. The band uses the onboard timetable paths.
+The [ICE 100 replay](../tests/test_boarding.cpp) uses the printed Spiez arrival and departure of 17:23. A [synthetic on-time approach](../examples/field-atlas/switzerland/position-spiez.png) ten seconds before departure puts 65.5% on the approach, 34.5% at the stop and 0% past it. The median is 140 m short of Spiez. A separate case uses the 131-second predicted delay from the field log. The 17:23 boundary applies to both. After 17:23 a path can depart after its own dwell.
+
+A station hint starts the same model with 30 seconds of timing uncertainty. The station hint, predicted delay and original measurement stay separate. The SD-only rail tracker uses its own model. The probability band covers onboard timetable paths.
 
 Open the page again to hide the band. USB `u` opens the page. USB `U` changes the band setting and returns to the last map.
 
