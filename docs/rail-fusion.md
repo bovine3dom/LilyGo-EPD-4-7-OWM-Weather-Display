@@ -243,6 +243,41 @@ Apply the cost once to the candidate's log likelihood for the current leg. Withi
 
 For example, IC1 704 on 12 December has 1,560 seconds from Olten to Bern. The fast line fits this time. The quickest run on the local line takes 1,922 seconds in the same model. The [replay](../tests/test_line_limits.cpp) starts with the local section active. The matching list and **From / To** each return one entry for IC1 704 on the fast path.
 
+### Replay a full service date
+
+Use [replay_rail_day.cpp](../tests/replay_rail_day.cpp) for a host check of the field timetable. The host uses the same service decoder, directional speed strips, station tracks and position distribution as the map. One run in this report is one dated entry on one railway section. A train can appear on several sections.
+
+```sh
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 100 -- sh -ec '
+  export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
+  app=firmware/atlas_pro
+  x=$(mktemp -d)
+  (cd "$app"; ld -r -b binary book_flash.bin -o "$x/book.o")
+  g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -DH752_RAIL_BOOK \
+    -Itests -Itests/atlas_fake -Itests/h752_fake tests/replay_rail_day.cpp \
+    "$x/book.o" -Wl,-z,noexecstack -lz -o "$x/replay"
+  "$x/replay" "$app" 20261213 board 300
+  "$x/replay" "$app" 20261213 loss 300'
+```
+
+- `board` selects the train at the first call, one second before departure. It checks all five delay buttons. The last parameter sets the maximum step in seconds. The check includes the second before each regular departure. For the zero-minute delay, the table gives the count of predictions more than 1 km short at the published arrival. It also gives the largest shortfall and the service name.
+- `loss` starts with one synthetic position and speed from the running curve. The position standard deviation is 8 m. The speed standard deviation is 0.5 m/s. Each trial starts 10 seconds into a leg or a multiple of the step after that. The leg must have more than 10 seconds left. The check compares the forecast with the original curve after 10, 60, 300 and 1,200 seconds on the same leg. Positive distances mean the forecast is ahead. The table shows the 10-second comparison. The summary gives all four intervals. Use `loss 1` for a one-second sweep.
+- Both checks count a missing prediction, an invalid estimate, a backward median step or probability beyond a regular stop before departure. The last check uses the full distribution with a tolerance of one part per million. These checks test internal consistency. Use [recordings](#compare-forecast-horizons) for accuracy tests.
+
+**13 December 2026, 300-second step:** The host checked 11,196 entries. The boarding test gave 795,112 predictions and 190,625 departure checks. The loss test gave 328,751 predictions and 36,311 departure checks. Both passed all four checks. At the end of 758 entries the zero-minute prediction was more than 1 km short. These include alternate paths for the same service. All entries on the three Gotthard sections, Ticino, Milano, Giovi, Ponente and Côte d’Azur finished within 1 km. A second check compared the same leg 60 seconds after a synthetic fix. In 3,825 of 53,944 cases the median differed by more than 100 m from the original profile. The baseline starts a new transition towards cruising speed. This can change the acceleration even when the observation agrees with the departure curve.
+
+The host trial on branch `experiment/hold-departure-ramp` (`1aafbcf`) keeps the departure acceleration when the speed agrees. For a speed difference `dv` in m/s it blends the two transition times. The weight on the departure curve is `1 / (1 + (dv / 2)²)`. This test uses one speed measurement. When a measured pace is available, the trial keeps the existing pace model.
+
+| 300-second step | Baseline | Host trial |
+| --- | ---: | ---: |
+| 10 s: difference over 25 m in 58,488 comparisons | 70 | 0 |
+| 60 s: difference over 100 m in 53,944 comparisons | 3,825 | 0 |
+| 60 s: largest difference | 483.5 m | 61.9 m |
+| 300 s: difference over 100 m in 20,363 comparisons | 407 | 0 |
+| 1,200 s: difference over 100 m in 3,759 comparisons | 60 | 0 |
+
+This sampling favours early departures on short legs. The masked Walensee medians below stayed the same in the trial. A field comparison needs independent observations near departure.
+
 ### Compare forecast horizons
 
 The [offline masked replay](offline-flight.md#hide-gps-to-test-a-longer-prediction) freezes the service, timetable, observations and forecasts at the start of each interval. The scored error is the distance from the predicted map point to the returning raw GPS observation. It can expose a wrong branch. A return outside a timetable path still contributes an error.
