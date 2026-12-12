@@ -64,7 +64,7 @@ class RideCard {
         if(!fileBytes)first=rows[0];fileBytes+=len;tail=rows[n-1];reason="verified";result=0;return true;
     }
 public:
-    const char* reason="waiting";int result=0;unsigned freeMiB=0,lastMs=0;bool exact=false;
+    const char* reason="waiting";int result=0;unsigned freeMiB=0,lastMs=0,starts=0,activeMs=0;bool exact=false;
     uint32_t folder()const{return session;}uint32_t file()const{return seq;}uint32_t size()const{return fileBytes;}
     bool commit(uint32_t boot,const Row* rows,unsigned n){if(!rows || !n || n>256)return issue("batch");uint32_t start=millis();
         digitalWrite(Lora,HIGH);pinMode(Lora,OUTPUT);digitalWrite(CS,HIGH);pinMode(CS,OUTPUT);SPI.begin(14,21,13);
@@ -82,6 +82,7 @@ public:
             return rc==FR_OK?batch(proxy,drive,fs,boot,rows,n):issue("mount",rc);};
         bool ok=work();if(mounted){f_mount(nullptr,drive,0);ff_diskio_unregister(proxy);}d.raw=0xff;
         if(raw!=0xff)sdcard_uninit(raw);digitalWrite(CS,HIGH);digitalWrite(Lora,HIGH);SPI.end();lastMs=millis()-start;
+        ++starts;activeMs+=lastMs;
         if(!ok)session=seq=fileBytes=0;return ok;
     }
 };

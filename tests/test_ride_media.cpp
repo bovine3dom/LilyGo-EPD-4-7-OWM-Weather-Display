@@ -22,6 +22,19 @@ void media(){
     a.flash.next=6285;for(unsigned s=1;s<=8*3600;s++){for(int k=0;k<3;k++)assert(a.write(k==1?10:1));a.log.tick(s*1000,true);}a.t=28800000;a.flush();
     assert(a.log.synced==8*3600*3 && a.flash.next==Flash::Capacity-a.log.FlashSpare && !a.log.lost && !a.log.localOnly);
     for(size_t i=0;i<a.card.data.size();i++)assert(a.card.data[i].ms==i+2);
+    assert(a.card.calls<=482); // After the flash reserve, one minute of SD-only records per commit.
+    std::printf("8 h at three rows/s: %u SD commits for %u rows.\n",a.card.calls,a.log.synced);
+    Rig light;
+    for(unsigned s=1;s<=3600;s++){
+        if(s%2==1)assert(light.write());
+        light.log.tick(s*1000,true);
+        assert(light.flash.next==light.id); // interrupting a mirrored batch loses zero rows
+    }
+    assert(light.card.calls==30 && light.log.pending>0);
+    light.flush();assert(light.card.calls==31 && light.log.synced==1800 && !light.log.pending);
+    Rig burst;
+    for(unsigned k=0;k<256;k++)assert(burst.write());
+    burst.log.tick(1,true);assert(burst.card.calls==1 && burst.log.synced==256);
     unsigned at=a.flash.next;a.card.ok=false;for(int k=0;k<8;k++)assert(a.write(10));a.flush();assert(a.flash.next==at+8 && !a.log.pending && a.log.localOnly==8);
     for(int k=0;k<20;k++){assert(a.write());assert(!a.log.tick(a.t+1000,true));}assert(a.log.localOnly==28 && a.log.errors==1 && !a.log.lost);
     a.card.ok=true;a.t+=120000;a.log.tick(a.t,true);assert(a.write());a.flush();assert(!strcmp(a.log.state(),"recording"));
