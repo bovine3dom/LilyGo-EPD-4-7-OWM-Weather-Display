@@ -5,7 +5,7 @@
 #include <cstring>
 
 namespace ridebook {
-struct Position {uint32_t utc=0;float chain=-1;int dir=0;uint32_t stationOnly=0;};
+struct Position {uint32_t utc=0;float chain=-1;int dir=0;uint32_t stationOnly=0;float spread=0;};
 struct Trail {
     // All distances come from dated receiver fixes on the railway, before marker prediction.
     static constexpr unsigned Limit=24;

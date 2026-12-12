@@ -203,24 +203,14 @@ void exportSky(){
 }
 // Sample on the awake badge, also on battery with the USB cable out. No serial input is required.
 void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
-    const int line=regions.active();if(!portals.count(line))return;
-    static uint32_t checkedAt=0,checkedUtc=0,version=0,scoredAt=0;static int section=-2;static bool unique=false;
-    if(section!=line || checkedAt!=anchor.at || checkedUtc!=anchor.fix.utc){
-        section=line;checkedAt=anchor.at;checkedUtc=anchor.fix.utc;unique=false;
-        if(anchor.fix.utc && anchor.fix.chain>=0){
-            auto p=regions.pose(line,anchor.fix.chain,anchor.fix.dir,0,field::Coasting);
-            unique=book.locate(p,0,160).s<0;
-            for(unsigned j=0;unique && j<regions.count();++j)
-                if(int(j)!=line && regions.on(j,p.p,{},0,0,160).line>=0)unique=false;
-        }
-    }
-    auto sample=ridebook::reception(skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality);
-    bool changed=radioTrack.sample(now,sample,line,unique?anchor:ridebook::TunnelAnchor{});
-    if(changed || (radioTrack.pairs()>=2 && (version!=trip.revision || now-scoredAt>=60000))){
-        auto k=radioTrack.vote(timetable,trip.coast,trip.service.candidates,portals,now);
-        if(!ridebook::sameRun(k,trip.tunnelGuess)){trip.tunnelGuess=k;++trip.revision;}
-        version=trip.revision;scoredAt=now;
-        if(changed)Serial.printf("RIDE tunnel pairs=%u candidates=%u vote=%s\n",radioTrack.pairs(),unsigned(trip.service.candidates),k.run<0?"--":timetable.label(k.run));
+    int line=regions.active();if(!portals.count(line))return;
+    if(!radioTrack.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality))return;
+    ridebook::RailFusion::condition(timetable,trip,anchor,now,radioTrack,portals);
+    if(radioTrack.count()){
+        auto key=trip.displayTrain();auto p=trip.joint.find(key);
+        Serial.printf("BELIEF RF fades=%u inside=%d train=%s supported=%u shift_s=%.1f sigma_s=%.1f other=%.3f\n",
+            radioTrack.count(),radioTrack.inside(),key.run<0?"--":timetable.label(key.run),
+            p?p->fades:0,p?p->peak.shift:0,p?p->peak.sigma:0,p?p->other:0);
     }
 }
 #include "card_device.inc"
@@ -248,7 +238,7 @@ MapEstimate positionAt(uint32_t now){
     if(gap && f.ok){e.loc={f.chain,f.dir,0};e.pose=region?regions.pose(regions.active(),f.chain,f.dir,f.speed,field::Coasting):
             book.routePose(f.chain,f.dir,f.speed,field::Coasting);
         e.scheduleOnly=fromCall;e.visible=true;e.speedKnown=e.train.speedKnown;
-        e.source=fromCall?"rider-schedule":e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
+        e.source=e.train.fades?"rail + signal":fromCall?"rider-schedule":e.train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
         if(fromCall)return e;
     }else if(!gap && f.ok && e.train.speedKnown && measuredSpeed.kmh(now)<0 && live.s>=0 && live.lateral2<=100*100 && e.pose.edge>=0){
         e.pose.v=f.speed;e.speedKnown=true;e.source="fix+run-speed";
@@ -288,9 +278,9 @@ void toggleDensity(){
 void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
-    if(hasFix && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
+    if((hasFix || trip.fromCall()) && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
         Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f\n",
-            e.source,regions.active(),(unsigned long)(now-lastFix),e.pose.v,f.ok?f.scheduleMps:NAN,
+            e.source,regions.active(),(unsigned long)(hasFix?now-lastFix:UINT32_MAX),e.pose.v,f.ok?f.scheduleMps:NAN,
             f.ok?e.train.positionSpread:NAN,f.ok?e.train.speedSpread:NAN,e.train.measuredLag,f.delay,measuredSpeed.kmh(now)>=0 || e.speedKnown,
             e.train.departure.call,e.train.departure.waiting);
     }
@@ -804,11 +794,19 @@ void accept(const badge::NavFix& r,uint32_t now){
     auto raw=book.project(r.lon,r.lat);receiverCentre=raw;sawCentre=true;
     auto pilot=book.locate({raw,unit,r.speed,-1,field::Free},live.dir,netTrack?180:350);
     int prior=regions.active(),wanted=prior;
+    field::Fix fix{now*.001f,raw,dir,r.sigma,r.hasSpeed,r.hasSpeed?r.speed:-1};
+    bool updated=netTrack;
+    if(updated)netTracker.update(fix);
     auto here=regions.on(prior,raw,unit,r.speed,0,r.speed<=2?260:175);
+    badge::OnLine supported;
+    if(updated && r.hasSpeed && r.hasCourse && r.sigma<=60 && netTracker.acceptedRail(fix.t) &&
+       (here.line<0 || here.loc.lateral2>45*45))
+        supported=regions.supported(prior,raw,unit,r.speed,netTracker.predict(fix.t));
+    if(supported.line==prior && prior>=0)here=supported;
     bool pinnedHere=here.line>=0 && trip.selected.run>=0 && here.loc.lateral2<=155*155 &&
         timetable.plan(trip.selected).at({r.unixSeconds?r.unixSeconds:trip.lastUtc,here.loc.s,here.loc.dir,0},0,true).phase!=ridebook::Phase::Unknown;
     if(!pinnedHere && !(prior<0 && pilot.s>=0) && !(here.line>=0 && here.cost<75*75)){
-        auto nearest=regions.nearest(raw,unit,r.speed);
+        auto nearest=supported.line>=0?supported:regions.nearest(raw,unit,r.speed);
         wanted=badge::observedLine(prior,pilot,here,nearest);
     }
     if(wanted==prior){lineVotes=0;pendingLine=-3;}
@@ -818,7 +816,7 @@ void accept(const badge::NavFix& r,uint32_t now){
         if((!hasFix || lineVotes>=2) && trip.selected.run>=0)through.take(timetable,trip.selected,places);
         if((!hasFix || lineVotes>=2) && regions.open(wanted,timetable,yearStart,size_t(yearEnd-yearStart))){
             timetable.otherName=otherStation;trip.changeLine();radioTrack={};anchor={};strip.reset();probe={};contender={};junctionCount=-1;lineVotes=0;pendingLine=-3;
-            throughAt=now-3000;here=regions.on(wanted,raw,unit,r.speed,0,r.speed<=2?260:175);
+            throughAt=now-3000;here=supported.line==wanted?supported:regions.on(wanted,raw,unit,r.speed,0,r.speed<=2?260:175);
             Serial.printf("RIDE field line=%d %s stations=%u\n",wanted,regions.title(wanted),timetable.stations);
             if(!detached)redraw=true;
         }
@@ -834,13 +832,15 @@ void accept(const badge::NavFix& r,uint32_t now){
     bool wantNet=swiss.ready() && (regional || pilot.s<0);
     if(wantNet==netTrack)netVotes=0;
     else if(!hasFix || ++netVotes>=2){netTrack=wantNet;netVotes=0;tracker.reset();netTracker.reset();if(!detached)redraw=true;}
-    field::Fix fix{now*.001f,raw,dir,r.sigma,r.hasSpeed,r.hasSpeed?r.speed:-1};
-    if(netTrack)netTracker.update(fix);else tracker.update(fix);
+    if(!netTrack)tracker.update(fix);
+    else if(!updated)netTracker.update(fix);
     auto matched=netTrack?netTracker.predict(fix.t):tracker.predict(fix.t);fixCorrection=field::norm(matched.p-raw);
     auto loc=regional?here.loc:netTrack?badge::Location{}:book.locate(matched,live.dir);
     if(regional)motion.observe(regions.active(),here.loc.s,here.loc.lateral2,here.loc.dir,r.speed,r.hasSpeed,now);
     else motion={};
     auto reading=badge::rideReading(r,now,raw,observation,regions.active());reading.course=unit;
+    if(regional && !reading.aligned && supported.line==regions.active())
+        reading.coarse=sqrtf(observation.lateral2+r.sigma*r.sigma);
     rideEpochs.push(reading,recordRide);
     probe.note(now);
     if(!hasFix || loc.dir==live.dir){reverseCount=0;}
@@ -955,7 +955,7 @@ void show(uint32_t now){
         }
         else if(view==View::Evidence){
             inspectPosition(positionAt(now),now);
-            badge::drawEvidence(ink,evidence,trip,timetable,now,nav.sheet,densityPixels,radioTrack.pairs(),nmea.used,nmea.view);
+            badge::drawEvidence(ink,evidence,trip,timetable,now,nav.sheet,densityPixels,radioTrack.count(),nmea.used,nmea.view);
             if(redraw)Serial.printf("BELIEF page paths=%u source=%s\n",evidence.density.n,evidence.source);
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
@@ -983,7 +983,9 @@ void show(uint32_t now){
         else if(riderBetweenTables())std::snprintf(tripLine,sizeof(tripLine),"Selected: %.31s  Next call unavailable",through.label);
         else if(solution.scheduleOnly){
             auto run=timetable.plan(trip.selected);char clock[12];badge::scheduleClock(clock,run.clock(run.arr(model.next)));
-            char note[14]="Plan";if(model.delay)std::snprintf(note,sizeof(note),"Plan +%dm",std::min(999,(model.delay+30)/60));
+            char note[14]="Plan";
+            if(solution.train.fades)std::snprintf(note,sizeof(note),"~%+ds",model.delay);
+            else if(model.delay)std::snprintf(note,sizeof(note),"Plan +%dm",std::min(999,(model.delay+30)/60));
             std::snprintf(tripLine,sizeof(tripLine),"%.16s  > %.20s  %.5s  %.11s",timetable.label(trip.selected.run),timetable.name(run.stop(model.next).id),clock,note);
         }else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
         stripAt=now;stripVersion=trip.revision;

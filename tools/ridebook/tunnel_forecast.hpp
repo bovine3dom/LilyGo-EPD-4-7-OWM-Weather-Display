@@ -72,7 +72,9 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                 remaining=std::clamp(expected,0.f,length);
             }
             // The fast side of the timing envelope advances the train, while UTC stays fixed.
-            remaining=std::max(remaining,departureRule(q,i).remaining(origin,used-advance));
+            auto rule=departureRule(q,i);
+            float guard=t-advance<rule.utc-origin?advance:0;
+            remaining=std::max(remaining,rule.remaining(origin,used-guard));
             if(t<used+remaining){arrival(i+1,used+remaining+float(q.arr(i+1)-q.dep(i)));return out;}
             used+=remaining;platform=false;
         }

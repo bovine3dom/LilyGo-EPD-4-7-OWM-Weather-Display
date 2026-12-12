@@ -22,20 +22,47 @@ struct StationHint {
     int64_t utcMs=0;uint32_t at=0;
     int64_t clock(uint32_t now)const{return utcMs+int32_t(now-at);}
 };
+// The conditional time peaks and the integrated likelihood belong to one run.
+// This is derived state. The matcher always starts from the measured history.
+struct TimingPeak {float shift=0,sigma=0;};
+struct RunTiming {
+    RunKey key;TimingPeak peak,second;
+    float other=0;int gain=0;unsigned fades=0;
+    bool flipped=false;
+};
+struct JointTiming {
+    RunTiming runs[CoastKeys::Limit+1]{};unsigned n=0;uint32_t at=0,fix=0;
+    const RunTiming* find(RunKey key)const{
+        for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];
+        return nullptr;
+    }
+};
 struct RideSession {
+    JointTiming joint;
     StationHint hint;
     bool fromCall()const{return hint.utcMs && selected.run>=0 && sameRun(hint.key,selected);}
-    RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected,tunnelGuess;CoastKeys coast;Position position,compared;
+    RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected;CoastKeys coast;Position position,compared;
     uint32_t lastAt=0,startUtc=0,lastUtc=0,pendingSequence=0,searchAt=0,revision=0;
     uint64_t datedAt=0,arrivalAt=0;uint32_t arrivalStation=0;
     bool started=false,inGap=false,armedAtSplit=false,rawEpochs=false;
     StationStill stationWindow;PlaceHit place;uint32_t nearFixes=0,speedFixes=0,positionFixes=0;
     uint64_t elapsed(uint32_t now) const {return started?meter.elapsed_ms+uint32_t(now-lastAt):0;}
     RunKey reference()const{return selected.run>=0?selected:static_cast<RunKey>(service);}
+    int ranked(RunKey key,int raw)const{
+        auto p=joint.find(key);
+        return p && coast.n==service.candidates && raw!=INT32_MAX?raw-p->gain:raw;
+    }
+    RunKey suggestion()const{
+        if(!joint.n || !coast.n || coast.n!=service.candidates)return service.guess;
+        RunKey best;int score=INT32_MAX;
+        for(unsigned j=0;j<coast.n;++j){
+            int r=ranked(coast.keys[j],coast.rank[j]);
+            if(r<score){score=r;best=coast.keys[j];}else if(r==score)best={};
+        }
+        return best;
+    }
     RunKey displayTrain()const{
-        auto ref=reference();if(ref.run>=0)return ref;
-        for(unsigned j=0;j<coast.n;++j)if(sameRun(coast.keys[j],tunnelGuess) && coast.rank[j]-coast.rank[0]<=415)return tunnelGuess;
-        return service.guess; // Published suggestion; it never becomes a recorded selection.
+        auto ref=reference();return ref.run>=0?ref:suggestion();
     }
     Position freshPosition(uint32_t now)const{return !inGap && now-lastAt<=RideMeter::MaxGap?position:Position{};}
     // Keep the measured query through a tunnel, a long outage and intentional sleep.
@@ -43,7 +70,13 @@ struct RideSession {
         auto p=freshPosition(now);return p.utc?p:started?compared:Position{};
     }
     TrainList choices(const Timetable& tt,uint32_t now,TrainList::Item after={},RunKey wanted={})const{
-        auto p=pickerPosition(now);return p.utc?tt.match(events,trail,p,service,after,wanted):TrainList{};
+        auto p=pickerPosition(now);if(!p.utc)return {};
+        auto list=tt.match(events,trail,p,service,after,wanted);
+        if(joint.n && list.total==coast.n && list.n==list.total){
+            for(unsigned j=0;j<list.n;++j){auto& item=list.items[j];item.rank=ranked(item.key,item.rank);}
+            std::sort(list.items,list.items+list.n,TrainList::before);list.service.guess=suggestion();
+        }
+        return list;
     }
     bool useTrain(const Timetable& tt,RunKey key,uint32_t now){
         if(key.run>=0 && !choices(tt,now,{},key).includes)return false;
@@ -88,7 +121,7 @@ struct RideSession {
     }
     // The field recorder supplies one raw receiver epoch. A missing Doppler speed is NAN.
     void fix(const Timetable& tt,uint32_t now,uint32_t utc,float kmh,float chain,float east,float north,float sigma,
-             int direction=0,bool onLine=true,const StationPlaces* places=nullptr){
+             int direction=0,bool onLine=true,const StationPlaces* places=nullptr,float coarse=0){
         bool measured=std::isfinite(kmh) && kmh>=0 && kmh<=500;
         bool located=std::isfinite(east) && std::isfinite(north) && sigma>=0 && sigma<=60;
         if(!measured && !(places && std::isnan(kmh) && located))return;
@@ -98,7 +131,7 @@ struct RideSession {
         if(utc){
             uint64_t t=elapsed(now);
             if(lastUtc && std::abs(int64_t(utc)-int64_t(lastUtc)-int64_t((t-datedAt)/1000))>5){
-                events={};trail={};service={};hint={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;++revision;
+                events={};trail={};service={};hint={};selected={};joint.n=coast.n=0;position=compared={};arrivalStation=0;++revision;
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
             lastUtc=utc;datedAt=t;
@@ -122,34 +155,38 @@ struct RideSession {
         if(tt.covers(utc) && (measured || (ev.settled && station)) && std::isfinite(chain) && chain>=0 &&
            located && (onLine || station) && (!prev.utc || std::fabs(chain-prev.chain)<=120.f+dt*.1f)){
             if(!direction && !station && slow)direction=prev.dir;
-            position={utc,chain,direction,onLine?0u:station->id};
+            position={utc,chain,direction,onLine?0u:station->id,std::max(sigma,coarse)};
         }
+        if(position.utc && joint.n){joint.n=0;++revision;}
         Visit closed;meter.fix(now,kmh,place.id,&closed,places?&ev:nullptr);lastAt=now;inGap=false;
         Event prior=events.n?events.items[events.n-1]:Event{};
         // Match the timetable's own provider ID. The archived visit keeps its physical place ID.
         auto recordEvent=[&](Visit v,bool departure){if(auto a=tableAnchor(tt,v.station,places)){v.station=a->id;stopEvent(v,departure,utc);}};
         if(closed.station){recordEvent(closed,false);recordEvent(closed,true);}
         Visit open;if(meter.current_stop(open))recordEvent(open,false);
-        bool moving=trail.moving(),passed=trail.sample(position,measured?kmh:0,tt.anchors,tt.stations);
+        // A broad fix can rank and locate trains. Only close crossings can prove a skipped call.
+        bool moving=trail.moving(),passed=trail.sample(coarse>0?Position{}:position,measured?kmh:0,tt.anchors,tt.stations);
         bool event=events.n && events.items[events.n-1].utc!=prior.utc;
         if((event && tt.covers(utc)) || (position.utc && (passed || !prev.utc || prev.dir!=position.dir ||
             (!moving && trail.moving()) || now-searchAt>=12000))){
             if(position.utc)compared=position;
             auto list=tt.match(events,trail,compared,service);service=list.service;coast.remember(list);searchAt=now;++revision;
         }
-        if(utc && !tt.covers(utc)){service={};selected=tunnelGuess={};coast.n=0;compared={};}
+        if(utc && !tt.covers(utc)){service={};selected={};joint.n=coast.n=0;compared={};}
         if(prev.utc && !position.utc)++revision;
         if(utc && selected.run>=0 && !tt.plan(selected).active(utc))selected={};
     }
     void changeLine(){
         // Chainage belongs to one railway. Keep the rider's meter, measured visits and trip clock.
-        gate={};events={};trail={};service={};hint={};selected=tunnelGuess={};coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
+        gate={};events={};trail={};service={};hint={};selected={};joint.n=coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
     }
     void pause(uint32_t now){
         stationWindow={};place={};position={};trail.interrupt();++revision;if(started){meter.gap(now);lastAt=now;inGap=true;gate={};}
     }
     void idle(uint32_t now){if(started && int32_t(now-lastAt)>0 && now-lastAt>(inGap?60000u:rawEpochs?StationEvidence::MaxGap:RideMeter::MaxGap))pause(now);}
-    void wake(uint32_t now,uint64_t skipped){stationWindow={};place={};position={};trail.interrupt();++revision;armedAtSplit=false;if(started){meter.resume(now,skipped);lastAt=now;inGap=true;gate={};}}
+    void wake(uint32_t now,uint64_t skipped){
+        if(skipped>=600000 || now-joint.at>=600000)joint.n=0;
+        stationWindow={};place={};position={};trail.interrupt();++revision;armedAtSplit=false;if(started){meter.resume(now,skipped);lastAt=now;inGap=true;gate={};}}
     template<class Archive> bool split(uint32_t now,Archive archive){
         if(started && !meter.new_trip(now,archive))return false;
         *this=RideSession{};armedAtSplit=true;lastAt=now;return true;

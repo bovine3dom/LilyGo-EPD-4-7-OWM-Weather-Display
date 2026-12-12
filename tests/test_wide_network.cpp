@@ -15,7 +15,9 @@ static Fix obs(int t,float y=215){return {float(t),{80.f+25*t,y},{25,0},5,true,2
 int main(){
     Tracks main;main.line(0);Tracker<Tracks,true> train(main);Tracker<Tracks> original(main);
     for(int t=0;t<=18;++t){auto z=obs(t);original.update(z);train.update(z);auto p=train.predict(t);
-        assert(original.predict(t).edge<0 && train.visits<=64);if(t<4)assert(p.edge<0);
+        assert(original.predict(t).edge<0 && train.visits<=64);
+        assert(train.acceptedRail(t)==(t>=4) && !train.acceptedRail(t+1));
+        if(t<4)assert(p.edge<0);
         else assert(p.edge>=0 && p.state==Coasting && p.p.y==0 && std::abs(p.p.x-z.p.x)<1);
         for(int j=0;j<20;++j)assert(train.predict(t).edge==p.edge);}
     assert(std::abs(train.predict(23).p.x-obs(23).p.x)<1); // in a gap, stay on connected rail

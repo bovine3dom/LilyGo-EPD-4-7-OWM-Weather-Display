@@ -92,7 +92,7 @@ public:
     static JunctionLog::Query query(const FieldTrips& f,const Book& b,const JunctionLog& log,int line,const ridebook::Timetable& tt,const ridebook::RideSession& s,uint32_t now){
         auto q=log.project(f,b,line,tt,s);if(line!=f.active())return q;
         auto p=s.pickerPosition(now);
-        if(p.utc && (!log.last.utc || (q.p.utc && int64_t(p.utc)+12>=log.last.utc)))return {p,p.utc==q.p.utc?q.events:s.events,s.trail,true};
+        if(p.utc && (p.utc>log.last.utc || (q.p.utc && int64_t(p.utc)+12>=log.last.utc)))return {p,p.utc==q.p.utc?q.events:s.events,s.trail,true};
         return q;
     }
     // Scratch tables live for one scan. Row labels and endpoint names survive decompression buffer reuse.
@@ -111,7 +111,7 @@ public:
                     auto stable=[&](ridebook::PickerEnd& end,unsigned k){auto id=plan.stop(k).id;if(line>=0 && end.name==tt.name(id)){
                         const char* text=f.station(id);end.name=text?text:"?";}};
                     stable(route.from,0);stable(route.to,plan.n-1);
-                    Row r{{line,item.key},item.rank,item.minutes,std::fabs(plan.stop(plan.n-1).chain-q.p.chain)>315,{},route};
+                    Row r{{line,item.key},line==cur?s.ranked(item.key,item.rank):item.rank,item.minutes,std::fabs(plan.stop(plan.n-1).chain-q.p.chain)>315,{},route};
                     std::snprintf(r.name,sizeof(r.name),"%s",tt.label(item.key.run));if(line==cur)homeRank=std::min(homeRank,r.rank);offer(r,cur);
                 }
                 if(!result.more() || !result.n)break;

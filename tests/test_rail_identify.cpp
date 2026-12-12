@@ -206,6 +206,69 @@ static void fusedMotion(){
     auto end=expressBank.at(fast.tt,expressRide,entry,800123);
     assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread>2000 && !innovation(end,25000,6,1,0).ok);
 }
+static void timetablePrior(){
+    using P=SchedulePrior;
+    assert(P::density(-300)==0 && P::density(3600)==0 && P::density(0)==1);
+    assert(P::density(-150)==.5f && P::density(1800)==.5f);
+    assert(P::density(-400)==0 && P::density(7200)==0);
+    assert(P::overlap(-150,30)==.5f && P::overlap(1800,90)==.5f);
+    assert(P::overlap(-310,40)>0 && P::overlap(0,40)<1);
+    RideRank shortRide,longRide;
+    shortRide.add(1800,1);for(int i=0;i<20;++i)longRide.add(-150,1);
+    assert(shortRide.score()==longRide.score());
+    Pack p({{Express,34200},{Express,36150},{Express,36000}});
+    auto list=p.tt.match({},{},{Day+36250,5000,1});
+    assert(list.total==3 && list.items[0].key.run==2 && !list.items[0].rank);
+    assert(list.items[1].rank==list.items[2].rank);
+    assert(fabsf(expf(-list.items[1].rank/600.f)-.5f)<.001f);
+}
+static void jointPosition(){
+    // Same physical observation, two dated trains. Only the local has a
+    // platform call before the next bore. Neither service is identified yet.
+    Pack p({{Local},{Express,36060}});
+    RideSession s;for(int t=0;t<=20;++t)fix(s,p.tt,t);
+    assert(s.coast.n==2 && s.displayTrain().run==0);
+    RunKey express{1,Date};
+    auto raw=s.coast;auto last=s.compared;auto events=s.events.n;
+    TunnelAnchor a{s.position,tick(20),0,0,20,7};
+    std::vector<uint8_t> b{'R','F','0','1',0,0,0,0,1,0,0,0,2,0,0,0,1,0,0,0,3,0};
+    for(float end:{5600.f,6400.f,10000.f}){
+        auto v=reinterpret_cast<uint8_t*>(&end);b.insert(b.end(),v,v+4);
+        b.push_back(end==6400?RailPortals::Bore:RailPortals::Open);
+    }
+    auto crc=record_crc(b.data()+8,b.size()-8);memcpy(b.data()+4,&crc,4);
+    RailPortals map;assert(map.open(b.data(),b.size(),1,2,1));
+    RailRadio rf;RailFusion bank;
+    auto feed=[&](int seconds,bool low){
+        auto now=a.at+1000*seconds;
+        if(rf.sample(now,0,3,15,low?0:6,low?0:3,0))bank.condition(p.tt,s,a,now,rf,map);
+        return now;
+    };
+    for(int t=0;t<110;t+=5)feed(t,t>=65 && t<105);
+    auto now=feed(110,false);
+    assert(rf.pairs()==1 && s.joint.n && s.displayTrain().run==1);
+    auto ranked=s.choices(p.tt,now);
+    assert(ranked.n==2 && ranked.items[0].key.run==1 && ranked.service.guess.run==1);
+    auto fused=bank.at(p.tt,s,a,now);
+    PositionDensity d;bank.describe(p.tt,s,a,now,d);
+    assert(fused.fades && d.n>=2 && d.paths[0].key.run==1 && d.paths[0].chain==fused.point.chain);
+    assert(s.reference().run<0 && s.useTrain(p.tt,express,now));
+    auto pin=bank.at(p.tt,s,a,now);
+    assert(pin.point.chain==fused.point.chain && pin.point.delay==fused.point.delay);
+    for(int i=0;i<20;++i){
+        bank.condition(p.tt,s,a,now,rf,map);
+        auto unchanged=bank.at(p.tt,s,a,now);
+        assert(unchanged.point.chain==pin.point.chain && unchanged.positionSpread==pin.positionSpread);
+    }
+    assert(s.useTrain(p.tt,{},now) && s.displayTrain().run==1 && s.reference().run<0);
+    assert(s.compared.utc==last.utc && s.coast.rank[0]==raw.rank[0] && s.coast.rank[1]==raw.rank[1]);
+    assert(s.events.n==events && s.meter.visit_count==0 && !s.meter.visit_ms);
+    // A real fix supersedes the correction, and a new line drops all old distances.
+    auto next=a;next.at=now+1000;next.fix.utc+=116;next.fix.chain=6800;
+    auto back=bank.at(p.tt,s,next,next.at);
+    assert(back.point.chain==next.fix.chain && !back.fades);
+    s.changeLine();assert(!s.joint.n && s.displayTrain().run<0);
+}
 static void railDensity(){
     PositionDensity d;
     d.add({},1000,25,.5f,true);d.add({},2000,50,.5f,false);
@@ -215,4 +278,4 @@ static void railDensity(){
     PositionDensity overlap;overlap.add({},100,50,.5f,false);overlap.add({},150,50,.5f,false);
     assert(overlap.density(125)>overlap.density(100) && overlap.density(125)>overlap.density(150));
 }
-int main(){railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+int main(){timetablePrior();jointPosition();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

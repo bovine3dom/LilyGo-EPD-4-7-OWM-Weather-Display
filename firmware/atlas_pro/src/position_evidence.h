@@ -93,17 +93,17 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         char speed[20]="unknown";if(std::isfinite(a.mps))std::snprintf(speed,sizeof(speed),"%.0f km/h",a.mps*3.6f);
         ink.line(550,16,"Speed %s   /   fix spread %.0f m   /   %u events",speed,a.sigma,trip.events.n);
     }else{
-        ink.line(518,24,"%s",s.clockOnly?"Timetable only":"Waiting for a timed rail fix");
-        if(s.clockOnly)c.text(32,550,16,"Assumed spread: 30 s in time and 120 m in position.");
+        ink.line(518,24,"%s",e.fades?"Timetable + reception":s.clockOnly?"Timetable only":"Waiting for a timed rail fix");
+        if(s.clockOnly)ink.line(550,16,"Time spread %.0f s   /   position floor 120 m",e.clockSpread);
     }
     c.box(32,582,476,1);
     if(trip.selected.run>=0)ink.line(596,16,"TIMETABLE   /   selected train: %.24s",label(key));
-    else if(trip.tunnelGuess.run>=0)ink.line(596,16,"TIMETABLE   /   tunnel vote: %.18s x2",label(trip.tunnelGuess));
-    else ink.line(596,16,"TIMETABLE   /   %u candidates   /   no tunnel vote",trip.service.candidates);
+    else ink.line(596,16,"TIMETABLE   /   %u candidates",trip.service.candidates);
     if(f.ok && unsigned(f.next)<q.n){
         char time[12];scheduleClock(time,q.clock(q.arr(f.next)));
         ink.line(622,24,"%.21s  %s  %+d s",tt.name(q.stop(f.next).id),time,f.delay);
-        if(std::isfinite(e.measuredLag))ink.line(655,16,"Lag %+.0f s   /   time spread %.0f s   /   position %.0f m",e.measuredLag,e.clockSpread,e.positionSpread);
+        if(e.fades)ink.line(655,16,"Tunnel fits %u   /   shift %+.0f s   /   spread %.0f m",e.fades,e.shift,e.positionSpread);
+        else if(std::isfinite(e.measuredLag))ink.line(655,16,"Lag %+.0f s   /   time spread %.0f s   /   position %.0f m",e.measuredLag,e.clockSpread,e.positionSpread);
         else ink.line(655,16,"Position spread %.0f m",e.positionSpread);
     }else if(d.n)ink.line(622,24,"%s",s.receiverOnly?"GPS on the line":"Several possible paths");
     else ink.line(622,24,"Waiting for a timed service");
@@ -119,7 +119,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     }else if(f.ok){
         ink.line(705,16,"CURRENT FORECAST   /   %s",f.platform?"station stop":"running");
         ink.line(734,24,"%.0f km/h   Plan %.0f km/h",f.speed*3.6f,f.scheduleMps*3.6f);
-        if(s.clockOnly)c.text(32,778,16,*s.hint?s.hint:"Timing comes from the chosen service and the clock.");
+        if(s.clockOnly)c.text(32,778,16,*s.hint?s.hint:"Station time from the chosen service.");
         else if(f.platform)ink.line(778,16,"%s",a.station==f.atStation?"Measured station visit":"Predicted stop. Dwell uses measured visits.");
         else if(a.fix.utc){
             float pace=ridebook::legPace(q,a);

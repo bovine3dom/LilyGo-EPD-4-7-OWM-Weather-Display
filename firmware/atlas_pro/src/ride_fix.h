@@ -8,11 +8,11 @@ namespace badge {
 struct RideReading {
     uint32_t tod,tick,utc; int line;
     float kmh,sigma; field::V raw; Location loc; bool aligned;field::V course{};
-    int32_t latE5=0,lonE5=0;
+    int32_t latE5=0,lonE5=0;float coarse=0;
     void record(const ridebook::Timetable& tt,ridebook::RideSession& trip,int active,
                 const ridebook::StationPlaces* places)const{
         auto a=line==active?loc:Location{};
-        trip.fix(tt,tick,utc,kmh,a.s,raw.x,raw.y,sigma,a.s>=0?a.dir:0,line==active && aligned,places);
+        trip.fix(tt,tick,utc,kmh,a.s,raw.x,raw.y,sigma,a.s>=0?a.dir:0,line==active && (aligned || coarse>0),places,coarse);
     }
 };
 // Take the stored epoch (including its inferred calendar date), independent of UART drain order.
@@ -31,7 +31,7 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
     bool speed=std::isfinite(r.kmh);
     if(speed || (stop && p.stationOnly==stop->id)){
         float v=speed && r.kmh>=1.8f?(std::isfinite(filtered) && filtered>=0?filtered:r.kmh/3.6f):0.f;
-        anchor={p,r.tick,stop?stop->id:0u,stop?uint32_t(open.observed_ms()/1000):0u,v,r.sigma,ridebook::paceOrigin(trip.trail,p)};
+        anchor={p,r.tick,stop?stop->id:0u,stop?uint32_t(open.observed_ms()/1000):0u,v,std::max(r.sigma,p.spread),ridebook::paceOrigin(trip.trail,p)};
     }else if(anchor.fix.utc && (r.tick-anchor.at>3500 || fabsf(anchor.fix.chain-p.chain)>120))anchor={};
 }
 inline Location pilotLocation(const Book& map,const NavFix& r,field::V raw,field::V unit){

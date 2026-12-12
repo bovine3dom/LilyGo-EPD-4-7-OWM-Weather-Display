@@ -3,6 +3,7 @@
 #include <zlib.h>
 #include "../tools/ridebook/rail_fusion.hpp"
 #include "../firmware/atlas_pro/src/trip_strip.h"
+#include "../firmware/atlas_pro/src/ride_fix.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -137,6 +138,24 @@ int main(int argc,char** argv){
     assert(before.point.platform && !ahead.platform && ahead.chain==started.point.chain);
     assert(profile.n==1 && profile.paths[0].chain==ahead.chain && profile.paths[0].sigma==started.positionSpread);
     assert(!cold.started && !cold.position.utc && !cold.trail.n && !cold.events.n && !cold.meter.visit_count);
+    // The first bore after Brienz lasts about 56 s. Delay the simulated fade
+    // by a minute. A station hint supplies the time but no fictitious GPS fix.
+    auto rfData=bytes(app+"portals.bin"),swiss=bytes(app+"swiss.bin");
+    ridebook::RailPortals portals;
+    assert(portals.open(rfData.data(),rfData.size(),ridebook::record_crc(travel.data(),travel.size()),
+                        ridebook::record_crc(swiss.data(),swiss.size()),lines.count()));
+    ridebook::RailRadio rf;
+    for(int t=45;t<=155;t+=5){
+        bool low=t>=85 && t<140;
+        auto now=tick+1000*t;
+        if(rf.sample(now,express.line,3,12,low?0:4,low?0:2,0))
+            bank.condition(tt,cold,{},now,rf,portals);
+        if(t==105)assert(rf.inside() && bank.at(tt,cold,{},now).fades==1);
+    }
+    auto lateBore=bank.at(tt,cold,{},tick+155000);
+    assert(rf.pairs()==1 && lateBore.fades==1 && lateBore.shift>30 && lateBore.shift<75);
+    assert(lateBore.point.delay==lroundf(lateBore.shift) && !cold.started && !cold.events.n);
+    assert(!bank.at(tt,cold,{},tick+155000).point.platform);
     cold.started=true;
     ridebook::TunnelAnchor fresh{{uint32_t(br.dep(b)+31),br.stop(b).chain+10,1},tick+31000,0,0,4,6};
     auto fixed=bank.at(tt,cold,fresh,fresh.at);
@@ -154,6 +173,24 @@ int main(int argc,char** argv){
         ridebook::Timetable service;assert(lines.open(select->line,service,nullptr,0));
         auto plan=service.plan(select->key);assert(plan.n==6 && plan.dep(0)==ice);
         assert(plan.stop(4).id==8507000 && plan.dep(4)-plan.arr(4)==480);
+        if(site==interlaken){
+            // A verified railway and a NEW receiver point, 188 m to one side.
+            // The marker is deliberately 30 m behind. It must not be used as GPS.
+            auto course=lines.pose(select->line,plan.stop(1).chain+3000,1,16,field::Coasting);
+            course.edge=1;
+            auto raw=course.p+course.d*30+field::V{-course.d.y,course.d.x}*188;
+            auto measured=lines.supported(select->line,raw,course.d,16,course);
+            assert(measured.line==select->line && measured.loc.dir==1 && measured.loc.lateral2>100*100);
+            assert(lines.supported(select->line,raw,course.d,2,course).line<0);
+            assert(lines.supported(select->line,raw,course.d*(-1),16,course).line<0);
+            ridebook::RideSession wide;ridebook::TunnelAnchor anchor;
+            RideReading obs{0,5000,ice+510,select->line,57.6f,7,raw,measured.loc,false};
+            obs.coarse=hypotf(7,sqrtf(measured.loc.lateral2));
+            obs.record(service,wide,select->line,&sites);anchorRide(anchor,obs,service,wide,select->line,&sites);
+            assert(wide.choices(service,5000,{},select->key).includes);
+            assert(anchor.fix.chain==measured.loc.s && anchor.sigma==obs.coarse);
+            assert(!wide.trail.n && !wide.events.n && !wide.trail.passed && !wide.meter.visit_count);
+        }
         auto wait=projected(plan,*select,(plan.dep(4)-1)*1000);
         assert(wait.platform && wait.atStation==8507000 && wait.next==5);
     }

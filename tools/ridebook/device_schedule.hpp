@@ -19,18 +19,38 @@ struct Evidence {
         items[n++]=e;return true;
     }
 };
+// A train's prior density at a given delay, relative to its on-time peak.
+// Integrate the linear pieces over the observation's along-track time interval.
+struct SchedulePrior {
+    static constexpr int Early=300,Late=3600;
+    static float density(float t){return std::max(0.f,1.f+(t<0?t/Early:-t/Late));}
+    static float overlap(float t,float radius){
+        if(!(radius>.25f))return density(t);
+        auto area=[&](float lo,float hi){
+            float a=std::max(lo,t-radius),b=std::min(hi,t+radius);
+            return b>a?(b-a)*.5f*(density(a)+density(b)):0.f;
+        };
+        return (area(-Early,0)+area(0,Late))/(2*radius);
+    }
+};
 // Time residuals come from observations only. A consistent delay costs less than changing delay
 // to explain each point. Platform events have four votes; an interpolated passage has one.
 struct RideRank {
-    struct R {int seconds,weight;};R a[Trail::Limit+Evidence::Limit+1];unsigned n=0;int weights=0;
-    void add(int v,int w){a[n++]={v,w};weights+=w;}
+    struct R {int seconds,weight;float radius;};R a[Trail::Limit+Evidence::Limit+1];unsigned n=0;int weights=0;
+    void add(int v,int w,float radius=0){a[n++]={v,w,radius};weights+=w;}
     int score(){
         if(!n)return INT32_MAX;
         std::sort(a,a+n,[](R x,R y){return x.seconds<y.seconds;});unsigned j=0;int k=a[0].weight;
         while(2*k<weights){++j;k+=a[j].weight;}
         int med=a[j].seconds,dev=0;
-        for(unsigned i=0;i<n;++i)dev+=a[i].weight*std::min(600,std::abs(a[i].seconds-med));
-        return std::abs(med)+(4*dev+weights/2)/weights;
+        for(unsigned i=0;i<n;++i){
+            int excess=std::abs(a[i].seconds-med)-int(a[i].radius);
+            dev+=a[i].weight*std::clamp(excess,0,600);
+        }
+        // Apply the schedule prior once to the ride's fitted delay. Retain a
+        // small outlier component for measured disruptions and manual recovery.
+        float prior=SchedulePrior::overlap(med,a[j].radius);
+        return int(lroundf(-600*logf(std::max(.0001f,prior))))+(4*dev+weights/2)/weights;
     }
 };
 struct RunKey {int run=-1;uint32_t date=0;};
@@ -41,6 +61,7 @@ struct Passage {
     Phase phase=Phase::Unknown;uint32_t toward=0;int seconds=0;
     int lower=0,upper=0; // now minus the next arrival / previous departure, in seconds
     uint32_t hereClock=0,nextClock=0; // seconds on the printed GTFS service-day clock
+    float radius=0; // along-track uncertainty in seconds
 };
 struct TrainList {
     static constexpr unsigned Limit=16;
@@ -95,7 +116,7 @@ struct RunPlan {
             if(!forSearch && (((flags(i)|flags(i+1))&1) || right<=left))return {};
             // Interpolate a short relative interval: a float cannot represent epoch seconds accurately.
             auto expected=left+std::lround((along/span)*float(right-left));int64_t now=p.utc;
-            return {Phase::Between,stop(i+1).id,int(now-expected),int(now-right),int(now-left),clock(expected),clock(right)};
+            return {Phase::Between,stop(i+1).id,int(now-expected),int(now-right),int(now-left),clock(expected),clock(right),p.spread*float(right-left)/span};
         }
         return {};
     }
@@ -226,7 +247,7 @@ public:
                 auto e=h.items[j];int k=q.eventCall(e),seq=k*2+int(e.departure);
                 if(k<0 || seq<=order)return;
                 delay=int(int64_t(e.utc)-(e.departure?q.dep(k):q.arr(k)));
-                if(delay < -480 || delay>(keep?21600:2700))return;
+                if(delay < -480 || delay>(keep?21600:SchedulePrior::Late))return;
                 low=j?std::min(low,delay):delay;high=j?std::max(high,delay):delay;
                 if(!keep && high-low>tol)return;
                 evidence.add(delay,4);call=k;order=seq;
@@ -241,7 +262,7 @@ public:
                 if(earliest>(keep?21600:5400) || latest< -900)return false;
                 if(score){auto exact=q.at(pos,first);bool usable=exact.phase==Phase::Between;
                     if(exact.phase==Phase::Platform)for(unsigned j=first;j<q.n;++j)if(q.stop(j).id==exact.toward){usable=!(q.flags(j)&1);break;}
-                    if(usable)evidence.add(exact.seconds,1);}
+                    if(usable)evidence.add(exact.seconds,1,exact.radius);}
                 return true;
             };
             for(unsigned i=0;i<trail.n;++i)if(!fits(trail.points[i],0,trail.points[i].utc!=p.utc))return;

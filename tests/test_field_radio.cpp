@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Replay the embedded detector and blind scorer against the exact flash pack, on a host CPU.
+// Replay the receiver and joint estimator against the exact flash pack, on a host CPU.
 #include "../firmware/atlas_pro/src/field_trips.h"
-#include "../tools/ridebook/rail_radio.hpp"
+#include "../tools/ridebook/rail_fusion.hpp"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -11,15 +11,46 @@ using namespace ridebook;
 using Bytes=std::vector<uint8_t>;
 static Bytes bytes(const char* p){std::ifstream f(p,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 static void observations(){
-    Fades detector;Fade out;TunnelAnchor a{{20000,1000,1,0},UINT32_MAX-9000,0,0,20},wrong=a;wrong.fix.chain=8000;
-    int pairs=0;for(unsigned t=0;t<=75;t+=5){bool low=t>=15 && t<55;
-        pairs+=detector.feed(a.at+t*1000,reception(3,17,low?1:6,low?1:3,0),t<15?a:wrong,out);}
-    assert(pairs==1 && out.before.fix.chain==1000 && out.outLo-out.inHi==35000 && out.outHi-out.inLo==45000);
-    for(int interrupt:{1,2,3,4}){detector={};pairs=0;
-        for(unsigned t=0;t<=75;t+=5){if(t==35 && interrupt==2)detector={};if(t>=30 && t<=45 && interrupt==3)continue;
-            bool low=t>=15 && t<55;auto level=reception(t==35 && interrupt==1?0:3,17,low?1:6,low?1:3,t==35 && interrupt==4?-1:0);
-            pairs+=detector.feed(a.at+t*1000,level,a,out);}assert(!pairs);}
+    constexpr auto start=UINT32_MAX-9000;
+    for(int interrupt=0;interrupt<=6;++interrupt){
+        RailRadio radio;
+        for(unsigned t=0;t<=75;t+=5){
+            if(t==35 && interrupt==2)radio.interrupt();
+            if(t>=30 && t<=45 && interrupt==3)continue;
+            bool low=interrupt==5 || (t>=15 && t<55);
+            radio.sample(start+t*1000,t>=35 && interrupt==6?1:0,t==35 && interrupt==1?0:3,17,
+                         low?0:6,low?0:3,t==35 && interrupt==4?-1:0);
+            if(!interrupt && t==30)assert(radio.inside() && !radio.pairs());
+            assert(!radio.sample(start+t*1000,radio.line(),3,17,0,0,0));
+        }
+        if(interrupt)assert(!radio.count());
+        else{
+            assert(radio.pairs()==1 && !radio.inside());
+            auto& fade=radio.event(0);
+            assert(fade.zero==8 && fade.entry-start==12500 && fade.exit-fade.entry==40000);
+            radio.sample(start+700000,0,3,17,4,3,0);assert(!radio.count());
+        }
+    }
 }
+// Independent uniform-speed clock to generate the test observations only.
+struct RFClock {
+    const RunPlan& q;int dir;
+    explicit RFClock(const RunPlan& plan):q(plan),dir(q.n>=2 && q.stop(q.n-1).chain>q.stop(0).chain?1:-1){}
+    float arr(unsigned i)const{return float(q.arr(i)-q.start);}float dep(unsigned i)const{return float(q.dep(i)-q.start);}
+    bool exact()const{if(q.n<2 || q.typical)return false;for(unsigned i=0;i<q.n;++i){
+        if((q.flags(i)&1) || (i && (arr(i)<=dep(i-1) || dir*(q.stop(i).chain-q.stop(i-1).chain)<=0)))return false;}return true;}
+    struct Band {float lo=0,hi=-1;};
+    Band time(float s)const{for(unsigned i=0;i<q.n;++i){auto at=q.stop(i).chain;
+        if(fabsf(at-s)<.01f)return {arr(i),dep(i)};
+        if(i && dir*(s-q.stop(i-1).chain)>0 && dir*(at-s)>0){float u=(s-q.stop(i-1).chain)/(at-q.stop(i-1).chain);
+            float t=dep(i-1)+u*(arr(i)-dep(i-1));return {t,t};}}
+        return {};}
+    float chain(float t)const{if(t<arr(0))return -1;for(unsigned i=0;i<q.n;++i){
+        if(t<=dep(i))return q.stop(i).chain;
+        if(i+1<q.n && t<arr(i+1)){float u=(t-dep(i))/(arr(i+1)-dep(i));return q.stop(i).chain+u*(q.stop(i+1).chain-q.stop(i).chain);}}
+        return -1;}
+};
+
 struct Result {unsigned count,pairs;RunKey vote,target;};
 static Result scenario(badge::FieldTrips& fields,const RailPortals& map,int line,Timetable& tt,const char* name,unsigned leg){
     constexpr unsigned date=20261213;RunKey target;RunPlan q;for(int i=0;*tt.label(i);++i){auto run=tt.plan({i,date});
@@ -40,32 +71,40 @@ static Result scenario(badge::FieldTrips& fields,const RailPortals& map,int line
     for(unsigned i=0;i<bores.size();++i){auto b=bores[i];if(b.first<45 || b.second-b.first<38 || (!rf.empty() && b.first-rf.back().second<40) || i%4==3)continue;
         int jitter=int(i*17%27)-13;rf.emplace_back(b.first+jitter,b.second+jitter+int(i*5%17)-8);if(rf.size()==5)break;}
     assert(rf.size()>=2);RailRadio radio;unsigned now=a.at;
+    auto before=s.service.candidates;unsigned caught=0;
     for(int t=int(rf[0].first)-40;t<=int(rf.back().second)+50;t+=5){bool low=false;for(auto p:rf)low|=p.first<=t && t<p.second;
-        now=a.at+t*1000;radio.sample(now,reception(3,17,low?1:6,low?1:3,0),line,a);}
-    assert(radio.pairs()>=2 && s.events.n==0 && s.meter.visit_count==0 && s.reference().run<0);
-    for(unsigned j=0;j<s.coast.n;++j)std::printf("  %s: %d pairs (-1: incomplete path)\n",tt.label(s.coast.keys[j].run),radio.matches(tt.plan(s.coast.keys[j]),map));
-    auto v=radio.vote(tt,s.coast,s.service.candidates,map,now);assert(v.run<0 || sameRun(v,target));
-    auto before=s.service.candidates;s.tunnelGuess=v;assert(s.service.candidates==before);
-    assert(radio.vote(tt,s.coast,before+1,map,now).run<0 && radio.vote(tt,s.coast,before,map,now+1800001).run<0);
-    s.selected=target;assert(sameRun(s.displayTrain(),target));
-    std::printf("Embedded %s after %s: %u dated trains, %u synthetic pairs, vote %s.\n",name,tt.name(q.stop(leg).id),before,radio.pairs(),v.run<0?"none":tt.label(v.run));
+        now=a.at+t*1000;
+        if(radio.sample(now,line,3,17,low?0:6,low?0:3,0)){
+            RailFusion::condition(tt,s,a,now,radio,map);
+            if(auto p=s.joint.find(target);p && p->fades)++caught;
+        }
+    }
+    assert(caught && s.events.n==0 && s.meter.visit_count==0 && s.reference().run<0);
+    auto v=s.displayTrain();auto list=s.choices(tt,now);
+    assert(s.service.candidates==before && sameRun(v,list.service.guess));
+    assert(sameRun(v,target) && sameRun(list.items[0].key,v));
+    assert(s.useTrain(tt,target,now));assert(sameRun(s.displayTrain(),target));
+    auto pinned=RailFusion{}.at(tt,s,a,now);assert(pinned.point.ok);
+    std::printf("Embedded %s after %s: %u dated trains, %zu synthetic fades, %u supported updates, leader %s.\n",name,tt.name(q.stop(leg).id),before,rf.size(),caught,v.run<0?"none":tt.label(v.run));
     return {before,radio.pairs(),v,target};
 }
 int main(int argc,char** argv){observations();if(argc==2 && !std::strcmp(argv[1],"--receiver")){
-    Fades d;Fade f;unsigned t,groups;int n,cn,g,q;
+    RailRadio d;unsigned t,groups;int n,cn,g,q;
     while(std::scanf("%u %u %d %d %d %d",&t,&groups,&n,&cn,&g,&q)==6){
-        if(d.feed(t,reception(groups,n,cn,g,q),{},f))std::printf("%u %u\n",f.outLo-f.inHi,f.outHi-f.inLo);}
+        bool pending=d.inside();
+        if(d.sample(t,0,groups,n,cn,g,q) && pending && !d.inside() && d.pairs()){
+            auto& f=d.event(d.pairs()-1);std::printf("%u %u\n",f.entry,f.exit);}}
     return 0;}
     assert(argc==4);auto book=bytes(argv[1]),graph=bytes(argv[2]),blob=bytes(argv[3]);badge::FieldTrips fields;assert(fields.begin(book.data(),book.size()));
     RailPortals map;auto a=record_crc(book.data(),book.size()),b=record_crc(graph.data(),graph.size());
     assert(!map.open(blob.data(),blob.size()-1,a,b,fields.count()) && !map.open(blob.data(),blob.size(),a^1,b,fields.count()));
     assert(map.open(blob.data(),blob.size(),a,b,fields.count()) && map.count(-1)==0);
     assert(map.at(-1,500).kind==RailPortals::Unknown && map.at(0,NAN).kind==RailPortals::Unknown);
-    unsigned votes=0;for(unsigned j=0;j<fields.count();++j){
+    unsigned scenarios=0;for(unsigned j=0;j<fields.count();++j){
         for(unsigned k=0;k<map.count(j);++k){auto s=map.span(j,k);assert(map.at(j,s.lo).hi==s.hi && map.at(j,(s.lo+s.hi)/2).kind==s.kind);}
         assert(map.at(j,map.span(j,map.count(j)-1).hi).kind==RailPortals::Unknown);
         Timetable tt;assert(fields.open(j,tt,nullptr,0));
-        if(std::string(fields.title(j))=="Ponente"){auto r=scenario(fields,map,j,tt,"IC 633",1);votes+=r.vote.run>=0;}
-        if(std::string(fields.title(j))=="Cote dAzur"){auto r=scenario(fields,map,j,tt,"C13 881207",0);votes+=r.vote.run>=0;
-            auto tied=scenario(fields,map,j,tt,"C13 881207",1);assert(tied.vote.run<0);}}
-    assert(votes==2);std::printf("%zu bytes of ride RF state; no SD, USB or network input.\n",sizeof(RailRadio));}
+        if(std::string(fields.title(j))=="Ponente"){scenario(fields,map,j,tt,"IC 633",1);++scenarios;}
+        if(std::string(fields.title(j))=="Cote dAzur"){
+            scenario(fields,map,j,tt,"C13 881207",0);scenario(fields,map,j,tt,"C13 881207",1);scenarios+=2;}}
+    assert(scenarios==3);std::printf("%zu bytes of receiver history.\n",sizeof(RailRadio));}

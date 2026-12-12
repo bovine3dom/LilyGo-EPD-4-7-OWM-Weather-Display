@@ -83,13 +83,26 @@ public:
         }
         return best;
     }
+    // The tracker can identify a railway from several offset measurements.
+    // Use its position only to locate that railway. Project the original GPS
+    // sample onto it to measure progress, including the lateral uncertainty.
+    OnLine supported(int preferred,field::V raw,field::V course,float speed,const field::Pose& track)const{
+        if(speed<8 || track.edge<0 || (track.state!=field::Tracked && track.state!=field::Coasting) ||
+           field::dot(course,track.d)<.90f)return {};
+        auto rail=on(preferred,track.p,course,speed,0,45);
+        if(rail.line<0)rail=nearest(track.p,course,speed,45);
+        if(rail.line<0 || !rail.loc.dir)return {};
+        auto sample=on(rail.line,raw,course,speed,0,400);
+        if(sample.line<0 || sample.loc.dir!=rail.loc.dir || fabsf(sample.loc.s-rail.loc.s)>120)return {};
+        return sample;
+    }
     Location band(int i,const RailBand& b)const{
         if(unsigned(i)>=n)return {};
         auto p=path(i);return alongRail(points(i),[&](unsigned j){return s(p+12*j);},[&](unsigned j){return xy(p+12*j);},b);
     }
-    OnLine nearest(field::V p,field::V course,float speed)const{
+    OnLine nearest(field::V p,field::V course,float speed,float radius=170)const{
         OnLine best;
-        for(unsigned i=0;i<n;++i){auto at=on(i,p,course,speed,0);
+        for(unsigned i=0;i<n;++i){auto at=on(i,p,course,speed,0,radius);
             if(at.line>=0 && (!best.loc.dir || at.loc.dir || speed<2) && at.cost<best.cost)best=at;}
         return best;
     }
