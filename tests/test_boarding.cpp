@@ -108,6 +108,21 @@ int main(int argc,char** argv){
     assert(boarding::projected(br,late,(int64_t(late.observed)+75)*1000).platform);
     auto here=contextual(giswil,interlaken,mid,boarding::Relation::Here);
     assert(here.lag>=180 && boarding::projected(br,here,int64_t(mid)*1000).atStation==g.id);
+    // The following stop can be the destination. Check both sides of the
+    // Brienz call, including an observation made before the picker closes.
+    auto brienz=find("brienz");assert(!strcmp(menu.name(brienz),"Brienz"));
+    unsigned b=br.n-2;assert(!strcmp(tt.name(br.stop(b).id),"Brienz"));
+    for(auto role:{boarding::Relation::Next,boarding::Relation::Here,boarding::Relation::Previous}){
+        auto when=uint32_t(role==boarding::Relation::Next?br.arr(b)-90:
+            role==boarding::Relation::Here?br.dep(b)-10:br.dep(b)+180);
+        auto pick=contextual(brienz,interlaken,when,role);
+        assert(pick.observed==when && pick.call==b && pick.end==br.n-1);
+        auto pos=boarding::projected(br,pick,int64_t(when)*1000);
+        assert(pos.ok && pos.platform==(role==boarding::Relation::Here));
+        assert(pos.next==int(role==boarding::Relation::Next?b:b+1));
+        auto after=boarding::projected(br,pick,br.dep(b)*1000+30000);
+        assert(after.ok && after.chain>br.stop(b).chain);
+    }
     auto turning=boarding::projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
     assert(boarding::projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);
