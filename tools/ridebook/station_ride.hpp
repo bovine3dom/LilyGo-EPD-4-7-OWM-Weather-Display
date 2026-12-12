@@ -56,6 +56,14 @@ class StationRide {
     void reset() { *this = StationRide{}; }
     void gap() { gapMotion(); } // sleep or lost reception: keep the log and the last query
     unsigned size() const { return count; }
+    // A continuous stretch of measured stillness. A gap starts a new stretch even at the same stop.
+    bool standing(int64_t &start, int64_t &end) const {
+        if (phase != AtStop)
+            return false;
+        start = firstFix.utc;
+        end = lastStill.utc;
+        return true;
+    }
     const Observation *observations() const { return log; }
     uint32_t revision() const { return version; }
     // Restore only recorded GNSS evidence. Motion and candidate identities belong to the current session.

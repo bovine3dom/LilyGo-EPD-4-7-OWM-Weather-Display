@@ -229,6 +229,15 @@ static void ambiguousCard(Checked& c,const Timetable& tt){
     auto key=tt.match({},{},s.position).items[0];assert(key.key.run>=0);
     key.minutes=-1000;TrainList one;one.offer(key,{});drawTrains(c,tt,one,1,{},"");
     assert(c.says("Est. 1000 min early"));
+    drawTrains(c,tt,one,2,key.key,"",true,false,true,{},[](RunKey,const char*& name){
+        name="A train name of up to 31 chars!";
+        PickerEnd e{"A long station name with a platform number",84600,true,true};return PickerRoute{e,e};});
+    MeasuredStops stops;stops.n=1;stops.visits[0].last_ms=25000;
+    strcpy(stops.names[0],"A long station name with a platform");
+    drawTrip(c,s,tt,s.lastAt,Notice::None,0,"123456789012345678901234567890123456789012345678901234567890123",
+             "A train name of up to 31 chars!",true,&stops);
+    assert(c.says("25 s+") && c.says(stops.names[0]));
+    drawConfirm(c,s,tt,s.lastAt,"A train name of up to 31 chars!",&stops);
     TrainList l;for(unsigned i=0;i<18;++i)l.offer(key,{});
     for(unsigned i=0;i<l.rows(false);++i)drawTrains(c,tt,l,i,{},"");
     assert(c.says("More matches") && c.says("Showing matches 1 to 16 of 18."));

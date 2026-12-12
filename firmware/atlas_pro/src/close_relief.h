@@ -34,6 +34,7 @@ public:
             good[k]=mapCrc(src,z)==val<uint32_t>(r+12) && tinfl_decompress_mem_to_mem(slots.get()+1024*k,1024,src,z,TINFL_FLAG_PARSE_ZLIB_HEADER)==1024;
         }
     }
+    bool complete()const{return w && h && std::all_of(good,good+w*h,[](bool ok){return ok;});}
     int tone(float x,float y)const{
         int i=int(floorf(x/32))-64*x0,j=int(floorf(y/32))-64*y0;
         if(unsigned(i)>=unsigned(w*64) || unsigned(j)>=unsigned(h*64))return -1;

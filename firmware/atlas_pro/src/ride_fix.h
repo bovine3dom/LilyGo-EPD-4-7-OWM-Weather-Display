@@ -8,6 +8,7 @@ namespace badge {
 struct RideReading {
     uint32_t tod,tick,utc; int line;
     float kmh,sigma; field::V raw; Location loc; bool aligned;field::V course{};
+    int32_t latE5=0,lonE5=0;
     void record(const ridebook::Timetable& tt,ridebook::RideSession& trip,int active,
                 const ridebook::StationPlaces* places)const{
         auto a=line==active?loc:Location{};
@@ -42,7 +43,8 @@ inline RideReading rideReading(const NavFix& r,uint32_t tick,field::V raw,Locati
     bool aligned=loc.lateral2<=strip*strip && (r.speed<=2 || (r.hasCourse && loc.dir!=0));
     // An unreported precision can support navigation; it cannot establish a stationary position cluster.
     float sigma=!r.hasSpeed && !r.hasPrecision?std::max(r.sigma,35.f):r.sigma;
-    return {r.utc,tick,r.unixSeconds,line,r.hasSpeed?r.speed*3.6f:NAN,sigma,raw,loc,aligned};
+    return {r.utc,tick,r.unixSeconds,line,r.hasSpeed?r.speed*3.6f:NAN,sigma,raw,loc,aligned,{},
+            int32_t(std::lround(r.lat*1e5)),int32_t(std::lround(r.lon*1e5))};
 }
 // The marker can use GGA as soon as it arrives. The recorder waits briefly for the Doppler
 // speed/date from RMC. Measure a receiver epoch once, even across separate UART drains.

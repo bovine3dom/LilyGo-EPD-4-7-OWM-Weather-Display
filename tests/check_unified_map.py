@@ -12,14 +12,16 @@ ROOT=Path(__file__).resolve().parents[1];APP=ROOT/'firmware/atlas_pro';FIELD=ROO
 sys.path[:0]=[str(APP),str(ROOT/'tools/field_atlas')]
 
 
-def run(tmp):
+def run(tmp,edition=None):
     from compress_book import compress
     from compress_zones import build
     build(APP)
     compress(APP);obj=tmp/'book.o';subprocess.run(['ld','-r','-b','binary','book_flash.bin','-o',obj],cwd=APP,check=True)
-    def test(name,source,argv):
-        exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz','-o',exe],cwd=ROOT,check=True)
+    def test(name,source,argv,extra=()):
+        exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz',*extra,'-o',exe],cwd=ROOT,check=True)
         subprocess.run([exe,*argv],check=True)
+    if edition:
+        test('europe','test_europe_badge.cpp',[edition,tmp,APP],['-Itests/atlas_sd','-lcrypto'])
     test('map','test_swiss_map.cpp',[APP/'swiss.bin',tmp,APP/'scenic.bin',APP/'terrain.bin',FIELD/'terrain-detail.bin',APP/'lakes.bin',APP/'close.bin'])
     test('zones','test_world_clock.cpp',[APP/'zones.bin',APP/'zones_flash.bin'])
     test('endurance','test_endurance.cpp',[])
@@ -86,7 +88,9 @@ def flash_guard():
     print('Guard preserves occupied, partial and unrecognised data partitions.')
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--preview-dir',type=Path);args=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--preview-dir',type=Path)
+    p.add_argument('--europe-edition',type=Path,help='directory that contains FIELDATLAS for the Europe replay')
+    args=p.parse_args()
     with tempfile.TemporaryDirectory() as d:
-        run(Path(d));flash_guard()
+        run(Path(d),args.europe_edition);flash_guard()
         if args.preview_dir:preview(Path(d),args.preview_dir)

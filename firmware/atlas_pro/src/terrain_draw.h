@@ -11,7 +11,7 @@ template<class Ink> unsigned drawGround(Terrain& dem,Ink& ink,const Page& p,floa
     int X=int(floorf((p.x*p.uy-p.y*p.ux)/p.scale))-270,Y=int(floorf(-(p.x*p.ux+p.y*p.uy)/p.scale))-MapRows/2;
     float west=p.x-rx,east=p.x+rx,south=p.y-ry,north=p.y+ry,dx=p.scale*p.uy,dy=-p.scale*p.ux;
     close=p.scale<10?close:nullptr;if(close)close->window(west,south,east,north);
-    auto regional=dem.regional;bool closeRegion=regional && p.scale<10 && dem.grid.alloc();if(closeRegion)regional->window(west,south,east,north);
+    auto regional=dem.regional;bool closeRegion=regional && p.scale<10 && (!close || !close->complete()) && dem.grid.alloc();if(closeRegion)regional->window(west,south,east,north);
     unsigned segments=0;
     for(int ty=int(floorf(south/side));ty<=int(floorf(north/side));++ty)for(int tx=int(floorf(west/side));tx<=int(floorf(east/side));++tx){
         float x0=tx*side,y0=ty*side;auto centre=p.pixel({x0+side*.5f,y0+side*.5f});float half=side*.5f*(fabsf(p.ux)+fabsf(p.uy))/p.scale;

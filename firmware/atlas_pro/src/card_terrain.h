@@ -126,12 +126,14 @@ public:
         bool ok=overlay.prepare<SheetInk>(f,p);
         Serial.printf("SDSCENERY tiles=%u bytes=%u complete=%u\n",overlay.tiles,overlay.bytes,unsigned(ok));return ok?&overlay:nullptr;
     }
+    MapBytes trackFile(){return known && refs.track.bytes?file(6,refs.track):MapBytes{};}
     unsigned paintRails(CardInk& ink,const Page& p){
         if(!known || !refs.track.bytes || failed || ioMs>=4500)return 0;
-        auto f=file(6,refs.track);auto rd=[&](uint32_t page,uint8_t* out){return page<f.len/4096 && f.get(page*4096,out,4096);};
+        auto f=trackFile();auto rd=[&](uint32_t page,uint8_t* out){return page<f.len/4096 && f.get(page*4096,out,4096);};
         unsigned n=rails.draw(ink,p,f.len,rd);
         Serial.printf("SDTRACK level=%d pages=%u records=%u\n",rails.level,rails.pages,n);return n;
     }
+    void invalidate(){cache.clear();}
     void finish(Terrain& terrain){
         terrain.openEurope=nullptr;terrain.regional=nullptr;terrain.regionHeight=nullptr;
         if(terrain.europe.active()){terrain.europe.remove();regions.remove();}

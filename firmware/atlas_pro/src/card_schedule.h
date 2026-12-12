@@ -13,6 +13,7 @@ struct RideFiles {
     bool (*open)(void*,unsigned,const ObjectRef&,MapBytes&)=nullptr;
     bool (*verify)(const char*,size_t,const char*)=nullptr;
 };
+struct NearbyStop {char name[32]{};};
 struct StopName {
     int32_t lat=0,lon=0;
     char name[40]{};
@@ -129,10 +130,14 @@ public:
         return pages==sd::le32(directory+8) && uint64_t(pages)*Page==f.refs->stops.bytes &&
             f.open(f.ctx,0,f.refs->stops,stops) && stops.len==f.refs->stops.bytes;
     }
-    sd::Status near(const sd::Observation& o){
+    sd::Status near(const sd::Observation& o,NearbyStop* single=nullptr){
         for(unsigned k=0;k<RideRefs::Tables;++k)if(covers(k,o)){
             if(!select(k))return sd::Status::Invalid;
             auto s=card.nearby(*this,o,450,area);
+            if(single && s==sd::Status::Ok && area.count==1){
+                char name[96];if(!card.word(*this,area.sites[0].word,name))return sd::Status::Invalid;
+                trainName(name,single->name);
+            }
             if(s!=sd::Status::NoStation && s!=sd::Status::OutsideArea)return s;
         }
         return sd::Status::NoStation;

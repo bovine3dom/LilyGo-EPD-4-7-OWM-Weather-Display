@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "card_schedule.h"
+#include "trip_screens.h"
+#include "world_zones.h"
+
+namespace badge::card {
+// Work only on measured, coalesced receiver epochs. The panel and the picker use the last
+// complete result, including during GPS gaps. Nothing here supplies observations to the filter.
+class CardJourney {
+    static constexpr unsigned Slots=48;
+    sd::ReceiverEpoch pending[Slots];unsigned head=0,count=0;
+    sd::StationRide ride;
+    RideLookup search;
+    TrainPage staging;
+    CardTrain automatic;
+    char edition[65]{};
+    bool retry=false,more=false;
+    uint32_t retryAt=0;
+    int64_t stretch=0;
+    uint64_t beforeStretch=0;
+    // Keep measured dwell independent of the scheduled calls. A fix gap can split one visit.
+    void measure(bool changed,const NearbyStop& station){
+        if(!ride.size())return;
+        auto& event=ride.observations()[ride.size()-1];bool departure=event.event==sd::Event::Departure;
+        if(changed && !departure){
+            if(stops.n==stops.Slots){++stops.excess;return;}
+            unsigned at=stops.n++;
+            auto name=*station.name?station.name:page.n?choice.here.name:"Station stop";
+            std::snprintf(stops.names[at],sizeof(stops.names[at]),"%.39s",name);
+            stops.visits[at]={0,0,0,event.event==sd::Event::Arrival,false};
+            stretch=event.utc;beforeStretch=0;
+        }
+        if(!stops.n || stops.excess)return;
+        auto& visit=stops.visits[stops.n-1];
+        int64_t first,last;
+        if(ride.standing(first,last)){
+            if(stretch!=first){
+                stretch=first;beforeStretch=visit.observed_ms();visit.arrival_seen=false;
+            }
+        }else if(changed && departure){last=event.utc;visit.departure_seen=true;}
+        else return;
+        if(last>=stretch)visit.last_ms=beforeStretch+1000*(last-stretch);
+    }
+    void publish(){
+        page=staging;list={};list.total=page.total;list.skipped=page.skipped;
+        for(unsigned i=0;i<page.n;++i){
+            auto& t=page.trains[i];
+            list.items[list.n++]={key(t),0,t.match.score,int16_t(t.minutes())};
+        }
+        if(!page.skipped)automatic=page.n?page.trains[0]:CardTrain{};
+        if(page.n)list.service.guess=key(automatic);
+        ++revision;
+    }
+    static ridebook::RunKey key(const CardTrain& t){return {int(t.match.at.key.run),uint32_t(t.match.at.key.day)};}
+    static uint32_t local(const StopName& stop,const WorldZones& zones,bool& utc){
+        int zone=stop.mapped()?zones.locate(stop.lat*.00001,stop.lon*.00001):-1;
+        int shift=zones.offset(zone,stop.utc);utc=shift==WorldZones::Unknown;
+        return uint32_t((stop.utc+(utc?0:60*shift))%86400);
+    }
+public:
+    MeasuredStops stops;
+    TrainPage page;
+    CardTrain choice;
+    ridebook::TrainList list;
+    bool manual=false,error=false;
+    unsigned revision=0;
+    unsigned visits()const{return ride.size();}
+    unsigned rows()const{return list.rows(manual);}
+    bool hasWork()const{return count || more;}
+    bool changingPage()const{return more;}
+    ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
+    void reset(){
+        head=count=stops.n=stops.excess=0;retry=more=manual=error=false;ride.reset();choice={};staging={};publish();
+    }
+    void bind(const char* id){
+        if(id && strcmp(id,edition)){
+            // Run ordinals belong to one file. Keep measured stops and look them up again.
+            memcpy(edition,id,65);more=manual=error=retry=false;choice={};staging={};publish();
+            more=ride.size()!=0;
+        }
+    }
+    void gap(){ride.gap();}
+    void add(sd::ReceiverEpoch obs){
+        if(count==Slots){head=(head+1)%Slots;--count;ride.gap();}
+        pending[(head+count++)%Slots]=obs;
+    }
+    // The caller supplies one short, exclusive read session. A failed transfer keeps the previous
+    // published page and pending epoch together. Only a new visit or a More request can do I/O.
+    bool tick(uint32_t now,RideFiles files){
+        if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
+        bool opened=false,failed=false;
+        auto begin=[&](){if(!opened)opened=search.begin(files);return opened;};
+        bool paging=more;auto before=ride;NearbyStop station;
+        if(!paging){
+            bool changed=ride.measured(pending[head],[&](const sd::Observation& o){
+                auto s=begin()?search.near(o,&station):sd::Status::Invalid;
+                failed=s==sd::Status::Invalid;
+                return s==sd::Status::Ok || s==sd::Status::TooDense;
+            });
+            if(!failed && !changed){measure(false,station);head=(head+1)%Slots;--count;return false;}
+        }
+        auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
+        auto pick=choice;bool fixed=manual;
+        if(failed || !begin() || !search.find(ride,staging,pick,fixed,page.table,after)){
+            ride=before;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
+        }
+        if(!paging){head=(head+1)%Slots;--count;}
+        retry=more=error=false;choice=pick;manual=fixed;publish();if(!paging)measure(true,station);return true;
+    }
+    // Return true for a completed selection. The last row changes the window on the ranked list.
+    bool select(unsigned i){
+        unsigned offset=1+unsigned(manual);
+        if(i>=rows())return false;
+        if(!i)return true;
+        if(i<offset){choice=automatic;manual=false;}
+        else if(i-offset<page.n){choice=page.trains[i-offset];manual=true;}
+        else{more=true;retry=false;return false;}
+        ++revision;return true;
+    }
+    ridebook::PickerRoute route(ridebook::RunKey k,const char*& name,const WorldZones& zones)const{
+        for(unsigned i=0;i<page.n;++i){
+            const auto& t=page.trains[i];if(!ridebook::sameRun(k,key(t)))continue;
+            name=t.label;
+            auto at=[&](const StopName& s){bool utc;auto sec=local(s,zones,utc);return ridebook::PickerEnd{s.name,sec,true,utc};};
+            return {at(t.from),at(t.to)};
+        }
+        name="";return {{"",0,false},{"",0,false}};
+    }
+    const char* message()const{
+        if(error)return "Check the SD card.";
+        if(!ride.size())return "Waiting for a measured station stop.";
+        if(page.status==sd::Status::TooDense)return "Busy station. Waiting for another stop.";
+        if(page.status==sd::Status::OutsideDates)return "Outside timetable dates.";
+        return "No train fits these stops yet.";
+    }
+    void footer(char (&out)[66],const WorldZones& zones)const{
+        if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
+        char lead[30]={},clock[16]={},delta[18]={};bool utc;
+        if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);
+        const auto& t=choice;const auto& to=t.next.utc?t.next:t.here;
+        auto sec=local(to,zones,utc);int m=t.minutes();
+        std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",t.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
+        if(m)std::snprintf(delta,sizeof(delta),"%+d min",m);else strcpy(delta,"on time");
+        const char* type=t.usual()?"Usual ":"";
+        int room=63-int(strlen(lead)+strlen(type)+strlen(clock)+strlen(delta))-7;
+        int label=std::min({18,int(strlen(t.label)),room/2});
+        char line[160];
+        std::snprintf(line,sizeof(line),"%s%s%.*s %s %.*s  %s  %s",lead,type,label,t.label,t.next.utc?">":"@",
+                      room-label,to.name,clock,delta);
+        std::snprintf(out,sizeof(out),"%.63s",line);
+    }
+};
+}

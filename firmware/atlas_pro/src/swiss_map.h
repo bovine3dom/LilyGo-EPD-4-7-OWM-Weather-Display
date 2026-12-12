@@ -75,9 +75,12 @@ inline void scaleNorth(CardInk& c,const Page& p){
 }
 struct SheetStats {unsigned lines=0,names=0,summits=0,water=0,contours=0,tiles=0,calls=0;};
 constexpr unsigned ServiceStop=4;
+struct MapStop {field::V xy{};const char* name=nullptr;};
 struct ServiceLabels {
-    const ridebook::Timetable* tt=nullptr;ridebook::RunPlan plan{};int focus=0;
+    const ridebook::Timetable* tt=nullptr;ridebook::RunPlan plan{};int focus=0;MapStop stops[4]{};
     template<class F> void visit(F label)const{
+        for(const auto& s:stops)if(s.name && *s.name)
+            label(s.xy,ServiceStop,255u,(const uint8_t*)s.name,std::min<size_t>(39,strlen(s.name)));
         if(!tt || !plan.n)return;
         auto put=[&](int i){if(unsigned(i)>=plan.n || (plan.flags(i)&2))return;
             auto& a=plan.stop(i);auto name=tt->name(a.id);if(!name || !*name)return;
@@ -191,7 +194,7 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
     if(!fast && !out.lines && extra)out.lines=extra(c,p);
     if(!fast && p.scale<12)g.labels([&](field::V a,unsigned k,unsigned,const uint8_t*,unsigned){if(!k){auto u=p.pixel(a);
         if(u.x>=4 && u.x<536 && u.y>=4 && u.y<MapRows-TripRows-4)ink.station(int(lroundf(u.x)),int(lroundf(u.y)));}});
-    if(!fast || service.plan.n)sheetLabels([&](auto label){
+    if(!fast || service.plan.n || service.stops[0].name)sheetLabels([&](auto label){
         if(fast)service.visit(label);
         else if(cardNames){service.visit(label);overlay->labels(p,label);}
         else mapNames(g,p,polygons?lakes:nullptr,label,service);

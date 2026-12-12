@@ -3,7 +3,7 @@
 #include "device_schedule.hpp"
 
 namespace ridebook {
-struct PickerEnd {const char* name;uint32_t seconds;bool whole;};
+struct PickerEnd {const char* name;uint32_t seconds;bool whole;bool utc=false;};
 struct PickerRoute {PickerEnd from,to;};
 // Immutable service-day metadata. A missing side uses the clearly labelled mapped boundary.
 class PickerEnds {

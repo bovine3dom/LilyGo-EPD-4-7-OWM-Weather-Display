@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Replay the application SD reader on a prepared edition. FatFs and SPI are the host boundary.
 #include "../firmware/atlas_pro/src/card_terrain.h"
+#include "../firmware/atlas_pro/src/card_network.h"
+#include "../firmware/atlas_pro/src/card_journey.h"
+#include "../firmware/atlas_pro/src/ride_fix.h"
 #include "portrait_preview.h"
 #include <cassert>
 #include <ctime>
@@ -65,6 +68,103 @@ static void stations(){
     query({{5395830,-109300,stamp(12,0,2,2,2031),E::Present}},0,"York");
     assert(page.table==1 && pick.usual());
 }
+static CardJourney journey;
+static WorldZones zones;
+namespace binding {
+auto& sdTerrain=atlas;auto& relief=dem;
+field::V receiverCentre;
+bool detached=false,redraw=false,hasFix=true,touchMap=false;
+Navigation nav;View& view=nav.view;View pickerParent=View::Rail;unsigned pickerEdition=0;
+ridebook::Timetable timetable;ridebook::PickerEnds ends;
+struct Playback {bool running=false;bool active(){return running;}} replay;
+struct Ui {bool occupied(){return false;}void load(bool){}} ui;
+#include "../firmware/atlas_pro/src/card_device.inc"
+static void exercise(){
+    view=View::Rail;
+    RideEpochs epochs;
+    auto sample=[&](unsigned sec,float speed,bool field=false){
+        NavFix f{};f.lat=51.531;f.lon=-.126;f.unixSeconds=stamp(12,5)+sec;f.utc=(f.unixSeconds%86400)*1000;
+        f.hasSpeed=true;f.speed=speed;receiverCentre=book.project(f.lon,f.lat);
+        auto now=30000+1000*sec;
+        auto r=rideReading(f,now,receiverCentre,field?Location{30,1,1}:Location{},-1);
+        epochs.push(r,[&](RideReading obs){cardObserve(obs,field);});cardWork(now);
+        assert(!SPI.active && !opens);
+    };
+    auto prior=mounts;
+    for(int i=0;i<30;++i)sample(i,0,true);
+    assert(mounts==prior && !cardNet && !cardRide && !europeanTimes());
+    sample(30,0);assert(europeanTrack() && europeanTimes() && cardNet && cardRide);
+    for(int i=31;i<=38;++i)sample(i,0);
+    field::Pose snap;assert(cardNet->predict(68,snap));
+    auto& j=*cardRide;assert(j.visits()==1 && j.page.total>12 && j.stops.n==1 && j.stops.visits[0].observed_ms()==8000);
+    view=View::Trains;cardPicker=true;j.gap();
+    assert(!j.select(j.rows()-1));cardWork(90000);
+    assert(pickerEdition && j.page.skipped==12 && j.select(2));
+    assert(mapStops({},-1).stops[0].name && j.manual);
+    auto warm=mounts;
+    for(int i=61;i<=70;++i)sample(i,0);
+    assert(mounts==warm && j.stops.n==1 && j.stops.visits[0].observed_ms()==17000);
+    sample(71,4);sample(72,4);
+    assert(j.stops.visits[0].departure_seen && j.stops.visits[0].observed_ms()==18000 && !j.stops.visits[0].arrival_seen);
+    replay.running=true;assert(!europeanTimes() && !europeanTrack());replay.running=false;
+    j.reset();assert(!j.stops.n && !j.manual && !j.list.n);sample(73,5,true);
+    assert(!europeanTrack() && !europeanTimes());
+    puts("Measured epochs: field bypass, London snap, picker during a gap, 18 s observed dwell, departure and reset passed");
+}
+}
+static void live(const std::string& assets){
+    auto tree=data(assets+"/zones_flash.bin");std::vector<uint8_t> scratch(WorldZones::Scratch);
+    assert(zones.begin(tree.data(),tree.size(),scratch.data(),[](uint8_t* d,size_t n,const uint8_t* b,size_t len){
+        return tinfl_decompress_mem_to_mem(d,n,b,len,TINFL_FLAG_PARSE_ZLIB_HEADER)==n;}));
+    binding::exercise();
+    journey.bind(atlas.timetableId());uint32_t t=5000;
+    auto sample=[&](int lat,int lon,int64_t utc,float v){
+        journey.add({lat,lon,utc,t,v,8});atlas.beginFrame();auto update=journey.tick(t,atlas.rideFiles());end();t+=1000;return update;};
+    auto stop=[&](int lat,int lon,int64_t utc,bool approach){
+        if(approach)assert(!sample(lat,lon,utc-1,15));
+        unsigned m=mounts;for(int s=0;s<8;++s)assert(!sample(lat,lon,utc+s,0));
+        assert(mounts==m && sample(lat,lon,utc+8,0));assert(!journey.error && journey.list.n);};
+    stop(4583210,903180,stamp(10,13,13),true);t+=470000;
+    stop(4580900,907230,stamp(10,21,13),true);
+    char text[66];journey.footer(text,zones);printf("Como: %s\n",text);
+    assert(journey.stops.n==2 && journey.stops.visits[1].arrival_seen && journey.stops.visits[1].observed_ms()==8000);
+    assert(journey.visits()==2 && journey.list.total==1 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"+7 min") && strstr(text,"11:"));
+    journey.reset();assert(!journey.visits() && !journey.list.n && !journey.manual);
+    stop(5153100,-12600,stamp(12,5),false);auto m=mounts;
+    assert(journey.list.total==30);journey.gap();
+    for(unsigned i=0;i<200;++i){journey.footer(text,zones);assert(strlen(text)<=63 && !journey.hasWork());}
+    assert(journey.select(3) && journey.manual && m==mounts);
+    assert(journey.select(1) && !journey.manual);
+    assert(!journey.select(journey.rows()-1) && journey.changingPage());
+    atlas.beginFrame();assert(journey.tick(t,atlas.rideFiles()));end();assert(journey.list.skipped==12);
+    assert(journey.select(4) && journey.manual);journey.footer(text,zones);
+    printf("London selected from page 2: %s\n",text);
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    ridebook::Timetable tt;
+    drawTrains(ink,tt,journey.list,2,journey.pinned(),journey.message(),true,false,false,{},
+        [](ridebook::RunKey k,const char*& name){return journey.route(k,name,zones);});
+    preview::save(fb.data(),output,"london-picker");
+    journey.bind("0000000000000000000000000000000000000000000000000000000000000000");
+    assert(!journey.list.n && !journey.manual && journey.visits()==1);
+    journey.reset();
+}
+static void local(){
+    Network net;auto pos=book.project(-.1411,50.8288);
+    net.observe({1,pos,{},9,true,0});atlas.beginFrame();
+    assert(net.due(1000) && net.refresh(1000,atlas.trackFile()));end();
+    field::Pose snap;assert(net.predict(1,snap));assert(field::norm(snap.p-pos)<55);
+    auto m=mounts;
+    for(int i=2;i<=30;++i){net.observe({float(i),pos,{},9,true,0});assert(!net.due(i*1000));}
+    for(int i=0;i<1000;++i)assert(net.predict(30+i*.04f,snap));
+    assert(mounts==m && snap.edge>=0 && field::norm(snap.p-pos)<55);
+    printf("Brighton: %.1f m to rail, 1000 predictions with zero SD mounts, graph %zu B, journey %zu B\n",
+        field::norm(snap.p-pos),sizeof(net),sizeof(journey));
+    net.observe({80,book.project(-3.1883,55.952),{},9,true,0});assert(net.due(80000) && !net.predict(80,snap));
+    atlas.beginFrame();assert(net.refresh(80000,atlas.trackFile()));end();
+    assert(net.predict(80,snap) && field::norm(snap.p-book.project(-3.1883,55.952))<55);
+}
 static void cache(){
     FatCache fat;unsigned reads=0;uint8_t b[512];auto get=[&](unsigned at){assert(fat.get(at,1,b,[&](){memset(b,++reads,512);return true;}));return b[0];};
     fat.mount(32,3000);assert(get(32)==1 && get(32)==1 && get(31)==2 && get(31)==3 && get(288)==4 && get(32)==5);
@@ -78,7 +178,7 @@ static void cache(){
 int main(int argc,char** argv){
     assert(argc==4);root=argv[1];output=argv[2];auto swiss=data(std::string(argv[3])+"/swiss.bin");
     assert(book.begin() && graph.begin(swiss.data(),swiss.size()));cache();
-    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);stations();
+    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);stations();
     absent=true;atlas.beginFrame();assert(atlas.open(dem));
     assert(!lookup.begin(atlas.rideFiles()) || lookup.near({5153100,-12600,stamp(12,5)})==sd::Status::Invalid);
     end();assert(!atlas.known && !atlas.timetableId());

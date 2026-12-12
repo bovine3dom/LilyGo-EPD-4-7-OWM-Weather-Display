@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "elevation.h"
+#include "../../../tools/field_atlas/rail_tiles.hpp"
+#include <new>
+
+namespace badge::card {
+// Rebuild a small topological graph in local metres. Grade-separated tracks keep their OSM
+// node identities. Neither the paint loop nor prediction follows a pointer back to the card.
+class LocalRails {
+    static constexpr unsigned Nodes=4096,Links=3000;
+    struct Vertex {field::V xy;uint32_t low;uint16_t high,first;};
+    struct Link {uint16_t a,b,nextA,nextB,flags;};
+    Vertex vertex[Nodes];Link links[Links];unsigned n=0,used=0;
+    field::V centre{};float half=0,xScale=1;
+    static constexpr float dx=1.11320f*.680720869f,dy=1.11132f;
+    field::V metres(field::V p)const{return {p.x*xScale,p.y};}
+    unsigned insert(const field::tiles::Node& p){
+        unsigned i=uint32_t(p.id*2654435761u)>>(32-12);
+        while(vertex[i].high){
+            if(vertex[i].low==uint32_t(p.id) && vertex[i].high==1+(p.id>>32))return i;
+            i=(i+1)%Nodes;
+        }
+        if(used>=Nodes*7/8)return Nodes;
+        ++used;vertex[i]={metres({(p.x-900000)*dx,(p.y-4710000)*dy}),uint32_t(p.id),uint16_t(1+(p.id>>32)),0};
+        return i;
+    }
+public:
+    void forget(){half=0;n=0;}
+    bool covers(field::V pos)const{
+        auto d=metres(pos)-centre;return half && std::max(fabsf(d.x),fabsf(d.y))<half*.72f;
+    }
+    bool load(MapBytes file,field::V fix,field::V velocity){
+        namespace r=field::tiles;
+        forget();auto mem=ps_malloc(sizeof(r::RailTiles));if(!mem)return false;
+        MapBuf<r::RailTiles> tiles(new(mem) r::RailTiles);
+        auto rd=[&](uint32_t pg,uint8_t* out){return pg<file.len/4096 && file.get(size_t(pg)*4096,out,4096);};
+        if(!tiles->open(rd,file.len))return false;
+        float lat=47.1f+fix.y/111132.f;xScale=cosf(lat*.01745329252f)/.680720869f;
+        if(xScale<.25f)return false;
+        for(float extent:{4000.f,1800.f,700.f}){
+            n=used=0;for(auto& v:vertex)v.high=0;
+            float speed=field::norm(velocity);centre=metres(fix);
+            if(speed>4)centre=centre+velocity*(extent*.44f/speed);
+            float lon=dx*xScale;
+            r::Box box{900000+int(floorf((centre.x-extent)/lon)),4710000+int(floorf((centre.y-extent)/dy)),
+                       900000+int(ceilf((centre.x+extent)/lon)),4710000+int(ceilf((centre.y+extent)/dy))};
+            bool full=false;
+            auto status=tiles->detail(rd,box,12500,[&](const r::Edge& e){
+                if(full)return;
+                auto a=insert(e.a),b=insert(e.b);if(a==Nodes || b==Nodes || n==Links){full=true;return;}
+                if(field::norm(node(a)-node(b))<.1f)return;
+                auto flags=uint16_t(((e.flags&7)>1?2:0)|((e.flags&8)?1:0));
+                links[n]={uint16_t(a),uint16_t(b),vertex[a].first,vertex[b].first,flags};
+                vertex[a].first=vertex[b].first=uint16_t(++n);
+            });
+            if(status==r::Result::Ok && !full){half=extent;return true;}
+            if(status!=r::Result::TooWide && !full)break;
+        }
+        forget();return false;
+    }
+    field::V node(int i)const{return vertex[i].xy;}
+    field::Edge edge(int i)const{auto& e=links[i];return {e.a,e.b,uint8_t(e.flags)};}
+    bool onRoute(int)const{return false;}
+    template<class F> void incident(unsigned i,F f)const{
+        for(unsigned j=vertex[i].first;j;){auto& e=links[j-1];f(j-1);j=e.a==i?e.nextA:e.nextB;}
+    }
+    template<class F> void nearby(field::V p,float r,F f)const{
+        for(unsigned i=0;i<n;++i){auto e=links[i];auto a=node(e.a),b=node(e.b);
+            if(std::max(a.x,b.x)>=p.x-r && std::min(a.x,b.x)<=p.x+r &&
+               std::max(a.y,b.y)>=p.y-r && std::min(a.y,b.y)<=p.y+r)f(i);}
+    }
+    field::Fix project(field::Fix f)const{f.p=metres(f.p);return f;}
+    field::Pose chart(field::Pose p)const{
+        p.p.x/=xScale;p.d.x/=xScale;float l=field::norm(p.d);if(l>.01f)p.d=p.d*(1.f/l);return p;
+    }
+};
+class Network {
+    LocalRails rails;field::Tracker<LocalRails,true> tracker{rails};
+    field::Fix evidence[6];unsigned count=0;
+    bool dirty=false,failed=false;uint32_t attempted=0;
+public:
+    void reset(){count=0;failed=dirty=false;rails.forget();tracker.reset();}
+    void observe(field::Fix fix){
+        if(count==6){std::move(evidence+1,evidence+6,evidence);--count;}
+        evidence[count++]=fix;
+        dirty=!rails.covers(fix.p);
+        if(!dirty)tracker.update(rails.project(fix));
+    }
+    bool due(uint32_t now)const{return dirty && (!failed || now-attempted>=30000);}
+    bool refresh(uint32_t now,MapBytes tracks){
+        if(!due(now))return false;
+        auto f=evidence[count-1];tracker.reset();attempted=now;
+        failed=!rails.load(tracks,f.p,f.velocity);if(failed)return false;
+        for(unsigned i=0;i<count;++i)tracker.update(rails.project(evidence[i]));
+        dirty=false;return true;
+    }
+    bool predict(float t,field::Pose& pose)const{
+        if(!count || dirty)return false;
+        pose=rails.chart(tracker.predict(t));return pose.edge>=0 && pose.state!=field::Free;
+    }
+};
+}

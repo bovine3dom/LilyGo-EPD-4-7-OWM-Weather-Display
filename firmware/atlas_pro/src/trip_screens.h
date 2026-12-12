@@ -110,8 +110,10 @@ template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const rideb
                 else std::snprintf(estimate,sizeof(estimate),"Est. on time");
             }
             if(*service.from.name){
-                scheduleClock(clock,service.from.seconds);std::snprintf(desc,sizeof(desc),"%s  %s %.38s",clock,service.from.whole?"From":"Mapped from",service.from.name);
-                scheduleClock(clock,service.to.seconds);std::snprintf(next,sizeof(next),"%s  %s %.38s",clock,service.to.whole?"To":"Mapped to",service.to.name);
+                scheduleClock(clock,service.from.seconds);std::snprintf(desc,sizeof(desc),"%s%s  %s %.*s",clock,service.from.utc?" UTC":"",
+                    service.from.whole?"From":"Mapped from",service.from.utc?34:38,service.from.name);
+                scheduleClock(clock,service.to.seconds);std::snprintf(next,sizeof(next),"%s%s  %s %.*s",clock,service.to.utc?" UTC":"",
+                    service.to.whole?"To":"Mapped to",(service.to.whole?38:31)-(service.to.utc?4:0),service.to.name);
             }else std::snprintf(desc,sizeof(desc),"Endpoint times unavailable.");
             state=ridebook::sameRun(item.key,selected)?"Selected":!manual && ridebook::sameRun(item.key,list.service.guess)?"Guess":"";}
         if(i==pick){c.box(30,y-4,480,2);c.box(30,y+82,480,2);c.box(30,y-4,2,88);c.box(508,y-4,2,88);}
@@ -128,13 +130,20 @@ template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const rideb
     foot(c,"Tap S3: next    Hold S3: select",hint);
 }
 inline void durationText(char (&b)[18],uint64_t ms);
-template<class C> void drawConfirm(C& c,const ridebook::RideSession& trip,const ridebook::Timetable& tt,uint32_t now){
+struct MeasuredStops {
+    static constexpr unsigned Slots=ridebook::RideMeter::Slots;
+    ridebook::Visit visits[Slots]{};
+    char names[Slots][40]{};
+    unsigned n=0,excess=0;
+};
+template<class C> void drawConfirm(C& c,const ridebook::RideSession& trip,const ridebook::Timetable& tt,uint32_t now,
+                                   const char* cardTrain=nullptr,const MeasuredStops* stops=nullptr){
     bool started=trip.started;header(c,"Reset trip?");
     c.text(32,136,16,"CURRENT RIDE");
-    const char* train=tt.label(trip.reference().run);const char* title=*train?train:started?"Ride in progress":"Waiting for GPS";
+    const char* train=cardTrain?cardTrain:tt.label(trip.reference().run);const char* title=*train?train:started?"Ride in progress":"Waiting for GPS";
     c.text(32,166,std::strlen(title)>29?24:32,title);
     char line[52],elapsed[18];durationText(elapsed,trip.elapsed(now));ridebook::Visit open;
-    unsigned n=trip.meter.visit_count+trip.meter.excess_visits+unsigned(trip.meter.current_stop(open));
+    unsigned n=stops?stops->n+stops->excess:trip.meter.visit_count+trip.meter.excess_visits+unsigned(trip.meter.current_stop(open));
     std::snprintf(line,sizeof(line),"%s    %u station stop%s",elapsed,n,n==1?"":"s");
     c.text(32,236,24,started?line:"The next GPS fix starts the clock.");
     c.text(32,284,24,"Keep the current GPS settings.");
@@ -161,7 +170,7 @@ template<class C> void metrics(C& c,uint64_t elapsed,uint64_t moving,uint64_t mi
     for(int i=0;i<3;++i){char v[12]="--";if(q[i]>=0)std::snprintf(v,sizeof(v),"%d",q[i]);
         c.text(col[i],448,16,labels[i]);c.text(col[i],476,32,v,col[i]+140);}
 }
-template<class C,class Get> void dwellList(C& c,const ridebook::Timetable& tt,unsigned n,unsigned sheet,Get visit,const char* empty,unsigned excess=0){
+template<class C,class Get> void dwellList(C& c,const ridebook::Timetable& tt,unsigned n,unsigned sheet,Get visit,const char* empty,unsigned excess=0,const MeasuredStops* stops=nullptr){
     sheet%=ridebook::sheetsFor(n);const unsigned offset=sheet*ridebook::VisitRows;
     char title[60]="STATION STOPS";if(n>ridebook::VisitRows)std::snprintf(title,sizeof(title),"STATION STOPS    %u / %u",sheet+1,ridebook::sheetsFor(n));
     if(excess){auto len=std::strlen(title);std::snprintf(title+len,sizeof(title)-len,"    %u beyond list",excess);}
@@ -173,18 +182,19 @@ template<class C,class Get> void dwellList(C& c,const ridebook::Timetable& tt,un
         bool part=!v.arrival_seen || !v.departure_seen;partial|=part;
         std::snprintf(value,sizeof(value),"%s%s",d,part?"+":"");
         int x=508-12*int(std::strlen(value)),y=611+41*i;
-        const char* station=tt.name(v.station);
+        const char* station=stops?stops->names[n-1-offset-i]:tt.name(v.station);
         c.text(32,y,std::strlen(station)*12>unsigned(x-48)?16:24,station,x-16);c.text(x,y,24,value);
     }
     if(partial)c.text(32,818,16,"+  observed part of a stop");
 }
 template<class C> void drawTrip(C& c,const ridebook::RideSession& trip,const ridebook::Timetable& tt,
-                                uint32_t now,Notice notice,unsigned sheet=0){
+                                uint32_t now,Notice notice,unsigned sheet=0,const char* cardLine=nullptr,const char* cardTrain=nullptr,bool cardManual=false,const MeasuredStops* stops=nullptr){
     const auto& m=trip.meter;header(c,"Trip details");
     bool typical=trip.reference().run>=0?tt.plan(trip.reference()).typical:tt.typical(trip.lastUtc);
-    c.text(32,122,16,typical?"USUAL PATTERN":trip.selected.run>=0?"SELECTED TRAIN":trip.service.run>=0 && !trip.service.confirmed?"LIKELY TRAIN":"TRAIN");char line[76]={},live[60]={},leg[66]={},matches[36];
+    c.text(32,122,16,cardLine?(cardManual?"SELECTED TRAIN":"MEASURED STOPS"):typical?"USUAL PATTERN":trip.selected.run>=0?"SELECTED TRAIN":trip.service.run>=0 && !trip.service.confirmed?"LIKELY TRAIN":"TRAIN");char line[76]={},live[60]={},leg[66]={},matches[36];
     const char* name="";const char* detail=line;
-    if(!trip.started){name="Waiting for GPS";detail="Recording starts with the first GPS fix.";}
+    if(cardLine){name=cardTrain && *cardTrain?cardTrain:"Identifying train";std::snprintf(line,sizeof(line),"%.59s",cardLine);}
+    else if(!trip.started){name="Waiting for GPS";detail="Recording starts with the first GPS fix.";}
     else if(!tt.stations){name="Timetable unavailable";detail="Trip time and speed are still recorded.";}
     else if(!trip.lastUtc){name="Waiting for GPS date";detail="Stop times come from the receiver.";}
     else if(!tt.covers(trip.lastUtc)){name="Outside timetable dates";detail="Stop measurements continue.";}
@@ -227,12 +237,14 @@ template<class C> void drawTrip(C& c,const ridebook::RideSession& trip,const rid
     c.text(32,147,std::strlen(name)>29?24:32,name);
     if(*live)c.text(32,186,24,live);
     if(*leg)c.text(32,216,16,leg);
-    if(typical && !*line && trip.reference().run>=0)detail="Compared with the stored weekday pattern.";
+    if(!cardLine && typical && !*line && trip.reference().run>=0)detail="Compared with the stored weekday pattern.";
     if(*detail)c.text(32,*live?240:208,16,detail);
     uint64_t span=trip.elapsed(now);auto gap=trip.inGap?span-m.observed_ms:m.missing_ms();
     metrics(c,span,m.moving_ms,gap,{m.moving_quantile(50),m.moving_quantile(90),m.moving_quantile(95)});
     ridebook::Visit open;unsigned n=m.visit_count+unsigned(m.current_stop(open));
-    dwellList(c,tt,n,sheet,[&](unsigned i){return i==m.visit_count?open:m.visits[i];},"Waiting for a station stop.",m.excess_visits);
+    if(stops)n=stops->n;
+    dwellList(c,tt,n,sheet,[&](unsigned i){return stops?stops->visits[i]:i==m.visit_count?open:m.visits[i];},
+              "Waiting for a station stop.",stops?stops->excess:m.excess_visits,stops);
     const char* status=notice==Notice::Saved?"Ride saved. New trip started.":notice==Notice::Failed?"Save failed. Your ride is still open.":
                        notice==Notice::Empty?"New trip ready.":trip.inGap?"GPS gap. Waiting for a fix.":"Tap BOOT for sleep.";
     foot(c,n>ridebook::VisitRows?"Tap S3: menu   Hold S3: more stops":"Tap S3: main menu",status);
