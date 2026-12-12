@@ -41,7 +41,8 @@ class RideLookup {
     static constexpr unsigned Capacity=85,Page=4096;
     RideFiles files;
     MapBytes stops,times;
-    alignas(4) uint8_t directory[512],block[Page];
+    alignas(4) uint8_t directory[1024],block[Page];
+    unsigned tables=0;
     unsigned loaded=UINT32_MAX,table=UINT32_MAX,headerCrc=0;
     sd::StationCard card;
     sd::StationSearch search;
@@ -117,25 +118,30 @@ public:
     }
     bool begin(RideFiles f){
         loaded=table=UINT32_MAX;files=f;MapBytes index;
-        if(!f.refs || !f.open || !f.verify || f.refs->index.bytes!=512 || !f.open(f.ctx,0,f.refs->index,index) ||
-           !index.get(0,directory,512) || !f.verify((const char*)directory,512,f.refs->index.hash) ||
-           memcmp(directory,"RDI1",4) || sd::le16(directory+4)!=RideRefs::Tables || sd::le16(directory+6)!=Capacity ||
-           !matches(directory+12,f.refs->stops))return false;
+        tables=0;
+        if(!f.refs || !f.open || !f.verify)return false;
+        auto bytes=f.refs->index.bytes;
+        if((bytes!=512 && bytes!=sizeof(directory)) || !f.open(f.ctx,0,f.refs->index,index) ||
+           !index.get(0,directory,bytes) || !f.verify((const char*)directory,bytes,f.refs->index.hash) ||
+           memcmp(directory,"RDI1",4) || sd::le16(directory+6)!=Capacity || !matches(directory+12,f.refs->stops))return false;
+        const auto n=sd::le16(directory+4);
+        if(n<4 || n>RideRefs::Tables || 48u+96u*n>bytes)return false;
         unsigned pages=0;
-        for(unsigned i=0;i<RideRefs::Tables;++i){
+        for(unsigned i=0;i<n;++i){
             auto r=entry(i);auto& ref=f.refs->times[i];unsigned count=sd::le32(r+72);
             if(!matches(r,ref) || !ref.bytes || ref.bytes!=sd::le32(r+64) || pages!=sd::le32(r+68) ||
                !count || count>10000000)return false;
             pages+=(count+Capacity-1)/Capacity;
         }
-        return pages==sd::le32(directory+8) && uint64_t(pages)*Page==f.refs->stops.bytes &&
-            f.open(f.ctx,0,f.refs->stops,stops) && stops.len==f.refs->stops.bytes;
+        if(pages!=sd::le32(directory+8) || uint64_t(pages)*Page!=f.refs->stops.bytes ||
+            !f.open(f.ctx,0,f.refs->stops,stops) || stops.len!=f.refs->stops.bytes)return false;
+        tables=n;return true;
     }
     void planet(uint8_t (&edition)[32],uint8_t (&digest)[32])const{
         memcpy(edition,entry(0)+32,32);memcpy(digest,entry(0),32);
     }
     sd::Status near(const sd::Observation& o,NearbyStop* single=nullptr){
-        for(unsigned k=0;k<RideRefs::Tables;++k)if(covers(k,o)){
+        for(unsigned k=0;k<tables;++k)if(covers(k,o)){
             if(!select(k))return sd::Status::Invalid;
             auto s=card.nearby(*this,o,450,area);
             if(single && s==sd::Status::Ok && area.count==1){
@@ -152,7 +158,7 @@ public:
               unsigned source=UINT32_MAX,const sd::Match* after=nullptr){
         auto log=ride.observations();unsigned n=ride.size();if(!n)return false;
         result={};result.status=sd::Status::OutsideDates;
-        for(unsigned k=0;k<RideRefs::Tables;++k){
+        for(unsigned k=0;k<tables;++k){
             if((after && source!=k) || !covers(k,log[n-1]))continue;
             if(!select(k))return false;
             sd::Match pinned{};bool want=manual && k==source;

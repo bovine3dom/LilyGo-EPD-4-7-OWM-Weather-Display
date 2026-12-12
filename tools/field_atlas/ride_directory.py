@@ -55,13 +55,16 @@ def sites(f,header):
     return result
 
 
-def build(root,edition,index,stops):
-    body=bytearray(512);struct.pack_into('<4sHH',body,0,b'RDI1',len(LAYERS),CAP)
+def build(root,edition,index,stops,extra=None):
+    extra=extra or {}
+    layers=LAYERS+tuple(k for k in ('trenitalia-times',) if k in edition['layers'] or k in extra)
+    length=((48+ENTRY.size*len(layers)+511)//512)*512
+    body=bytearray(length);struct.pack_into('<4sHH',body,0,b'RDI1',len(layers),CAP)
     stats={};page=0;digest=hashlib.sha256()
     with stops.open('wb') as out:
-        for slot,key in enumerate(LAYERS):
+        for slot,key in enumerate(layers):
             ref=edition['layers'][key];h=ref['sha256']
-            with card.object_at(root,h).open('rb') as f:
+            with extra.get(key,card.object_at(root,h)).open('rb') as f:
                 head=f.read(PAGE);seed=crc32(head[:-4])
                 if (head[:4] not in (b'RNS2',b'RNC1',b'RNC2') or len(head)!=PAGE or seed!=int.from_bytes(head[-4:],'little')):
                     raise ValueError('Timetable header')
@@ -78,22 +81,29 @@ def build(root,edition,index,stops):
     return stats
 
 
-def stage(source,target,generation):
+def stage(source,target,generation,trenitalia=None):
     root=source/'FIELDATLAS';old=card.editions(root)
     if not old or old[0][0]!=generation:raise ValueError('Check the input generation and checksums')
     if target.exists():raise ValueError('Select a new output directory')
     _,slot,base=old[0];target.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         work=Path(tmp);index=work/'ride-index';stops=work/'ride-stops'
-        stats=build(root,base,index,stops)
+        extra={}
+        if trenitalia:
+            extra['trenitalia-times']=trenitalia
+            extra['trenitalia-credits']=Path(__file__).resolve().parents[2]/'examples/field-atlas/europe/trenitalia.md'
+        layers={**base['layers']}
+        for key,f in extra.items():
+            layers[key]={'bytes':f.stat().st_size,'sha256':card.digest(f)}
+        stats=build(root,{'layers':layers},index,stops,extra)
         # Publish one transferable generation. Share immutable data objects on this filesystem.
         dest=work/'card'/'FIELDATLAS';dest.mkdir(parents=True)
-        layers={**base['layers']}
+        extra.update({'ride-index':index,'ride-stops':stops})
         for key,f in (('ride-index',index),('ride-stops',stops)):
             layers[key]={'bytes':f.stat().st_size,'sha256':card.digest(f)}
         for key,ref in layers.items():
             h=ref['sha256'];p=card.object_at(dest,h);p.parent.mkdir(parents=True,exist_ok=True)
-            if not p.exists():p.hardlink_to(work/key if key in ('ride-index','ride-stops') else card.object_at(root,h))
+            if not p.exists():p.hardlink_to(extra.get(key,card.object_at(root,h)))
         release={**base,'generation':generation+1,'layers':layers};sha=hashlib.sha256(card.body(release)).hexdigest()
         manifest=card.body({'edition':release,'sha256':sha})+b'\n'
         if len(manifest)>16384:raise ValueError('Badge manifest size')
@@ -105,5 +115,7 @@ def stage(source,target,generation):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('source',type=Path);p.add_argument('target',type=Path)
-    p.add_argument('--generation',type=int,required=True);a=p.parse_args()
-    print(json.dumps(stage(a.source,a.target,a.generation),indent=2))
+    p.add_argument('--generation',type=int,required=True)
+    p.add_argument('--trenitalia',type=Path,help='Trenitalia station file with operator calendars')
+    a=p.parse_args()
+    print(json.dumps(stage(a.source,a.target,a.generation,a.trenitalia),indent=2))

@@ -54,6 +54,17 @@ static void stations(){
     query({{4583210,903180,stamp(10,13,13),E::Arrival},{4580900,907230,stamp(10,21,13),E::Arrival}},1,"Chiasso - Como");
     assert(!strcmp(pick.label,"S10 25117") && pick.minutes()==7 && !strcmp(pick.next.name,"Como Camerlata"));
     assert(pick.next.utc>stamp(10,14,13) && pick.next.utc<stamp(10,30,13));
+    query({{4705018,831018,stamp(14,6,12),E::Departure},{4672734,818426,stamp(15,22,12),E::Departure}},1,"Brünig");
+    assert(!strcmp(pick.label,"LIX 2930") && !strcmp(pick.next.name,"Brienz") && pick.next.utc==stamp(15,33,12));
+    if(atlas.rideFiles().refs->times[4].bytes){
+        struct Direct{const char* number;int dh,dm,ah,am;};
+        const Direct regional[]={{"RV 3356",4,22,7,3},{"RV 3350",5,1,8,3},{"RV 3368",10,43,13,12},
+            {"RV 3372",12,43,15,3},{"RV 3376",14,43,17,2},{"RV 3380",16,43,19,3},{"RV 3384",18,43,21,3}};
+        for(auto t:regional){
+            query({{4441620,892090,stamp(t.dh,t.dm,13),E::Departure},{4379250,760960,stamp(t.ah,t.am,13),E::Arrival}},1,"Liguria");
+            assert(page.table==4 && !strcmp(pick.label,t.number) && !pick.minutes());
+        }
+    }
     query({{5577434,-201097,stamp(11,32),E::Arrival},{5595200,-318830,stamp(12,19),E::Arrival}},1,"East Coast");
     assert(!strcmp(pick.label,"XC1020") && !pick.next.utc);
     query({{5418866,-636253,stamp(10,59),E::Arrival},{5400114,-641252,stamp(11,19),E::Arrival},{5371200,-633550,stamp(11,43),E::Arrival}},2,"Enterprise");
