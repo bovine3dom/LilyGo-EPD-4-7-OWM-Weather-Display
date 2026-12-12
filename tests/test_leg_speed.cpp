@@ -48,6 +48,31 @@ static void envelopes(){
     auto stop=fast.at(fast.duration-100/3.6f/.70f);
     assert(close(stop.mps,100/3.6f) && close(fast.span-stop.metres,551.146f));
 }
+static void continueLaunch(){
+    // A speed fix that agrees with the departure ramp must not delay it.
+    // Test a gentle departure and a timetable that needs full acceleration.
+    for(auto p:{LegSpeed::scheduled(2500,240),LegSpeed::scheduled(2306,60)}){
+        for(float t:{5.f,10.f,15.f}){
+            auto fix=p.at(t);
+            auto tail=p.remaining(p.span-fix.metres,fix.mps,NAN);
+            assert(close(tail.at(0).mps,fix.mps) && close(tail.duration+t,p.duration,.01f));
+            for(float dt:{1.f,10.f,60.f}){
+                assert(close(tail.at(dt).metres+fix.metres,p.at(t+dt).metres,.02f));
+                assert(close(tail.at(dt).mps,p.at(t+dt).mps));
+            }
+            check(tail);
+        }
+    }
+    // A slower observation keeps its measured speed. A sustained pace
+    // provides independent evidence: retain its full effect on the ramps.
+    auto p=LegSpeed::scheduled(2500,240);
+    auto point=p.at(15);
+    auto slow=p.remaining(p.span-point.metres,1,NAN);
+    assert(close(slow.at(0).mps,1) && slow.duration>p.duration-15);
+    auto paced=p.remaining(p.span-point.metres,point.mps,4);
+    assert(paced.first==LegSpeed::Fast && paced.at(10).mps<point.mps);
+    check(slow);check(paced);
+}
 static void calls(int dir){
     // 20 m/s at cruise. The measured train is 1 km from the call.
     constexpr float span=20*(300-10/.55f-10/.70f);
@@ -144,6 +169,6 @@ static void restrictions(){
     assert(free.duration==same.duration && free.at(302).metres==same.at(302).metres);
 }
 int main(){
-    envelopes();calls(1);calls(-1);restrictions();
+    envelopes();continueLaunch();calls(1);calls(-1);restrictions();
     std::puts("Leg motion: integrals, directed limits, forward and reverse calls and passing speeds agree.");
 }

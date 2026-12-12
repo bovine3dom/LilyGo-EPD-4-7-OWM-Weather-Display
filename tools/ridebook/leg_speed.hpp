@@ -107,6 +107,18 @@ private:
             speed=std::min(speed,sqrtf(finish*finish+2*b*distance));
         }
         LegSpeed p(goal,speed,pace);
+        // Host trial: keep the current departure ramp if the speed agrees
+        // with it. An off-profile speed still relaxes over the usual time.
+        float done=span-distance;
+        if(!std::isfinite(pace) && done>=0 && first>0 && knot>start &&
+           speed<goal && done<.5f*first*(start+knot)){
+            float launch=std::min(MaxPower,(knot-start)/first);
+            float expected=sqrtf(start*start+2*launch*done);
+            if(track)expected=std::min(expected,track->speed(origin+done));
+            float z=(speed-expected)/2.f;
+            p.first+=((goal-speed)/launch-p.first)/(1+z*z);
+            p.first=std::max(.001f,p.first);
+        }
         p.span=distance;p.brake=b;p.finish=finish;
         float t=0,x=0,v=p.start;
         auto join=[&](float slope){
