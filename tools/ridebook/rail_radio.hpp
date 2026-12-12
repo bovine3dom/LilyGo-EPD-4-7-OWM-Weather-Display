@@ -67,6 +67,15 @@ public:
         if(level==SkyState::Strong && last-since<4500)return SkyState::Signals;
         return level;
     }
+    // The survey can start between two summaries. Check the current
+    // reports as well, so a signal that just returned vetoes darkness.
+    bool consistent(uint32_t now,unsigned groups,int listed,int seen,int good,int quality)const{
+        auto state=sky(now);
+        if(state==SkyState::Unavailable || (quality!=0 && quality!=6) ||
+           reception(groups,listed,seen,good,quality)==RFLevel::Missing)return false;
+        if(state==SkyState::Dark)return !seen;
+        return state==SkyState::Strong?seen>=4 && good>=2:seen>0;
+    }
     // A real position solution can arrive before either of the next
     // five-second summaries. Close the bracket on the old trajectory.
     bool reacquired(uint32_t now,int line){

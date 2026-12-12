@@ -11,6 +11,8 @@ struct ShadowTrial {
     badge::MapBuf<badge::FlashHorizon> sites;
     bool freeze(uint32_t now,int line){
         if(line<0 || radioTrack.line()!=line || row.tod<12000)return false;
+        auto r=sky.sample(now);
+        if(!radioTrack.consistent(now,r.systems,r.listed,r.signal,r.over25,r.quality))return false;
         bool needed[72]{};
         if(!panel.freeze(railFusion,timetable,trip,anchor,now,radioTrack,portals,scan.rays(needed)))return false;
         if(panel.count && !sites){

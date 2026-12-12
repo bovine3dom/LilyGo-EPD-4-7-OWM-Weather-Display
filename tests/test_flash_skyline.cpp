@@ -142,6 +142,49 @@ using Bytes=std::vector<uint8_t>;
 Bytes read(const std::string& path){
     std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};
 }
+// Give the terrain-updated distribution a later, synthetic passage through
+// the real 1.77 km bore between Stans and Luzern. Predict the same passage
+// from the timing prior alone to recover its likelihood independently.
+void combined(uint32_t departure,int line){
+    using namespace ridebook;
+    auto control=trip;control.joint.n=0;++control.revision;
+    RailRadio rf;RailFusion independent;
+    auto skyLaw=trip.joint.find(trip.selected)->law[0];
+    MotionLaw prior;
+    for(int sec=3040;sec<=3200;sec+=5){
+        auto at=departure+1000*sec;
+        bool low=sec>=3070 && sec<3180;
+        if(rf.sample(at,line,1,16,low?0:6,low?0:3,0)){
+            independent.condition(timetable,control,{},at,rf,portals);
+            railFusion.condition(timetable,trip,{},at,rf,portals);
+        }
+        if(sec!=3115 && sec!=3200)continue;
+        assert(rf.inside()==low && rf.pairs()==unsigned(!low));
+        auto only=control.joint.find(trip.selected),both=trip.joint.find(trip.selected);
+        assert(only && only->fades==1 && !only->views && both && both->fades==1 && both->views==1);
+        // P(i | sky,fade) is proportional to P(i | sky) P(i | fade) / P(i).
+        float product[MotionLaw::Cells],sum=0;
+        for(int i=0;i<MotionLaw::Cells;++i){
+            product[i]=skyLaw.mass(i)*only->law[0].mass(i)/prior.mass(i);
+            sum+=product[i];
+        }
+        auto old=railFusion.at(timetable,trip,{},at);
+        for(int i=0;i<4;++i)railFusion.condition(timetable,trip,{},at,rf,portals);
+        auto now=railFusion.at(timetable,trip,{},at);
+        auto d=railFusion.current(timetable,trip,{},at);
+        assert(d && d->n==1 && d->paths[0].reverse && d->median()==now.point.chain);
+        assert(old.point.chain==now.point.chain && now.views==1 && now.fades==1);
+        float error=0,difference=0;
+        for(int i=0;i<MotionLaw::Cells;++i){
+            float actual=d->paths[0].law.mass(MotionLaw::Cells-1-i);
+            error=std::max(error,fabsf(actual-product[i]/sum));
+            difference+=fabsf(actual-only->law[0].mass(i));
+        }
+        assert(error<.00001f && difference>.001f);
+        printf("GPS 11 + %s fade: max cell error %.8f; TV distance from tunnel only %.5f.\n",
+               low?"partial":"complete",error,.5f*difference);
+    }
+}
 // Use the measured GPS 11 direction and strength from the Engelberg
 // return. Vary only the rider's assumed delay, logger room and UI timing.
 void moving(const char* out){
@@ -149,9 +192,9 @@ void moving(const char* out){
     for(unsigned i=0;i<regions.count();++i)if(!strcmp(regions.title(i),"Engelberg"))line=i;
     assert(line>=0 && regions.open(line,timetable,nullptr,0));
     ridebook::RunKey key;
-    for(int k=0;*timetable.label(k);++k)if(!strcmp(timetable.label(k),"IRLEX 2969") &&
+    for(int k=0;*timetable.label(k);++k)if(!strcmp(timetable.label(k),"IRLEX 2975") &&
         timetable.plan({k,20261212}).n)key={k,20261212};
-    auto plan=timetable.plan(key);assert(plan.n>=2);
+    auto plan=timetable.plan(key);assert(plan.n>=2 && plan.clock(plan.dep(0))==14*3600+120);
     constexpr uint32_t t=1600000;
     float reference=0;
     for(int mode=0;mode<5;++mode){
@@ -163,6 +206,7 @@ void moving(const char* out){
         auto before=railFusion.at(timetable,trip,anchor,t);
         position={regions.pose(line,before.point.chain,-1,0,field::Coasting),true,true};
         for(int i=10;i>=0;i-=5)radioTrack.sample(t-1000*i,line,1,6,1,1,0);
+        receive("GPGGA,142730,,,,,0,00,99.9,,,,,,",t);
         receive("GPGSV,1,1,01,11,31,082,25",t);
         rideMedia.full=mode==2;
         rows.clear();
@@ -185,6 +229,7 @@ void moving(const char* out){
             if(mode==1)reference=after.point.chain;
             else assert(reference==after.point.chain);
         }else assert(before.point.chain==after.point.chain);
+        if(mode==1)combined(h.at,line);
         if(rideMedia.full){assert(rows.empty());continue;}
         assert(rows.size()==2 && rows[0].kind==16 && rows[1].kind==17);
         auto& r=rows[1];

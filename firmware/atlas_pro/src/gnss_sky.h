@@ -17,6 +17,21 @@ struct SkyReading {
 class GnssSky {
     static constexpr uint32_t Fresh=5500;
     struct Seen {uint32_t t=0;bool valid=false;void mark(uint32_t now){t=now;valid=true;}bool fresh(uint32_t now)const{return valid && now-t<=Fresh;}};
+    // A positive signal is useful on its own. For zero signals require
+    // a complete list, including a valid single-page empty list.
+    struct Burst {
+        Seen complete;
+        uint32_t first=0;
+        uint8_t next=0,pages=0,declared=0,signal=0,received=0;
+        void note(uint32_t now,int page,int total,int count,unsigned sig,unsigned vehicles){
+            if(page==1){first=now;next=1;pages=total;declared=count;signal=sig;received=0;}
+            if(page!=next || total!=pages || count!=declared || signal!=sig || now-first>2200){
+                next=0;return;
+            }
+            received+=vehicles;++next;
+            if(page==total && received==declared && (declared || total==1))complete.mark(now);
+        }
+    } bursts[SkyReading::Systems];
     // One entry per talker, vehicle and signal. Two GSV signals from one satellite count as one vehicle.
     struct SV {
         uint32_t at=0;uint16_t key=0;uint8_t sig=0,cn=0;
@@ -73,17 +88,19 @@ public:
         else if(!strcmp(type,"GSA") && n>=3){dim=decimal(f[2],3);if(dim<1)dim=-1;gsa.mark(now);}
         else if(!strcmp(type,"GSV") && n>=4){int sys=system(f[0]+1),pages=decimal(f[1],32),page=decimal(f[2],32),decl=decimal(f[3],99);
             unsigned fields=n-4;if(sys<0 || page<1 || page>pages || decl<0 || fields>17 || fields%4>1)return;
-            unsigned sig=fields%4?uint8_t(f[n-1][0]):0;groups[sys].mark(now);
+            unsigned sig=fields%4?uint8_t(f[n-1][0]):0,vehicles=0;groups[sys].mark(now);
             for(unsigned k=4;k+3<n;k+=4){int id=decimal(f[k],999),cn=decimal(f[k+3],99);
                 if(id<=0 || (cn<0 && *f[k+3]))continue;
                 auto dest=save(now,sys*1024+id,sig,std::max(0,cn));
                 if(!dest)continue;
+                ++vehicles;
 #ifdef H752_GNSS_LAB
                 dest->blank=cn<0;
                 int el=decimal(f[k+1],90),az=decimal(f[k+2],360);
                 if(el>0 && az>=0){dest->el=el;dest->az=az;}
 #endif
             }
+            bursts[sys].note(now,page,pages,decl,sig,vehicles);
         }
     }
     SkyReading sample(uint32_t now){SkyReading r;
@@ -98,6 +115,10 @@ public:
             unsigned group=keys[i]/1024;++r.bySystem[group];
             if(cn>=25){++r.over25;if(group<2)++r.strong[group];}
             for(auto& v:top)if(cn>v)std::swap(cn,v);}
+        if(!r.signal)for(int i=0;i<SkyReading::Systems;++i){
+            if(i==6 && (r.systems&63))break;
+            if((r.systems&(1<<i)) && !bursts[i].complete.fresh(now))r.signal=r.over25=-1;
+        }
         r.best=top[0]?top[0]:-1;r.fourth=top[3]?top[3]:-1;return r;
     }
 };

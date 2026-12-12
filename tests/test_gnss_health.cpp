@@ -48,6 +48,18 @@ static void sky(){Port p;const auto t=UINT32_MAX-2000;
     p.send("GPTXT,01,01,02,ANTSTATUS=OK",t+1200);assert(p.sky.antenna==GnssSky::Ok);
     s=p.sky.sample(t+8000);assert(s.listed==-1 && s.quality==-1 && s.dimension==-1 && s.mode=='?');
     assert(s.split()==0 && !s.systems);
+    // A lost first or last page and an invalid strength field cannot
+    // turn incomplete UART traffic into a report of zero signals.
+    for(const char* item:{"GPGSV,2,2,05,12,50,245,","GPGSV,2,1,05,10,50,245,00",
+                          "GPGSV,1,1,01,10,50,245,xx","GPGSV,1,1,04"}){
+        Port partial;partial.send(item,t);
+        assert(partial.sky.sample(t).signal==-1);
+    }
+    Port pages;
+    pages.send("GPGSV,2,1,05,01,40,120,00,02,08,035,,03,22,083,00,04,60,042,,1",t);
+    assert(pages.sky.sample(t).signal==-1);
+    pages.send("GPGSV,2,2,05,05,12,124,,1",t+100);
+    assert(pages.sky.sample(t+100).signal==0);
     p.send("GNGSV,1,1,00",t+8100);s=p.sky.sample(t+8200);assert(s.listed==0 && s.signal==0 && s.best==-1);
     p.send("GNGSV,1,1,01,12,50,245,21",t+8300);assert(p.sky.sample(t+8500).bySystem[6]==1);
     p.send("GNGGA,broken,,,,,0,00,99,,,,,,",t+9000);assert(p.nmea.ggaUtcMs==UINT32_MAX);

@@ -21,6 +21,9 @@ static void observations(){
         }
         auto kind=seen==0?SkyState::Dark:seen==1?SkyState::Signals:SkyState::Strong;
         assert(view.sky(start+10000)==kind && !view.inside());
+        assert(view.consistent(start+10000,1,7,seen,seen,0));
+        assert(!view.consistent(start+10000,1,7,seen?0:1,seen?0:1,0));
+        assert(!view.consistent(start+10000,0,-1,-1,-1,-1));
         assert(view.sky(start+17000)==SkyState::Unavailable);
         view.sample(start+15000,0,0,-1,-1,-1,-1);
         assert(view.sky(start+15000)==SkyState::Unavailable);
@@ -53,6 +56,41 @@ static void observations(){
             auto& fade=radio.event(0);
             assert(fade.zero==8 && fade.entry-start==12500 && fade.exit-fade.entry==40000);
             radio.sample(start+700000,0,3,17,4,3,0);assert(!radio.count());
+        }
+    }
+}
+// Timetable-only departure from Luzern on the Arth-Goldau branch. Simulate
+// a late traversal of the first long tunnel, then drop the UART instead.
+static void rigi(const Timetable& tt,const RailPortals& map,int line){
+    RunKey key;
+    for(int i=0;*tt.label(i);++i)if(!strcmp(tt.label(i),"VAE 2039") && tt.plan({i,20261212}).n)key={i,20261212};
+    auto q=tt.plan(key);assert(q.n>=3 && q.clock(q.dep(0))==19*3600+39*60);
+    auto bore=map.at(line,3800);
+    assert(bore.kind==RailPortals::Bore && bore.hi-bore.lo>2000 && bore.hi-bore.lo<2200);
+    StationHint h;h.key=key;h.line=line;h.end=q.n-1;h.delay=DelayBand::choose(0);
+    h.observed=q.dep(0);h.at=UINT32_MAX-40000;h.utcMs=q.dep(0)*1000;
+    auto pulse=[&](float chain){
+        double seconds=45+(q.arr(1)-q.dep(0))*chain/q.stop(1).chain;
+        return unsigned(std::lround(seconds/5))*5;
+    };
+    unsigned start=pulse(bore.lo),end=pulse(bore.hi);
+    for(bool missing:{false,true}){
+        RideSession s;s.pin(key,h);RailFusion bank;RailRadio radio;
+        for(unsigned t=start-30;t<=end+5;t+=5){
+            auto now=h.at+t*1000;bool low=t>=start && t<end;
+            if(radio.sample(now,line,low && missing?0:1,15,low?0:6,low?0:3,0))
+                bank.condition(tt,s,{},now,radio,map);
+            if(t!=start+35 && t!=end+5)continue;
+            auto e=bank.at(tt,s,{},now);auto d=bank.current(tt,s,{},now);
+            assert(e.scheduleOnly && d && d->n==1 && e.point.chain==d->median());
+            assert(!s.started && !s.events.n && !s.meter.visit_count && s.service.candidates==1);
+            printf("VAE 2039 at +%u s (%s): median %.0f m, delay %+d s, %u tunnel fit.\n",t,
+                   missing?"missing reports":"zero signals",e.point.chain,e.point.delay,e.fades);
+            if(missing)assert(!radio.count() && !e.fades && !e.shift && e.point.delay==0);
+            else{
+                assert(radio.inside()==low && e.fades==1 && e.shift>15 && e.shift<75);
+                if(!low)assert(radio.pairs()==1 && e.point.chain<q.stop(1).chain-250);
+            }
         }
     }
 }
@@ -128,6 +166,7 @@ int main(int argc,char** argv){observations();if(argc==2 && !std::strcmp(argv[1]
         for(unsigned k=0;k<map.count(j);++k){auto s=map.span(j,k);assert(map.at(j,s.lo).hi==s.hi && map.at(j,(s.lo+s.hi)/2).kind==s.kind);}
         assert(map.at(j,map.span(j,map.count(j)-1).hi).kind==RailPortals::Unknown);
         Timetable tt;assert(fields.open(j,tt,nullptr,0));
+        if(std::string(fields.title(j))=="Rigi")rigi(tt,map,j);
         if(std::string(fields.title(j))=="Ponente"){scenario(fields,map,j,tt,"IC 633",1);++scenarios;}
         if(std::string(fields.title(j))=="Cote dAzur"){
             scenario(fields,map,j,tt,"C13 881207",0);scenario(fields,map,j,tt,"C13 881207",1);scenarios+=2;}}
