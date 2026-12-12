@@ -3,19 +3,23 @@
 """Compare alternate paths between two calls. Build each route before opening the private log."""
 import argparse
 from bisect import bisect_left
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 import heapq
 import json
+from itertools import permutations
 from math import dist, inf
 from pathlib import Path
 import pickle
 from statistics import median
 
-from acquisition import load, segments
+from acquisition import load, rf_level, segments
 from field_alignment import RailPath
 from line_pace import ROOT, compress, edge_limits, profile
 from shadow_match import field_lines
+from sky_trace import split
+from tunnel_windows import SURFACE, TUNNEL, combine, intervals, structures
 from corridor import xy
 
 
@@ -205,6 +209,45 @@ def comparison(leg,pace,groups):
     return out
 
 
+def consensus(leg,pace,edges):
+    """Retain a tunnel or open track only where the two clocks agree."""
+    return combine([intervals(leg.path,leg.start,leg.end,0,leg.duration,edges,clock)
+                    for clock in (None,lambda *_:pace)])
+
+
+def contrasts(paths,guard,data,first,departure):
+    """Test receiver evidence only where both paths have definite and opposite predictions."""
+    if guard<0:
+        raise ValueError('use a positive margin or zero')
+    rows = [(r.utc-departure,r) for block in segments(data,first) for r in block.rows
+            if r.kind in (1,2) and r.utc]
+    result = []
+    for covered,open_air in permutations(paths,2):
+        windows = []
+        for l,r,k in paths[covered]:
+            if k!=TUNNEL:
+                continue
+            for a,b,state in paths[open_air]:
+                start,end = max(l,a)+guard,min(r,b)-guard
+                if state!=SURFACE or end<=start:
+                    continue
+                counts = Counter()
+                for t,s in rows:
+                    if not start<=t<end:
+                        continue
+                    if s.kind==1:
+                        counts['fixes'] += 1
+                        continue
+                    counts[rf_level(s)] += 1
+                    parts = split(s,t)
+                    if parts:
+                        counts['gp_positive' if parts.gp else 'gp_zero'] += 1
+                windows.append(dict(begin_s=round(start,1),end_s=round(end,1),evidence=counts))
+        if windows:
+            result.append(dict(tunnel=covered,surface=open_air,windows=windows))
+    return result
+
+
 def network(cache,narrow):
     from field_book import Rails
     # Use the same trusted local intermediate as field_book.build. Graph adjacency uses node IDs.
@@ -226,19 +269,26 @@ def main():
     parser.add_argument('--service',required=True)
     parser.add_argument('--capture',type=Path)
     parser.add_argument('--delay-s',type=int,default=0)
+    parser.add_argument('--guard-s',type=int,default=10,help='minimum clearance from a predicted boundary')
     parser.add_argument('--from-slot',type=int,default=0)
     a = parser.parse_args()
+    if a.guard_s<0 or (not a.capture and (a.from_slot or a.delay_s)):
+        parser.error('check guard and recording options')
     from field_lines import NARROW
     line = next((p for p in field_lines(ROOT/'travel.bin',ROOT/'swiss.bin') if p.path.title==a.line),None)
     if line is None:
         parser.error('select a field section')
     leg = select(line,int(a.day.strftime('%Y%m%d')),a.service,a.origin,a.destination)
     graph,rates = network(a.cache,a.line in NARROW)
-    routes = [(p,timing(p,rates)) for p in options(graph,rates,leg)]
-    groups = list(batches(load(a.capture),leg,a.delay_s,a.from_slot)) if a.capture else []
+    routes = {('book' if p is leg else p.path.title):(p,timing(p,rates)) for p in options(graph,rates,leg)}
+    edges = structures(ROOT/'swiss.bin')
+    spans = {key:consensus(p,q,edges) for key,(p,q) in routes.items()}
+    data = load(a.capture) if a.capture else b''
+    groups = list(batches(data,leg,a.delay_s,a.from_slot))
     print(json.dumps(dict(duration_s=leg.duration,blocks=len(groups),observations=sum(map(len,groups)),
                           with_speed=sum(v is not None for g in groups for _,_,v in g),
-                          paths={('book' if p is leg else p.path.title):comparison(p,q,groups) for p,q in routes}),indent=2,allow_nan=False))
+                          contrasts=contrasts(spans,a.guard_s,data,a.from_slot,leg.utc+a.delay_s),
+                          paths={key:comparison(p,q,groups) for key,(p,q) in routes.items()}),indent=2,allow_nan=False))
 
 
 if __name__=='__main__':

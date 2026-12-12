@@ -63,6 +63,8 @@ The first path uses the field book. A second search uses the OSM rail connection
 
 Check the distance from each raw GPS fix to each path first. This comparison uses geometry alone. Then compare the position and Doppler speed errors for the two clocks. For the motion check, subtract the measured change in position from the predicted change over 30 or 120 seconds. A constant receiver offset cancels in this test. Each interval can share an endpoint with the next. A gap at the required end time, a restart, a sleep or a trip reset limits the usable pairs.
 
+Use `contrasts` to check tunnel evidence. Each window needs agreement between both running clocks on each path. One path must be in a tunnel and the other on surface track. The default margin is ten seconds at each end. Use `--guard-s` to change it. Times are seconds after departure. The report counts accepted fixes, signal states and, when available, [GP reception](gnss-acquisition.md#separate-the-two-receiver-lists). These counts can describe the same receiver epoch. An empty evidence group leaves the comparison open.
+
 #### IC21 684, 11 December 2026
 
 The 26-minute leg from Arth-Goldau to Luzern had two paths. The original book and the planet source curve both follow the line via Küssnacht. The [edition 8 reader](route-geometry.md) returned a valid 27.61 km curve for vehicle 3389365, section 0, call 2. The graph search also found a longer route via Rotkreuz. Both paths fit the scheduled time under the unscaled speed model.
@@ -76,9 +78,17 @@ The two recording blocks contain 99 measured positions over part of this leg. Th
 
 On the second block alone, all 86 fixes were within 265 m of the Rotkreuz path. Two were within 300 m of the Küssnacht path. This result supports the Rotkreuz approach. The first part of the leg and the source of the GPS offset remain open.
 
+Under the on-time assumption, six fixes fell in two windows where both clocks put the Küssnacht train in a tunnel and the Rotkreuz train outside. With a one-minute delay the windows contained zero fixes. The distance comparison gives evidence for the branch across both timing assumptions.
+
 On the Rotkreuz path, the median speed error was 0.9 m/s with the uniform clock and 1.1 m/s with the profile. For ten 30-second pairs, median motion error was 98 m and 66 m respectively. For three 120-second pairs, it was 395 m and 432 m. Use additional recordings to check both clocks.
 
 Keep the train identity and rail path as separate choices. Several passenger railways can connect the same pair of stops in the scheduled time. An express can take a longer route with higher speed limits. A disagreement with one path gives a reason to compare the others. The experiment runs on the host. A path needs further checks for operational direction, restrictions, construction and service type before use in the badge timetable.
+
+#### Field coverage and a Riviera test
+
+Across 23 sections, the host checked 936 distinct directed pairs of consecutive stops at least 100 m apart. The search proposed 20 additional paths for 17 pairs. Of these paths, 17 had speed tags on more than 90% of the distance and a length below twice the book distance. Each of these 17 also fit the longest scheduled time for that pair with a 10% allowance on model time. Their 3,719 pairs of 32-bit coordinates took 9,574 bytes together with zlib. A usable pack also needs an index, distances, limits and structure flags.
+
+For the 13 December example, run the trial with `2026-12-13 Ponente 'Genova Piazza Principe' Savona --service 'IC 633'`. The graph offers the book path by Pegli and a second path by Rivarolo. The two clocks predict different exposure at 453–486 s and 522–585 s after departure. Only the Rivarolo path predicts a tunnel in those windows. The speed tags and network topology supply alternatives. Use the actual service and observations to assess them.
 
 ## Find trains on shared track
 

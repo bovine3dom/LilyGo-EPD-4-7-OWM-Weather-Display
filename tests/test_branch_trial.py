@@ -4,9 +4,10 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from test_flight_report import row
+from test_flight_report import row, rf
 from branch_trial import (ROOT, Leg, RailPath, batches, candidate, comparison, field_lines,
-                          lateral, network, options, search, select, stretch, timing)
+                          lateral, network, options, search, select, stretch, timing,
+                          consensus, contrasts, SURFACE, TUNNEL)
 
 
 class BranchTrial(unittest.TestCase):
@@ -69,6 +70,24 @@ class BranchTrial(unittest.TestCase):
         for p in paths:
             clock = timing(p,rates)
             self.assertEqual((clock.time(p.start),clock.time(p.end)),(0,leg.duration))
+
+    def test_require_both_clocks_and_both_paths(self):
+        points = [(3500,0),(2500,0),(1500,0),(500,0)]
+        p = candidate('second',points,self.leg)
+        # Reverse orientation of each geometry key. The bore lies at 50..100 s on the uniform clock.
+        edges = {(b,a):k for a,b,k in zip(points,points[1:],(SURFACE,TUNNEL,SURFACE))}
+        q = SimpleNamespace(time=lambda x:{0:0,1000:60,2000:110,3000:150}[x])
+        spans = consensus(p,q,edges)
+        self.assertIn((60,100,TUNNEL),spans)
+        paths = dict(tube=spans,coast=[(0,150,SURFACE)],gap=[(0,150,'unknown')])
+        buf = (row(1,1,utc=1069)+row(1,2,utc=1070)+rf(3,'strong',utc=1080,receiver_tod_ms=0xffffffff)+
+               row(2,4,utc=1085,quality=0,systems=3,listed=5,signals=1,good_signals=0,receiver_tod_ms=256)+
+               row(1,5,utc=1090))
+        self.assertEqual(contrasts(paths,10,buf,0,1000),[
+            dict(tunnel='tube',surface='coast',windows=[
+                dict(begin_s=70,end_s=90,evidence=dict(fixes=1,strong=1,weak=1,gp_zero=1))])])
+        self.assertFalse(contrasts(paths,20,buf,0,1000))
+        self.assertFalse(contrasts(paths,10,buf,0,2000)[0]['windows'][0]['evidence'])
 
     def test_same_calls_and_real_schedule(self):
         lines = field_lines(ROOT/'travel.bin',ROOT/'swiss.bin')
