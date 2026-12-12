@@ -88,6 +88,21 @@ On the SD recording build `4667f93`, the gauge fell from 1,488 to 495 mAh during
 
 The standby build keeps the card deselected after a verified close. Arduino-ESP32 2.0.14 calls `GO_IDLE_STATE` (CMD0) on driver release. A [project-local build step](../firmware/atlas_pro/sd_standby.py) removes that final reset. All initialisation resets and file synchronisation remain. [Washington University measured increased SD current after teardown on ESP32-S3](https://neurotechhub.wustl.edu/micro-sd-card-low-power-showdown-part-ii/). This is a hypothesis for the badge. The build also releases pins to the unpowered radio and samples the gauge and expander before peripheral restart. Use a battery-only BOOT sleep to check the result. Compare capacity across a longer sleep to measure average current.
 
+## Measure card activity on a ride
+
+The [H752-01 schematic, sheet 2](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf) connects the card socket to VDD3V3. The processor uses the same rail. Firmware can deselect the card, stop SPI and group accesses. Supply isolation requires a hardware change. The 122.2 mA reading above applies to the complete sleeping badge. The isolated card current is unknown.
+
+The [European build](europe-badge.md) records type 14 in an armed ride log. It uses the existing gauge samples. Each row covers a complete battery interval of about one minute. USB, BOOT sleep, an active endurance cycle, replay, a bench test or a gauge gap over eleven seconds starts a new interval. The report uses only complete intervals. To read a [private ride export](offline-flight.md#export-after-the-ride), run:
+
+```sh
+python3 tools/ridebook/sd_power_report.py trip.ride
+```
+
+- `mean_badge_mA` is the elapsed-time average of sampled discharge current. `gauge_drop_mAh` sums changes in the remaining capacity over `gauge_seconds`. Use a long interval for capacity comparisons. Each gauge step is 1 mAh.
+- `atlas_sessions` counts card starts for the map, graph and timetable. `atlas_bytes` counts requested object data. `log_sessions` counts write attempts. `verified_rows` counts accepted records after readback. `session_percent` includes the work between reads. It measures the time the application holds the bus. The card can draw current after release.
+- Compare `quiet`, `log` and `atlas` groups with the same view, light, receiver state and similar frame and redraw rates. The `mixed` group includes a change of view, light or receiver power at a gauge sample. Check write errors separately. Short current peaks can fall between gauge samples.
+- For a controlled comparison, run the same battery test with the card installed and with the card removed. Power off before each card change. Use the same light level and receiver conditions. Compare the shared-supply reference, idle and read stages. Check the SD status before using a stage. Compare BOOT sleep separately.
+
 ## Measure an ordinary ride
 
 Use the live map on battery for a few minutes. The badge samples at five-second intervals. It stores 720 samples in PSRAM, about one hour of awake use. USB can be absent throughout that hour. A reboot or power cut clears the trace. BOOT light sleep retains it. The trace contains power and workload data, without coordinates, train IDs or station names.

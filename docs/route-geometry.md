@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Follow a dated train between stations
 
+[Europe edition 8](europe-badge.md) retains a complete eligible leg in PSRAM for a selected or unique planet train. The reader checks the file identities and point order. It retains up to 1,024 segments, with the original distances on both boundary segments. The search covers the full retained leg. It requires two consistent fixes, a unique projection and at least 120 m from each platform. The delay uses the scheduled departure and arrival of consecutive calls. An ambiguous position returns the display to the stop comparison. The field rail tracker retains control of the marker.
+
 The European timetable and its route curves fit in **919,216,128 bytes (876.6 MiB)**. Both files work offline. The curve file adds **167.5 MiB** to the [station timetable](planet-rail.md#european-station-file). Track layout, hills, hiking trails and place labels have separate budgets. The field badge still uses the maps and timetables in its internal flash. These results come from host replays and an ESP32-S3 cross-compile.
 
 ## How much of the timetable has a path?

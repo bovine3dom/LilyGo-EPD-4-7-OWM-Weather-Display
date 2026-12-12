@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Find a train from recorded stops on an offline card
 
+For the badge installation and the current reader, see [Europe edition 8](europe-badge.md).
+
 At Como San Giovanni, a single stop can fit several trains. In a replay of Sunday, 13 December 2026, an arrival at **10:21 UTC** fit five trains. A measured arrival at **Chiasso at 10:13 UTC** reduced the set to one: **S10 25117**, seven minutes late at Como. The next passenger stop in this edition was **Como Camerlata**. The test added seven minutes to a real timetable. The seven minutes are simulated.
 
 The search uses the position and clock stored **at each stop**. A tunnel can be hours long: the map can still show the last result or open the picker. A position predicted from the timetable contributes zero evidence. The station index still recognizes measured visits after the timetable expires. The ride recorder keeps its own measured dwell times.
@@ -103,4 +105,4 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 5 -- python3 test
 
 Use the [local installer](offline-card.md#optional-physical-updates) to copy the pack as `alps-coast-stations` onto a prepared card. The installer records the SHA-256 of the completed file. The file header records the SHA-256 of the source edition. These keys serve different purposes.
 
-For deployment, feed the [field recorder's measured visits](offline-rides.md#measure-the-ride-independently) to the card search. Retain the raw coordinates and receiver UTC of each event. Use presence for a partial arrival and departure only for a witnessed departure. Let the ride meter own the dwell duration. Connect the reader to the badge's read-only SD mount and the existing picker. Check card removal and BOOT sleep on the hardware. Keep card traffic out of the display loop. Match verified rail geometry before using an SD service to project a train between stops. For a European release, audit provider coverage, source permissions and cross-region continuity. The [GTFS Schedule reference](https://gtfs.org/documentation/schedule/reference/) defines service days, station hierarchies and call restrictions.
+The [badge reader](../firmware/atlas_pro/src/card_journey.h) uses receiver coordinates and UTC at each observed stop. It uses presence for a partial arrival. A confirmed departure replaces the arrival for the same query. The current trip keeps the observed dwell separately. The [passage reader](../firmware/atlas_pro/src/card_passage.h) can compare measured progress with scheduled times on a retained leg. Check BOOT sleep and the card on the hardware. For a public release, audit provider coverage, source permissions and cross-region continuity. The [GTFS Schedule reference](https://gtfs.org/documentation/schedule/reference/) defines service days, station hierarchies and call restrictions.

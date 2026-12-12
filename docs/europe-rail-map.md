@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # An offline rail map for Europe, including the UK
 
+Use [edition 8 and its matching firmware](europe-badge.md) for the combined map, station search and picker. The measurements below describe the earlier rail layers.
+
 The [Mapterhorn edition](europe-terrain.md) adds continental terrain to the December rail data. Its 14 verified objects total **1.34 GiB**. The host has the H752 build for drawing the relief and track from the card. The physical transfer and badge test are pending.
 
-The [December rail edition](../examples/field-atlas/europe/december-card.json) remains available on the build host. Its ten objects total **1,315,884,341 bytes (1.23 GiB)**. The rider’s FAT32 card has **29.15 GiB total capacity**. Its [read-only check](offline-card.md#check-a-card-already-in-the-badge) confirmed access to the root. Free space still needs a check. The installed badge uses the flash map and its 23 field timetables. See the [installation and reader plan](#from-host-edition-to-working-badge).
+The [December rail edition](../examples/field-atlas/europe/december-card.json) remains available on the build host. Its ten objects total **1,315,884,341 bytes (1.23 GiB)**. The rider’s FAT32 card has **29.15 GiB total capacity**. Its [read-only check](offline-card.md#check-a-card-already-in-the-badge) confirmed access to the root. The [ride writer](offline-flight.md#record-to-the-sd-card) subsequently reported 29,837 MiB free. The installed badge uses the flash map and its 23 field timetables. See the [installation and reader plan](#from-host-edition-to-working-badge).
 
 [View the 540 × 960 one-bit map of Britain and Ireland](../examples/field-atlas/europe/britain-ireland-map.png). The lower panel follows the railway from Newry in Northern Ireland to Dundalk in the Republic of Ireland. Both panels use the ESP32-S3 map reader on the host. The field firmware still uses internal flash.
 
@@ -25,10 +27,10 @@ The [December coverage check](../examples/field-atlas/europe/december-coverage.j
 
 ## From host edition to working badge
 
-1. **Keep the field image as the fallback.** The ten host objects include the track, dated station calls, route curves, local-clock supplements and credits. The Swiss terrain, water and names stay in flash for the field trip. Edition 5 supplies relief for the European rail window. Keep wider water and place-name coverage as separate layers. Keep the dated service and the recurring weekday pattern distinct in the picker.
-2. **Prepare the card when an offline copy or an unmetered connection is available.** The build host keeps the rail-only edition 4 at `~/.cache/lily-field-atlas/europe-rail-map/rail-card-sandbox/FIELDATLAS`. For relief and track together, use [edition 5 and the local copy procedure](europe-terrain.md#prepare-a-card-after-the-unmetered-transfer). A USB drive with these files permits a fully offline installation. Check the card’s free space there. Allow 2 GiB free for a first install of this edition. For updates, measure the changed objects and allow space for the previous working edition. Use the [local installer](offline-card.md#optional-physical-updates) and its dry run. Verify each copied object before publishing the new manifest. Keep the existing FAT32 filesystem and other files. The device needs no network to use an installed edition.
-3. **Connect one real lookup to the firmware.** Open the manifest through the read-only FAT reader. Bind the station file to the paged timetable reader. Use observed stop times to query a train, its next stop and its delay. Start with Genova and the Newry–Dundalk cross-border service. Use the flash result on a short read, removed card or failed check. Test booting from battery in a tunnel and removing the card between reads.
-4. **Test the card map on the badge.** Edition 5 reads track tiles in the visible area when the field viewport has no track. It selects detailed geometry or overview masks. Its terrain and track readers use bounded buffers. Draw the marker from the current basemap while the reader prepares the next one. Use the source and service date of each candidate to distinguish missing timetable coverage from missing track.
+1. **Keep the field data in flash.** The app retains the Swiss and Riviera routes, terrain, water and names.
+2. **Prepare the card** with the [local installer](europe-badge.md#install-after-the-unmetered-transfer). The current directory includes the detailed terrain, scenery and stop directory.
+3. **Check a fixed journey.** Use the [USB test](europe-badge.md#check-the-badge-at-a-desk). Compare the station results and the Glenfinnan map with the host replay.
+4. **Check a real ride.** Compare train selection, the last measured delay and the position after a tunnel. Compare a boot with the card installed and a boot with the card removed.
 5. **Choose speed by measurement.** First measure the current 4 KiB pages as stored. On the prepared card, time cold and warm station searches, selected train details, and the same pan twice. Log pages, sectors, cache hits, read time, decode time and time to the finished display. Compare raw, LZ4 and DEFLATE on the same scenes. Use median and 95th-percentile latency and verify identical page contents and results. The [codec and sector comparison](field-codecs.md#plan-sd-read-speed) gives a starting point.
 
 ## Why keep track separate from the timetable?

@@ -59,6 +59,8 @@ Use `tests/check_terrain_detail.py` with the build Python for a local fixture ch
 
 ## Prepare a card after the unmetered transfer
 
+For the current atlas with names, water, railways and the train picker, use [edition 8](europe-badge.md#install-after-the-unmetered-transfer). The examples below apply to earlier terrain builds.
+
 The 2 GiB free-space allowance in the example applies to baseline edition 5. For the detailed build, select `mapterhorn-detail-z11/card-ready/`, pass `--generation 6`, and use the measured size from `edition-reader-check.json`. Select the matching application in `mapterhorn-detail-z11/firmware/` and verify `SHA256SUMS`. The physical badge keeps its present firmware until a separate flash operation.
 
 The build host stores the complete baseline edition under `~/.cache/lily-field-atlas/mapterhorn-europe/card-ready/FIELDATLAS`. The matching firmware and partition image are in `~/.cache/lily-field-atlas/mapterhorn-europe/firmware/`. The build fits the existing app slot with **18,944 bytes free**. Relief uses the card. The flash partitions retain their present sizes.
