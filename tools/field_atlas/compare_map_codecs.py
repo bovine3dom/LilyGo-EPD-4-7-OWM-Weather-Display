@@ -32,7 +32,8 @@ def visit(directory,add):
     for tag,off,size,crc in struct.iter_unpack('<4sIII',book[8:8+16*n]):
         s=book[off:off+size];assert len(s)==size and zlib.crc32(s)==crc;sections[tag]=s
     for *_,off,size in struct.iter_unpack('<iiffffiII',sections.get(b'PRT2',b'')):add('Pilot pages',sections[b'IMGS'][off:off+size])
-    for k in (b'ZVRT',b'ZEDG',b'DIDS' if b'DIDS' in sections else b'ZIDS'):add('Pilot graph',sections[k][4:])
+    for tags in ((b'CVRT',b'DVRT',b'ZVRT'),(b'DEDG',b'ZEDG'),(b'DIDS',b'ZIDS')):
+        add('Pilot graph',next(sections[k] for k in tags if k in sections)[4:])
     for k in (b'FREF',b'INFO'):add('Pilot cards',sections[k])
     b=(directory/'swiss.bin').read_bytes();header=struct.unpack_from('<4s7I',b);assert header[0]==b'CHM1';off=32
     for k,n in zip(('Field graph','Field names','Field shade'),header[-3:]):add(k,b[off+4:off+n]);off+=n

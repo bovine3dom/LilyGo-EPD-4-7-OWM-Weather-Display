@@ -35,6 +35,13 @@ def compress(directory):
             if plain is not None:
                 if len(b)<len(plain):packed='D'+packed[1:]
                 else:b=plain
+            if original=='VERT':
+                # Adjacent vertex deltas have similar high bytes. Group each byte column
+                # in 128-record blocks so the decoder needs only 1 KiB of scratch space.
+                if len(delta)%stride:raise ValueError('vertex size')
+                cols=b''.join(delta[i+j:i+1024:stride] for i in range(0,len(delta),1024) for j in range(stride))
+                columns=zlib.compress(cols,9)
+                if len(columns)<len(b):b=columns;packed='CVRT'
         else:b=zlib.compress(raw,9)
         parts[packed]=struct.pack('<I',len(raw))+b
     # Preserve the timestamp on incremental builds.

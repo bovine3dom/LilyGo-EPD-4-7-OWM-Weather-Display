@@ -40,7 +40,15 @@ def main():
     for old,new in ((b'VERT',b'ZVRT'),(b'EDGE',b'ZEDG'),(b'EIDS',b'DIDS'),(b'BINS',b'DBNS'),(b'F024',b'ZF24'),(b'F032',b'ZF32'),(b'RIDX',b'DRIX'),(b'PATH',b'DPTH'),(b'SCHD',b'ZTIM'),(b'ENDS',b'ZEND'),(b'PLCS',b'ZPLC'),(b'RPLY',b'ZRPL')):
         tag={b'VERT':b'DVRT',b'EDGE':b'DEDG'}.get(old)
         if tag in b:new=tag
+        if old==b'VERT' and b'CVRT' in b:new=b'CVRT'
         obj=b.pop(new);size,=struct.unpack_from('<I',obj);b[old]=zlib.decompress(obj[4:])
+        if new==b'CVRT':
+            assert len(b[old])==size and size%8==0
+            rows=bytearray(size)
+            for i in range(0,size,1024):
+                block=b[old][i:i+1024];n=len(block)//8
+                for j in range(8):rows[i+j:i+len(block):8]=block[j*n:(j+1)*n]
+            b[old]=bytes(rows);new=b'DVRT'
         stride={b'DVRT':8,b'DEDG':9,b'DIDS':4,b'DBNS':12,b'DRIX':8,b'DPTH':12}.get(new,0)
         if stride:
             v=bytearray(b[old]);assert len(v)%stride==0
