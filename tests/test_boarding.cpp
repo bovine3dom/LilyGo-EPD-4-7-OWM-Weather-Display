@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/boarding.h"
+#include <cassert>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <vector>
+using namespace badge;
+static std::vector<uint8_t> bytes(const std::string& p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+int main(int argc,char** argv){
+    assert(argc>=2);std::string app=std::string(argv[1])+"/";
+    auto travel=bytes(app+"travel.bin"),pilot=bytes(app+"year.bin"),places=bytes(app+"places.bin");
+    FieldTrips lines;ridebook::StationPlaces sites;ridebook::RideSession trip;
+    assert(lines.begin(travel.data(),travel.size()) && sites.begin(places.data(),places.size()));
+    boarding::Directory menu(lines,sites);uint16_t out[boarding::Count];
+    auto n=menu.search("",false,out);assert(n==boarding::Count);
+    for(auto k:out)assert(std::strcmp(menu.name(k),"?"));
+    auto find=[&](const char* q,bool onward=false){auto hits=menu.search(q,onward,out);assert(hits);return out[0];};
+    assert(!strcmp(menu.name(find("zurich hb")),"Z\xfc" "rich HB"));
+    assert(!strcmp(menu.name(find("arthgold")),"Arth-Goldau"));
+    assert(!strcmp(menu.name(find("arth gold")),"Arth-Goldau"));
+    unsigned eng=find("engelberg"),luzern=find("luzern");
+    constexpr uint32_t dep=1797080520;
+    auto scan=[&](unsigned start,unsigned end,uint32_t now){menu.scan(pilot.data(),pilot.size(),start,end,now);assert(menu.complete);};
+    scan(eng,boarding::Count,dep-180);
+    assert(find("luzern",true)==luzern && !menu.search("zurich",true,out));
+    assert(!menu.search("engelberg",true,out));
+    scan(eng,luzern,dep-180);
+    for(unsigned i=0;i<menu.n;++i)std::cout<<menu.rows[i].train<<" "<<menu.rows[i].at<<"\n";
+    assert(menu.n && !strcmp(menu.rows[0].train,"IRLEX 2975"));
+    auto row=menu.rows[0];assert(row.dep==dep && row.arr==dep+47*60);
+    ridebook::Timetable tt;assert(lines.open(row.line,tt,nullptr,0));auto plan=tt.plan(row.key);
+    auto forecast=[&](int seconds){return boarding::projected(plan,row,(int64_t(dep)+seconds)*1000);};
+    assert(forecast(-180).platform && forecast(-180).chain==plan.stop(0).chain);
+    auto run=forecast(320);assert(run.ok && run.speed>0 && run.dir==-1 && forecast(310).chain>run.chain);
+    assert(forecast(1570).platform && forecast(1570).speed==0 && forecast(1630).speed>0);
+    assert(forecast(2820).platform && !forecast(7500).ok);
+    assert(!trip.started && !trip.events.n && !trip.meter.visit_count);
+    unsigned st=find("stans",true);std::cout<<"stans: "<<menu.name(st)<<"\n";
+    scan(eng,st,dep+600);assert(menu.n && menu.rows[0].arr==dep+1920);
+    scan(eng,find("zurich hb"),dep);assert(!menu.n);
+    scan(find("zurich hb"),find("chur"),dep);assert(menu.n);
+    scan(find("genova piazza"),find("ventimiglia"),dep+86400);assert(menu.n);
+    assert(!strcmp(menu.name(find("genova")),"Genova Piazza Principe"));
+    scan(eng,luzern,dep-1500);assert(menu.n && menu.rows[0].dep==dep);
+    std::cout<<n<<" mapped places. Dated boarding, directed stops, walking gap and schedule-only movement passed.\n";
+}

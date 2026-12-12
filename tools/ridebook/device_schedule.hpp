@@ -191,6 +191,18 @@ public:
         if(l<nd && u32(days+8*l+4)==key.date)return dayPlan(key.run,l);
         return usualPlan(key.run,swissLaterKey(key.date));
     }
+    // Manual searches use the published dates, including calls across service midnight.
+    template<class Offer> void visitRuns(uint32_t from,uint32_t until,Offer offer)const{
+        for(unsigned d=0;d<nd;++d){
+            uint32_t zero=u32(days+8*d);
+            if(zero>until || int64_t(zero)+172800+65535<from)continue;
+            for(unsigned i=0;i<nr;++i){
+                auto p=dayPlan(i,d);
+                if(p.n && p.dep(0)<=until && p.dep(p.n-1)>=from)
+                    offer(RunKey{int(i),u32(days+8*d+4)},p);
+            }
+        }
+    }
     size_t indexBytes()const{return stations?nr*sizeof(uint16_t)+ng*sizeof(Group):0;}
     // Count every survivor; the cursor only bounds the page kept in RAM. The known train gets the
     // longer delay window only after two observed stations have corroborated its identity.

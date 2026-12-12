@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "ride_record.hpp"
+#include "station_gate.hpp"
 #include <cmath>
 
 namespace ridebook {
@@ -31,6 +32,11 @@ public:
         rows=b+12;n=count;aliases=links;return true;
     }
     unsigned points()const{return n;}
+    uint32_t checksum()const{return rows?word(rows-4):0;}
+    Anchor point(unsigned i)const{
+        if(i>=n)return {};
+        auto p=at(i);return {word(p+8),0,float(int32_t(word(p))),float(int32_t(word(p+4)))};
+    }
     uint32_t canonical(uint32_t id)const{
         if(!aliases)return id;
         auto a=at(n);unsigned l=0,h=aliases;
