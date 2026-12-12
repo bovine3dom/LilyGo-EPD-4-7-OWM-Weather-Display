@@ -44,6 +44,7 @@ void media(){
     b.flash.next=Flash::Capacity-RawFlight::Reserve;assert(!b.log.room(1,RawFlight::Reserve) && b.log.room());b.card.ok=true;b.log.tick(b.t+120000,true);assert(b.write(10));b.flush();assert(b.log.synced==1);
     Rig c;assert(c.write());c.flush();c.flash.next=Flash::Capacity-100;assert(c.write());c.flush(false);assert(c.log.pending==0 && c.flash.ids.back()==2);
     Rig d;d.log.start(55,nullptr,true);assert(d.write());d.flush();assert(!d.card.calls && d.flash.next==1);
+    d.flash.next=Flash::Capacity-RawFlight::Reserve;assert(!d.write(15) && d.write());
 }
 using Sector=std::array<uint8_t,512>;
 void put(uint8_t* p,uint32_t k){for(int i=0;i<4;i++)p[i]=uint8_t(k>>(8*i));}
