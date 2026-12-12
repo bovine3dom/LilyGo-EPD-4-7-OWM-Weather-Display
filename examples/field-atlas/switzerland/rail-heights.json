@@ -1,5 +1,5 @@
 {
-  "bytes": 2432,
+  "bytes": 2666,
   "step_m": 128,
   "lines": {
     "Bözberg": {
@@ -116,6 +116,11 @@
       "samples": 253,
       "matched": 199,
       "knots": 23
+    },
+    "Brünig": {
+      "samples": 566,
+      "matched": 547,
+      "knots": 58
     }
   }
 }

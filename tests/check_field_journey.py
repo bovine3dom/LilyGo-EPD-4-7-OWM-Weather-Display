@@ -25,8 +25,8 @@ def visit(seq,places):
             if len(calls)==len(places):return tuple(calls)
 
 
-# Public station IDs for the two legs of the Saturday ride. The closed pair can be part of a longer train.
-SATURDAY={b'Rigi':(8505004,8505000),b'Engelberg':(8505000,8508399)}
+# Public station IDs for the Saturday rides. The closed pair can be part of a longer train.
+SATURDAY={b'Rigi':(8505004,8505000),b'Engelberg':(8505000,8508399),display('Brünig'):(8505000,8507492)}
 def leg_calls(calls,pair):
     ends=[i for i,c in enumerate(calls) if c and c[0] in pair]
     for i,j in zip(ends,ends[1:]):
@@ -107,7 +107,7 @@ def check(directory,pack):
         directions=Counter()
         for (_,calls),count in got.items():directions[calls[0][0]]+=count
         assert directions[start] and directions[end]
-        print(f'Saturday {section.decode()}: all {directions[start]} outward and {directions[end]} return trains match the source, call for call.')
+        print(f'Saturday {section.decode("latin1")}: all {directions[start]} outward and {directions[end]} return trains match the source, call for call.')
     joined={(key,start,genova,end) for key,start,genova in east for end in west[key,genova]}
     assert riviera and riviera<=joined,'Missing a Milano–Genova–Ventimiglia through service'
     assert french and french==packed_french,'Missing a Ventimiglia–Nice through service'

@@ -43,5 +43,13 @@ int main(int argc,char** argv){
     scan(find("genova piazza"),find("ventimiglia"),dep+86400);assert(menu.n);
     assert(!strcmp(menu.name(find("genova")),"Genova Piazza Principe"));
     scan(eng,luzern,dep-1500);assert(menu.n && menu.rows[0].dep==dep);
+    auto interlaken=find("interlaken ost");
+    scan(luzern,interlaken,dep+64*60-120);
+    assert(menu.n && !strcmp(menu.rows[0].train,"LIX 2930"));
+    auto express=menu.rows[0];assert(express.dep==dep+64*60 && express.arr==dep+172*60);
+    assert(lines.open(express.line,tt,nullptr,0));auto br=tt.plan(express.key);
+    auto turning=boarding::projected(br,express,(int64_t(express.dep)+73*60)*1000);
+    assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
+    assert(boarding::projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);
     std::cout<<n<<" mapped places. Dated boarding, directed stops, walking gap and schedule-only movement passed.\n";
 }

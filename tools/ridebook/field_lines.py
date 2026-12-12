@@ -10,6 +10,8 @@ SITES={
 'Luzern':(8.3102,47.0502),'Küssnacht':(8.4354,47.0824),'Arth-Goldau':(8.5494,47.0490),
 'Hergiswil NW':(8.3102,46.9826),'Stans':(8.3666,46.9584),'Wolfenschiessen':(8.3948,46.9078),
 'Grafenort':(8.3724,46.8706),'Engelberg':(8.4025,46.8195),
+'Sarnen':(8.2475,46.8946),'Giswil':(8.18632,46.83654),'Brünig-Hasliberg':(8.13865,46.75776),
+'Meiringen':(8.18426,46.72734),'Brienz':(8.03894,46.75484),'Interlaken Ost':(7.87026,46.69112),
 'Thalwil':(8.5653,47.2957),'Zug':(8.5152,47.1735),'Pfäffikon SZ':(8.7774,47.2016),
 'Biberbrugg':(8.7252,47.1555),'Rothenthurm':(8.6754,47.1055),'Rapperswil':(8.8170,47.2248),
 'Wattwil':(9.0872,47.2993),'Herisau':(9.2730,47.3905),'St Gallen':(9.3692,47.4230),
@@ -44,8 +46,11 @@ LINES={
 'Giovi':('IT','Milano Centrale|Pavia|Voghera|Tortona|Arquata Scrivia|Genova PP|Genova Brignole'),
 'Ponente':('IT','Genova Brignole|Genova PP|Savona|Finale Ligure|Albenga|Imperia|Sanremo|Ventimiglia'),
 'Côte d’Azur':('FR','Ventimiglia|Menton|Monaco|Nice Ville'),
-'Engelberg':('CH','Luzern|Hergiswil NW|Stans|Wolfenschiessen|Grafenort|Engelberg')}
-NARROW={'Prättigau','Albula','Davos south','Engelberg'}
+'Engelberg':('CH','Luzern|Hergiswil NW|Stans|Wolfenschiessen|Grafenort|Engelberg'),
+'Brünig':('CH','Luzern|Hergiswil NW|Sarnen|Giswil|Brünig-Hasliberg|Meiringen|Brienz|Interlaken Ost')}
+NARROW={'Prättigau','Albula','Davos south','Engelberg','Brünig'}
+# Keep each platform approach when the same train leaves by the arrival throat.
+TURNBACKS={'Brünig':{'Meiringen'}}
 SOUTH=('Milano','Giovi','Ponente','Côte d’Azur')
 
 def controls(line):return [(name,SITES[name]) for name in LINES[line][1].split('|')]

@@ -81,5 +81,20 @@ int main(int argc,char** argv){
             }
         }
     }
+    // The express skips Hergiswil. At Luzern it must survive a search from the Engelberg branch.
+    const int brunig=line("Br\xfc" "nig");assert(brunig>=0 && f.open(brunig,tt,nullptr,0));
+    RunPlan express;
+    for(int i=0;*tt.label(i);++i)if(!strcmp(tt.label(i),"LIX 2930") && tt.plan({i,20261212}).n)express=tt.plan({i,20261212});
+    assert(express.n==10 && express.clock(express.dep(0))==54360 && express.clock(express.arr(9))==60840);
+    auto turn=express.stop(7);
+    assert(!strcmp(tt.name(turn.id),"Meiringen") && express.dep(7)-express.arr(7)==360);
+    auto in=f.pose(brunig,turn.chain-120,1,6,field::Tracked),out=f.pose(brunig,turn.chain+120,1,6,field::Tracked);
+    assert(field::dot(in.d,out.d)<-.8f && field::norm(in.p-out.p)<45);
+    assert(field::norm(f.pose(brunig,turn.chain,1,0,field::Tracked).p-field::V{turn.east,turn.north})<120);
+    for(int i:{8,7,1,0}){
+        auto stop=express.stop(i);log={};log.add({uint32_t(express.dep(i)),1000,{stop.east,stop.north},{},0,7,stop.id});
+        if(!i)assert(f.open(berg,tt,nullptr,0));
+        search(1000);assert(count("LIX 2930")==1);
+    }
     std::cout<<"Saturday Engelberg: both directions in the picker at departure and after a 10-minute GPS gap.\n";
 }

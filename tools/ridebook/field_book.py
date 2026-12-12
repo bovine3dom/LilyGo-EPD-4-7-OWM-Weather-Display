@@ -15,7 +15,7 @@ import struct
 import zlib
 from zoneinfo import ZoneInfo
 from field_services import DATES
-from field_lines import LINES,NARROW,controls,SITES
+from field_lines import LINES,NARROW,controls,SITES,TURNBACKS
 from corridor import xy,lonlat
 from national import display
 from pack import records
@@ -36,8 +36,13 @@ class Rails:
         near=sorted((math.dist(self.pos[n],p),n) for i in range(x//1024-2,x//1024+3) for j in range(y//1024-2,y//1024+3) for n in self.grid[i,j])
         if not near or near[0][0]>1700:raise ValueError(f'no rail near {loc} ({near[:1]})')
         return {k:d for d,k in near if d<=near[0][0]+120}
-    def route(self,via):
-        targets=[self.near(loc) for _,loc in via];path=[]
+    def route(self,via,turnbacks=()):
+        targets=[self.near(loc) for _,loc in via];path=[];keep=set()
+        for i,(name,_) in enumerate(via):
+            if name in turnbacks:
+                # The closest edge of the usual 120 m approach window cuts short a reversal.
+                best=min(targets[i].values())
+                targets[i]={k:d for k,d in targets[i].items() if d<=best+10}
         for j,(start,end) in enumerate(zip(targets,targets[1:])):
             goal=xy(*via[j+1][1]);dist={k:l for k,l in start.items()} if not path else {path[-1]:0}
             queue=[(d+math.dist(self.pos[k],goal),d,k) for k,d in dist.items()];heapq.heapify(queue);prev={};win=None
@@ -52,9 +57,10 @@ class Rails:
             leg=[win]
             while leg[-1] in prev:leg.append(prev[leg[-1]])
             path.extend(reversed(leg[:-1] if path else leg))
+            if via[j+1][0] in turnbacks:keep.add(len(path)-1)
         clean=[]
-        for n in path:
-            if len(clean)>1 and n==clean[-2]:clean.pop()
+        for i,n in enumerate(path):
+            if len(clean)>1 and n==clean[-2] and i-1 not in keep:clean.pop()
             elif not clean or n!=clean[-1]:clean.append(n)
         return [self.pos[n] for n in clean]
 
@@ -226,7 +232,7 @@ def build(cache,out):
     parts=[];report={};missing={}
     for name,(pub,_) in LINES.items():
         try:
-            path=rail[name in NARROW].route([(k,control(k)) for k,_ in controls(name)]);s=Spine(path)
+            path=rail[name in NARROW].route([(k,control(k)) for k,_ in controls(name)],TURNBACKS.get(name,()));s=Spine(path)
             for provider in pub.split(','):
                 if section(name,provider,s,sets,parts,report):break
             else:missing[name]='no eligible runs'
