@@ -113,7 +113,7 @@ The [Quectel L76 series raw measurement note](https://quectel.com/content/upload
 
 The **saved 38-row rate table from this badge** contains `07/00 = 0`, `03/10 = 0` and `03/11 = 0`. It omits `03/00`. The previous raw tests requested the two class 03 entries. The [CASIC V3.6 manual](https://espruino.microcosm.app/api/v1/files/3dcd1db27e64a05dc8846cc028e2cae231edc015.pdf), §2.12.1, printed pages 60–61, specifies a separate class 07 output. The table shows a configuration entry. A capture must establish whether the L76K supplies the measurements.
 
-The [RAM probe](../tools/gnss_wire/range_probe.c) has a `legacy` mode. It takes about a minute and restarts the badge. Schedule it after the stationary recording. Keep the USB supply connected through recovery. Use the same build and staging commands as the RAM probe above with `legacy` as the build mode. The test uses volatile receiver settings.
+The [RAM probe](../tools/gnss_wire/range_probe.c) has a `legacy` mode. It takes about a minute and restarts the badge. Schedule it outside the stationary measurement interval. Keep the USB supply connected through recovery. Use the same build and staging commands as the RAM probe above with `legacy` as the build mode. The test uses volatile receiver settings.
 
 1. The probe checks the port and selects 38,400 bit/s. A frame has 1,040 payload bytes and 10 framing bytes. At 9,600 bit/s one frame takes about 1.09 seconds.
 2. The probe checks the 38 rates and the idle state. It requests a GPS channel report, two single MEAS outputs and a direct MEAS poll. It then requests one MEAS output every four epochs for ten seconds and reads back the rates.
@@ -121,7 +121,11 @@ The [RAM probe](../tools/gnss_wire/range_probe.c) has a `legacy` mode. It takes 
 4. Inspect `legacy_meas` in the [capture report](../tools/gnss_wire/capture.py). The report counts frame sizes and validity codes separately. The decoder reads a time of week, a week number, three availability counts and 32 channel records. Each record includes pseudorange, range rate and a carrier phase difference. Validity 3 means code lock, 5 means synchronised code lock and values above 8 indicate usable measurements. The candidate GPS pair counter requires two distinct GPS IDs with plausible numeric ranges in one frame. It counts each week and time of week once. Check time and orbit data independently before use.
 5. The raw bytes stay in the private laptop capture. Compare the output before a fix, during a fix and after loss of lock. Use the GGA reports in each phase to establish the conditions actually observed.
 
-The VM tests used the saved rate table and synthetic replies. The badge test is pending.
+**Badge result, 12 December 2026, 22:25:54 UTC.** All 56 GGA reports in `range-20261212T222554Z` had quality 1. The GPS channel control listed ten satellites and used seven. Both single MEAS requests received acknowledgements. The direct poll received a negative acknowledgement. The periodic test read back rate 4 for `07/00` and covered ten measured GGA fixes. The navigation solution control returned data. The capture contained **zero MEAS frames**.
+
+The capture held 46,485 bytes. The UART reported 398 framing errors across the full test, including the two baud changes. The overrun, buffer drop and checksum error counts were zero. A separate check accounted for all 30,335 bytes from the fast port readback to the start of baud restoration. Each byte belonged to a valid NMEA sentence or CASIC frame. Both port configurations and all 38 rates matched their original values after restoration.
+
+On restart, the normal app repeated the class 03 test. It reported measured positions for 4/4 control, 7/7 range and 7/7 geometry reports. It received zero range or geometry frames and verified restoration. The class 07 result applies to sustained reception with a fix on this receiver.
 
 ### Test the satellite residuals
 

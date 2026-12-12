@@ -76,7 +76,7 @@ python3 tools/ridebook/flight_report.py trip.ride --still 300 29100
 To check drift and [satellite residuals](field-gnss.md#test-the-satellite-residuals) together, use the known boot ID and the selected interval. For example:
 
 ```sh
-python3 tools/ridebook/ride_brief.py trip.ride --boot f6e5d8b0 --still 10800 25200
+python3 tools/ridebook/ride_brief.py trip.ride --boot 8f996af5 --still 4265 18665
 ```
 
 Check `receiver_coverage_pct`, `sleeps`, `battery_windows` and `damaged_slots` first. The coverage value is the percentage of the requested interval with adjacent receiver reports. It includes periods of signal loss. The boot ID selects one run even if a later boot has similar timestamps.
