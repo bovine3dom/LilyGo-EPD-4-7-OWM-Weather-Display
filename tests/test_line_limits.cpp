@@ -29,6 +29,7 @@ int main(int argc,char** argv){
     assert(!fields.limits(0) && !fields.limits(-1));
     assert(fields.loadLimits(data.data(),data.size(),crc,path));
     int legs=0,affected=0,tight=0,late=0,reverse=0;float worst=0;
+    float fast=0,local=0;int64_t departure=0;
     for(int i=-1;i<int(fields.count());++i){
         Timetable tt;assert(fields.open(i,tt,year.data(),year.size()));
         assert(tt.limits && tt.limits==fields.limits(i));
@@ -47,6 +48,15 @@ int main(int argc,char** argv){
             for(unsigned j=0;j+1<q.n;++j){
                 int seconds=q.arr(j+1)-q.dep(j);
                 if(seconds<=0 || (q.flags(j)|q.flags(j+1))&1)continue;
+                // The same published run appears on two different paths.
+                // Keep the published time fixed and test the route constraint.
+                if(day==20261212 && std::string(tt.label(run))=="IC1 704" &&
+                   q.stop(j).id==8500218 && q.stop(j+1).id==8507000){
+                    assert(seconds==1560 && (!departure || departure==q.dep(j)));
+                    departure=q.dep(j);
+                    if(std::string(fields.title(i))=="Mittelland fast")fast=q.profile(j).duration;
+                    if(std::string(fields.title(i))=="Mittelland local")local=q.profile(j,3).duration;
+                }
                 float from=q.stop(j).chain,to=q.stop(j+1).chain;
                 if(!seen.emplace(from,to,seconds,q.passageSpeed(j,1),q.passageSpeed(j+1,1)).second)continue;
                 int dir=q.direction();auto p=q.profile(j);
@@ -70,6 +80,8 @@ int main(int argc,char** argv){
         assert(!seen.empty());
     }
     assert(reverse && affected && late);
+    assert(fabsf(fast-1560)<.1f && local>fast+300);
+    std::printf("IC1 704 Olten to Bern: fast %.0f s on a 1560 s schedule; fastest local %.0f s.\n",fast,local);
     std::printf("Speed sheet: %u lines, %d distinct legs (%d reverse); %d change by >10 m; "
                 "%d exceed scheduled time by >1 s, %d exceed the old profile by >1 s; largest change %.0f m.\n",
                 fields.count()+1,legs,reverse,affected,tight,late,worst);

@@ -127,6 +127,15 @@ static void restrictions(){
         assert(f.ok && close(f.speed,low) && close(f.chain,fix.fix.chain+dir*tail.at(30).metres,.02f));
     }
     assert(goals[1]>goals[0]);
+    // The global speed cap clips a long leg's free triangle. A tighter
+    // requested time can still change the acceleration at its two ends.
+    spans[0]={60000,120,120};
+    assert(sheet.forward.build(data,1,false,a));
+    auto longRun=LegSpeed::scheduled(60000,1500,0,0,&sheet.forward);check(longRun);
+    float v=120/3.6f;
+    assert(close(longRun.duration,60000/v+.5f*v*(1/TrainRates::MaxPower+1/TrainRates::MaxBrake),.05f));
+    auto feasible=LegSpeed::scheduled(60000,1840,0,0,&sheet.forward);check(feasible);
+    assert(close(feasible.duration,1840,.1f));
     // Missing tags leave the ordinary timetable and measured speeds intact.
     spans[0]={12000,0,0};
     assert(sheet.forward.build(data,1,false,a));

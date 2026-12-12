@@ -148,9 +148,9 @@ struct RunPlan {
             int64_t now=p.utc;
             if(forSearch)return {Phase::Between,stop(i+1).id,0,int(now-right),int(now-left)};
             auto leg=profile(i);
-            float elapsed=leg.timeTo(along);
-            float radius=p.spread/std::max(1.f,leg.at(elapsed).mps);
-            auto expected=left+std::lround(elapsed);
+            auto passage=leg.passage(along);
+            float radius=p.spread/std::max(1.f,passage.mps);
+            auto expected=left+std::lround(passage.seconds);
             return {Phase::Between,stop(i+1).id,int(now-expected),int(now-right),int(now-left),clock(expected),clock(right),radius};
         }
         return {};

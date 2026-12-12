@@ -131,7 +131,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
             out.speed=p.mps;out.scheduleMps=p.mps;
             if(anchored){
-                if(measured)out.scheduleMps=reference.at(reference.timeTo(span-distance+p.metres)).mps;
+                if(measured)out.scheduleMps=reference.passage(span-distance+p.metres).mps;
                 out.blend=dt<leg.brakeAt;
                 if(out.blend && measured){
                     float raw=std::max(0.f,1-dt/leg.first);

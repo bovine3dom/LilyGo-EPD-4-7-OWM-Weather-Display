@@ -198,12 +198,13 @@ public:
         if(t>=duration)return {span,finish};
         return walk(t,false).point;
     }
-    float timeTo(float metres)const{
-        if(!freeDuration)return freeTime(metres);
-        if(metres<=0)return 0;
-        if(metres>=span)return duration;
-        return walk(metres,true).seconds;
+    struct Passage {float seconds,mps;};
+    Passage passage(float metres)const{
+        if(!freeDuration){float t=freeTime(metres);return {t,freeAt(t).mps};}
+        if(metres>=span)return {duration,finish};
+        auto p=walk(std::max(0.f,metres),true);return {p.seconds,p.point.mps};
     }
+    float timeTo(float metres)const{return passage(metres).seconds;}
     static LegSpeed scheduled(float metres,float seconds,float u=0,float w=0,
                               const SpeedStrip* strip=nullptr,float from=0){
         auto fit=[&](float t){
@@ -214,9 +215,11 @@ public:
         // Spend available slack on faster track. Solve for the free
         // running time by a bounded secant search. If the published time
         // is too short, keep the fastest physically feasible arrival.
-        // All free times below the quickest triangle give the same
-        // motion. Keep that plateau outside the search bracket.
-        float minimum=unimpeded(metres,0,u,w).duration;
+        // The free-time parameter controls acceleration as well as cruise.
+        // On long legs the top speed clips the triangle. Use the original
+        // triangle time here so the solver can still reach full acceleration.
+        float minimum=sqrtf((1/MaxPower+1/MaxBrake)*(2*metres+u*u/MaxPower+w*w/MaxBrake))
+                       -u/MaxPower-w/MaxBrake;
         float t=seconds,err=best.duration-seconds,slope=1,lo=minimum,hi=seconds;
         for(int i=0;i<16 && hi-lo>.001f;++i){
             float next=t-err/slope;
