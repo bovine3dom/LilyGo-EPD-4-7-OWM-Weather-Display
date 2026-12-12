@@ -120,6 +120,31 @@ struct RunPlan {
         if(std::isfinite(through) && fabsf(leg.start-through)>.01f)return leg.remaining(leg.span,through,NAN);
         return leg;
     }
+    // Negative log prior for this alignment, independent of the train's
+    // observed delay. Compare the fastest possible run with the published
+    // interval. An inferred dwell must not make a branch impossible.
+    float routeCost(unsigned i)const{
+        if(!limits || i+1>=n || ((flags(i)|flags(i+1))&3))return 0;
+        float budget=float(publishedArr(i+1)-dep(i));
+        if(budget<=0)return 0;
+        int dir=direction();auto track=limits->direction(dir);
+        float a=dir*stop(i).chain,b=dir*stop(i+1).chain;
+        if(!track->binds(a,b,LegSpeed::Top))return 0;
+        float fastest=LegSpeed::scheduled(b-a,0,0,0,track,a).duration;
+        // A little spare time is common. Prefer the tighter fit weakly
+        // (odds below 1.65:1). A shortfall is stronger evidence, but an
+        // incorrect speed tag or a rounded clock can still explain it.
+        if(fastest<=budget)return .5f*(1-fastest/budget);
+        float z=(fastest-budget)/(30+.02f*budget);
+        return std::min(log1pf(z*z),3.4f);
+    }
+    float routeCostAt(Position p)const{
+        if(!limits || n<2 || !std::isfinite(p.chain))return 0;
+        int dir=direction();unsigned i=0;
+        // At an interchange the outbound leg distinguishes the routes.
+        while(i+2<n && dir*(stop(i+1).chain-p.chain)<=315)++i;
+        return routeCost(i);
+    }
     bool active(uint32_t utc)const{return n && int64_t(utc)>=arr(0)-7200 && int64_t(utc)<=dep(n-1)+21600;}
     int eventCall(const Event& e)const{
         if(active(e.utc))for(unsigned i=0;i<n;++i)if(stop(i).id==e.station && !(flags(i)&3))return int(i);

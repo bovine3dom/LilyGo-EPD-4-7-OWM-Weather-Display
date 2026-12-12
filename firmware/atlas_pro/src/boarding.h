@@ -39,7 +39,7 @@ using Choice=ridebook::StationHint;
 struct Departure:Choice {
     uint32_t dep,arr;char train[32];uint32_t at,to;
     unsigned score,previous;uint32_t left;
-    unsigned coverage;
+    unsigned coverage;float routeCost;
 };
 class Directory {
     using Place=ridebook::Anchor;
@@ -54,8 +54,9 @@ class Directory {
         unsigned i=0;
         for(;i<n;++i){auto& old=rows[i];
             if(old.dep==row.dep && old.arr==row.arr && old.to==row.to && !strcmp(row.train,old.train)){
-                // Keep the approach when a through run also has a clipped entry at this station.
-                if(row.coverage>old.coverage)old=row;
+                // Pick the more plausible path for this departure. On
+                // equal evidence keep the section with the longer approach.
+                if(row.routeCost<old.routeCost || (row.routeCost==old.routeCost && row.coverage>old.coverage))old=row;
                 return;
             }
             if(row.score<old.score || (row.score==old.score && row.dep<old.dep))break;}
@@ -107,6 +108,7 @@ class Directory {
                 row.previous=dest[&p.stop(board)-tt.anchors];row.left=p.clock(startTime);
                 row.delay=window;row.lag=window.quantile(.5f);
                 row.score=std::abs(int(now-stamp)-row.lag);
+                for(unsigned j=board;j<last;++j)row.routeCost+=p.routeCost(j);
                 std::snprintf(row.train,sizeof(row.train),"%.31s",tt.label(key.run));offer(row);
             }
         });

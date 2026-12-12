@@ -99,7 +99,9 @@ struct DelayState {
             // against this train, as well as against its waiting phase.
             if(!previous.utc)previous=paceOrigin(trail,last);
             departure=departureBelief(q,last,last.mps,last.spread,previous,station?station:last.stationOnly,&events);
-            logEvidence+=logf(departure.evidence);
+            // The alignment is one hypothesis. Charge its prior once
+            // for the active leg, independent of the number of fixes.
+            logEvidence+=logf(departure.evidence)-q.routeCostAt(last);
         }
     }
     // The total is the likelihood for the train. Divide each cell by
