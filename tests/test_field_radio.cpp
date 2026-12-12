@@ -60,7 +60,11 @@ int main(int argc,char** argv){observations();if(argc==2 && !std::strcmp(argv[1]
     RailPortals map;auto a=record_crc(book.data(),book.size()),b=record_crc(graph.data(),graph.size());
     assert(!map.open(blob.data(),blob.size()-1,a,b,fields.count()) && !map.open(blob.data(),blob.size(),a^1,b,fields.count()));
     assert(map.open(blob.data(),blob.size(),a,b,fields.count()) && map.count(-1)==0);
-    unsigned votes=0;for(unsigned j=0;j<fields.count();++j){Timetable tt;assert(fields.open(j,tt,nullptr,0));
+    assert(map.at(-1,500).kind==RailPortals::Unknown && map.at(0,NAN).kind==RailPortals::Unknown);
+    unsigned votes=0;for(unsigned j=0;j<fields.count();++j){
+        for(unsigned k=0;k<map.count(j);++k){auto s=map.span(j,k);assert(map.at(j,s.lo).hi==s.hi && map.at(j,(s.lo+s.hi)/2).kind==s.kind);}
+        assert(map.at(j,map.span(j,map.count(j)-1).hi).kind==RailPortals::Unknown);
+        Timetable tt;assert(fields.open(j,tt,nullptr,0));
         if(std::string(fields.title(j))=="Ponente"){auto r=scenario(fields,map,j,tt,"IC 633",1);votes+=r.vote.run>=0;}
         if(std::string(fields.title(j))=="Cote dAzur"){auto r=scenario(fields,map,j,tt,"C13 881207",0);votes+=r.vote.run>=0;
             auto tied=scenario(fields,map,j,tt,"C13 881207",1);assert(tied.vote.run<0);}}

@@ -33,7 +33,7 @@ static void touchAndLight(){
     assert(r.decode(0x82)==r.Down && r.decode(0x83)==r.Cancel && r.decode(0x91)==r.Cancel && r.decode(0x90)==r.Cancel);
     assert(r.decode(0x80)==r.Up && r.decode(0x90)==r.Home);
     Navigation nav;
-    for(View map:{View::Overview,View::Rail,View::Terrain}){
+    for(View map:{View::Overview,View::Rail,View::Terrain,View::Endurance}){
         nav.enter(map);nav.home();assert(nav.view==View::Menu);nav.home();assert(nav.view==map);
         nav.enter(View::Confirm);nav.home();assert(nav.view==View::Menu);nav.home();assert(nav.view==map);
     }
@@ -71,6 +71,7 @@ static void buttons(){touchAndLight();
     for(unsigned i=0;i<unsigned(Choice::Count);++i){
         Choice choice=Choice(i);assert(n.focus==choice);
         auto select=n;auto a=select.release(700,3000);
+        if(choice==Choice::Endurance){assert(a==Act::None && select.view==View::Endurance && mapView(select.view));select.home();assert(select.focus==Choice::Endurance);select.home();assert(select.view==View::Endurance);}
         if(choice==Choice::Replay){assert(a==Act::ToggleReplay && select.view==select.lastMap);
             assert(hit(select.view,100,930,0,0).tap==Tap::Picker);select.home();select.home();assert(select.view==select.lastMap);}
         if(choice==Choice::BatteryTest){
@@ -310,6 +311,7 @@ int main(int argc,char** argv){
 #endif
     for(unsigned n=0;n<unsigned(Choice::Count);++n)for(unsigned light=0;light<4;++light)drawMenu(c,Choice(n),light);
     drawMenu(c,Choice::Replay,1,true);assert(c.says("GPS replay"));c.save(folder,"gps-replay-menu");
+    drawMenu(c,Choice::Endurance);assert(c.says("Endurance map"));c.save(folder,"endurance-menu");
     drawMenu(c,Choice::BatteryTest);assert(c.says("Battery test"));c.save(folder,"main-menu");
     trial::Result result;trial::SleepResult sleep;
     drawTrial(c,result,sleep,0,true,"Ready on battery.");c.save(folder,"battery-test");

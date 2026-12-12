@@ -1,0 +1,32 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Endurance map
+
+Open **Main menu → Endurance map**. Use live GPS and unplug USB. The terrain map stays on the glass between updates. On battery, the tag reads **BOOT: live map**. Tap BOOT to return to the ordinary terrain map, touch controls and saved frontlight level. A restart selects the ordinary live map.
+
+![The Endurance map row in the firmware menu](../examples/field-atlas/switzerland/endurance-menu.png)
+
+Use the ordinary map for a continuous receiver survey or a detailed station dwell record. Endurance mode samples parts of a ride. The trip clock, selected train and forecast remain available across naps. The ride recorder marks gaps between receiver windows. It credits measured movement and dwell during the windows. The [SD recorder](offline-flight.md#record-to-the-sd-card) saves each pending batch before the receiver supply goes off.
+
+## When the badge wakes
+
+| Deadline | Input and action |
+| --- | --- |
+| Map | Compare the current position with the last position drawn. At six pixels of movement, update the marker. At the terrain scale of 40 m per pixel, this is about 240 m. A changed call, platform phase, displayed minute, speed source or substantial speed change can also require new ink. The planner reads future calls on the current timetable trajectory. Real receiver observations remain the reference for that trajectory. Each redraw uses the ordinary map renderer and its existing frame comparison. A redraw can leave GPS off. |
+| Position | Estimate the time for the position spread to reach eight map pixels (120–600 m). The train model supplies the spread and speed uncertainty. A route without a usable timetable uses the last real fix and a growing motion allowance. A station call or a difference of three model standard deviations brings the next check forward. The planner learns how much lead time to allow from the first useful fix after receiver power-up. |
+| Reception | On a supported service, check the mapped tunnel interval in the direction of travel. Both ends of the position band must fit inside the bore. Use twice the model spread, with at least 80 m on each side. Aim the next check before the earliest plausible exit. A recent measured fix inside the bore, a large forecast error or an uncertain route keeps earlier checks available. Unknown track gets the ordinary search policy. The maximum continuous receiver-off interval is five minutes. |
+| Recovery | Give a cold receiver two minutes to acquire. A promising sky or a history of slow acquisition can extend the window. After a miss, wait 30, 60, 120 or 240 seconds. A trusted transition from a missed bore to open track releases the retry delay. A short check inside a confident bore requires actual weak reception reports. Time with the receiver off contributes no tunnel evidence. |
+
+A successful window needs three distinct usable receiver epochs and at least eight seconds of receiver time. A station or a surprising observation needs 20 seconds of sustained fixes. An unresolved moving train gets 22–48 seconds of fixes: the matcher needs a continuous 20-second, 400-metre trace to establish movement. These are starting values for field measurement.
+
+The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html). It retains PSRAM, the open ride and the panel's ink state. The display supply, touch controller, frontlight and receiver can all be off between updates. The CPU stays awake to read the UART during acquisition. A separate power check runs within 60 seconds, or 20 seconds with the charger watchdog enabled. Battery charge of 18% or more and a healthy power path enable automatic naps. USB keeps the badge available for the console. An active receiver configuration test finishes before the first nap.
+
+## Check the prototype
+
+The field candidate `7138034` includes the normal GNSS survey and SD recorder. The 6,522,880-byte application fits in the existing slot. The VM verified the 104,764-byte patch against the installed application. The card, terrain and ride partitions keep their data during the app-only upgrade. Physical panel and power checks follow at reconnection.
+
+An eight-hour host replay included eight simulated tunnel exits, running legs and platform stops. The policy reacquired at all eight exits. It requested 2,760 map updates, including 2,488 with the receiver off. The simulated receiver was off for 25,841 of 28,800 seconds. These figures describe the replay. A physical gauge measurement is required for battery life. The [ordinary BOOT sleep measurement](field-power.md#overnight-results-11-december-2026) provides a reference.
+
+1. On USB, select the endurance map. Check its menu row and the **Unplug to nap** tag on the panel.
+2. Take the badge off USB. Check **BOOT: live map**. Tap BOOT once between draws. Check the live marker, touch and saved frontlight. Repeat from the menu and reconnect USB during a nap. Allow one power-check interval for the console.
+3. For a route test, use an open running section, a tunnel and a station call. Compare a repeat trip on the normal terrain map at the same frontlight level. Check the first measured fix after each tunnel and the position difference at that fix. The sampler can miss part or all of a short station dwell.
+4. [Export the ride](offline-flight.md#export-after-the-ride). Run `python3 tools/ridebook/endurance_report.py trip.ride`. Read elapsed time, measured sleep time, time with GPS on, time to first fix, successful and expired windows, and gauge change in mAh. A partial interval ends at its last saved event. The report keeps location and service details in the private file.

@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Measure the badge on battery
 
+For automatic receiver and display naps on a ride, see the [endurance map](endurance.md). The battery test below measures individual loads.
+
 ## Run the overnight test
 
 1. Open **Main menu → Battery test**. For a full run, start with a well-charged battery. The guard requires at least 30%, 3.50 V and a battery temperature of 5–40 °C throughout. Leave the badge in one place. A window gives the GPS receiver a better chance of a fix.

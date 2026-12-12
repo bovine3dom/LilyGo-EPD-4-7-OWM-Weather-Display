@@ -95,6 +95,9 @@ int main(int argc,char** argv){
     TunnelAnchor fast{{late.lastUtc,q.stop(san).chain-dir*mean*240,dir,0},tick,0,0,100/3.6f};
     auto five=bank.at(tt,late,fast,tick+300000);assert(five.point.ok && five.point.platform && five.speedKnown && five.point.speed==0 &&
         std::abs(five.point.delay-3600)<=2 && late.meter.visit_count==0);
+    auto peek=bank.ahead(tt,late,fast,tick+300000,120000);auto still=bank.at(tt,late,fast,tick+300000);
+    assert(peek.ok && !peek.platform && fabsf(peek.chain-five.point.chain)>10 && still.point.chain==five.point.chain &&
+        still.positionSpread==five.positionSpread && late.meter.visit_count==0 && late.lastUtc==fast.fix.utc);
     float leg=fabsf(q.stop(1).chain-q.stop(0).chain);int d=q.stop(1).chain>q.stop(0).chain?1:-1;
     auto firstSpeed=leg/float(q.arr(1)-q.dep(0));
     TunnelAnchor early{{uint32_t(q.dep(0)+3600+40),q.stop(0).chain+d*firstSpeed*40,d,0},tick,0,0,100/3.6f};
