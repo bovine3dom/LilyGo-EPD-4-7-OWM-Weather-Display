@@ -19,9 +19,10 @@ class Pattern:
     line: object
     calls: tuple  # (chain, arrival, departure, flags), seconds relative to the first departure
     services: list
+    pace: object = None
 
     def __post_init__(self):
-        clock = Clock(self.calls)
+        self.clock = clock = Clock(self.calls, self.pace)
         self.coverage = clock.coverage(self.line.spans, 0)
         self.by_state = {state: clock.coverage([span for span in self.line.spans if span[2] == state], 0)
                          for state in (TUNNEL, SURFACE)}
@@ -35,11 +36,11 @@ class Pattern:
         self.pairs.sort()
 
     def point(self, t):
-        for (x, a, d, f), (y, b, _, g) in zip(self.calls, self.calls[1:]):
+        for i, ((x, a, d, f), (y, b, _, g)) in enumerate(zip(self.calls, self.calls[1:])):
             if a <= t <= d:
                 return None if f & 1 else self.line.path.point(x)
             if d < t <= b:
-                return None if (f | g) & 1 else self.line.path.point(x + (y - x) * (t - d) / (b - d))
+                return None if (f | g) & 1 else self.line.path.point(self.clock.chain(i, t))
         return None
 
     def state(self, t, guard):
@@ -48,7 +49,7 @@ class Pattern:
         return states[0] if len(states) == 1 else UNKNOWN
 
 
-def patterns(line, day, origin, destination):
+def patterns(line, day, origin, destination, speed=None):
     groups = defaultdict(list)
     for mask, base, first, nm, count in line.runs:
         calls = line.calls[first:first + count]
@@ -66,7 +67,8 @@ def patterns(line, day, origin, destination):
         for k, (zero, service_date) in enumerate(line.days):
             if service_date == day and mask >> k & 1:
                 groups[key].append((line.text(nm), zero + base + t))
-    return [Pattern(line, key, groups[key]) for key in sorted(groups)]
+    pace = (lambda x,y,dt: speed(line.path,x,y,dt)) if speed else None
+    return [Pattern(line, key, groups[key], pace) for key in sorted(groups)]
 
 
 def offsets(events, plan, margin=30):
@@ -161,6 +163,7 @@ def main():
     p.add_argument('--delay-s', type=int, default=0, help='assumed delay when using --service')
     p.add_argument('--guard-s', type=int, default=30, help='margin for portal times')
     p.add_argument('--dem', type=Path, help='directory with local Copernicus 90 m elevation tiles')
+    p.add_argument('--profile', type=Path, help='optional line_pace.py file for running times')
     args = p.parse_args()
     if args.guard_s < 0 or (args.delay_s and not args.service) or not isfinite(args.departure_s or 0):
         p.error('check guard, delay and departure')
@@ -171,7 +174,9 @@ def main():
         if len(lines) != 1:
             p.error('supply a unique field section name')
         line, = lines
-        plans = patterns(line, int(args.day.strftime('%Y%m%d')), args.origin, args.destination)
+        from line_pace import reader
+        speed = reader(args.book, args.profile) if args.profile else None
+        plans = patterns(line, int(args.day.strftime('%Y%m%d')), args.origin, args.destination, speed)
         if not plans:
             p.error('check the section, date and direction')
         terrain = None

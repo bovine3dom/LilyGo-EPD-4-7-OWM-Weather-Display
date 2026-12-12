@@ -227,15 +227,18 @@ def main():
     parser.add_argument('--day', type=date.fromisoformat)
     parser.add_argument('--service')
     parser.add_argument('--line', action='append', default=[])
+    parser.add_argument('--profile', type=Path, help='optional line_pace.py file for portal times')
     parser.add_argument('--delay-s', type=int, default=0)
     parser.add_argument('--guard-s', type=int, default=90)
     parser.add_argument('--halves', action='store_true', help='also test each sampling phase at half rate')
     a = parser.parse_args()
-    if (a.serial and a.from_slot) or a.guard_s < 0 or bool(a.day) != bool(a.service) or ((a.line or a.delay_s) and not a.day):
+    if (a.serial and a.from_slot) or a.guard_s < 0 or bool(a.day) != bool(a.service) or ((a.line or a.delay_s or a.profile) and not a.day):
         parser.error('check slot, service, date and time options')
     pairs = None
     if a.day:
-        pairs = timeline(timetable(ROOT/'travel.bin', ROOT/'swiss.bin', a.day, a.service, a.line, a.delay_s))
+        from line_pace import reader
+        pace = reader(ROOT/'travel.bin', a.profile) if a.profile else None
+        pairs = timeline(timetable(ROOT/'travel.bin', ROOT/'swiss.bin', a.day, a.service, a.line, a.delay_s, pace))
         if not pairs:
             parser.error('check the service and its date')
     counts = Counter()

@@ -60,7 +60,8 @@ def reduce_way(ids, coords, uses):
     return [ids[i] for i in sorted(keep)]
 
 
-def graph(path,sidings):
+def graph(path,sidings,*,on_way=None):
+    """An optional tag reader can return a sink for directed, simplified edges of each way."""
     ways=[]; uses=Counter(); coords={}; stations=[]
     src=osmium.FileProcessor(path).with_locations('sparse_mem_array')
     for o in src.with_filter(osmium.filter.KeyFilter('railway')):
@@ -77,12 +78,12 @@ def graph(path,sidings):
             if ids and n.ref==ids[-1]: continue
             ids.append(n.ref)
             if n.ref not in coords: coords[n.ref]=c.xy(n.lon,n.lat)
-        if len(ids)>1: ways.append((ids,f)); uses.update(ids)
+        if len(ids)>1: ways.append((ids,f,on_way(o.tags) if on_way else None)); uses.update(ids)
     edges={}; synth=0; alias={}
     def root(n):
         while n in alias: n=alias[n]
         return n
-    for ids,f in ways:
+    for ids,f,emit in ways:
         simple=reduce_way(ids,coords,uses)
         for a,b in zip(simple,simple[1:]):
             p,q=coords[a],coords[b]
@@ -95,6 +96,7 @@ def graph(path,sidings):
                 cur=b
                 if j<n:
                     synth-=1;cur=synth;coords[cur]=tuple(round(u+(v-u)*j/n) for u,v in zip(p,q))
+                if emit:emit(coords[prev],coords[cur])
                 key=tuple(sorted((prev,cur)));edges[key]=min(f,edges.get(key,f));prev=cur
     clean={}
     for (a,b),f in edges.items():

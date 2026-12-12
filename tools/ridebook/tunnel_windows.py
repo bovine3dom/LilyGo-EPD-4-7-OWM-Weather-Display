@@ -44,16 +44,21 @@ def structures(file):
         result[k]=state if result.get(k,state)==state else UNKNOWN
     return result
 
-def intervals(path,start,end,dep,arr,edges):
+def intervals(path,start,end,dep,arr,edges,pace=None):
     """Use exact endpoint pairs. A nearby tunnel can belong to a different line or level."""
     lo,hi=sorted((start,end));rows=[]
     if lo==hi or dep>=arr:return []
+    travel=pace(path,start,end,arr-dep) if pace else None
+    def elapsed(m):return travel.time(m) if travel else (m-start)/(end-start)*(arr-dep)
     for i in range(max(0,bisect_right(path.d,lo)-1),len(path.d)-1):
         l,r=path.d[i:i+2]
+        # Include the last fraction of a metre when a stop rounds beyond the end vertex.
+        if i==0 and -.51<=lo<l:l=lo
+        if i==len(path.d)-2 and r<hi<=r+.51:r=hi
         if l>=hi:break
         a,b=max(lo,l),min(hi,r)
         if a>=b:continue
-        t,u=sorted(dep+(m-start)/(end-start)*(arr-dep) for m in (a,b))
+        t,u=sorted(dep+elapsed(m) for m in (a,b))
         state=edges.get(edge_key(*path.xy[i:i+2]),UNKNOWN);rows.append((t,u,state))
     return merge(sorted(rows))
 
@@ -71,7 +76,7 @@ def combine(variants):
         out.append((l,r,states.pop() if len(states)==1 else UNKNOWN))
     return merge(out)
 
-def timetable(book,mapfile,day,train,lines,delay):
+def timetable(book,mapfile,day,train,lines,delay,pace=None):
     tz=ZoneInfo('Europe/Zurich');mid=lambda d:int(datetime.combine(d,time(),tz).timestamp())
     paths,index=field_index(book,mid(day),mid(day+timedelta(days=1)),label=train);edges=structures(mapfile);legs=[]
     for (_,dep,arr),options in sorted(index.items(),key=lambda entry:entry[0][1:]):
@@ -79,7 +84,7 @@ def timetable(book,mapfile,day,train,lines,delay):
         if not options:continue
         dep+=delay;arr+=delay
         names={(w.first_name,w.last_name) for w in options}
-        variants=[intervals(paths[w.line],w.start,w.end,dep,arr,edges) for w in options]
+        variants=[intervals(paths[w.line],w.start,w.end,dep,arr,edges,pace) for w in options]
         rows=combine(variants) if len(names)==1 and all(variants) else [(dep,arr,UNKNOWN)]
         a,b=next(iter(names)) if len(names)==1 else ('?','?');legs.append((a,b,rows))
     return legs
@@ -135,6 +140,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('day',type=date.fromisoformat);p.add_argument('service',help='exact field label, e.g. IR26 2319')
     p.add_argument('--line',action='append',default=[],help='restrict to a confirmed field section; repeat for through journeys')
     p.add_argument('--delay-seconds',type=int,default=0);p.add_argument('--guard-seconds',type=int,default=60)
+    p.add_argument('--profile',type=Path,help='optional line_pace.py file for running times')
     p.add_argument('--map',type=Path,default=ROOT/'swiss.bin');p.add_argument('--book',type=Path,default=ROOT/'travel.bin')
     p.add_argument('--at',help='show the estimate at HH:MM[:SS] local time, or now')
     p.add_argument('--serial-jsonl',type=Path,help='laptop device-logs capture on live GPS (use /dev/stdin for a pipe)')
@@ -142,7 +148,9 @@ def main():
     a=p.parse_args();tz=ZoneInfo('Europe/Zurich');clock=lambda t:datetime.fromtimestamp(t,tz).strftime('%H:%M:%S')
     if a.boot and not re.fullmatch('[a-f0-9]{8}',a.boot):p.error('Expected an eight-digit boot ID')
     if a.guard_seconds<0:p.error('Select a positive guard or zero')
-    legs=timetable(a.book,a.map,a.day,a.service,a.line,a.delay_seconds)
+    from line_pace import reader
+    pace=reader(a.book,a.profile) if a.profile else None
+    legs=timetable(a.book,a.map,a.day,a.service,a.line,a.delay_seconds,pace)
     if not legs:p.error('No dated calls for that service in the selected field sections')
     spans=timeline(legs)
     if a.at:

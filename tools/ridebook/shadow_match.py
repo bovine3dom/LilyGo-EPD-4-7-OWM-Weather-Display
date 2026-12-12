@@ -110,8 +110,20 @@ def field_lines(book,graph):
 
 class Clock:
     # Positions increase in the travel direction. UTC includes scheduled station dwell.
-    def __init__(self,calls):
+    def __init__(self,calls,pace=None):
         self.dir=1 if calls[-1][0]>calls[0][0] else -1;self.calls=[(s*self.dir,a,d,f) for s,a,d,f in calls];self.s=[x[0] for x in self.calls]
+        self.profiles={}
+        if pace:
+            for i,((x,_,d,f),(y,b,_,g)) in enumerate(zip(calls,calls[1:])):
+                if b>d and x!=y and not (f|g)&3:self.profiles[i]=pace(x,y,b-d)
+    def passing(self,i,s):
+        x,_,dep,_=self.calls[i];y,arr,_,_=self.calls[i+1]
+        if i in self.profiles:return dep+self.profiles[i].time(s*self.dir)
+        return dep+(arr-dep)*(s-x)/(y-x)
+    def chain(self,i,t):
+        x,_,dep,_=self.calls[i];y,arr,_,_=self.calls[i+1]
+        if i in self.profiles:return self.profiles[i].chain(t-dep)
+        return self.dir*(x+(y-x)*(t-dep)/(arr-dep))
     def times(self,chain):
         s=chain*self.dir;k=bisect_left(self.s,s)
         if k<len(self.s) and abs(self.s[k]-s)<.01:
@@ -119,17 +131,17 @@ class Clock:
         if not 0<k<len(self.s):return None
         l,_,a,f=self.calls[k-1];r,b,_,g=self.calls[k]
         if (f|g)&1 or b<=a or r<=l:return None
-        t=a+(b-a)*(s-l)/(r-l);return t,t
+        t=self.passing(k-1,s);return t,t
     def coverage(self,spans,shift):
         # Unknown track or approximate calls split coverage. Include the dwell at a known station.
         pieces=[]
         for l,r,state in spans:
             if state==UNKNOWN:continue
             l,r=sorted((l*self.dir,r*self.dir))
-            for (s,arr,dep,f),(z,b,e,g) in zip(self.calls,self.calls[1:]):
+            for i,((s,arr,dep,f),(z,b,e,g)) in enumerate(zip(self.calls,self.calls[1:])):
                 lo,hi=max(l,s),min(r,z)
                 if lo>=hi or (f|g)&1 or b<=dep:continue
-                start=arr if lo==s else dep+(b-dep)*(lo-s)/(z-s);end=e if hi==z else dep+(b-dep)*(hi-s)/(z-s)
+                start=arr if lo==s else self.passing(i,lo);end=e if hi==z else self.passing(i,hi)
                 pieces.append((start+shift,end+shift))
         merged=[]
         for a,b in sorted(pieces):
