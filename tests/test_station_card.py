@@ -104,9 +104,10 @@ class FullLookup(unittest.TestCase):
         train=self.lookup(obs(C,'14:00'),obs(A,'14:02'),early=600,late=600)['candidates'][0]
         self.assertEqual((train['call'],train['delta_s'],train['next']),(2,-480,None))
         # The arrival posting, call detail and next arrival use the same
-        # inferred minute, including the boundary between two hour buckets.
-        at_c=self.lookup(obs(C,'13:59'),early=0,late=0)['candidates'][0]
-        self.assertEqual((at_c['arrival_utc'],at_c['departure_utc']),(DAY+'T13:59:00Z',DAY+'T14:00:00Z'))
+        # inferred 30 s, including the boundary between two hour buckets.
+        self.assertEqual(self.lookup(obs(C,'13:59'),early=0,late=0)['total'],0)
+        at_c=self.lookup((*C,DAY+'T13:59:30Z','arr'),early=0,late=0)['candidates'][0]
+        self.assertEqual((at_c['arrival_utc'],at_c['departure_utc']),(DAY+'T13:59:30Z',DAY+'T14:00:00Z'))
         self.assertEqual(self.lookup(obs(A,'13:50'),early=0,late=0)['candidates'][0]['next_arrival_utc'],at_c['arrival_utc'])
         self.assertEqual(self.lookup(obs(C,'14:00','dep'),early=0,late=0)['total'],1)
         # Two measured arrivals at the loop station need two distinct calls.

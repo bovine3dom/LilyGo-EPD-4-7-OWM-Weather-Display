@@ -117,7 +117,7 @@ int main(int argc,char** argv){
     assert(forecast(2820).platform && !forecast(7500).ok);
     assert(!trip.started && !trip.events.n && !trip.meter.visit_count);
     unsigned st=find("stans",true);std::cout<<"stans: "<<menu.name(st)<<"\n";
-    scan(eng,st,dep);assert(menu.n && menu.rows[0].arr==dep+1860); // Stans: 14:33 arrival for 14:34 departure
+    scan(eng,st,dep);assert(menu.n && menu.rows[0].arr==dep+1890); // Stans: 14:33:30 arrival for 14:34 departure
     scan(eng,find("zurich hb"),dep);assert(!menu.n);
     scan(find("zurich hb"),find("chur"),dep);assert(menu.n);
     scan(find("genova piazza"),find("ventimiglia"),dep+86400);assert(menu.n);
@@ -267,7 +267,7 @@ int main(int argc,char** argv){
             float west=plan.stop(1).chain,spiez=plan.stop(2).chain;
             float mean=(spiez-west)/(plan.arr(2)-plan.dep(1));
             for(unsigned k:{2u,3u}){
-                assert(plan.publishedArr(k)==plan.dep(k) && plan.arr(k)+60==plan.dep(k));
+                assert(plan.publishedArr(k)==plan.dep(k) && plan.arr(k)+30==plan.dep(k));
                 auto dwell=projected(plan,*select,(plan.dep(k)-20)*1000);
                 assert(dwell.platform && dwell.atStation==plan.stop(k).id && dwell.delay==0);
                 assert(!projected(plan,*select,(plan.dep(k)+20)*1000).platform);
@@ -278,7 +278,7 @@ int main(int argc,char** argv){
                 ridebook::TunnelAnchor entry{{first,west+(480-lag)*mean,1},tick,0,0,mean,15};
                 ridebook::RideSession train;train.started=true;train.selected=select->key;
                 ridebook::RailFusion model;
-                for(int seconds:{-70,-60,-10,-1,0,10,60,130,165,240}){
+                for(int seconds:{-70,-40,-30,-10,-1,0,10,60,130,165,240}){
                     uint32_t at=tick+uint32_t((plan.dep(2)-first+seconds)*1000);
                     auto e=model.at(service,train,entry,at);
                     ridebook::PositionDensity p;model.describe(service,train,entry,at,p);
@@ -286,7 +286,7 @@ int main(int argc,char** argv){
                     assert(p.below(e.point.chain)<=.5001f && p.below(e.point.chain,true)>=.4999f);
                     float incoming=p.below(spiez),departed=1-p.below(spiez,true);
                     if(seconds<=0)assert(departed==0 && p.paths[0].high<=spiez);
-                    if(!lag && seconds==-70)assert(incoming>.5f && incoming<.9f);
+                    if(!lag && seconds==-40)assert(incoming>.5f && incoming<.9f);
                     if(!seconds && !lag)assert(e.point.chain==spiez);
                     if(seconds==240)assert(departed>.5f && e.point.chain>spiez);
                     if(seconds==-70 || seconds==0 || seconds==165)

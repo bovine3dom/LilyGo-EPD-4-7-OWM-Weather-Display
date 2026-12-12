@@ -87,7 +87,7 @@ public:
                 // at least half the interval for travel. Allow a brief
                 // 15 s call when even a brisk start and stop need longer.
                 if(k+1<r[12] && !(c[7]&6) && u16(c+8)==u16(c+10) && !advance[at+k]){
-                    int gap=u16(c+8)-u16(c+4),wait=std::min(60,gap/2);
+                    int gap=u16(c+8)-u16(c+4),wait=std::min(30,gap/2);
                     if(!(c[1]&2) && wait>15){
                         float metres=fabsf(anchors[c[6]].chain-anchors[c[0]].chain);
                         int fastest=int(ceilf(LegSpeed::scheduled(metres,0).duration));

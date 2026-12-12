@@ -13,7 +13,7 @@ struct Run {Pattern pat;unsigned base=36000;};
 struct Pack {
     std::vector<uint8_t> b{'R','D','T','1'};Timetable tt;
     void put(uint64_t v,int n){for(int j=0;j<n;++j)b.push_back(uint8_t(v>>(8*j)));}
-    // A 250 s approach and a one-minute stop. The feed prints only departure.
+    // A 280 s approach and a 30 s stop. The feed prints only departure.
     explicit Pack(const std::vector<Run>& runs,unsigned localTime=310,unsigned printedDwell=0,unsigned expressTime=500){
         put(0,4);put(Day,4);put(Day+86400,4);put(7,8);
         for(unsigned n:{1u,3u,unsigned(runs.size()),16u,8u})put(n,2);
@@ -37,6 +37,11 @@ static void fix(RideSession& s,const Timetable& tt,int t,int trouble=0){
           trouble==5 && bad?-1:1,!(trouble==6 && bad));
 }
 static void arrivalImport(){
+    for(unsigned length:{10u,30u,60u,90u}){
+        Pack p({{Local}},310,length);
+        auto q=p.tt.plan({0,Date});
+        assert(q.arr(1)==q.publishedArr(1) && dwell(q,1)==int(length));
+    }
     for(unsigned seconds:{0u,1u,59u,60u,90u,120u,250u}){
         // The shortest 5 km run with a stop at each end takes 139 whole seconds.
         Pack p({{Local},{Passing},{Request}},seconds);
@@ -44,7 +49,7 @@ static void arrivalImport(){
             auto q=p.tt.plan({run,Date});
             assert(q.arr(0)==q.dep(0) && q.arr(2)==q.dep(2));
             assert(q.dep(1)==Day+36000+seconds && q.publishedArr(1)==q.dep(1));
-            assert(q.arr(1)>=q.dep(0) && q.dep(1)-q.arr(1)==(run?0:std::min({60,int(seconds/2),std::max(15,int(seconds)-139)})));
+            assert(q.arr(1)>=q.dep(0) && q.dep(1)-q.arr(1)==(run?0:std::min({30,int(seconds/2),std::max(15,int(seconds)-139)})));
             assert(dwell(q,1)==q.dep(1)-q.arr(1));
         }
     }
@@ -135,9 +140,9 @@ static void sharedStops(){
     TunnelAnchor a{s.position,tick(20),0,0,20};s.pause(tick(28));
     auto at=[&](unsigned sec){return scheduleCoast(twins.tt,s,a,a.at+sec*1000);};
     assert(s.service.candidates==2 && s.reference().run<0 && s.coast.n==2);
-    assert(at(43).ok && !at(43).platform);
-    for(unsigned t:{44u,60u,103u}){auto f=at(t);assert(f.ok && f.platform && f.chain==5000 && f.speed==0 && f.atStation==12 && f.next<0);}
-    assert(at(104).chain>5000 && !at(104).platform && s.meter.visit_count==0 && !s.events.n);
+    assert(at(44).ok && !at(44).platform);
+    for(unsigned t:{45u,60u,89u}){auto f=at(t);assert(f.ok && f.platform && f.chain==5000 && f.speed==0 && f.atStation==12 && f.next<0);}
+    assert(at(91).chain>5000 && !at(91).platform && s.meter.visit_count==0 && !s.events.n);
     Pack different({{Local},{Express}});s=before(different.tt);
     assert(!scheduleCoast(different.tt,s,a,a.at+45000).ok); // One calls at B; the other runs through.
     assert(s.useTrain(different.tt,{0,Date},a.at) && scheduleCoast(different.tt,s,a,a.at+45000).platform);
