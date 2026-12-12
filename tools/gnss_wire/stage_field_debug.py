@@ -19,7 +19,7 @@ def sha(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
 def expand(image,layout):
-    start,size,raw=layout
+    start,size,raw=layout[:3]
     if not (8<raw<=1600000 and 8<size<=1600000 and 0<=start<=len(image)-size):
         raise ValueError('journey range')
     data=image[start:start+size]
@@ -28,7 +28,18 @@ def expand(image,layout):
     plain=zlib.decompress(data[8:])
     if len(plain)!=raw or plain[:4]!=b'JNY1':
         raise ValueError('journey contents')
-    return image[:start+8]+plain+image[start+size:]
+    seed=image[:start+8]+plain+image[start+size:]
+    if len(layout)==4:
+        # Derive the new DEDG stream from the installed ZEDG stream. Only the
+        # reference dictionary changes. The worker verifies the entire target app.
+        off,length,n=layout[3]
+        if not (0<n<=800000 and n%9==0 and 0<length<=800000 and 0<=off<=len(image)-length):
+            raise ValueError('edge range')
+        edges=zlib.decompress(image[off:off+length])
+        if len(edges)!=n:raise ValueError('edge length')
+        delta=edges[:9]+bytes((x-y)&255 for x,y in zip(edges[9:],edges))
+        seed+=zlib.compress(delta,9)
+    return seed
 
 
 def reconstruct(base,patch,out,layouts):
@@ -75,6 +86,18 @@ def local(root,op,previous,project,commit,journey=False,prepare=False):
         if not re.fullmatch('[a-f0-9]{40}',rev):raise ValueError('prior source')
         source=sp.check_output(['git','-C',project,'show',rev+':firmware/atlas_pro/travel.bin'])
         layouts=[journey_layout(a,source),journey_layout(b,(project/'travel.bin').read_bytes())]
+        if b'DEDG' in (project/'book_flash.bin').read_bytes() and b'ZEDG' in a:
+            import struct
+            book=(project/'book.bin').read_bytes()
+            for i in range(struct.unpack_from('<H',book,6)[0]):
+                key,off,n,crc=struct.unpack_from('<4sIII',book,8+16*i)
+                if key==b'EDGE':
+                    edges=book[off:off+n]
+                    if len(edges)!=n or zlib.crc32(edges)!=crc:raise ValueError('book edge section')
+                    old_edges=zlib.compress(edges,9)
+                    if a.count(old_edges)==1:
+                        layouts[0].append([a.index(old_edges),len(old_edges),n])
+                    break
     with tempfile.TemporaryDirectory(dir=d) as tmp:
         seed,target,out=Path(tmp)/'seed',Path(tmp)/'target',Path(tmp)/'check'
         if prepare and not delta.exists():
