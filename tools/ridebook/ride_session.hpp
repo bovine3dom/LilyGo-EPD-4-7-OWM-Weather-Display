@@ -96,12 +96,25 @@ struct RideSession {
     StationStill stationWindow;PlaceHit place;uint32_t nearFixes=0,speedFixes=0,positionFixes=0;
     uint64_t elapsed(uint32_t now) const {return started?meter.elapsed_ms+uint32_t(now-lastAt):0;}
     RunKey reference()const{return selected.run>=0?selected:static_cast<RunKey>(service);}
+    // The rider identifies a dated run, not a point on it. Keep the
+    // conditional progress of that run, including any radio observations.
+    void pin(RunKey key,StationHint call={}){
+        selected=key;hint=call;++revision;
+        service={};static_cast<RunKey&>(service)=key;service.candidates=1;
+        int gain=coast.gain(key);
+        coast.n=1;coast.keys[0]=key;coast.rank[0]=0;coast.history[0]=gain;
+        auto p=joint.find(key);
+        if(p && !call.observed && !call.utcMs){joint.runs[0]=*p;joint.n=1;}
+        else joint.n=0;
+    }
     bool bound()const{return selected.run>=0 || (service.confirmed && service.run>=0);}
     int ranked(RunKey key,int raw)const{
+        if(selected.run>=0)return sameRun(key,selected)?0:INT32_MAX;
         auto p=joint.find(key);
         return coast.n==service.candidates && raw!=INT32_MAX?raw-coast.gain(key)-(p?p->gain:0):raw;
     }
     RunKey suggestion()const{
+        if(selected.run>=0)return selected;
         if(!coast.n || coast.n!=service.candidates)return service.guess;
         RunKey best;int score=INT32_MAX;
         for(unsigned j=0;j<coast.n;++j){
@@ -119,6 +132,12 @@ struct RideSession {
         auto p=freshPosition(now);return p.utc?p:started?compared:Position{};
     }
     TrainList choices(const Timetable& tt,uint32_t now,TrainList::Item after={},RunKey wanted={})const{
+        if(selected.run>=0){
+            TrainList list;auto q=tt.plan(selected);if(!q.n)return list;
+            list.service=service;list.includes=sameRun(wanted,selected);
+            list.offer({selected,q.stop(q.n-1).id,0},after);
+            return list;
+        }
         auto p=pickerPosition(now);if(!p.utc)return {};
         auto list=tt.match(events,trail,p,service,after,wanted);
         if(list.total==coast.n && list.n==list.total){
@@ -128,9 +147,20 @@ struct RideSession {
         return list;
     }
     bool useTrain(const Timetable& tt,RunKey key,uint32_t now){
-        if(key.run>=0 && !choices(tt,now,{},key).includes)return false;
-        if(!sameRun(selected,key))++revision;
-        selected=key;return true;
+        if(sameRun(selected,key))return true;
+        auto p=pickerPosition(now);
+        // Validate an explicit replacement against the observations. The
+        // previous selection supplies no evidence for automatic matching.
+        auto list=tt.match(events,trail,p,selected.run>=0?Service{}:service,{},key);
+        if(key.run>=0){
+            if(!p.utc || !list.includes)return false;
+            pin(key);
+        }else{
+            if(fromCall())joint.n=0;
+            selected={};hint={};++revision;
+            service=list.service;coast.remember(list);compared=p;searchAt=now;
+        }
+        return true;
     }
     bool hasRange(uint32_t now)const{
         auto p=freshPosition(now);return selected.run<0 && service.candidates>1 && service.estimateAt &&
@@ -180,7 +210,8 @@ struct RideSession {
         if(utc){
             uint64_t t=elapsed(now);
             if(lastUtc && std::abs(int64_t(utc)-int64_t(lastUtc)-int64_t((t-datedAt)/1000))>5){
-                events={};trail={};service={};hint={};selected={};joint.n=coast.n=0;position=compared={};arrivalStation=0;++revision;
+                events={};trail={};joint.n=0;position=compared={};arrivalStation=0;++revision;
+                if(selected.run<0){service={};coast.n=0;}
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
             lastUtc=utc;datedAt=t;
@@ -224,11 +255,13 @@ struct RideSession {
         if((event && tt.covers(utc)) || (position.utc && (passed || !prev.utc || prev.dir!=position.dir ||
             (!moving && trail.moving()) || now-searchAt>=12000))){
             if(position.utc)compared=position;
-            auto list=tt.match(events,trail,compared,service);service=list.service;coast.remember(list);searchAt=now;++revision;
+            if(selected.run<0){
+                auto list=tt.match(events,trail,compared,service);service=list.service;coast.remember(list);
+            }
+            searchAt=now;++revision;
         }
-        if(utc && !tt.covers(utc)){service={};selected={};joint.n=coast.n=0;compared={};}
+        if(utc && !tt.covers(utc) && selected.run<0){service={};joint.n=coast.n=0;compared={};}
         if(prev.utc && !position.utc)++revision;
-        if(utc && selected.run>=0 && !tt.plan(selected).active(utc))selected={};
     }
     void changeLine(){
         // Chainage belongs to one railway. Keep the rider's meter, measured visits and trip clock.

@@ -45,7 +45,7 @@ eco::Scene ecoScene(uint32_t now){
     if(measured>=0)s.speedIn=eco::left(3001,now-measuredSpeed.at);
     s.model=f.ok && !e.train.pastEnd;if(s.model){
         s.call=f.next;s.platform=f.platform;s.chain=f.chain;s.dir=f.dir;s.sigma=e.train.positionSpread;s.speedSigma=e.train.speedSpread;
-        s.trusted=trip.reference().run>=0 && !riderBetweenTables() && !seat.independent() && !s.station && anchor.fix.utc && anchor.sigma<=60;
+        s.trusted=trip.reference().run>=0 && !seat.independent() && !s.station && anchor.fix.utc && anchor.sigma<=60;
         auto span=portals.at(s.line,s.chain);s.tunnel={span.lo,span.hi,span.kind==ridebook::RailPortals::Bore};
         s.open=span.kind==ridebook::RailPortals::Open && s.chain-2*s.sigma>=span.lo && s.chain+2*s.sigma<span.hi;
         s.phaseIn=eco::phaseDue(s.call,s.platform,[&](uint32_t dt){return railFusion.ahead(timetable,trip,anchor,now,dt);});

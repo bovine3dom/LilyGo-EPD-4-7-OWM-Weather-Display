@@ -42,6 +42,18 @@ int main(int argc,char** argv){
     FieldTrips::Table target;assert(f.inspect(chosen.line,target,nullptr,0));auto q=JunctionPicker::query(f,b,log,chosen.line,target.tt,s,30*60000+46000);
     assert(q.p.utc==departed+75 && q.trail.n==1 && q.trail.points[0].utc==departed+30 && target.tt.match(q.events,q.trail,q.p,{}, {},chosen.key).includes);
     assert(f.active()==mountain && s.meter.elapsed_ms==meterAt && s.meter.visit_count==observed && !s.events.n);
+    // A rider choice also applies to the multi-section picker without GPS.
+    assert(f.open(base,tt,nullptr,0));s.pin(ic);
+    search(46000);assert(menu.list.total==1 && menu.sections==1 && count("IC21 684")==1);
+    assert(menu.pinned.run==0 && menu.list.service.candidates==1);
+    auto saved=log;log={};search(90000);
+    assert(menu.list.total==1 && count("IC21 684")==1);
+    StationPlaces aliases;
+    assert(!followSection(f,tt,s,aliases,mountain,{departed+75,here.loc.s,here.loc.dir},nullptr,0));
+    assert(f.active()==base && sameRun(s.selected,ic) && !strcmp(tt.label(s.selected.run),"IC21 684"));
+    sheet=1;
+    assert(menu.select(sheet,[&](NamedTrain k){return k.key.run<0 && s.useTrain(tt,k.key,90000);}));
+    log=saved;search(90000);assert(menu.list.total>1 && s.selected.run<0);
     // At the interchange after a split, the incoming local table also offers the outgoing IC. Keep its onward leg.
     log={};log.add({departed,1000,{platform.east,platform.north},{},0,7,platform.id});assert(f.open(locarno,tt,nullptr,0));log.split(8000);assert(log.n==1 && log.last.utc==departed);search(8000);
     std::cout<<"Interchange: "<<menu.sections<<" sections, IC21 684 x"<<count("IC21 684")<<'\n';
@@ -109,5 +121,18 @@ int main(int argc,char** argv){
                         {a.east,a.north},{},0,7,a.id});
         search(300000);assert(count("ICE 100")==1);
     }
+    // IR26 keeps its identity as the table-local indices change at Bellinzona.
+    assert(f.open(mountain,tt,nullptr,0));
+    auto ir=[](const Timetable& tt){
+        for(int i=0;*tt.label(i);++i)if(!strcmp(tt.label(i),"IR26 2319") && tt.plan({i,20261211}).n)return RunKey{i,20261211};
+        return RunKey{};
+    };
+    auto k=ir(tt);assert(k.run>=0);s.pin(k);
+    FieldTrips::Table continuation;assert(f.inspect(locarno,continuation,nullptr,0));
+    auto key=ir(continuation.tt);assert(key.run>=0);auto leg=continuation.tt.plan(key);
+    Position p{uint32_t((leg.dep(0)+leg.arr(1))/2),(leg.stop(0).chain+leg.stop(1).chain)*.5f,
+               leg.stop(1).chain>leg.stop(0).chain?1:-1};
+    assert(followSection(f,tt,s,aliases,locarno,p,nullptr,0));
+    assert(f.active()==locarno && sameRun(s.selected,key) && s.service.candidates==1 && s.choices(tt,0).total==1);
     std::cout<<"Saturday Engelberg: both directions in the picker at departure and after a 10-minute GPS gap.\n";
 }

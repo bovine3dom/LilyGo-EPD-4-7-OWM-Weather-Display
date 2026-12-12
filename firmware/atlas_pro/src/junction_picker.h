@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "field_trips.h"
-#include "../../../tools/ridebook/ride_session.hpp"
+#include "../../../tools/ridebook/through_selection.hpp"
 #include "../../../tools/ridebook/picker_ends.hpp"
 namespace badge {
 struct RailSight {uint32_t utc=0,tick=0;field::V xy{},course{};float kmh=NAN,sigma=0;uint32_t station=0;};
@@ -43,6 +43,25 @@ struct JunctionLog {
         return q;
     }
 };
+// Verify continuity in a scratch table before changing the run-key space.
+// A fix near a junction can propose a new section; only the same dated
+// service may carry a rider selection into it.
+inline bool followSection(FieldTrips& fields,ridebook::Timetable& tt,ridebook::RideSession& ride,
+                          const ridebook::StationPlaces& places,int line,ridebook::Position p,
+                          const uint8_t* pilot,size_t plen){
+    FieldTrips::Table candidate;
+    if(!fields.inspect(line,candidate,pilot,plen))return false;
+    ridebook::RunKey next;
+    if(ride.selected.run>=0){
+        ridebook::ThroughSelection carried;carried.take(tt,ride.selected,places);
+        next=carried.on(candidate.tt,p,places);
+        if(next.run<0)return false;
+    }
+    fields.use(line,std::move(candidate),tt);
+    ride.changeLine();
+    if(next.run>=0)ride.pin(next);
+    return true;
+}
 struct NamedTrain {int line=-2;ridebook::RunKey key;};
 inline bool sameTrain(NamedTrain a,NamedTrain b){return a.line==b.line && ridebook::sameRun(a.key,b.key);}
 struct ChoiceInk {const char* title;ridebook::PickerRoute route;};
@@ -78,7 +97,9 @@ private:
     void page(){list={};list.total=n;list.skipped=start;
         for(unsigned j=start;j<std::min(n,start+ridebook::TrainList::Limit);++j){auto& r=rows[j];
             list.items[list.n++]={{int(j),r.train.key.date},0,r.rank,r.minutes};}
-        list.service.guess=suggested;
+        list.service.candidates=n;
+        if(pinned.run>=0)static_cast<ridebook::RunKey&>(list.service)=pinned;
+        else list.service.guess=suggested;
     }
 public:
     ridebook::TrainList list;ridebook::RunKey pinned,suggested;bool fresh=false,available=false,complete=true,typical=false;
@@ -97,15 +118,18 @@ public:
     }
     // Scratch tables live for one scan. Row labels and endpoint names survive decompression buffer reuse.
     void update(const FieldTrips& f,const Book& b,const uint8_t* pilot,size_t plen,const ridebook::PickerEnds& ends,const JunctionLog& log,
-                const ridebook::Timetable& active,const ridebook::RideSession& s,uint32_t now,unsigned& sheet,bool first=false,bool retained=false){
+                const ridebook::Timetable& active,const ridebook::RideSession& s,uint32_t now,unsigned& sheet,bool first=false){
         NamedTrain focus;unsigned i=sheet%list.rows(pinned.run>=0),base=offset();
         if(!first && i>=base && i<base+list.n){auto r=row(list.items[i-base].key.run);if(r)focus=r->train;}
         actualPin={f.active(),s.selected};n=sections=0;homeRank=INT32_MAX;complete=true;available=typical=false;revision=s.revision;
         fresh=recent(s,log,now);stamp=now;obsUtc=log.last.utc;int cur=f.active();
-        auto scan=[&](int line,const ridebook::Timetable& tt){auto q=query(f,b,log,line,tt,s,now);if(!q.p.utc)return;
+        bool manual=s.selected.run>=0;
+        auto scan=[&](int line,const ridebook::Timetable& tt){
+            auto q=manual?JunctionLog::Query{}:query(f,b,log,line,tt,s,now);
+            if(!manual && !q.p.utc)return;
             available=true;typical|=tt.typical(q.p.utc);++sections;
             ridebook::TrainList::Item cursor;
-            do{auto result=tt.match(q.events,q.trail,q.p,q.native?s.service:ridebook::Service{},cursor);
+            do{auto result=manual?s.choices(tt,now):tt.match(q.events,q.trail,q.p,q.native?s.service:ridebook::Service{},cursor);
                 for(unsigned j=0;j<result.n;++j){auto item=result.items[j];auto plan=tt.plan(item.key);auto route=ends.route(tt,item.key,plan);
                     // Mapped fallback names refer to the open table. Regional names also live in the global directory.
                     auto stable=[&](ridebook::PickerEnd& end,unsigned k){auto id=plan.stop(k).id;if(line>=0 && end.name==tt.name(id)){
@@ -119,10 +143,10 @@ public:
             }while(true);
         };
         scan(cur,active);
-        for(int line=-1;log.last.utc && line<int(f.count());++line){if(line==cur || JunctionLog::locate(f,b,line,log.last).s<0)continue;
+        for(int line=-1;!manual && log.last.utc && line<int(f.count());++line){if(line==cur || JunctionLog::locate(f,b,line,log.last).s<0)continue;
             FieldTrips::Table t;if(f.inspect(line,t,pilot,plen))scan(line,t.tt);else complete=false;}
         if(n)std::sort(rows.get(),rows.get()+n,before);
-        pinned={s.selected.run>=0 || retained?INT32_MAX:-1,0};suggested={};auto local=s.displayTrain();
+        pinned={manual?INT32_MAX:-1,0};suggested={};auto local=s.displayTrain();
         unsigned found=n;for(unsigned j=0;j<n;++j){auto x=rows[j].train;ridebook::RunKey k{int(j),x.key.date};
             if(sameTrain(x,actualPin))pinned=k;
             if(sameTrain(x,{cur,local}))suggested=k;

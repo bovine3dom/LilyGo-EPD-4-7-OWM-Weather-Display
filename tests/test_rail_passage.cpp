@@ -159,7 +159,7 @@ static void fastTrain(Replay& sim,const std::string& folder){
         sim.fix(miss,t,mode==0?0:mode==5?tt.until:utc,mid+(mode==6?15000:0),24,
                 mode==1?-1:1,mode==2?80:7,mode==3?field::V{3000,3000}:field::V{},mode!=4);
         assert(miss.progress(tt,t).phase==Phase::Unknown);
-        if(mode==5)assert(miss.selected.run<0);
+        assert(sameRun(miss.selected,train) && miss.service.candidates==1);
     }
     auto gga=held;sim.fix(gga,held.lastAt+5000,0,mid,0,1,7,{},false,false);
     assert(gga.progress(tt,held.lastAt+5000).phase==Phase::Unknown);

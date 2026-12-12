@@ -94,7 +94,8 @@ template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const rideb
                                  bool complete=true,bool allowSearch=true){
     header(c,typical?"Usual trains":"Matching trains");char status[64];
     if(allowSearch){outline(c,Find);c.text(314,50,24,"From / To",426);}
-    if(list.total)std::snprintf(status,sizeof(status),"%u timetable match%s%s",list.total,list.total==1?"":"es",historical?" at the last GPS fix.":" for this ride.");
+    if(selected.run>=0)std::snprintf(status,sizeof(status),"Following your selected train.");
+    else if(list.total)std::snprintf(status,sizeof(status),"%u timetable match%s%s",list.total,list.total==1?"":"es",historical?" at the last GPS fix.":" for this ride.");
     c.text(32,132,16,!complete?"Some nearby timetables are unavailable.":list.total?status:context);
     bool manual=selected.run>=0;unsigned offset=1+unsigned(manual);
     unsigned total=list.rows(manual),pick=sheet%total,first=pick/5*5;
@@ -196,7 +197,9 @@ template<class C> void drawTrip(C& c,const ridebook::RideSession& trip,const rid
     c.text(32,122,16,cardLine?(cardManual?"SELECTED TRAIN":"MEASURED STOPS"):typical?"USUAL PATTERN":trip.selected.run>=0?"SELECTED TRAIN":trip.service.run>=0 && !trip.service.confirmed?"LIKELY TRAIN":"TRAIN");char line[76]={},live[60]={},leg[66]={},matches[36];
     const char* name="";const char* detail=line;
     if(cardLine){name=cardTrain && *cardTrain?cardTrain:"Identifying train";std::snprintf(line,sizeof(line),"%.59s",cardLine);}
-    else if(!trip.started){name="Waiting for GPS";detail="Recording starts with the first GPS fix.";}
+    else if(trip.selected.run>=0 && (!trip.started || !trip.lastUtc || !tt.covers(trip.lastUtc))){
+        name=tt.label(trip.selected.run);detail="Waiting for a dated railway fix.";
+    }else if(!trip.started){name="Waiting for GPS";detail="Recording starts with the first GPS fix.";}
     else if(!tt.stations){name="Timetable unavailable";detail="Trip time and speed are still recorded.";}
     else if(!trip.lastUtc){name="Waiting for GPS date";detail="Stop times come from the receiver.";}
     else if(!tt.covers(trip.lastUtc)){name="Outside timetable dates";detail="Stop measurements continue.";}

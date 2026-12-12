@@ -11,6 +11,9 @@ public:
     void reset(){*this=TripStrip{};}
     void format(char (&out)[66],const ridebook::RideSession& s,const ridebook::Timetable& tt,uint32_t now,const ridebook::Forecast* model=nullptr,int nearby=-1){
         out[0]=0;auto ref=s.reference();bool provisional=ref.run<0 || (nearby>1 && s.selected.run<0 && !s.service.confirmed);
+        if(s.selected.run>=0 && (!s.started || !s.lastUtc || !tt.plan(ref).active(s.lastUtc) || !tt.covers(s.lastUtc))){
+            reset();std::snprintf(out,sizeof(out),"Selected: %.31s",tt.label(ref.run));return;
+        }
         if(!s.started || !s.lastUtc){reset();return;}
         if(!tt.covers(s.lastUtc)){reset();std::strcpy(out,tt.stations?"0 matches  Outside timetable dates":"Timetable unavailable");return;}
         auto p=s.freshPosition(now),query=s.pickerPosition(now);char lead[42]="";

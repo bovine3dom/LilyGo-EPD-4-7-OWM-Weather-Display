@@ -222,6 +222,34 @@ static void fusedMotion(){
     auto end=expressBank.at(fast.tt,expressRide,entry,800123);
     assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread==0 && !innovation(end,25000,6,1,0).ok);
 }
+static void riderLock(){
+    Pack p({{Local},{Express}});RideSession s;auto& tt=p.tt;
+    for(int t=0;t<=20;++t)fix(s,tt,t);
+    RunKey local{0,Date},express{1,Date};
+    assert(s.choices(tt,tick(20)).total==2 && s.useTrain(tt,local,tick(20)));
+    auto check=[&](uint32_t now){
+        auto list=s.choices(tt,now,{},express);
+        assert(sameRun(s.reference(),local) && sameRun(s.suggestion(),local));
+        assert(s.service.candidates==1 && s.coast.n==1 && sameRun(s.coast.keys[0],local));
+        assert(list.total==1 && list.n==1 && sameRun(list.items[0].key,local) && !list.includes);
+        assert(s.ranked(local,17000)==0 && s.ranked(express,0)==INT32_MAX);
+    };
+    check(tick(20));
+    // The automatic matcher would exclude this train after a missed stop.
+    for(int t=21;t<=100;++t)fix(s,tt,t);
+    assert(s.trail.passed);
+    check(tick(100));s.pause(tick(101));s.wake(tick(110),9000);check(tick(110));
+    auto previous=s;
+    assert(s.useTrain(tt,{},tick(110)) && s.selected.run<0 && sameRun(s.displayTrain(),express));
+    // A receiver clock reset and an epoch outside the pack can invalidate
+    // timing, but only the rider can revoke an identification.
+    s=previous;
+    for(auto utc:{Day+57000,Day+90000}){
+        s.fix(tt,tick(111)+utc,utc,72,6100,6100,0,6,1);check(tick(111)+utc);
+    }
+    assert(s.split(tick(112)+Day+90000,[](const RideMeter&){return true;}));
+    assert(s.selected.run<0 && !s.service.candidates);
+}
 static void timetablePrior(){
     using P=SchedulePrior;
     assert(P::density(-300)==0 && P::density(3600)==0 && P::density(0)==1);
@@ -287,6 +315,13 @@ static void jointPosition(){
     assert(fused.fades && d.n>=2 && d.paths[0].key.run==1 && d.median()==fused.point.chain);
     assert(s.reference().run<0 && s.useTrain(p.tt,express,now));
     auto pin=bank.at(p.tt,s,a,now);
+    PositionDensity only;bank.describe(p.tt,s,a,now,only);
+    assert(only.total==1 && only.n==1 && sameRun(only.paths[0].key,express));
+    assert(s.joint.n==1 && s.service.candidates==1 && s.choices(p.tt,now).total==1);
+    for(int j=0;j<=MotionLaw::Cells;++j){
+        assert(only.paths[0].x[j]==d.paths[0].x[j]);
+        assert(only.paths[0].law.at(j)==d.paths[0].law.at(j));
+    }
     // Pinning conditions on one service; its median can differ from the mixture.
     assert(pin.point.chain==d.paths[0].chain && pin.point.delay==fused.point.delay);
     for(int i=0;i<20;++i){
@@ -294,8 +329,10 @@ static void jointPosition(){
         auto unchanged=bank.at(p.tt,s,a,now);
         assert(unchanged.point.chain==pin.point.chain && unchanged.positionSpread==pin.positionSpread);
     }
-    assert(s.useTrain(p.tt,{},now) && s.displayTrain().run==1 && s.reference().run<0);
-    assert(s.compared.utc==last.utc && s.coast.rank[0]==raw.rank[0] && s.coast.rank[1]==raw.rank[1]);
+    assert(s.useTrain(p.tt,{},now));
+    bank.condition(p.tt,s,a,now,rf,map);
+    assert(s.displayTrain().run==1 && s.reference().run<0 && s.choices(p.tt,now).total==2);
+    assert(s.compared.utc==a.fix.utc && s.compared.utc>=last.utc && raw.n==s.coast.n);
     assert(s.events.n==events && s.meter.visit_count==0 && !s.meter.visit_ms);
     // A real fix supersedes the correction, and a new line drops all old distances.
     auto next=a;next.at=now+1000;next.fix.utc+=116;next.fix.chain=6800;
@@ -359,4 +396,4 @@ static void railDensity(){
     PositionDensity overlap;overlap.add({},100,50,.5f,false);overlap.add({},150,50,.5f,false);
     assert(overlap.density(125)>overlap.density(100) && overlap.density(125)>overlap.density(150));
 }
-int main(){arrivalImport();kinematics();timetablePrior();jointPosition();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}
+int main(){arrivalImport();kinematics();riderLock();jointPosition();timetablePrior();railDensity();departureEvidence();fusedMotion();sharedStops();historical();witness();dense();std::puts("Pass evidence, 6 interrupted crossings, request stops, all-candidate delay bounds, pagination and stale selection passed.");}

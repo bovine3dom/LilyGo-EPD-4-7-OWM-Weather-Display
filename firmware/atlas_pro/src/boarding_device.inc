@@ -48,9 +48,8 @@ void boardingInput(badge::Target target,uint32_t now){
             seat={};
             if(!same){trip.changeLine();motion={};live={};radioTrack={};}
             if(!same || (anchor.fix.utc<row.observed && now-anchor.at>3000))anchor={};
-            through.n=0;trip.selected=row.key;++trip.revision;trip.hint=row;
+            trip.pin(row.key,row);
             trip.hint.utcMs=badge::clockUs()/1000;trip.hint.at=millis();
-            trip.joint.n=0;
             if(radioTrack.line()==row.line)ridebook::RailFusion::condition(timetable,trip,anchor,now,radioTrack,portals);
             railFusion.reset();strip.reset();probe.report(now);
             junctionCount=-1;contender={};lineVotes=0;pendingLine=-3;detached=false;
