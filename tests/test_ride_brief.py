@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from test_flight_report import row
 from test_acquisition import BOOT, UTC, sample, rf
-from ride_brief import brief, bundle, latest
+from ride_brief import brief, bundle, channel_report, latest
+from test_raw_gnss import chunks, rxm
 
 
 def marker(boot, x=12345):
@@ -24,6 +25,34 @@ def image():
 
 
 class Brief(unittest.TestCase):
+    def test_measurements_are_separate_from_channel_flags(self):
+        blob = sample(0)
+        self.assertEqual(channel_report(blob)['numeric_gps_ranges'], 0)
+        packets = [rxm(True), rxm(True, (1, 1, 3)), rxm(True, pr=float('nan')), rxm(True, (1, 55))]
+        for i, raw in enumerate(packets):
+            blob += chunks('ranges',raw,ms=2000+i*1000,tag=i+1)[:-80]
+        result = channel_report(blob)
+        self.assertEqual(result['raw_range_frames'], 4)
+        self.assertEqual(result['numeric_gps_ranges'], 4)
+        self.assertEqual(result['two_numeric_gps_frames'], 1)
+        self.assertEqual(result['geometry_frames'], 0)
+        self.assertEqual(result['residuals']['gps:held']['flagged_channels'], 1)
+
+    def test_stationary_window_keeps_outliers_but_excludes_morning(self):
+        start = 10800
+        blob = marker(BOOT)+rf(start*1000)+sample(start*1000+100)
+        blob += row(1, start*1000+900, boot=BOOT, x_m=1234, y_m=-300, measured_dmps=91)
+        blob += rf(start*1000+10000)+row(14,start*1000+15000,boot=BOOT,systems=1)
+        blob += row(1,25200000,boot=BOOT,measured_dmps=445)+sample(25200000)
+        result = channel_report(blob,still=(start,25200))
+        self.assertEqual(result['requested_s'], 14400)
+        self.assertEqual(result['stationary']['speed_mps']['maximum'], 9.1)
+        self.assertEqual(result['stationary']['observed_s'], 10)
+        self.assertEqual(result['battery_windows'], 1)
+        self.assertEqual(result['residuals']['gps:held']['reports'], 1)
+        with self.assertRaises(ValueError):
+            channel_report(blob+row(2,start*1000,boot=123456),still=(start,25200))
+
     def test_select_latest_build(self):
         blob = marker(5,78)+row(1,700,boot=5)+marker(6)+row(1,800,boot=6)+marker(7)
         self.assertEqual(latest(blob,image()),2)
@@ -70,6 +99,11 @@ class Brief(unittest.TestCase):
             self.assertEqual(parsed,brief(blob))
             self.assertTrue(parsed['longest'][0]['clock_candidate'])
             self.assertEqual(parsed['solution_states'],{'held':3})
+            for mode in (['--channels'], ['--still', '0', '120']):
+                compact = subprocess.check_output([sys.executable,'-I','-S',script,capture,*mode],cwd=root)
+                self.assertEqual(json.loads(compact),channel_report(blob,still=(0,120) if len(mode)>1 else None))
+                self.assertLessEqual(len(compact),8192)
+                self.assertNotIn(b'1234567',compact)
             self.assertLessEqual(len(result),8192)
             for key in (b'payload',b'1234567',b'boot_id',b'utc',b'firmware.bin'):
                 self.assertNotIn(key,result)

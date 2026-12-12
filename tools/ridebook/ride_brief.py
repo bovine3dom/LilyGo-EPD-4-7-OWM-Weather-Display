@@ -9,7 +9,9 @@ import struct
 import zipfile
 
 from acquisition import clock_check, load, nav, packets, radio, segments
+from channel_residuals import ResidualAudit
 from decode_flight import ROW, slots
+from flight_report import stationary
 from endurance_report import report as power
 from shadow_report import report as shadows
 from sky_trace import channel_stats, device
@@ -17,7 +19,7 @@ from sky_trace import channel_stats, device
 
 def bundle(path):
     """Package the read-only, standard-library analysis code. Include only the named source files."""
-    names = ('acquisition','card_ride','decode_flight','endurance_report','flight_report','nav_health',
+    names = ('acquisition','card_ride','channel_residuals','decode_flight','endurance_report','flight_report','nav_health',
              'rail_shadows','raw_gnss','shadow_report','sky_trace','tunnel_windows','ride_brief')
     root = Path(__file__).parent
     with zipfile.ZipFile(path,'x') as out:
@@ -89,6 +91,42 @@ def brief(data, first=0):
                          vehicles=channel_stats(runs)))
 
 
+def channel_report(data, first=0, still=None):
+    """Select by badge ticks, independent of GPS lock, speed and marker drift."""
+    if len(data) % ROW.size or not 0 <= first <= len(data)//ROW.size:
+        raise ValueError('check the 80-byte slot boundary')
+    data = data[first*ROW.size:]
+    out = {}
+    if still:
+        start, end = still
+        out['stationary'] = stationary(data, start, end)
+        # Exclude each packet outside the window. Keep damaged slots as
+        # boundaries so a torn frame cannot join otherwise disconnected runs.
+        kept = bytearray()
+        battery = sleeps = 0
+        for i, r in enumerate(slots(data)):
+            if r is None:
+                if kept:
+                    kept.extend(bytes(ROW.size))
+            elif start*1000 <= r.ms < end*1000:
+                kept.extend(data[i*ROW.size:(i+1)*ROW.size])
+                battery += r.kind == 14 and r.systems == 1
+                sleeps += r.kind == 13
+        data = bytes(kept)
+        out.update(requested_s=end-start, battery_windows=battery, sleeps=sleeps)
+    audit, counts = ResidualAudit(), Counter()
+    for s in segments(data):
+        epochs, c = packets(s)
+        audit.visit(epochs)
+        counts.update(c)
+    out.update(residuals=audit.summary(), raw_range_frames=counts['ranges_frames'],
+               numeric_gps_ranges=counts['numeric_gps_ranges'], two_numeric_gps_frames=counts['two_numeric_gps_frames'],
+               geometry_frames=counts['sv-before_frames']+counts['sv-after_frames'],
+               damaged_slots=sum(r is None for r in slots(data)),
+               errors={k: counts[k] for k in ('unknown_layouts','incomplete_frames','duplicate_parts','invalid_fragments')})
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture',nargs='?',type=Path,help='local .ride file or one FIELDLOG session')
@@ -96,9 +134,13 @@ def main():
     select.add_argument('--app',type=Path,help='select the latest run of the recording application')
     select.add_argument('--from-slot',type=int,default=0)
     select.add_argument('--bundle',type=Path,help='write a new offline Python archive')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--channels',action='store_true',help='check for distances and repeated satellite residuals')
+    mode.add_argument('--still',type=int,nargs=2,metavar=('START','END'),
+                      help='check channels and stationary drift in seconds since boot, including START only')
     a = parser.parse_args()
     if a.bundle:
-        if a.capture:
+        if a.capture or a.channels or a.still:
             parser.error('run the bundle step separately')
         bundle(a.bundle)
         return
@@ -106,7 +148,11 @@ def main():
         parser.error('select a ride')
     data = load(a.capture)
     first = latest(data,a.app.read_bytes()) if a.app else a.from_slot
-    output = json.dumps(brief(data,first),allow_nan=False,separators=(',',':'))
+    try:
+        result = channel_report(data, first, a.still) if a.channels or a.still else brief(data, first)
+    except ValueError as error:
+        parser.error(str(error))
+    output = json.dumps(result,allow_nan=False,separators=(',',':'))
     if len(output)+1 > 8192:
         parser.error('select a shorter recording')
     print(output)

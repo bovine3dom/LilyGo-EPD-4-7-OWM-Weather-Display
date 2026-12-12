@@ -14,7 +14,7 @@ from card_ride import collect
 from decode_flight import ROW, slots
 from nav_health import Window
 from rail_shadows import Detector, report as level
-from raw_gnss import GPS_EPOCH, WEEK, parse, tick_delta, time_tag
+from raw_gnss import GPS_EPOCH, WEEK, parse, tick_delta, time_tag, unique
 
 
 STATES = ('invalid', 'input', 'coarse', 'held', 'projected', 'quick', '2D', '3D', 'combined')
@@ -127,6 +127,16 @@ def packets(segment):
         for part, items in group.packets.items():
             if part in ('ranges', 'sv-before', 'sv-after'):
                 counts[part + '_frames'] += sum(p['data'] is not None for p in items)
+            if part == 'ranges':
+                # Count numeric fields, including unsolicited measurement frames.
+                # Time, geometry and clock checks belong to the separate range solver.
+                for packet in items:
+                    if packet['data'] is not None:
+                        numeric = sum(1 for (system, sv), sat in unique(packet['data']['satellites']).items()
+                                      if sat and system == 0 and 1 <= sv <= 32 and sat['tracking'] & 1
+                                      and 1e6 < sat['pseudorange_m'] < 1e8)
+                        counts['numeric_gps_ranges'] += numeric
+                        counts['two_numeric_gps_frames'] += numeric >= 2
             if part not in ('sol', 'clock', *SYSTEMS):
                 continue
             for packet in items:

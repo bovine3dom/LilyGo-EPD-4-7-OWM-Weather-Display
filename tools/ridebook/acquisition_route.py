@@ -10,6 +10,7 @@ from math import ceil, floor, isfinite
 from pathlib import Path
 
 from acquisition import clock_check, load, packets, radio, rf_level, segments
+from channel_residuals import ResidualAudit
 from shadow_match import Candidate, Clock, field_lines, rank
 from tunnel_windows import ROOT, SURFACE, TUNNEL, UNKNOWN
 
@@ -136,7 +137,10 @@ def analyze(plans, segment, departure=None, service=None, delay=0, guard=30, ter
                 raise ValueError('scheduled passage and tentative clock do not overlap')
         item = dict(pattern=i, free_fit=offsets(events, plan))
         if offset is not None:
-            item.update(assumed_departure_s=round(offset, 1), reception=compare(segment, plan, offset, guard))
+            audit = ResidualAudit()
+            audit.visit(epochs, plan, offset)
+            item.update(assumed_departure_s=round(offset, 1), reception=compare(segment, plan, offset, guard),
+                        residuals=audit.summary())
             if terrain is not None:
                 from gnss_skyline import compare_sky
                 item['sky'] = compare_sky(terrain, plan, epochs, offset, guard)
