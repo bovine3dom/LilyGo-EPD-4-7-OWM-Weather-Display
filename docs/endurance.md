@@ -22,7 +22,7 @@ The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projec
 
 ## Check the prototype
 
-The field candidate `7138034` includes the normal GNSS survey and SD recorder. The 6,522,880-byte application fits in the existing slot. The VM verified the 104,764-byte patch against the installed application. The card, terrain and ride partitions keep their data during the app-only upgrade. Physical panel and power checks follow at reconnection.
+On 12 December the laptop verified field build `7138034` and then the [standby update](field-power.md#overnight-discharge-12-december-2026) `06c804f`. The second application uses 6,523,104 bytes. The two patches used 104,764 and 48,296 bytes. Both retain all eleven embedded field data sets. The live map started and the badge verified its first write on the card. Use the checks below for the battery test.
 
 An eight-hour host replay included eight simulated tunnel exits, running legs and platform stops. The policy reacquired at all eight exits. It requested 2,760 map updates, including 2,488 with the receiver off. The simulated receiver was off for 25,841 of 28,800 seconds (89.7%). The replay advances directly to a deadline during a receiver-off interval. It assigns zero time to panel work and wake overhead.
 
