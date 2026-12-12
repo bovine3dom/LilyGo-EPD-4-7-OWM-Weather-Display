@@ -7,11 +7,12 @@ namespace badge {
 // This description belongs to the last complete frame. Input never consults a page under construction.
 struct HitPage {
     View view=View::Sources;unsigned sheet=0,rows=0;uint32_t edition=0;Choice focus=Choice::Rail;
-    bool extra=false,canDrag=false,manual=false,testing=false,canStart=false,canOff=false;
+    bool extra=false,canDrag=false,manual=false,testing=false,canStart=false,canOff=false,allowSearch=true;
     Target at(Point p)const{
         if(testing)return TestStop.hit(p.x,p.y)?Target{Tap::TestStop}:Target{};
         if(canDrag && manual && Locate.hit(p.x,p.y))return {Tap::Follow};
         auto t=hit(view,p.x,p.y,sheet,rows,extra);
+        if(t.tap==Tap::Find && !allowSearch)return {};
         if((t.tap==Tap::PowerOff && !canOff) || ((t.tap==Tap::TestAwake || t.tap==Tap::TestSleep) && !canStart))return {};
         return t;
     }

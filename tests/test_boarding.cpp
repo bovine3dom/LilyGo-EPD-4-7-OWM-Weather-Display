@@ -42,7 +42,8 @@ int main(int argc,char** argv){
     scan(find("zurich hb"),find("chur"),dep);assert(menu.n);
     scan(find("genova piazza"),find("ventimiglia"),dep+86400);assert(menu.n);
     assert(!strcmp(menu.name(find("genova")),"Genova Piazza Principe"));
-    scan(eng,luzern,dep-1500);assert(menu.n && menu.rows[0].dep==dep);
+    scan(eng,luzern,dep+35*60);assert(menu.n && menu.rows[0].dep==dep);
+    for(unsigned i=0;i<menu.n;++i)assert(menu.rows[i].arr+3600>=dep+35*60);
     auto interlaken=find("interlaken ost");
     scan(luzern,interlaken,dep+64*60-120);
     assert(menu.n && !strcmp(menu.rows[0].train,"LIX 2930"));

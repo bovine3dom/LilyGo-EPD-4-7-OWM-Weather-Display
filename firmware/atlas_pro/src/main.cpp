@@ -555,7 +555,7 @@ void scanTrains(uint32_t now,unsigned& sheet,bool first=false){
 }
 bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     const int cur=regions.active();auto key=train.key;
-    if(key.run<0){if(!manual)return false;through.n=0;++trip.revision;bool ok=trip.useTrain(timetable,key,now);flightEvent(now,4);return ok;}
+    if(key.run<0){if(!manual)return false;boardingChoice={};through.n=0;++trip.revision;bool ok=trip.useTrain(timetable,key,now);flightEvent(now,4);return ok;}
     if(train.line==cur && manual && trip.useTrain(timetable,key,now)){through.n=0;flightEvent(now,4);return true;}
     badge::FieldTrips::Table scratch;const ridebook::Timetable* tt=&timetable;
     if(train.line!=cur){if(!regions.inspect(train.line,scratch,yearStart,size_t(yearEnd-yearStart)))return false;tt=&scratch.tt;}
@@ -882,6 +882,7 @@ void gps(uint32_t now){
 }
 badge::HitPage hitPage(){
     badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;
+    p.allowSearch=!replay.active() && !cardPicker;
     if(badge::searchView(view))p.rows=stationSearch.count(view);
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
     p.extra=twoRows;p.canDrag=badge::mapView(p.view) && swiss.ready() && current>=0;p.manual=detached && manualView==view;
@@ -930,7 +931,7 @@ void show(uint32_t now){
             badge::drawTrains(ink,timetable,picker.list,nav.sheet,picker.pinned,
                 !timetable.stations?"Timetable unavailable.":trip.lastUtc && !timetable.covers(trip.lastUtc)?"Outside timetable dates.":
                 picker.available?"No service fits the ride log yet.":"Waiting for a dated GPS fix on the railway.",badge::mapView(pickerParent),!picker.fresh,picker.typical,ends,
-                [](ridebook::RunKey k,const char*& name){auto r=picker.ink(k);name=r.title;return r.route;},picker.complete);
+                [](ridebook::RunKey k,const char*& name){auto r=picker.ink(k);name=r.title;return r.route;},picker.complete,!replay.active());
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
         else if(view==View::Confirm){

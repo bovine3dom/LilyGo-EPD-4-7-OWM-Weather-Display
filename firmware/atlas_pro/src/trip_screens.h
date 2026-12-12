@@ -90,9 +90,9 @@ inline void scheduleClock(char (&out)[12],uint32_t seconds){
 template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const ridebook::TrainList& list,
                                  unsigned sheet,ridebook::RunKey selected,const char* context,bool fromMap=false,bool historical=false,bool typical=false,
                                  const ridebook::PickerEnds& ends=ridebook::PickerEnds{},ridebook::PickerRoute (*lookup)(ridebook::RunKey,const char*&)=nullptr,
-                                 bool complete=true){
+                                 bool complete=true,bool allowSearch=true){
     header(c,typical?"Usual trains":"Matching trains");char status[64];
-    outline(c,Find);c.text(314,50,24,"From / To",426);
+    if(allowSearch){outline(c,Find);c.text(314,50,24,"From / To",426);}
     if(list.total)std::snprintf(status,sizeof(status),"%u timetable match%s%s",list.total,list.total==1?"":"es",historical?" at the last GPS fix.":" for this ride.");
     c.text(32,132,16,!complete?"Some nearby timetables are unavailable.":list.total?status:context);
     bool manual=selected.run>=0;unsigned offset=1+unsigned(manual);

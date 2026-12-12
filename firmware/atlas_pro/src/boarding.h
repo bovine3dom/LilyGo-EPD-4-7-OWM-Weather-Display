@@ -64,7 +64,11 @@ class Directory {
         return x.id==y.id || a*a+b*b<=350.f*350.f;
     }
     void offer(Departure row,uint32_t now){
-        auto score=[&](const Departure& d){return std::abs(int32_t(d.dep-now));};
+        // A departure is useful for the whole ride. Keep imminent trains and late arrivals within reach.
+        auto score=[&](const Departure& d){
+            if(now<=d.dep)return d.dep-now;
+            return (now-d.dep)/3+(now>d.arr?1800+now-d.arr:0);
+        };
         unsigned i=0;
         for(;i<n;++i){auto& old=rows[i];
             if(old.dep==row.dep && old.arr==row.arr && old.to==row.to && !strcmp(row.train,old.train))return;
@@ -85,7 +89,7 @@ class Directory {
                 if(!src[&p.stop(i)-tt.anchors] || (p.flags(i)&2) || p.dep(i)<from || p.dep(i)>until)continue;
                 unsigned last=i;
                 for(unsigned j=i+1;j<p.n;++j){
-                    if(p.flags(j)&2)continue;
+                    if((p.flags(j)&2) || p.arr(j)+3600<now)continue;
                     unsigned k=dest[&p.stop(j)-tt.anchors];if(k==Count || k==start)continue;
                     reaches[k]=true;
                     if(end==Count || near(point(k),point(end))){last=j;if(end!=Count)break;}

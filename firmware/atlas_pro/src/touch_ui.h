@@ -44,8 +44,8 @@ inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoR
     if(searchView(v)){
         if(v==View::Alight && Find.hit(x,y))return {Tap::Any};
         if(v!=View::SetClock){
-            if(Prev.hit(x,y))return {Tap::Prev};
-            if(Next.hit(x,y))return {Tap::Next};
+            if(sheet && Prev.hit(x,y))return {Tap::Prev};
+            if(sheet+Results<trainRows && Next.hit(x,y))return {Tap::Next};
             for(unsigned i=0;i<Results && sheet+i<trainRows;++i)if(resultRow(v,i).hit(x,y))return {Tap::Result,i};
         }
         if(v!=View::Departures)for(unsigned i=0;i<(v==View::SetClock?12u:28u);++i)
