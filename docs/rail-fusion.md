@@ -215,6 +215,8 @@ The [builder](../tools/ridebook/pack_limits.py) matches pairs of track vertices.
 
 The [field check](../tests/test_line_limits.cpp) sampled 2,340 distinct timed legs for 12–13 December 2026, including 1,146 in reverse. Positions changed by more than 10 m on 903 legs. The calculated running time exceeded the timetable by more than one second on 265 legs. Treat these differences as model conflicts. Check the actual route, speed tags and stop times before you infer a real delay. The SD-only rail tracker uses separate data.
 
+For example, IC1 704 on 12 December has 1,560 seconds from Olten to Bern. The fast line fits this time. The quickest run on the local line takes 1,922 seconds in the same model. Both records have the same station IDs and UTC times. Use the difference to check the choice of path. The current estimator applies line speeds within the active section. A future route selector can compare this evidence across sections.
+
 ### Compare forecast horizons
 
 The [offline masked replay](offline-flight.md#hide-gps-to-test-a-longer-prediction) freezes the service, timetable, observations and forecasts at the start of each interval. The scored error is the distance from the predicted map point to the returning raw GPS observation. It can expose a wrong branch. A return outside a timetable path still contributes an error.
