@@ -28,7 +28,7 @@ Sum over discrete alternatives. A screen refresh only advances time. Sum the wei
 The badge uses a bounded approximation:
 
 1. The [clock filter](../tools/ridebook/rail_clock.hpp) reads retained events and passages in time order. Two error scales cover routine noise and an occasional poor passage estimate. The filter keeps the mean, variance and log likelihood. Multiply this likelihood by the [timetable prior](../tools/ridebook/run_plan.hpp) once. The integral gives the weight of the train. Divide by the integral to get its delay distribution.
-2. The [motion model](../tools/ridebook/rail_kinematics.hpp) carries the accepted track filter's position variance, speed variance and cross covariance. The speed error loses correlation over 45 seconds. Integrate the speed error to get distance error. Bound each path in the measured direction. Use maximum rates of 1.0 m/s² for acceleration and 1.1 m/s² for service braking. The upper speed limit of 100 m/s applies to all onboard sections. Individual line limits are available in the [offline model](gnss-acquisition.md#compare-two-running-clocks).
+2. The [motion model](../tools/ridebook/rail_kinematics.hpp) carries the accepted track filter's position variance, speed variance and cross covariance. The speed error loses correlation over 45 seconds. Integrate the speed error to get distance error. Bound each path in the measured direction. Use maximum rates of 1.0 m/s² for acceleration and 1.1 m/s² for service braking. Apply the [line speed](#use-the-line-speed) in the direction of travel. Use 100 m/s as the upper bound for the model.
 3. The [rail filter](../tools/ridebook/rail_fusion.hpp) retains up to 16 runs and two initial departure phases per run. Each phase has 24 probability cells. The measured position sets the initial spread. Use the delay quantiles for the additional spread during travel. A path with an earlier arrival can wait longer at a platform. Project the cell boundaries through the calls with the same UTC. Probability is uniform in distance within each projected cell. Coincident boundaries put the entire cell at one point. This represents a station stop.
 4. An [observed radio fade](../tools/ridebook/portal_factor.hpp) or a [sky observation](../tools/ridebook/rail_view.hpp) changes the cell weights. The sum of the updated weights gives the likelihood of each phase. Sum those likelihoods with the phase probabilities to update the service. A longer trace of the same incomplete fade replaces the provisional update. A completed fade contributes once. At the next rail fix, keep its service evidence and start the motion cells at the new measurement.
 
@@ -195,7 +195,25 @@ On battery, the badge keeps the last 32 returns after gaps longer than ten secon
 
 In the [masked IR26 replay](../tests/test_route_estimate.cpp), the last minute of synthetic fixes before a five-minute gap measured 29 km/h. The published Göschenen–Airolo running average is 95 km/h. The estimate rose to **47 km/h at 30 seconds** and **102 km/h at two minutes**. Two simulated journeys had the same history at entry. On one, the restriction ended after 45 seconds. On the other, it continued throughout the gap. After five minutes, the second train was **4.91 km behind** the prediction. Its returning speed was **3.9 estimated standard deviations slower** than predicted.
 
-The recorded IR26 signal loss at the Gotthard summit lasted **571–591 seconds**. Start at the mapped entrance with unknown speed. Uniform motion gave **572 seconds** to the exit. The new running curve gives **531 seconds**, at least 40 seconds early. The model puts the probability of passing the exit by 571 seconds at 82%. At 591 seconds, it gives 91%. These results depend on the assumed entrance position. Use independent rides to check the timing and probability estimates.
+The recorded IR26 signal loss at the Gotthard summit lasted **571–591 seconds**. Start at the mapped entrance with unknown speed. Uniform motion gave **572 seconds** to the exit. Both the original running curve and the curve with line speeds give **531 seconds**, at least 40 seconds early. The model puts the probability of passing the exit by 571 seconds at 82%. At 591 seconds, it gives 91%. These results depend on the assumed entrance position. Use independent rides to check the timing and probability estimates.
+
+### Use the line speed
+
+The [speed sheet](../firmware/atlas_pro/speeds.bin) covers the 25 field lines and Zürich–Chur. It gives a limit in both directions for 1,698.5 of 1,715.2 route km. This sum includes shared track. The two limits differ on 33.5 km. For example, a 5.34 km section near Engelberg has a limit of 40 km/h in one direction and 45 km/h in the other.
+
+Use the same local OSM extracts as the map build. Set `CACHE` to the field build directory. Use the field Python environment. Run this command from the project root after you build `book.bin` and `travel.bin`:
+
+```sh
+OSMIUM_POOL_THREADS=1 python3 tools/ridebook/pack_limits.py "$CACHE" firmware/atlas_pro/speeds.bin
+```
+
+The [builder](../tools/ridebook/pack_limits.py) matches pairs of track vertices. It uses the original OSM nodes for Zürich–Chur and the simplified field graph for the other lines. It reads numeric [railway speed tags](https://wiki.openstreetmap.org/wiki/OpenRailwayMap/Tagging), converts mph to km/h and reverses the directions when necessary. A zero value means unknown. The badge checks the pilot path and journey book checksums at boot. Look for `RIDE speed limits lines=26` on USB.
+
+1. At boot, [calculate the speed envelope](../tools/ridebook/line_limits.hpp) in each direction. Work backwards from each reduction to find the start of braking. Work forwards to limit acceleration after each increase.
+2. Use the lower of the train speed and the line envelope at each position. For constant acceleration, squared speed changes linearly with distance. Split the curves at each intersection. Each piece takes `2 × distance / (entry speed + exit speed)` seconds.
+3. Fit the cruise speed to the running time on the available track. Keep the extra time when the fastest feasible run exceeds the timetable. Apply the same envelope to measured restarts and to the short coast before a service match. A fresh GPS fix still supplies the observation.
+
+The [field check](../tests/test_line_limits.cpp) sampled 2,340 distinct timed legs for 12–13 December 2026, including 1,146 in reverse. Positions changed by more than 10 m on 903 legs. The calculated running time exceeded the timetable by more than one second on 265 legs. Treat these differences as model conflicts. Check the actual route, speed tags and stop times before you infer a real delay. The SD-only rail tracker uses separate data.
 
 ### Compare forecast horizons
 
