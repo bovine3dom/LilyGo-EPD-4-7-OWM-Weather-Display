@@ -100,6 +100,8 @@ The main task failed the mutex owner check in `xQueueGenericSend` at `queue.c:83
 
 The [power driver](../firmware/common/h752_charge.h) now uses the ESP32 I²C bus lock and private buffers. A register read uses one combined write and read. The driver checks the result and byte count. Panel control keeps its own Wire transaction state. To check a build on USB, compare successive `CHARGE`, `RF` and `POWER` rows. Check the voltage, battery percentage, panel frame counter and uptime. Use another long run to measure reliability.
 
+The first check with `8d4c3d6` lasted 780 seconds. All 157 battery polls reported USB power and clear fault registers. The current ranged from +377 to +393 mA. The gauge went from 54% to 60%. The panel counter reached 2,888 in the same boot. The earlier failure occurred several hours into a run.
+
 ## Measure card activity on a ride
 
 The [H752-01 schematic, sheet 2](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf) connects the card socket to VDD3V3. The processor uses the same rail. Firmware can deselect the card, stop SPI and group accesses. Supply isolation requires a hardware change. The 122.2 mA reading above applies to the complete sleeping badge. The isolated card current is unknown.

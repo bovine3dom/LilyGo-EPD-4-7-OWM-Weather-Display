@@ -266,7 +266,7 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 100 -- sh -ec '
 
 **13 December 2026, 300-second step:** The host checked 11,196 entries. The boarding test gave 795,112 predictions and 190,625 departure checks. The loss test gave 328,751 predictions and 36,311 departure checks. Both passed all four checks. At the end of 758 entries the zero-minute prediction was more than 1 km short. These include alternate paths for the same service. All entries on the three Gotthard sections, Ticino, Milano, Giovi, Ponente and Côte d’Azur finished within 1 km. A second check compared the same leg 60 seconds after a synthetic fix. In 3,825 of 53,944 cases the median differed by more than 100 m from the original profile. The baseline starts a new transition towards cruising speed. This can change the acceleration even when the observation agrees with the departure curve.
 
-The host trial on branch `experiment/hold-departure-ramp` (`1aafbcf`) keeps the departure acceleration when the speed agrees. For a speed difference `dv` in m/s it blends the two transition times. The weight on the departure curve is `1 / (1 + (dv / 2)²)`. This test uses one speed measurement. When a measured pace is available, the trial keeps the existing pace model.
+The field app `8d4c3d6` and the European app `f97bb89` include the change from host trial `1aafbcf`. It keeps the departure acceleration when the speed agrees. For a speed difference `dv` in m/s it blends the two transition times. The weight on the departure curve is `1 / (1 + (dv / 2)²)`. This test uses one speed measurement. When a measured pace is available, the badge uses the pace model.
 
 | 300-second step | Baseline | Host trial |
 | --- | ---: | ---: |
