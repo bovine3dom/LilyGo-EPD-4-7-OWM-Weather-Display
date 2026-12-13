@@ -105,6 +105,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             // earlier and wait longer. Only a measured exit can start the
             // already-departed alternative before a published departure.
             remaining=std::max(remaining,departureRule(q,i).remaining(origin,used));
+            if(firstLeg)remaining=std::max(remaining,traffic.seconds);
             // Only future passenger calls can incur a new wait. Keep a
             // measured position or a rider's boarding interval intact.
             if(!firstLeg && meet.exposure)

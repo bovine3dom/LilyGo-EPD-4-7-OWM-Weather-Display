@@ -61,6 +61,7 @@ struct MotionNoise {
     SignalStrip signals{};const MeetService* meets=nullptr;
     SpeedMemory memory{};
     float clearanceScale=1;
+    float observedStand=0;
 };
 // One conditional distribution per dated train and departure phase.
 // The motion coordinate z is shared across observations on a trajectory.
@@ -72,7 +73,7 @@ class RailFusion {
         const MeetService* meets=nullptr;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
-        float releaseCov=0;
+        float releaseCov=0,overrun=0;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
             return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
@@ -193,9 +194,19 @@ class RailFusion {
         }
         m.lag.integrate(&m.clock);
         m.departure=m.lag.departure;
+        // A measured stand can outlast the planned dwell. Early
+        // arrivals can wait for the public departure without disruption.
+        m.overrun=noise.observedStand;
         bool open=!m.departure.held() && m.lag.platform.call<0 && a.mps>=0 && a.mps<18 && !a.station && !a.fix.stationOnly;
         for(unsigned i=0;i<q.n;++i){
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)open=false;
+            if(m.overrun>0 && !(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=315){
+                float late=float(int64_t(a.fix.utc)-departureRule(q,i).utc);
+                // Nearby stop references can overlap. Allow the longer
+                // planned dwell once, rather than adding the two dwells.
+                float excess=noise.observedStand-dwell(q,i);
+                m.overrun=std::max(0.f,std::min({m.overrun,excess,late}));
+            }
             if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
                 float limit=q.ceiling(a.fix.chain);
                 m.leg=i-1;m.reference=q.profile(i-1);
@@ -288,18 +299,22 @@ class RailFusion {
         int stop=m.lag.platform.call;
         bool waitHere=stop>=0 || m.departure.held()!=alternate;
         float rate=std::clamp(1+progress*move.rate,.02f,3.f),offset=waitHere?0:z*a.sigma;
+        float hold=remainingHold(m.overrun,z);
         Forecast f;
         if(stop>=0){
+            if(hold>0)lag=std::max(lag,float(a.fix.utc-q.dep(stop))+hold);
             f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true,false,meet);
         }else if(waitHere && m.stay>=0){
             // The arrival time is uncertain. Draw the remaining dwell
             // and the clearance time on this same motion quantile.
             float p=std::max(.00001f,MotionLaw::percentile(z));
             float release=float(a.fix.utc-q.dep(m.departure.call))+(1-p)*m.stay-90*logf(p);
+            if(hold>0)release=std::max(release,float(a.fix.utc-q.dep(m.departure.call))+hold);
             f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true,false,meet);
         }else{
             bool open=m.traffic.slow>0 && !waitHere;
             auto phase=open?m.traffic.phase(z):TrafficPhase{};
+            if(hold>phase.seconds)phase={hold,true};
             f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,&m.reference,m.target,phase,move.memory);
         }
         if(f.ok){

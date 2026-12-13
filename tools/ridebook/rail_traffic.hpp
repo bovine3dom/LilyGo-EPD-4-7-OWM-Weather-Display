@@ -44,6 +44,31 @@ struct TrafficHistory {
         return std::min(1.f,weight*.25f);
     }
 };
+// Estimate the duration of a stand from raw positions and speeds.
+// Keep the start fixed so that a walk cannot drag the cluster along.
+struct ObservedStand {
+    uint32_t first=0,last=0;
+    float x=0,y=0;
+    void observe(uint32_t utc,float v,float east,float north,bool bridge=false){
+        float dx=east-x,dy=north-y;
+        if(!utc || utc-last>(bridge?180:6) || dx*dx+dy*dy>30*30)first=0;
+        // Test an isolated spike as missing evidence until a slow
+        // fix returns to the *same* cluster. Time alone adds no data.
+        if(!(v>=0 && v<2)){if(!bridge)first=0;return;}
+        if(!first){first=utc;x=east;y=north;}
+        last=utc;
+    }
+    float duration(uint32_t utc)const{return first && utc==last?float(last-first):0;}
+};
+// A possible additional hold is already in progress. A latent
+// exponential clearance rate with Gamma(2, 1 s) prior gives survival
+// P(T>t+u | T>t) = ((1+t)/(1+t+u))^2. Draw the residual from the
+// existing trajectory quantile. The modelling unit here is seconds.
+inline float remainingHold(float elapsed,float z){
+    if(!(elapsed>0))return 0;
+    float p=std::max(.00001f,MotionLaw::percentile(z));
+    return (1+elapsed)*(1/sqrtf(p)-1);
+}
 // One sampled clearance budget per trajectory. Opposing timetable
 // occupation describes potential contention, not another observation.
 struct MeetHold {

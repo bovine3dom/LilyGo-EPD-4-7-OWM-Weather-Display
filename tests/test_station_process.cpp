@@ -22,6 +22,24 @@ void dwell(){
         assert(q.publishedArr(k)-q.arr(k)==(k==1?30:k==2?20:0));
     }
 }
+void stands(){
+    ObservedStand continuous,cluster;
+    auto sample=[&](uint32_t t,float v,float x){
+        continuous.observe(t,v,x,0);
+        cluster.observe(t,v,x,0,true);
+    };
+    sample(zero,0,0);sample(zero+4,0,4);
+    assert(cluster.duration(zero+4)==4 && continuous.duration(zero+4)==4);
+    assert(!cluster.duration(zero+60)); // no observed return yet
+    sample(zero+60,0,5);assert(cluster.duration(zero+60)==60 && !continuous.duration(zero+60));
+    sample(zero+61,5,8);assert(!cluster.duration(zero+61));
+    sample(zero+63,0,15);assert(cluster.duration(zero+63)==63);
+    sample(zero+65,0,32);assert(!cluster.duration(zero+65));
+    sample(zero+246,0,34);assert(!cluster.duration(zero+246));
+    assert(!remainingHold(0,0));
+    assert(fabsf(remainingHold(99,0)-100*(sqrtf(2)-1))<.001f);
+    assert(remainingHold(99,-1)>remainingHold(99,0) && remainingHold(99,1)<remainingHold(99,0));
+}
 void test(int dir){
     Timetable tt;
     DatedCall stops[]={{zero,zero,0,"A"},{zero+3600,zero+3720,0,"B"},{zero+4020,zero+4020,0,"C"}};
@@ -34,6 +52,21 @@ void test(int dir){
         h.delay=band;h.lag=band.quantile(.5f);
         RideSession s;s.pin(key,h);return s;
     };
+    // A measured pause longer than the planned dwell changes only
+    // the release law. Arrival time and the measured visit stay intact.
+    {
+        RideSession s;s.pin(key);s.started=true;
+        float x=tt.anchors[1].chain;
+        TunnelAnchor fix{{zero+4200,x,dir,0,6,0},tick,2,0,0,6};
+        MotionNoise noise;noise.observedStand=600;
+        RailFusion ordinary,held(noise);
+        auto now=tick+120000;
+        auto free=ordinary.query(tt,s,fix,now),waiting=held.query(tt,s,fix,now);
+        assert(free.valid() && waiting.valid() && !free.estimate.point.platform);
+        assert(waiting.estimate.point.platform && waiting.density->atom(x)>.5f && waiting.density->atom(x)<1);
+        assert(!held.at(tt,s,fix,tick+260000).point.platform);
+        assert(!s.events.n && !s.meter.visit_count);
+    }
     auto ride=pin(zero-1800,Relation::Here,DelayBand::choose(0));
     RailFusion model;
     auto read=[&](uint32_t seconds){
@@ -102,4 +135,4 @@ void test(int dir){
     }
 }
 }
-int main(){dwell();test(1);test(-1);}
+int main(){dwell();stands();test(1);test(-1);}

@@ -55,6 +55,7 @@ struct Trial {
     float gpsScale=1;
     bool trafficHistory=true,signals=false;
     Meetings meetings=Meetings::Off;
+    enum Hold {Fixed,Continuous,Cluster} hold=Fixed;
 };
 constexpr MotionNoise memoryTrial(float speed,float pace,float clearance=1,float noise=.18f){
     MotionNoise n;
@@ -78,7 +79,10 @@ inline constexpr Trial trials[]={
     {"speed_15s",memoryTrial(15,120),{}},{"speed_60s",memoryTrial(60,120),{}},
     {"pace_60s",memoryTrial(30,60),{}},{"pace_240s",memoryTrial(30,240),{}},
     {"clearance_half",memoryTrial(30,120,.5f),{}},{"clearance_double",memoryTrial(30,120,2),{}},
-    {"speed_60s_motion_27",memoryTrial(60,120,1,.27f),{}}
+    {"speed_60s_motion_27",memoryTrial(60,120,1,.27f),{}},
+    {"elapsed_stand",{},{},Sheet::Mapped,1,true,false,Meetings::Off,Trial::Continuous},
+    {"cluster_stand",{},{},Sheet::Mapped,1,true,false,Meetings::Off,Trial::Cluster},
+    {"speed_60s_motion_27_stand",memoryTrial(60,120,1,.27f),{},Sheet::Mapped,1,true,false,Meetings::Off,Trial::Cluster}
 };
 struct EnergyReturn {
     unsigned ms=0,reports=0;
@@ -100,6 +104,7 @@ class Calibration final:public FlightStream {
         TrafficHistory traffic;
         int line;
         bool manual,bound;
+        float stand=0,cluster=0;
     };
     struct Counts {uint32_t ms;unsigned systems;int listed,seen,good,quality,gl;};
     Origin masks[Replay::H.size()]{},last{};
@@ -109,14 +114,20 @@ class Calibration final:public FlightStream {
     bool external;
     uint32_t origin=0;
     bool useEarlier=false;
+    ObservedStand stand,cluster;
 
     void boundary(bool)override{
         for(unsigned j=0;j<Replay::H.size();++j)if(masks[j].seed.tt){
             ++fixed[j].cut;masks[j]={};}
-        last={};reception.clear();
+        last={};reception.clear();stand=cluster={};
     }
     void start(const FlightRow& r,const Seed& s)override{
         reception.clear();origin=r.ms;
+        if(!last.seed.tt || last.line!=r.line || !sameRun(last.seed.key,{r.run,r.date}))stand=cluster={};
+        if(s.tt){
+            stand.observe(r.utc,r.speed*.1f,r.x,r.y);
+            cluster.observe(r.utc,r.speed*.1f,r.x,r.y,true);
+        }
         // The badge keeps the preceding measurement if a new projection
         // fails on the selected run. Keep its original age, never the
         // position or the clock of the rejected sample. A phone-start
@@ -127,7 +138,7 @@ class Calibration final:public FlightStream {
         // A log saves the displayed service key. Keep provisional guesses
         // in a separate diagnostic group, even after a later confirmation.
         if(!s.tt)return;
-        last={s,trail,events,running,traffic,r.line,bool(r.flags&1),bool(r.flags&3)};
+        last={s,trail,events,running,traffic,r.line,bool(r.flags&1),bool(r.flags&3),stand.duration(r.utc),cluster.duration(r.utc)};
         if(!last.bound || external)return;
         ++anchors;
         for(unsigned j=0;j<Replay::H.size();++j)if(!masks[j].seed.tt){
@@ -156,6 +167,8 @@ class Calibration final:public FlightStream {
             for(unsigned i=0;i<ride.trail.n;++i)ride.trail.points[i].spread*=k;
         }
         auto motion=trial.motion;
+        if(trial.hold==Trial::Continuous)motion.observedStand=o.stand;
+        if(trial.hold==Trial::Cluster)motion.observedStand=o.cluster;
         if(trial.signals)motion.signals=signals.at(o.line);
         MeetService service{};
         if(trial.meetings!=Meetings::Off)if(auto p=meets.at(o.line,o.seed.key)){
