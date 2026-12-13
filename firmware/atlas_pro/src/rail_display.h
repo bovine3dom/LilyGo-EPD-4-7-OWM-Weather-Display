@@ -13,6 +13,11 @@ struct MapAxes {
     // Each route has its own tunnel boundaries. A local graph can
     // supply a pose without a corresponding dated railway.
     const ridebook::RailPortals* cover[field::BeamSize]{};
+    // The primary track table belongs to PositionDensity. A second
+    // alignment has different station chainages and lateral residuals.
+    ridebook::TrackTable otherTracks;
+    ridebook::PlatformTracks otherStop;
+    ridebook::CrossFix otherFix;
     int line=0;
     field::V station{};
     bool onFoot=false;

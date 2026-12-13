@@ -334,6 +334,8 @@ public:
         d.project({},x,{},weight,1,false,false);
     }
     void reset(){built=cached=false;n=0;posterior.clear();}
+    void reset(MotionNoise tuning){noise=tuning;reset();}
+    MotionNoise tuning()const{return noise;}
     static void condition(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
                           const RailRadio& rf,const RailPortals& map,MotionNoise noise={}){
         auto a=measuredAnchor(tt,ride,live,now);

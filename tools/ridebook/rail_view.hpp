@@ -12,7 +12,7 @@ class RailView {
         float weight,alt;
         Site place[2][MotionLaw::Cells];
     } runs[CoastKeys::Limit];
-    unsigned n=0;
+    unsigned n=0,minimum=2;
     uint32_t at=0,fix=0,tick=0,revision=0;
     int line=-1;
     float centre=0,weight=0;
@@ -28,8 +28,8 @@ public:
     float chain[Sites];
     float vote[Sites]; // directional contrasts, conditional on receiving signals
     bool freeze(const RailFusion& bank,const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,
-                uint32_t now,const RailRadio& rf,const RailPortals& map,bool bearings){
-        count=n=0;line=rf.line();
+                uint32_t now,const RailRadio& rf,const RailPortals& map,bool bearings,bool shared=false){
+        count=n=0;line=rf.line();minimum=shared?1:2;
         if(!bearings || !rf.available(now) || !map.count(line))return false;
         auto a=measuredAnchor(tt,ride,live,now);
         if(a.fix.utc && now-a.at<12000)return false;
@@ -57,10 +57,10 @@ public:
                 }
             }
         }
-        return count>=2;
+        return count>=minimum;
     }
     bool apply(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,const RailRadio& rf){
-        if(!n || count<2 || revision!=ride.revision || now-at>4500 || line!=rf.line() || !rf.available(at))return false;
+        if(!n || count<minimum || revision!=ride.revision || now-at>4500 || line!=rf.line() || !rf.available(at))return false;
         auto a=measuredAnchor(tt,ride,live,now);
         if(fix!=a.fix.utc || tick!=a.at)return false;
         bool contrast=false;

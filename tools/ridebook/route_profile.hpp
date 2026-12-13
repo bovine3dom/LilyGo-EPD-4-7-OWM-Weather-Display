@@ -18,11 +18,13 @@ public:
     const RailPortals& portals()const{return cover;}
     template<class Read> bool load(RouteCard& route,Read& read,const CurveLeg* legs,const Anchor* stops,
                                   unsigned n,Scratch& raw){
+        return build(stops,n,raw,[&](unsigned j,auto emit){return route.profile(read,legs[j],emit);});
+    }
+    template<class Segments> bool build(const Anchor* stops,unsigned n,Scratch& raw,Segments segments){
         limits={};cover={};
-        if(!route.annotated())return true;
         unsigned states=0,rates=0;bool mapped=false,posted=false;
         for(unsigned j=0;j+1<n;++j){
-            if(!route.profile(read,legs[j],[&](uint32_t cm,unsigned kmh,unsigned kind){
+            if(!segments(j,[&](uint32_t cm,unsigned kmh,unsigned kind){
                 auto end=stops[j].chain+cm*.01f;
                 if(kind)mapped=true;
                 if(kmh)posted=true;

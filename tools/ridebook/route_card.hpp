@@ -23,6 +23,8 @@ class CurveLeg {
     bool paired()const{return second!=0;}
     uint32_t lengthCm() const {return hi-lo;}
     uint32_t startCm()const{return lo;}
+    uint32_t shapeId()const{return shape;}
+    uint32_t shapeCm()const{return length;}
     // For retained paths only. The caller owns the vertices and can
     // sample a point and its tangent together, without a card session.
     const CurveVertex* chord(uint32_t progress)const{

@@ -30,12 +30,53 @@ struct ShadowTrial {
         auto a=portals.at(line,s);
         return a.kind==ridebook::RailPortals::Open && s-a.lo>=100 && a.hi-s>=100;
     }
+    badge::MapBuf<eur::CardSkyline> card;
+    void cardView(uint32_t now,const MapEstimate& e){
+        auto files=sdTerrain.rideFiles();
+        if(!files.refs->sky.bytes || !scan.n || !e.visible())return;
+        auto path=timedPath() && e.axes.graph==&cardRide->passage?&cardRide->passage:nullptr;
+        bool infer=path && e.train.point.ok && !e.train.pastEnd && row.tod>=12000;
+        if(!infer && (!record || row.tod>3000))return;
+        if(!card){
+            auto mem=ps_malloc(sizeof(eur::CardSkyline));if(!mem)return;
+            card.reset(new(mem) eur::CardSkyline);
+        }
+        auto begin=micros();sdTerrain.beginFrame();
+        if(infer){
+            auto r=sky.sample(now);
+            row.kind=17;row.line=0;row.prior=lroundf(e.train.point.chain);
+            row.spread=std::min(65534L,lroundf(e.train.positionSpread));
+            // Planet run IDs need 32 bits. The original 16-bit field stays empty.
+            bool fresh=r.systems && r.signal && (r.quality==0 || r.quality==6);
+            bool used=fresh && card->condition(*path,cardRide->radio,scan,now,files,[]{return millis();},
+                [&](){return ui.waiting() || millis()-now>=900;});
+            sdTerrain.finish(relief);
+            if(!fresh || card->sites<2)return;
+            if(used){
+                auto after=path->forecast(now);
+                if(after.ok)row.chain=lroundf(after.chain);
+            }
+            row.flags=unsigned(used);row.sigma=2;row.view=card->sites;row.listed=card->contrasts;
+            row.groups=scan.forecasts;row.quality=card->found;row.date=row.station=micros()-begin;row.age=millis()-now;
+            Serial.printf("BELIEF SKY sites=%u found=%u contrasts=%u used=%d before=%ld after=%ld us=%lu\n",
+                card->sites,card->found,card->contrasts,used,long(row.prior),long(row.chain),(unsigned long)row.date);
+        }else{
+            bool ok=card->controls(scan,files,e.pose.p,path,e.loc.s);
+            sdTerrain.finish(relief);
+            if(!ok)return;
+            if(path){row.line=0;row.chain=lroundf(e.loc.s);}
+            uint32_t us=micros()-begin;scan.pack(row,millis()-now,us,us,seen);
+        }
+        if(record)flightAdd(row);
+    }
     bool start(uint32_t now){
         frozen=false;
         auto e=positionAt(now);
         auto p=e.pose.p;
         bool located=e.visible() || skySurvey.reference(now,p.x,p.y);
-        if(!located || !(fabsf(p.x)<1000000 && fabsf(p.y)<1000000)){
+        bool onCard=sdOnly || (timedPath() && e.axes.graph==&cardRide->passage);
+        float extent=onCard?4000000.f:1000000.f;
+        if(!located || !(fabsf(p.x)<extent && fabsf(p.y)<extent)){
             located=false;p={};
         }
         scan.reset();channels.reset();seen=0;
@@ -50,9 +91,10 @@ struct ShadowTrial {
         });
         row={};row.boot=bootId;row.ms=now;row.tod=hasFix?now-lastFix:UINT32_MAX;
         if(gpsClock.known)row.utc=uint32_t(time(nullptr));
-        if(!located)return true; // Record the cold-start direction supply, with all terrain calls unknown.
+        if(!located)return !onCard; // The channel records also cover the cold start.
         row.flags=e.visible()?(row.tod<=3000?1:2):3; // recent fix, estimated pose, receiver reference
         row.x=lroundf(p.x);row.y=lroundf(p.y);
+        if(onCard){cardView(now,e);return false;}
         int line=regions.active();
         if(e.queried && !e.axes.trace && e.train.point.ok && !e.train.pastEnd && freeze(now,line)){
             frozen=true;row.kind=17;row.line=line;row.prior=lroundf(e.train.point.chain);

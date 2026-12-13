@@ -156,17 +156,23 @@ public:
         return any;
     }
     unsigned compare(const FlashHorizon* h,ridebook::RailView& panel)const{
+        return contrast(h,panel.count,panel.vote);
+    }
+    // Both branches use one angular reference, even if the whole first
+    // branch can see a satellite and the second is in shadow.
+    template<class Horizon> unsigned contrast(const Horizon* h,unsigned count,float* votes)const{
         using namespace ridebook::sky;
+        if(count>2*ridebook::RailView::Sites)return 0;
         unsigned signals=0;
-        for(unsigned i=0;i<n && panel.count;++i){
+        for(unsigned i=0;i<n && count;++i){
             auto& d=directions[i];if(!d.useful())continue;
             Bearing b{float(d.az),float(d.el),float(d.guard)};
-            float visible[ridebook::RailView::Sites]{},sum=0;
+            float visible[2*ridebook::RailView::Sites]{},sum=0;
             unsigned known=0;int width=b.radius(),k=lroundf(b.az/5);
             // Average a smooth angular margin over the bearing cone.
             // Forecast age increases both its width and vertical error.
             float scale=5+b.guard;
-            for(unsigned j=0;j<panel.count;++j){
+            for(unsigned j=0;j<count;++j){
                 float score=0;int rays=0;
                 for(int r=-width;r<=width;++r){
                     auto height=h[j].angles[(k+r+72)%72];if(height>90)continue;
@@ -179,9 +185,9 @@ public:
             if(known<2)continue;
             float mean=sum/known,power=d.cn*d.cn;
             bool contrast=false;
-            for(unsigned j=0;j<panel.count;++j)if(std::isfinite(visible[j])){
+            for(unsigned j=0;j<count;++j)if(std::isfinite(visible[j])){
                 float delta=visible[j]-mean;
-                panel.vote[j]+=delta*power/(power+20*20);
+                votes[j]+=delta*power/(power+20*20);
                 contrast|=fabsf(delta)>.00001f;
             }
             signals+=contrast;
@@ -190,6 +196,9 @@ public:
     }
     bool step(Terrain& relief){
         if(!collect(relief,sites,3))return false;
+        return score();
+    }
+    bool score(){
         using namespace ridebook::sky;
         for(auto& counts:result)counts={};
         for(unsigned i=0;i<n;++i){

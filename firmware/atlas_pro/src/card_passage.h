@@ -2,6 +2,7 @@
 #pragma once
 #include "card_schedule.h"
 #include "card_chart.h"
+#include "card_context.h"
 #include "ride_fix.h"
 #include "rail_display.h"
 #include "world_zones.h"
@@ -42,6 +43,7 @@ class CardPassage {
 public:
     struct Branch {
         sd::RouteProfile profile;
+        ContextWindow context;
         ridebook::Timetable tt;
         ridebook::RideSession trip;
         ridebook::RailFusion fusion;
@@ -50,15 +52,19 @@ public:
         sd::CurveVertex points[Vertices];
         ridebook::RunPlan plan()const{return tt.plan(trip.selected);}
         ridebook::RailQuery query(uint32_t now){return fusion.query(tt,trip,anchor,now);}
-        void start(ridebook::RunKey key){
+        void start(ridebook::RunKey key,bool trafficTrial){
             // Reinitialise the session directly in PSRAM, off the UI task stack.
             trip.~RideSession();new(&trip) ridebook::RideSession();
-            trip.pin(key);anchor={};fusion.reset();
+            trip.pin(key);anchor={};
+            ridebook::MotionNoise noise;
+            if(trafficTrial)noise.meets=context.traffic();
+            fusion.reset(noise);
         }
     };
 private:
     Branch paths[2];
     sd::RouteCard route;
+    ContextCard context;
     sd::RouteProfile::Scratch scratch;
     sd::Hit call{};
     ridebook::DatedCall calls[Legs+1];
@@ -131,6 +137,8 @@ private:
         r.record(b.tt,b.trip,0,&places);
         anchorRide(b.anchor,r,b.tt,b.trip,0,&places);
         serviceAnchor(b.anchor,prior,r,b.plan(),r.loc);
+        if(b.anchor.fix.utc==r.utc && r.kmh>=0 && r.kmh<3.6f)
+            b.anchor.crossFix={raw.x,raw.y,chain,fix.sigmaM};
         return nearest;
     }
 public:
@@ -167,11 +175,27 @@ public:
     unsigned branches()const{return count;}
     float primaryWeight()const{return count==2?odds.primary():count==1?1.f:0.f;}
     Branch& active(){return paths[preferred()];}
+    Branch& branch(unsigned i){return paths[i];}
+    void relativeGain(int first,int second){
+        if(count==2 && ((paths[0].anchor.fix.utc && paths[1].anchor.fix.utc) ||
+                        (paths[0].trip.fromCall() && paths[1].trip.fromCall())))
+            odds.updateLogOdds((first-second)/600.f);
+    }
     const StopName* stop(int i)const{return unsigned(i)<n?&stops[i]:nullptr;}
     ridebook::Forecast forecast(uint32_t now){
         return ready()?active().query(now).estimate.point:ridebook::Forecast{};
     }
-    void prepare(RideFiles files,RideLookup& search,const CardTrain& t,bool identified,bool opened=false){
+    float height(float chain)const{
+        if(!count || !(chain>=0))return NAN;
+        auto& b=paths[preferred()];auto anchors=b.tt.anchors;
+        if(chain>anchors[n-1].chain)return NAN;
+        unsigned i=0;
+        while(i+2<n && chain>=anchors[i+1].chain)++i;
+        auto& l=b.legs[i];
+        return b.context.height(i,l.startCm()+std::min(l.lengthCm(),uint32_t((chain-anchors[i].chain)*100+.5f)));
+    }
+    void prepare(RideFiles files,RideLookup& search,const CardTrain& t,bool identified,bool opened=false,
+                 bool trafficTrial=false){
         if(identified && covers(t))return;
         if(!identified || !t.departure || t.next.utc<=t.departure || t.usual() ||
            !files.refs || !files.open || !files.refs->curves.bytes){clear();return;}
@@ -214,12 +238,22 @@ public:
         if(length<2 || calls[0].departure!=t.departure)return;
         call=t.match.at;memcpy(label,t.label,sizeof(label));
         ridebook::RunKey key{int(call.key.run),uint32_t(call.key.day)};
+        bool extra=context.open(files);
         for(unsigned i=0;i<branches;++i){
             auto& b=paths[i];
             uint64_t id=(uint64_t(key.date)<<32)|uint32_t(key.run);
-            if(!b.profile.load(route,get,b.legs,b.tt.anchors,length,scratch) ||
-               !b.tt.bind(key,label,calls,length,id,b.profile.speeds()))return;
-            b.start(key);
+            bool loaded=extra && b.context.calls(context,t.run.first+call.seq,b.tt.anchors,length,
+                                                  paths[0].legs,b.legs,key,id) &&
+                b.profile.build(b.tt.anchors,length,scratch,[&](unsigned j,auto emit){
+                    auto& l=b.legs[j];
+                    return b.context.profile(context,j,l,emit) && (!l.inferred() || route.profile(get,l,emit));
+                });
+            if(!loaded){
+                b.context.clear();
+                if(!b.profile.load(route,get,b.legs,b.tt.anchors,length,scratch))return;
+            }
+            if(!b.tt.bind(key,label,calls,length,id,b.profile.speeds(),b.context.tracks()))return;
+            b.start(key,trafficTrial);
         }
         count=branches;n=length;
     }
@@ -253,12 +287,10 @@ public:
             if((!b.anchor.fix.utc && !b.trip.fromCall()) || !b.profile.portals().count(0))continue;
             auto before=joint.find(b.trip.selected);
             int old=before && joint.fix==b.anchor.fix.utc?before->gain:0;
-            ridebook::RailFusion::condition(b.tt,b.trip,b.anchor,now,rf,b.profile.portals());
+            ridebook::RailFusion::condition(b.tt,b.trip,b.anchor,now,rf,b.profile.portals(),b.fusion.tuning());
             if(auto p=joint.find(b.trip.selected))gain[i]=p->gain-old;
         }
-        if(count==2 && ((paths[0].anchor.fix.utc && paths[1].anchor.fix.utc) ||
-                        (paths[0].trip.fromCall() && paths[1].trip.fromCall())))
-            odds.updateLogOdds((gain[0]-gain[1])/600.f);
+        relativeGain(gain[0],gain[1]);
     }
     field::Pose trace(field::Axis axis,float shift,float* reached=nullptr)const{
         if(unsigned(axis.id)>=count)return {{},{},0,-1,field::Free};
@@ -303,6 +335,7 @@ public:
             auto other=paths[k^1].query(now);
             if(other.valid()){
                 auto& alt=*other.density;
+                e.axes.otherTracks=alt.tracks;e.axes.otherStop=alt.measuredStop;e.axes.otherFix=alt.crossFix;
                 float w=k?1-primaryWeight():primaryWeight();
                 for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=w/d.total;
                 for(unsigned j=0;j<alt.n;++j){

@@ -4,6 +4,7 @@
 #include "../firmware/atlas_pro/src/card_network.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
+#include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../firmware/atlas_pro/src/endurance.h"
 #include "../firmware/atlas_pro/src/badge_clock.h"
 #include "../firmware/atlas_pro/src/boarding_screen.h"
@@ -653,6 +654,80 @@ static void international(){
     assert(sd::same(sw.match.at.key,south.match.at.key) && !strcmp(south.here.name,"Portsmouth & Southsea"));
     assert(south.next.utc==stamp(12,48,16) && !strcmp(south.next.name,"Portsmouth Harbour"));
 }
+static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
+    auto files=atlas.rideFiles();
+    if(!files.refs->context.bytes)return;
+    auto& b=path.active();auto plan=b.plan();auto& map=b.profile.portals();
+    for(unsigned i=0;i<path.branches();++i)assert(path.branch(i).context.ready());
+    unsigned known=0,all=0,groups=0,maximum=0,tunnels=0;
+    for(float s=0;s<plan.stop(plan.n-1).chain;s+=128){
+        auto z=path.height(s);
+        if(std::isfinite(z)){++known;assert(z>=-500 && z<7000);}
+        ++all;
+    }
+    for(unsigned j=0;j<map.count(0);++j)tunnels+=map.span(0,j).kind==ridebook::RailPortals::Bore;
+    for(unsigned i=0;i<plan.n;++i){
+        auto a=plan.stop(i);auto tracks=b.tt.tracks.at(a.chain);
+        if(!tracks.count())continue;
+        ++groups;maximum=std::max(maximum,tracks.count());
+        assert(tracks.chain()==a.chain && tracks.count()>=2);
+        ridebook::TrackLaw law(tracks,{});
+        assert(fabsf(tracks.count()*law.probability(0)-1)<1e-5);
+        auto p=tracks.point(0);
+        ridebook::TrackLaw fix(tracks,{p.east,p.north,a.chain,9});
+        assert(fix.probability(0)>fix.probability(tracks.count()-1));
+    }
+    auto load=b.context.traffic();
+    printf("Context %s: %u/%u heights, %u tunnels, %u platform groups (max %u), meets=%d, publisher=%d\n",
+           service.label,known,all,tunnels,groups,maximum,!!load,!path.inferred());
+    assert(known && map.count(0) && !b.fusion.tuning().meets);
+    assert(std::isnan(path.height(-1)) && std::isnan(path.height(plan.stop(plan.n-1).chain+10)));
+    if(strcmp(service.label,"LIX 2930"))return;
+    assert(tunnels && groups && load && files.refs->sky.bytes);
+    auto h=b.trip.hint;
+    // Probe a recorded sky with a deliberately late read, cancellation,
+    // a successful update and the same panel a second time.
+    CardSkyline sky;FlashSkyline scan;scan.reset();
+    for(int k=0;k<8;++k)scan.add(k*45,5+k,32);
+    bool used=false;
+    for(unsigned sec=260;sec<3000 && !used;sec+=75){
+        uint32_t now=t+sec*1000;ridebook::RailRadio rf;
+        assert(rf.sample(now,0,2,12,8,7,0));path.condition(rf,now);
+        auto before=b.query(now);assert(before.valid());
+        auto revision=b.trip.revision;auto bytes=atlas.readBytes;
+        auto at=[&](){return now;};auto go=[](){return false;};
+        atlas.beginFrame();
+        assert(!sky.condition(path,rf,scan,now,files,at,[](){return true;}));
+        assert(!sky.condition(path,rf,scan,now,files,[&](){return now+4501;},go));
+        assert(revision==b.trip.revision);
+        used=sky.condition(path,rf,scan,now,files,at,go);
+        end();
+        if(!used)continue;
+        auto contrast=sky.contrasts;
+        auto after=b.query(now);assert(after.valid() && b.trip.revision>revision && after.estimate.views);
+        printf("Sky: %u/%u sites, %u directional contrasts; median %.1f -> %.1f m, %u bytes\n",
+               sky.found,sky.sites,contrast,before.estimate.point.chain,after.estimate.point.chain,atlas.readBytes-bytes);
+        unsigned m=mounts;revision=b.trip.revision;atlas.beginFrame();
+        assert(!sky.condition(path,rf,scan,now,files,at,go));end();
+        assert(mounts==m && b.trip.revision==revision);
+    }
+    assert(used);
+    // Opposing traffic is a release experiment. The RF and map queries
+    // must use the same leg table. A read failure must leave it detached.
+    CardPassage trial;atlas.beginBoard();trial.prepare(files,lookup,service,true,false,true);end();
+    auto& a=trial.active();
+    assert(trial.ready() && a.fusion.tuning().meets==a.context.traffic() && a.context.traffic());
+    h.delay=ridebook::DelayBand::choose(2);
+    assert(path.seed(h) && trial.seed(h));
+    float diff=0;unsigned m=mounts;
+    for(unsigned j=1000;j<6500;j+=90){
+        uint32_t now=t+j*1000;
+        auto left=b.query(now),right=a.query(now);assert(left.valid() && right.valid());
+        diff=std::max(diff,fabsf(left.estimate.positionSpread-right.estimate.positionSpread));
+    }
+    assert(diff>0 && m==mounts);
+    printf("Traffic control: %.1f m max change to spread\n",diff);
+}
 static void boardingWithoutFix(){
     if(!atlas.rideFiles().refs->keyboard.bytes)return;
     using R=ridebook::Relation;
@@ -752,7 +827,9 @@ static void boardingWithoutFix(){
                 assert(b.anchor.fix.utc==utc && journey.passage.position(marker,law,t) && !marker.scheduleOnly);
             }
         }
-        assert(mounts==m && journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
+        assert(mounts==m);
+        if(relation==R::Here)railContext(journey.passage,journey.choice,t);
+        assert(journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
     };
     board("paris nord","pancras",stamp(8,0,16),"9015");
     board("paris nord","pancras",stamp(8,42,16),"9015",R::Previous,2);

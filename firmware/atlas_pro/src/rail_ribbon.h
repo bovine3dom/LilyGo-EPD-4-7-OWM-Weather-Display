@@ -27,16 +27,26 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     // A station atom has a conditional distribution across the rails.
     // Remove it once from the longitudinal ribbon and give its mass
     // to the corresponding physical tracks below.
-    struct Stop {ridebook::PlatformTracks tracks;float mass;};
-    Stop stops[ridebook::Timetable::MaxStations+1];unsigned stopCount=0;
+    struct Stop {ridebook::PlatformTracks tracks;float mass;unsigned path;};
+    // At most two phase laws on each of the two supported alignments.
+    constexpr unsigned Max=4*(ridebook::Timetable::MaxStations+1);
+    Stop stops[Max];unsigned stopCount=0;
     float pixel=page.scale,peak=0;
-    d.eachStop([&](ridebook::PlatformTracks t){
-        float mass=d.atom(t.chain());
-        if(!(mass>0) || stopCount>=ridebook::Timetable::MaxStations+1)return;
-        stops[stopCount++]={t,mass};
-        ridebook::TrackLaw law(t,d.crossFix);
-        for(unsigned i=0;i<t.count();++i)peak=std::max(peak,mass*law.probability(i));
-    });
+    auto other=[&](unsigned i){return graph && axes->origin[i].id!=axes->origin[0].id;};
+    for(unsigned i=0;i<(graph?d.n:1u);++i){
+        auto add=[&](ridebook::PlatformTracks t){
+            auto& p=d.paths[i];float s=t.chain();
+            float mass=graph?p.mass*(p.below(s,true)-p.below(s))/d.total:d.atom(s);
+            if(!(mass>0) || stopCount==Max)return;
+            stops[stopCount++]={t,mass,i};
+            ridebook::TrackLaw law(t,other(i)?axes->otherFix:d.crossFix);
+            for(unsigned k=0;k<t.count();++k)peak=std::max(peak,mass*law.probability(k));
+        };
+        if(other(i)){
+            axes->otherTracks.each(add);
+            if(axes->otherStop.count())add(axes->otherStop);
+        }else d.eachStop(add);
+    }
     auto railMass=[&](float s){
         float lo=s-.5f*pixel,hi=s+.5f*pixel,m=d.probability(lo,hi);
         for(unsigned i=0;i<stopCount;++i){
@@ -49,7 +59,13 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     // service line only; a parallel edge has a separate spatial support.
     auto branchMass=[&](unsigned i,float s){
         auto& p=d.paths[i];
-        return p.mass*(p.below(s+.5f*pixel)-p.below(s-.5f*pixel))/d.total;
+        float lo=s-.5f*pixel,hi=s+.5f*pixel;
+        float m=p.mass*(p.below(hi)-p.below(lo))/d.total;
+        for(unsigned j=0;j<stopCount;++j)if(stops[j].path==i){
+            float at=stops[j].tracks.chain();
+            if(lo<=at && at<hi)m-=stops[j].mass;
+        }
+        return std::max(0.f,m);
     };
     for(unsigned i=0;i<d.n;++i)for(float s:d.paths[i].x)
         peak=std::max(peak,graph?branchMass(i,s):railMass(s));
@@ -139,7 +155,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     // Draw the discrete supports along the platform axes. Paint every
     // halo before the cores so that close parallels survive at high zoom.
     for(unsigned pass=0;pass<2;++pass)for(unsigned j=0;j<stopCount;++j){
-        auto t=stops[j].tracks;ridebook::TrackLaw law(t,d.crossFix);
+        auto t=stops[j].tracks;ridebook::TrackLaw law(t,other(stops[j].path)?axes->otherFix:d.crossFix);
         field::V axis{t.ny()*page.uy+t.nx()*page.ux,t.nx()*page.uy-t.ny()*page.ux};
         for(unsigned k=0;k<t.count();++k){
             auto pt=t.point(k);auto z=page.pixel({pt.east,pt.north});

@@ -14,9 +14,14 @@ struct PlatformTracks {
     static constexpr unsigned Stride=12;
     const uint8_t* p=nullptr;
     float shift=0;
+    bool fractional=false;
     static float metres(const uint8_t* src){int32_t v;std::memcpy(&v,src,4);return float(v);}
     unsigned count()const{return p?p[4]:0;}
-    float chain()const{return metres(p)+shift;}
+    float start()const{
+        if(!fractional)return metres(p);
+        float at;std::memcpy(&at,p,4);return at;
+    }
+    float chain()const{return start()+shift;}
     float nx()const{return int8_t(p[5])/127.f;}
     float ny()const{return int8_t(p[6])/127.f;}
     const uint8_t* extent(unsigned i)const{return p+7+Stride*i+8+(shift>0?2:0);}
@@ -32,7 +37,7 @@ struct PlatformTracks {
     // alternative, and use only the common, ordered stretch of track.
     PlatformTracks along(float s)const{
         if(!p)return {};
-        PlatformTracks t{p,s-metres(p)};
+        PlatformTracks t{p,s-start(),fractional};
         if(!t.shift)return t;
         Point previous{};
         for(unsigned i=0;i<count();++i){
@@ -47,21 +52,26 @@ struct PlatformTracks {
 struct TrackTable {
     const uint8_t* begin=nullptr;
     const uint8_t* end=nullptr;
+    // Resident SD windows start at any call, with fractional metre chords.
+    bool fractional=false;
     static unsigned size(const uint8_t* p){return 7+PlatformTracks::Stride*p[4];}
     bool valid()const{
         for(auto p=begin;p!=end;){
             if(end-p<7 || p[4]<2 || p[4]>32 || end-p<size(p))return false;
-            PlatformTracks t{p};float d=t.nx()*t.nx()+t.ny()*t.ny();
+            PlatformTracks t{p,0,fractional};if(!std::isfinite(t.start()))return false;
+            float d=t.nx()*t.nx()+t.ny()*t.ny();
             if(d<.97f || d>1.03f)return false;
             p+=size(p);
         }
         return true;
     }
     template<class F> void each(F f)const{
-        for(auto p=begin;p!=end;p+=size(p))f(PlatformTracks{p});
+        for(auto p=begin;p!=end;p+=size(p))f(PlatformTracks{p,0,fractional});
     }
     PlatformTracks at(float s)const{
-        for(auto p=begin;p!=end;p+=size(p))if(PlatformTracks::metres(p)==s)return {p};
+        for(auto p=begin;p!=end;p+=size(p)){
+            PlatformTracks t{p,0,fractional};if(t.start()==s)return t;
+        }
         return {};
     }
 };

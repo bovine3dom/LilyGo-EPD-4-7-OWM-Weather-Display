@@ -123,7 +123,7 @@ public:
     }
     RideFiles rideFiles(){
         return {&refs.ride,this,[](void* ctx,unsigned slot,const ObjectRef& ref,MapBytes& out){
-            if(slot>=3 || !ref.bytes)return false;
+            if(slot>=4 || !ref.bytes)return false;
             out=((TerrainCard*)ctx)->file(slot,ref);return true;
         },verify};
     }

@@ -24,6 +24,7 @@
 #include <Preferences.h>
 #include "sky_survey.h"
 #include "flash_skyline.h"
+#include "card_skyline.h"
 #endif
 #include "refresh_budget.h"
 #include "trip_screens.h"
@@ -1206,9 +1207,11 @@ void show(uint32_t now){
     char text[37];h752::footer(text,speed,battery.soc,batteryTime,false,estimated);
     bool status=strcmp(text,prevStatus)!=0;if(status){book.status(frame,text,twoRows);strcpy(prevStatus,text);}
     char height[8]={};
-    if(hasFix && !lowPower){
+    if((hasFix || solution.scheduleOnly) && !lowPower){
         float h=NAN;
-        if(!solution.axes.trace && regional && loc.s>=0 && (!gap?loc.lateral2<=50*50:
+        if(timedPath() && solution.axes.graph==&cardRide->passage && solution.visible())
+            h=cardRide->passage.height(solution.loc.s);
+        else if(!solution.axes.trace && regional && loc.s>=0 && (!gap?loc.lateral2<=50*50:
             (model.ok && now-anchor.at<=1800000) || (motion.line==regions.active() && now-motion.at<=120000)))
             h=railHeight.at(regions.active(),loc.s);
         nmea.height.format(height,now,h);
