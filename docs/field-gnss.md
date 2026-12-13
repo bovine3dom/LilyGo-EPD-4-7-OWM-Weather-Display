@@ -127,6 +127,42 @@ The capture held 46,485 bytes. The UART reported 398 framing errors across the f
 
 On restart, the normal app repeated the class 03 test. It reported measured positions for 4/4 control, 7/7 range and 7/7 geometry reports. It received zero range or geometry frames and verified restoration. The class 07 result applies to sustained reception with a fix on this receiver.
 
+### Check full-rate output at 115,200 bit/s
+
+The [L76K manual](https://files.waveshare.com/upload/d/dd/Quectel_L76K_GNSS_Protocol_Specification_V1.1.pdf), §§2.3.1 and 3.2.2, gives the baud selector, protocol bits and message rates. The port check requires binary and text input and output (bits 0, 1, 4 and 5). On this badge the active UART changed speed with the command. The other UART already used 115,200 bit/s and had a different mask.
+
+The [full RAM test](../tools/gnss_wire/range_probe.c) needs a stable USB connection for about three minutes. Use the `full` build mode and a receiver with a fix. The probe asks for the version with `$PQVERNO,R*3F`. It reads both ports and all 38 initial rates. It requests each measurement type once, then every epoch for 60 seconds. It checks the original idle rates between the two streams. It checks both ports and all rates again after restoration. The commands change volatile settings.
+
+The RAM buffer holds 152 KiB before decoding. At 124 KiB the probe ends the measurement window early and uses the reserve to check restoration. The [capture report](../tools/gnss_wire/capture.py) gives the elapsed time for an early end in `cut_ms`. Zero means the full duration. Offsets in the capture mark command boundaries. The receiver supplies the navigation epochs. Compare `candidate_lengths` with `valid_lengths` before checking measurement validity. Check `fast_unclassified`, FIFO overflow, framing errors and dropped bytes for the steady fast interval. Use separate counts for the baud transitions. The [parser tests](../tests/test_gnss_wire.py) include a 1,040-byte payload for each measurement type and a 4,096-byte unknown payload.
+
+#### Full-rate result, 13 December 2026
+
+The laptop kept the private UART capture in `~/.local/state/lilygo-flash/incoming/range-20261213T075316Z/private.wire`. Use `python3 tools/gnss_wire/capture.py PATH` on that computer. Keep the report private. The 2,608-byte RAM probe came from `65fc326`. The travel app stayed in flash.
+
+The owner identified the module as a Quectel L76K. The earlier version response was `$GPTXT,01,01,02,SW=URANUS5,V5.3.0.0*1D`. The new `PQVERNO` query gave zero version replies. The exact chip revision and build date remain unknown. [Quectel support](https://forums.quectel.com/t/firmware-protocol-version-for-the-l76k/40194) describes the L76K as a ROM device with fixed firmware.
+
+| Output | One request | Periodic readback | GGA fixes in 60 s | Measurement frames |
+| --- | --- | --- | ---: | ---: |
+| MEAS `07/00` | ACK | 1 each epoch, `03/10` off | 60/60 | 0 |
+| RXM-MEASX `03/10` | ACK | 1 each epoch, `07/00` off | 60/60 | 0 |
+
+Earlier one-shot tests also received acknowledgements. The direct message polls already had negative acknowledgements. This test kept GSV active. The GPS channel control returned 12 satellites, eight used. The navigation solution control returned 72 payload bytes. UART0 changed from 9,600 to 115,200 bit/s with mask `ff`. UART1 kept 115,200 bit/s and mask `07`. Both ports and all 38 message rates matched the originals after the test. The idle rates also matched between windows.
+
+These two complete CASIC frames from the capture show the rate readbacks. Each has a four-byte configuration payload. The first pair in the payload gives the target class and ID. The next pair gives the rate.
+
+```text
+ba ce 04 00 06 01 07 00 01 00 0b 00 07 01
+ba ce 04 00 06 01 03 10 01 00 07 10 07 01
+```
+
+All 166 GGA reports in 141,388 bytes had quality 1. The raw byte search found 257 CASIC sync pairs. All 257 frames passed checksums. The 2,420 complete NMEA sentences also passed checksums. The steady fast interval contained 124,685 bytes. Each belonged to a valid sentence or frame. FIFO overflows, framing errors and dropped bytes in that interval all totalled zero. The full capture counted 33 framing errors outside that interval, which includes the speed changes.
+
+The receiver emitted zero candidate headers for either measurement type. This places the failure before length checks, layout decoding and channel validity tests. The main explanation is a ROM feature limit on these interfaces. Continue to use the available [satellite evidence](sky-forecast.md) for rail positioning.
+
+**Question for Quectel:**
+
+> Does the L76K with software URANUS5 V5.3.0.0 support CASIC MEAS (07/00), RXM-MEASX (03/10) or another output for satellite pseudoranges and Doppler? On UART0 at 115,200 bit/s with mask 0xff, both one-shot commands received ACKs. Separate 60-second runs read back rate 1 and maintained a position fix every second. GPS channel and navigation solution reports arrived. The raw capture contained zero 07/00 and 03/10 headers. Does the receiver need another enable setting? After signal and time synchronisation, can it output measurements with fewer satellites than it needs for a position fix?
+
 ### Test the satellite residuals
 
 Use `python3 tools/ridebook/ride_brief.py trip.ride --channels` from the project root. This report separates numeric distances, channel status and residuals. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.7.7 and 2.9.1, identifies these fields. A set measurement flag describes the internal receiver state. The channel report supplies a residual in metres. The separate `RXM-MEASX` packet can supply the actual pseudorange.
