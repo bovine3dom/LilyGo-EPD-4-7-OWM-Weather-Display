@@ -8,6 +8,19 @@
 #include "soc/uart_reg.h"
 #include "soc/usb_serial_jtag_reg.h"
 extern void ets_delay_us(uint32_t),ets_set_user_start(void*),software_reset(void);
+#if defined(FULL_TRIAL)
+#define FAST_TRIAL
+#define RESTORE_AT 20
+#define MAGIC "H752WIRE5"
+#define END_MS 168000
+#define HIGH_BAUD 115200
+#define EXTRA 4
+// Reserve the last 28 KiB for the two restore checks even if raw output starts.
+static uint8_t capture[152*1024];
+static const uint8_t when[]={2,5,6,7,10,13,15,17,20,22,80,81,84,87,89,147,148,150,152,154,156,157,158,161,162,163,165};
+#else
+#define HIGH_BAUD 38400
+#define EXTRA 0
 static uint8_t capture[65536];
 #if defined(LEGACY_TRIAL)
 // Reuse the verified baud change and the recovery sequence. At 9600
@@ -32,6 +45,7 @@ static const uint8_t when[]={3,6,9,13,17,25,33,40,47};
 #define END_MS 54000
 #define MAGIC "H752WIRE1"
 #endif
+#endif
 static void uart_setup(void){
     REG_SET_BIT(SYSTEM_PERIP_CLK_EN0_REG,SYSTEM_UART_CLK_EN);REG_CLR_BIT(SYSTEM_PERIP_RST_EN0_REG,SYSTEM_UART_RST);
     PIN_FUNC_SELECT(IO_MUX_GPIO43_REG,FUNC_U0TXD_U0TXD);PIN_FUNC_SELECT(IO_MUX_GPIO44_REG,FUNC_U0RXD_U0RXD);PIN_INPUT_ENABLE(IO_MUX_GPIO44_REG);
@@ -53,16 +67,19 @@ static void packet(unsigned cl,unsigned id,int rate){
 static uint32_t le(const uint8_t* b){return b[0]+(b[1]<<8)+((uint32_t)b[2]<<16)+((uint32_t)b[3]<<24);}
 #endif
 #ifdef FAST_TRIAL
-static void baud(int fast){REG_WRITE(UART_CLKDIV_REG(0),fast?520|(13<<UART_CLKDIV_FRAG_S):2083|(5<<UART_CLKDIV_FRAG_S));REG_SET_BIT(UART_ID_REG(0),UART_REG_UPDATE);}
-static void port_rate(int fast){const char* s=fast?"$PCAS01,3*1F\r\n":"$PCAS01,1*1D\r\n";while(*s)tx(*s++);}
+static void baud(int fast){
+    uint32_t div=HIGH_BAUD==115200?173|(10<<UART_CLKDIV_FRAG_S):520|(13<<UART_CLKDIV_FRAG_S);
+    REG_WRITE(UART_CLKDIV_REG(0),fast?div:2083|(5<<UART_CLKDIV_FRAG_S));REG_SET_BIT(UART_ID_REG(0),UART_REG_UPDATE);
+}
+static void text_command(const char* s){while(*s)tx(*s++);}
+static void port_rate(int fast){text_command(!fast?"$PCAS01,1*1D\r\n":HIGH_BAUD==115200?"$PCAS01,5*19\r\n":"$PCAS01,3*1F\r\n");}
 static int port(unsigned start,unsigned end,uint32_t rate,uint32_t* word){
     for(unsigned i=start;i+18<=end;i++){const uint8_t* b=capture+i;if(b[0]!=0xba || b[1]!=0xce || le(b+2)!=0x00060008 || le(b+10)!=rate ||
-            le(b+2)+le(b+6)+rate!=le(b+14) || (b[7]&0x23)!=0x23)continue;
+            le(b+2)+le(b+6)+rate!=le(b+14) || (b[7]&0x33)!=0x33)continue;
         *word=le(b+6);return 1;}return 0;
 }
-#ifdef LEGACY_TRIAL
+#if defined(LEGACY_TRIAL) || defined(FULL_TRIAL)
 // Accept the known idle 38-row receiver, including an explicit 07/00=0.
-// The only periodic change is 07/00, at most once every four epochs.
 static int legacy_idle(unsigned start,unsigned end){
     unsigned seen=0,count=0;uint16_t ids[38];
     for(unsigned i=start;i+14<=end;i++){
@@ -86,8 +103,11 @@ static int legacy_idle(unsigned start,unsigned end){
 }
 #endif
 static void query(unsigned i,const uint32_t* off,unsigned n){
-#ifdef LEGACY_TRIAL
+#if defined(LEGACY_TRIAL) || defined(FULL_TRIAL)
     static int idle;
+#endif
+#ifdef FULL_TRIAL
+    static int between;
 #endif
     static int touched,confirmed,back;static uint32_t original;uint32_t seen=0;
     switch(i){
@@ -96,8 +116,22 @@ static void query(unsigned i,const uint32_t* off,unsigned n){
     case 2:if(touched)baud(1);break;
     case 3:if(touched)packet(6,0,-1);break;
     case 4:
-        confirmed=touched && port(off[3],n,38400,&seen) && seen==original;
-#ifdef LEGACY_TRIAL
+        confirmed=touched && port(off[3],n,HIGH_BAUD,&seen) && seen==original;
+#ifdef FULL_TRIAL
+        idle=between=0;if(confirmed)packet(6,1,-1);break;
+    case 5:idle=confirmed && legacy_idle(off[4],n);if(confirmed)packet(1,0x20,65535);break;
+    case 6:if(confirmed)text_command("$PQVERNO,R*3F\r\n");break;
+    case 7:if(idle)packet(7,0,65535);break;
+    case 8:if(idle)packet(7,0,1);break;
+    case 9:case 11:case 14:case 16:case 18:if(confirmed)packet(6,1,-1);break;
+    case 10:if(idle)packet(7,0,0);break;
+    case 12:between=idle && legacy_idle(off[11],n);if(between)packet(3,0x10,65535);break;
+    case 13:if(between)packet(3,0x10,1);break;
+    case 15:case 17:
+        if(idle && (i==15 || !legacy_idle(off[16],n))){packet(7,0,0);packet(3,0x10,0);}
+        break;
+    case 19:if(confirmed)packet(1,2,65535);break;
+#elif defined(LEGACY_TRIAL)
         idle=0;if(confirmed)packet(6,1,-1);break;
     case 5:idle=confirmed && legacy_idle(off[4],n);if(confirmed)packet(1,0x20,65535);break;
     case 6:case 8:if(idle)packet(7,0,65535);break;
@@ -175,11 +209,24 @@ void stub_main(void){
     ets_delay_us(1);ets_set_user_start(0);
     REG_WRITE(RTC_CNTL_WDTWPROTECT_REG,0x50d83aa1);REG_WRITE(RTC_CNTL_WDTCONFIG0_REG,0);REG_WRITE(RTC_CNTL_WDTWPROTECT_REG,0);
     ets_delay_us(300000);usb((const uint8_t*)"H752BEGIN\n",10);
-    uart_setup();uint32_t h[4+sizeof(when)]={0},n=0,i=0;
+    uart_setup();uint32_t h[4+sizeof(when)+EXTRA]={0},n=0,i=0;
     for(unsigned ms=0;ms<END_MS;++ms){
         uint32_t err=REG_READ(UART_INT_RAW_REG(0))&(UART_RXFIFO_OVF_INT_RAW|UART_FRM_ERR_INT_RAW);
         if(err){h[1]+=!!(err&UART_RXFIFO_OVF_INT_RAW);h[2]+=!!(err&UART_FRM_ERR_INT_RAW);REG_WRITE(UART_INT_CLR_REG(0),err);}
         for(unsigned k=0;k<128 && REG_GET_FIELD(UART_STATUS_REG(0),UART_RXFIFO_CNT);k++){uint8_t b=REG_READ(UART_FIFO_REG(0));if(n<sizeof(capture))capture[n++]=b;else h[3]++;}
+#ifdef FULL_TRIAL
+        uint32_t* diagnostic=h+4+sizeof(when);
+        if(ms>=7000 && ms<156000){
+            diagnostic[1]+=!!(err&UART_RXFIFO_OVF_INT_RAW);
+            diagnostic[2]+=!!(err&UART_FRM_ERR_INT_RAW);
+            diagnostic[3]=h[3];
+        }
+        if(ms<147000 && n>=124*1024){
+            diagnostic[0]=ms;
+            while(i<15)h[4+i++]=n;
+            ms=147000; // Stop both streams and run every restore step.
+        }
+#endif
         if(ms%10000==0)usb((const uint8_t*)"H752TICK\n",9);
         if(i<sizeof(when) && ms==1000u*when[i]){h[4+i]=n;if(h[4]>=128)query(i,h+4,n);++i;}
         ets_delay_us(1000);

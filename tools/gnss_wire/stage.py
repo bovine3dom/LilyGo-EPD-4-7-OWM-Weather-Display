@@ -15,7 +15,7 @@ def stage(binary):
     sha=hashlib.sha256(binary.read_bytes()).hexdigest()
     for path in (binary,Path(__file__).with_name('capture.py')):
         b=path.read_bytes();lines.extend([f'b=zlib.decompress(base64.b64decode({base64.b64encode(zlib.compress(b,9))!r}))',f'assert hashlib.sha256(b).hexdigest()=={hashlib.sha256(b).hexdigest()!r}',f'(p/{path.name!r}).write_bytes(b)'])
-    lines.append(f"sp.run(['systemd-run','--user','--unit',op,'--collect','--property=RuntimeMaxSec=200','/usr/bin/python3',str(p/'capture.py'),str(p),'--run-ram-sha256',{sha!r}],check=True)")
+    lines.append(f"sp.run(['systemd-run','--user','--unit',op,'--collect','--property=RuntimeMaxSec=290','/usr/bin/python3',str(p/'capture.py'),str(p),'--run-ram-sha256',{sha!r}],check=True)")
     cmd=['ssh','-T','-p','2222'];options=['BatchMode=yes','StrictHostKeyChecking=yes','ConnectTimeout=5','ConnectionAttempts=1','ControlMaster=no','ControlPath=none','ClearAllForwardings=yes']
     for opt in options:cmd+=['-o',opt]
     script=('\n'.join(lines)+'\n').encode();print(f'{op}: {len(script)} bytes to laptop, {binary.stat().st_size} bytes to ESP RAM',flush=True)

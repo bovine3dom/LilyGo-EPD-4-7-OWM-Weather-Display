@@ -24,10 +24,16 @@ FAST=('baseline','initial-port','select-fast','host-fast','fast-port','fast-gps-
 LEGACY=FAST[:5]+('initial-table','fast-gps-control','once-meas-1','poll-meas','once-meas-2',
                  'periodic-meas','meas-table','meas-off','restore-table','meas-retry','final-table',
                  'fast-sol-control')+FAST[11:]
+FULL=FAST[:5]+('initial-table','fast-gps-control','version','once-meas','periodic-meas','meas-table',
+               'meas-off','between-table','once-ranges','periodic-ranges','ranges-table','ranges-off',
+               'restore-table','restore-retry-rates','final-table','fast-sol-control')+FAST[11:]
 def header(data):
-    phases={b'1':PHASES,b'2':QUIET,b'3':FAST,b'4':LEGACY}.get(bytes(data[8:9]))
+    phases={b'1':PHASES,b'2':QUIET,b'3':FAST,b'4':LEGACY,b'5':FULL}.get(bytes(data[8:9]))
     if not data.startswith(MAGIC) or not phases:raise ValueError('wire version')
-    return phases,struct.Struct(f'<{3+len(phases)}I')
+    return phases,struct.Struct(f'<{3+len(phases)+(4 if phases==FULL else 0)}I')
+
+def capacity(phases):
+    return 152*1024 if phases==FULL else 65536
 
 def legacy_meas(payload):
     """CASIC 2017 §2.12.1. Preserve all 32 channels, including code lock alone."""
@@ -68,17 +74,23 @@ def report(data):
     phases,h=header(data)
     if len(data)<9+h.size:raise ValueError('capture header')
     n,over,frame,drop,*offset=h.unpack_from(data,9);raw=data[9+h.size:-8]
-    if n!=len(raw) or n>65536 or not data.endswith(END) or offset!=sorted(offset) or offset[-1]>n:raise ValueError('incomplete capture')
+    if phases==FULL:
+        cut,steady_over,steady_frame,steady_drop=offset[-4:];offset=offset[:-4]
+    if n!=len(raw) or n>capacity(phases) or not data.endswith(END) or offset!=sorted(offset) or offset[-1]>n:raise ValueError('incomplete capture')
     out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ports={},port_rows=defaultdict(list),gga_by_phase=defaultdict(Counter),ranges=[],svpos_frames=0)
     legacy=[];table_rows=Counter()
+    headers=Counter();lengths=Counter();range_flags=Counter();covered=bytearray(n)
+    out['version_replies']=0
     frames=defaultdict(Counter);nmea=bad_nmea=bad_sync=bad_sum=0;i=0
     while i<n:
         phase=phases[bisect_right(offset,i)]
         if raw.startswith(b'\xba\xce',i):
             if i+10>n:bad_sync+=1;i+=2;continue
             size,g,m=struct.unpack_from('<HBB',raw,i+2);end=i+10+size
+            label=f'{g:02x}/{m:02x}:{size}';headers[label]+=1
             if size%4 or end>n:bad_sync+=1;i+=2;continue
             if sum(v[0] for v in struct.iter_unpack('<I',raw[i+2:end-4]))&0xffffffff!=int.from_bytes(raw[end-4:end],'little'):bad_sum+=1;i+=2;continue
+            lengths[label]+=1;covered[i:end]=b'\1'*(end-i)
             p=raw[i+6:end-4];i=end;k=f'{g:02x}/{m:02x}'
             if g==5 and len(p)==4:k+=f' for {p[0]:02x}/{p[1]:02x}'
             frames[phase][k]+=1
@@ -105,6 +117,7 @@ def report(data):
                 vals=[]
                 for j in range(p[11]):
                     row=p[16+32*j:48+32*j];metres=struct.unpack_from('<d',row)[0]
+                    range_flags[row[30]]+=1
                     if row[30]&1 and isfinite(metres) and 1e6<metres<1e8:vals.append(dict(system=row[20],sv=row[21],metres=round(metres,1)))
                 out['ranges'].append(dict(reported=p[11],values=vals))
             continue
@@ -114,33 +127,48 @@ def report(data):
                 v=0
                 for c in m[1]:v^=c
                 if v!=int(m[2],16):bad_nmea+=1;i+=1;continue
+                covered[i:i+len(m[0])]=b'\1'*len(m[0])
                 nmea+=1;i+=len(m[0]);f=m[1].decode('ascii',errors='replace').split(',');kind=f[0][-3:]
                 if kind=='GGA' and len(f)>6:out['gga_quality'][f[6]]+=1;out['gga_by_phase'][phase][f[6]]+=1
                 if kind=='GSV':out['gsv'][phase]+=1
+                if f[0]=='PQVERNO':out['version_replies']+=1
                 if kind=='TXT':
                     for tok in f[4:]:
                         if tok.startswith('SW='):out['software'].append(tok[3:64])
                         elif re.fullmatch(r'V\d+(?:\.\d+){1,5}',tok):out['software'].append(tok)
                 continue
         i+=1
-    if legacy or phases==LEGACY:out['legacy_meas']=legacy_summary(legacy)
-    if phases in (FAST,LEGACY):
+    out.update(candidate_lengths=headers,valid_lengths=lengths,range_flags=range_flags)
+    if legacy or phases in (LEGACY,FULL):out['legacy_meas']=legacy_summary(legacy)
+    if phases in (FAST,LEGACY,FULL):
         def ports(phase):return sorted((r['port'],r['mask'],r['mode'],r['baud']) for r in out['port_rows'].get(phase,[]))
         initial=ports('initial-port');fast=ports('fast-port');final=ports('final-port')
-        out['fast_verified']=len(initial)==len(fast) and initial!=fast and all(a==b or (a[:3]==b[:3] and (a[3],b[3])==(9600,38400)) for a,b in zip(initial,fast))
+        high=115200 if phases==FULL else 38400
+        out['fast_verified']=(len(initial)==len(fast) and initial!=fast and
+                              all(a==b or (a[:3]==b[:3] and a[1]&0x33==0x33 and
+                                  (a[3],b[3])==(9600,high)) for a,b in zip(initial,fast)))
+        start,stop=offset[3],offset[phases.index('select-original')-1]
+        out.update(fast_bytes=stop-start,fast_unclassified=covered[start:stop].count(0))
+        if phases==FULL:
+            out.update(cut_ms=cut,fast_overflows=steady_over,fast_framing_errors=steady_frame,fast_drops=steady_drop)
         out['port_restored']=any(r[3]==9600 for r in initial) and final==initial
-    if phases in (QUIET,LEGACY):
+    if phases in (QUIET,LEGACY,FULL):
         initial=out['tables'].get('initial-table',{});final=out['tables'].get('final-table',{})
         out['rates_restored']=len(initial)>=4 and initial==final
-        if phases==LEGACY:
+        if phases in (LEGACY,FULL):
             def complete(phase):
                 return (len(out['tables'].get(phase,{}))==table_rows[phase]==38
                         and frames[phase]['05/01 for 06/01']>0)
             expected={'07/00':0,'01/20':0,'03/10':0,'03/11':0,'4e/03':1}
             out['legacy_ready']=(out['fast_verified'] and complete('initial-table')
                                  and all(initial.get(k)==v for k,v in expected.items()))
+            rate=1 if phases==FULL else 4
             out['periodic_verified']=(out['legacy_ready'] and complete('meas-table')
-                                      and out['tables']['meas-table']=={**initial,'07/00':4})
+                                      and out['tables']['meas-table']=={**initial,'07/00':rate})
+            if phases==FULL:
+                out['between_verified']=complete('between-table') and out['tables']['between-table']==initial
+                out['ranges_verified']=(out['legacy_ready'] and out['between_verified'] and
+                                        complete('ranges-table') and out['tables']['ranges-table']=={**initial,'03/10':1})
             out['rates_restored'] &= complete('initial-table') and complete('final-table')
     out.update(phases={s:frames[s] for s in phases},software=sorted(set(out['software'])),nmea_valid=nmea,nmea_bad_checksum=bad_nmea,
                casic_bad_header=bad_sync,casic_bad_checksum=bad_sum)
@@ -256,7 +284,7 @@ def run(folder,sha):
                 summary=receive_rides(s,folder,time.monotonic()+88)
                 (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
                 return
-            end=time.monotonic()+84;b=bytearray();prefix=bytearray()
+            end=time.monotonic()+(212 if b'H752WIRE5' in raw else 84);b=bytearray();prefix=bytearray()
             while time.monotonic()<end:
                 b+=s.read(4096);ix=b.find(MAGIC)
                 if ix<0:
@@ -264,13 +292,13 @@ def run(folder,sha):
                     continue
                 if ix:del b[:ix]
                 if len(b)<9:continue
-                _,h=header(b)
+                phases,h=header(b)
                 if len(b)<9+h.size:continue
                 n=h.unpack_from(b,9)[0]
-                if n>65536:raise ValueError('wire length')
+                if n>capacity(phases):raise ValueError('wire length')
                 want=9+h.size+n+len(END)
                 if len(b)>=want:
-                    data=b[:want];summary=report(data);(folder/'private.wire').write_bytes(data)
+                    data=b[:want];(folder/'private.wire').write_bytes(data);summary=report(data)
                     (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
                     if summary.get('rates_restored') is False:raise ValueError('Check the receiver rate readback')
                     if summary.get('port_restored') is False:raise ValueError('Check the receiver port readback')

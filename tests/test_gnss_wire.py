@@ -121,6 +121,39 @@ class Wire(unittest.TestCase):
         self.assertFalse(check(**{'final-table':table(4)})['rates_restored'])
         self.assertFalse(check(**{'final-port':ports(38400)})['port_restored'])
 
+    def test_full_transport_and_separate_rate_windows(self):
+        def ports(baud):
+            return cas(6,0,struct.pack('<BBHI',1,7,2240,115200))+cas(6,0,struct.pack('<BBHI',0,255,2240,baud))
+        def table(legacy=0,ranges=0):
+            rows=[(7,0,legacy),(1,32,0),(3,16,ranges),(3,17,0),(78,3,1)]+[(8,i,0) for i in range(33)]
+            return b''.join(cas(6,1,struct.pack('<BBH',*r)) for r in rows)+cas(5,1,bytes([6,1,0,0]))
+        payload=bytearray(1040);payload[11]=32
+        payload[46]=1;payload[78]=4
+        def check(**changes):
+            rows={'initial-port':ports(9600),'fast-port':ports(115200),'final-port':ports(9600),
+                  'initial-table':table(),'meas-table':table(1),'between-table':table(),
+                  'ranges-table':table(0,1),'final-table':table(),
+                  'periodic-meas':cas(7,0,bytes(1040))*60,'periodic-ranges':cas(3,16,payload),
+                  'fast-sol-control':cas(9,8,bytes(4096))}
+            rows.update(changes)
+            chunks=[rows.get(k,b'') for k in c.FULL]
+            offsets=[sum(map(len,chunks[:i])) for i in range(1,len(chunks))]
+            return c.report(wire(b''.join(chunks),offsets+[0,0,0,0],b'5'))
+        v=check()
+        self.assertTrue(all(v[k] for k in ('fast_verified','legacy_ready','periodic_verified',
+                                           'between_verified','ranges_verified','port_restored','rates_restored')))
+        self.assertGreater(v['fast_bytes'],65536)
+        self.assertEqual((v['fast_unclassified'],v['valid_lengths']['09/08:4096']),(0,1))
+        self.assertEqual(v['legacy_meas']['frames'],60)
+        self.assertEqual(v['range_flags'],{1:1,4:1,0:30})
+        self.assertEqual(v['ranges'],[{'reported':32,'values':[]}])
+        self.assertFalse(check(**{'between-table':table(1)})['ranges_verified'])
+        self.assertFalse(check(**{'fast-port':ports(38400)})['fast_verified'])
+        v=check(**{'periodic-meas':cas(7,0,bytes(1040))[:-7]})
+        self.assertEqual(v['candidate_lengths']['07/00:1040'],1)
+        self.assertGreater(v['fast_unclassified'],0)
+        self.assertFalse(v['legacy_meas']['frames'])
+
     def test_rates_and_private_sentences(self):
         def table(gsv):return b''.join(cas(6,1,struct.pack('<BBH',a,b,k)) for a,b,k in [(3,16,0),(3,17,0),(1,32,0),(78,3,gsv)])
         def nmea(s):
