@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "flight_mask.hpp"
+#include "energy_score.hpp"
+
+namespace ridebook::mask {
+// Change one parameter at a time. Every candidate uses the same physical
+// support, schedule, previous observations and raw verification epochs.
+enum class Sheet {Mapped,Absent,Mixture};
+struct Trial {const char* name;MotionNoise motion;RadioNoise radio;Sheet sheet=Sheet::Mapped;};
+inline constexpr Trial trials[]={
+    {"default",{},{}},
+    {"motion_09",{.09f},{}},{"motion_27",{.27f},{}},
+    {"memory_15s",{.18f,15},{}},{"memory_135s",{.18f,135},{}},
+    {"no_radio",{},{0}},{"power_010",{},{.1f}},{"power_025",{},{.25f}},
+    {"power_050",{},{.5f}},{"power_150",{},{1.5f}},
+    {"correlation_8s",{},{1,8}},{"correlation_66s",{},{1,66}},
+    {"no_speed_sheet",{},{},Sheet::Absent},{"soft_speed_sheet",{},{},Sheet::Mixture}
+};
+struct EnergyReturn {
+    unsigned ms=0,reports=0;
+    bool manual=false,sharp=false;
+    EnergyScore score[std::size(trials)];
+};
+struct EnergyGroup {
+    unsigned starts=0,missed=0,cut=0,unsupported=0;
+    std::vector<EnergyReturn> pairs;
+};
+
+class Calibration final:public FlightStream {
+    struct Origin {
+        Seed seed;
+        Trail trail;
+        Evidence events;
+        ServicePace running;
+        int line;
+        bool manual,bound;
+    };
+    struct Counts {uint32_t ms;unsigned systems;int listed,seen,good,quality,gl;};
+    Origin masks[Replay::H.size()]{},last{};
+    std::vector<Counts> reception;
+    const RailPortals& portals;
+    Maps withoutSpeeds;
+
+    void boundary(bool)override{
+        for(unsigned j=0;j<Replay::H.size();++j)if(masks[j].seed.tt){
+            ++fixed[j].cut;masks[j]={};}
+        last={};reception.clear();
+    }
+    void start(const FlightRow& r,const Seed& s)override{
+        last={};reception.clear();
+        // A log saves the displayed service key. Keep provisional guesses
+        // in a separate diagnostic group, even after a later confirmation.
+        if(!s.tt)return;
+        last={s,trail,events,running,r.line,bool(r.flags&1),bool(r.flags&3)};
+        if(!last.bound)return;
+        ++anchors;
+        for(unsigned j=0;j<Replay::H.size();++j)if(!masks[j].seed.tt){
+            masks[j]=last;++fixed[j].starts;}
+    }
+    void radio(const FlightRow& r)override{
+        if(!last.seed.tt || r.line!=last.line || r.ms-last.seed.a.at>3600000 || r.listed==255)return;
+        int gl=r.tod==UINT32_MAX?0:int(r.tod>>8&255);
+        reception.push_back({r.ms,r.groups,r.listed,r.signal,r.good,r.quality,gl});
+    }
+    // This function can only access the frozen origin, elapsed time,
+    // map and earlier sky counts. The target coordinates stay outside.
+    struct ForecastLaw {PositionDensity density;unsigned reports=0;float logRadio=0;};
+    bool predict(ForecastLaw& out,const Timetable& tt,const Origin& o,const Trial& trial,
+                 uint32_t elapsed,bool natural)const{
+        auto& a=o.seed.a;
+        RideSession ride;ride.started=true;ride.selected=o.seed.key;
+        ride.trail=o.trail;ride.events=o.events;ride.running=o.running;
+        if(natural && trial.radio.power>0){
+            RailRadio rf;
+            for(auto& c:reception){
+                if(c.ms-a.at>=elapsed || c.ms==a.at)continue;
+                if(rf.sample(c.ms,o.line,c.systems,c.listed,c.seen,c.good,c.quality,c.gl,trial.radio))
+                    RailFusion::condition(tt,ride,a,c.ms,rf,portals,trial.motion);
+            }
+        }
+        RailFusion model(trial.motion);
+        uint32_t now=a.at+elapsed;
+        auto e=model.at(tt,ride,a,now);
+        auto d=model.current(tt,ride,a,now);
+        if(!e.point.ok || !d || d->partial || !d->n)return false;
+        out.density=*d;out.reports=e.reports;
+        if(auto p=ride.joint.find(o.seed.key))out.logRadio=p->gain/600.f;
+        return true;
+    }
+    // A competing hypothesis: this train follows the dated route and
+    // calls, but the speed sheet belongs to different track. The trial
+    // uses prior odds 1:99 and 2 m/s tolerance for Doppler above the
+    // envelope. Both hypotheses also have to explain the sky reports.
+    static bool mix(PositionDensity& d,const ForecastLaw& mapped,const ForecastLaw& absent,const Origin& o){
+        const auto& a=o.seed.a;
+        float cap=o.seed.tt->plan(o.seed.key).ceiling(a.fix.chain);
+        float z=std::max(0.f,a.mps-cap)/2;
+        float logOdds=.5f*z*z+absent.logRadio-mapped.logRadio-logf(99);
+        float w=1/(1+expf(std::clamp(-logOdds,-80.f,80.f)));
+        d=mapped.density;d.n=0;d.total=0;
+        auto add=[&](const PositionDensity& law,float weight){
+            if(weight>0)for(unsigned j=0;j<law.n;++j){
+                if(d.n==d.Limit)return false;
+                auto& p=d.paths[d.n++];p=law.paths[j];
+                p.mass*=weight/law.total;d.total+=p.mass;
+            }
+            return true;
+        };
+        return add(mapped.density,1-w) && add(absent.density,w);
+    }
+    void evaluate(EnergyGroup& group,const Origin& o,const Target& y,bool natural){
+        if(y.sigma==255){++group.unsupported;return;}
+        EnergyReturn sample;sample.ms=y.ms-o.seed.a.at;sample.manual=o.manual;
+        EnergyCloud<512> cloud;
+        ForecastLaw mapped,absent;
+        auto plain=withoutSpeeds.table(o.line);
+        if(!plain){++group.unsupported;return;}
+        for(unsigned i=0;i<std::size(trials);++i){
+            auto& t=trials[i];
+            // All reception settings give the same forecast with no reports.
+            if(i && !sample.reports && t.sheet==Sheet::Mapped && t.motion.fraction==trials[0].motion.fraction &&
+               t.motion.seconds==trials[0].motion.seconds){sample.score[i]=sample.score[0];continue;}
+            ForecastLaw other;
+            auto& law=!i?mapped:t.sheet==Sheet::Absent?absent:other;
+            auto& tt=t.sheet==Sheet::Absent?*plain:*o.seed.tt;
+            bool ok=t.sheet==Sheet::Mixture?mix(law.density,mapped,absent,o):predict(law,tt,o,t,sample.ms,natural);
+            if(!ok || !cloud.freeze(law.density,[&](unsigned,float s){return maps.pose(o.line,s).p;},96)){
+                ++group.unsupported;return;}
+            if(!i)sample.reports=law.reports;
+            sample.score[i]=cloud.score(y.raw.x,y.raw.y,y.sigma);
+            if(!sample.score[i].valid()){++group.unsupported;return;}
+        }
+        // Compare intrinsic spreads of the prior and the receiver error
+        // law. Count high-information returns, but score every valid pair.
+        sample.sharp=sample.score[0].spread>=4*.88622692545f*y.sigma;
+        group.pairs.push_back(sample);
+    }
+    void target(const Target& y)override{
+        if(last.seed.tt){
+            unsigned dt=y.ms-last.seed.a.at;
+            if(dt>=10000 && dt<=3600000){
+                auto& group=last.bound?gaps:guesses;
+                ++group.starts;evaluate(group,last,y,true);
+            }
+        }
+        for(unsigned j=0;j<Replay::H.size();++j){
+            auto& w=masks[j];auto& group=fixed[j];
+            if(!w.seed.tt)continue;
+            unsigned dt=y.utc-w.seed.a.fix.utc;
+            if(dt<Replay::H[j])continue;
+            if(dt>Replay::H[j]+Slack)++group.missed;
+            else evaluate(group,w,y,false);
+            w={};
+        }
+    }
+public:
+    EnergyGroup fixed[Replay::H.size()],gaps,guesses;
+    unsigned anchors=0;
+    Calibration(Maps& m,const RailPortals& p):FlightStream(m),portals(p),
+        withoutSpeeds(m.lines,m.book,m.year,m.bytes,false){}
+};
+}

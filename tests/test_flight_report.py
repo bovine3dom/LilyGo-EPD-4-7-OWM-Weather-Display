@@ -10,7 +10,8 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import Reading, ROW, FIELDS, slots, records
 from flight_report import report, stationary, U32, MISSING_XY
-from replay_flight import ASSETS, verify
+from replay_flight import ASSETS, ENERGY_ASSETS, summarize, verify
+from fit_energy import fit
 
 
 def row(kind, ms, **kwargs):
@@ -118,9 +119,43 @@ class FlightReport(unittest.TestCase):
             for image2 in (bytes(256), image[:32], image + (assets / ASSETS[0]).read_bytes()):
                 with self.assertRaises(ValueError):
                     verify(image2, capture, assets)
+            for i, name in enumerate(ENERGY_ASSETS[len(ASSETS):]):
+                value = bytes([i + 155]) * 24
+                (assets / name).write_bytes(value)
+                image.extend(value)
+            self.assertEqual(len(verify(image, capture, assets, ENERGY_ASSETS)), 7)
+            (assets / 'speeds.bin').write_bytes(b'different speeds')
+            with self.assertRaises(ValueError):
+                verify(image, capture, assets, ENERGY_ASSETS)
             (assets / 'year.bin').write_bytes(b'different calendar')
             with self.assertRaises(ValueError):
                 verify(image, capture, assets)
+
+    def test_energy_blocks(self):
+        def ride(boot, n, gain):
+            def pair(i):
+                return dict(ms=30000, manual=1, sharp=i == 0, reports=2,
+                            scores={'default': [50, 40, 30, 35], 'trial': [50-gain, 44, 32, 34]})
+            g = dict(pairs=[pair(i) for i in range(n)])
+            return summarize(dict(groups={'first_return': g, 'provisional_return': dict(pairs=[pair(1)])}),
+                             row(3, 0, boot=boot))
+        one, two, later = ride(12, 100, -1), ride(54, 2, 5), ride(91, 8, -20)
+        self.assertEqual(one['groups']['first_return']['sharp'], 1)
+        self.assertEqual(one['groups']['first_return']['n'], 100)
+        table = fit([one, two], [later])
+        self.assertEqual(list(table), ['first_return'])
+        s = table['first_return']
+        self.assertEqual(s['candidate'], 'trial')
+        self.assertEqual(s['training']['gain_m'], 2)
+        self.assertAlmostEqual(s['training']['paired_se_m'], 3)
+        self.assertEqual(s['holdout']['gain_m'], -20)
+        self.assertIsNone(s['holdout']['paired_se_m'])
+        self.assertIsNone(fit([one], [])['first_return']['holdout'])
+        with self.assertRaises(ValueError):
+            fit([one], [ride(12, 1, 0)])
+        later['groups']['first_return']['means'].pop('trial')
+        with self.assertRaises(ValueError):
+            fit([one], [later])
 
     def test_forecast_precedes_measurement(self):
         a = dict(prior_chain_m=2000, measured_chain_or_unused_m=2020, flags=16, predicted_dmps=150,

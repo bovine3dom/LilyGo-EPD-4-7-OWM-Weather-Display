@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// replay_flight.py verifies the recording and all seven assets first.
+#include "flight_energy.hpp"
+#include <fstream>
+#include <iostream>
+#include <iterator>
+using namespace ridebook::mask;
+static std::vector<uint8_t> bytes(const char* path){
+    std::ifstream f(path,std::ios::binary);
+    return {std::istreambuf_iterator<char>(f),{}};
+}
+static void group(const EnergyGroup& g){
+    std::cout<<"{\"starts\":"<<g.starts<<",\"missed\":"<<g.missed<<",\"cut\":"<<g.cut
+             <<",\"unsupported\":"<<g.unsupported<<",\"pairs\":[";
+    bool first=true;
+    for(auto& p:g.pairs){
+        if(!first)std::cout<<',';
+        first=false;
+        std::cout<<"{\"ms\":"<<p.ms<<",\"manual\":"<<p.manual<<",\"reports\":"<<p.reports
+                 <<",\"sharp\":"<<p.sharp<<",\"scores\":{";
+        for(unsigned i=0;i<std::size(trials);++i){
+            if(i)std::cout<<',';
+            auto& s=p.score[i];
+            std::cout<<'"'<<trials[i].name<<"\":["<<s.observed<<','<<s.raw<<','<<s.spread<<','<<s.predictiveSpread<<']';
+        }
+        std::cout<<"}}";
+    }
+    std::cout<<"]}";
+}
+int main(int argc,char** argv){
+    if(argc!=2){std::cerr<<"Run replay_flight.py --energy.\n";return 2;}
+    auto travel=bytes("travel.bin"),year=bytes("year.bin"),swiss=bytes("swiss.bin");
+    auto speeds=bytes("speeds.bin"),tracks=bytes("tracks.bin"),portal=bytes("portals.bin");
+    badge::FieldTrips lines;badge::Book book;ridebook::RailPortals portals;
+    std::ifstream in(argv[1],std::ios::binary);
+    auto crc=ridebook::record_crc(travel.data(),travel.size());
+    if(!in || !book.begin() || !lines.begin(travel.data(),travel.size()) ||
+       !lines.loadLimits(speeds.data(),speeds.size(),crc,book.diagnostic("PATH")) ||
+       !lines.loadTracks(tracks.data(),tracks.size(),crc,book.diagnostic("PATH")) ||
+       !portals.open(portal.data(),portal.size(),crc,ridebook::record_crc(swiss.data(),swiss.size()),lines.count())){
+        std::cerr<<"Check the map, speed, platform and portal editions.\n";return 2;
+    }
+    Maps maps(lines,book,year.data(),year.size());
+    if(!maps.table(-1)){std::cerr<<"Pilot timetable unavailable.\n";return 2;}
+    Calibration replay(maps,portals);
+    if(!replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
+    std::cout.precision(9);
+    std::cout<<"{\"dated_raw_fixes\":"<<replay.fixes<<",\"bound_anchors\":"<<replay.anchors
+             <<",\"damaged_slots\":"<<replay.damaged<<",\"groups\":{\"first_return\":";
+    group(replay.gaps);
+    std::cout<<",\"provisional_return\":";
+    group(replay.guesses);
+    for(unsigned j=0;j<Replay::H.size();++j){
+        std::cout<<",\"mask_"<<Replay::H[j]<<"s\":";
+        group(replay.fixed[j]);
+    }
+    std::cout<<"}}\n";
+}

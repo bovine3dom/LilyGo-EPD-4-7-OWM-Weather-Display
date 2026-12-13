@@ -12,11 +12,13 @@ using badge::FlightRow;
 struct Maps {
     const badge::FieldTrips& lines;const badge::Book& book;const uint8_t* year;size_t bytes;
     std::vector<std::unique_ptr<badge::FieldTrips::Table>> tables;
-    Maps(const badge::FieldTrips& f,const badge::Book& b,const uint8_t* y,size_t n):
-        lines(f),book(b),year(y),bytes(n),tables(f.count()+1){}
+    bool speeds;
+    Maps(const badge::FieldTrips& f,const badge::Book& b,const uint8_t* y,size_t n,bool useSpeeds=true):
+        lines(f),book(b),year(y),bytes(n),tables(f.count()+1),speeds(useSpeeds){}
     const Timetable* table(int i){if(i < -1 || i>=int(lines.count()))return nullptr;
         auto& t=tables[unsigned(i+1)];if(!t){auto tmp=std::make_unique<badge::FieldTrips::Table>();
             if(!lines.inspect(i,*tmp,year,bytes))return nullptr;
+            if(!speeds)tmp->tt.limits=nullptr;
             t=std::move(tmp);}
         return &t->tt;
     }

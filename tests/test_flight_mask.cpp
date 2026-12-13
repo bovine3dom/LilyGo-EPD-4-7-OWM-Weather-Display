@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../tools/ridebook/flight_mask.hpp"
+#include "../tools/ridebook/flight_energy.hpp"
 #include "../firmware/atlas_pro/src/gps_replay.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
 #include <cassert>
@@ -19,6 +19,52 @@ static Leg choose(const ridebook::Timetable& tt,int dir){
             }}}
     assert(false);return {};
 }
+static void calibration(Maps& m,FlightRow entry,FlightRow exit){
+    ridebook::RailPortals map;
+    using Bytes=std::vector<uint8_t>;
+    // Give each test section a portal twenty seconds down the leg.
+    int n=entry.line+1;
+    Bytes b{'R','F','0','1',0,0,0,0,1,0,0,0,2,0,0,0,uint8_t(n),0};
+    for(int i=0;i<=n;++i){b.push_back(2*i);b.push_back(0);}
+    for(int i=0;i<n;++i){
+        auto span=[&](float x,unsigned state){
+            auto p=reinterpret_cast<const uint8_t*>(&x);
+            b.insert(b.end(),p,p+4);b.push_back(state);};
+        span(entry.chain+(exit.chain-entry.chain)*2.f/3,1);span(900000,2);
+    }
+    auto crc=ridebook::record_crc(b.data()+8,b.size()-8);memcpy(b.data()+4,&crc,4);
+    if(n)assert(map.open(b.data(),b.size(),1,2,n));
+    Calibration guessed(m,map);guessed.row(entry);
+    entry.flags|=1;
+    auto selection=entry;selection.kind=4;selection.ms+=20000;
+    guessed.row(selection);guessed.row(exit);
+    assert(guessed.gaps.pairs.empty() && guessed.guesses.pairs.size()==1);
+    Calibration clean(m,map),weak(m,map),surprise(m,map),leak(m,map),cut(m,map);
+    for(auto p:{&clean,&weak,&surprise,&leak,&cut})p->row(entry);
+    auto rf=entry;rf.kind=2;rf.groups=3;rf.listed=10;rf.quality=0;rf.signal=rf.good=0;rf.tod=0;
+    for(unsigned t:{15000,20000,25000,30000}){
+        rf.ms=entry.ms+t;weak.row(rf);
+        if(t==30000)leak.row(rf); // simultaneous reports stay outside the forecast
+    }
+    cut.bad();cut.row(exit);assert(cut.gaps.pairs.empty() && cut.fixed[0].cut==1);
+    clean.row(exit);weak.row(exit);
+    auto other=exit;other.flags=0;other.run=65535;other.chain=-1;other.line=-1;other.speed=0;
+    leak.row(other);other.x+=5000;surprise.row(other);
+    assert(clean.gaps.pairs.size()==1 && weak.gaps.pairs.size()==1 && leak.gaps.pairs.size()==1);
+    const auto& base=clean.gaps.pairs[0];
+    const auto& sky=weak.gaps.pairs[0];
+    assert(base.ms==30000 && base.manual && !base.reports && !leak.gaps.pairs[0].reports);
+    if(n)assert(sky.reports==3 && fabsf(sky.score[0].observed-base.score[0].observed)>.01f);
+    assert(surprise.gaps.pairs.size()==1 && surprise.gaps.pairs[0].score[0].observed>4000);
+    for(unsigned j=0;j<std::size(trials);++j){
+        assert(base.score[j].valid() && base.score[j].observed==leak.gaps.pairs[0].score[j].observed);
+        assert(base.score[j].spread==surprise.gaps.pairs[0].score[j].spread);
+        assert(weak.fixed[0].pairs[0].score[j].observed==base.score[j].observed);
+        if(!trials[j].radio.power)assert(sky.score[j].observed==base.score[0].observed);
+    }
+    Calibration unknown(m,map);unknown.row(entry);other.sigma=255;unknown.row(other);
+    assert(unknown.gaps.unsupported==1 && unknown.gaps.pairs.empty());
+}
 static void check(Maps& m,int line,int dir){
     auto t=m.table(line);assert(t);auto l=choose(*t,dir);auto a=l.q.stop(l.to-1),b=l.q.stop(l.to);
     uint32_t utc=l.q.dep(l.to-1)+60,tick=UINT32_MAX-9000;
@@ -28,6 +74,7 @@ static void check(Maps& m,int line,int dir){
         r.course=(int(std::lround(std::atan2(pose.d.x,pose.d.y)*57.29578))+360)%360;return r;};
     float start=a.chain+dir*l.q.profile(l.to-1).at(60).metres;
     auto entry=fix(0,start,l.cruise),exit=fix(30,start+dir*30*l.cruise,l.cruise);
+    calibration(m,entry,exit);
     Replay clean(m),changed(m);clean.row(entry);changed.row(entry);
     // These samples and a rider correction occur inside the mask. Only the return coordinates can affect its error.
     for(int sec=3;sec<30;sec+=3){auto normal=fix(sec,entry.chain+dir*l.cruise*sec,l.cruise);clean.row(normal);
