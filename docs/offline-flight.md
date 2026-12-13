@@ -85,6 +85,8 @@ The report gives estimated time with a fix and the number of lock changes. It us
 
 Use `raw_displacement_m` to check how the GPS error changes with time. For each fix, the report finds the nearest sample to 5, 30, 120 and 600 seconds later. The tolerances are 2, 3, 5 and 10 seconds. A reported loss of lock or a gap of more than 16 seconds between fixes ends the sequence. Small changes over five seconds and large changes over ten minutes can indicate a shared bias in successive fixes. Pairs can overlap.
 
+Check `sigma_m` against the scatter. This field gives the error scale that the app assigned to each fix. The `repeated_motion` section counts runs of equal positions and equal speeds of at least 1.4 m/s. It checks that receiver time advances between samples. A gap over 6.5 seconds ends a run. The report gives the longest duration and the largest distance implied by the speed. The time and distance maxima can refer to different runs. `departure_checks` counts logged fixes with flag 32. `arrivals` and `departures` count station events.
+
 ### Stationary results, 13 December 2026
 
 The laptop read two SD sessions from app `6aa7df0`. All 15,542 records before the [restart](field-power.md#restart-during-the-stationary-test-13-december-2026) and 5,520 after it passed their CRC checks. The rider reported a nearly stationary badge until about 08:00 CET. The first interval was set before the test.

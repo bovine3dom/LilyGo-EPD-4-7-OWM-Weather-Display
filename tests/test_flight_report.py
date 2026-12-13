@@ -64,6 +64,19 @@ class FlightReport(unittest.TestCase):
         self.assertEqual(drift['120s']['n'], 0)
         self.assertEqual(drift['600s']['n'], 0)
 
+    def test_stationary_motion_claims(self):
+        def fix(i, *, x=1, tod=None, flags=0):
+            return row(1, i*1000, x_m=x, y_m=-3, measured_dmps=19, sigma_m=5, flags=flags,
+                       receiver_tod_ms=(86390000 + i*1000) % 86400000 if tod is None else tod)
+        run = b''.join(fix(t, flags=32) for t in range(0, 60, 3))
+        data = (run + row(6, 58000) + fix(60, x=2) + fix(63) + fix(66, tod=53000) +
+                fix(69, tod=U32) + fix(72) + fix(81) + row(13, 82000) + fix(84) +
+                b'?'*80 + fix(87) + rf(88000, 'lost fix') + fix(90))
+        out = stationary(data, 0, 100)
+        self.assertEqual(out['repeated_motion'], dict(runs=1, longest_s=57, max_implied_m=108.3))
+        self.assertEqual(out['sigma_m']['median'], 5)
+        self.assertEqual((out['arrivals'], out['departures'], out['departure_checks']), (1, 0, 20))
+
     def test_stationary_breaks(self):
         for gap in (row(5, 12000), row(13, 12000), b'?' * 80, rf(12000, 'missing')):
             data = rf(10000, 'zero') + gap + rf(20000, 'strong') + rf(30000, 'strong')

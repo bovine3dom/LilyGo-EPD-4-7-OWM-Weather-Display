@@ -151,6 +151,26 @@ def still_steps(blocks):
     return {f'{s}s': stats(distances) for s, distances in values.items()}
 
 
+def repeated_motion(blocks):
+    """Count runs of the same metre cell and speed as the receiver clock advances."""
+    runs = longest = implied = 0
+    for block in blocks:
+        duration = 0
+        for a, b in zip(block, block[1:]):
+            dt = (b.receiver_tod_ms-a.receiver_tod_ms) % 86400000
+            if (a.measured_dmps >= 14 and a.measured_dmps == b.measured_dmps and
+                    (a.x_m, a.y_m) == (b.x_m, b.y_m) and
+                    max(a.receiver_tod_ms, b.receiver_tod_ms) < 86400000 and
+                    0 < dt <= 6500 and 0 < elapsed(a, b) <= 6500):
+                runs += duration == 0
+                duration += dt
+                longest = max(longest, duration)
+                implied = max(implied, duration*a.measured_dmps)
+            else:
+                duration = 0
+    return dict(runs=runs, longest_s=longest/1000, max_implied_m=round(implied/10000, 2))
+
+
 def stationary(data, start_s, end_s):
     """Check a known stationary interval in one boot. Distances measure scatter around the median."""
     if not 0 <= start_s < end_s <= U32//1000:
@@ -158,7 +178,7 @@ def stationary(data, start_s, end_s):
     boot = prior = None
     samples, marked, speeds, predicted = [], [], [], []
     raw = Counter()
-    expected = with_fix = changes = departures = confirmed = count = 0
+    expected = with_fix = changes = departures = arrivals = checks = confirmed = count = 0
     radio = Radio()
     blocks = [[]]
 
@@ -188,8 +208,12 @@ def stationary(data, start_s, end_s):
                 end_block()
             if r.measured_dmps >= 0:
                 speeds.append(r.measured_dmps/10)
-        if r.kind == 6 and r.flags & 16:
-            departures += 1
+            checks += bool(r.flags & 32)
+        if r.kind == 6:
+            if r.flags & 16:
+                departures += 1
+            else:
+                arrivals += 1
         if r.kind != 2:
             continue
         radio.feed(r)
@@ -229,11 +253,12 @@ def stationary(data, start_s, end_s):
 
     return dict(observed_s=expected/1000, fix_s=with_fix/1000, transitions=changes, reports=dict(raw),
                 raw_scatter_m=scatter(samples), marker_scatter_m=scatter(marked),
-                raw_displacement_m=still_steps(blocks),
+                raw_displacement_m=still_steps(blocks), repeated_motion=repeated_motion(blocks),
+                sigma_m=stats([r.sigma_m for block in blocks for r in block if 0 < r.sigma_m < 255]),
                 speed_mps=extremes(speeds), predicted_mps=extremes(predicted),
                 raw_over_2mps=sum(s > 2 for s in speeds), marker_over_2mps=sum(s > 2 for s in predicted),
                 zero_signal_span_s=stats(radio.durations), auto_confirmed_samples=confirmed,
-                departures=departures)
+                arrivals=arrivals, departures=departures, departure_checks=checks)
 
 
 def report(data):
