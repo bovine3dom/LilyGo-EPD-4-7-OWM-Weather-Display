@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 from decode_flight import slots
-from phone_gnss import checkpoints, nearest, project
+from phone_gnss import agreement, badge_time_ms as stamp, checkpoints, nearest, project, simultaneous
 from replay_flight import ENERGY_ASSETS, ROOT, verify
 from utc_windows import excluded, instant, parse_with_windows
 
@@ -31,12 +31,6 @@ def read_fixes(paths, windows, limit):
                 if t > 0 and not excluded(windows, t) and 0 < f.get('accuracyM', 0) <= limit:
                     fixes[t] = f
     return fixes
-
-
-def stamp(r):
-    # Radio and picker times are truncated to seconds. Keep the receiver's
-    # subsecond timestamp only for the actual fix.
-    return r.utc*1000 + (r.receiver_tod_ms % 1000 if r.kind == 1 and r.receiver_tod_ms < 86400000 else 500)
 
 
 def sections(rows, windows):
@@ -132,7 +126,7 @@ def commands(data, fixes, windows, stream, horizons=HORIZONS):
                 print(command, file=stream)
                 if origin is None:
                     continue
-                last = origin
+                cursor = bisect_left(radio, (origin+1000,))
                 for horizon in sorted(horizons):
                     target = origin + horizon*1000
                     t = nearest(times, target)
@@ -145,14 +139,13 @@ def commands(data, fixes, windows, stream, horizons=HORIZONS):
                     if origin < free.get((group, horizon), 0):
                         continue
                     free[group, horizon] = t
-                    for at, i in radio:
-                        if last < at < t and origin < at-999:
-                            print('R', i, at-origin, file=stream)
-                            last = at
+                    while cursor < len(radio) and radio[cursor][0] < t:
+                        at, i = radio[cursor]
+                        print('R', i, at-origin, file=stream)
+                        cursor = bisect_left(radio, (at+1,), lo=cursor+1)
                     f = fixes[t]
                     x, y = project(f['lon'], f['lat'])
                     print('Y', t-origin, x, y, sigma(f), file=stream)
-                    last = t-1
                     cases.append(dict(section=section, mode=mode, start=origin, end=t, horizon=horizon,
                                       badge_fixes=intervening, accuracy_m=f['accuracyM']))
     return cases
@@ -211,7 +204,7 @@ def summarize(cases, start=None, end=None):
 
 
 def run(rides, fixes, windows, work):
-    cases, boots = [], set()
+    cases, raw, boots = [], [], set()
     scorer = work/'flight-energy'
     obj = work/'book.o'
     previous = None
@@ -223,6 +216,7 @@ def run(rides, fixes, windows, work):
         if boots & present:
             raise ValueError('supply each badge boot once')
         boots |= present
+        raw.extend(simultaneous(data, idx, fixes, windows))
         for key, blob in blobs.items():
             (work/key).write_bytes(blob)
         if previous != blobs['book_flash.bin']:
@@ -235,7 +229,7 @@ def run(rides, fixes, windows, work):
         checked.write_bytes(data)
         for row in score(scorer, work, checked, data, fixes, windows):
             cases.append(dict(ride=idx, **row))
-    return cases
+    return cases, raw
 
 
 def main():
@@ -254,11 +248,16 @@ def main():
     os.umask(0o077)
     fixes = read_fixes(args.phone, args.exclude_utc, args.max_accuracy_m)
     with tempfile.TemporaryDirectory() as work:
-        cases = run(json.loads(args.manifest.read_text()), fixes, args.exclude_utc, Path(work))
+        cases, raw = run(json.loads(args.manifest.read_text()), fixes, args.exclude_utc, Path(work))
     if args.pairs:
         with args.pairs.open('x') as out:
             json.dump(cases, out, allow_nan=False)
-    result = [summarize(cases, a, b) for a, b in args.score_utc] if args.score_utc else summarize(cases)
+
+    def block(a=None, b=None):
+        rows = [r for r in raw if a is None or a <= r[1] < b]
+        return dict(receiver=agreement(rows), **summarize(cases, a, b))
+
+    result = [block(a, b) for a, b in args.score_utc] if args.score_utc else block()
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

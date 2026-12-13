@@ -8,6 +8,7 @@ import json
 from math import hypot
 import os
 from pathlib import Path
+from statistics import fmean, median
 import sys
 import zlib
 
@@ -183,6 +184,73 @@ def nearest(times, t):
     return min(times[max(0, i-1):i+1], key=lambda v: abs(t - v), default=None)
 
 
+def badge_time_ms(r):
+    # Radio and picker times are truncated to seconds. Keep the receiver's
+    # subsecond timestamp only for the actual fix.
+    return r.utc*1000 + (r.receiver_tod_ms % 1000 if r.kind == 1 and r.receiver_tod_ms < 86400000 else 500)
+
+
+def simultaneous(data, ride, fixes, windows):
+    """Match raw observations on UTC, independent of the selected train or displayed position."""
+    times = sorted(fixes)
+    segment = 0
+    last = None
+    for r in slots(data):
+        if not r or r.kind in (3, 5, 12, 13):
+            segment += 1
+            last = None
+            continue
+        if r.kind != 1 or not r.utc or r.receiver_tod_ms >= 86400000:
+            continue
+        t = badge_time_ms(r)
+        if last is not None and (not 0 < t-last <= 6500 or
+                                 any(last < end and start <= t for start, end in windows)):
+            segment += 1
+        last = t
+        if (excluded(windows, t) or min(r.x_m, r.y_m) == -(1 << 31)
+                or not 1 <= r.sigma_m <= 60 or r.measured_dmps < 0):
+            continue
+        u = nearest(times, t)
+        if u is None or abs(t-u) > 100:
+            continue
+        f = fixes[u]
+        if not 0 <= f.get('speedMps', -1) <= 120 or not 0 <= f.get('speedSigmaMps', -1) <= 1:
+            continue
+        x, y = project(f['lon'], f['lat'])
+        yield ((ride, segment), t, r.x_m-x, r.y_m-y, hypot(r.sigma_m, f['accuracyM']/1.5096),
+               r.measured_dmps*.1, f['speedMps'])
+
+
+def agreement(rows):
+    """Check nominal error radii and time dependence. Both receivers contribute noise."""
+    rows = tuple(rows)
+    result = {}
+    for name, eligible in [('all', lambda v: True), ('moving', lambda v: v > 5), ('still', lambda v: v < .5)]:
+        points = {(seg, t): (x, y, uncertainty, v, phone)
+                  for seg, t, x, y, uncertainty, v, phone in rows if eligible(phone)}
+        if not points:
+            continue
+        radius = [hypot(x, y)/s for x, y, s, _, _ in points.values()]
+        report = dict(n=len(points), segments=len({seg for seg, _ in points}),
+                      median_distance_m=median(hypot(x, y) for x, y, *_ in points.values()),
+                      within_68_pct=fmean(z <= 1.5096 for z in radius)*100,
+                      within_95_pct=fmean(z <= 2.44775 for z in radius)*100,
+                      median_speed_error_kmh=median(abs(v-p)*3.6 for _, _, _, v, p in points.values()),
+                      badge_at_least_3_mps=sum(v >= 3 for _, _, _, v, _ in points.values()), lags={})
+        for dt in (3, 6, 12, 30, 60):
+            changes = []
+            for (seg, t), (x, y, *_rest) in points.items():
+                prev = points.get((seg, t-1000*dt))
+                if prev:
+                    changes.append((hypot(x-prev[0], y-prev[1]), x*prev[0]+y*prev[1] > 0))
+            if changes:
+                lengths, positive = zip(*changes)
+                report['lags'][dt] = dict(n=len(changes), median_change_m=median(lengths),
+                                          same_half_plane_pct=100*fmean(positive))
+        result[name] = report
+    return result
+
+
 def forecast_by_age(data, fixes, windows=()):
     """Compare the recorded marker and spread with a separate receiver, once per second."""
     times = sorted(t for t, f in fixes.items() if not excluded(windows, t) and 0 < f.get('accuracyM', 0) <= 25)
@@ -300,6 +368,7 @@ def compare(data, fixes, raw_times, pair_times, windows=()):
                 phone_fix_s=covered(fix_times), phone_fix_25m_s=covered(accurate),
                 phone_raw_s=covered(raw_times), gps_l1_pair_s=covered(pair_times),
                 gps_l1_pair_without_nearby_phone_fix_s=covered(no_fix),
+                receiver=agreement(simultaneous(data, 0, {t: fixes[t] for t in accurate}, windows)),
                 forecast_by_age=forecast_by_age(data, fixes, windows),
                 separation_grid_m={k: stats(v) for k, v in offsets.items()})
 

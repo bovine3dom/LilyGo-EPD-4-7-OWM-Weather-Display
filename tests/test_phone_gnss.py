@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import ROW, FIELDS, Reading
 from replay_flight import train_segments
 from phone_forecast import commands, read_fixes, summarize
+from phone_gnss import agreement, simultaneous
 from utc_windows import instant
 from phone_gnss import badge_sessions, compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS, forecast_by_age
 
@@ -51,6 +52,22 @@ class PhoneForecast(unittest.TestCase):
     def fixes(*times):
         return {t: dict(type='fix', utcMs=t, lon=8, lat=47, speedMps=4, bearingDeg=90,
                         accuracyM=15, mock=False) for t in times}
+
+    def test_raw_comparison(self):
+        fixes = self.fixes(10000, 13000, 16000, 19101)
+        for f in fixes.values():
+            f.update(speedMps=.25, speedSigmaMps=.3)
+        row = lambda t: slot(t, 1, measured_dmps=40, sigma_m=10)
+        data = row(10)+row(13)+slot(14, 5)+row(16)+row(19)
+        raw = list(simultaneous(data, 0, fixes, []))
+        stat = agreement(raw)['still']
+        self.assertEqual((stat['n'], stat['segments'], stat['badge_at_least_3_mps']), (3, 2, 3))
+        self.assertEqual(stat['lags'][3], dict(n=1, median_change_m=0, same_half_plane_pct=100))
+        self.assertEqual(compare(data, fixes, set(), set())['receiver']['still'], stat)
+        self.assertEqual(stat['median_speed_error_kmh'], 13.5)
+        self.assertEqual(stat['within_95_pct'], 0)
+        separated = list(simultaneous(data, 0, fixes, [(11000, 12000)]))
+        self.assertEqual(agreement(separated)['all']['lags'], {})
 
     def test_select_receiver_epochs(self):
         fixes = list(self.fixes(1000, 2000, 3000, 4000, 5000).values())
