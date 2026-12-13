@@ -16,7 +16,7 @@ from line_pace import limits
 SPEED = struct.Struct('<HHB')
 
 
-def match(edges, ways):
+def directed(edges, ways, describe):
     # The spool is an ordered subsequence of the same PBF. Clipping is by node pair.
     wanted = next(edges, None)
     for way in ways:
@@ -26,23 +26,31 @@ def match(edges, ways):
         kind = policy(tags)
         if kind is None:
             continue
-        usage = tags.get('usage', '')
-        high = tags.get('highspeed') == 'yes'
-        cat = 3 if high else 2 if usage == 'main' else 1 if usage == 'branch' else 4 if usage in (
-            'industrial', 'military', 'test') or tags.get('passenger_lines') == '0' else 0
-        forward, backward = limits(tags)
+        value = describe(tags)
         previous = None
         for node in way.nodes:
             a, b = previous, node.ref
             previous = b
             if a is None or a == b or (min(a, b), max(a, b), kind) != (wanted[0], wanted[1], wanted[-1]):
                 continue
-            yield (forward, backward, cat) if a < b else (backward, forward, cat)
+            yield a, b, value
             wanted = next(edges, None)
             if wanted is None:
                 break
     if wanted is not None:
         raise ValueError('incomplete edge join')
+
+
+def match(edges, ways):
+    def describe(tags):
+        usage = tags.get('usage', '')
+        high = tags.get('highspeed') == 'yes'
+        cat = 3 if high else 2 if usage == 'main' else 1 if usage == 'branch' else 4 if usage in (
+            'industrial', 'military', 'test') or tags.get('passenger_lines') == '0' else 0
+        return (*limits(tags), cat)
+
+    for a, b, (forward, backward, cat) in directed(edges, ways, describe):
+        yield (forward, backward, cat) if a < b else (backward, forward, cat)
 
 
 def build(spool, pbf, output):

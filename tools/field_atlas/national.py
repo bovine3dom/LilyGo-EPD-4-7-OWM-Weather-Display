@@ -60,7 +60,7 @@ def reduce_way(ids, coords, uses):
     return [ids[i] for i in sorted(keep)]
 
 
-def graph(path,sidings,*,on_way=None):
+def graph(path,sidings,*,on_way=None,on_shape=None):
     """An optional tag reader can return a sink for directed, simplified edges of each way."""
     ways=[]; uses=Counter(); coords={}; stations=[]
     src=osmium.FileProcessor(path).with_locations('sparse_mem_array')
@@ -85,6 +85,7 @@ def graph(path,sidings,*,on_way=None):
         return n
     for ids,f,emit in ways:
         simple=reduce_way(ids,coords,uses)
+        if on_shape:on_shape(ids,simple,coords)
         for a,b in zip(simple,simple[1:]):
             p,q=coords[a],coords[b]
             if p==q:
