@@ -966,6 +966,43 @@ static void drive(const std::vector<sd::ReceiverEpoch>& fixes){
            matches,frames,redraws,loads,misses,mounts-prior,atlas.readBytes-bytes);
     assert(matches*100>=frames*95 && !misses && mounts-prior<=redraws+loads && redraws<45);
 }
+static void movingStart(const std::vector<sd::ReceiverEpoch>& fixes,const CardTrain& target){
+    // Power up in the middle of a run. Keep both the picker and a
+    // delayed manual correction usable after loss of reception.
+    static CardJourney rolling;
+    rolling.reset();
+    unsigned begin=fixes.size()/3;
+    auto last=fixes[begin];unsigned reads=atlas.readBytes;
+    for(unsigned j=begin;j<begin+36 && !rolling.page.n;++j){
+        last=fixes[j];rolling.add(last);
+        atlas.beginFrame();rolling.tick(last.ms,atlas.rideFiles());end();
+        assert(!rolling.visits() && !rolling.stops.n);
+    }
+    printf("Moving bootstrap: %u services, %u bytes, %u s after first fix\n",
+           rolling.page.total,unsigned(atlas.readBytes-reads),unsigned(last.utc-fixes[begin].utc));
+    assert(rolling.page.n && !rolling.manual && rolling.choice.moving && atlas.readBytes-reads<1300000);
+    rolling.gap();unsigned selected=0;
+    for(;;){
+        auto& page=rolling.page;
+        for(unsigned j=0;j<page.n;++j){
+            auto& t=page.trains[j];assert(t.moving);
+            if(ridebook::sameRun(t.key(),target.key()))selected=j+1;
+        }
+        if(selected || !page.more())break;
+        assert(!rolling.select(page.n+1) && rolling.changingPage());
+        atlas.beginFrame();assert(rolling.tick(last.ms+15000,atlas.rideFiles(),true));end();
+        assert(!rolling.error);
+    }
+    assert(selected && rolling.select(selected) && rolling.manual);
+    atlas.beginFrame();rolling.tick(last.ms+16000,atlas.rideFiles());end();
+    MapEstimate marker;ridebook::PositionDensity law;
+    assert(rolling.passage.position(marker,law,last.ms+16000) && marker.visible());
+    assert(rolling.passage.active().anchor.fix.utc==last.utc && !rolling.visits());
+    assert(rolling.select(1) && !rolling.manual);
+    assert(!MovingSearch::usable(last,last));
+    auto reverse=last;reverse.utc-=20;reverse.ms-=20000;
+    assert(!MovingSearch::usable(reverse,last));
+}
 static void between(){
     // Exercise a directed planet leg. Use the independent, file-backed reader as a source of receiver positions.
     constexpr int stops[][2]={{5252550,1336930}};
@@ -1016,7 +1053,9 @@ static void between(){
             assert(passage.active().anchor.at==last.at && passage.forecast(far.ms).ok && m==mounts);
             printf("Onward: %s %s to %s, %u m, %u measured positions, %u retained calls, no further card reads\n",
                    t.label,t.here.name,t.next.name,length/100,supported,plan.n);
-            assert(!strcmp(t.label,"ICE 602"));drive(fixes);
+            assert(!strcmp(t.label,"ICE 602"));
+            if(atlas.rideFiles().refs->motion[0].bytes)movingStart(fixes,t);
+            drive(fixes);
             journey.reset();assert(!journey.passage.ready());return;
         }
     }

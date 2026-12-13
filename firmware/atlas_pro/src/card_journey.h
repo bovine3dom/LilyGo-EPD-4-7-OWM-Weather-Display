@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_passage.h"
+#include "card_motion.h"
 #include "card_boarding.h"
 #include "trip_screens.h"
 #include "trip_strip.h"
@@ -22,6 +23,28 @@ class CardJourney {
     // measurements with their original ticks, including the boarding stop.
     sd::ReceiverEpoch recent[Slots];
     unsigned first=0,kept=0;
+    MovingSearch moving;
+    int64_t attempted=0;
+    bool midRide(RideFiles f){
+        // Try only after sustained motion. A stationary lookup uses the
+        // station index; a pinned or explicitly boarded train owns its path.
+        if(kept<8 || ride.size() || manual || !f.refs || !f.refs->motion[0].bytes)return false;
+        auto& b=recent[(first+kept-1)%Slots];
+        if(attempted && b.utc-attempted<(page.n?120:60))return false;
+        if(page.n && passage.ready() && passage.active().anchor.fix.utc==b.utc)return false;
+        for(unsigned k=8;k<=kept;++k){
+            auto& a=recent[(first+kept-k)%Slots];
+            if(!MovingSearch::usable(a,b))continue;
+            attempted=b.utc;
+            if(!search.begin(f) || !moving.find(search,f,a,b) || !moving.page(search,0,staging,true)){
+                staging=page;return false;
+            }
+            choice=staging.trains[0];error=false;publish();
+            prepareLeg(f,true);passage.condition(radio,b.ms);
+            return true;
+        }
+        return false;
+    }
     void remember(sd::ReceiverEpoch r){
         if(!r.utc)return;
         if(kept==Slots){first=(first+1)%Slots;--kept;}
@@ -65,6 +88,7 @@ class CardJourney {
     void publish(){
         page=staging;list={};
         if(manual){
+            if(choice.moving && page.status==sd::Status::Ok)page.table=choice.source;
             page.n=page.total=1;page.skipped=0;page.trains[0]=choice;
             list.service.candidates=list.total=list.n=1;
             static_cast<ridebook::RunKey&>(list.service)=key(choice);
@@ -102,12 +126,12 @@ public:
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
-        radio={};edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
+        attempted=0;radio={};edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
             // Run ordinals belong to one file. Keep measured stops and look them up again.
-            memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
+            attempted=0;memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
             if(manual){staging.table=UINT32_MAX;refreshOnClear=true;}
             else{choice={};more=ride.size()!=0;}
             publish();
@@ -159,13 +183,19 @@ public:
                 return s==sd::Status::Ok || s==sd::Status::TooDense;
             });
             if(!failed && !changed && (manual || picking || !ride.refreshBoarding())){
-                remember(pending[head]);measure(false,station);head=(head+1)%Slots;--count;return false;
+                remember(pending[head]);measure(false,station);head=(head+1)%Slots;--count;
+                return !picking && midRide(files);
             }
         }
         auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
         auto pick=choice;if(manual)refreshOnClear=true;
-        if(failed || !begin() || !search.find(ride,staging,pick,manual,page.table,after)){
-            ride=before;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
+        auto find=[&](){
+            if(paging && !ride.size() && choice.moving)
+                return moving.page(search,after?page.skipped+page.n:0,staging);
+            return search.find(ride,staging,pick,manual,page.table,after);
+        };
+        if(failed || !begin() || !find()){
+            ride=before;staging=page;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
         }
         if(!paging){remember(pending[head]);head=(head+1)%Slots;--count;}
         retry=more=error=false;choice=pick;publish();

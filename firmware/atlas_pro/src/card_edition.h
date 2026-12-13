@@ -7,7 +7,7 @@ namespace badge::card {
 struct ObjectRef {uint32_t bytes=0;char hash[65]{};};
 struct RideRefs {
     static constexpr unsigned Tables=5;
-    ObjectRef index{},stops{},keyboard{},sky{},times[Tables]{},curves[Tables]{},context[Tables]{};
+    ObjectRef index{},stops{},keyboard{},sky{},times[Tables]{},curves[Tables]{},context[Tables]{},motion[Tables]{};
     ObjectRef* layer(const char* key){
         if(!strcmp(key,"ride-index"))return &index;
         if(!strcmp(key,"ride-stops"))return &stops;
@@ -16,6 +16,7 @@ struct RideRefs {
         if(!strcmp(key,"europe-stations"))return times;
         if(!strcmp(key,"europe-curves"))return curves;
         if(!strcmp(key,"rail-context"))return context;
+        if(!strcmp(key,"europe-motion"))return motion;
         constexpr const char* feeds[]={"great-britain-","irish-rail-","northern-ireland-","trenitalia-"};
         static_assert(sizeof(feeds)/sizeof(*feeds)==Tables-1);
         for(unsigned k=1;k<Tables;++k){
@@ -23,6 +24,7 @@ struct RideRefs {
             if(!strcmp(key+n,"times"))return times+k;
             if(!strcmp(key+n,"curves"))return curves+k;
             if(!strcmp(key+n,"context"))return context+k;
+            if(!strcmp(key+n,"motion"))return motion+k;
         }
         return nullptr;
     }

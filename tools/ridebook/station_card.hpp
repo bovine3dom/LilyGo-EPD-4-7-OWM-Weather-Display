@@ -254,6 +254,29 @@ class StationCard {
     bool searchable(int64_t utc) const {
         return seasonal ? ok && utc >= dayZero(first) && utc < dayZero(clock.horizon + 1) : dated(utc);
     }
+    // Shared by station and along-track postings. The civil timetable
+    // uses a supported month/weekday only beyond the published range.
+    bool maskDay(int32_t d, unsigned &day) const {
+        if (d < mf || d > (seasonal ? clock.horizon : mf + int32_t(days) - 1))
+            return false;
+        day = unsigned(d - mf);
+        if (basis(d) == Basis::Usual) {
+            unsigned month = unsigned(civil(d).m - 1);
+            if (clock.months[month] < 0)
+                return false;
+            day = days + 7 * month + weekday(d);
+        }
+        return true;
+    }
+    template <class Read> bool scheduled(Read &rd, unsigned day, uint16_t mask, bool &yes) {
+        if (!ok || mask >= masks || day >= days + (seasonal ? 84u : 0u))
+            return false;
+        auto bits = row(rd, Mask, day * maskStride + mask / 8);
+        if (!bits)
+            return false;
+        yes = (*bits & (1u << (mask % 8))) != 0;
+        return true;
+    }
     template <class Read> bool reference(Read &rd, int32_t d, uint16_t mask, Reference &out) {
         out = {};
         if (!ok || mask >= masks)
@@ -356,13 +379,9 @@ class StationCard {
             auto &s = area.sites[si];
             for (int32_t d = d0; d <= d1; ++d) {
                 auto type = basis(d);
-                unsigned day = unsigned(d - mf);
-                if (type == Basis::Usual) {
-                    unsigned month = unsigned(civil(d).m - 1);
-                    if (clock.months[month] < 0)
-                        continue;
-                    day = days + 7 * month + weekday(d);
-                }
+                unsigned day;
+                if (!maskDay(d, day))
+                    continue;
                 auto t = o.utc - dayZero(d);
                 auto lo = std::max<int64_t>(0, t - late - (o.event == Event::Arrival ? 0 : s.dwell)),
                      hi = std::min<int64_t>(maxSec, t + early);
@@ -391,10 +410,10 @@ class StationCard {
                     int64_t delta = t - expected;
                     if (delta < -int(early) || delta > int(late))
                         continue;
-                    auto bits = row(rd, Mask, day * maskStride + mask / 8);
-                    if (!bits)
+                    bool yes;
+                    if (!scheduled(rd, day, mask, yes))
                         return Status::Invalid;
-                    if (*bits & (1u << (mask % 8))) {
+                    if (yes) {
                         if (!emit(Hit{{r, d}, int32_t(delta), seq, type}))
                             return Status::TooDense;
                     }

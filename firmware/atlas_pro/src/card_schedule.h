@@ -26,7 +26,7 @@ struct CardTrain {
     sd::Match match{};sd::Run run{};int64_t departure=0;
     StopName from,to,here,next;
     char label[32]{};
-    bool approximate=false,presence=false;
+    bool approximate=false,presence=false,moving=false;
     uint8_t source=0;
     // Run ordinals are file-local. Even at minimum row size a 1 GiB
     // object cannot have 2^26 separate two-call runs.
@@ -165,6 +165,7 @@ public:
         sd::Run r;
         return card.run(*this,h.key.run,r) && h.seq<r.count && visit(card,r,card.dayZero(h.key.day));
     }
+    sd::StationCard* timetable(unsigned source){return source<tables && select(source)?&card:nullptr;}
     bool board(unsigned source,sd::Hit h,CardTrain& out){
         sd::Match m;m.at=h;m.score=0;
         return source<tables && select(source) && detail(m,sd::Event::Departure,out);

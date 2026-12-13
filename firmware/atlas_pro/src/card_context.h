@@ -5,53 +5,51 @@
 #include "../../../tools/ridebook/rail_fusion.hpp"
 
 namespace badge::card {
-// RCX1 rows refer to *these* curve and station objects. Each table keeps
-// its current page during the read. The live estimator never calls get().
-class ContextCard {
-public:
-    enum Table {Profiles,Heights,Cover,Calls,Tracks,Tables};
-private:
+// Each spatial or context table retains its current page. Validate the
+// complete layout and both object identities before following any rows.
+template<unsigned Max> class RoutePages {
     static constexpr unsigned Page=4096;
     struct Buffer {
         uint32_t first,n,loaded;
         uint16_t size,cap;
         alignas(4) uint8_t bytes[Page];
-    } tables[Tables];
+    } tables[Max];
     MapBytes file;
-    uint32_t seed=0,original=0;
+    uint32_t seed=0;unsigned tablesUsed=0;
+    const char* data=nullptr;
     bool ok=false;
 public:
-    bool open(RideFiles f,unsigned source){
-        ok=false;
-        if(!f.refs || !f.open || source>=RideRefs::Tables)return false;
-        auto& ref=f.refs->context[source];
-        if(!ref.bytes || !f.open(f.ctx,3,ref,file) || file.len!=ref.bytes)return false;
+    unsigned reads=0,limit=UINT32_MAX;
+    unsigned rows(unsigned k)const{return ok && k<tablesUsed?tables[k].n:0;}
+    const uint8_t* open(RideFiles f,unsigned source,const ObjectRef& ref,const char* magic,
+                        const char* tag,const unsigned (&widths)[Max]){
+        ok=false;reads=0;data=tag;tablesUsed=Max;
+        if(!ref.bytes || !f.open(f.ctx,3,ref,file) || file.len!=ref.bytes)return nullptr;
         auto p=tables[0].bytes;
-        if(!file.get(0,p,Page) || memcmp(p,"RCX1",4) || sd::le16(p+4)!=1 || sd::le16(p+6)!=Tables ||
+        if(!file.get(0,p,Page) || memcmp(p,magic,4) || sd::le16(p+4)!=1 || sd::le16(p+6)!=Max ||
            !RideLookup::matches(p+8,f.refs->curves[source]) || !RideLookup::matches(p+40,f.refs->times[source]) ||
-           sd::le32(p+72) || sd::le32(p+76)!=12800 || (seed=sd::crc32(p,Page-4))!=sd::le32(p+Page-4))return false;
-        original=sd::le32(p+80);
-        constexpr unsigned widths[]={16,2,8,12,1};
+           sd::le32(p+72) || (seed=sd::crc32(p,Page-4))!=sd::le32(p+Page-4))return nullptr;
         uint64_t next=1;
-        for(unsigned j=0;j<Tables;++j){
+        for(unsigned j=0;j<Max;++j){
             auto& t=tables[j];auto q=p+84+j*12;
             t.first=sd::le32(q);t.n=sd::le32(q+4);t.size=sd::le16(q+8);t.cap=sd::le16(q+10);
             t.loaded=0;
-            if(t.first!=next || t.size!=widths[j] || t.cap!=(Page-16)/t.size)return false;
+            if(t.first!=next || t.size!=widths[j] || t.cap!=(Page-16)/t.size)return nullptr;
             next+=(uint64_t(t.n)+t.cap-1)/t.cap;
         }
-        return ok=next*Page==file.len && original<=tables[Profiles].n;
+        ok=next*Page==file.len;return ok?p:nullptr;
     }
-    bool published(unsigned id)const{return id<original;}
-    bool copy(Table k,uint32_t at,unsigned rows,void* out){
+    bool copy(unsigned k,uint32_t at,unsigned rows,void* out){
+        if(k>=tablesUsed)return false;
         auto& t=tables[k];auto p=static_cast<uint8_t*>(out);
         if(!ok || at>t.n || rows>t.n-at)return false;
         while(rows){
             uint32_t page=t.first+at/t.cap;
             unsigned offset=at%t.cap,n=std::min<unsigned>(rows,t.cap-offset);
             if(t.loaded!=page){
-                t.loaded=0;auto q=t.bytes;
-                if(!file.get(page*Page,q,Page) || memcmp(q,"RXD1",4) || sd::le32(q+4)!=page ||
+                if(reads>=limit)return false;
+                ++reads;t.loaded=0;auto q=t.bytes;
+                if(!file.get(page*Page,q,Page) || memcmp(q,data,4) || sd::le32(q+4)!=page ||
                    sd::le16(q+8)!=k || sd::le16(q+10)!=std::min<uint32_t>(t.cap,t.n-at+offset) ||
                    sd::crc32(q,Page-4,seed)!=sd::le32(q+Page-4))return false;
                 t.loaded=page;
@@ -61,6 +59,20 @@ public:
         }
         return true;
     }
+};
+
+class ContextCard:public RoutePages<5> {
+    uint32_t original=0;
+public:
+    enum Table {Profiles,Heights,Cover,Calls,Tracks};
+    bool open(RideFiles f,unsigned source){
+        if(!f.refs || !f.open || source>=RideRefs::Tables)return false;
+        constexpr unsigned widths[]={16,2,8,12,1};
+        auto p=RoutePages::open(f,source,f.refs->context[source],"RCX1","RXD1",widths);
+        if(!p || sd::le32(p+76)!=12800)return false;
+        original=sd::le32(p+80);return original<=rows(Profiles);
+    }
+    bool published(unsigned id)const{return id<original;}
 };
 
 // Fixed PSRAM budget per branch. Unsupported rail heights stay unknown.
