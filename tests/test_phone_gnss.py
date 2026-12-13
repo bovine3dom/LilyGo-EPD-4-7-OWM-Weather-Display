@@ -57,6 +57,22 @@ class Sidecar(unittest.TestCase):
         self.assertEqual(epoch_time(c, fix, None), (UTC, 'nearby_fix'))
         self.assertEqual(epoch_time(dict(c, elapsedNs=124*10**9), fix, None), (None, 'undated'))
         self.assertEqual(epoch_time(c, None, None), (None, 'undated'))
+        self.assertEqual(epoch_time(c, fix, None, 12*10**9), (None, 'undated'))
+        for clock in (c, CLOCK):
+            wrong_day = dict(fix, utcMs=UTC + 86400000)
+            self.assertEqual(epoch_time(clock, wrong_day, None), (None, 'clock_conflict'))
+
+    def test_frozen_receiver_retains_one_observation_until_reset(self):
+        repeated = dict(RAW, bootNs=2*10**9)
+        restarted = dict(RAW, bootNs=3*10**9, clock=dict(CLOCK, discontinuities=1))
+        out = StringIO()
+        report, _, _, _ = read_session(BytesIO(block(START, RAW, repeated, restarted, STOP)), epochs=out)
+        self.assertEqual(report['nonempty_epochs'], 3)
+        self.assertEqual(report['distinct_epochs'], 2)
+        self.assertEqual(report['repeated_clock_epochs'], 1)
+        self.assertEqual(report['gps_l1_pair_epochs'], 2)
+        self.assertEqual(report['max_epoch_gap_s'], 2)
+        self.assertEqual(len(out.getvalue().splitlines()), 2)
 
     def test_stream_and_summary(self):
         stream = BytesIO(block(START, RAW) + block(dict(type='mark', bootNs=2*10**9),
@@ -68,7 +84,7 @@ class Sidecar(unittest.TestCase):
         self.assertEqual(report['duration_s'], 4)
         self.assertEqual(report['clock_changes'], 1)
         self.assertEqual(report['marks'], 1)
-        self.assertEqual(report['max_raw_silence_s'], 3)
+        self.assertEqual(report['max_epoch_gap_s'], 3)
         self.assertEqual((report['raw_callbacks'], report['nonempty_epochs']), (2, 1))
         self.assertEqual((fixes, times, pairs), ({}, {UTC}, {UTC}))
         self.assertNotIn(str(UTC), json.dumps(report))

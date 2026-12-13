@@ -17,8 +17,12 @@ public final class Recorder extends Service {
     static final class Live {
         final long since = SystemClock.elapsedRealtime();
         final long wall = System.currentTimeMillis();
-        volatile long rawAt, fixAt, skyAt, dataAt;
-        volatile int signals, epochs, fixes, marks;
+        volatile long rawAt, fixAt, skyAt, dataAt, clockAt;
+        volatile int signals, epochs, freshEpochs, fixes, marks;
+
+        boolean stalled(long now) {
+            return dataAt != 0 && now - dataAt <= 4000 && now - clockAt > 4000;
+        }
         volatile GnssStatus sky;
         volatile File file;
         volatile boolean registered, starting = true, stopping, enabled = true;
@@ -32,7 +36,8 @@ public final class Recorder extends Service {
     private NotificationManager notices;
     private Session session;
     private boolean closed;
-    private int beats;
+    private int beats, lastDiscontinuity;
+    private long lastTimeNs;
 
     static NotificationChannel channel() {
         return new NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW);
@@ -43,10 +48,12 @@ public final class Recorder extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, Recorder.class).setAction(STOP),
                 PendingIntent.FLAG_IMMUTABLE);
-        String raw = state.epochs + " raw epochs";
+        String raw = state.freshEpochs + " raw epochs";
+        long now = SystemClock.elapsedRealtime();
         if (!state.starting && !state.registered) raw = "Raw timing unavailable";
         else if (!state.enabled) raw = "Location switched off";
-        else if (SystemClock.elapsedRealtime() - state.dataAt > 15000 && !state.starting)
+        else if (state.stalled(now)) raw = "Receiver time stalled";
+        else if (now - state.dataAt > 15000 && !state.starting)
             raw = state.epochs == 0 ? "Waiting for raw data" : "Raw data paused";
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.status)
                 .setContentTitle("Rail Sidecar is recording").setContentIntent(open)
@@ -144,7 +151,8 @@ public final class Recorder extends Service {
     }
 
     private Events.Row totals(String type) {
-        return Events.at(type).v("epochs", state.epochs).v("fixes", state.fixes).v("marks", state.marks)
+        return Events.at(type).v("epochs", state.epochs).v("freshEpochs", state.freshEpochs)
+                .v("fixes", state.fixes).v("marks", state.marks)
                 .v("uptimeMs", SystemClock.uptimeMillis()).v("enabled", state.enabled);
     }
 
@@ -189,6 +197,16 @@ public final class Recorder extends Service {
                 state.signals = e.getMeasurements().size();
                 state.rawAt = SystemClock.elapsedRealtime();
                 if (state.signals > 0) {
+                    // Keep every callback in the file. Count a frozen receiver clock only once.
+                    GnssClock clock = e.getClock();
+                    long time = clock.getTimeNanos();
+                    int serial = clock.getHardwareClockDiscontinuityCount();
+                    if (state.epochs == 0 || time != lastTimeNs || serial != lastDiscontinuity) {
+                        state.freshEpochs++;
+                        state.clockAt = state.rawAt;
+                        lastTimeNs = time;
+                        lastDiscontinuity = serial;
+                    }
                     state.epochs++;
                     state.dataAt = state.rawAt;
                 }

@@ -255,14 +255,15 @@ public final class MainActivity extends Activity {
         boolean fix = s.fixAt != 0 && now - s.fixAt <= 4000;
         boolean raw = s.dataAt != 0 && now - s.dataAt <= 4000;
         signals.setText(s.rawAt != 0 && now - s.rawAt <= 4000 ? String.valueOf(s.signals) : "—");
-        epochs.setText(String.valueOf(s.epochs));
+        epochs.setText(String.valueOf(s.freshEpochs));
         fixes.setText(String.valueOf(s.fixes));
         plot.show(s.skyAt != 0 && now - s.skyAt <= 5000 ? s.sky : null, true);
         subtitle.setText(!s.enabled ? "Location switched off" : s.starting ? "Starting receiver…"
                 : "Recording  ·  " + (fix ? "GPS fix" : "Waiting for GPS"));
-        message.setTextColor(raw ? MINT : WARM);
+        message.setTextColor(raw && !s.stalled(now) ? MINT : WARM);
         message.setText(!s.enabled ? "Switch on Location to resume." : s.starting ? "Opening log…"
                 : !s.registered ? "Raw timing unavailable. Saving GPS fixes."
+                : s.stalled(now) ? "Receiver time stalled. Still recording."
                 : raw ? "Receiving raw satellite data" : s.epochs > 0 ? "Raw data paused. Still recording."
                 : "Waiting for raw satellite data");
     }

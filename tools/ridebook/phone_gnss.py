@@ -56,7 +56,7 @@ def checkpoints(stream):
 def gps_l1(raw):
     """One code pseudorange per GPS L1 SV. Clock bias and propagation errors remain."""
     clock = raw['clock']
-    if 'fullBiasNs' not in clock:
+    if not clock.get('fullBiasNs'):
         return []
     # Keep whole nanoseconds as integers through week wrap. Android adds the
     # measurement offset to TimeNanos. The fractional clock bias has the opposite sign.
@@ -77,26 +77,39 @@ def gps_l1(raw):
     return [best[sv][1] for sv in sorted(best)]
 
 
-def epoch_time(clock, last_fix, leap):
+def epoch_time(clock, last_fix, leap, receipt_ns=None):
     """Date a measurement with GNSS time, or a nearby fix on the same elapsed clock."""
-    seconds = clock.get('leapS')
-    source = 'receiver'
-    if not seconds or not 1 <= seconds <= 64:
-        seconds, source = leap, 'supplied_leap'
-    if seconds and clock.get('fullBiasNs'):
-        ms, rem = divmod(clock['timeNs'] - clock['fullBiasNs'], 1000000)
-        utc = GPS_EPOCH_MS + ms - 1000 * seconds + round((rem - clock.get('biasNs', 0)) / 1e6)
-        return utc, source
+    nearby = None
     if last_fix and 'elapsedNs' in clock:
-        delta = clock['elapsedNs'] - last_fix['elapsedNs']
-        if abs(delta) <= 120 * 10**9:
-            return last_fix['utcMs'] + round(delta / 1e6), 'nearby_fix'
+        elapsed = clock['elapsedNs']
+        delta = elapsed - last_fix['elapsedNs']
+        # The request disables batching. Some receivers return a frozen elapsed clock.
+        timely = receipt_ns is None or -100000000 <= receipt_ns - elapsed <= 5000000000
+        if timely and abs(delta) <= 120 * 10**9:
+            nearby = last_fix['utcMs'] + round(delta / 1e6)
+    if clock.get('fullBiasNs'):
+        seconds = clock.get('leapS')
+        source = 'receiver'
+        if not seconds or not 1 <= seconds <= 64:
+            seconds, source = leap, 'supplied_leap'
+        ms, rem = divmod(clock['timeNs'] - clock['fullBiasNs'], 1000000)
+        gps = GPS_EPOCH_MS + ms + round((rem - clock.get('biasNs', 0)) / 1e6)
+        if seconds:
+            utc = gps - 1000 * seconds
+            if nearby is not None and abs(utc - nearby) > 2000:
+                return None, 'clock_conflict'
+            return utc, source
+        if nearby is not None and not -2000 <= gps - nearby <= 66000:
+            return None, 'clock_conflict'
+    if nearby is not None:
+        return nearby, 'nearby_fix'
     return None, 'undated'
 
 
 def read_session(stream, leap=None, epochs=None):
     counts, clocks, systems = Counter(), Counter(), Counter()
     fixes, raw_times, pair_times = {}, set(), set()
+    seen = set()
     started = end = last_data = last_fix = reset = None
     max_gap = 0
     for row in checkpoints(stream):
@@ -123,13 +136,17 @@ def read_session(stream, leap=None, epochs=None):
         reset = serial
         if not signals:
             continue
+        counts['nonempty'] += 1
+        key = serial, clock['timeNs']
+        if key in seen:
+            continue
+        seen.add(key)
         max_gap = max(max_gap, now - last_data)
         last_data = now
-        counts['nonempty'] += 1
         systems.update(m['system'] for m in signals)
         counts['adr_valid'] += sum(m['adrState'] & 7 == 1 for m in signals)
         counts['full'] += row.get('full') is True
-        utc, source = epoch_time(clock, last_fix, leap)
+        utc, source = epoch_time(clock, last_fix, leap, now)
         clocks[source] += 1
         candidates = gps_l1(row)
         counts['pairs'] += len(candidates) >= 2
@@ -146,7 +163,8 @@ def read_session(stream, leap=None, epochs=None):
                   duration_s=round((end - started) / 1e9, 2), marks=counts['mark'],
                   gps_fix_times=len(fixes), navigation_messages=counts['nav'],
                   raw_callbacks=counts['raw'], nonempty_epochs=counts['nonempty'],
-                  max_raw_silence_s=round(max(max_gap, end - last_data) / 1e9, 2),
+                  distinct_epochs=len(seen), repeated_clock_epochs=counts['nonempty'] - len(seen),
+                  max_epoch_gap_s=round(max(max_gap, end - last_data) / 1e9, 2),
                   full_tracking_confirmed_epochs=counts['full'], clock_changes=counts['resets'],
                   signals_by_android_constellation=dict(systems), valid_adr_signals=counts['adr_valid'],
                   epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'])
