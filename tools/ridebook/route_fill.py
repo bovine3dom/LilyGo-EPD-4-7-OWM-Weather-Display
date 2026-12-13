@@ -2,10 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Fill absent and low-quality stop pairs in a local RGP1 file with OSM paths."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import sys
@@ -14,6 +12,7 @@ from zlib import crc32
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'field_atlas'))
 import card
+from host_edition import publish
 import nearby_pack as stations
 import route_pack as curves
 from rail_spool import EDGE
@@ -121,27 +120,8 @@ def stage(source, generation, spool, speeds, router, target, short_prior=.60, ou
         report = bake(layer('europe-stations'), layer('europe-curves'), layer('europe-track'),
                       spool, speeds, router, work, short_prior)
         ready = work/'ready'
-        dest = ready/'FIELDATLAS'
-        layers['europe-curves'] = dict(bytes=report['curve_bytes'], sha256=report['curve_sha256'])
-        for key, ref in layers.items():
-            obj = card.object_at(dest, ref['sha256'])
-            if obj.exists():
-                continue
-            obj.parent.mkdir(parents=True, exist_ok=True)
-            obj.hardlink_to(work/'curves.rgp' if key == 'europe-curves' else layer(key))
-        edition = dict(previous, generation=output_generation, layers=layers)
-        digest = hashlib.sha256(card.body(edition)).hexdigest()
-        manifest = card.body(dict(edition=edition, sha256=digest))+b'\n'
-        if len(manifest)>16384:
-            raise ValueError('manifest exceeds badge buffer')
-        (dest/f'edition{1-slot}.json').write_bytes(manifest)
-        if card.editions(dest) != [(output_generation, 1-slot, edition)]:
-            raise ValueError('output object verification')
-        report.update(generation=output_generation, sha256=digest, objects=len(layers),
-                      bytes=sum(r['bytes'] for r in layers.values()))
-        shutil.copyfile(card.__file__, ready/'card.py')
-        files = sorted(p for p in ready.rglob('*') if p.is_file())
-        (ready/'SHA256SUMS').write_text(''.join(f'{card.digest(p)}  {p.relative_to(ready)}\n' for p in files))
+        report.update(publish(root, previous, slot, output_generation, ready,
+                              {'europe-curves': work/'curves.rgp'}))
         # Keep the host audit outside the transfer directory.
         (work/'routes.tsv').rename(audit)
         ready.rename(target)
