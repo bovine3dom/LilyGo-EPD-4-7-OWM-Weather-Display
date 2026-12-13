@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#ifdef H752_EUROPE
+#include "card_boarding.h"
+#else
 #include "boarding.h"
+#endif
+#include <utility>
 #include "trip_screens.h"
 #include "world_zones.h"
 
 namespace badge::boarding {
-struct Screen {
-    Directory dir;
-    unsigned start=Count,end=Count,found=0;uint16_t hits[Count]{};
+using Relation=ridebook::Relation;
+template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScreen {
+    Index dir;
+    unsigned start=Count,end=Count,found=0;uint16_t hits[Capacity]{};
     char text[24]{};bool error=false;
     Relation relation=Relation::Here;unsigned delay=0;
     void chooseDelay(unsigned i){if(i<ridebook::DelayBand::Count)delay=i;}
     uint32_t observed=0;
     static constexpr const char* Letters="qwertyuiopasdfghjklzxcvbnm ";
     static constexpr const char* Digits="123456789<0+";
-    Screen(const FieldTrips& f,const ridebook::StationPlaces& p):dir(f,p){}
+    template<class... Args> explicit StationScreen(Args&&... args):dir(std::forward<Args>(args)...){}
     unsigned count(View v)const{return v==View::Departures?dir.n:v==View::SetClock?0:found;}
     void filter(View v){found=dir.search(text,v==View::Alight,hits);}
     void open(View v){
@@ -41,7 +47,7 @@ struct Screen {
     }
     void key(View v,uint8_t index){edit(v,&index,1);}
     int zoneId(const WorldZones& zones)const{
-        auto a=dir.point(start);return zones.locate(47.1+a.north/111132.,9.+a.east/(111320.*.68072087));
+        return dir.zoneId(start,zones);
     }
     uint32_t clockUTC(const WorldZones& zones)const{
         if(std::strlen(text)!=12 || start>=Count)return 0;
@@ -99,11 +105,14 @@ struct Screen {
         if(!total)c.text(32,view==View::Board?326:215,24,!dir.ready()?"Station data unavailable":runs || (to && !*text)?"No departures in this time window.":"No matching stations");
         for(unsigned j=0;j<resultCount(view) && first+j<total;++j){auto r=resultRow(view,j);unsigned i=first+j;
             c.box(r.x,r.y,r.w,1);
-            if(!runs){c.text(44,r.y+18,24,dir.name(hits[i]));continue;}
-            auto& row=dir.rows[i];char dep[12],arr[12];scheduleClock(dep,row.departureClock);scheduleClock(arr,row.departureClock+row.arr-row.dep);
+            if(!runs){
+                auto name=dir.name(hits[i]);int h=std::strlen(name)>38?16:24;
+                c.text(44,r.y+30-h/2,h,name);continue;
+            }
+            auto& row=dir.rows[i];char dep[12],arr[12];scheduleClock(dep,row.departureClock);scheduleClock(arr,dir.arrival(row));
             std::snprintf(label,sizeof(label),"%s  %.31s",dep,row.train);
             c.text(44,r.y+14,24,label);
-            if(row.relation==Relation::Next && row.arr==row.dep && row.previous<Count){
+            if(relation==Relation::Next && row.arr==row.dep && row.previous<Count){
                 scheduleClock(dep,row.left);std::snprintf(label,sizeof(label),"From %s  %.26s",dep,dir.name(row.previous));
             }else std::snprintf(label,sizeof(label),"%s  %.31s",arr,dir.name(row.to));
             c.text(44,r.y+51,24,label);
@@ -112,4 +121,10 @@ struct Screen {
         for(unsigned i=0;i<28;++i){char s[]={i<26?char(Letters[i]-32):' ',0};button(keyRect(view,i),i==27?"<":i==26?"Space":s,i==26?24:32);}
     }
 };
+#ifdef H752_EUROPE
+constexpr unsigned Count=card::StationKeys::None;
+using Screen=StationScreen<card::BoardDirectory,Count,512>;
+#else
+using Screen=StationScreen<Directory,Count>;
+#endif
 }

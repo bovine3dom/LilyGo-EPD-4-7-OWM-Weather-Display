@@ -91,6 +91,9 @@ public:
     }
     void clearReach(){if(n)memset(reach.get(),0,(n+7)/8);}
     void add(unsigned id){if(id<n)set(reach,id);}
+    template<size_t N> unsigned search(const char* query,bool onward,uint16_t (&out)[N])const{
+        return search(query,onward,out,N);
+    }
     unsigned search(const char* query,bool onward,uint16_t* out,unsigned limit)const{
         if(!n || !limit)return 0;
         memset(seen.get(),0,(n+7)/8);

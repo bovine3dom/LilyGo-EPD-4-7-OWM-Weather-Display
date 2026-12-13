@@ -133,6 +133,10 @@ public:
     Place point(unsigned k)const{return k<Count?sites.point(Site[k]):Place{};}
     const char* name(unsigned k)const{auto label=lines.station(point(k).id);return label?label:"?";}
     bool ready()const{return sites.checksum()==PlaceCRC && lines.count()>0;}
+    static uint32_t arrival(const Departure& row){return row.departureClock+row.arr-row.dep;}
+    template<class Zones> int zoneId(unsigned start,const Zones& zones)const{
+        auto a=point(start);return zones.locate(47.1+a.north/111132.,9.+a.east/(111320.*.68072087));
+    }
     unsigned search(const char* text,bool onward,uint16_t* out)const{
         if(!ready())return 0;
         unsigned found=0,exact=0,prefix=0;

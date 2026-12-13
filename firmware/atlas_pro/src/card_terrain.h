@@ -143,10 +143,10 @@ public:
         Serial.printf("SDTRACK level=%d pages=%u records=%u\n",rails.level,rails.pages,n);return n;
     }
     // All layers belong to one card edition, including at a former field site.
-    SheetStats draw(Terrain& dem,CardInk& c,const Page& p,bool detached,const ServiceLabels& service={}){
+    SheetStats draw(Terrain& dem,CardInk& c,const Page& p,bool detached,const ServiceLabels& service={},bool fast=false){
         c.clear();SheetInk ink{c};SheetStats out{};
         CardScenery* overlay=nullptr;
-        if(!dem.core.count() && !dem.detail.count() && open(dem)){
+        if(!fast && !dem.core.count() && !dem.detail.count() && open(dem)){
             if(p.scale<=85){
                 float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux));
                 float ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));

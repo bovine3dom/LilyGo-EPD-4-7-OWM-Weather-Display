@@ -111,6 +111,9 @@ public:
             publish();
         }
     }
+    bool board(BoardDirectory& d,RideFiles files,unsigned from,uint32_t utc,ridebook::Relation r,unsigned button){
+        return d.scan(search,files,from,utc,r,button);
+    }
     bool fromStation(RideFiles files,const BoardPick& p,int64_t utcMs,uint32_t now){
         CardTrain t;
         if(!p.observed || !p.delay.valid() || !utcMs || !search.begin(files) || !search.board(p.source,p.hit,t))return false;

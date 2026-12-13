@@ -83,6 +83,11 @@ public:
     unsigned n=0;
     bool complete=false;
     unsigned departures()const{return count;}
+    void close(){
+        static_cast<StationKeys&>(*this)={};list.reset();onward.reset();
+        n=count=used=0;complete=false;
+    }
+    static uint32_t arrival(const Row& r){return r.arrivalClock;}
     bool scan(RideLookup& lookup,RideFiles files,unsigned from,uint32_t now,Relation relation,unsigned button){
         count=n=used=0;complete=false;clearReach();
         auto band=ridebook::DelayBand::choose(button);

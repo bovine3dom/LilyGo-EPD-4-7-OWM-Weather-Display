@@ -6,8 +6,13 @@ badge::MapBuf<eur::Network> cardNet;
 bool awayFromTable=false,awayFromGraph=false,cardPicker=false,visibleCardPicker=false;
 unsigned printedRide=0;
 bool printedWaiting=false;
-bool europeanTrack(){return awayFromGraph && !replay.active() && sdTerrain.known && sdTerrain.bounds.contains(receiverCentre);}
+bool allocateJourney(){
+    if(!cardRide){auto p=ps_malloc(sizeof(eur::CardJourney));if(p)cardRide.reset(new(p) eur::CardJourney);}
+    return bool(cardRide);
+}
+bool europeanTrack(){return awayFromGraph && (sdOnly || !replay.active()) && sdTerrain.known && sdTerrain.bounds.contains(receiverCentre);}
 bool europeanTimes(){
+    if(sdOnly)return bool(cardRide);
     return trip.selected.run<0 && cardRide && !replay.active() && (cardRide->manual ||
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
@@ -24,10 +29,10 @@ bool cardAhead(field::Pose& ahead,uint32_t now){
     return cardNet && cardNet->predict(now*.001f+25,ahead);
 }
 void cardObserve(const badge::RideReading& r,bool onGraph){
-    if(replay.active() || !(r.sigma>=0 && r.sigma<=60))return;
+    if((!sdOnly && replay.active()) || !(r.sigma>=0 && r.sigma<=60))return;
     bool old=awayFromGraph;
-    awayFromTable=r.loc.s<0;
-    awayFromGraph=awayFromTable && !onGraph;
+    awayFromTable=sdOnly || r.loc.s<0;
+    awayFromGraph=sdOnly || (awayFromTable && !onGraph);
     if(old!=awayFromGraph){if(cardNet)cardNet->reset();if(!detached && badge::mapView(view))redraw=true;}
     if(awayFromGraph){
         if(!cardNet){auto p=ps_malloc(sizeof(eur::Network));if(p)cardNet.reset(new(p) eur::Network);}
@@ -35,8 +40,7 @@ void cardObserve(const badge::RideReading& r,bool onGraph){
         if(cardNet)cardNet->observe({r.tick*.001f,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f});
     }
     if(!awayFromTable && !cardRide && !trip.place.id)return;
-    if(!cardRide){auto p=ps_malloc(sizeof(eur::CardJourney));if(p)cardRide.reset(new(p) eur::CardJourney);}
-    if(!cardRide)return;
+    if(!allocateJourney())return;
     eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma};
     if(!awayFromTable && cardRide->buffering())cardRide->field(epoch,timetable,trip.place.id);
     else cardRide->add(epoch);
@@ -66,7 +70,7 @@ bool previewAtlas(badge::Page& page){
     page={int32_t(lroundf(centre.x)),int32_t(lroundf(centre.y)),3,0,1,0,0,0,0};return true;
 }
 void cardWork(uint32_t now){
-    if(!hasFix || touchMap || ui.occupied())return;
+    if((!hasFix && !(cardRide && cardRide->manual)) || touchMap || ui.occupied())return;
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(now);
     bool lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();
     bool network=cardNet && europeanTrack() && cardNet->due(now);
@@ -106,5 +110,5 @@ badge::ServiceLabels mapStops(ridebook::RunPlan plan,int call){
 void drawCardPicker(badge::CardInk& ink){
     auto& j=*cardRide;
     badge::drawTrains(ink,timetable,j.list,nav.sheet,j.pinned(),j.message(),badge::mapView(pickerParent),false,
-        j.page.n && j.page.trains[0].usual(),ends,[](ridebook::RunKey k,const char*& name){return cardRide->route(k,name,zones);},!j.error,false);
+        j.page.n && j.page.trains[0].usual(),ends,[](ridebook::RunKey k,const char*& name){return cardRide->route(k,name,zones);},!j.error,sdOnly && !replay.active());
 }

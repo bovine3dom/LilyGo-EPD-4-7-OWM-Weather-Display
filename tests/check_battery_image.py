@@ -21,9 +21,26 @@ def parts(data):
     assert pos==len(data);return out
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--env',choices=('h752_rail','h752_gnss','h752_codec'),default='h752_rail');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--env',choices=('h752_rail','h752_gnss','h752_codec','h752_europe'),default='h752_rail');a=p.parse_args()
     directory=HERE/'firmware/atlas_pro';build=directory/'.pio/build'/a.env
-    app=(build/'firmware.bin').read_bytes();full=(directory/'book.bin').read_bytes()
+    app=(build/'firmware.bin').read_bytes()
+    assert len(app)<=0x640000
+    if a.env=='h752_europe':
+        ui=(directory/'ui.bin').read_bytes()
+        assert parts(ui).keys()=={b'PROJ',b'FONT',b'F024',b'F032',b'UX16',b'UX24',b'UX32',b'INFO'}
+        assert len(zlib.decompress(parts(ui)[b'INFO']))==64800
+        for blob in (ui,(directory/'zones_flash.bin').read_bytes(),(directory/'replay.bin').read_bytes()):
+            assert app.count(blob)==1
+        for tag in ('book_flash','book','travel','speeds','tracks','heights','portals','swiss','scenic','lakes','terrain','close','places','year'):
+            data=directory/(tag+'.bin')
+            if data.is_file():assert data.read_bytes() not in app,tag
+        print(f'UI {len(ui):,} B. The SD card supplies all railway, timetable and map layers.')
+    else:
+        check_field(directory,app)
+    check_partitions(build,app)
+
+def check_field(directory,app):
+    full=(directory/'book.bin').read_bytes()
     packed=(directory/'book_flash.bin').read_bytes();a,b=parts(full),parts(packed)
     for key in (b'IMGS',b'PRT2'):
         raw=a.pop(key,None);assert key not in b and (not raw or raw not in app)
@@ -61,12 +78,14 @@ def main():
     assert a==b and len(app)<=0x640000 and full not in app
     for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','speeds','tracks','heights','portals','swiss','zones_flash','scenic','lakes','terrain','close')]):
         assert app.count(blob)==1
+    print(f'{len(a)} source sections verified. Net flash saving {len(full)+sum(len(a[k]) for k in (b"PLCS",b"ENDS",b"RPLY",b"YEAR"))-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
+
+def check_partitions(build,app):
     partition=(build/'partitions.bin').read_bytes()
     entries=[struct.unpack_from('<HBBII16sI',partition,i) for i in range(0,len(partition)-31,32) if partition[i:i+2]==b'\xaa\x50']
     byname={name.rstrip(b'\0'):(offset,size) for _,_,_,offset,size,name,_ in entries}
     assert byname[b'nvs']==(0x9000,0x5000) and byname[b'app0']==(0x10000,0x640000) and byname[b'app1']==(0x650000,0x640000)
     assert byname[b'spiffs']==(0xc90000,0x360000)
-    print(f'{len(a)} source sections verified. Net flash saving {len(full)+sum(len(a[k]) for k in (b"PLCS",b"ENDS",b"RPLY",b"YEAR"))-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
     print(f'Image {len(app):,} B; {0x640000-len(app):,} B free; sha256 {hashlib.sha256(app).hexdigest()}')
     print(f'Partitions sha256 {hashlib.sha256(partition).hexdigest()}')
 

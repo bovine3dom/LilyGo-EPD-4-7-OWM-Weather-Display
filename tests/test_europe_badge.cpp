@@ -5,6 +5,7 @@
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
 #include "../firmware/atlas_pro/src/badge_clock.h"
+#include "../firmware/atlas_pro/src/boarding_screen.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
 #include "portrait_preview.h"
 #include <cassert>
@@ -114,12 +115,56 @@ static WorldZones zones;
 namespace binding {
 auto& sdTerrain=atlas;auto& relief=dem;
 field::V receiverCentre;
-bool detached=false,redraw=false,hasFix=true,touchMap=false;
+bool detached=false,redraw=false,hasFix=true,touchMap=false,sdOnly=false;
 Navigation nav;View& view=nav.view;View pickerParent=View::Rail;unsigned pickerEdition=0;
 ridebook::Timetable timetable;ridebook::PickerEnds ends;ridebook::RideSession trip;
 struct Playback {bool running=false;bool active(){return running;}} replay;
 struct Ui {bool occupied(){return false;}void load(bool){}} ui;
 #include "../firmware/atlas_pro/src/card_device.inc"
+GpsClock gpsClock;ZoneLatch zone;
+void scanTrains(uint32_t,unsigned&,bool){}
+void flightEvent(uint32_t,uint8_t){}
+void selectView(View v){nav.enter(v);}
+#include "../firmware/atlas_pro/src/boarding_device.inc"
+static void keyboard(){
+    if(!sdTerrain.rideFiles().refs->keyboard.bytes)return;
+    sdOnly=true;hasFix=false;view=View::Trains;cardPicker=true;
+    assert(allocateJourney());cardRide->reset();
+    auto input=[](Tap tap,unsigned i=0){
+        boardingInput({tap,i},0,[]()->int64_t{return 1000000*stamp(8,0,16);});
+        assert(!SPI.active && !opens);
+    };
+    auto& screen=stationSearch;
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    auto type=[&](const char* q,const char* file){
+        auto m=mounts;
+        for(auto c=static_cast<const char*>(q);*c;++c){
+            auto k=strchr(screen.Letters,*c);assert(k);
+            input(Tap::Key,k-screen.Letters);
+        }
+        assert(screen.found && mounts==m);
+        screen.paint(ink,view,0);preview::save(fb.data(),output,file);
+        assert(mounts==m);
+    };
+    input(Tap::Find);assert(view==View::Board);
+    type("paris nord","from-paris");
+    input(Tap::Result);assert(view==View::Alight && gpsClock.known);
+    type("pancras","to-london");
+    input(Tap::Result);assert(view==View::Departures);
+    screen.paint(ink,view,0);preview::save(fb.data(),output,"services");
+    assert(screen.count(view) && !strcmp(screen.dir.rows[0].train,"9015"));
+    input(Tap::Result);
+    assert(view==View::Rail && !screen.dir.ready() && timedPath() && cardRide->manual);
+    MapEstimate e;ridebook::PositionDensity law;
+    auto m=mounts;
+    assert(cardPosition(e,law,600000) && e.scheduleOnly && e.visible() && e.train.point.speed>0);
+    assert(!hasFix && !cardRide->visits() && !cardRide->stops.n && mounts==m);
+    assert(cardRide->select(1) && !timedPath());
+    cardRide.reset();hasFix=true;sdOnly=cardPicker=false;
+    puts("Touch: Paris to London before a first fix, no card reads while typing or projecting");
+}
 static void exercise(){
     view=View::Rail;
     RideEpochs epochs;
@@ -585,6 +630,7 @@ static void live(const std::string& assets){
     assert(zones.begin(tree.data(),tree.size(),scratch.data(),[](uint8_t* d,size_t n,const uint8_t* b,size_t len){
         return tinfl_decompress_mem_to_mem(d,n,b,len,TINFL_FLAG_PARSE_ZLIB_HEADER)==n;}));
     boardingWithoutFix();
+    binding::keyboard();
     binding::exercise();
     journey.bind(atlas.timetableId());uint32_t t=5000;
     auto sample=[&](int lat,int lon,int64_t utc,float v){
