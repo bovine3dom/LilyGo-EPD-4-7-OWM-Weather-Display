@@ -23,6 +23,8 @@ public:
     uint64_t elapsed_ms=0, observed_ms=0, moving_ms=0, visit_ms=0;
     explicit RideMeter(uint32_t now=0):last_tick(now){}
     uint64_t missing_ms() const {return elapsed_ms-observed_ms;}
+    // The flight recorder asks before it adds the next sample to the meter.
+    bool checking_departure(float kmh) const {return confirmed && (motion.pending || kmh>=5);}
     bool current_stop(Visit& out) const {
         if(!confirmed)return false;
         out=active;out.last_ms=last_still;return true; // last measured fix; no ticking through a gap

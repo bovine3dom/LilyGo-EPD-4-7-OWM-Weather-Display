@@ -14,10 +14,10 @@ void flightCardStatus(){Serial.printf("SDRIDE state=%s synced=%u pending=%u flas
 void flightCardTick(uint32_t now,bool safe,bool force=false){if(rideMedia.tick(now,safe,force))flightCardStatus();}
 uint32_t logGpsAt=0,logRfAt=0;int lastLogQuality=-9;
 int16_t speed10(float v){return std::isfinite(v) && v>=0?int16_t(std::min(32767L,lroundf(v*10))):-1;}
-badge::FlightRow flightBase(uint32_t now,uint8_t kind){badge::FlightRow r;r.boot=bootId;r.ms=now;r.kind=kind;r.view=uint8_t(view);r.line=regions.active();
+badge::FlightRow flightBase(uint32_t now,uint8_t kind,uint32_t tod=UINT32_MAX){badge::FlightRow r;r.boot=bootId;r.ms=now;r.kind=kind;r.view=uint8_t(view);r.line=regions.active();
     auto k=trip.displayTrain();r.run=k.run<0?65535:k.run;r.date=k.date;r.candidates=trip.service.candidates;r.station=trip.place.id;
     r.flags=(trip.selected.run>=0?1:0)|(trip.service.confirmed?2:0)|(seat.atStation()?8:0);
-    auto rf=sky.sample(now);r.quality=rf.quality;r.groups=rf.systems;r.listed=rf.listed<0?255:rf.listed;r.signal=rf.signal;r.good=rf.over25;r.used=rf.used;r.fourth=rf.fourth;
+    auto rf=sky.sample(kind==1?nmea.radioAt(now,tod):now);r.quality=rf.quality;r.groups=rf.systems;r.listed=rf.listed<0?255:rf.listed;r.signal=rf.signal;r.good=rf.over25;r.used=rf.used;r.fourth=rf.fourth;
     if(kind==2)r.tod=rf.split();
     return r;}
 void flightAdd(badge::FlightRow r){if(!rideMedia.add(r))Serial.printf("RIDELOG stopped rows=%u\n",flight.next);}
@@ -25,10 +25,12 @@ void flightEvent(uint32_t now,uint8_t kind){if(!rideMedia.room() || replay.activ
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     if(kind==3){auto desc=esp_ota_get_app_description();if(desc){memcpy(&r.x,desc->app_elf_sha256,4);memcpy(&r.y,desc->app_elf_sha256+4,4);}}
     flightAdd(r);}
-void flightFix(const badge::RideReading& obs){if(!rideMedia.room() || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500 && !rxProbe.survey.wantReference(obs.tick)))return;
-    logGpsAt=obs.tick;auto r=flightBase(obs.tick,1);r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
+void flightFix(const badge::RideReading& obs){
+    bool checking=trip.meter.checking_departure(obs.kmh);
+    if(!rideMedia.room() || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500 && !checking && !rxProbe.survey.wantReference(obs.tick)))return;
+    logGpsAt=obs.tick;auto r=flightBase(obs.tick,1,obs.tod);r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
     r.speed=speed10(obs.kmh/3.6f);r.sigma=std::clamp(int(lroundf(obs.sigma)),0,255);if(field::norm(obs.course)>.8f)r.course=(int(lroundf(atan2f(obs.course.x,obs.course.y)*180/PI))+360)%360;
-    if(obs.loc.s>=0)r.chain=lroundf(obs.loc.s);if(obs.aligned)r.flags|=16;
+    if(obs.loc.s>=0)r.chain=lroundf(obs.loc.s);if(obs.aligned)r.flags|=16;if(checking)r.flags|=32;
     // Forecast against the ride evidence BEFORE this receiver epoch enters the recorder.
     if(obs.line==regions.active() && anchor.fix.utc){auto e=railFusion.at(timetable,trip,anchor,obs.tick);if(e.point.ok){
         r.prior=lroundf(e.point.chain);r.predicted=speed10(e.point.speed);r.planned=speed10(e.point.scheduleMps);r.age=obs.tick-anchor.at;

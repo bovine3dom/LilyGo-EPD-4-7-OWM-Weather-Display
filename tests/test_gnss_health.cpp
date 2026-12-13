@@ -48,6 +48,21 @@ static void sky(){Port p;const auto t=UINT32_MAX-2000;
     p.send("GPTXT,01,01,02,ANTSTATUS=OK",t+1200);assert(p.sky.antenna==GnssSky::Ok);
     s=p.sky.sample(t+8000);assert(s.listed==-1 && s.quality==-1 && s.dimension==-1 && s.mode=='?');
     assert(s.split()==0 && !s.systems);
+    // One GSV group arrived before the buffered fix and another after its
+    // motion tick. Inspecting the old fix must leave the later signals intact.
+    Port lag;auto base=UINT32_MAX-100;
+    lag.send("GPGSV,1,1,01,09,40,120,31",base);
+    lag.send("GLGSV,1,1,01,65,57,330,32",base+210);
+    lag.send("GNGGA,093015,4700.00,N,00900.00,E,1,06,2.4,,,,,,",base+210);
+    lag.send("GNRMC,093015,A,4700.00,N,00900.00,E,20,45,111226,,,A",base+210);
+    assert(lag.sky.sample(base+50).signal==1);
+    auto rx=lag.nmea.radioAt(base+50,lag.fix.utc);
+    const auto& snapshot=lag.sky;
+    auto logged=snapshot.sample(rx);
+    assert(rx==base+210 && logged.quality==1 && logged.used==6 && logged.signal==2);
+    assert(lag.nmea.radioAt(base+50,lag.fix.utc-1000)==base+50);
+    assert(lag.nmea.radioAt(base-2000,lag.fix.utc)==base-2000);
+    assert(snapshot.sample(base+300).signal==2 && snapshot.sample(base+6000).signal==-1);
     // A lost first or last page and an invalid strength field cannot
     // turn incomplete UART traffic into a report of zero signals.
     for(const char* item:{"GPGSV,2,2,05,12,50,245,","GPGSV,2,1,05,10,50,245,00",

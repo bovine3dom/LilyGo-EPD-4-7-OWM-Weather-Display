@@ -103,12 +103,14 @@ public:
             bursts[sys].note(now,page,pages,decl,sig,vehicles);
         }
     }
-    SkyReading sample(uint32_t now){SkyReading r;
+    // A buffered fix can ask about an earlier instant than the latest
+    // sentence. Only save() reclaims slots. Queries preserve the live sky.
+    SkyReading sample(uint32_t now) const {SkyReading r;
         if(gga.fresh(now)){r.quality=q;r.used=used;}if(gsa.fresh(now))r.dimension=dim;if(rmc.fresh(now)){r.rmc=valid;r.mode=mode;}
         for(int i=0;i<SkyReading::Systems;++i)if(groups[i].fresh(now))r.systems|=1u<<i;
         if(!r.systems)return r;
         r.listed=r.signal=r.over25=0;int top[4]{};uint16_t keys[128];uint8_t vals[128];int n=0;
-        for(auto& x:sv){if(!x.key)continue;if(now-x.at>Fresh){x.key=0;continue;}int group=x.key/1024;
+        for(const auto& x:sv){if(!x.key || now-x.at>Fresh)continue;int group=x.key/1024;
             if(!(r.systems&(1<<group)) || (group==6 && (r.systems&63)))continue; // mixed and per-system lists can repeat a vehicle
             int i=0;while(i<n && keys[i]!=x.key)++i;if(i==n){keys[n]=x.key;vals[n++]=x.cn;}else vals[i]=std::max(vals[i],x.cn);}
         r.listed=n;for(int i=0;i<n;++i){int cn=vals[i];if(!cn)continue;++r.signal;

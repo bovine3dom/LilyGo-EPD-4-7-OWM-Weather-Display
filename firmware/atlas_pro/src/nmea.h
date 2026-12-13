@@ -98,6 +98,11 @@ public:
     bool measuredGga=false;
     uint32_t bytes=0,good=0,bad=0,rmc=0,gga=0,fixes=0,lastGood=0;
     int used=-1,view=-1,quality=0;float hdop=0;uint32_t ggaUtcMs=UINT32_MAX;
+    // EpochTicks removes serial and panel delay for the motion model.
+    // Sky observations carry UART receipt time. Join only the matching epoch.
+    uint32_t radioAt(uint32_t tick,uint32_t tod)const{
+        return havePrev && previous.utc==tod && prevAt-tick<=1500?prevAt:tick;
+    }
     bool pull(uint32_t now,NavFix& out){if(!queued || int32_t(now-due)<0)return false;queued=false;return publish(pending,now,false,out);}
     bool feed(char c,uint32_t now,NavFix& out,GnssSky* sky=nullptr){
         ++bytes;if(c=='$'){len=0;buf[len++]=c;return false;}if(!len || c=='\r')return false;

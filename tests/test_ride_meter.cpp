@@ -62,7 +62,10 @@ int main(){
         m.fix(t*1000,spike?9:0,spike?0:111);
     }
     assert(m.current_stop(open) && !open.arrival_seen && open.observed_ms()==40000 && !m.visit_count);
-    m.fix(41000,6,111);m.fix(42000,7,111);m.fix(43000,8,0);m.fix(44000,11,0);
+    assert(!m.checking_departure(0) && m.checking_departure(6));
+    m.fix(41000,6,111);assert(m.checking_departure(NAN) && m.checking_departure(0));
+    m.fix(42000,7,111);m.fix(43000,8,0);m.fix(44000,11,0);
+    assert(!m.checking_departure(12));
     assert(m.visit_count==1 && m.visits[0].departure_seen && m.visits[0].last_ms==41000);
     // Loss of reception ends the pending attempt. A later fast speed belongs to another interval.
     m=RideMeter();for(unsigned t=0;t<=10;++t)m.fix(t*1000,0,111);
