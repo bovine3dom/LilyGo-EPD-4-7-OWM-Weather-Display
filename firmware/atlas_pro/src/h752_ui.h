@@ -45,15 +45,20 @@ public:
     }
     void sleep(){digitalWrite(Reset,LOW);gpio_hold_en(GPIO_NUM_9);}
 };
-inline unsigned readLight(){
-    nvs_handle_t n;uint8_t level=0;
-    if(nvs_open("atlas_prefs",NVS_READONLY,&n)==ESP_OK){if(nvs_get_u8(n,"light",&level)!=ESP_OK)level=0;nvs_close(n);}
-    return level;
+inline uint8_t preference(const char* key,uint8_t fallback){
+    nvs_handle_t n;uint8_t value;
+    if(nvs_open("atlas_prefs",NVS_READONLY,&n)!=ESP_OK)return fallback;
+    bool ok=nvs_get_u8(n,key,&value)==ESP_OK;nvs_close(n);
+    return ok?value:fallback;
 }
-inline bool saveLight(unsigned level){
+inline bool savePreference(const char* key,uint8_t value){
     nvs_handle_t n;if(nvs_open("atlas_prefs",NVS_READWRITE,&n)!=ESP_OK)return false;
-    bool ok=nvs_set_u8(n,"light",uint8_t(level))==ESP_OK && nvs_commit(n)==ESP_OK;nvs_close(n);
-    if(!ok)Serial.println("LIGHT save failed");
+    bool ok=nvs_set_u8(n,key,value)==ESP_OK && nvs_commit(n)==ESP_OK;nvs_close(n);
     return ok;
+}
+inline unsigned readLight(){return preference("light",0);}
+inline bool saveLight(unsigned level){
+    if(savePreference("light",uint8_t(level)))return true;
+    Serial.println("LIGHT save failed");return false;
 }
 }

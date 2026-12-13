@@ -282,7 +282,7 @@ MapEstimate positionAt(uint32_t now){
     return e;
 }
 badge::LabelFrames labelFrames;
-uint8_t* densityPixels=nullptr;
+bool densityEnabled=false;
 uint32_t densityAt=0;
 void inspectPosition(const MapEstimate& s,uint32_t now){
     if(s.queried && s.axes.trace && timedPath()){
@@ -300,9 +300,9 @@ void inspectPosition(const MapEstimate& s,uint32_t now){
     }
 }
 void toggleDensity(){
-    if(densityPixels){free(densityPixels);densityPixels=nullptr;}
-    else densityPixels=static_cast<uint8_t*>(ps_malloc(field::Plane));
-    Serial.printf("BELIEF band=%u\n",unsigned(densityPixels!=nullptr));
+    densityEnabled=!densityEnabled;
+    bool saved=badge::savePreference("band",densityEnabled);
+    Serial.printf("BELIEF band=%u saved=%u\n",unsigned(densityEnabled),unsigned(saved));
 }
 #include "flight_device.inc"
 #ifdef H752_GNSS_LAB
@@ -1017,7 +1017,7 @@ void show(uint32_t now){
         else if(view==View::Evidence){
             auto s=positionAt(now);inspectPosition(s,now);
             auto* b=s.queried && s.axes.trace && timedPath()?&cardRide->passage.active():nullptr;
-            badge::drawEvidence(ink,evidence,b?b->trip:trip,b?b->tt:timetable,now,nav.sheet,densityPixels,b?cardRide->radio.count():radioTrack.count(),nmea.used,nmea.view);
+            badge::drawEvidence(ink,evidence,b?b->trip:trip,b?b->tt:timetable,now,nav.sheet,densityEnabled,b?cardRide->radio.count():radioTrack.count(),nmea.used,nmea.view);
             if(redraw)Serial.printf("BELIEF page paths=%u source=%s\n",evidence.density.n,evidence.source);
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
@@ -1084,7 +1084,7 @@ void show(uint32_t now){
     if(timedPath())plan=cardRide->passage.active().plan();
     int call=badge::nextMapCall(plan,loc.s,model.ok?model.next:-1);
     bool changed=redraw || reframe || waiting!=printedWaiting || cardRevision!=printedRide || extra!=twoRows || !ridebook::sameRun(inkTrain,displayKey) || inkTable!=timetable.tag || inkCall!=call;
-    bool atPlatform=!waiting && (densityPixels || model.platform || solution.train.trackCount);
+    bool atPlatform=!waiting && (densityEnabled || model.platform || solution.train.trackCount);
     if(!changed && atPlatform && !chartGesture.moving())changed=labelFrames.touches(badge::markerBox(camera,p.p,10));
     if(changed){
         if(!chartGesture.moving())ui.load(false);
@@ -1118,7 +1118,7 @@ void show(uint32_t now){
     // The marker restores the most recent probability layer, even between density updates.
     // Keep the cartography intact for browsing and for the next update.
     int rows=badge::MapRows-(twoRows?badge::TripRows:0);
-    bool band=densityPixels && !waiting;
+    bool band=densityEnabled && !waiting;
     static int bandX=-1,bandY=-1;static uint32_t bandFix=0,bandRevision=0;
     auto xy=displayed.pixel(p.p);int px=lroundf(xy.x),py=lroundf(xy.y);
     bool refreshBand=band && (changed || px!=bandX || py!=bandY || bandFix!=lastFix ||
@@ -1127,11 +1127,11 @@ void show(uint32_t now){
         if(refreshBand){
             densityAt=now;bandX=px;bandY=py;bandFix=lastFix;bandRevision=trip.revision;
             int line=regions.active();auto& law=*solution.density();
-            unsigned drawn=badge::drawRibbon(densityPixels,base,displayed,labelFrames,manual,rows,
+            unsigned drawn=badge::drawRibbon(frame,base,displayed,labelFrames,manual,rows,
                 law,lineLength(line),[&](float s){return linePose(line,s,1,0,field::Coasting);},&solution.axes);
             if(changed)Serial.printf("BELIEF map paths=%u strokes=%u source=%s\n",law.n,drawn,solution.source);
         }
-        marker=new(markerMem) field::Marker(refreshBand?densityPixels:base,frame,rows,540);
+        marker=new(markerMem) field::Marker(refreshBand?frame:base,frame,rows,540);
         prevStatus[0]=paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
     }
     resumeCamera=false;
@@ -1223,6 +1223,8 @@ void setup(){
     for(int i=0;i<3;++i){auto f=book.diagnostic(basic[i]),x=book.diagnostic(extra[i]);size_t h=16+i*8,glyph=h*h/16;
         if(f.len!=95*glyph || x.len!=8*glyph){Serial.println("ATLAS menu font size failed");return;}faces[i]={f.p,x.p};}
     badge::checkFonts(book,base,frame);bootRadioStage("before-touch-light");
+    densityEnabled=badge::preference("band",1)!=0;
+    Serial.printf("BELIEF band=%u restored\n",unsigned(densityEnabled));
     touch.begin();light.restore(badge::readLight());analogWrite(11,light.duty());
     Serial.printf("LIGHT restored level=%u duty=%u\n",light.level,light.duty());
     screen._config.i2c.wire=&Wire;screen.setAutoShutdown(false);screen.setIdleTimeout(5);

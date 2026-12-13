@@ -76,6 +76,25 @@ static void unscheduled(){
     auto noTimetable=[](float){assert(false);return field::Pose{};};
     auto count=drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,noTimetable,&e.axes);
     assert(count>40 && fb!=base);
+    // A band redraw reuses the panel frame. Exercise every bit alignment,
+    // a change in heading, overlapping moves and all four clipped sides.
+    const auto band=fb;
+    for(int pass=0;pass<4;++pass){
+        if(pass%2)assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,noTimetable,&e.axes)==count);
+        auto& clean=pass%2?band:base;
+        field::Marker moving(pass%2?fb.data():base.data(),fb.data(),MapRows,540);
+        assert(fb==clean);
+        for(int y:{0,1,269,270,539})for(int x:{0,1,444,445,446,447,448,449,450,451,MapRows-1}){
+            for(int h:{-1,0,9,47}){
+                assert(moving.move(x,y,h,h<0));
+                std::vector<uint8_t> expected(field::Plane);
+                field::Marker reference(clean.data(),expected.data(),MapRows,540);
+                reference.move(x,y,h,h<0);
+                assert(fb==expected);
+            }
+        }
+        assert(moving.move(-40,-40,0,true) && fb==clean);
+    }
     auto centre=filter.predict(1);
     assert(centre.p.x==250 && centre.p.y==0);
     float start=law.paths[0].sigma;
