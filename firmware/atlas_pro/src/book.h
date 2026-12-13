@@ -4,7 +4,9 @@
 #include <esp32s3/rom/miniz.h>
 #include "portrait_ink.h"
 
-#ifdef H752_RAIL_BOOK
+#if defined(H752_EUROPE)
+extern const uint8_t book_start[] asm("_binary_ui_bin_start"),book_end[] asm("_binary_ui_bin_end");
+#elif defined(H752_RAIL_BOOK)
 extern const uint8_t book_start[] asm("_binary_book_flash_bin_start"),book_end[] asm("_binary_book_flash_bin_end");
 #else
 extern const uint8_t book_start[] asm("_binary_book_bin_start"),book_end[] asm("_binary_book_bin_end");
@@ -95,6 +97,10 @@ public:
     Part replayTrace(){return lookup("RPLY","ZRPL",64*1024);}
     Part stationPlaces(){return lookup("PLCS","ZPLC",512*1024);}
     Part serviceEnds(){return lookup("ENDS","ZEND",350000);}
+    bool beginUI(){
+        proj=section("PROJ");font=section("FONT");
+        return proj.len==32 && font.len==95*16;
+    }
     bool begin(){
         vert=lookup("VERT","CVRT",700000,8);
         if(!vert.p)vert=lookup("VERT","DVRT",700000,8);

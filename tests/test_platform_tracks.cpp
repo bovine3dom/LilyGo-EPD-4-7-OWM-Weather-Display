@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/swiss_map.h"
 #include "../firmware/atlas_pro/src/field_trips.h"
 #include "../firmware/atlas_pro/src/rail_display.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"

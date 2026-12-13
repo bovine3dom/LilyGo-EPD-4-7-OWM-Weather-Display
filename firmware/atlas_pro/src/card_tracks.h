@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "swiss_map.h"
+#include "map_sheet.h"
 #include "card_chart.h"
 #include "../../../tools/field_atlas/rail_tiles.hpp"
 #include <new>

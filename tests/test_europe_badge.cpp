@@ -16,7 +16,6 @@ using namespace badge::card;
 static TerrainCard atlas;
 static Terrain dem;
 static Book book;
-static SwissGraph graph;
 static RideLookup lookup;
 static std::string output;
 static int64_t stamp(int hour,int minute,int day=10,int month=12,int year=2026){
@@ -31,8 +30,7 @@ static void maps(const char* label,double lat,double lon){
     for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
     auto paint=[&](){
         atlas.beginFrame();assert(atlas.open(dem));
-        auto stats=drawSwiss(graph,ink,p,false,false,&dem,nullptr,nullptr,{},
-            [](CardInk& c,const Page& q){return atlas.paintRails(c,q);},[](const Page& q){return atlas.scenery(q);});
+        auto stats=atlas.draw(dem,ink,p,false);
         end();assert(stats.tiles && stats.names && stats.lines);
     };
     auto bytes=atlas.readBytes;paint();auto cold=atlas.readBytes-bytes;auto first=fb;
@@ -43,10 +41,25 @@ static void maps(const char* label,double lat,double lon){
     preview::save(fb.data(),output,label);
     printf("%s: %u cold bytes, 0 warm, %u at +300 m, %u further sessions\n",label,cold,nearby,mounts-starts);
 }
+static void terrain(){
+    // Same camera as the original Walensee visual reference. Every layer must come from the SD edition.
+    Page page{16786,1325,40,.9991540313f,-.0411237851f,70000,2,0,0};
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    assert(book.sources(fb.data()));preview::save(fb.data(),output,"sources");
+    auto bytes=atlas.readBytes;
+    atlas.beginFrame();auto s=atlas.draw(dem,ink,page,false);end();
+    printf("Walensee: %u lines, %u names, %u summits, %u contours, %u water segments, %u bytes\n",
+           s.lines,s.names,s.summits,s.contours,s.water,atlas.readBytes-bytes);
+    preview::save(fb.data(),output,"walensee-same-camera");
+    assert(s.lines && s.names && s.summits && s.contours && s.water && s.tiles);
+}
 static void platforms(){
     struct Platform {const char* title;double lat,lon;};
     for(auto at:{Platform{"nice",43.70456,7.26190},{"paris-nord",48.88095,2.35531},
-                 {"st-pancras",51.53142,-.12613},{"waterloo",51.50209,-.11383},{"portsmouth",50.79823,-1.08965}}){
+                 {"st-pancras",51.53142,-.12613},{"waterloo",51.50209,-.11383},{"portsmouth",50.79823,-1.08965},
+                 {"luzern",47.05018,8.31018},{"walensee",47.11355,9.21568}}){
         auto pos=book.project(at.lon,at.lat);
         Network net;net.observe({1,pos,{},8,true,0});atlas.beginFrame();assert(net.refresh(1000,atlas.trackFile()));end();
         auto count=mounts;field::Pose snap;
@@ -574,8 +587,7 @@ static void drive(const std::vector<sd::ReceiverEpoch>& fixes){
                 field::Pose future;bool ok=net.predict(t+25,future);
                 page=followPage(p,ok?future.p:p.p,false,redraws?&page:nullptr);
                 atlas.beginFrame();assert(atlas.open(dem));
-                auto stats=drawSwiss(graph,ink,page,false,false,&dem,nullptr,nullptr,{},
-                    [](CardInk& c,const Page& q){return atlas.paintRails(c,q);},[](const Page& q){return atlas.scenery(q);});
+                auto stats=atlas.draw(dem,ink,page,false);
                 end();assert(stats.tiles && stats.lines);++redraws;
                 if(redraws==7)preview::save(fb.data(),output,"berlin");
             }
@@ -674,8 +686,9 @@ int main(int argc,char** argv){
     odds.observe(181,0,750,8);odds.observe(182,NAN,0,8);odds.observe(1200,12,16,8);
     assert(odds.primary()==w);
     odds.observe(1210,8,750,8);odds.observe(1216,6,750,8);assert(odds.primary()>.9f);
-    assert(argc==4);root=argv[1];output=argv[2];auto swiss=data(std::string(argv[3])+"/swiss.bin");
-    assert(book.begin() && graph.begin(swiss.data(),swiss.size()));cache();
+    assert(argc==4);root=argv[1];output=argv[2];assert(book.beginUI());
+    assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
+    cache();terrain();
     maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();platforms();
     absent=true;atlas.beginFrame();assert(atlas.open(dem));
     assert(!lookup.begin(atlas.rideFiles()) || lookup.near({5153100,-12600,stamp(12,5)})==sd::Status::Invalid);

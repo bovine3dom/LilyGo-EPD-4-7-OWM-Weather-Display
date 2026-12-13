@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Run the badge SD reader with only the UI and zone tree in flash."""
+from pathlib import Path
+import argparse
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'firmware/atlas_pro'
+sys.path.insert(0, str(APP))
+
+
+def check(edition, tmp):
+    from compress_zones import build
+    import make_ui
+    build(APP)
+    make_ui.build(tmp / 'ui.bin')
+    (tmp / 'zones_flash.bin').write_bytes((APP / 'zones_flash.bin').read_bytes())
+    subprocess.run(['ld', '-r', '-b', 'binary', 'ui.bin', '-o', 'ui.o'], cwd=tmp, check=True)
+    exe = tmp / 'europe'
+    subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread',
+                    '-DH752_EUROPE', '-Itests/atlas_fake', '-Itests/h752_fake', '-Itests/atlas_sd',
+                    'tests/test_europe_badge.cpp', tmp / 'ui.o', '-Wl,-z,noexecstack', '-lz', '-lcrypto',
+                    '-o', exe], cwd=ROOT, check=True)
+    subprocess.run([exe, edition.resolve(), tmp, tmp], cwd=tmp, check=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('edition', type=Path)
+    parser.add_argument('--preview-dir', type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as d:
+        check(args.edition, Path(d))
+        if args.preview_dir:
+            from PIL import Image
+            args.preview_dir.mkdir(exist_ok=True, parents=True)
+            for image in Path(d).glob('*.pbm'):
+                Image.open(image).save(args.preview_dir / (image.stem + '.png'))

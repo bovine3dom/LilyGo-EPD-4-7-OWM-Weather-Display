@@ -21,7 +21,9 @@ def run(tmp,edition=None):
         exe=tmp/name;subprocess.run(['g++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-pthread','-DH752_RAIL_BOOK','-Itests/atlas_fake','-Itests/h752_fake','tests/'+source,obj,'-Wl,-z,noexecstack','-lz',*extra,'-o',exe],cwd=ROOT,check=True)
         subprocess.run([exe,*argv],check=True)
     if edition:
-        test('europe','test_europe_badge.cpp',[edition,tmp,APP],['-Itests/atlas_sd','-lcrypto'])
+        import check_europe_badge
+        with tempfile.TemporaryDirectory(dir=tmp) as d:
+            check_europe_badge.check(edition,Path(d))
     test('pilot-index','test_pilot_index.cpp',[APP/'book.bin',APP/'year.bin'])
     subprocess.run([sys.executable,'tests/test_in_seat.py'],cwd=ROOT,check=True)
     test('boarding','test_boarding.cpp',[APP,tmp])

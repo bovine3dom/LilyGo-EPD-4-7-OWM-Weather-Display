@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "../firmware/atlas_pro/src/swiss_map.h"
 #include "../firmware/atlas_pro/src/card_tracks.h"
 #include "portrait_preview.h"
 #include <array>

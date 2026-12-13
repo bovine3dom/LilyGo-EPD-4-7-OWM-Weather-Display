@@ -133,6 +133,29 @@ public:
         unsigned n=rails.draw(ink,p,f.len,rd);
         Serial.printf("SDTRACK level=%d pages=%u records=%u\n",rails.level,rails.pages,n);return n;
     }
+    // All layers belong to one card edition, including at a former field site.
+    SheetStats draw(Terrain& dem,CardInk& c,const Page& p,bool detached,const ServiceLabels& service={}){
+        c.clear();SheetInk ink{c};SheetStats out{};
+        CardScenery* overlay=nullptr;
+        if(!dem.core.count() && !dem.detail.count() && open(dem)){
+            if(p.scale<=85){
+                float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux));
+                float ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
+                out.contours=drawGround(dem,ink,p,rx,ry,out.tiles);
+            }
+            overlay=scenery(p);
+            if(overlay)out.water=overlay->paint(ink,p);
+            out.lines=paintRails(c,p);
+        }
+        sheetLabels([&](auto label){
+            service.visit(label);
+            if(overlay)overlay->labels(p,label);
+        },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){
+            if(service.protect)service.protect->add(r);
+        },true,service.marker);
+        if(detached)ink.locator();
+        scaleNorth(c,p);return out;
+    }
     void invalidate(){cache.clear();}
     void finish(Terrain& terrain){
         terrain.openEurope=nullptr;terrain.regional=nullptr;terrain.regionHeight=nullptr;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/swiss_map.h"
 #include "../firmware/atlas_pro/src/boarding_screen.h"
 #include <zlib.h>
 #include "../tools/ridebook/rail_fusion.hpp"
