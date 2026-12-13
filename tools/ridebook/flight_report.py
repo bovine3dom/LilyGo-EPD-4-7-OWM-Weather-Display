@@ -289,6 +289,7 @@ def report(data):
     last_rf = last_fix = boot = None
     distances, separations, horizons = [], [], []
     scores = []
+    accepted_rf, shifts = 0, []
     damaged = no_marker = arrivals = departures = markers = 0
     for r in slots(data):
         if r is None or r.boot != boot or r.kind == 5:
@@ -316,6 +317,10 @@ def report(data):
             radio.feed(r)
             last_rf = r
             markers += xy(r)
+            if r.flags & 4:
+                accepted_rf += 1
+                if r.flags & 16:
+                    shifts.append(r.measured_chain_or_unused_m)
         if r.kind != 1:
             continue
         if (last_fix is not None and r.receiver_tod_ms < 86400000 and r.receiver_tod_ms == last_fix.receiver_tod_ms
@@ -344,6 +349,8 @@ def report(data):
     radio.finish()
     return dict(record_slots=sum(kinds.values()) + damaged, damaged_slots=damaged, boots=len(boots), kinds=dict(kinds),
                 gps=dict(gps), radio_samples=dict(radio.count), radio_with_marker=markers, zero_signal_edges=dict(radio.bounds),
+                radio_updates=dict(accepted=accepted_rf, absolute_shift_m=stats([abs(x) for x in shifts]),
+                                   back_over_25m=sum(x < -25 for x in shifts), max_back_m=max([0]+[-x for x in shifts])),
                 observed_zero_span_s=stats(radio.durations), station_events=dict(arrivals=arrivals, departures=departures),
                 live_energy=energy_summary(scores), choices=dict(choices.rank), prior_errors={k: v.result() for k, v in zip(HORIZONS, ages)},
                 gap_returns=dict(prior_age_s=stats(horizons), without_marker=no_marker,

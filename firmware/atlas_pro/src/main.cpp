@@ -235,15 +235,16 @@ void exportSky(){
 }
 #include "card_device.inc"
 // Sample on the awake badge, also on battery with the USB cable out. No serial input is required.
-void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
+bool radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     auto observe=[&](ridebook::RailRadio& radio,int line){
         return radio.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality,skyNow.bySystem[1]);
     };
     if(europeanTimes()){
-        if(observe(cardRide->radio,0))cardRide->passage.condition(cardRide->radio,now);
-        return;
+        if(!observe(cardRide->radio,0))return false;
+        cardRide->passage.condition(cardRide->radio,now);
+        return true;
     }
-    int line=regions.active();if(!portals.count(line) || !observe(radioTrack,line))return;
+    int line=regions.active();if(!portals.count(line) || !observe(radioTrack,line))return false;
     ridebook::RailFusion::condition(timetable,trip,anchor,now,radioTrack,portals);
     auto key=trip.displayTrain();auto p=trip.joint.find(key);
     if(p){
@@ -251,6 +252,7 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
         Serial.printf("BELIEF RF train=%s reports=%u ratio=%.3f weight=%.3f log_gain=%.3f other=%.3f\n",
             timetable.label(key.run),p->reports,r.likelihood(1,0)/r.likelihood(0,1),r.weight,p->gain/600.f,p->other);
     }
+    return true;
 }
 using badge::MapEstimate;
 badge::PositionEvidence evidence;
@@ -344,9 +346,11 @@ void toggleDensity(){
 #include "receiver_lab_device.inc"
 #endif
 void gnssReport(uint32_t now){
+    RadioOrigin prior;
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
     if((hasFix || trip.fromCall() || timedPath()) && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
+        if(e.visible() && f.ok)prior={f.chain,f.dir,e.axes.cover[0],e.axes.line};
         Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d reports=%u sky=%u tracks=%u ptrack=%.3f\n",
             e.source,regions.active(),(unsigned long)(hasFix?now-lastFix:UINT32_MAX),e.pose.v,f.ok?f.scheduleMps:NAN,
             f.ok?e.train.positionSpread:NAN,f.ok?e.train.speedSpread:NAN,e.train.measuredLag,f.delay,measuredSpeed.kmh(now)>=0 || e.speedKnown,
@@ -359,7 +363,8 @@ void gnssReport(uint32_t now){
     auto src=h752::supply(battery);
     badge::SkyLog::Row row{now,uint32_t(screen.framesCompleted()),sky.sample(now),
         int8_t(src==h752::Supply::Usb?1:src==h752::Supply::Battery?0:-1),int8_t(actualLight()),int8_t(view)};
-    radioObservation(now,row.sky);flightRF(now,row.sky.quality);printSky("RF",row);if(skyLog)skyLog->add(row);
+    bool accepted=radioObservation(now,row.sky);
+    flightRF(now,row.sky.quality,accepted?&prior:nullptr);printSky("RF",row);if(skyLog)skyLog->add(row);
 }
 void capturePower(const h752::Sample& s,int remaining,int event=0){
     uint32_t now=millis();if(!trace || (!event && now-traceAt<4900))return;traceAt=now;

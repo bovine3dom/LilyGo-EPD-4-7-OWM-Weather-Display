@@ -83,13 +83,27 @@ void flightFix(const badge::RideReading& obs){
         r.prior=lroundf(e.point.chain);r.predicted=speed10(e.point.speed);r.planned=speed10(e.point.scheduleMps);r.age=obs.tick-anchor.at;
         r.delay=std::clamp(e.point.delay,-32767,32767);r.spread=std::clamp(long(lroundf(e.positionSpread)),0L,65534L);}}
     flightAdd(r);}
-void flightPose(uint32_t now,uint8_t kind,uint32_t round){auto r=flightBase(now,kind);if(kind==11)r.tod=round;if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
+// Preserve only the prior coordinate. The next query reuses its CDF buffer.
+struct RadioOrigin {float chain=0;int dir=0;const ridebook::RailPortals* axis=nullptr;int line=0;};
+void flightPose(uint32_t now,uint8_t kind,uint32_t round,const RadioOrigin* before=nullptr){auto r=flightBase(now,kind);if(kind==11)r.tod=round;if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
     if(e.visible()){r.x=lroundf(e.pose.p.x);r.y=lroundf(e.pose.p.y);r.predicted=speed10(e.pose.v);if(e.loc.s>=0)r.prior=lroundf(e.loc.s);}
     if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
     if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
+    if(before){
+        r.flags|=4;
+        auto& f=e.train.point;
+        if(before->axis && before->axis==e.axes.cover[0] && before->line==e.axes.line &&
+           before->dir && before->dir==f.dir && e.visible() && f.ok){
+            r.chain=lroundf((f.chain-before->chain)*f.dir);r.flags|=16;
+        }
+    }
     r.age=hasFix?now-lastFix:UINT32_MAX;flightAdd(r);}
-void flightRF(uint32_t now,int quality){if(!rideMedia.room() || replay.active() || (quality==lastLogQuality && now-logRfAt<10000))return;
-    logRfAt=now;lastLogQuality=quality;flightPose(now,2,UINT32_MAX);}
+void flightRF(uint32_t now,int quality,const RadioOrigin* accepted){
+    if(!rideMedia.room() || replay.active())return;
+    if(quality==lastLogQuality && now-logRfAt<10000 &&
+       !(accepted && rideMedia.room(1,decltype(rideMedia)::FlashSpare)))return;
+    logRfAt=now;lastLogQuality=quality;flightPose(now,2,UINT32_MAX,accepted);
+}
 unsigned flightRaw(uint32_t now,uint32_t round,badge::CasicSample::Part part,const uint8_t* p,unsigned n){
     if(!ready || replay.active() || lowPower || !rail || bench.phase!=badge::Bench::Idle || !rideMedia.room())return 0;
     static uint32_t previous=0;static bool recorded=false;

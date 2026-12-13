@@ -33,6 +33,15 @@ def rf(t, state, **kw):
 
 
 class FlightReport(unittest.TestCase):
+    def test_rf_updates_use_the_same_tick_and_rail_axis(self):
+        data = (rf(10000, 'lost fix', flags=4) +
+                rf(15000, 'zero', flags=20, measured_chain_or_unused_m=-130) +
+                rf(20000, 'zero', flags=20, measured_chain_or_unused_m=78) +
+                rf(25000, 'strong', flags=32, measured_chain_or_unused_m=-500))
+        r = report(data)['radio_updates']
+        self.assertEqual(r, dict(accepted=3, absolute_shift_m=dict(n=2, median=104, p95=130),
+                                 back_over_25m=1, max_back_m=130))
+
     def test_stationary_window(self):
         data = (row(1, 2000, x_m=50000, y_m=-300, measured_dmps=500) +
                 rf(10000, 'strong', x_m=45, y_m=29, flags=66, predicted_dmps=30) +
