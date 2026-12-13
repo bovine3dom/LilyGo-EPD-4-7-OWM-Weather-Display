@@ -39,7 +39,10 @@ bool hasFix=true,testOwns=false,tripped=false,rail=true,lowPower=false,ecoActive
 enum class View {Rail,Endurance};View view=View::Rail;
 bool receiverBusy(){return false;}
 uint32_t micros(){static unsigned us=0;return us+=10;}
-struct Estimate {field::Pose pose;bool shown;bool visible()const{return shown;}bool queried=false;ridebook::RailEstimate train{};} position;
+struct Estimate {
+    field::Pose pose;bool shown;bool visible()const{return shown;}
+    bool queried=false;ridebook::RailEstimate train{};struct {bool trace=false;} axes{};
+} position;
 Estimate positionAt(uint32_t now){
     if(position.queried)position.train=railFusion.at(timetable,trip,anchor,now);
     return position;
