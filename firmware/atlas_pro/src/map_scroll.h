@@ -13,6 +13,42 @@ struct ScrollSheet {
         if(!saved)saved=static_cast<uint8_t*>(ps_malloc(field::Plane));
         if(saved){memcpy(saved,from,field::Plane);page=p;rows=height;locator=hadLocator;}
     }
+    // Pinch and rotate the captured map without starting an SD session.
+    // Inverse mapping keeps the target pixel grid full. The release redraw
+    // replaces the preview with upright labels and the correct tile level.
+    bool transform(uint8_t* to,const Page& camera,int height)const{
+        if(!saved || !rows || height<=0 || height>MapRows || !(page.scale>0))return false;
+        if(translate(to,camera,height))return true;
+        auto at=page.pixel({float(camera.x),float(camera.y)});
+        float zoom=camera.scale/page.scale;
+        float co=zoom*(camera.ux*page.ux+camera.uy*page.uy);
+        float si=zoom*(camera.ux*page.uy-camera.uy*page.ux);
+        // The largest permitted scale ratio is 1000. Rebase at each
+        // column to keep all inner-loop coordinates in signed 32 bits.
+        if(!(zoom>0 && zoom<=1001))return false;
+        constexpr int unit=2048;
+        int dx=int(lroundf(-si*unit)),dy=int(lroundf(co*unit));
+        int bottom=Locate.y+Locate.h;
+        for(int x=0;x<540;++x){
+            int start=x>=Locate.x && x<Locate.x+Locate.w?bottom:0;
+            float ax=at.x+(x-270)*co,ay=at.y+(x-270)*si;
+            // Skip a column if the projected line cannot reach the source.
+            if(std::abs(ax-270)>270+MapRows*.5f*fabsf(si)+1 ||
+               std::abs(ay-MapRows*.5f)>MapRows*.5f*(1+fabsf(co))+1)continue;
+            auto col=to+(539-x)*field::Stride;
+            int a=int(lroundf(ax*unit))+unit/2+(start-MapRows/2)*dx;
+            int b=int(lroundf(ay*unit))+unit/2+(start-MapRows/2)*dy;
+            for(int y=start;y<height;++y,a+=dx,b+=dy){
+                if(unsigned(a)>=540*unit || unsigned(b)>=unsigned(rows*unit))continue;
+                int sx=a/unit,sy=b/unit;
+                if((sx<129 && sy<32) || (locator && sy<bottom && sx>=Locate.x && sx<Locate.x+Locate.w))continue;
+                uint8_t mask=uint8_t(128>>(y%8));
+                if(saved[(539-sx)*field::Stride+sy/8]&(128>>(sy%8)))col[y/8]|=mask;
+                else col[y/8]&=~mask;
+            }
+        }
+        return true;
+    }
     bool translate(uint8_t* to,const Page& camera,int height)const{
         if(!saved || !rows || fabsf(camera.scale-page.scale)>1e-5f || fabsf(camera.ux-page.ux)>1e-5f || fabsf(camera.uy-page.uy)>1e-5f)return false;
         auto mid=page.pixel({float(camera.x),float(camera.y)});

@@ -58,7 +58,19 @@ static void scrollPixels(){
             assert(bit(dst,x,y)==(copied && bit(src,sx,sy)));}
     }
     auto q=p;q.scale*=2;assert(!s.translate(dst.data(),q,MapRows));q=p;q.ux=1;q.uy=0;assert(!s.translate(dst.data(),q,MapRows));
-    s.forget();assert(!s.translate(dst.data(),p,MapRows));free(s.saved);
+    for(auto camera:{q,Page{36,28,2,.6f,.8f,0,0,0,0},Page{-16,4,8,-.8f,.6f,0,0,0,0}}){
+        std::fill(dst.begin(),dst.end(),0);assert(s.transform(dst.data(),camera,MapRows));
+        for(int x=0;x<540;x+=7)for(int y=0;y<960;y+=5){
+            auto a=p.pixel(worldAt(camera,x,y));int sx=lroundf(a.x),sy=lroundf(a.y);
+            // The preview uses fixed-point increments between sample centres.
+            if(fabsf(a.x-sx)>.36f || fabsf(a.y-sy)>.36f)continue;
+            bool valid=sx>=0 && sx<540 && sy>=0 && sy<MapRows-TripRows && y<MapRows &&
+                !(sx<129 && sy<32) && !(sx>=Locate.x && sx<Locate.x+Locate.w && sy<66) &&
+                !(x>=Locate.x && x<Locate.x+Locate.w && y<66);
+            assert(bit(dst,x,y)==(valid && bit(src,sx,sy)));
+        }
+    }
+    s.forget();assert(!s.translate(dst.data(),p,MapRows) && !s.transform(dst.data(),p,MapRows));free(s.saved);
 }
 static void gestures(){
     labelRules();scrollPixels();

@@ -1148,7 +1148,11 @@ void show(uint32_t now){
             auto stats=sdOnly?sdTerrain.draw(relief,ink,camera,manual,labels,fast || lowPower || testOwns):
                 badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,labels,tracks,scenery);
             sdTerrain.finish(relief);printedWaiting=waiting;printedRide=cardRevision;inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
-            if(manual && chartGesture.moving())scrollSheet.translate(base,camera,badge::MapRows-(extra?badge::TripRows:0));
+            if(fast){
+                int rows=badge::MapRows-(extra?badge::TripRows:0);
+                if(sdOnly)scrollSheet.transform(base,camera,rows);
+                else scrollSheet.translate(base,camera,rows);
+            }
             if(!manual || !chartGesture.moving())
                 Serial.printf("MAP mode=%s scale=%.2f edges=%u labels=%u summits=%u water=%u contours=%u dem_tiles=%u draw_ms=%lu\n",manual?"browse":"follow",camera.scale,stats.lines,stats.names,stats.summits,stats.water,stats.contours,stats.tiles,(unsigned long)(millis()-started));
             displayed=camera;vectorAt=millis();manualDirty=false;if(!manual || !vectorBase)vectorTarget=10000+(vectorTarget+1)%10000;
