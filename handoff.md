@@ -81,22 +81,32 @@ The reader checked 58,817 records from 43 sessions. All CRCs passed. Each segmen
 
 Flash and SD calls use [one estimator](docs/rail-fusion.md#use-the-same-estimate-with-flash-and-sd-data). See [route validation](docs/route-geometry.md). For the hardware check, send USB `A` twice, then `v` and `l`. Verify the Glenfinnan display, tap the location control, and check the live map and the picker. On a dated planet path, check for `FUSION source=card-route` from the first usable fix. Check the report count in a tunnel and the position band at a station.
 
-The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.cache/lily-field-atlas/gps-acquisition/`. It contains the checked `europe.sky` experiment, `sky-lab-67ba029.bin` (6,537,680 bytes), the checksums in `sky.sha256`, and the host probes. The earlier lab image adds passive `RXSKY` diagnostics. The current build checks [live terrain shadows](docs/sky-forecast.md#compare-live-rail-positions) from the flash map. Keep the separate sky experiment on the VM.
+The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.cache/lily-field-atlas/gps-acquisition/`. It contains the checked `europe.sky` experiment, `sky-lab-67ba029.bin` (6,537,680 bytes), the checksums in `sky.sha256`, and the host probes. The earlier lab image adds passive `RXSKY` diagnostics. The former field build checked [live terrain shadows](docs/sky-forecast.md#compare-live-rail-positions) from the flash map. Keep the separate sky experiment on the VM.
 
 ## Field badge, 13 December 2026
 
-**Installed:** `witness-20261213-484d1ce`, `h752_gnss`, source `484d1ce5aebefd8f71261da124d2066e56c93d8c` on `pro`.
+**Installed:** `europe-cache-20261213-c939607`, `h752_europe`, source `c939607634e1d7329f4a2de2bb9e3a618da9dfc7` on `pro`.
+The laptop verified the USB write at 21:49 UTC. The app uses 1,931,696 bytes with 4,621,904 bytes free.
+SHA-256: `f5c1ada16694138e8c4c02f17a16196cb0f031efd4092b2fdb56f44f088cc90c`.
+Boot `3cc7112c` restored the band and brightness, verified the SD log write and opened generation 1.
+The [cache check](docs/europe-badge.md#badge-checks-on-13-december-2026) reduced the first departure lookup and redraw from 1,995 ms to 554 ms.
+The live receiver resumed at 21:51:24 UTC. The badge verified another SD write. The gauge reported 100%.
+For the next app use `tools/field_atlas/stage_app.py` with this operation as `--previous`.
+Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
+
+**First European firmware:** `europe-20261213-484d1ce`, 1,931,328 bytes.
+SHA-256: `19e84f1b3123836c7632b5741b0b098e68e225c8107c105513f12d9211976e13`.
+The laptop verified this write at 21:41 UTC. Boot `21d38b7f` passed the [desk checks](docs/europe-badge.md#check-the-badge-at-a-desk).
+The Walensee replay found seven trains in motion, two at the first stop and one at the second.
+The band and marker switched to `card-route` at 21:48:24 UTC. The live receiver resumed at 21:48:51 UTC.
+
+**Field rollback app:** `witness-20261213-484d1ce`, `h752_gnss`, source `484d1ce5aebefd8f71261da124d2066e56c93d8c` on `pro`.
 The laptop verified the USB write at 21:17 UTC. The app uses 6,542,640 bytes with 10,960 bytes free.
 SHA-256: `9555d296c22b919f296539baa08fa8ef941a6227ea7afa64abd1444312358195`.
 Boot `ea8cfc49` restored the band, verified the SD write and entered the live map.
 A USB check recovered 63 records with valid CRCs. The app resumed as `feb27a10`.
 The field app includes the [screening model](docs/rail-fusion.md#distinguish-a-tunnel-from-a-shielded-antenna), speed estimates, frame timing and type 2 radio corrections.
-The laptop also has the staged `h752_europe` operation `europe-20261213-484d1ce`.
-After card insertion and BOOT wake, check the USB identity and start that operation.
-Run the [desk checks](docs/europe-badge.md#check-the-badge-at-a-desk) after the write.
-Its required previous app is `witness-20261213-484d1ce`. For a full app, use `tools/field_atlas/stage_app.py`.
-Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop. The system rsync needs a missing library.
-This image uses 1,931,328 bytes. SHA-256: `19e84f1b3123836c7632b5741b0b098e68e225c8107c105513f12d9211976e13`.
+Use a fresh operation ID for a rollback. Use the archived binary for this field version.
 
 The private VM directory `~/.cache/lily-field-atlas/return-20261213/private/` holds the phone logs, serial snapshot and internal flash export.
 The folders `west`, `east`, `morning` and `short` hold eight SD sessions.

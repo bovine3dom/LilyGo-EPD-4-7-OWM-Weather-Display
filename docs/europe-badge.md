@@ -73,7 +73,30 @@ On USB, let the live map start. Send uppercase `A` in the serial console. If `SD
 
 The command checks a fixed Chiasso–Como example in a separate reader. Expect five matches. The first suggestion is **S10 25117**, **Como Camerlata**, **+7 minutes**. The detached map opens at Glenfinnan. Check the railway, water, names, map scale and return control. Repeat `A` and compare `SDCHECK` and `SDTERRAIN` for cold and warm reads. Send `v` for `SDUSE` and the panel counters. Tap the location control to return to the live map. The ride recorder continues to use the receiver.
 
-Check **Trip details**, the picker, BOOT sleep and wake on a real journey. Check the [battery report](field-power.md#measure-card-activity-on-a-ride) after the ride. Physical card latency, display appearance and current require badge measurements.
+Check **Trip details**, the picker, BOOT sleep and wake on a real journey. Check the [battery report](field-power.md#measure-card-activity-on-a-ride) after the ride.
+
+### Badge checks on 13 December 2026
+
+The H752-01 read edition 19 from card generation 1. The first Chiasso–Como query took 1,078 ms.
+The repeat took 70 ms. The Glenfinnan map took 609 ms and then 290 ms.
+The repeated query and map draw used zero card reads.
+
+Use `w` to start the Walensee GPS replay from the live map.
+At about 64 seconds, send `t` to open the terrain map.
+At the first departure, compare `SDTIMES`, the next `SDTERRAIN` and `MAP mode=follow`.
+Use `v` for the memory and frame times. Send `g` to resume live GPS. Use `l` to check the ride log.
+
+| First departure | 384 KiB payload cache | 768 KiB payload cache |
+| --- | ---: | ---: |
+| Timetable lookup | 533 ms | 16 ms |
+| Terrain redraw | 1,462 ms | 538 ms |
+| Total bytes read for both steps | 389,706 | 0 |
+
+Each column shows one replay on the same badge. Both views had 36 names, 18 summit symbols and 6,905 contour segments.
+The first moving search still took 1,554 ms with the larger cache. That search read 377,856 bytes.
+The badge reported 4,974,103 bytes of free PSRAM after the first departure.
+The longer replay with the smaller cache found seven candidates in motion and two at the first stop.
+At the second stop, one train remained. The marker and band switched to the timetable route.
 
 ## Host checks
 
@@ -105,7 +128,7 @@ The following checks use simulated positions and the December timetables. The ho
 | London and Portsmouth on 16 December | TL286700 matched St Pancras and Farringdon. SW162900 matched Waterloo, Guildford, Havant and Portsmouth & Southsea. |
 | York in February 2031 | 30 candidates from the usual weekday timetable. |
 
-The reader reserves up to 32 KiB of small index blocks and 384 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 568 KiB together on the host. The journey retains up to two paths of 4,097 vertices each. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
+The reader reserves up to 32 KiB of small index blocks and 768 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 568 KiB together on the host. The journey retains up to two paths of 4,097 vertices each. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
 
 Use [the refresh tool](planet-rail.md#replace-the-dated-layers-of-an-atlas) for new timetables.
 Run `tests/check_europe_badge.py` on the complete directory. Use the compiler settings below.
