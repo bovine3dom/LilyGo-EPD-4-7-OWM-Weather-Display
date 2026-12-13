@@ -12,7 +12,7 @@ import sys
 import zlib
 
 from card_ride import collect
-from decode_flight import slots
+from decode_flight import ROW, slots
 from utc_windows import excluded, parse_with_windows
 from flight_report import U32, adjacent, elapsed, stats, xy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'field_atlas'))
@@ -297,17 +297,32 @@ def compare(data, fixes, raw_times, pair_times, windows=()):
 
     no_fix = [t for t in pair_times if not fix_times or abs(nearest(fix_times, t) - t) > 1500]
     return dict(badge_outage_s=len(gaps), within_dated_phone_span_s=len(overlapping),
-                phone_fix_s=covered(fix_times),
+                phone_fix_s=covered(fix_times), phone_fix_25m_s=covered(accurate),
                 phone_raw_s=covered(raw_times), gps_l1_pair_s=covered(pair_times),
                 gps_l1_pair_without_nearby_phone_fix_s=covered(no_fix),
                 forecast_by_age=forecast_by_age(data, fixes, windows),
                 separation_grid_m={k: stats(v) for k, v in offsets.items()})
 
 
+def badge_sessions(paths):
+    """Combine independent exports. Keep every recording boundary explicit."""
+    chunks, used = [], set()
+    for path in paths:
+        data = collect([path])[0] if path.is_dir() else path.read_bytes()
+        boots = {r.boot for r in slots(data) if r is not None}
+        if not boots or boots & used:
+            raise ValueError('supply each badge boot once; merge its segments with card_ride.py')
+        chunks.append(data)
+        used.update(boots)
+    # A bad-CRC slot already splits fix, radio and selection histories.
+    return bytes(ROW.size).join(chunks)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phone', type=Path, help='one exported .jsonl.gz')
-    parser.add_argument('--ride', type=Path, help='private .ride or one FIELDLOG boot folder')
+    parser.add_argument('--ride', type=Path, action='append',
+                        help='private .ride or FIELDLOG folder; repeat for separate boots')
     parser.add_argument('--leap-seconds', type=int, help='GPS minus UTC if the receiver omits it')
     parser.add_argument('--epochs', type=Path, help='new private JSONL with candidate GPS L1 ranges')
     a = parse_with_windows(parser)
@@ -321,7 +336,7 @@ def main():
             else:
                 report, fixes, times, pairs = read_session(f, a.leap_seconds, windows=a.exclude_utc)
         if a.ride:
-            data = collect([a.ride])[0] if a.ride.is_dir() else a.ride.read_bytes()
+            data = badge_sessions(a.ride)
             report['comparison'] = compare(data, fixes, times, pairs, a.exclude_utc)
         print(json.dumps(report, allow_nan=False, indent=2))
     except (OSError, ValueError, KeyError, TypeError, zlib.error) as error:

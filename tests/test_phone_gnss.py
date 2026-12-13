@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import ROW, FIELDS, Reading
 from replay_flight import train_segments
 from utc_windows import instant
-from phone_gnss import compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS, forecast_by_age
+from phone_gnss import badge_sessions, compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS, forecast_by_age
 
 CLOCK = dict(timeNs=10000007, fullBiasNs=-2400 * WEEK_NS, biasNs=.25,
              discontinuities=0, leapS=18, elapsedNs=4000000000)
@@ -188,6 +188,23 @@ class Sidecar(unittest.TestCase):
         self.assertEqual(result['separation_grid_m']['both_fixes']['median'], 14)
         marker = result['separation_grid_m']['marker_during_badge_loss']
         self.assertEqual((marker['median'], marker['n']), (5, 1))
+
+    def test_compare_disjoint_reboots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp)/'early.ride'
+            b = Path(tmp)/'late.ride'
+            a.write_bytes(slot(100) + slot(110))
+            b.write_bytes(slot(115, boot=2) + slot(125, boot=2))
+            with self.assertRaises(ValueError):
+                badge_sessions([a, a])
+            data = badge_sessions([a, b])
+        times = {105000, 112000, 120000, 121000}
+        fixes = {t: dict(lon=9., lat=47.1, accuracyM=25 if t < 121000 else 40) for t in times}
+        result = compare(data, fixes, times, times)
+        self.assertEqual(result['badge_outage_s'], 18)
+        self.assertEqual(result['phone_fix_s'], 3)
+        self.assertEqual(result['phone_fix_25m_s'], 2)
+        self.assertEqual(result['gps_l1_pair_s'], 3)
 
     def test_recorded_uncertainty_after_a_pick(self):
         def marker(t, **changes):
