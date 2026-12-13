@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import gzip
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+import sys
+import unittest
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
+from decode_flight import ROW, FIELDS, Reading
+from phone_gnss import compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS
+
+CLOCK = dict(timeNs=10000007, fullBiasNs=-2400 * WEEK_NS, biasNs=.25,
+             discontinuities=0, leapS=18, elapsedNs=4000000000)
+UTC = GPS_EPOCH_MS + 2400 * 604800000 - 18000 + 10
+SIGNAL = dict(sv=1, system=1, hz=1575420000, state=9, txNs=WEEK_NS-60000000,
+              offsetNs=2.5, txSigmaNs=10, adrState=1, cn0=31)
+START = dict(type='start', schema=1, bootNs=0, wallMs=900000)
+RAW = dict(type='raw', bootNs=1000000000, clock=CLOCK, signals=[SIGNAL, dict(SIGNAL, sv=2, state=16385)])
+STOP = dict(type='stop', bootNs=4000000000)
+
+
+def block(*events):
+    return gzip.compress(b''.join(json.dumps(e).encode() + b'\n' for e in events))
+
+
+def slot(t, kind=2, **changes):
+    values = dict.fromkeys(FIELDS, 0)
+    values.update(tag=0x31474c52, boot=1, kind=kind, ms=t*1000, utc=t)
+    values.update(changes)
+    row = ROW.pack(*Reading(**values))[:-4]
+    return row + zlib.crc32(row).to_bytes(4, 'little')
+
+
+class Sidecar(unittest.TestCase):
+    def test_integer_week_rollover_and_fractional_bias(self):
+        a, b = gps_l1(RAW)
+        self.assertEqual((a['sv'], b['sv']), (1, 2))
+        self.assertAlmostEqual(a['pseudorange_m'], 70000009.25 * .299792458)
+        self.assertEqual(epoch_time(CLOCK, None, None), (UTC, 'receiver'))
+        self.assertFalse(gps_l1(dict(RAW, clock={})))
+
+    def test_ambiguity_frequency_constellation_duplicates(self):
+        invalid = [dict(SIGNAL, sv=3, **v) for v in (
+            dict(state=1), dict(state=8), dict(state=25), dict(system=6), dict(hz=1176450000),
+            dict(txNs=99), dict(txNs=-1), dict(txSigmaNs=-1))]
+        rows = [SIGNAL, dict(SIGNAL, cn0=35), dict(SIGNAL, cn0=41, txSigmaNs=20)] + invalid
+        chosen, = gps_l1(dict(RAW, signals=rows))
+        self.assertEqual(chosen['cn0'], 35)
+
+    def test_timing_without_leap_seconds(self):
+        c = CLOCK.copy()
+        del c['leapS']
+        fix = dict(elapsedNs=3000000000, utcMs=UTC - 1000)
+        self.assertEqual(epoch_time(c, None, 18), (UTC, 'supplied_leap'))
+        self.assertEqual(epoch_time(c, fix, None), (UTC, 'nearby_fix'))
+        self.assertEqual(epoch_time(dict(c, elapsedNs=124*10**9), fix, None), (None, 'undated'))
+        self.assertEqual(epoch_time(c, None, None), (None, 'undated'))
+
+    def test_stream_and_summary(self):
+        stream = BytesIO(block(START, RAW) + block(dict(type='mark', bootNs=2*10**9),
+                         dict(RAW, bootNs=3*10**9, signals=[], clock=dict(CLOCK, discontinuities=1)),
+                         dict(type='fix', bootNs=3*10**9, mock=True, utcMs=UTC), STOP))
+        out = StringIO()
+        report, fixes, times, pairs = read_session(stream, epochs=out)
+        self.assertTrue(report['closed'])
+        self.assertEqual(report['duration_s'], 4)
+        self.assertEqual(report['clock_changes'], 1)
+        self.assertEqual(report['marks'], 1)
+        self.assertEqual(report['max_raw_silence_s'], 3)
+        self.assertEqual((report['raw_callbacks'], report['nonempty_epochs']), (2, 1))
+        self.assertEqual((fixes, times, pairs), ({}, {UTC}, {UTC}))
+        self.assertNotIn(str(UTC), json.dumps(report))
+        self.assertEqual(json.loads(out.getvalue())['clock'], CLOCK)
+
+    def test_checkpoint_recovery_rejects_bad_crc_and_joins(self):
+        partial = block(START, RAW)
+        for tail in (block(RAW, STOP)[:-1], block(STOP)[:1]):
+            r = read_session(BytesIO(partial + tail))[0]
+            self.assertTrue(r['incomplete_tail'])
+            self.assertFalse(r['closed'])
+            self.assertEqual(r['raw_callbacks'], 1)
+        r = read_session(BytesIO(partial))[0]
+        self.assertFalse(r['incomplete_tail'] or r['closed'])
+        with self.assertRaises(zlib.error):
+            read_session(BytesIO(partial[:-1] + b'x'))
+        for data in (b'', block(STOP), partial*2, block(START, STOP, RAW), block(dict(START, schema=0))):
+            with self.assertRaises(ValueError):
+                read_session(BytesIO(data))
+
+    def test_badge_coverage_and_reference_separation(self):
+        data = slot(100, x_m=3, y_m=-4) + slot(110) + slot(115, 1, receiver_tod_ms=115325, x_m=14)
+        fix = dict(lon=9., lat=47.1, accuracyM=10)
+        fixes = {100500: fix, 103000: fix, 110500: dict(fix, accuracyM=40), 115325: fix}
+        times = {100999, 101900, 102002, 102800, 105100, 110000}
+        result = compare(data, fixes, times, times - {101900})
+        self.assertEqual(result['badge_outage_s'], 9)
+        self.assertEqual(result['phone_fix_s'], 1)
+        self.assertEqual(result['phone_raw_s'], 3)
+        self.assertEqual(result['gps_l1_pair_s'], 2)
+        self.assertEqual(result['gps_l1_pair_without_nearby_phone_fix_s'], 1)
+        self.assertEqual(result['separation_grid_m']['both_fixes']['median'], 14)
+        marker = result['separation_grid_m']['marker_during_badge_loss']
+        self.assertEqual((marker['median'], marker['n']), (5, 1))
+
+    def test_boundaries_and_wrap(self):
+        a, b = slot(100), slot(110)
+        for data in (a + slot(110, quality=-1), a + slot(110, boot=2), a + slot(110, utc=0),
+                     a + slot(110, utc=115), a + slot(120), a + bytes(ROW.size) + b,
+                     *(a + slot(105, k) + b for k in (1, 3, 5, 12, 13))):
+            self.assertFalse(compare(data, {}, set(), set())['badge_outage_s'])
+        wrapped = slot(100, ms=2**32-9000) + slot(110, ms=1000)
+        self.assertEqual(compare(wrapped, {}, set(), set())['badge_outage_s'], 9)
+
+
+if __name__ == '__main__':
+    unittest.main()

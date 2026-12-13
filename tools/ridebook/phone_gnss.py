@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check a Rail Sidecar session. Compare raw timing and fixes during dated LilyGO outages."""
+import argparse
+from bisect import bisect_left
+from collections import Counter
+import json
+from math import hypot
+import os
+from pathlib import Path
+import sys
+import zlib
+
+from card_ride import collect
+from decode_flight import slots
+from flight_report import adjacent, stats, xy
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'field_atlas'))
+from corridor import xy as project
+
+WEEK_NS = 604800 * 10**9
+GPS_EPOCH_MS = 315964800000
+GPS, CODE_LOCK, TOW, MSEC_AMBIGUOUS = 1, 1, 8 | 16384, 16
+MAX_BLOCK = 4 << 20
+
+
+def checkpoints(stream):
+    """Emit rows only after a complete member passes the gzip length and CRC checks."""
+    block = bytearray()
+    decoder = None
+    data = b''
+    while True:
+        if not data:
+            data = stream.read(65536)
+            if not data:
+                if decoder is not None:
+                    yield None  # The writer lost power during the last append.
+                return
+        if decoder is None:
+            decoder = zlib.decompressobj(31)
+        block.extend(decoder.decompress(data, MAX_BLOCK + 1 - len(block)))
+        if len(block) > MAX_BLOCK:
+            raise ValueError('oversize checkpoint')
+        data = decoder.unused_data
+        if decoder.eof:
+            if not block.endswith(b'\n'):
+                raise ValueError('incomplete row in checkpoint')
+            for line in block.splitlines():
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError('expected a JSON object')
+                yield row
+            block.clear()
+            decoder = None
+
+
+def gps_l1(raw):
+    """One code pseudorange per GPS L1 SV. Clock bias and propagation errors remain."""
+    clock = raw['clock']
+    if 'fullBiasNs' not in clock:
+        return []
+    # Keep whole nanoseconds as integers through week wrap. Android adds the
+    # measurement offset to TimeNanos. The fractional clock bias has the opposite sign.
+    rx = clock['timeNs'] - clock['fullBiasNs']
+    best = {}
+    for m in raw['signals']:
+        sv, state = m['sv'], m['state']
+        if (m['system'] != GPS or not 1 <= sv <= 32 or abs(m.get('hz', 0) - 1575420000) > 1000000
+                or not state & CODE_LOCK or not state & TOW or state & MSEC_AMBIGUOUS
+                or not 0 <= m['txNs'] < WEEK_NS or 'offsetNs' not in m or m['txSigmaNs'] < 0):
+            continue
+        travel = (rx - m['txNs']) % WEEK_NS + m['offsetNs'] - clock.get('biasNs', 0)
+        if not 40000000 <= travel <= 150000000:
+            continue
+        rank = (m['txSigmaNs'], -m.get('cn0', 0))
+        if sv not in best or rank < best[sv][0]:
+            best[sv] = rank, dict(m, pseudorange_m=travel * 0.299792458)
+    return [best[sv][1] for sv in sorted(best)]
+
+
+def epoch_time(clock, last_fix, leap):
+    """Date a measurement with GNSS time, or a nearby fix on the same elapsed clock."""
+    seconds = clock.get('leapS')
+    source = 'receiver'
+    if not seconds or not 1 <= seconds <= 64:
+        seconds, source = leap, 'supplied_leap'
+    if seconds and clock.get('fullBiasNs'):
+        ms, rem = divmod(clock['timeNs'] - clock['fullBiasNs'], 1000000)
+        utc = GPS_EPOCH_MS + ms - 1000 * seconds + round((rem - clock.get('biasNs', 0)) / 1e6)
+        return utc, source
+    if last_fix and 'elapsedNs' in clock:
+        delta = clock['elapsedNs'] - last_fix['elapsedNs']
+        if abs(delta) <= 120 * 10**9:
+            return last_fix['utcMs'] + round(delta / 1e6), 'nearby_fix'
+    return None, 'undated'
+
+
+def read_session(stream, leap=None, epochs=None):
+    counts, clocks, systems = Counter(), Counter(), Counter()
+    fixes, raw_times, pair_times = {}, set(), set()
+    started = end = last_data = last_fix = reset = None
+    max_gap = 0
+    for row in checkpoints(stream):
+        if row is None:
+            counts['torn_tail'] += 1
+            continue
+        kind, now = row['type'], row['bootNs']
+        if started is None:
+            if kind != 'start' or row.get('schema') != 1:
+                raise ValueError('expected a Rail Sidecar schema 1 session')
+            started = last_data = now
+        elif kind == 'start' or counts['stop']:
+            raise ValueError('supply one recording at a time')
+        end = now
+        counts[kind] += 1
+        if kind == 'fix' and not row['mock'] and row['utcMs'] > 0:
+            last_fix = row
+            fixes[row['utcMs']] = row
+        if kind != 'raw':
+            continue
+        clock, signals = row['clock'], row['signals']
+        serial = clock['discontinuities']
+        counts['resets'] += reset is not None and serial != reset
+        reset = serial
+        if not signals:
+            continue
+        max_gap = max(max_gap, now - last_data)
+        last_data = now
+        counts['nonempty'] += 1
+        systems.update(m['system'] for m in signals)
+        counts['adr_valid'] += sum(m['adrState'] & 7 == 1 for m in signals)
+        counts['full'] += row.get('full') is True
+        utc, source = epoch_time(clock, last_fix, leap)
+        clocks[source] += 1
+        candidates = gps_l1(row)
+        counts['pairs'] += len(candidates) >= 2
+        if utc is not None:
+            raw_times.add(utc)
+            if len(candidates) >= 2:
+                pair_times.add(utc)
+        if epochs is not None and candidates:
+            out = dict(bootNs=now, utcMs=utc, timing=source, clock=clock, gpsL1=candidates)
+            epochs.write(json.dumps(out, allow_nan=False, separators=(',', ':')) + '\n')
+    if started is None:
+        raise ValueError('no complete checkpoint')
+    report = dict(closed=bool(counts['stop']), incomplete_tail=bool(counts['torn_tail']),
+                  duration_s=round((end - started) / 1e9, 2), marks=counts['mark'],
+                  gps_fix_times=len(fixes), navigation_messages=counts['nav'],
+                  raw_callbacks=counts['raw'], nonempty_epochs=counts['nonempty'],
+                  max_raw_silence_s=round(max(max_gap, end - last_data) / 1e9, 2),
+                  full_tracking_confirmed_epochs=counts['full'], clock_changes=counts['resets'],
+                  signals_by_android_constellation=dict(systems), valid_adr_signals=counts['adr_valid'],
+                  epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'])
+    return report, fixes, raw_times, pair_times
+
+
+def nearest(times, t):
+    i = bisect_left(times, t)
+    return min(times[max(0, i-1):i+1], key=lambda v: abs(t - v), default=None)
+
+
+def compare(data, fixes, raw_times, pair_times):
+    """Compare whole UTC seconds strictly inside adjacent zero-quality radio samples."""
+    previous = None
+    gaps, exclude = set(), set()
+    fix_times = sorted(fixes)
+    accurate = sorted(t for t, f in fixes.items() if 0 < f.get('accuracyM', 0) <= 25)
+    offsets = {key: [] for key in ('both_fixes', 'marker_during_badge_loss')}
+    for r in slots(data):
+        if r is None or r.kind in (1, 3, 5, 12, 13):
+            previous = None
+        if r is None or r.kind not in (1, 2):
+            continue
+        if not r.utc:
+            previous = None
+            continue
+        if r.kind == 2 and r.quality == 0:
+            if adjacent(previous, r, 16000):
+                # time(nullptr) truncates the first sample to a whole second.
+                gaps.update(range(previous.utc + 1, r.utc))
+            previous = r
+            key, t = 'marker_during_badge_loss', 1000 * r.utc + 500
+        else:
+            previous = None
+            exclude.add(r.utc)
+            if r.kind != 1 or r.receiver_tod_ms >= 86400000:
+                continue
+            key, t = 'both_fixes', 1000 * r.utc + r.receiver_tod_ms % 1000
+        stamp = nearest(accurate, t)
+        if stamp is not None and abs(stamp - t) <= 750 and xy(r):
+            f = fixes[stamp]
+            x, y = project(f['lon'], f['lat'])
+            offsets[key].append(hypot(x - r.x_m, y - r.y_m))
+    gaps -= exclude
+    dated = raw_times.union(fix_times)
+    overlapping = set()
+    if dated:
+        lo, hi = min(dated) // 1000, max(dated) // 1000
+        overlapping = {t for t in gaps if lo <= t <= hi}
+
+    def covered(times):
+        return len(gaps.intersection(t // 1000 for t in times))
+
+    no_fix = [t for t in pair_times if not fix_times or abs(nearest(fix_times, t) - t) > 1500]
+    return dict(badge_outage_s=len(gaps), within_dated_phone_span_s=len(overlapping),
+                phone_fix_s=covered(fix_times),
+                phone_raw_s=covered(raw_times), gps_l1_pair_s=covered(pair_times),
+                gps_l1_pair_without_nearby_phone_fix_s=covered(no_fix),
+                separation_grid_m={k: stats(v) for k, v in offsets.items()})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phone', type=Path, help='one exported .jsonl.gz')
+    parser.add_argument('--ride', type=Path, help='private .ride or one FIELDLOG boot folder')
+    parser.add_argument('--leap-seconds', type=int, help='GPS minus UTC if the receiver omits it')
+    parser.add_argument('--epochs', type=Path, help='new private JSONL with candidate GPS L1 ranges')
+    a = parser.parse_args()
+    if a.leap_seconds is not None and not 1 <= a.leap_seconds <= 64:
+        parser.error('check GPS minus UTC in seconds')
+    try:
+        with a.phone.open('rb') as f:
+            if a.epochs:
+                with open(a.epochs, 'x', opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
+                    report, fixes, times, pairs = read_session(f, a.leap_seconds, out)
+            else:
+                report, fixes, times, pairs = read_session(f, a.leap_seconds)
+        if a.ride:
+            data = collect([a.ride])[0] if a.ride.is_dir() else a.ride.read_bytes()
+            report['comparison'] = compare(data, fixes, times, pairs)
+        print(json.dumps(report, allow_nan=False, indent=2))
+    except (OSError, ValueError, KeyError, TypeError, zlib.error) as error:
+        parser.exit(1, f'{error}\n')
+
+
+if __name__ == '__main__':
+    main()
