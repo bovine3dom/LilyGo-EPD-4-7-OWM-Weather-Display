@@ -81,22 +81,31 @@ struct TrainList {
     bool more()const{return skipped+n<total;}
     unsigned rows(bool manual)const{return n+1+unsigned(manual)+unsigned(more() || skipped);}
 };
+// A bounded read of dated calls from a timetable with 32-bit clocks.
+// The station index in this view is the call index, including reversals.
+struct DatedCall {
+    uint32_t arrival,departure;
+    uint8_t flags;
+    const char* name;
+};
 // A view into one run on its actual GTFS service day. It lives only for the current query.
 struct RunPlan {
     const uint8_t* calls=nullptr;const Anchor* stations=nullptr;unsigned n=0;int64_t start=0;uint32_t clockBase=0;bool typical=false;
     const uint8_t* advance=nullptr;
     const LineLimits* limits=nullptr;
+    const DatedCall* dated=nullptr;
     int direction()const{return stop(n-1).chain>stop(0).chain?1:-1;}
     float ceiling(float chain)const{
         if(!limits)return LegSpeed::Top;
         int dir=direction();return limits->direction(dir)->speed(dir*chain);
     }
-    const Anchor& stop(unsigned i)const{return stations[calls[6*i]];}
-    int64_t publishedArr(unsigned i)const{return start+u16(calls+6*i+2);}
+    unsigned index(unsigned i)const{return dated?i:calls[6*i];}
+    const Anchor& stop(unsigned i)const{return stations[index(i)];}
+    int64_t publishedArr(unsigned i)const{return dated?dated[i].arrival:start+u16(calls+6*i+2);}
     int64_t arr(unsigned i)const{return publishedArr(i)-(advance && i && i+1<n?advance[i]:0);}
-    int64_t dep(unsigned i)const{return start+u16(calls+6*i+4);}
+    int64_t dep(unsigned i)const{return dated?dated[i].departure:start+u16(calls+6*i+4);}
     uint32_t clock(int64_t absolute)const{return clockBase+uint32_t(absolute-start);}
-    uint8_t flags(unsigned i)const{return calls[6*i+1];}
+    uint8_t flags(unsigned i)const{return dated?dated[i].flags:calls[6*i+1];}
     // A passing point joins two timed legs at one speed. A passenger
     // call joins them at rest. The two adjacent distances bound the speed
     // even when a short timing section borders a much faster one.

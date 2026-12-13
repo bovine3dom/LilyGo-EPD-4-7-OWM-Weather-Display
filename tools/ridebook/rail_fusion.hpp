@@ -27,6 +27,12 @@ struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clock
     unsigned trackCount=0;float trackProbability=1;
     bool precise()const{return !pastEnd && nearby>=.90f && trackProbability>=.90f;}
 };
+// The cells belong to this bank until the next query or reset.
+struct RailQuery {
+    RailEstimate estimate;
+    const PositionDensity* density;
+    bool valid()const{return estimate.point.ok && density && density->n && density->total>0;}
+};
 // Signed prior-predictive residuals. Use an actual receiver epoch only, before updating the ride.
 // A train can be predictably slow relative to its schedule: paceZ and speedZ answer different questions.
 struct Innovation {bool ok=false;float along=NAN,positionZ=NAN,speedDelta=NAN,speedZ=NAN,paceZ=NAN;};
@@ -344,6 +350,10 @@ public:
         auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law[other].median(),Motion(m,a,now+ms,noise));
         if(ride.displayTrain().run<0)p.next=-1;
         return p;
+    }
+    RailQuery query(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now){
+        auto e=at(tt,ride,live,now);
+        return {e,current(tt,ride,measuredAnchor(tt,ride,live,now),now)};
     }
     RailEstimate at(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now){
         auto a=measuredAnchor(tt,ride,live,now);

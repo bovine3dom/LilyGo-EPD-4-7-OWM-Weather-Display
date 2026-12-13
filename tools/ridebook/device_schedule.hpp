@@ -7,6 +7,9 @@
 
 namespace ridebook {
 class Timetable {
+    RunKey retained{};
+    const DatedCall* window=nullptr;
+    const char* trainName=nullptr;
     const uint8_t *days=nullptr,*stat=nullptr,*runs=nullptr,*calls=nullptr,*strings=nullptr;
     unsigned nd=0,nr=0,nc=0,ns=0,calCount=0,calBytes=0;const uint8_t* calendar=nullptr;
     std::unique_ptr<uint8_t[]> advance;
@@ -57,9 +60,29 @@ public:
     const char* (*otherName)(uint32_t)=nullptr;
     static constexpr unsigned MaxStations=48;
     Anchor anchors[MaxStations]{};unsigned stations=0;uint32_t first=0,until=0,checksum=0;uint64_t tag=0;
+    // The reader owns the decoded calls and their labels. The same
+    // RunPlan and service clock apply to both storage formats.
+    bool bind(RunKey key,const char* label,const DatedCall* rows,unsigned count,uint64_t identity,
+              const LineLimits* line=nullptr,TrackTable tracksOnLine={}){
+        if(nr)return false;
+        window=nullptr;stations=0;tag=0;first=until=0;
+        if(!rows || !label || key.run<0 || count<2 || count>MaxStations ||
+           rows[count-1].departure>UINT32_MAX-21601u)return false;
+        int dir=anchors[0].chain<anchors[count-1].chain?1:-1;
+        for(unsigned i=0;i<count;++i){
+            auto& c=rows[i];
+            if(!anchors[i].id || !std::isfinite(anchors[i].chain) || !c.name || c.flags>7 ||
+               !c.arrival || c.departure<c.arrival || (i && (rows[i-1].departure>=c.arrival ||
+               dir*(anchors[i].chain-anchors[i-1].chain)<=0)))return false;
+        }
+        retained=key;trainName=label;window=rows;stations=count;tag=identity;
+        first=rows[0].arrival-std::min(rows[0].arrival,7200u);
+        until=rows[count-1].departure+21601u;
+        limits=line;tracks=tracksOnLine;return true;
+    }
     // RDT1 has fixed-width little-endian records; all pointers refer to mapped read-only flash.
     bool load(const uint8_t* p,size_t bytes,const LineLimits* line=nullptr,TrackTable tracksOnLine={}){
-        tracks=tracksOnLine;limits=line;stations=0;tag=0;first=until=checksum=0;calendar=nullptr;calCount=calBytes=0;
+        window=nullptr;tracks=tracksOnLine;limits=line;stations=0;tag=0;first=until=checksum=0;calendar=nullptr;calCount=calBytes=0;
         if(!p || bytes<34)return false;
         bool year=!std::memcmp(p,"RDT2",4);
         if((!year && std::memcmp(p,"RDT1",4)) || (year && bytes<38) || record_crc(p+8,bytes-8)!=u32(p+4))return false;
@@ -107,12 +130,18 @@ public:
     bool typical(uint32_t utc)const{return calendar && stations && utc>=until;}
     bool covers(uint32_t utc)const{return published(utc) || typical(utc);}
     const char* name(uint32_t id) const {
-        for(unsigned i=0;i<stations;++i)if(anchors[i].id==id)return (const char*)strings+u16(stat+i*18+16);
+        for(unsigned i=0;i<stations;++i)if(anchors[i].id==id)return window?window[i].name:(const char*)strings+u16(stat+i*18+16);
         if(otherName){auto n=otherName(id);if(n)return n;}
         return "Unknown station";
     }
-    const char* label(int run)const{return stations && unsigned(run)<nr?(const char*)strings+u16(runs+13*run+10):"";}
+    const char* label(int run)const{
+        if(window)return retained.run==run?trainName:"";
+        return stations && unsigned(run)<nr?(const char*)strings+u16(runs+13*run+10):"";}
     RunPlan plan(RunKey key)const{
+        if(window){
+            if(!sameRun(key,retained))return {};
+            return {nullptr,anchors,stations,window[0].departure,window[0].departure%86400,false,nullptr,limits,window};
+        }
         if(!stations || unsigned(key.run)>=nr)return {};
         unsigned l=0,h=nd;while(l<h){unsigned m=(l+h)/2;if(u32(days+8*m+4)<key.date)l=m+1;else h=m;}
         if(l<nd && u32(days+8*l+4)==key.date)return dayPlan(key.run,l);
@@ -164,7 +193,7 @@ public:
                 call=k;order=seq;
             }
             if(trail.passed)for(unsigned j=0;j<q.n;++j){
-                if(!q.flags(j) && (trail.passed&(uint64_t(1)<<q.calls[6*j])))return;
+                if(!q.flags(j) && (trail.passed&(uint64_t(1)<<q.index(j))))return;
             }
             auto fits=[&](Position pos,unsigned first){
                 auto at=q.at(pos,first,true);if(at.phase==Phase::Unknown)return false;

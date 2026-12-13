@@ -3,6 +3,7 @@
 #include "../firmware/atlas_pro/src/field_trips.h"
 #include "../firmware/atlas_pro/src/swiss_map.h"
 #include "../firmware/atlas_pro/src/fusion_log.h"
+#include "../firmware/atlas_pro/src/ride_fix.h"
 #include "../tools/ridebook/rail_radio.hpp"
 #include "portrait_preview.h"
 #include <cassert>
@@ -98,6 +99,56 @@ static void traffic(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
     assert(!late.at(tt,s,near,near.at).point.platform);
     std::printf("Signal replay: 60 s %.0f m, %.1f m/s; 300 s %.1f m/s; ETA +%d s.\n",
         fabsf(one.point.chain-x),one.point.speed,five.point.speed,five.point.delay);
+}
+// Decode the same run into card-style dated rows. Use the actual flash
+// reader as a reference, including its synthetic dwell times and limits.
+static void storageParity(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
+    Timetable card;DatedCall calls[Timetable::MaxStations];
+    assert(q.n<=Timetable::MaxStations);
+    for(unsigned i=0;i<q.n;++i){
+        card.anchors[i]=q.stop(i);
+        calls[i]={uint32_t(q.arr(i)),uint32_t(q.dep(i)),q.flags(i),tt.name(q.stop(i).id)};
+    }
+    assert(card.bind(key,tt.label(key.run),calls,q.n,4321,q.limits,tt.tracks));
+    assert(!card.plan({key.run,key.date+1}).n && !strcmp(card.label(key.run),tt.label(key.run)));
+    RideSession a,b;a.pin(key);b.pin(key);
+    RailFusion flash,sd;TunnelAnchor x{},y{};
+    unsigned frames=0;bool running=false,stopped=false,resumed=false;
+    auto compare=[&](uint32_t now){
+        auto u=flash.query(tt,a,x,now),v=sd.query(card,b,y,now);
+        assert(u.valid() && v.valid());
+        auto& f=u.estimate.point;auto& g=v.estimate.point;
+        assert(f.chain==g.chain && f.speed==g.speed && f.delay==g.delay && f.platform==g.platform && f.next==g.next);
+        assert(u.estimate.speedKnown==v.estimate.speedKnown && u.estimate.positionSpread==v.estimate.positionSpread);
+        auto& p=*u.density;auto& r=*v.density;
+        assert(p.n==r.n && p.total==r.total && p.median()==f.chain && r.median()==g.chain);
+        for(unsigned j=0;j<p.n;++j){
+            auto& first=p.paths[j];auto& second=r.paths[j];
+            assert(first.mass==second.mass && first.atStop==second.atStop && first.alternate==second.alternate);
+            for(int i=0;i<=PositionDensity::N;++i)
+                assert(first.x[i]==second.x[i] && first.law.at(i)==second.law.at(i));
+        }
+        running|=f.speed>1;
+        stopped|=running && f.platform && f.speed==0;
+        resumed|=stopped && f.speed>1;
+        ++frames;
+    };
+    auto leg=q.profile(to-1);uint32_t tick=UINT32_MAX-12345;
+    for(unsigned t=0;t<=60;++t){
+        auto m=leg.at(t+90);float chain=q.stop(to-1).chain+q.direction()*m.metres;
+        RideReading r{0,tick+1000*t,uint32_t(q.dep(to-1)+90+t+180),0,m.mps*3.6f,8,{0,0},{chain,q.direction(),0},true};
+        auto measure=[&](const Timetable& table,RideSession& trip,TunnelAnchor& anchor){
+            auto prior=anchor;r.record(table,trip,0,nullptr);anchorRide(anchor,r,table,trip,0,nullptr);
+            serviceAnchor(anchor,prior,r,table.plan(key),r.loc);
+        };
+        measure(tt,a,x);measure(card,b,y);compare(r.tick);
+    }
+    // A long gap crosses a scheduled call and a wrap of the device timer.
+    for(unsigned t=61;t<leg.duration+300;++t)compare(tick+t*1000);
+    assert(stopped && resumed && !a.meter.visit_count && !b.meter.visit_count);
+    printf("IR26 storage parity: %u frames, identical cells, mass, speed, delay and stops (%s).\n",frames,q.limits?"limits":"control");
+    calls[1].departure=calls[1].arrival-1;
+    assert(!card.bind(key,"bad",calls,q.n,123) && !card.plan(key).n);
 }
 static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
     unsigned from=to-1;int dir=q.stop(to).chain>q.stop(from).chain?1:-1;
@@ -197,12 +248,12 @@ int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;a
     for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Gotthard mountain"){
         Timetable tt;assert(fields.open(i,tt,nullptr,0));for(int j=0;*tt.label(j);++j)if(std::string(tt.label(j))=="IR26 2319"){
             RunKey key{j,20261211};auto q=tt.plan(key);for(unsigned n=2;n+1<q.n;++n)if(std::string(tt.name(q.stop(n).id))=="Airolo"){
-                traffic(tt,key,q,n);speeds(tt,key,q,n);passage(tt,key,q,n,portals,i);
+                storageParity(tt,key,q,n);traffic(tt,key,q,n);speeds(tt,key,q,n);passage(tt,key,q,n,portals,i);
                 auto app=std::filesystem::path(argv[1]).parent_path();
                 auto sheet=bytes((app/"speeds.bin").c_str());
                 assert(fields.loadLimits(sheet.data(),sheet.size(),record_crc(travel.data(),travel.size()),book.diagnostic("PATH")));
                 assert(fields.open(i,tt,nullptr,0));q=tt.plan(key);assert(q.limits);
-                passage(tt,key,q,n,portals,i);
+                storageParity(tt,key,q,n);passage(tt,key,q,n,portals,i);
                 labels(book,graph,tt,key,q,n,argv[4],app);return 0;}}}
     return 1;
 }
