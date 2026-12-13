@@ -45,9 +45,16 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
         out.paceZ=(doppler-f.scheduleMps)/hypotf(std::max(2.f,.18f*f.scheduleMps),1.f);}
     return out;
 }
+// Immutable, one byte per outbound leg of one dated timetable window.
+struct MeetService {
+    uint64_t tag;
+    RunKey key;
+    const uint8_t* exposure;
+    unsigned legs;
+};
 // Keep these parameters fixed for the lifetime of a trajectory bank.
 // Apply the same process law during every RF update and projection.
-struct MotionNoise {float fraction=.18f,seconds=RailCovariance::Tau;SignalStrip signals{};};
+struct MotionNoise {float fraction=.18f,seconds=RailCovariance::Tau;SignalStrip signals{};const MeetService* meets=nullptr;};
 // One conditional distribution per dated train and departure phase.
 // The motion coordinate z is shared across observations on a trajectory.
 // An RF update reweights the same cells that a map query projects.
@@ -55,6 +62,7 @@ class RailFusion {
     MotionNoise noise;
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
+        const uint8_t* exposure=nullptr;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
         float spread(const TunnelAnchor& a,uint32_t age)const{
@@ -136,8 +144,13 @@ class RailFusion {
         m.departure={int(h.board),1,1};
         return true;
     }
-    static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a,SignalStrip signals){
-        Mode m;m.key=key;if(!a.fix.utc)return m;
+    static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a,
+                      const MotionNoise& noise,uint64_t tag){
+        Mode m;m.key=key;
+        auto load=noise.meets;
+        if(load && load->tag==tag && sameRun(load->key,key) && q.n>1 && load->legs==q.n-1)
+            m.exposure=load->exposure;
+        if(!a.fix.utc)return m;
         if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
         else{
             auto p=a.fix;p.mps=a.mps;p.spread=a.sigma;
@@ -188,7 +201,7 @@ class RailFusion {
                 }
             }
             if(open){
-                float site=signals.proximity(a.fix.chain,q.direction(),a.mps,a.sigma);
+                float site=noise.signals.proximity(a.fix.chain,q.direction(),a.mps,a.sigma);
                 m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps,site);
             }
             running(m,q,a,ride.running);
@@ -213,6 +226,8 @@ class RailFusion {
     };
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
                                uint32_t now,bool alternate,float z,const Motion& move){
+        MeetHold meet;
+        if(m.exposure)meet={m.exposure,MotionLaw::percentile(z)};
         if(!a.fix.utc){
             auto h=hint;
             if(h.delay.valid())h.lag=h.delay.quantile(1-MotionLaw::percentile(z));
@@ -224,7 +239,7 @@ class RailFusion {
                 float elapsed=(h.clock(now)-1000*q.dep(h.board))*.001f-h.lag;
                 rate-=h.lag/std::max(120.f,elapsed);h.lag=0;
             }
-            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate);
+            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate,false,false,meet);
         }
         // The fix locates the train now. Only the additional uncertainty
         // from motion follows the conditional clock. Use the same quantile
@@ -236,17 +251,17 @@ class RailFusion {
         float rate=std::clamp(1+progress*move.rate,.02f,3.f),offset=waitHere?0:z*a.sigma;
         Forecast f;
         if(stop>=0){
-            f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true);
+            f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true,false,meet);
         }else if(waitHere && m.stay>=0){
             // The arrival time is uncertain. Draw the remaining dwell
             // and the clearance time on this same motion quantile.
             float p=std::max(.00001f,MotionLaw::percentile(z));
             float release=float(a.fix.utc-q.dep(m.departure.call))+(1-p)*m.stay-90*logf(p);
-            f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true);
+            f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true,false,meet);
         }else{
             bool open=m.traffic.slow>0 && !waitHere;
             auto phase=open?m.traffic.phase(z):TrafficPhase{};
-            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,m.leg,&m.reference,m.target,phase);
+            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,&m.reference,m.target,phase);
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
@@ -310,7 +325,7 @@ public:
                 break;
             }
             if(j==rf.count())return;
-            auto m=prior(key,q,ride,a,noise.signals);
+            auto m=prior(key,q,ride,a,noise,tt.tag);
             auto x=post.get(key,m.departure.alternative());if(!x)return;
             for(;j<rf.count();++j){
                 auto& e=rf.event(j);
@@ -371,7 +386,7 @@ public:
             if(ref.run<0 && !partial)for(unsigned j=0;j<n;++j)bestRank=std::min(bestRank,ride.ranked(c.keys[j],c.rank[j]));
             for(unsigned j=0;j<n;++j){
                 auto key=ref.run>=0 || partial?display:c.keys[j];
-                auto& m=modes[j];m=prior(key,tt.plan(key),ride,a,noise.signals);
+                auto& m=modes[j];m=prior(key,tt.plan(key),ride,a,noise,tt.tag);
                 float diff=ref.run>=0 || partial?0:float(ride.ranked(key,c.rank[j]))-float(bestRank);
                 m.weight=expf(-diff/600.f);
             }
@@ -403,12 +418,12 @@ public:
                 }
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
                 float previousLag=0,lag1=0,lag2=0;
-                bool bounded=start;
+                bool bounded=start || m.exposure,extraHold=false;
                 bool wasStopped=false,wasPlatform=false;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);
                     auto sample=path(z);if(!sample.ok)sample=f;
-                    x[i]=sample.chain;
+                    x[i]=sample.chain;extraHold|=sample.extraHold;
                     // Ordered support, including flat stretches at stations.
                     if(i && (x[i]-x[i-1])*f.dir<0)x[i]=x[i-1];
                     float v=sample.speed,lag=sample.delay-f.delay;
@@ -430,7 +445,9 @@ public:
                     previous=v;previousLag=lag;wasStopped=v<.5f;wasPlatform=sample.platform;
                 }
                 posterior.project(m.key,x,law,weight,f.dir,f.platform,alt,platformMass);
-                clock+=weight*(bounded?sqrtf(std::max(0.f,lag2-lag1*lag1)):m.spread(a,start?0:now-a.at));
+                float spread=start?0:m.spread(a,now-a.at);
+                if(start || extraHold)spread=std::max(spread,sqrtf(std::max(0.f,lag2-lag1*lag1)));
+                clock+=weight*spread;
             }
         }
         if(best<0 || !posterior.total){envelope={};return envelope;}

@@ -31,6 +31,7 @@ def run(tmp,edition=None):
     test('endurance-binding','test_endurance_binding.cpp',[])
     subprocess.run([sys.executable,'tests/test_endurance_report.py'],cwd=ROOT,check=True)
     test('leg-speed','test_leg_speed.cpp',[])
+    test('rail-meets','test_rail_meets.cpp',[])
     test('line-limits','test_line_limits.cpp',[APP])
     test('platform-tracks','test_platform_tracks.cpp',[APP,tmp])
     subprocess.run([sys.executable,'tests/test_platform_tracks.py'],cwd=ROOT,check=True)

@@ -44,6 +44,26 @@ struct TrafficHistory {
         return std::min(1.f,weight*.25f);
     }
 };
+// One sampled clearance budget per trajectory. Opposing timetable
+// occupation describes potential contention, not another observation.
+struct MeetHold {
+    const uint8_t* exposure=nullptr;
+    float quantile=.5f,added=0;
+    float extra(unsigned call,float late){
+        if(!exposure || late<=added)return 0;
+        // Trial prior: equal chances of yielding in a conflict, a uniform
+        // clearance up to three minutes, half the scale at +5 minutes.
+        float p=.5f*exposure[call]/255;
+        if(quantile>=p)return 0;
+        float lag=late-added;
+        float wait=180*(lag/(lag+300))*(1-quantile/p);
+        // One opposing service can affect several successive blocks.
+        // Another projected stop can increase the budget, not repeat it.
+        float increment=std::max(0.f,wait-added);
+        added+=increment;
+        return increment;
+    }
+};
 struct TrafficPhase {
     float seconds=0;
     bool brake=false;

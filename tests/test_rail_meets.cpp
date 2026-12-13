@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../tools/ridebook/rail_fusion.hpp"
+#include <cassert>
+#include <cstdio>
+
+using namespace ridebook;
+namespace {
+constexpr uint32_t zero=1797100000,tick=UINT32_MAX-9000;
+constexpr RunKey key{17,20261212};
+void test(int dir){
+    Timetable tt;
+    DatedCall stops[]={{zero,zero,0,"A"},{zero+300,zero+330,0,"B"},
+                       {zero+630,zero+660,0,"C"},{zero+960,zero+960,0,"D"}};
+    for(unsigned i=0;i<4;++i)tt.anchors[i]={i+1,4000.f*(dir>0?i:3-i),0,0};
+    assert(tt.bind(key,"Train",stops,4,91));
+    auto q=tt.plan(key);
+    float b=q.stop(1).chain;
+    // The tight input isolates the effect of traffic after departure.
+    auto start=[&](int delay){
+        StationHint h;h.board=h.call=0;h.end=3;h.key=key;h.line=0;
+        h.utcMs=1000ll*(zero+delay);h.at=tick;h.observed=zero+delay;
+        h.delay={delay,delay,delay+1,.5f};
+        RideSession s;s.pin(key,h);return s;
+    };
+    uint8_t values[]={255,128,128};
+    MeetService load{tt.tag,key,values,3};
+    MotionNoise tuned;tuned.meets=&load;
+    auto now=tick+390000;
+    auto ride=start(1800);
+    RailFusion plain;
+    auto base=plain.query(tt,ride,{},now);
+    assert(base.valid() && base.density->atom(b)==0 && base.estimate.positionSpread<.1f);
+    auto mass=[&](){
+        RailFusion model(tuned);
+        auto p=model.query(tt,ride,{},now);
+        assert(p.valid() && p.density->n==1 && p.estimate.point.chain==p.density->median());
+        assert(p.estimate.point.chain==base.estimate.point.chain && p.estimate.point.delay==base.estimate.point.delay);
+        return p.density->atom(b);
+    };
+    // A different day, graph or call count cannot reuse this sheet.
+    ++load.key.date;assert(mass()==0);--load.key.date;
+    ++load.tag;assert(mass()==0);--load.tag;
+    --load.legs;assert(mass()==0);++load.legs;
+    values[1]=0;assert(mass()==0);
+    values[1]=64;float quiet=mass();
+    values[1]=128;float busy=mass();
+    assert(quiet>0 && busy>quiet && busy<.25f);
+    RailFusion bank(tuned);
+    auto first=bank.query(tt,ride,{},tick+135000);
+    assert(first.valid() && first.estimate.positionSpread<.1f);
+    auto p=bank.query(tt,ride,{},now);
+    assert(p.estimate.clockSpread>10 && p.estimate.positionSpread>50);
+    auto quantile=p.density->paths[0];
+    assert(quantile.high>=b && quantile.low<=b && p.density->atom(b)==busy);
+    auto again=bank.query(tt,ride,{},now);
+    assert(again.density->atom(b)==busy && !ride.events.n && !ride.meter.visit_count);
+    // Keep an on-time train, a passing point and the rider's first release intact.
+    auto punctual=start(0);
+    RailFusion control(tuned);
+    assert(control.query(tt,punctual,{},now).estimate.positionSpread<.1f);
+    stops[1].flags=2;
+    stops[1].arrival=stops[1].departure;
+    control.reset();
+    assert(control.query(tt,ride,{},now).estimate.positionSpread<.1f);
+    stops[1].flags=0;stops[1].arrival=zero+300;
+    // The next open-sky report favours a platform over a tunnel beyond B.
+    float split=b+dir*250;
+    RailPortals::End ends[]={{split,dir>0?RailPortals::Open:RailPortals::Bore},
+                             {12001,dir>0?RailPortals::Bore:RailPortals::Open}};
+    RailPortals map;RailRadio rf;
+    assert(map.bind(ends,2) && rf.sample(now,0,1,9,8,7,0));
+    RailFusion::condition(tt,ride,{},now,rf,map,tuned);
+    auto updated=bank.query(tt,ride,{},now);
+    auto held=updated.density->atom(b);
+    assert(updated.estimate.reports==1 && held>busy && updated.estimate.point.chain==updated.density->median());
+    RailFusion::condition(tt,ride,{},now,rf,map,tuned);
+    assert(bank.query(tt,ride,{},now).density->atom(b)==held);
+    // A new receiver fix downstream of B consumes that risk. It cannot
+    // manufacture another wait at B, or move the anchor backwards.
+    ride.started=true;
+    auto at=q.profile(1).at(60);
+    TunnelAnchor fix{{zero+390+1800,b+dir*at.metres,dir,0,6,at.mps},now,0,0,at.mps,6};
+    auto fresh=bank.query(tt,ride,fix,now);
+    assert(fresh.valid() && fresh.density->atom(b)==0 && fresh.estimate.reports==0);
+    assert(fabsf(fresh.estimate.point.chain-fix.fix.chain)<1 && fresh.estimate.positionSpread<7);
+    std::printf("Opposing exposure (%+d): 60 s after departure, P(at B) %.3f / %.3f; with open sky %.3f.\n",
+                dir,quiet,busy,held);
+}
+}
+int main(){
+    uint8_t load[]={128,128,255};
+    MeetHold wait{load,.1f};
+    assert(wait.extra(0,-100)==0 && wait.extra(0,0)==0);
+    float first=wait.extra(0,1800);
+    assert(first>0 && first<180 && wait.extra(1,1800+first)<.001f);
+    assert(wait.extra(2,1800+first)>0 && wait.added<=180);
+    test(1);test(-1);
+}

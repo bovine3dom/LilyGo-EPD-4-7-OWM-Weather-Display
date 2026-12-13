@@ -29,7 +29,7 @@ inline float legPace(const RunPlan& q,const TunnelAnchor& a){
         if((old.chain-from)*p.dir>=0 && (to-p.chain)*p.dir>=0 && !((q.flags(i-1)|q.flags(i))&1))return pace;}
     return NAN;
 }
-struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;float scheduleMps=0;bool blend=false;float gpsWeight=0,paceWeight=0;};
+struct Forecast {bool ok=false,platform=false;float chain=0,speed=0;int dir=0,next=-1,delay=0;uint32_t atStation=0;float scheduleMps=0;bool blend=false,extraHold=false;float gpsWeight=0,paceWeight=0;};
 inline int dwell(const RunPlan& q,unsigned i){
     if(i+1==q.n || q.flags(i)&2)return 0;
     return int(q.dep(i)-q.arr(i));
@@ -44,7 +44,7 @@ inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
 }
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
-                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false,
+                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false,MeetHold meet={},
                               int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={}){
     Forecast out;
     if(q.n<2 || q.typical)return out;
@@ -85,6 +85,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             auto leg=q.profile(next,rate,speed);eta+=leg.duration;speed=leg.finish;++next;
         }
         out.next=next;out.delay=int(lroundf(eta))-int(q.arr(next)-origin);
+        out.extraHold=meet.added>0;
     };
     for(;unsigned(i)<q.n;++i){
         out={true,platform,s,0,dir,-1,0,platform?q.stop(i).id:0u};
@@ -104,6 +105,10 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             // earlier and wait longer. Only a measured exit can start the
             // already-departed alternative before a published departure.
             remaining=std::max(remaining,departureRule(q,i).remaining(origin,used));
+            // Only future passenger calls can incur a new wait. Keep a
+            // measured position or a rider's boarding interval intact.
+            if(!firstLeg && meet.exposure)
+                remaining+=meet.extra(i,float(origin-q.dep(i))+used+remaining);
             if(t<used+remaining){arrival(i+1,used+remaining+q.profile(i,rate).duration);return out;}
             used+=remaining;platform=false;
         }
