@@ -58,7 +58,7 @@ class RouteGeometry(unittest.TestCase):
     def setUpClass(cls):
         temp=tempfile.TemporaryDirectory();cls.addClassCleanup(temp.cleanup);d=cls.d=Path(temp.name)
         cls.encoder=d/'encode';cls.probe=d/'probe';cls.fault=d/'fault';cls.router=d/'router'
-        for path,out in [('tools/ridebook/route_curves.cpp',cls.encoder),('tools/ridebook/route_probe.cpp',cls.probe),('tests/test_route_fault.cpp',cls.fault),('tools/ridebook/route_fill.cpp',cls.router)]:
+        for path,out in [('tools/ridebook/route_curves.cpp',cls.encoder),('tools/ridebook/route_probe.cpp',cls.probe),('tests/test_route_fault.cpp',cls.fault),('tools/ridebook/route_fill.cpp',cls.router),('tests/test_rail_router.cpp',d/'test-router')]:
             subprocess.run([os.environ.get('CXX','g++'),'-O2','-Wall','-Wextra','-Werror','-std=c++17',ROOT/path,'-o',out],check=True)
         feed(d/'src');cut(d/'src',d/'rail',ED,shapes=True)
         with redirect_stdout(io.StringIO()):extract(d/'rail',d/'region',box_e5((7.9,46.9,8.1,47.1)),ED)
@@ -99,6 +99,9 @@ class RouteGeometry(unittest.TestCase):
         a=fix(100,47002020,8000000,0,40000,40)
         self.assertEqual(a['status'],'ok');self.assertAlmostEqual(a['reference_service_s'],25*3600+135,delta=1)
         self.assertLess(a['lateral_m'],3)
+    def test_rail_junctions(self):
+        subprocess.run([self.d/'test-router'],check=True)
+
     def test_route_missing_and_sparse(self):
         # A bend, a reverse traversal, and an isolated platform. Keep good publisher legs.
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,98 @@
+{
+  "speed_join": {
+    "edges": 8296823,
+    "with_speed": 6178210,
+    "highspeed": 269571,
+    "sha256": "fba0e9ed14f24d4951d0a10d4fd9cacab0538ae5be14cbee417aeaea00113ab1"
+  },
+  "edition": {
+    "qualified_source": 7196103,
+    "requests": 105559,
+    "routed": 10607741,
+    "no_snap": 30230,
+    "disconnected": 11046,
+    "no_path": 40049,
+    "detour": 4125,
+    "budget": 260,
+    "too_long_requests": 1,
+    "implausible": 48900,
+    "sections": 11716014,
+    "vertices": 16705857,
+    "legs": 17938454,
+    "publisher_shapes": 45635,
+    "tables": {
+      "sections": 188194816,
+      "patterns": 2764800,
+      "marks": 7540736,
+      "shapes": 1798144,
+      "vertices": 201256960
+    },
+    "track_sha256": "095849b61e5972da1bb7c2a9cfcd64c561a4a8ea9b548f691bdd6f9119c4ad2f",
+    "speed_sha256": "fba0e9ed14f24d4951d0a10d4fd9cacab0538ae5be14cbee417aeaea00113ab1",
+    "source_sha256": "771a30d29aa9fb16be01ee13ff95f27f84f464f529a5d42139e505352109e350",
+    "attribution": "© OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+    "curve_bytes": 401559552,
+    "curve_sha256": "797c87226a4853dfb6a91c8ee9077f740e480f55be7d5811c14c4ff8421ee369",
+    "generation": 10,
+    "sha256": "00208b75843342ebf02b7d2c456fd8cdb5def9c2cb549009b4a9cbbf61d176a1",
+    "objects": 103,
+    "bytes": 2837830771
+  },
+  "blind_replay": {
+    "generation": 9,
+    "every": 1,
+    "held_out": 62959,
+    "totals": {
+      "qualified_source": 0,
+      "requests": 62788,
+      "routed": 61252,
+      "no_snap": 987,
+      "disconnected": 84,
+      "no_path": 421,
+      "detour": 41,
+      "budget": 2,
+      "too_long_requests": 0,
+      "implausible": 172,
+      "sections": 61252,
+      "vertices": 1381871
+    },
+    "corridors": {
+      "all": {
+        "n": 61252,
+        "median_of_medians_m": 1.4,
+        "median_worst_m": 5.4,
+        "within_100m": 60052,
+        "within_450m": 60719,
+        "over_1km": 355,
+        "length_within_5pct": 58027
+      },
+      "under_10km": {
+        "n": 50352,
+        "median_of_medians_m": 1.5,
+        "median_worst_m": 5.1,
+        "within_100m": 49684,
+        "within_450m": 50190,
+        "over_1km": 65,
+        "length_within_5pct": 47351
+      },
+      "10_to_100km": {
+        "n": 10611,
+        "median_of_medians_m": 1.4,
+        "median_worst_m": 6.5,
+        "within_100m": 10166,
+        "within_450m": 10313,
+        "over_1km": 236,
+        "length_within_5pct": 10415
+      },
+      "over_100km": {
+        "n": 289,
+        "median_of_medians_m": 2,
+        "median_worst_m": 22.5,
+        "within_100m": 202,
+        "within_450m": 216,
+        "over_1km": 54,
+        "length_within_5pct": 261
+      }
+    }
+  }
+}
