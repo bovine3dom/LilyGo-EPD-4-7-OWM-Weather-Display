@@ -25,6 +25,7 @@ struct StationEvidence {
 // A receiver can repeat a walking speed at a fixed point for a minute.
 // Use the same evidence of motion for arrivals and departures.
 struct StationMotion {
+    static constexpr float FastKmh=10.8f;
     StationPoint start{};
     uint32_t first=0,last=0;
     bool pending=false,fast=false,proven=false;
@@ -35,8 +36,8 @@ struct StationMotion {
         StationPoint point=evidence?evidence->raw:StationPoint{};
         if(!pending || (!proven && now-first>StationEvidence::Settle+gap)){
             first=now;start=point;proven=false;
-        }else if(fast || kmh>=10.8f || start.rolledTo(point,now-first))proven=true;
-        pending=true;fast=kmh>=10.8f;last=now;
+        }else if(fast || kmh>=FastKmh || start.rolledTo(point,now-first))proven=true;
+        pending=true;fast=kmh>=FastKmh;last=now;
     }
 };
 class StationStill {

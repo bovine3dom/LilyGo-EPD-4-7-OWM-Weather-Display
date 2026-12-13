@@ -173,6 +173,28 @@ int main(int argc, char **argv) {
     checkpoint(ride, card, search, rd);
     ride.reset();
     assert(ride.size() == 0 && matches() == Status::NoStation);
+    // A stationary receiver advances its clock and repeats 1.9 m/s for a minute.
+    // The card query must keep the presence. Even two weak samples before the
+    // initial stop cannot provide an arrival time.
+    A(-2, 6.8f);
+    A(-1, 6.8f);
+    for (int s = 0; s <= 8; ++s)
+        A(s, 0);
+    auto beforeDrift = ride.revision();
+    for (int s = 9; s < 69; ++s)
+        assert(!A(s, 6.8f));
+    assert(ride.revision() == beforeDrift && ride.observations()[0].event == Event::Present);
+    assert(ride.observations()[0].utc == t);
+    // A genuine low-speed roll clears the error margin. Backdate to the first
+    // moving sample across the millis() wrap, with the original platform position.
+    ride.reset();
+    for (int s = -12; s < -3; ++s)
+        A(s, 0);
+    for (int s = 0; s <= 10; ++s)
+        assert(fix(s - 3, 4700000 + 2*s, 800000, 8, 4) == (s == 10));
+    assert(ride.size() == 1 && ride.observations()[0].event == Event::Departure);
+    assert(ride.observations()[0].utc == t - 3 && ride.observations()[0].lat == 4700000);
+    ride.reset();
     // Cold start at a platform gives a presence, never an invented arrival from a GNSS gap.
     for (int s = 0; s <= 8; ++s)
         A(s, 0);

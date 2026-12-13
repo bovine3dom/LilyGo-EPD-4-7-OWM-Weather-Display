@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "station_search.hpp"
+#include "station_still.hpp"
 namespace ridebook::sd {
 // Feed only measured GNSS epochs with a valid date, measured speed and position accuracy.
 // The public ride meter owns dwell statistics. This class supplies evidence for the card query.
@@ -13,7 +14,9 @@ struct ReceiverEpoch {
 class StationRide {
     enum Phase { Idle, Settling, AtStop, Ignored } phase = Idle;
     bool timed = false, moved = false, held = false, eligibleArrival = false;
-    uint32_t lastMs = 0, motionMs = 0, startMs = 0, departMs = 0;
+    static constexpr uint32_t SpeedGap = 3500;
+    uint32_t lastMs = 0, motionMs = 0, startMs = 0;
+    StationMotion departure;
     int64_t lastUtc = 0, departUtc = 0;
     Observation firstFix{}, lastStill{}, lastPlace{};
     unsigned count = 0;
@@ -102,31 +105,41 @@ class StationRide {
             return false; // duplicate RMC/GGA epoch or a regressed receiver clock
         auto dt = f.ms - lastMs;
         int64_t ds = f.utc - lastUtc;
-        if (timed && (dt > 3500 || ds > 4 || std::abs(int64_t(dt) - ds * 1000) > 2000))
+        if (timed && (dt > SpeedGap || ds > 4 || std::abs(int64_t(dt) - ds * 1000) > 2000))
             gapMotion();
         lastMs = f.ms;
         lastUtc = f.utc;
         timed = true;
         Observation pos{f.lat, f.lon, f.utc, Event::Present};
         if (f.kmh >= 5) {
-            moved = true;
-            motionMs = f.ms;
+            if (phase == AtStop && departUtc && f.ms - departure.first > StationEvidence::Settle + SpeedGap)
+                phase = Idle; // End an unresolved visit at the last measured stand.
             if (phase == AtStop) {
                 if (!departUtc) {
+                    departure = {};
                     departUtc = f.utc;
-                    departMs = f.ms;
+                }
+                // Place both points in one local metre grid, centred at the stop.
+                StationEvidence evidence;
+                float scale = 1.1132f * std::cos(firstFix.lat * (3.14159265358979323846f / 18000000.f));
+                evidence.raw = {(f.lon - firstFix.lon) * scale, (f.lat - firstFix.lat) * 1.1132f, f.sigmaM};
+                departure.observe(f.ms, f.kmh, &evidence, SpeedGap);
+                if (!departure.proven)
                     return false;
-                }
-                if (f.ms - departMs <= 3500) {
-                    auto dep = lastStill;
-                    dep.utc = departUtc;
-                    dep.event = Event::Departure;
-                    phase = Idle;
-                    departUtc = 0;
-                    return remember(dep, true);
-                }
+                moved = true;
+                motionMs = f.ms;
+                auto dep = lastStill;
+                dep.utc = departUtc;
+                dep.event = Event::Departure;
+                phase = Idle;
+                departUtc = 0;
+                return remember(dep, true);
             }
-            if (held && squareDistance(pos, lastPlace) > 400.f * 400.f)
+            if (f.kmh >= StationMotion::FastKmh) {
+                moved = true;
+                motionMs = f.ms;
+            }
+            if (held && moved && squareDistance(pos, lastPlace) > 400.f * 400.f)
                 held = false;
             phase = Idle;
             departUtc = 0;
@@ -162,6 +175,7 @@ class StationRide {
             return false;
         }
         phase = AtStop;
+        moved = false;
         held = true;
         lastPlace = at;
         return remember(at, false);

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # An offline rail map for Europe, including the UK
 
-Use [edition 8 and its matching firmware](europe-badge.md) for the combined map, station search and picker. The measurements below describe the earlier rail layers.
+Use [edition 9 and its matching firmware](europe-badge.md) for the combined map, station search and picker. The measurements below describe the earlier rail layers.
 
 The [Mapterhorn edition](europe-terrain.md) adds continental terrain to the December rail data. Its 14 verified objects total **1.34 GiB**. The host has the H752 build for drawing the relief and track from the card. The physical transfer and badge test are pending.
 
@@ -46,7 +46,7 @@ The [map replay](../examples/field-atlas/europe/rail-map-build.json) compares th
 * The [map reader](../tools/field_atlas/rail_tiles.hpp) reads 4 KiB pages. Each detail record holds two 40-bit node IDs, both positions and structure flags. Nearby tiles can share a crossing edge. A query returns each matching edge and flag combination once.
 * A small index in the file header locates groups of pages by tile key. The reader also provides four levels of 32 × 32 one-bit masks for standard and narrow-gauge rail. The coarser masks retain occupied pixels from the finer levels.
 * Give `viewport` the visible bounds, screen dimensions and draw budgets. It can select a coarser level before it emits a crowded view. Draw into a scratch frame and publish it after a successful query. On card removal, call `remove()`. Keep the rendered basemap while the marker moves within it. A pan, rotation, zoom or source change can request a new view.
-* The country panel required **29 cold page reads** for 390 overview masks. The Newry–Dundalk panel required **13** for 1,007 detail edges. The S3 cross-compile measured **9,040 bytes** for the map reader, including its two page buffers. With the station and train-curve readers and their working state, the total is **68,864 bytes**. Allow extra memory for the frame, filesystem and stack.
+* The country panel required **29 cold page reads** for 390 overview masks. The Newry–Dundalk panel required **13** for 1,007 detail edges. The S3 cross-compile measured **9,040 bytes** for the map reader, including its two page buffers. With the station and train-curve readers and their working state, the total is **68,892 bytes**. Allow extra memory for the frame, filesystem and stack.
 * Tests compared 106 synthetic viewports and all four levels. They also interrupted **94 individual reads** in real map views and checked recovery after reopen. Physical SD latency, current draw and display appearance still need a badge test.
 
 ## UK timetables after the downloaded dates
