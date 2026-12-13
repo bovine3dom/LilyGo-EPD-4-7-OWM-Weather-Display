@@ -45,7 +45,7 @@ class RailFusion {
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
         LegSpeed reference{0,0,0};int leg=-1;
-        float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY;bool signalStop=false;
+        float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN;bool signalStop=false;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
             return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
@@ -55,6 +55,52 @@ class RailFusion {
     uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{};
     StationHint hint;bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
     PositionDensity posterior;
+    // A speed through a restriction and an open-line cruising speed
+    // are different observations. Compare elapsed times over the exact
+    // stretch we just measured, including ramps and changes of limit.
+    static void running(Mode& m,const RunPlan& q,const TunnelAnchor& a,const ServicePace& earlier){
+        auto& leg=m.reference;
+        if(!q.limits || !(a.mps>0 && leg.goal>0) || a.station || a.fix.stationOnly)return;
+        float start=q.stop(m.leg).chain,done=q.direction()*(a.fix.chain-start);
+        if(done<=0 || done>=leg.span)return;
+        // Express the timetable prior and both observations in units
+        // of planned cruise. The two measurements use disjoint legs.
+        float precision=1/(.18f*.18f),shift=0;
+        bool interval=m.pace>0;
+        bool previous=earlier.at && sameRun(earlier.key,m.key) && earlier.at<a.fix.utc &&
+            (!std::isfinite(earlier.chain) || (start-earlier.chain)*q.direction()>=0);
+        if(!interval && !previous)return;
+        auto at=leg.passage(done);
+        // A slow feeder gives little information about a distant express
+        // section. Look ahead by the lifetime of the pace observation.
+        float horizon=done+(interval?m.pace:a.mps)*LegSpeed::Slow;
+        float soon=leg.passage(horizon).mps;
+        float missing=std::max(0.f,1-std::max(at.mps,soon)/leg.goal);
+        if(previous && earlier.speed>leg.goal){
+            // Treat a lower recorded maximum as censored: the train could
+            // have been speed-limited. Forget the evidence gradually.
+            float delta=earlier.speed/leg.goal-1;
+            float w=1/(.01f*(1+(a.fix.utc-earlier.at)/1800.f)+missing*missing+delta*delta*.25f);
+            shift+=w*std::min(delta,.5f);precision+=w;
+        }
+        if(interval){
+            float dt=a.fix.utc-a.paceFrom.utc,metres=dt*m.pace;
+            if(done<metres-.1f)return;
+            float ratio=(at.seconds-leg.timeTo(done-metres))/dt;
+            // P(already at cruise) from the current velocity uncertainty.
+            // When the measured speed already exceeds the planned peak,
+            // use it directly instead of scaling up from a slower approach.
+            float v=std::min(a.mps,m.pace+.5f*TrainRates::Power*dt);
+            float direct=.5f*erfcf(.70710678f*(leg.goal-v)/sqrtf(std::max(.25f,a.speedVar)));
+            float change=(1-direct)*(ratio-1)+direct*std::max(0.f,v/leg.goal-1);
+            // 10% timing scatter over 40 s, plus endpoint uncertainty.
+            float error2=a.sigma*a.sigma+a.paceFrom.spread*a.paceFrom.spread;
+            float w=1/(error2/(metres*metres)+.4f/dt+missing*missing);
+            shift+=w*std::clamp(change,-.5f,.5f);precision+=w;
+            m.target=leg.goal*(1+shift/precision);
+            m.pace+=(w/precision)*(m.target-m.pace);
+        }else if(shift>0)m.target=leg.goal*(1+shift/precision);
+    }
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
         Mode m;m.key=key;if(!a.fix.utc)return m;
         if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
@@ -85,11 +131,14 @@ class RailFusion {
             if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
                 float limit=q.ceiling(a.fix.chain);
                 m.leg=i-1;m.reference=q.profile(i-1);
-                m.cruise=std::min(m.reference.goal,limit);
                 // Keep the reachable window consistent with the first
                 // braking curve, even after the platform dwell ends.
                 m.entryLimit=q.flags(i)&2?limit:std::min(limit,sqrtf(2*LegSpeed::MaxBrake*fabsf(q.stop(i).chain-a.fix.chain)));
             }
+        }
+        if(m.leg>=0){
+            running(m,q,a,ride.running);
+            m.cruise=std::min(std::isfinite(m.target)?m.target:m.reference.goal,q.ceiling(a.fix.chain));
         }
         return m;
     }
@@ -135,7 +184,7 @@ class RailFusion {
         if(stop>=0){
             f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true);
         }else if(!m.signalStop || waitHere){
-            f=forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,offset,nullptr,rate,false,false,m.leg,&m.reference);
+            f=forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,offset,nullptr,rate,false,false,m.leg,&m.reference,m.target);
         }else{
             // After a measured stand between stations, marginalise a signal
             // hold with a 90 s mean. Some paths have yet to start moving.

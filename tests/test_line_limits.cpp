@@ -80,6 +80,54 @@ static void sharedDeparture(FieldTrips& fields,Book& book,const std::vector<uint
         if(!std::strcmp(row.train,"IC1 704")){check(row.line,row.key);++found;}}
     assert(menu.complete && found==1);
 }
+// Use a real speed strip with synthetic, independently controlled pace
+// observations. The elapsed time over a restricted approach tells us
+// more than its absolute speed about the next open section.
+static void cruiseTrial(FieldTrips& fields){
+    int line=0;while(unsigned(line)<fields.count() && strcmp(fields.title(line),"Ticino"))++line;
+    Timetable tt;assert(fields.open(line,tt,nullptr,0));
+    int run=0;while(*tt.label(run) && strcmp(tt.label(run),"IC21 667"))++run;
+    RunKey key{run,20261213};auto q=tt.plan(key);
+    assert(q.n==2 && q.direction()==1);
+    auto leg=q.profile(0);
+    float x=5500;auto here=leg.passage(x);
+    uint32_t utc=q.dep(0)+lroundf(here.seconds);
+    RideSession s;s.pin(key);s.started=true;
+    auto trial=[&](float ratio,bool interval,float uncertainty=4){
+        constexpr uint32_t duration=60;
+        auto initial=leg.at(here.seconds-duration*ratio);
+        float v=here.mps*ratio;
+        TunnelAnchor a{{utc,x,1,0,4,v},10000,0,0,v,4};
+        if(interval)a.paceFrom={utc-duration,initial.metres,1,0,uncertainty,initial.mps*ratio};
+        RailFusion model;
+        float last=x,peak=0;
+        for(unsigned t=0;t<=420;t+=5){
+            auto e=model.at(tt,s,a,a.at+1000*t);auto f=e.point;
+            assert(f.ok && f.chain>=last-.01f && f.speed>=0 && f.speed<=q.ceiling(f.chain)+.1f);
+            if(!t)assert(fabsf(f.chain-x)<.01f && fabsf(f.speed-v)<.1f);
+            if(t==150){
+                assert(fabsf(f.scheduleMps-leg.goal)<.01f);
+                peak=f.speed;
+            }
+            last=f.chain;
+        }
+        return peak;
+    };
+    float base=trial(1,true),alone=trial(1.25f,false),brisk=trial(1.25f,true);
+    assert(fabsf(base-leg.goal)<.05f && fabsf(alone-base)<.05f && brisk>1.15f*base);
+    assert(trial(.8f,true)<base*.92f && trial(1.25f,true,400)<brisk);
+    // A previous section of this train demonstrated a sustained speed.
+    // A single fast endpoint cannot teach the service a high maximum.
+    RunKey earlier{42,key.date};s.pin(earlier);Trail t;
+    t.first={utc-1400,0,1,0,3,50};t.last={utc-1360,2000,1,0,3,50};
+    s.running.observe(earlier,t,t.last);assert(s.running.speed==50);
+    t.last={utc-1359,2025,1,0,3,80};s.running.observe(earlier,t,t.last);
+    assert(s.running.speed==50);
+    s.continueOn(key);float carried=trial(1.25f,false);
+    assert(carried>base && carried<50);
+    s.pin(earlier);s.pin(key);assert(!s.running.at && trial(1.25f,false)==alone);
+    printf("Synthetic fast approach: %.1f vs %.1f km/h; previous leg alone %.1f km/h.\n",brisk*3.6f,base*3.6f,carried*3.6f);
+}
 int main(int argc,char** argv){
     runningPriors();
     assert(argc==2);
@@ -92,6 +140,7 @@ int main(int argc,char** argv){
     assert(!fields.loadLimits(data.data(),data.size(),crc,{path.p,path.len-12}));
     assert(!fields.limits(0) && !fields.limits(-1));
     assert(fields.loadLimits(data.data(),data.size(),crc,path));
+    cruiseTrial(fields);
     int legs=0,affected=0,tight=0,late=0,reverse=0;float worst=0;
     float fast=0,local=0;int64_t departure=0;
     for(int i=-1;i<int(fields.count());++i){

@@ -79,7 +79,7 @@ inline bool advance(FieldTrips& fields,ridebook::Timetable& tt,ridebook::RideSes
     if(!h.end || h.end>=next.n)return false;
     h.relation=ridebook::Relation::Here;h.observed=0;
     candidate.tt.otherName=tt.otherName;
-    fields.use(line,std::move(candidate),tt);ride.changeLine();ride.pin(key,h);
+    fields.use(line,std::move(candidate),tt);ride.continueOn(key,h);
     return true;
 }
 }

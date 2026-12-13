@@ -59,8 +59,8 @@ inline bool followSection(FieldTrips& fields,ridebook::Timetable& tt,ridebook::R
         if(next.run<0)return false;
     }
     fields.use(line,std::move(candidate),tt);
-    ride.changeLine();
-    if(next.run>=0)ride.pin(next);
+    if(next.run>=0)ride.continueOn(next);
+    else ride.changeLine();
     return true;
 }
 struct NamedTrain {int line=-2;ridebook::RunKey key;};

@@ -131,8 +131,25 @@ struct JointTiming {
         return nullptr;
     }
 };
+// A sustained measured speed is evidence about what this train can
+// do on a later fast section. Both Doppler endpoints and the intervening
+// distance must support it. An isolated speed spike contributes nothing.
+struct ServicePace {
+    RunKey key{};
+    uint32_t at=0;
+    float speed=0,chain=NAN;
+    void observe(RunKey train,const Trail& trail,Position p){
+        if(!sameRun(key,train))*this={};
+        auto old=paceOrigin(trail,p);
+        if(!old.utc || !(p.mps>0 && old.mps>0))return;
+        float v=(p.chain-old.chain)*p.dir/(p.utc-old.utc);
+        float supported=std::min({v,p.mps,old.mps});
+        if(supported>=speed && supported>0 && supported<=TrainRates::Top)
+            *this={train,p.utc,supported,p.chain};
+    }
+};
 struct RideSession {
-    JointTiming joint;
+    JointTiming joint;ServicePace running;
     StationHint hint;
     bool fromCall()const{return hint.utcMs && selected.run>=0 && sameRun(hint.key,selected);}
     RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected;CoastKeys coast;Position position,compared;
@@ -145,6 +162,7 @@ struct RideSession {
     // The rider identifies a dated run, not a point on it. Keep the
     // conditional progress of that run, including any radio observations.
     void pin(RunKey key,StationHint call={}){
+        if(!sameRun(key,running.key))running={};
         selected=key;hint=call;++revision;
         service={};static_cast<RunKey&>(service)=key;service.candidates=1;
         int gain=coast.gain(key);
@@ -287,7 +305,7 @@ struct RideSession {
         if(utc){
             uint64_t t=elapsed(now);
             if(lastUtc && std::abs(int64_t(utc)-int64_t(lastUtc)-int64_t((t-datedAt)/1000))>5){
-                events={};trail={};joint.n=0;position=compared={};arrivalStation=0;++revision;
+                events={};trail={};running={};joint.n=0;position=compared={};arrivalStation=0;++revision;
                 if(selected.run<0){service={};coast.n=0;}
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
@@ -345,12 +363,19 @@ struct RideSession {
                 if(service.run<0)service.guess=suggestion();
             }
         }
+        if(bound() && position.utc && !coarse)running.observe(reference(),trail,position);
         if(utc && !tt.covers(utc) && selected.run<0){service={};joint.n=coast.n=0;compared={};}
         if(prev.utc && !position.utc)++revision;
     }
     void changeLine(){
         // Chainage belongs to one railway. Keep the rider's meter, measured visits and trip clock.
-        gate={};events={};trail={};service={};hint={};selected={};joint.n=coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
+        gate={};events={};trail={};running={};service={};hint={};selected={};joint.n=coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
+    }
+    void continueOn(RunKey next,StationHint call={}){
+        auto pace=running;
+        bool carry=pace.at && sameRun(pace.key,selected);
+        changeLine();pin(next,call);
+        if(carry){running=pace;running.key=next;running.chain=NAN;}
     }
     void pause(uint32_t now){
         stationWindow={};place={};position={};trail.interrupt();++revision;if(started){meter.gap(now);lastAt=now;inGap=true;gate={};}
