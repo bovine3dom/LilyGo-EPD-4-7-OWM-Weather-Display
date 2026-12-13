@@ -216,6 +216,51 @@ In the [masked IR26 replay](../tests/test_route_estimate.cpp), the last minute o
 
 The recorded IR26 signal loss at the Gotthard summit lasted **571–591 seconds**. Start at the mapped entrance with unknown speed. Uniform motion gave **572 seconds** to the exit. Both the original running curve and the curve with line speeds give **531 seconds**, at least 40 seconds early. The model puts the probability of passing the exit by 571 seconds at 82%. At 591 seconds, it gives 91%. These results depend on the assumed entrance position. Use independent rides to check the timing and probability estimates.
 
+### Predict a traffic delay
+
+The [traffic model](../tools/ridebook/rail_traffic.hpp) uses up to 12 receiver samples. It keeps at least two seconds between samples. A low Doppler speed can help when the position has a large lateral error. The model compares the speed with the expected speed at this point on the leg. The reference includes acceleration, line limits and braking.
+
+The slowest paths brake and wait. Other paths continue at low speed or run freely. The probability of a continuing restriction after `t` seconds is `P(slow) × exp(−t / lifetime)`. The initial lifetime is 90 seconds. Similar recent speeds can increase it to 150 seconds. These values are estimates for testing. The same paths receive the radio evidence. The next arrival includes the time spent under restriction. The next departure uses the arrival, the dwell and the published departure rule.
+
+After the published departure, a slow fix can lie just beyond the platform reference. The filter compares the recent antenna positions. A cluster supports a continued wait. The model keeps the moving alternative. Only measured visits enter the trip record.
+
+**Pavia, 13 December 2026.** A replay used the last recorded fix before each gap. It compared progress with the next fix on IC 641. These are sample estimates. The badge also receives fixes between log entries.
+
+| Gap | Progress at next fix | Earlier forecast | Traffic forecast |
+| ---: | ---: | ---: | ---: |
+| 90 s | 529 m | 1,698 m | 677 m |
+| 192 s | 1,608 m | 2,726 m | 1,613 m |
+| 236 s | 160 m | 6,912 m | 2,974 m |
+
+The last forecast still went 2,814 m too far. The [energy test](offline-flight.md) compared the new model with its own single-speed control. The mean score on seven returns was 759 m with history and 1,445 m with the control. The platform wait accounts for most of this difference. Use other journeys for calibration.
+
+### Test mapped signal positions
+
+Use [main](https://wiki.openstreetmap.org/wiki/Key:railway:signal:main) and combined signals from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The source way gives the valid direction. A distant signal can give advance notice. The index includes only main and combined signals with a known direction. The signal aspect stays unknown.
+
+The [builder](../tools/ridebook/rail_signals.py) follows each source node pair into the rail graph. It retains the direction when the graph sorts the node IDs. The field builder follows the original node through line simplification. This keeps the signal on its own track.
+
+The [trial](../tools/ridebook/rail_signals.hpp) uses the normal braking distance and an estimated 120 m from antenna to signal at rest. The position error and 100 m of offset uncertainty set the width of the match. The closest compatible signal supplies one factor. At maximum support, the odds of slow travel increase by a factor of 1.5. Within slow travel, the odds of a hold double. A missing signal has a factor of one.
+
+Use the original sources of the field and European builds. Select a new output directory. Set `D` to the local cache. The Swiss extract supplies the node tags for the field graph. The Riviera rail extract already includes the tags.
+
+```sh
+export D OUT
+sogotf --cpu shared --threads 1 --approx-execution-time 850 -- sh -ec '
+  export OSMIUM_POOL_THREADS="$SOGOTF_THREADS" OPENBLAS_NUM_THREADS=1
+  P="$D/venv/bin/python"
+  E="$D/europe-rail-map/europe-geofabrik-261209"
+  osmium tags-filter "$D/switzerland-260101.osm.pbf" n/railway=signal n/railway:signal:main -R -o "$OUT/swiss.osm.pbf"
+  "$P" tools/ridebook/rail_signals.py field "$D" "$OUT/swiss.osm.pbf" firmware/atlas_pro "$OUT/field.sig"
+  osmium tags-filter "$D/europe-rail-map/europe-261209.osm.pbf" n/railway=signal n/railway:signal:main -R -o "$OUT/europe.osm.pbf"
+  "$P" tools/ridebook/rail_signals.py europe "$E/spool" "$E/rail.osm.pbf" "$OUT/europe.osm.pbf" "$OUT/europe.sig"'
+```
+
+- `field.sig` (FSG1) has 423 directed approaches in 918 bytes. Each 16-bit word stores a distance in 10 m units and a direction bit. The checks cover the field book and pilot path. Add `--signals "$OUT/field.sig"` to the offline energy test.
+- `europe.sig` (SIG1) has 111,893 directed approaches in 447,648 bytes. Each 32-bit word stores the spool edge index and a reverse bit. The header includes both source hashes, the word count and a CRC. This file is an input for future route builds.
+
+The directional test changed the probability of a hold for a synthetic signal ahead. The opposite direction gave the original result. On ten recorded GPS returns the signal trial and the control had the same scores. Keep this trial on the host until recorded approaches support a weight.
+
 ### Use the line speed
 
 The [speed sheet](../firmware/atlas_pro/speeds.bin) covers the 25 field lines and Zürich–Chur. It gives a limit in both directions for 1,698.5 of 1,715.2 route km. This sum includes shared track. The two limits differ on 33.5 km. For example, a 5.34 km section near Engelberg has a limit of 40 km/h in one direction and 45 km/h in the other.

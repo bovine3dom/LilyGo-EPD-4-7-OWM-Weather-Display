@@ -245,7 +245,9 @@ sogotf --cpu shared --threads 1 --approx-execution-time 15 -- sh -ec '
 
 The [trials](../tools/ridebook/flight_energy.hpp) change one setting at a time. They test GPS uncertainty, cruise uncertainty, velocity correlation time, radio weight and radio correlation time. The GPS trials change the uncertainty of earlier positions. All trials use the same error model for the return. Two controls test the mapped speeds. One omits the speed sheet. One combines both speed hypotheses with prior odds of 99:1 for the sheet. That trial allows 2 m/s of speed uncertainty. A high Doppler speed above the mapped envelope favours the alternative. The two paths also receive their own radio likelihoods.
 
-The replay uses the recorded service key, sampled fixes and station events. It uses the geometry and timetable from the recording build. The live filter can have additional observations between samples. Use the live score to check the forecast that the badge actually made.
+The `single_speed` control removes the recent speed and displacement samples from the traffic model. It keeps the current speed and the other inputs. Use `--signals field.sig` to add the [mapped signal trial](rail-fusion.md#test-mapped-signal-positions). Use the same trial list for all reports in a comparison.
+
+The replay uses the recorded service key, sampled fixes and station events. For a rider selection, the replay can project a wide fix onto the selected field railway. It includes the lateral error in the uncertainty of the position. It uses the geometry and timetable from the recording build. The live filter can have additional observations between samples. Use the live score to check the forecast that the badge actually made.
 
 - `first_return` checks the first raw fix after a gap of 10 seconds to one hour. This forecast uses earlier receiver counts from the gap. It starts with a rider selection or an automatic confirmation.
 - `provisional_return` checks a single service guess. The log stores only the displayed service key. Keep these results separate from the training set.
