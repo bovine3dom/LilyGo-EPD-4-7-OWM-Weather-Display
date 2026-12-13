@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # An offline rail map for Europe, including the UK
 
-Use [edition 11 and its matching firmware](europe-badge.md) for the combined map, station search and picker. The measurements below describe the earlier rail layers.
+Use [edition 12 and its matching firmware](europe-badge.md) for the combined map, station search and picker. The measurements below describe the earlier rail layers.
 
 The [Mapterhorn edition](europe-terrain.md) adds continental terrain to the December rail data. Its 14 verified objects total **1.34 GiB**. The host has the H752 build for drawing the relief and track from the card. The physical transfer and badge test are pending.
 

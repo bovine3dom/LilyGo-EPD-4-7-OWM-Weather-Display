@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Follow a dated train between stations
 
-[Europe edition 11](europe-badge.md) retains up to two complete paths in PSRAM for each eligible leg of a selected or unique planet train. The reader checks file identities and point order. It retains up to 4,096 segments, with the original distances on both boundary segments. The search covers the full retained leg. It requires two consistent fixes, a unique projection and at least 120 m from each platform. The delay uses the scheduled departure and arrival of consecutive calls. An ambiguous position returns the display to the stop comparison. The local rail tracker uses the latest fixes. The card can supply a connected path for prediction in a signal gap.
+[Europe edition 12](europe-badge.md) keeps up to eight legs of a selected or unique planet train in PSRAM. The reader checks file identities, call times and point order. Each path can use up to 4,097 vertices. The window ends at a passenger stop. A second independent fork, missing data or the vertex limit can shorten the window. A later measured station call can load the next window.
 
 ## Fill gaps with the railway graph
 
 A timetable gives the sequence of calls and their times. A shape gives the path between them. The publisher can supply either part separately. Several trains can also share the same two calls and take different branches.
 
-The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pairs as the local map. It keeps all 7,196,103 qualified publisher legs. It inferred another 10,607,741 legs. This gives geometry for **17,803,844 of 17,938,454 legs (99.25%)** in the dated planet file. The regional timetable supplements have separate identifiers. The route object uses 413,057,024 bytes. The [build record](../examples/field-atlas/europe/route-alternatives.json) includes counts, digests and quality checks.
+The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pairs as the local map. It keeps all 7,196,103 qualified publisher legs. It inferred another 10,607,741 legs. This gives geometry for **17,803,844 of 17,938,454 legs (99.25%)** in the dated planet file. The regional timetable supplements have separate identifiers. The route object uses 421,011,456 bytes. The [build record](../examples/field-atlas/europe/route-profiles.json) includes counts and digests. The [route comparison](../examples/field-atlas/europe/route-alternatives.json) gives quality checks.
 
 1. For each missing or rejected leg, look for rail nodes within 450 m of each platform. Keep nearby alternatives. Use the same result for a directed station pair and speed class.
 2. Estimate a speed class from the distance between the sites and the scheduled running time. Search from all candidate starts to the candidate ends. Give extra cost to distant platforms, speed deficits, industrial tracks and crossovers. Prefer shorter paths when both lines support the service. Slow services also pay extra cost on high-speed lines.
@@ -15,7 +15,14 @@ The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pair
 4. Check distance, running time and the search limit. Keep the timetable when a search fails. The badge can use a later measured stop. The input quality flags stay on unresolved publisher legs.
 5. Simplify the connected path at the original cumulative distances. The error limit is 8 m at the source nodes. Store each replacement as a two-call section. Split a longer publisher section at the repaired legs. Preserve the service ID, vehicle ID, absolute call index and original distances for each surviving section.
 
-The RGP1 header extension at byte 144 starts with `OSM1`. It stores the first inferred shape index and the SHA-256 digests of the source curves, track layer and speed index. The file CRC covers these fields. `CurveLeg::inferred()` identifies a route from the graph. The badge treats this route as a hypothesis. Two measured positions support a passage estimate. Station dwell depends on observations.
+The RGP1 header gives the table count at byte 6. The extension begins at byte `84 + 12 × table count`. Its `OSM1` block stores the first inferred shape index and the SHA-256 digests of the source curves, track layer and speed index. The file CRC covers these fields.
+
+Edition 12 has seven tables. The last two tables add 7,954,432 bytes:
+
+- Table 5 has an eight-byte range for each inferred shape. The two 32-bit values give the first row and row count in table 6.
+- Each eight-byte row in table 6 has a 32-bit end distance in centimetres, a 16-bit speed in km/h, a cover byte and a zero byte. Cover 1 means surface. Cover 2 means tunnel. Speed zero means unknown. The positions come from the original directed OSM edges, before point reduction.
+
+Of 106,118 inferred shapes, 103,162 include posted speed data and 28,150 include a tunnel. The longest list has 636 spans. [RouteProfile](../tools/ridebook/route_profile.hpp) joins consecutive equal limits and consecutive equal cover states. Each path has space for 1,024 spans of each type. The estimator uses each complete layer. Publisher shapes and earlier five-table files supply geometry with unknown track attributes.
 
 ### Keep two possible routes
 
@@ -27,11 +34,11 @@ For an inferred path of at least 50 km, the router searches again. It adds 40% o
 
 The router found distinct paths for 2,649 of 7,701 long search requests. The timing check kept both paths for **61,357 timetable legs**. The second paths add 11,497,472 bytes to the [single-path edition](../examples/field-atlas/europe/route-fill.json).
 
-The header stores `ALT1` at byte 248 and the shorter-path probability in units of 0.0001 at byte 252. A two-call inferred section stores the second shape index plus one in the last four bytes of its terminal mark. Zero identifies one path. Equal lengths give equal initial probabilities.
+The header stores `ALT1` at offset 104 in the extension and the shorter-path probability in units of 0.0001 at offset 108. A two-call inferred section stores the second shape index plus one in the last four bytes of its terminal mark. Zero identifies one path. Equal lengths give equal initial probabilities.
 
-Each new GPS epoch compares lateral errors on both paths. The first 40 m on each side cover map errors and parallel tracks. A heavy-tailed likelihood and a time weight reduce the effect of spikes and closely spaced samples. A shared track keeps the previous odds. The delay uses the median of the two weighted passage estimates.
+Each new GPS epoch compares lateral errors on both paths. The first 40 m on each side cover map errors and parallel tracks. A heavy-tailed likelihood and a time weight reduce the effect of spikes and closely spaced samples. A shared track keeps the previous odds. Receiver reports also change the odds. Each report contributes its marginal likelihood once per path.
 
-During a GPS gap longer than three seconds, the badge can use an inferred path through a junction. It needs two consistent positions, forward motion and measured speed of at least 2 m/s. Each supported path starts at its own measured distance. The speed profile uses the scheduled running time, measured speed, acceleration and braking. The ribbon shows the distribution on each path. The marker uses the median on the most probable path. The card forecast uses a speed profile for the whole leg. It uses the OSM speed data during routing. The flash estimator also applies local speed limits during prediction. At the end of the leg, the marker waits for new evidence. Only measurements enter the station log. Publisher shapes supply passage times. Their long straight segments can cross valleys.
+The flash and SD readers give [RailFusion](rail-fusion.md) the same type of dated run. The first usable position can start a forecast. Each path has its own distance coordinate. The ribbon shows the weighted motion and station cells on each path. The marker uses the median on the most probable path. That path supplies the speed, next stop and delay. During a GPS gap, the train can brake, wait for departure and accelerate across several calls. Only measurements enter the station log.
 
 ### Blind corridor check
 
@@ -73,12 +80,12 @@ sogotf --wait --cpu shared --threads 1 --memory-mib 600 --approx-execution-time 
   g++ -O3 -std=c++17 -Wall -Wextra -Werror tools/ridebook/route_fill.cpp -o "$W/fill"'
 sogotf --wait --cpu shared --threads 1 --memory-mib 1850 --approx-execution-time 210 -- \
   "$PY" tools/ridebook/route_fill.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" \
-  "$W/rebuilt-11" --generation 9 --output-generation 11 --short-prior .8458
+  "$W/rebuilt-12" --generation 9 --output-generation 12 --short-prior .8458
 sogotf --wait --cpu shared --threads 1 --memory-mib 1650 --approx-execution-time 170 -- \
   "$PY" tools/ridebook/route_holdout.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" --every 1
 ```
 
-The builder writes the per-pair audit next to the new directory. Keep that file on the build host. The manifest, installer and checksums are inside the directory. Use source generation 11 for the [card installation](europe-badge.md#install-after-the-unmetered-transfer).
+The builder writes the per-pair audit next to the new directory. Keep that file on the build host. The manifest, installer and checksums are inside the directory. Use source generation 12 for the [card installation](europe-badge.md#install-after-the-unmetered-transfer).
 
 ## Publisher geometry in edition 9
 
@@ -106,9 +113,9 @@ The [build record](../examples/field-atlas/europe/route-geometry.json) gives the
 
 1. Use the [station reader](station-card.md) to identify a dated run and a call from the recorded ride. Keep the candidate set when more than one train fits.
 2. Open the route file with the same planet edition and the SHA-256 of the mounted station object. Pass the selected run and its call index to [`RouteCard::leg`](../tools/ridebook/route_card.hpp). The reader resolves the original section and verifies its calendar and call range. This also works across a change of public train number. A terminal call has no onward leg.
-3. For an eligible leg, `position` takes the distance travelled from the first call in centimetres. It returns a position on the directed curve in millionths of a degree. Use measured motion and elapsed time to advance a predicted marker during a signal gap. Limit the prediction to the known leg. The cursor reuses its two surrounding vertices; an update inside that span needs zero further card reads.
+3. Use `retain` to copy the chords into a bounded buffer. Use `profile` to read the speed and tunnel spans. Each leg starts at its first call. For a chord on a longer publisher shape, add `startCm()` to the distance on the leg before interpolation.
 4. For a fresh GPS measurement, give `locateFix` the measured coordinates, error radius and a plausible distance range along the leg. Use the last measured progress and elapsed time to choose the range. The reader checks up to 128 curve segments from storage or the full retained leg in RAM. It reports competing track occurrences, a fix outside the radius, a fix at an artificial search boundary, or an over-wide search. Use a new measurement or more ride history to resolve these cases.
-5. For measured progress, `referencePassageUtc` interpolates from the scheduled departure to the next arrival. Subtract that reference from the measured UTC time to estimate delay between calls. This reference assumes constant progress per second. Signal checks, acceleration and braking can change the running profile. Keep the last measured delay during a GPS gap. A prediction can move the marker; station arrivals and dwell still come from observations.
+5. Give the projected measurements to the ride session with their original UTC and device ticks. Use `RailFusion::query` to get the forecast and probability cells for the same frame. Use `ahead` for the camera. The [host geometry probe](../tools/ridebook/route_probe.cpp) labels distance fractions in service seconds for file checks.
 6. On card removal, call `remove()`. A new mount requires a fresh leg lookup. A page read or checksum failure suspends that route lookup. Station times remain available when only route geometry is missing.
 
 The route file uses 4 KiB pages with a header-seeded CRC. It stores source distances, coordinates, shared patterns and a quality flag per leg. The edition 9 ESP32-S3 build uses **4,256 bytes** for the route reader, cursor, position and fix result. Including the station reader, ride history, candidate search and their output buffers gives **59,852 bytes** of working state. These sizes exclude the filesystem, stack, screen and rest of the firmware. The [replay record](../examples/field-atlas/europe/route-replay.json) includes page reads. Physical card latency and power consumption need a device test.

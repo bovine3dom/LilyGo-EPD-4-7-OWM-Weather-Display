@@ -3,6 +3,18 @@
 
 In the Gotthard capture through 13:24 CET, the earlier image logged 642 route-only predictions at 22.5 m/s (81 km/h). The oldest used a measurement from 3,211 seconds earlier. The receiver speed expired after three seconds. The old `COAST` diagnostic always printed the route-only prediction. It could also print while the screen used a timetable. That capture cannot identify the cause of an individual slow exit. The train picker could already show IR26 2319 while the map followed a different rule. The touch log shows a tap on the first train at 12:36:18. The old automatic-matcher diagnostic omitted the manual selection. The new `RIDE display` diagnostic identifies the rider's choice, the automatic match, or the guess.
 
+## Use the same estimate with flash and SD data
+
+The flash reader decodes packed call times. The [SD reader](route-geometry.md) loads a window of dated calls and directed tracks. Both supply a `RunPlan`. The ride session uses measured epochs with their original timestamps. `RailFusion::query` returns the forecast and its probability cells together. The display projects those cells onto the active track. A predicted position can move the camera. Only a measured position can update the ride history.
+
+The [IR26 replay](../tests/test_route_estimate.cpp) decodes the field run into a second table of dated calls. It gives each reader the same measured positions, speeds and receiver reports. The test compares every cell boundary and probability through a station stop and a device timer wrap. The [card replay](../tests/test_europe_badge.cpp) checks the real station and track files, including two possible routes and the Channel Tunnel.
+
+## See tunnels on the position band
+
+The centre rail has dashes inside a mapped tunnel. The width on each side still represents the probability of the train position. The dashes follow distance along the track. A change in the probability distribution keeps the dashes at the same track locations.
+
+The Giovi replay checks the field route of IC 641 on 13 December 2026. North of Ronco Scrivia, this route uses the Succursale dei Giovi. It passes through Borlasca (3,988 m), then Giacoboni (737 m). The open section between these tunnels is 505 m long. The Ronco tunnel (8,263 m) starts south of the station. The earlier probability band drew a solid rail over the tunnel marks. The replay compares both drawings at 2 and 4 metres per pixel. It checks the open track, the number of probability strokes and the station label areas.
+
 ## Evidence at different timescales
 
 In automatic mode, keep the possible trains. Show the identified service or the best supported guess. When the rider selects a train, give that dated train all the probability. Keep its possible positions and speeds. The picker shows that train and **Use automatic**. This command uses the recorded observations to find possible trains again. A service hypothesis contains a direction, an ordered set of calls, arrival and departure times, distance along the track, speed, and delay relative to the published run. It has a running phase and a platform phase. The measured trip journal has its own inputs. If the speed anchor expires before the rider picks a train, recover the original time and position from the measured ride log. For a manually chosen through service, a field-table change can retain the selection: require the same train label and date, a shared station with equal UTC arrival and departure, and a measured position on exactly one continuation. The IR26 replay tests this at Bellinzona.
