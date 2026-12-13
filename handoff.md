@@ -71,10 +71,13 @@ The rider confirmed an unmetered connection. The laptop copy is `~/.cache/lily-f
 The VM source is `~/.cache/lily-field-atlas/transitous/europe-20261213/candidate19/`.
 All 123 files passed the laptop checksum test. The 120 atlas objects use 4,413,543,175 bytes.
 The manifest digest is `f3ba23b2cbb11fcffe940905b8bbfe38175cd52024216d9ca4b720b82e97f9a8`.
-The card is in the badge. USB exposes a serial port. Use a card reader for the transfer.
-Put the badge to sleep. Back up the private `FIELDLOG` folder before the copy.
-Use `card.py from-edition` with source generation 19 on the existing FAT32 volume. A clean target assigns generation 1.
-Keep the field firmware until the card passes verification.
+At 21:36 UTC on 13 December, the installer wrote source edition 19 as **card generation 1**.
+The card manifest digest is `cee34734f591fd52cdf0d5a54fa931a700b753338bb3faed3a6773bd11400898`.
+After a read-only remount, all 120 objects, seven credit files and 44 original logs passed verification.
+The laptop unmounted the card at 21:37 UTC. The FAT32 volume has 26,860,093,440 bytes free.
+The private laptop backup is `~/.local/state/lilygo-flash/backups/pre-europe-20261213-2133/`.
+The VM copy is in `~/.cache/lily-field-atlas/return-20261213/private/pre-europe-20261213-2133/`.
+The reader checked 58,817 records from 43 sessions. All CRCs passed. Each segment sequence was complete.
 
 Flash and SD calls use [one estimator](docs/rail-fusion.md#use-the-same-estimate-with-flash-and-sd-data). See [route validation](docs/route-geometry.md). For the hardware check, send USB `A` twice, then `v` and `l`. Verify the Glenfinnan display, tap the location control, and check the live map and the picker. On a dated planet path, check for `FUSION source=card-route` from the first usable fix. Check the report count in a tunnel and the position band at a station.
 
@@ -89,7 +92,8 @@ Boot `ea8cfc49` restored the band, verified the SD write and entered the live ma
 A USB check recovered 63 records with valid CRCs. The app resumed as `feb27a10`.
 The field app includes the [screening model](docs/rail-fusion.md#distinguish-a-tunnel-from-a-shielded-antenna), speed estimates, frame timing and type 2 radio corrections.
 The laptop also has the staged `h752_europe` operation `europe-20261213-484d1ce`.
-Use the [European installation checks](docs/europe-badge.md#install-after-the-unmetered-transfer) before starting that operation.
+After card insertion and BOOT wake, check the USB identity and start that operation.
+Run the [desk checks](docs/europe-badge.md#check-the-badge-at-a-desk) after the write.
 Its required previous app is `witness-20261213-484d1ce`. For a full app, use `tools/field_atlas/stage_app.py`.
 Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop. The system rsync needs a missing library.
 This image uses 1,931,328 bytes. SHA-256: `19e84f1b3123836c7632b5741b0b098e68e225c8107c105513f12d9211976e13`.
