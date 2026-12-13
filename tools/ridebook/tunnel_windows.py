@@ -18,7 +18,7 @@ TUNNEL='tunnel';SURFACE='mapped surface';UNKNOWN='unknown'
 
 def edge_key(a,b):return (a,b) if a<b else (b,a)
 
-def structures(file):
+def topology(file):
     blob=file.read_bytes();magic,nt,nv,ne,_,g,n,s=struct.unpack_from('<4s7I',blob)
     if magic!=b'CHM1' or len(blob)!=32+g+n+s:raise ValueError('Expected a CHM1 field map')
     data=zlib.decompress(blob[36:32+g]);nodes=[];links=[];pos=0
@@ -35,11 +35,15 @@ def structures(file):
                 else:raise ValueError('Invalid graph link')
                 dest=i+(value>>4)
                 if not i<dest<nv:raise ValueError('Invalid graph node')
-                links.append((i,dest,bool(value&1)))
+                links.append((i,dest,value&15))
     if pos!=len(data) or len(links)!=ne or len(nodes)!=nv:raise ValueError('Geometry counts')
+    return nodes,links
+
+def structures(file):
+    nodes,links=topology(file)
     result={}
-    for a,b,covered in links:
-        k=edge_key(nodes[a],nodes[b]);state=TUNNEL if covered else SURFACE
+    for a,b,flags in links:
+        k=edge_key(nodes[a],nodes[b]);state=TUNNEL if flags&1 else SURFACE
         result[k]=state if result.get(k,state)==state else UNKNOWN
     return result
 
