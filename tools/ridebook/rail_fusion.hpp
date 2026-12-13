@@ -66,6 +66,7 @@ class RailFusion {
         const MeetService* meets=nullptr;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
+        float releaseCov=0;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
             return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
@@ -151,7 +152,18 @@ class RailFusion {
         auto load=noise.meets;
         if(load && load->tag==tag && sameRun(load->key,key) && q.n>1 && load->legs==q.n-1)
             m.meets=load;
-        if(!a.fix.utc)return m;
+        if(!a.fix.utc){
+            // Project the independent running noise onto the same ordered
+            // cells as the rider's release clock. Cache cov(z, -delay).
+            auto& d=ride.hint.delay;
+            if(d.valid())for(int i=0;i<MotionLaw::Cells;++i){
+                float a=MotionLaw::z(i),b=MotionLaw::z(i+1);
+                float p=MotionLaw::normal(i),r=MotionLaw::normal(i+1);
+                float x=d.centre-d.quantile(1-p),y=d.centre-d.quantile(1-r);
+                m.releaseCov+=(r-p)*((2*a+b)*x+(a+2*b)*y)/6;
+            }
+            return m;
+        }
         if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
         else{
             auto p=a.fix;p.mps=a.mps;p.spread=a.sigma;
@@ -214,8 +226,9 @@ class RailFusion {
     // braking, waiting and departure. All paths use the actual UTC.
     struct Motion {
         float rate=0,correlated=0,independent=0;
+        float fraction=0,tau=0;
         Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise){
-            if(!a.fix.utc)return;
+            if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
             float age=(now-a.at)*.001f,cruise=std::max(2.f,noise.fraction*m.cruise);
             if(std::isfinite(m.pace))cruise=hypotf(cruise,.5f*fabsf(m.pace-m.cruise)*std::max(0.f,1-age/180));
             auto p=a.covariance(cruise).after(age,cruise,noise.seconds);
@@ -223,6 +236,23 @@ class RailFusion {
             float travel=LegSpeed(m.cruise,a.mps,m.pace).at(age).metres;
             rate=std::max(0.f,sigma-a.sigma)/std::max(1.f,travel);
             correlated=p.xv/sigma;independent=std::max(0.f,p.vv-correlated*correlated);
+        }
+        // In timetable seconds the cruise speed is one. Start the same
+        // motion process at the later of observation and release. A rider
+        // waiting for a future train incurs no running error on the platform.
+        float runningRate(const StationHint& h,const RunPlan& q,uint32_t now,float z,float cov)const{
+            if(!fraction || !z || h.board>=q.n)return 1;
+            auto utc=h.clock(now);
+            float run=(utc-1000*(q.dep(h.board)+h.lag))*.001f;
+            float age=std::min(run,(utc-(h.observed?int64_t(h.observed)*1000:h.utcMs))*.001f);
+            if(!(age>0))return 1;
+            float variance=RailCovariance{0,0,0}.after(age,fraction,tau).xx;
+            // Var(-delay + z*b) = Var(delay) + 2*cov*b + b².
+            // Match the variance increment, rather than adding standard
+            // deviations. Fit the resulting pace through the actual legs.
+            float b=sqrtf(cov*cov+variance)-cov;
+            float gain=std::min(z*b,float(SchedulePrior::Early+h.lag));
+            return std::clamp(1+gain/run,.02f,3.f);
         }
     };
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
@@ -235,7 +265,7 @@ class RailFusion {
             else h.lag+=int(lroundf(SchedulePrior::quantile(1-MotionLaw::percentile(z))));
             // An early running path gains time on the way. A negative
             // boarding delay would violate the departure rule.
-            float rate=1;
+            float rate=h.delay.valid()?move.runningRate(h,q,now,z,m.releaseCov):1;
             if(h.lag<0 && h.board<q.n){
                 float elapsed=(h.clock(now)-1000*q.dep(h.board))*.001f-h.lag;
                 rate-=h.lag/std::max(120.f,elapsed);h.lag=0;

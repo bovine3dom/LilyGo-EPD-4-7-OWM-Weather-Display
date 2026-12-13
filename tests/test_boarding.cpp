@@ -383,7 +383,7 @@ int main(int argc,char** argv){
     auto fixed=bank.at(tt,cold,fresh,fresh.at);
     // The leg starts only 10 m behind this fix: the lower tail ends at the platform.
     assert(fixed.point.chain==fresh.fix.chain && fixed.positionSpread>5 && fixed.positionSpread<=fresh.sigma);
-    // Every motion cell and the displayed delay obey the rider's choice.
+    // Isolate the original delay interval from subsequent motion.
     // Use real calls and compare the edges with the two boundary clocks.
     for(unsigned j=0;j<ridebook::DelayBand::Count;++j){
         auto d=ridebook::DelayBand::choose(j);
@@ -392,12 +392,17 @@ int main(int argc,char** argv){
         ridebook::RideSession manual;manual.selected=h.key;manual.hint=h;
         auto when=(int64_t(express.dep)+d.centre+90)*1000;
         manual.hint.utcMs=when;manual.hint.at=tick;
-        ridebook::RailFusion model;auto est=model.at(tt,manual,{},tick);
+        ridebook::MotionNoise fixedPace;fixedPace.fraction=0;
+        ridebook::RailFusion model(fixedPace);auto est=model.at(tt,manual,{},tick);
         ridebook::PositionDensity law;model.describe(tt,manual,{},tick,law);
         assert(est.point.ok && est.scheduleOnly && est.point.delay==d.centre);
         assert(law.n==1 && est.point.chain==law.median() && est.clockSpread>0);
         h.lag=d.hi-1;auto last=projected(br,h,when);h.lag=d.lo;auto first=projected(br,h,when);
         assert(last.ok && first.ok && fabsf(last.chain-law.paths[0].low)<1 && fabsf(first.chain-law.paths[0].high)<1);
+        ridebook::RailFusion running;
+        auto current=running.query(tt,manual,{},tick);
+        assert(current.valid() && current.estimate.point.delay==d.centre);
+        assert(current.density->paths[0].low<=law.paths[0].low+.1f && current.density->paths[0].high>=law.paths[0].high-.1f);
         assert(!manual.started && !manual.meter.visit_count && !manual.events.n);
     }
     // A late train still at the boarding platform. Presence rules out

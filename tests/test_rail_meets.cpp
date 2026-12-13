@@ -24,10 +24,12 @@ void test(int dir){
     };
     uint8_t values[]={255,128,128};
     MeetService load{tt.tag,key,values,3};
-    MotionNoise tuned;tuned.meets=&load;
+    // Isolate crossing waits from the ordinary motion process.
+    MotionNoise quietTrack;quietTrack.fraction=0;
+    MotionNoise tuned=quietTrack;tuned.meets=&load;
     auto now=tick+390000;
     auto ride=start(1800);
-    RailFusion plain;
+    RailFusion plain(quietTrack);
     auto base=plain.query(tt,ride,{},now);
     assert(base.valid() && base.density->atom(b)==0 && base.estimate.positionSpread<.1f);
     auto mass=[&](){
