@@ -28,13 +28,12 @@ static void group(const EnergyGroup& g){
     std::cout<<"]}";
 }
 int main(int argc,char** argv){
-    if(argc!=2){std::cerr<<"Run replay_flight.py --energy.\n";return 2;}
+    if(argc<2){std::cerr<<"Run replay_flight.py --energy.\n";return 2;}
     auto travel=bytes("travel.bin"),year=bytes("year.bin"),swiss=bytes("swiss.bin");
     auto speeds=bytes("speeds.bin"),tracks=bytes("tracks.bin"),portal=bytes("portals.bin");
     badge::FieldTrips lines;badge::Book book;ridebook::RailPortals portals;
-    std::ifstream in(argv[1],std::ios::binary);
     auto crc=ridebook::record_crc(travel.data(),travel.size());
-    if(!in || !book.begin() || !lines.begin(travel.data(),travel.size()) ||
+    if(!book.begin() || !lines.begin(travel.data(),travel.size()) ||
        !lines.loadLimits(speeds.data(),speeds.size(),crc,book.diagnostic("PATH")) ||
        !lines.loadTracks(tracks.data(),tracks.size(),crc,book.diagnostic("PATH")) ||
        !portals.open(portal.data(),portal.size(),crc,ridebook::record_crc(swiss.data(),swiss.size()),lines.count())){
@@ -43,7 +42,10 @@ int main(int argc,char** argv){
     Maps maps(lines,book,year.data(),year.size());
     if(!maps.table(-1)){std::cerr<<"Pilot timetable unavailable.\n";return 2;}
     Calibration replay(maps,portals);
-    if(!replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
+    for(int i=1;i<argc;++i){
+        std::ifstream in(argv[i],std::ios::binary);
+        if(!in || !replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
+    }
     std::cout.precision(9);
     std::cout<<"{\"dated_raw_fixes\":"<<replay.fixes<<",\"bound_anchors\":"<<replay.anchors
              <<",\"damaged_slots\":"<<replay.damaged<<",\"groups\":{\"first_return\":";

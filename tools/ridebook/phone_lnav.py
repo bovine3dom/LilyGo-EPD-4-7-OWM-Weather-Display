@@ -13,6 +13,7 @@ import zlib
 
 from flight_report import stats
 from phone_gnss import checkpoints, epoch_time, gps_l1, nearest, WEEK_NS
+from utc_windows import excluded, parse_with_windows
 from range_factor import C, OMEGA, geometric
 
 
@@ -239,12 +240,14 @@ class TrackTrial:
                         for label, v in self.errors.items()})
 
 
-def report(path, trial=None):
+def report(path, trial=None, windows=()):
     nav = orbits(path)
     fixes = reference(path)
-    times = sorted(fixes)
+    times = sorted(t for t in fixes if not excluded(windows, t))
     counts, residuals = Counter(), []
     for utc, obs in epochs(path, nav):
+        if excluded(windows, utc):
+            continue
         counts[len(obs)] += 1
         if not utc or len(obs) < 2:
             continue
@@ -270,13 +273,13 @@ if __name__ == '__main__':
     parser.add_argument('--field-line', help='known field line for a raw range replay (requires numpy)')
     parser.add_argument('--height-m', type=float, help='assumed constant WGS84 ellipsoid height')
     parser.add_argument('--book', type=Path, default=Path(__file__).resolve().parents[2] / 'firmware/atlas_pro/travel.bin')
-    args = parser.parse_args()
+    args = parse_with_windows(parser)
     if bool(args.field_line) != (args.height_m is not None):
         parser.error('specify --field-line and --height-m together')
     if args.height_m is not None and not -500 <= args.height_m <= 7000:
         parser.error('check --height-m')
     try:
         trial = TrackTrial.load(args.book, args.field_line, args.height_m) if args.field_line else None
-        print(json.dumps(report(args.log, trial), indent=2, allow_nan=False))
+        print(json.dumps(report(args.log, trial, args.exclude_utc), indent=2, allow_nan=False))
     except (ImportError, OSError, ValueError, KeyError, TypeError, zlib.error) as error:
         parser.exit(1, f'{error}\n')

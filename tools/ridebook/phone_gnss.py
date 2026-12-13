@@ -13,6 +13,7 @@ import zlib
 
 from card_ride import collect
 from decode_flight import slots
+from utc_windows import excluded, parse_with_windows
 from flight_report import adjacent, stats, xy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'field_atlas'))
 from corridor import xy as project
@@ -106,7 +107,7 @@ def epoch_time(clock, last_fix, leap, receipt_ns=None):
     return None, 'undated'
 
 
-def read_session(stream, leap=None, epochs=None):
+def read_session(stream, leap=None, epochs=None, windows=()):
     counts, clocks, systems = Counter(), Counter(), Counter()
     fixes, raw_times, pair_times = {}, set(), set()
     seen = set()
@@ -127,7 +128,8 @@ def read_session(stream, leap=None, epochs=None):
         counts[kind] += 1
         if kind == 'fix' and not row['mock'] and row['utcMs'] > 0:
             last_fix = row
-            fixes[row['utcMs']] = row
+            if not excluded(windows, row['utcMs']):
+                fixes[row['utcMs']] = row
         if kind != 'raw':
             continue
         clock, signals = row['clock'], row['signals']
@@ -148,6 +150,9 @@ def read_session(stream, leap=None, epochs=None):
         counts['full'] += row.get('full') is True
         utc, source = epoch_time(clock, last_fix, leap, now)
         clocks[source] += 1
+        if excluded(windows, utc):
+            counts['omitted'] += 1
+            continue
         candidates = gps_l1(row)
         counts['pairs'] += len(candidates) >= 2
         if utc is not None:
@@ -168,6 +173,8 @@ def read_session(stream, leap=None, epochs=None):
                   full_tracking_confirmed_epochs=counts['full'], clock_changes=counts['resets'],
                   signals_by_android_constellation=dict(systems), valid_adr_signals=counts['adr_valid'],
                   epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'])
+    if windows:
+        report['omitted_raw_epochs'] = counts['omitted']
     return report, fixes, raw_times, pair_times
 
 
@@ -176,10 +183,14 @@ def nearest(times, t):
     return min(times[max(0, i-1):i+1], key=lambda v: abs(t - v), default=None)
 
 
-def compare(data, fixes, raw_times, pair_times):
+def compare(data, fixes, raw_times, pair_times, windows=()):
     """Compare whole UTC seconds strictly inside adjacent zero-quality radio samples."""
     previous = None
     gaps, exclude = set(), set()
+    if windows:
+        fixes = {t: f for t, f in fixes.items() if not excluded(windows, t)}
+        raw_times = {t for t in raw_times if not excluded(windows, t)}
+        pair_times = {t for t in pair_times if not excluded(windows, t)}
     fix_times = sorted(fixes)
     accurate = sorted(t for t, f in fixes.items() if 0 < f.get('accuracyM', 0) <= 25)
     offsets = {key: [] for key in ('both_fixes', 'marker_during_badge_loss')}
@@ -203,12 +214,16 @@ def compare(data, fixes, raw_times, pair_times):
             if r.kind != 1 or r.receiver_tod_ms >= 86400000:
                 continue
             key, t = 'both_fixes', 1000 * r.utc + r.receiver_tod_ms % 1000
+        if excluded(windows, t):
+            continue
         stamp = nearest(accurate, t)
         if stamp is not None and abs(stamp - t) <= 750 and xy(r):
             f = fixes[stamp]
             x, y = project(f['lon'], f['lat'])
             offsets[key].append(hypot(x - r.x_m, y - r.y_m))
     gaps -= exclude
+    if windows:
+        gaps = {t for t in gaps if not excluded(windows, t * 1000)}
     dated = raw_times.union(fix_times)
     overlapping = set()
     if dated:
@@ -232,19 +247,19 @@ def main():
     parser.add_argument('--ride', type=Path, help='private .ride or one FIELDLOG boot folder')
     parser.add_argument('--leap-seconds', type=int, help='GPS minus UTC if the receiver omits it')
     parser.add_argument('--epochs', type=Path, help='new private JSONL with candidate GPS L1 ranges')
-    a = parser.parse_args()
+    a = parse_with_windows(parser)
     if a.leap_seconds is not None and not 1 <= a.leap_seconds <= 64:
         parser.error('check GPS minus UTC in seconds')
     try:
         with a.phone.open('rb') as f:
             if a.epochs:
                 with open(a.epochs, 'x', opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
-                    report, fixes, times, pairs = read_session(f, a.leap_seconds, out)
+                    report, fixes, times, pairs = read_session(f, a.leap_seconds, out, a.exclude_utc)
             else:
-                report, fixes, times, pairs = read_session(f, a.leap_seconds)
+                report, fixes, times, pairs = read_session(f, a.leap_seconds, windows=a.exclude_utc)
         if a.ride:
             data = collect([a.ride])[0] if a.ride.is_dir() else a.ride.read_bytes()
-            report['comparison'] = compare(data, fixes, times, pairs)
+            report['comparison'] = compare(data, fixes, times, pairs, a.exclude_utc)
         print(json.dumps(report, allow_nan=False, indent=2))
     except (OSError, ValueError, KeyError, TypeError, zlib.error) as error:
         parser.exit(1, f'{error}\n')

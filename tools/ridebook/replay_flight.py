@@ -12,6 +12,7 @@ import tempfile
 import zlib
 
 from decode_flight import ROW, slots
+from utc_windows import excluded, parse_with_windows
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ('book_flash.bin', 'travel.bin', 'year.bin')
@@ -92,15 +93,50 @@ def summarize(report, data):
     return report
 
 
-def run(capture, firmware, assets, energy=False):
+def train_segments(data, windows):
+    """Split even a GPS outage that spans an entire omitted interval."""
+    if not windows:
+        yield data
+        return
+    part = bytearray()
+    section = None
+    for i, row in enumerate(slots(data)):
+        # Only these three kinds supply dated input to the forecast. Other
+        # records can hold private payload bytes in the UTC field.
+        if row and row.kind in (1, 2, 6):
+            ms = row.utc * 1000
+            if not ms or excluded(windows, ms):
+                if section is not None:
+                    yield part
+                part = bytearray()
+                section = None
+                continue
+            index = sum(end <= ms for _, end in windows)
+            if section is not None and index != section:
+                yield part
+                part = bytearray()
+            section = index
+        elif section is None:
+            continue
+        part.extend(data[i * ROW.size:(i + 1) * ROW.size])
+    if section is not None:
+        yield part
+
+
+def run(capture, firmware, assets, energy=False, windows=()):
     data = capture.read_bytes()
     blobs = verify(firmware.read_bytes(), data, assets, ENERGY_ASSETS if energy else ASSETS)
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
         # Use the same verified bytes for the scorer. The output only contains aggregate results.
-        copy = work / 'checked.ride'
-        copy.write_bytes(data)
-        copy.chmod(0o600)
+        copies = []
+        for i, part in enumerate(train_segments(data, windows)):
+            copy = work / f'checked-{i}.ride'
+            copy.write_bytes(part)
+            copy.chmod(0o600)
+            copies.append(copy)
+        if not copies:
+            raise ValueError('the exclusions cover the recording')
         for name, blob in blobs.items():
             (work / name).write_bytes(blob)
         obj, exe = work / 'book.o', work / 'flight-mask'
@@ -110,8 +146,8 @@ def run(capture, firmware, assets, energy=False):
                         '-Itests/atlas_fake', '-Itests/h752_fake', source, obj,
                         '-Wl,-z,noexecstack', '-lz', '-o', exe], cwd=ROOT, check=True)
         if energy:
-            return summarize(json.loads(subprocess.check_output([exe, copy], cwd=work)), data)
-        return json.loads(subprocess.check_output([exe, work / 'travel.bin', work / 'year.bin', copy]))
+            return summarize(json.loads(subprocess.check_output([exe, *copies], cwd=work)), data)
+        return json.loads(subprocess.check_output([exe, work / 'travel.bin', work / 'year.bin', *copies]))
 
 
 if __name__ == '__main__':
@@ -120,9 +156,9 @@ if __name__ == '__main__':
     p.add_argument('--firmware', required=True, type=Path, help='archived firmware.bin for this ride')
     p.add_argument('--assets', type=Path, default=ROOT / 'firmware/atlas_pro', help='directory of matching map and timetable assets')
     p.add_argument('--energy', action='store_true', help='score 2D forecast distributions on GPS returns and fixed masks')
-    args = p.parse_args()
+    args = parse_with_windows(p)
     try:
-        result = run(args.capture, args.firmware, args.assets.resolve(), args.energy)
+        result = run(args.capture, args.firmware, args.assets.resolve(), args.energy, args.exclude_utc)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         p.exit(2, f'{exc}\n')
     print(json.dumps(result, indent=2, allow_nan=False))

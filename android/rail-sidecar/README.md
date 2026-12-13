@@ -38,6 +38,10 @@ python3 tools/ridebook/phone_gnss.py /private/rail-trip.jsonl.gz \
   --ride /private/trip.ride --epochs /private/trip.phone-epochs.jsonl
 ```
 
+Use `--exclude-utc START END` for a walk or a transfer. For example, `--exclude-utc 2026-01-02T10:00:00Z 2026-01-02T10:15:00Z` removes 15 minutes. The first second at END stays in the test. You can use local times with offsets such as `+01:00`. Repeat the option for each break.
+
+Use the same intervals with `phone_gnss.py`, `phone_lnav.py` and `replay_flight.py`. The phone tools omit the specified times from position comparisons, range tests and exported epochs. The recording health counts cover the full session. The badge replay verifies the original recording and starts a fresh forecast after each break. Keep both original recordings.
+
 For `--ride`, you can also supply one session folder with `.RID` files from the SD card. The terminal report contains counts and statistics. The optional `--epochs` file contains private measurements. The reader creates a new file for each export.
 
 **Check these results:**

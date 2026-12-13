@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
+from argparse import ArgumentTypeError
 import gzip
 from io import BytesIO, StringIO
 import json
@@ -13,6 +14,8 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import ROW, FIELDS, Reading
+from replay_flight import train_segments
+from utc_windows import instant
 from phone_gnss import compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS
 
 CLOCK = dict(timeNs=10000007, fullBiasNs=-2400 * WEEK_NS, biasNs=.25,
@@ -65,6 +68,40 @@ class Sidecar(unittest.TestCase):
             self.assertEqual(interrupted['distinct_epochs'], 10)
             if seconds >= 3600:
                 print(f'{seconds} seconds: {finished.stat().st_size} compressed bytes')
+
+    def test_private_break(self):
+        self.assertEqual(instant('2026-03-20T08:30:00+01:00'), instant('2026-03-20T07:30:00Z'))
+        for invalid in ('time', '2026-03-20T08:30:00', '2026-03-20T08:30:00.5Z'):
+            with self.assertRaises(ArgumentTypeError):
+                instant(invalid)
+        events = [START]
+        for s in range(3):
+            events += [dict(type='fix', bootNs=s*10**9, mock=False, utcMs=UTC+1000*s,
+                            elapsedNs=CLOCK['elapsedNs']+s*10**9),
+                       dict(RAW, bootNs=s*10**9,
+                            signals=[dict(m, txNs=(m['txNs']+s*10**9) % WEEK_NS) for m in RAW['signals']],
+                            clock=dict(CLOCK, timeNs=CLOCK['timeNs']+s*10**9,
+                                       elapsedNs=CLOCK['elapsedNs']+s*10**9))]
+        out = StringIO()
+        stats, fixes, times, pairs = read_session(BytesIO(block(*events, STOP)), epochs=out,
+                                                 windows=[(UTC+1000, UTC+2000)])
+        self.assertEqual(stats['omitted_raw_epochs'], 1)
+        for group in (fixes, times, pairs, [json.loads(v)['utcMs'] for v in out.getvalue().splitlines()]):
+            self.assertEqual(set(group), {UTC, UTC+2000})
+
+    def test_no_training_across_break(self):
+        a, b = slot(100), slot(110)
+        windows = [(103000, 106000)]
+        samples = {102000, 103000, 105999, 106000}
+        result = compare(a+b, {}, samples, samples, windows)
+        self.assertEqual(result['badge_outage_s'], 6)
+        self.assertEqual(result['gps_l1_pair_s'], 2)
+        for mid in (b'', slot(103, 1) + slot(104, 6), (slot(103) + slot(103, 8))*500):
+            data = a+mid+b
+            self.assertEqual(list(train_segments(data, windows)), [a, b])
+            self.assertEqual(list(train_segments(data, [])), [data])
+        self.assertEqual(list(train_segments(slot(103, 1), windows)), [])
+        self.assertEqual(list(train_segments(slot(106, 1), windows)), [slot(106, 1)])
 
     def test_integer_week_rollover_and_fractional_bias(self):
         a, b = gps_l1(RAW)

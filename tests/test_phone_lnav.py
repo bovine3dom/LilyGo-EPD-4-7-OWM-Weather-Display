@@ -8,9 +8,10 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
-from phone_lnav import Orbit, TrackTrial, ecef, orbits, unpack, week_delta
+from phone_lnav import Orbit, TrackTrial, ecef, orbits, report, unpack, week_delta
 from range_factor import C, geometric
 
 WEEK = 2400
@@ -44,6 +45,15 @@ def message(sub, issue=7, invert=True):
 
 
 class Broadcast(unittest.TestCase):
+    def test_omit_break_from_ranges_and_reference(self):
+        obs = [(30, 1, 20000000, (19000000, 0, 0)), (30, 2, 20000000, (0, 19000000, 0))]
+        with patch('phone_lnav.orbits', return_value={}), \
+                patch('phone_lnav.reference', return_value={1999: (0, 0, 0)}), \
+                patch('phone_lnav.epochs', return_value=[(1999, obs), (2000, obs), (None, obs)]):
+            r = report(None, windows=[(1000, 2000)])
+            self.assertEqual(r['epochs_with_geometry_pair'], 1)
+            self.assertEqual(r['clock_removed_rms_at_phone_fix_m']['n'], 0)
+
     def test_polarity_pad_and_health(self):
         for sub in (1, 2, 3):
             for inv in (False, True):

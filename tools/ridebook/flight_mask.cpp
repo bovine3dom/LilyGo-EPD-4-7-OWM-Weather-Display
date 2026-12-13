@@ -13,12 +13,15 @@ static void stats(const char* key,std::vector<float>& values){
         <<",\"p95\":"<<values[(95*n+99)/100-1]<<'}';
 }
 int main(int argc,char** argv){
-    if(argc!=4){std::cerr<<"Usage: flight-mask travel.bin year.bin capture.ride\n";return 2;}
-    auto travel=bytes(argv[1]),year=bytes(argv[2]);badge::FieldTrips lines;badge::Book book;std::ifstream in(argv[3],std::ios::binary);
-    if(!in || !book.begin() || !lines.begin(travel.data(),travel.size())){std::cerr<<"Map or input unavailable.\n";return 2;}
+    if(argc<4){std::cerr<<"Usage: flight-mask travel.bin year.bin capture.ride\n";return 2;}
+    auto travel=bytes(argv[1]),year=bytes(argv[2]);badge::FieldTrips lines;badge::Book book;
+    if(!book.begin() || !lines.begin(travel.data(),travel.size())){std::cerr<<"Map or input unavailable.\n";return 2;}
     Maps maps(lines,book,year.data(),year.size());if(!maps.table(-1)){std::cerr<<"Pilot timetable unavailable.\n";return 2;}
     Replay replay(maps);
-    if(!replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
+    for(int i=3;i<argc;++i){
+        std::ifstream in(argv[i],std::ios::binary);
+        if(!in || !replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
+    }
     std::cout<<"{\"dated_raw_fixes\":"<<replay.fixes<<",\"damaged_slots\":"<<replay.damaged<<",\"horizons\":[";
     for(unsigned j=0;j<Replay::H.size();++j){auto& s=replay.scores[j];if(j)std::cout<<',';
         std::cout<<"{\"seconds\":"<<Replay::H[j]<<",\"starts\":"<<s.starts<<",\"returns\":"<<s.returns<<",\"missed_target\":"<<s.missing
