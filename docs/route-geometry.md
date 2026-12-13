@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Follow a dated train between stations
 
-[Europe edition 13](europe-badge.md) keeps up to eight legs of a selected or unique planet train in PSRAM. The reader checks file identities, call times and point order. Each path can use up to 4,097 vertices. The window ends at a passenger stop. A second independent fork, missing data or the vertex limit can shorten the window. A later measured station call can load the next window.
+[Europe edition 14](europe-badge.md) keeps up to 47 legs of a selected or unique planet train in PSRAM. The reader checks file identities, call times and point order. Each path can use up to 4,097 vertices. The window ends at a passenger stop. On a loop the reader compares the possible passage times for the same GPS position. It keeps the previous anchor when several passages remain likely. A second independent fork, missing data or the vertex limit can shorten the window. A later measured station call can load the next window.
 
 ## Fill gaps with the railway graph
 

@@ -1,51 +1,66 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Use the European atlas on the H752-01
 
-The build host has **edition 13**. Its 103 objects use **2,910,223,475 bytes (2.71 GiB)**. The European window includes Britain and Ireland. The badge uses the files offline. Keep the files on the build host until the rider confirms an unmetered link.
+The build host has **edition 14**. Its 104 objects use **2,911,035,542 bytes (2.71 GiB)**. The European window includes Britain and Ireland. The badge uses the files offline. Keep the files on the build host until the rider confirms an unmetered link.
 
 ## What the badge can use
 
-- The flash map and the 25 field timetables supply the Swiss and Riviera routes. The Walensee replay uses the same [train estimator](rail-fusion.md) as a live ride.
-- Beyond the field routes, the card supplies [railways](europe-rail-map.md), [terrain](europe-terrain.md), [water and names](europe-scenery.md) and [station times](station-card.md). The reader loads a small rail graph around each part of the journey. It can move the marker on this graph during short GPS gaps.
-- The station search uses dated GPS measurements. When a trip starts on the flash map, the badge retains measured stops in RAM. The first card lookup can use the departure from the flash map. After eight seconds of stillness, it looks for stations within 450 m. It distinguishes an observed arrival from a first fix on the platform. Slow departures require [measured displacement](station-card.md#how-a-lookup-works). **Trip details** shows measured dwell. A plus sign identifies a partial observation. Sleep and GPS gaps add zero measured dwell.
+- Build `h752_europe` for the SD card. This image has the display resources, the zone tree and the Walensee GPS trace in flash. The trace and a live ride use the same maps and [train estimator](rail-fusion.md).
+- For all regions, including Switzerland and the Riviera, the card supplies [railways](europe-rail-map.md), [terrain](europe-terrain.md), [water and names](europe-scenery.md) and [station times](station-card.md). The reader loads a small rail graph around each part of the journey. It can move the marker on this graph during short GPS gaps.
+- The automatic station search uses dated GPS measurements. The badge retains measured stops in RAM. After eight seconds of stillness, it looks for stations within 450 m. It distinguishes an observed arrival from a first fix on the platform. Slow departures require [measured displacement](station-card.md#how-a-lookup-works). **Trip details** shows measured dwell. A plus sign identifies a partial observation. Sleep and GPS gaps add zero measured dwell.
 - The matcher keeps the first and the three most recent visits. It checks trains from five minutes early to one hour late. At the first platform, it updates the search every two minutes while the receiver measures a standstill. The list stays steady while the picker is open. The delay appears after a measured arrival, departure or passage. Tap the map footer to review the matches. Use **More matches** for the next group. A GPS gap preserves the results. At a transfer, use **Reset trip**. The saved ride summary can keep the selected or unique train name. The detailed card stop list lasts for the current ride.
-- A single match or a rider selection can load a [directed path](route-geometry.md) from the dated planet table. This table has geometry for 99.26% of its legs. For inferred paths the router checks the approach and the exit at a station. The reader keeps up to eight successive legs and 48 recent receiver measurements. You can select a train during a GPS gap.
-- Flash and SD calls feed the same `RailFusion` estimator. The first usable measurement can locate the train on its route. The marker, probability band, speed, next call and estimated delay use that result. The `~` sign identifies a forecast. Each path includes the running profile, braking and station waits. The marker can pass several stations during a GPS gap.
-- Routed OSM paths include tunnel boundaries and available speed limits. Publisher curves supply geometry. The regional supplements supply station times. Platform tracks and terrain shadow observations use the field indexes in flash.
+- A single match or a rider selection can load a [directed path](route-geometry.md) from the dated planet table. This table has geometry for 99.26% of its legs. For inferred paths the router checks the approach and the exit at a station. The reader keeps up to 48 calls and 48 recent receiver measurements. A break in the geometry, a second fork or the vertex limit can shorten the route. A later measured station can start a new section. You can select a train during a GPS gap.
+- Both timetable formats feed the same `RailFusion` estimator. For missing dwell times it reserves up to 30 seconds before departure. It keeps the published times for the picker. The first usable measurement can locate the train on its route. The marker, probability band, speed, next call and estimated delay use that result. The `~` sign identifies a forecast. Each path includes the running profile, braking and station waits. The marker can pass several stations during a GPS gap.
+- Routed OSM paths include tunnel boundaries and available speed limits. Publisher curves supply geometry. The regional supplements supply station times. The endurance timer uses the active route, tunnel cover and next stop.
 
 The [dated planet file](planet-rail.md) spans 15 October 2026 to 14 October 2027. [Coverage varies by operator and date](europe-rail-map.md#what-fits). The British, Irish and Italian supplements can supply a supported recurring weekday pattern. The display marks these results **Usual**. The map stays available after the timetable dates.
 
+### Start a trip before the first fix
+
+1. Tap the map footer. Select **From / To**.
+2. Select **Previous**, **Here** or **Next**. Enter the station name. Select a delay if necessary. The initial setting is **0m**.
+3. Select the station. If the badge requests the time, enter the date and local time at the station.
+4. Type a destination or select **Any stop**. Select the train. The selection fixes its identity until you clear it or reset the trip.
+
+The keyboard covers 52,477 station IDs from five tables. It loads a 1,379,546-byte dictionary in PSRAM for the search. It uses 37,917 groups of names and locations. A station search checks the area within 450 m across all sources. The destination list includes names near an onward call. This lets you type a local name for a foreign operator's stop. Typing uses RAM. A departure search can use several card sessions. The list shows up to 30 choices.
+
+**Here** records the observation time when you select the station. The running spread grows with travel time. A wait before departure adds zero running variance. A fresh fix can locate the platform. The next measurement can narrow the spread. Only measured visits add to the dwell log.
+
 ### Read cross-border times
 
-The clock runs in UTC. The map shows local time for the last confirmed zone. Two distinct GPS epochs in a new zone within ten seconds confirm a change. During a GPS gap the clock retains the previous zone. The picker uses each station's local time, including the date of the call. A selected service keeps its original day across midnight. A later stop on that service can restore the next call after an unrelated observation.
+The clock runs in UTC. Two distinct GPS epochs in a new zone within ten seconds confirm a change. In a GPS gap, the clock can follow the selected route. Every 15 seconds it samples the map probability cells. It changes the display offset when at least 97.5% of the weight agrees with the marker offset. The GPS zone and UTC clock keep their measured values. The picker uses each station's local time, including the date of the call. A selected service keeps its original day across midnight. A later stop on that service can restore the next call after an unrelated observation.
 
 ### Check operator coverage
 
 The [card audit](planet-rail.md#european-station-file) compares every run with the regional export. The [Riviera test](../tests/check_riviera_coverage.py) also checks an independent publisher. On 13 December 2026, the planet file supplied seven of the 14 direct Genova Piazza Principe–Ventimiglia trains. IC 518 had a five-minute difference. The [Trenitalia file](../examples/field-atlas/europe/trenitalia.md) supplied all 14 with matching endpoint times. It adds 7,827,456 bytes and covers 15,704 run records with 191,501 calls.
 
-The badge first checks the planet table. The rank score adds the absolute time differences and twice the changes in those differences, in seconds. A score above 900 or an empty result starts a check of the regional timetables. The best table supplies the list. This policy can hide a regional option while another planet service still fits. The [field picker](offline-rides.md#choose-a-train-before-the-first-fix) covers the dated Swiss and Riviera sections. It includes all 14 direct trains in flash.
+The badge first checks the planet table. The rank score adds the absolute time differences and twice the changes in those differences, in seconds. A score above 900 or an empty result starts a check of the regional timetables. The best table supplies the list. This policy can hide a regional option while another planet service still fits. The **From / To** search checks all five tables together.
+
+### Retirement checks
+
+Keep the `h752_gnss` image for comparison until the badge passes the physical checks. The prototype still supplies reference data for platform tracks, rail elevation, terrain shadows and single-track traffic. The European card needs equivalent layers and live checks for those features. The regional timetable supplements currently give times and names. The dated planet table supplies the paths.
 
 ## Install after the unmetered transfer
 
 1. Save the current trip if you want its summary. Put the badge to sleep. Use a reader to copy `FIELDLOG` to private storage. Keep the original FAT32 filesystem. Allow **3 GiB free** for a first install.
-2. Copy the complete `~/.cache/lily-field-atlas/europe-ride/edition13-ready/` directory from the build host to the computer with the reader. A portable drive also works. The directory includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. The source edition digest is `7a4bf431341368ef6df5cd997b3d933ab7bba2399b9eb9cdeb609135c1194134`.
-3. Go to the local `edition13-ready/` directory. Set `CARD` to the actual mount point. Use Python 3.11 or later. Check the files and plan the copy.
+2. Copy the complete `~/.cache/lily-field-atlas/europe-ride/edition14-board/` directory from the build host to the computer with the reader. A portable drive also works. The directory includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. The source edition digest is `55ed1c542d09f76b49affd274638adbef0c9532a6de8e00750a4b73eeb3642f7`.
+3. Go to the local `edition14-board/` directory. Set `CARD` to the actual mount point. Use Python 3.11 or later. Check the files and plan the copy.
 
    ```sh
    CARD=/media/card
    sha256sum -c SHA256SUMS
-   python3 card.py from-edition . "$CARD" --generation 13
+   python3 card.py from-edition . "$CARD" --generation 14
    ```
 
 4. Check the destination and the data size. Then install and verify the edition.
 
    ```sh
-   python3 card.py from-edition . "$CARD" --generation 13 --apply
+   python3 card.py from-edition . "$CARD" --generation 14 --apply
    python3 card.py verify "$CARD"
    ```
 
    The installer verifies each changed object before it publishes the new manifest. The destination assigns its own generation. An empty destination starts at 1. The installer preserves previous objects and ride logs. Source notices are under `FIELDATLAS/credits/`.
-5. Eject the card through the operating system. Insert it in the sleeping badge. Use the guarded application-only update for the matching `h752_gnss` image. The partition table, internal ride records, brightness and fine terrain stay in place.
+5. Eject the card through the operating system. Insert it in the sleeping badge. Use the guarded application-only update for the matching `h752_europe` image. Keep the partition table, internal ride records and settings in place.
 
 ## Check the badge at a desk
 
@@ -57,12 +72,15 @@ Check **Trip details**, the picker, BOOT sleep and wake on a real journey. Check
 
 ## Host checks
 
-The host installer copied all 103 objects into a scratch directory. The verification matched every layer. A second install copied zero new objects and preserved the test log. The firmware reader opened the earlier five-table route file and the new seven-table file. It also read destination generation 1.
+The host installer copied all 104 objects into a scratch directory. The verification matched every layer. A second install copied zero new objects and preserved the test log. The firmware reader opened the earlier five-table route file and the new seven-table file. It also read destination generation 1.
 
 The following checks use simulated positions and actual timetables. The host supplies the filesystem and SPI functions. Counts refer to requested object bytes. FAT reads, panel waveforms and the independent ride writer have separate costs.
 
 | Test | Result |
 | --- | --- |
+| Walensee at 40 m per pixel | The SD reader drew 2,343 rail segments, 35 names, 17 summit symbols, 6,474 contour segments and 56 water segments. |
+| From/To, receiver off | The marker reached the last call of 5772, 9015, TL2867, SW1629 and LIX 2930. The test read the position once per minute. Each forecast used the retained route. The measured visit count stayed at zero. |
+| London Waterloo, 10:58 UTC on 16 December | The search read 2,272,280 bytes for 296 departures. Filtering for Portsmouth gave 12 choices. The reader retained all 16 calls of SW1629. |
 | Glenfinnan / Brighton close map | 55,271 / 52,402 bytes on first draw. A repeat and a 300 m pan each used zero further sessions. |
 | ICE 602, Berlin Hbf to Spandau | 12.625 km in 8 minutes. 12,025 position requests, 17 map draws, 6 local graph loads, 9 SD sessions, 594,696 bytes. |
 | ICE 602, middle third of the leg | Five retained calls. The marker followed 160 measured positions. The footer and marker used the same delay. Further SD reads: zero. |
@@ -70,17 +88,17 @@ The following checks use simulated positions and actual timetables. The host sup
 | Chiasso to Como on 13 December | Two observations ranked S10 25117 first at +7 minutes. |
 | Nice to Paris, 15–16 December | Two evening departures and the next morning's arrival matched the same dated run of 5772. |
 | Two paths on 5772 | A shared section kept the initial weights of 84.58% and 15.42%. Two fixes on the second path gave that path 87.5%. The marker and ribbon followed it through a two-minute gap. During a separate gap, the simulated paths reached a separation of 143 km. |
-| Paris to London on 16 December | The picker showed 09:02 and 10:30 in the local times of the stations. The elapsed time was 148 minutes. Service 9015 appeared at delays of 0, 20 and 60 minutes. |
+| Paris to London on 16 December | The picker showed 09:02 and 10:30 in the local times of the stations. The elapsed time was 148 minutes. Service 9015 appeared at delays of 0, 20 and 60 minutes. With the receiver off, the map clock read 10:30 in London. Equal weight in both countries held the previous offset. |
 | Channel crossing | Two simulated fixes near the French end started a 57.4 km forecast. The marker moved each second for 1,578 seconds with the speed profile. The forecast used zero card reads. Actual running time needs field data. |
 | Tunnel evidence | At the predicted exit of the 50.4 km tunnel, one simulated report with zero satellite signals increased the probability of being inside from 49.82% to 87.54%. A repeated read kept the same result. |
-| IR26 storage comparison | The same dated calls, fixes and radio reports gave identical probability cells, speed, delay and station waits in 1,801 frames. The test included runs with and without line speed data. |
+| IR26 storage comparison | The same raw dated calls, fixes and radio reports gave identical probability cells, speed, delay and station waits in 1,801 frames. The test included runs with and without line speed data. |
 | Inferred paths | The reader recovered a simulated +5 minute delay on Marseille–Paris, Paris–London, St Pancras–Farringdon and Waterloo–Woking. The GPS updates used zero additional card reads. |
 | London and Portsmouth on 16 December | TL2867 matched St Pancras and Farringdon. SW1629 matched Waterloo, Guildford, Havant and Portsmouth & Southsea. |
 | York in February 2031 | 30 candidates from the usual weekday timetable. |
 
-The reader reserves up to 32 KiB of small index blocks and 384 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 396 KiB together on the host. The journey retains up to two paths of 4,097 vertices each. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
+The reader reserves up to 32 KiB of small index blocks and 384 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 406 KiB together on the host. The journey retains up to two paths of 4,097 vertices each. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
 
-To build edition 13, follow [the route bake procedure](route-geometry.md#build-the-railway-fallback). To build the input directory from edition 8, use a fresh destination on the same filesystem. The builder links verified source files and adds the timetable directory and stop names. Use the project Python environment with `uconv` on the path. For the host replay, install the OpenSSL and zlib development files.
+For the input to edition 14, build [edition 13](route-geometry.md#build-the-railway-fallback). The first two commands below can recreate the older input from edition 8. Use fresh destinations on the same filesystem. The builder links verified source files and adds the timetable directory and stop names. Use the project Python environment with `uconv` on the path. For the host replay, install the OpenSSL and zlib development files.
 
 ```sh
 D=$HOME/.cache/lily-field-atlas
@@ -91,7 +109,22 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 35 -- \
 sogotf --wait --cpu shared --threads 1 --approx-execution-time 35 -- \
   "$PY" tools/field_atlas/ride_directory.py "$D/europe-ride/card-ready" \
   "$D/europe-ride/rebuilt" --generation 8 --trenitalia "$D/europe-ride/trenitalia.rnc"
-sogotf --wait --cpu shared --threads 1 --approx-execution-time 120 -- \
+```
+
+Add the keyboard to edition 13. Check the SD path with the display resources as the only map input in flash.
+
+```sh
+W=$D/europe-ride
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 20 -- \
+  "$PY" tools/ridebook/boarding_card.py "$W/edition13-ready" "$W/edition14-board" \
+    --generation 13 --ranks "$HOME/projects/departures/make_station_list/friendly_stations_with_distance.json"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 65 -- \
   env PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=$HOME/.cache/ccache \
-  "$PY" tests/check_unified_map.py --europe-edition "$D/europe-ride/rebuilt"
+  "$PY" tests/check_europe_badge.py "$W/edition14-board" --preview-dir "$D/europe-previews"
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 450 -- \
+  env PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=$HOME/.cache/ccache \
+  "$PY" tests/check_unified_map.py --europe-edition "$W/edition14-board"
+sogotf --wait --cpu shared --approx-execution-time 240 -- \
+  env PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=$HOME/.cache/ccache \
+  sh -ec 'pio run -d firmware/atlas_pro -e h752_europe -j "$SOGOTF_THREADS"; python3 tests/check_battery_image.py --env h752_europe'
 ```
