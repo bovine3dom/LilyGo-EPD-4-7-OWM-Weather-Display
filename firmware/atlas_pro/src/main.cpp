@@ -114,6 +114,27 @@ badge::RefreshBudget refresh;h752::BatteryClock batteryClock;h752::BatteryTime b
 bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
 badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop();
 h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
+// Sample map work on the loop core. Keep serial I/O out of the paint path.
+// Microsecond subtraction also works over a timer wrap.
+struct MapCadence {
+    uint32_t samples=0,late=0,longGap=0,worst=0,between=0,model=0,sheet=0,ribbon=0,submit=0,stale=0;
+    uint32_t start=0,end=0;
+    void restart(){start=0;}
+    void begin(){
+        uint32_t now=micros();
+        if(start){
+            uint32_t dt=now-start;late+=dt>=60000;longGap+=dt>=100000;
+            worst=std::max(worst,dt);between=std::max(between,now-end);
+        }
+        ++samples;start=now;
+    }
+    void span(uint32_t& peak,uint32_t from){peak=std::max(peak,uint32_t(micros()-from));}
+    void report(){
+        Serial.printf("MAPTIME core=%u ticks=%u ge60ms=%u ge100ms=%u max_us=%u between_us=%u model_us=%u base_us=%u ribbon_us=%u submit_us=%u resampled=%u\n",
+            unsigned(xPortGetCoreID()),samples,late,longGap,worst,between,model,sheet,ribbon,submit,stale);
+        *this={};
+    }
+} cadence;
 badge::BootTap boot;badge::PanelTouch touch;badge::PanelUI ui(screen,touch);badge::LightLevel light;
 badge::Part annual;
 extern const uint8_t zoneStart[] asm("_binary_zones_flash_bin_start"),zoneEnd[] asm("_binary_zones_flash_bin_end");
@@ -401,6 +422,7 @@ void powerCheck(){
 }
 void toggleReplay(uint32_t now);
 void changedView(){
+    cadence.restart();
     if(view!=View::Endurance)enduranceStop();
     if(view==View::Endurance)detached=false;
     ui.load(true);
@@ -786,7 +808,7 @@ void input(uint32_t now){
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
         case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
-        case 'v':if(!testOwns){storageReport();auto u=ui.timing();
+        case 'v':if(!testOwns){storageReport();cadence.report();auto u=ui.timing();
             Serial.printf("SDUSE atlas=%u atlas_ms=%u bytes=%u hits=%u log=%u log_ms=%u psram_free=%u psram_largest=%u\n",
                 unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
@@ -1095,7 +1117,11 @@ void show(uint32_t now){
         }
         tripDrawAt=now;redraw=false;return;
     }
-    auto solution=positionAt(now);bool waiting=!solution.visible(),gap=now-lastFix>3000,regional=regions.active()>=0;
+    cadence.begin();
+    auto sample=[&](uint32_t at){
+        uint32_t start=micros();auto result=positionAt(at);cadence.span(cadence.model,start);return result;
+    };
+    auto solution=sample(now);bool waiting=!solution.visible(),gap=now-lastFix>3000,regional=regions.active()>=0;
     auto p=solution.pose;auto loc=solution.loc;auto model=solution.train.point;
     bool cardTimes=europeanTimes();unsigned cardRevision=cardTimes?cardRide->revision+1:0;
     if(redraw || cardRevision!=printedRide || trip.revision!=stripVersion || now-stripAt>=1000){
@@ -1144,7 +1170,7 @@ void show(uint32_t now){
     if(!changed && atPlatform && !chartGesture.moving())changed=labelFrames.touches(badge::markerBox(camera,p.p,10));
     if(changed){
         if(!chartGesture.moving())ui.load(false);
-        uint32_t renderStart=millis();++work.bases;
+        uint32_t baseStart=micros(),renderStart=millis();++work.bases;
         {
             badge::CardInk ink{base,{faces[0],faces[1],faces[2]}};uint32_t started=millis();
             bool fast=manual && chartGesture.moving();sdTerrain.beginFrame();
@@ -1175,7 +1201,17 @@ void show(uint32_t now){
         if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(view==View::Endurance)book.flag(base,ecoActive?"BOOT: live map":h752::supply(battery)==h752::Supply::Usb?"Unplug to nap":"Endurance map");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
         current=0;redraw=false;
         Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
-            displayed.scale,(unsigned long)screen.framesCompleted());}
+            displayed.scale,(unsigned long)screen.framesCompleted());
+        cadence.span(cadence.sheet,baseStart);
+        // A slow redraw can leave the marker seconds behind its clock.
+        // Query the law again for both layers before publishing the page.
+        uint32_t painted=millis();
+        if(!waiting && !manual && painted-now>=40){
+            ++cadence.stale;now=painted;solution=sample(now);waiting=!solution.visible();
+            p=solution.pose;loc=solution.loc;model=solution.train.point;gap=now-lastFix>3000;
+            if(waiting)redraw=true;
+        }
+    }
     // The marker restores the most recent probability layer, even between density updates.
     // Keep the cartography intact for browsing and for the next update.
     int rows=badge::MapRows-(twoRows?badge::TripRows:0);
@@ -1188,8 +1224,10 @@ void show(uint32_t now){
         if(refreshBand){
             densityAt=now;bandX=px;bandY=py;bandFix=lastFix;bandRevision=trip.revision;
             int line=regions.active();auto& law=*solution.density();
+            uint32_t started=micros();
             unsigned drawn=badge::drawRibbon(frame,base,displayed,labelFrames,manual,rows,
                 law,lineLength(line),[&](float s){return linePose(line,s,1,0,field::Coasting);},&solution.axes);
+            cadence.span(cadence.ribbon,started);
             if(changed)Serial.printf("BELIEF map paths=%u strokes=%u source=%s\n",law.n,drawn,solution.source);
         }
         marker=new(markerMem) field::Marker(refreshBand?frame:base,frame,rows,540);
@@ -1225,7 +1263,10 @@ void show(uint32_t now){
     bool serviceChanged=twoRows && strcmp(tripLine,paintedTrip)!=0;
     if(serviceChanged){badge::clearTripStrip(frame);badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         badge::paintTripLine(ink,tripLine);strcpy(paintedTrip,tripLine);}
-    if(changed || refreshBand || moved || status || clockChanged || heightChanged || serviceChanged)present(now);
+    if(changed || refreshBand || moved || status || clockChanged || heightChanged || serviceChanged){
+        uint32_t submit=micros();present(now);cadence.span(cadence.submit,submit);
+    }
+    cadence.end=micros();
 }
 #include "endurance_device.inc"
 #ifdef H752_GNSS_LAB
