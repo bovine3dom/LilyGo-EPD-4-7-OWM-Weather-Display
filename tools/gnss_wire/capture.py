@@ -177,6 +177,58 @@ def acquisition_log(path):
                 for line in lines:yield t,line.rstrip(b'\r').decode('ascii','replace')
         return acquiring(rows(),end)
 
+RIDE_MAGIC=b'H752RID1'
+
+def receive_rides(port, folder, deadline):
+    """Save each checked file on the attached laptop. Bound RAM and time separately."""
+    import zlib
+    def take(n):
+        buf=bytearray()
+        while len(buf)<n:
+            if time.monotonic()>=deadline:raise TimeoutError('ride USB read')
+            buf+=port.read(min(8192,n-len(buf)))
+        return buf
+    prefix=bytearray()
+    while not prefix.endswith(RIDE_MAGIC):
+        if len(prefix)>=4096:raise ValueError('ride stream marker')
+        prefix+=take(1)
+    sessions={}
+    while True:
+        boot,part,size=struct.unpack('<III',take(12))
+        if not boot:
+            if part or size:raise ValueError(f'card probe failed at step {size}')
+            if not sessions:raise ValueError('requested ride sessions absent')
+            return {'sessions':sessions}
+        name=f'{boot:08x}'
+        info=sessions.setdefault(name,dict(segments=0,rows=0))
+        if len(sessions)>2 or part!=info['segments']+1 or part>4 or not 0<size<=1048576 or size%80:
+            raise ValueError('ride stream boundary')
+        rows=take(size)
+        for i in range(0,size,80):
+            if (struct.unpack_from('<II',rows,i)!=(0x31474c52,boot) or
+                zlib.crc32(rows[i:i+76])!=struct.unpack_from('<I',rows,i+76)[0]):
+                raise ValueError(f'ride identity or CRC in {name} part {part} slot {i//80}')
+        dest=folder/name;dest.mkdir(exist_ok=True)
+        with (dest/f'{part:08X}.RID').open('xb') as f:f.write(rows)
+        info['segments']+=1
+        info['rows']+=size//80
+
+
+def read_crash(folder,port):
+    """Check the badge layout before copying the fixed 64 KiB panic partition."""
+    def read(address,size,name):
+        dest=folder/name
+        sp.run(['esptool','--chip','esp32s3','--port',port,'--baud','921600',
+                '--before','default-reset','--after','no-reset','read-flash',
+                hex(address),str(size),dest],check=True,timeout=24)
+        if dest.stat().st_size!=size:raise ValueError('short partition read')
+        return dest.read_bytes()
+    table=read(0x8000,0xc00,'layout.bin')
+    if hashlib.sha256(table).hexdigest()!='bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce':
+        raise ValueError('ride partition map')
+    read(0xff0000,65536,'private.core')
+
+
 def run(folder,sha):
     import serial
     import esptool
@@ -195,9 +247,15 @@ def run(folder,sha):
     def esp(after,*args):sp.run(['esptool','--chip','esp32s3','--port',port,'--before','default-reset','--after',after,'--no-stub',*args],check=True,timeout=22)
     try:
         sp.run(['systemctl','--user','stop',unit],check=True,timeout=15)
+        rides=RIDE_MAGIC in raw
+        if rides:read_crash(folder,port)
         s=serial.Serial(port=None,baudrate=115200,timeout=.25,exclusive=True);s.dtr=False;s.rts=False;s.port=port
         with s:
             link=ESP32S3ROM(s);link.connect(attempts=3);esptool.load_ram(link,raw);s.timeout=.25
+            if rides:
+                summary=receive_rides(s,folder,time.monotonic()+88)
+                (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+                return
             end=time.monotonic()+84;b=bytearray();prefix=bytearray()
             while time.monotonic()<end:
                 b+=s.read(4096);ix=b.find(MAGIC)

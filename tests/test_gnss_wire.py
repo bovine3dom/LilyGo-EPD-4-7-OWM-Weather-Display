@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import io
 import struct
 import sys
+import tempfile
+import time
+import zlib
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/gnss_wire'))
@@ -13,6 +17,25 @@ def wire(raw,phases,rev=b'1'):
     return c.MAGIC+rev+struct.pack('<'+'I'*(len(phases)+4),len(raw),0,0,0,*phases)+raw+c.END
 
 class Wire(unittest.TestCase):
+    def test_read_only_session_export(self):
+        boot=0x8f996af5
+        row=struct.pack('<II68x',0x31474c52,boot)
+        row+=struct.pack('<I',zlib.crc32(row))
+        header=struct.pack('<III',boot,1,len(row))
+        def receive(folder,body):
+            s=io.BytesIO(b'rom'+c.RIDE_MAGIC+body+bytes(12))
+            return c.receive_rides(s,folder,time.monotonic()+1)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for bad in (header+row[:-1]+bytes([row[-1]^1]),struct.pack('<III',boot+1,1,80)+row,
+                        struct.pack('<III',boot,2,80)+row,struct.pack('<III',0,0,4),b''):
+                with self.assertRaises(ValueError):receive(root,bad)
+            self.assertFalse(list(root.iterdir()))
+            summary=receive(root,header+row)
+            self.assertEqual(summary,{'sessions':{'8f996af5':{'segments':1,'rows':1}}})
+            self.assertEqual((root/'8f996af5'/'00000001.RID').read_bytes(),row)
+            with self.assertRaises(FileExistsError):receive(root,header+row)
+
     def test_fragment_and_late(self):
         d=bytearray(16+64);struct.pack_into('<dhbBB',d,0,1234.5,2300,18,2,1)
         for k,r,sv,flags in [(0,22890001.75,18,1),(1,22812345.0,12,0)]:
