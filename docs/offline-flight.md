@@ -85,6 +85,22 @@ The report gives estimated time with a fix and the number of lock changes. It us
 
 Use `raw_displacement_m` to check how the GPS error changes with time. For each fix, the report finds the nearest sample to 5, 30, 120 and 600 seconds later. The tolerances are 2, 3, 5 and 10 seconds. A reported loss of lock or a gap of more than 16 seconds between fixes ends the sequence. Small changes over five seconds and large changes over ten minutes can indicate a shared bias in successive fixes. Pairs can overlap.
 
+### Stationary results, 13 December 2026
+
+The laptop read two SD sessions from app `6aa7df0`. All 15,542 records before the [restart](field-power.md#restart-during-the-stationary-test-13-december-2026) and 5,520 after it passed their CRC checks. The rider reported a nearly stationary badge until about 08:00 CET. The first interval was set before the test.
+
+| CET | Receiver coverage | Reports with a fix | Median scatter | 95th percentile | Peak speed | Recorded departures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 00:38–04:38 | 99.98% | 1,440 / 1,440 | 72.84 m | 382.47 m | 2.5 m/s | 4 |
+| 04:38–restart | 99.78% | 498 / 498 | 14.00 m | 74.09 m | 2.4 m/s | 6 |
+| Restart–08:00 | 99.91% | 713 / 713 | 25.61 m | 178.64 m | 2.1 m/s | 3 |
+
+Each row uses its own median position. The receiver reported a fix throughout the sampled intervals. Automatic train confirmations, sleep events and battery-only intervals each totalled zero.
+
+In the first interval the badge estimated a median position error of 5 m from HDOP. The 4,800 positions moved as much as 929 m from their median. The median distance between fixes grew from 1.41 m at five seconds to 5.83 m at 30 seconds, 22.85 m at two minutes and 78.16 m at ten minutes. Successive fixes can share a large error.
+
+In one sequence, 20 samples over 57 seconds had the same position to the nearest metre and speed to the nearest 0.1 m/s. The receiver clock advanced. The speed was 1.9 m/s. The old recorder accepted two readings at this speed as a departure. The [new motion check](offline-rides.md) uses position change for slow starts. The [receiver replay](../tests/test_field_stops.cpp) checks a repeated point, a jump, high position error and a slow train. The original log sampled about one fix in three. Use the extra type 1 rows in a new recording to check each decision.
+
 ## Export after the ride
 
 For an SD export, put the badge to sleep before you remove the card. Use a card reader to copy `FIELDLOG` to private storage. Run the [card collector](../tools/ridebook/card_ride.py) on a session folder in the copy. It checks record CRCs, marks torn records and creates a new private file.

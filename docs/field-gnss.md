@@ -135,6 +135,8 @@ The [comparison](../tools/ridebook/channel_residuals.py) pairs each channel list
 
 The 8,901-slot recording collected on 12 December gave **107 GPS pair comparisons** with a held position. All 107 differences stayed exactly the same. In 73 comparisons the previous difference exceeded 0.1 m in magnitude. In 102 comparisons at least one signal level changed. Pairs can share observations. In the input-position state all 48 eligible GPS residuals were zero. In the 3D state all 25 were nonzero. These results support a frozen diagnostic during acquisition. Keep the residuals out of the position update. The [Engelberg replay](gnss-acquisition.md#engelberg-field-check-12-december-2026) tests how useful fresh numeric ranges could be.
 
+The [stationary test on 13 December](offline-flight.md#stationary-results-13-december-2026) added 200 GPS and 197 GLONASS channel reports across the three intervals. All matched 3D solutions. The decoder found zero numeric GPS ranges. In the first four hours the GPS reports contained 715 channels with measurement and orbit flags. The receiver used 704 of these. Eleven channels reported zero residuals. Use the channel reports to check acquisition and the signal environment.
+
 ## Compare the same trip
 
 Run the [portal tool](../tools/ridebook/tunnel_windows.py) with the files already in the repository. Example for the public southbound mountain service:

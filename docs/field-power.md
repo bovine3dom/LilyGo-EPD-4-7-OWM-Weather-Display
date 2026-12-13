@@ -92,6 +92,14 @@ On standby build `06c804f`, the gauge fell from 454 to 352 mAh in 9,056.68 s of 
 
 All three sleep readings (4, 122.2 and 40.5 mA) measure the complete badge under different conditions. For a comparison, use the same firmware, battery range and sleep duration. First measure BOOT sleep after a verified card write. Then repeat with the card removed before startup. Check the pre-restore current and expander bits in both logs. Use a meter to check the panel supply.
 
+## Restart during the stationary test, 13 December 2026
+
+At about 06:01:13 CET the badge restarted on USB power. The [stationary recording](offline-flight.md#stationary-results-13-december-2026) spans both boots. Reset code 4 identified a panic. The 17,572-byte core dump passed its CRC check. The ELF prefix in the log agreed with the installed application. The symbol rebuild from `6aa7df0` had the same code addresses and sizes. One code byte differed in the boarding screen.
+
+The main task failed the mutex owner check in `xQueueGenericSend` at `queue.c:832`. The call path was `powerCheck → h752::sample → readReg → TwoWire::beginTransmission`. At the same instant, the display task was in `i2c_master_cmd_begin` during `pcaReadReg` for panel power. Both paths used the same [Arduino Wire object](https://github.com/espressif/arduino-esp32/blob/2.0.14/libraries/Wire/src/Wire.cpp#L409). The main task tried to release a mutex that another task held.
+
+The [power driver](../firmware/common/h752_charge.h) now uses the ESP32 I²C bus lock and private buffers. A register read uses one combined write and read. The driver checks the result and byte count. Panel control keeps its own Wire transaction state. To check a build on USB, compare successive `CHARGE`, `RF` and `POWER` rows. Check the voltage, battery percentage, panel frame counter and uptime. Use another long run to measure reliability.
+
 ## Measure card activity on a ride
 
 The [H752-01 schematic, sheet 2](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf) connects the card socket to VDD3V3. The processor uses the same rail. Firmware can deselect the card, stop SPI and group accesses. Supply isolation requires a hardware change. The 122.2 mA reading above applies to the complete sleeping badge. The isolated card current is unknown.
