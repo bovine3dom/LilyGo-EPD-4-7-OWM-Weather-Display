@@ -57,7 +57,22 @@ The first pass uses GPS L1 only. It requires code lock, known or decoded time of
 
 Use the same badge predictions for each replay. Compare three cases: badge alone, badge with phone fixes, and badge with raw ranges. For the range replay, obtain satellite positions and clock corrections for the time of transmission. Apply propagation corrections. Use the [range factor](../../tools/ridebook/range_factor.py) to remove the common receiver clock error and score the rail positions once per observation. Test on held-out badge fixes after gaps and on marked events. Compare along-track error and probability interval coverage. The phone fixes share errors with its raw measurements. Use independent checks for the final score.
 
-The current reader measures availability and position separation. The range replay needs the trip data and satellite geometry. Use the pair count to select intervals for that test.
+### Replay GPS ranges from the phone alone
+
+Run the [broadcast reader](../../tools/ridebook/phone_lnav.py) to check the GPS L1 C/A messages in the recording. The second command also runs a known-line trial. It needs NumPy. Supply the field line name and an approximate constant WGS84 ellipsoid height in metres.
+
+```sh
+python3 tools/ridebook/phone_lnav.py /private/rail-trip.jsonl.gz
+python3 tools/ridebook/phone_lnav.py /private/rail-trip.jsonl.gz --field-line Rigi --height-m 500
+```
+
+The reader uses [Android navigation messages](https://developer.android.com/reference/android/location/GnssNavigationMessage) with a successful parity status. It matches subframes 1, 2 and 3 by satellite and issue number. It checks satellite health, GPS week, clock age and orbit age. It can use messages recorded later in the trip. This measures retrospective availability. A live receiver needs the orbit before it uses the observation.
+
+The calculation follows [IS-GPS-200N](https://www.gps.gov/sites/default/files/2025-07/IS-GPS-200N.pdf), figure 20-1 and tables 20-I to 20-IV. It includes the satellite clock, the relativistic term, the L1 group delay and Earth rotation during signal travel. The residuals include atmospheric delays and reflections. `clock_removed_rms_at_phone_fix_m` describes range consistency at the phone fix.
+
+For each eligible epoch the trial searches the whole line on a 5 m grid. It ranks positions by residual variance after fitting the receiver clock. It tests the two strongest signals, the three strongest and all usable GPS signals with orbits. Signal strength is C/N₀. Each search starts with equal weights along the line. The trial uses the nearest phone fix within 750 ms only to measure disagreement. It projects the fix onto the same line. Vary the assumed height to check sensitivity.
+
+A pair can fit several distant points equally well. The trial reports the single best point to expose large jumps. Keep all supported peaks for a probability update on the badge.
 
 ## File format and privacy
 

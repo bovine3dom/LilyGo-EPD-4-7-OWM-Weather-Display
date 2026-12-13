@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Recover GPS L1 broadcast orbits from a Rail Sidecar log for retrospective checks."""
+import argparse
+from base64 import b64decode
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+import json
+from math import atan2, cos, pi, sin, sqrt
+from pathlib import Path
+import struct
+import zlib
+
+from flight_report import stats
+from phone_gnss import checkpoints, epoch_time, gps_l1, nearest, WEEK_NS
+from range_factor import C, OMEGA, geometric
+
+
+def signed(v, n):
+    return v - (1 << n) if v >> (n - 1) else v
+
+
+def week_delta(t):
+    return (t + 302400) % 604800 - 302400
+
+
+def unpack(row):
+    """Android LNAV: ten MSB-first 30-bit words in 32-bit slots. Use HAL parity status."""
+    if row['messageType'] != 0x101 or row['status'] not in (1, 2) or not 1 <= row['sv'] <= 32:
+        return None
+    data = b64decode(row['data'], validate=True)
+    if len(data) != 40:
+        return None
+    words = struct.unpack('>10I', data)
+    # D30* from the preceding word controls inversion of the next 24 data bits.
+    # Recover the first polarity from the TLM preamble. Ignore the two padding bits.
+    inv = ((words[0] >> 22) & 255) == 0x74
+    w = []
+    for word in words:
+        w.append(((word >> 6) & 0xffffff) ^ (0xffffff if inv else 0))
+        inv = word & 1
+    sub = (w[1] >> 2) & 7
+    if w[0] >> 16 != 0x8b or sub != row['subId'] or sub not in (1, 2, 3) or w[1] & 64:
+        return None
+    if sub == 1 and (w[2] >> 2) & 63:  # SV health
+        return None
+    issue = w[{1: 7, 2: 2, 3: 9}[sub]] >> 16
+    return sub, issue, w
+
+
+@dataclass
+class Orbit:
+    week: int
+    toc: int
+    af0: float
+    af1: float
+    af2: float
+    tgd: float
+    crs: float
+    dn: float
+    m0: float
+    cuc: float
+    eccentricity: float
+    cus: float
+    root_a: float
+    toe: int
+    cic: float
+    node: float
+    cis: float
+    tilt: float
+    crc: float
+    omega: float
+    node_rate: float
+    tilt_rate: float
+
+    @classmethod
+    def from_words(cls, a, b, c):
+        # IS-GPS-200N, figure 20-1 and tables 20-I to 20-III.
+        def pair(w, i):
+            return ((w[i] & 255) << 24) | w[i+1]
+
+        def angle(w, i):
+            return signed(pair(w, i), 32) * pi * 2**-31
+
+        return cls(a[2] >> 14, (a[7] & 65535) * 16,
+                   signed(a[9] >> 2, 22) * 2**-31, signed(a[8] & 65535, 16) * 2**-43,
+                   signed(a[8] >> 16, 8) * 2**-55, signed(a[6] & 255, 8) * 2**-31,
+                   signed(b[2] & 65535, 16) / 32, signed(b[3] >> 8, 16) * pi * 2**-43,
+                   angle(b, 3), signed(b[5] >> 8, 16) * 2**-29, pair(b, 5) * 2**-33,
+                   signed(b[7] >> 8, 16) * 2**-29, pair(b, 7) * 2**-19, (b[9] >> 8) * 16,
+                   signed(c[2] >> 8, 16) * 2**-29, angle(c, 2),
+                   signed(c[4] >> 8, 16) * 2**-29, angle(c, 4),
+                   signed(c[6] >> 8, 16) / 32, angle(c, 6),
+                   signed(c[8], 24) * pi * 2**-43, signed((c[9] >> 2) & 16383, 14) * pi * 2**-43)
+
+    def valid(self, week, tow):
+        # Use the central four-hour fit even if a satellite offers an extended fit.
+        return (week % 1024 == self.week and 0 <= self.eccentricity <= .03
+                and 5000 < self.root_a < 5300 and self.toc < 604800 and self.toe < 604800
+                and max(abs(week_delta(tow-self.toe)), abs(week_delta(tow-self.toc))) <= 7200)
+
+    def transmit(self, sv_time):
+        """Transmit-frame ECEF in metres, and the L1 C/A satellite clock correction in metres."""
+        # IS-GPS-200N §20.3.3.3.3 and table 20-IV. Convert SV time to GPS time.
+        a = self.root_a**2
+        e = self.eccentricity
+        clock = 0
+        for _ in range(2):
+            t = sv_time - clock
+            dt = week_delta(t - self.toc)
+            tk = week_delta(t - self.toe)
+            mean = self.m0 + (sqrt(3.986005e14 / a**3) + self.dn) * tk
+            E = mean
+            for _ in range(4):
+                E += (mean - E + e*sin(E)) / (1 - e*cos(E))
+            clock = (self.af0 + dt*(self.af1 + dt*self.af2) - self.tgd
+                     - 4.442807633e-10 * e * self.root_a * sin(E))
+        phi = atan2(sqrt(1-e*e)*sin(E), cos(E)-e) + self.omega
+        s, c = sin(2*phi), cos(2*phi)
+        u = phi + self.cus*s + self.cuc*c
+        radius = a*(1-e*cos(E)) + self.crs*s + self.crc*c
+        tilt = self.tilt + self.tilt_rate*tk + self.cis*s + self.cic*c
+        node = self.node + (self.node_rate-OMEGA)*tk - OMEGA*self.toe
+        x, y = radius*cos(u), radius*sin(u)
+        xyz = (x*cos(node)-y*cos(tilt)*sin(node), x*sin(node)+y*cos(tilt)*cos(node), y*sin(tilt))
+        return xyz, clock*C
+
+
+def orbits(path):
+    # This is an offline replay. A later broadcast can describe an earlier measurement.
+    parts = defaultdict(dict)
+    out = defaultdict(list)
+    with path.open('rb') as f:
+        for row in checkpoints(f):
+            if not row or row['type'] != 'nav':
+                continue
+            decoded = unpack(row)
+            if not decoded:
+                continue
+            sub, issue, w = decoded
+            bundle = parts[row['sv'], issue]
+            bundle[sub] = row['bootNs'], w
+            if len(bundle) < 3 or max(abs(t-row['bootNs']) for t, _ in bundle.values()) > 7200*10**9:
+                continue
+            ephemeris = Orbit.from_words(*(bundle[i][1] for i in (1, 2, 3)))
+            if ephemeris not in out[row['sv']]:
+                out[row['sv']].append(ephemeris)
+    return out
+
+
+def epochs(path, nav):
+    seen = set()
+    with path.open('rb') as f:
+        for row in checkpoints(f):
+            if not row or row['type'] != 'raw' or not row['signals']:
+                continue
+            clock = row['clock']
+            key = clock['discontinuities'], clock['timeNs']
+            if key in seen or not clock.get('fullBiasNs'):
+                continue
+            seen.add(key)
+            utc, _ = epoch_time(clock, None, None)
+            week = (clock['timeNs'] - clock['fullBiasNs']) // WEEK_NS
+            observations = []
+            for m in gps_l1(row):
+                if m.get('code') != 'C':
+                    continue
+                tow = m['txNs'] / 1e9
+                candidates = [e for e in nav.get(m['sv'], ()) if e.valid(week, tow)]
+                if not candidates:
+                    continue
+                eph = min(candidates, key=lambda e: abs(week_delta(tow-e.toe)))
+                xyz, correction = eph.transmit(tow)
+                observations.append((m['cn0'], m['sv'], m['pseudorange_m'] + correction, xyz))
+            yield utc, sorted(observations, reverse=True)
+
+
+def ecef(lon, lat, height):
+    a, b = lon*pi/180, lat*pi/180
+    e2 = .0066943799901413165
+    n = 6378137 / sqrt(1 - e2*sin(b)**2)
+    return ((n+height)*cos(b)*cos(a), (n+height)*cos(b)*sin(a), ((1-e2)*n+height)*sin(b))
+
+
+def reference(path):
+    with path.open('rb') as f:
+        return {r['utcMs']: ecef(r['lon'], r['lat'], r['ellipsoidM']) for r in checkpoints(f)
+                if r and r['type'] == 'fix' and not r['mock'] and 'ellipsoidM' in r}
+
+
+class TrackTrial:
+    """Search the entire known line. Use phone position only to score the result."""
+    def __init__(self, path, height):
+        import numpy as np
+        self.np = np
+        self.chain = np.arange(0., path.d[-1], 5.)
+        self.track = np.array([ecef(*path.point(s), height) for s in self.chain])
+        self.errors = {'strongest_2': [], 'strongest_3': [], 'all': []}
+        self.height = height
+
+    @classmethod
+    def load(cls, book, name, height):
+        from field_alignment import field_index
+        lines, _ = field_index(book, 0, 0)
+        matches = [p for p in lines if p.title == name]
+        if len(matches) != 1:
+            raise ValueError('supply the exact name of a field line')
+        return cls(matches[0], height)
+
+    def estimate(self, observations):
+        # Observations arrive in decreasing C/N0 order. No schedule, last fix,
+        # previous estimate or phone position restricts the search.
+        np = self.np
+        pr = np.array([m[2] for m in observations])
+        x, y, z = np.array([m[3] for m in observations]).T
+        a, b, c = self.track.T
+        def distance(u, v):
+            return np.sqrt((a[:, None]-u)**2 + (b[:, None]-v)**2 + (c[:, None]-z)**2)
+        theta = distance(x, y) * (OMEGA / C)
+        # Earth rotation during the signal's flight (first-order, <1 mm omitted).
+        residual = pr - distance(x + y*theta, y - x*theta)
+        out = {}
+        for label, n in [('strongest_2', 2), ('strongest_3', 3), ('all', len(observations))]:
+            if len(observations) >= n:
+                # A free receiver clock is the mean residual at each site.
+                out[label] = self.chain[np.argmin(residual[:, :n].var(axis=1))]
+        return out
+
+    def score(self, estimates, reference_xyz):
+        index = ((self.track - reference_xyz)**2).sum(axis=1).argmin()
+        for label, chain in estimates.items():
+            self.errors[label].append(float(abs(chain - self.chain[index])))
+
+    def result(self):
+        return dict(ellipsoid_height_m=self.height, grid_m=5, length_m=int(self.chain[-1]),
+                    along_track_disagreement_m={
+                        label: dict(stats(v), within_100_m=sum(d <= 100 for d in v),
+                                    at_least_1_km=sum(d >= 1000 for d in v))
+                        for label, v in self.errors.items()})
+
+
+def report(path, trial=None):
+    nav = orbits(path)
+    fixes = reference(path)
+    times = sorted(fixes)
+    counts, residuals = Counter(), []
+    for utc, obs in epochs(path, nav):
+        counts[len(obs)] += 1
+        if not utc or len(obs) < 2:
+            continue
+        t = nearest(times, utc)
+        if t is None or abs(t-utc) > 750:
+            continue
+        if trial:
+            trial.score(trial.estimate(obs), fixes[t])
+        delta = [pr - geometric(fixes[t], xyz, 'transmit-ecef') for _, _, pr, xyz in obs]
+        bias = sum(delta)/len(delta)
+        residuals.append(sqrt(sum((v-bias)**2 for v in delta)/len(delta)))
+    result = dict(satellites_with_complete_messages=len(nav), matched_satellites_per_epoch=dict(counts),
+                  epochs_with_geometry_pair=sum(n for k, n in counts.items() if k >= 2),
+                  clock_removed_rms_at_phone_fix_m=stats(residuals))
+    if trial:
+        result['known_line'] = trial.result()
+    return result
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('log', type=Path)
+    parser.add_argument('--field-line', help='known field line for a raw range replay (requires numpy)')
+    parser.add_argument('--height-m', type=float, help='assumed constant WGS84 ellipsoid height')
+    parser.add_argument('--book', type=Path, default=Path(__file__).resolve().parents[2] / 'firmware/atlas_pro/travel.bin')
+    args = parser.parse_args()
+    if bool(args.field_line) != (args.height_m is not None):
+        parser.error('specify --field-line and --height-m together')
+    if args.height_m is not None and not -500 <= args.height_m <= 7000:
+        parser.error('check --height-m')
+    try:
+        trial = TrackTrial.load(args.book, args.field_line, args.height_m) if args.field_line else None
+        print(json.dumps(report(args.log, trial), indent=2, allow_nan=False))
+    except (ImportError, OSError, ValueError, KeyError, TypeError, zlib.error) as error:
+        parser.exit(1, f'{error}\n')

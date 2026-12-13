@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-only
+from base64 import b64encode
+import gzip
+from importlib.util import find_spec
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
+from phone_lnav import Orbit, TrackTrial, ecef, orbits, unpack, week_delta
+from range_factor import C, geometric
+
+WEEK = 2400
+ROOT = 5153
+
+
+def words(sub, issue=7):
+    w = [0x8b0000, sub << 2] + [0]*8
+    if sub == 1:
+        w[2] = (WEEK % 1024) << 14
+        w[6] = 255
+        w[7] = issue << 16
+        w[9] = (-15 & 0x3fffff) << 2
+    if sub == 2:
+        w[2] = issue << 16
+        w[7] = (ROOT << 19) >> 24
+        w[8] = (ROOT << 19) & 0xffffff
+    if sub == 3:
+        w[9] = issue << 16
+    return w
+
+
+def message(sub, issue=7, invert=True):
+    data = []
+    for i, bits in enumerate(words(sub, issue)):
+        value = (bits ^ (0xffffff if invert else 0)) << 6
+        data.append(value | (i % 2) | (3 << 30))
+        invert = i % 2
+    return dict(type='nav', bootNs=sub * 10**9, sv=4, status=1, messageType=257, subId=sub,
+                data=b64encode(struct.pack('>10I', *data)).decode())
+
+
+class Broadcast(unittest.TestCase):
+    def test_polarity_pad_and_health(self):
+        for sub in (1, 2, 3):
+            for inv in (False, True):
+                self.assertEqual(unpack(message(sub, invert=inv)), (sub, 7, words(sub)))
+        for change in (dict(status=0), dict(messageType=1537), dict(data=''), dict(subId=2)):
+            self.assertIsNone(unpack(dict(message(1), **change)))
+
+    def test_issue_age_and_week(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/'synthetic.gz'
+            def write(*rows):
+                path.write_bytes(gzip.compress(b''.join(json.dumps(r).encode()+b'\n' for r in rows)))
+                return orbits(path)
+            self.assertFalse(write(message(1), message(2), message(3, 5)))
+            self.assertFalse(write(message(1), message(2), dict(message(3), bootNs=9000*10**9)))
+            e, = write(message(1), message(2), message(3), message(3))[4]
+            self.assertTrue(e.valid(WEEK, 7200))
+            self.assertFalse(e.valid(WEEK, 7201))
+            self.assertFalse(e.valid(WEEK+1, 1))
+            self.assertEqual(week_delta(604798), -2)
+            self.assertEqual(week_delta(-604797), 3)
+
+    def test_circular_equatorial_orbit_and_clock(self):
+        e = Orbit.from_words(*(words(i) for i in (1, 2, 3)))
+        x, bias = e.transmit(e.af0-e.tgd)
+        self.assertAlmostEqual(bias, -14 * C * 2**-31)
+        self.assertEqual(x, (ROOT**2, 0, 0))
+
+    @unittest.skipUnless(find_spec('numpy'), 'numpy is optional')
+    def test_track_trial_clock_offset(self):
+        class Line:
+            d = [0, 500]
+            @staticmethod
+            def point(chain):
+                return chain/111320, 0
+        trial = TrackTrial(Line(), 80)
+        receiver = ecef(*Line.point(325), 80)
+        for offset in (-34000, 175000):
+            obs = [(30, i, geometric(receiver, sv, 'transmit-ecef')+offset, sv)
+                   for i, sv in enumerate([(19900000, 15200000, 0), (20000000, -14100000, 0),
+                                           (21900000, 0, 14600000)], 1)]
+            estimates = trial.estimate(obs)
+            self.assertTrue(all(v == 325 for v in estimates.values()))
+            trial.score(estimates, ecef(*Line.point(310), 80))
+        scores = trial.result()['along_track_disagreement_m']
+        self.assertEqual(scores['strongest_2']['median'], 15)
+        self.assertEqual(scores['all']['n'], 2)
+
+
+if __name__ == '__main__':
+    unittest.main()
