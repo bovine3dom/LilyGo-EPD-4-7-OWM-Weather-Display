@@ -3,6 +3,44 @@
 
 Filter the planet **once on the host**. Use the resulting passenger-rail GTFS to build any number of regional station files. The ESP32-S3 card reader uses 4 KiB pages. The large text files stay on the host. A timetable lookup uses the local file, the recorded positions and the recorded times. The current field firmware uses its internal flash timetable; this build prepares data for the SD reader.
 
+## Refresh the source from Transitous
+
+Use an unmetered build host. Choose a new directory for each [Transitous import](https://api.transitous.org/gtfs/data/).
+The [fetch tool](../tools/ridebook/transitous_bins.py) requests six files:
+
+* `tt.bin` contains the timetable.
+* `shape_trip_offsets.bin` connects each internal trip to its shape and offset list.
+* `shape_offsets_idx.bin` and `shape_offsets_data.bin` locate calls on each shape.
+* `shapes_idx.bin` and `shapes_data.bin` contain publisher curves.
+
+The tool checks the version and byte range on each transfer. It checks all six versions again at the end.
+Repeat the command to resume the same import. Keep `snapshot.json` and `SHA256SUMS` with the files.
+The checksums identify the local copy. The server supplies the ETags and dates.
+
+Use a trusted Release build of the parallel Nigiri export fork (`8a17068a`, Ninja and GCC).
+Set `SRC` and `BUILD` to its source and build directories. Set `D` to a new working directory.
+The [adapter](../tools/ridebook/rail_export.py) compiles three translation units in a separate directory.
+It uses the original timetable reader, trip count check and offset validation.
+The exporter selects passenger rail after it splits vehicle journeys into trips.
+The host rail graph supplies replacement paths for missing shapes.
+
+```sh
+export SRC BUILD D CCACHE_DIR="$HOME/.cache/ccache"
+sogotf --wait --cpu shared --threads 1 --memory-mib 32000 --approx-execution-time 900 -- \
+  python3 tools/ridebook/transitous_bins.py "$D/input"
+sogotf --wait --cpu shared --threads 1 --memory-mib 2300 --approx-execution-time 65 -- \
+  env PATH="/usr/lib/ccache/bin:$PATH" python3 tools/ridebook/rail_export.py "$SRC" "$BUILD" "$D/build"
+sogotf --wait --cpu shared --threads 4 --memory-mib 39000 --approx-execution-time 415 -- sh -ec '
+  "$D/build/export-rail" --tt_path "$D/input/tt.bin" --shapes "$D/input" \
+    --gtfs_export_dir "$D/rail" --threads "$SOGOTF_THREADS"'
+export PLANET="$D/rail"
+EDITION=$(sha256sum "$D/input/SHA256SUMS")
+export EDITION=${EDITION%% *}
+```
+
+Continue with the regional build below. Add `--shapes` to the filter to retain curves.
+Use the same source edition for all timetable, geometry, context and movement tables.
+
 ## Results from the local planet
 
 The [build record](../examples/field-atlas/europe/rail-build.json) includes the source edition, byte counts and table hashes. The routed Nigiri export contains **106,180,816,163 bytes** of GTFS tables, including **1,030,710,252** calls across all modes. The timetable-only filter kept **2,241,446** passenger-rail sections, **30,518,629** calls, **95,708** platforms and **24,234** station parents. Its nine GTFS tables total **1,567,272,052 bytes (1.46 GiB)** on the host. Of the retained sections, **941,605** had no source shape.
