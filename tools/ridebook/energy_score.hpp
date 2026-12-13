@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "rail_density.hpp"
+
+namespace ridebook {
+// Expected length of a 2-D vector of length d plus isotropic Gaussian
+// error with standard deviation sigma per axis (Rice mean).
+inline float riceMean(float d,float sigma){
+    if(!(sigma>0))return d;
+    float ratio=d/sigma,q=.5f*ratio*ratio;
+    if(q>=16){
+        // Large noncentrality: expansion in the relative variance.
+        float v=.5f/q;
+        return d*(1+v*(.5f+v*(.125f+v*(.1875f+v*.5859375f))));
+    }
+    // A noncentral chi-square is a Poisson mixture of central laws.
+    // Successive terms have ratio q*(k+1/2)/k^2 for k starting at 1.
+    float term=1,sum=1;
+    for(int k=1;k<=56;++k){
+        term*=q*(k+.5f)/(k*k);
+        sum+=term;
+        if(term<sum*1.e-8f)break;
+    }
+    return sigma*1.2533141373f*(expf(-q)*sum);
+}
+struct EnergyScore {
+    // All lengths are in map metres. The observed score predicts a
+    // receiver reading. The raw score treats the same reading as exact.
+    float raw=NAN,observed=NAN,spread=NAN,predictiveSpread=NAN;
+    bool valid()const{return std::isfinite(raw) && std::isfinite(observed);}
+};
+
+// Store a forecast before consuming the new evidence. Midpoint quadrature
+// subdivides continuous cells by mass. Each atom and every platform branch
+// gets its own weight, even for an alternative with very little mass.
+template<unsigned Capacity>
+class EnergyCloud {
+    struct Point {float x,y,w;};
+    Point points[Capacity];
+    unsigned n=0;
+    float sum=0;
+    bool add(float x,float y,float weight){
+        if(!std::isfinite(x) || !std::isfinite(y) || !(weight>0) || n==Capacity)return false;
+        points[n++]={x,y,weight};sum+=weight;return true;
+    }
+public:
+    unsigned size()const{return n;}
+    template<class Project>
+    bool freeze(const PositionDensity& d,Project project,unsigned subdivisions=32){
+        n=0;sum=0;
+        if(d.partial || !(d.total>0) || !std::isfinite(d.total) || subdivisions>Capacity)return false;
+        auto fail=[&](){n=0;sum=0;return false;};
+        for(unsigned j=0;j<d.n;++j){
+            const auto& p=d.paths[j];
+            for(int i=0;i<d.N;){
+                float a=p.x[i],b=p.x[i+1];
+                int end=i+1;
+                if(a==b)while(end<d.N && p.x[end+1]==a)++end;
+                float mass=(p.law.at(end)-p.law.at(i))*(p.mass/d.total);
+                i=end;
+                if(mass==0)continue;
+                if(!(a<=b && mass>0 && mass<=1.00001f))return fail();
+                if(a==b){
+                    auto law=d.platforms(a);
+                    if(law.tracks.count()){
+                        for(unsigned k=0;k<law.tracks.count();++k){
+                            auto v=law.tracks.point(k);
+                            if(!add(v.east,v.north,mass*law.probability(k)))return fail();
+                        }
+                        continue;
+                    }
+                }
+                unsigned count=a==b?1:std::max(1u,unsigned(ceilf(subdivisions*mass)));
+                for(unsigned k=0;k<count;++k){
+                    auto v=project(j,a+(b-a)*((k+.5f)/count));
+                    if(!add(v.x,v.y,mass/count))return fail();
+                }
+            }
+        }
+        if(!(fabsf(sum-1)<.0001f))return fail();
+        return true;
+    }
+    EnergyScore score(float x,float y,float sigma=0)const{
+        if(!n || !(sigma>=0) || !std::isfinite(sigma) || !std::isfinite(x) || !std::isfinite(y))return {};
+        // ES(P,y) = E|X-y| - E|X-X'|/2. For the receiver score,
+        // convolve P with measurement error in BOTH expectations.
+        // Independent errors in a pair have twice the variance. Even
+        // a pair at the same quadrature node then contributes distance.
+        double loss=0,noisy=0,spread=0,predictive=0;
+        float pairSigma=1.4142135624f*sigma;
+        for(unsigned i=0;i<n;++i){
+            auto a=points[i];float e=hypotf(a.x-x,a.y-y);
+            loss+=a.w*e;noisy+=a.w*riceMean(e,sigma);
+            predictive+=a.w*a.w*(.88622692545f*sigma);
+            for(unsigned j=0;j<i;++j){
+                auto b=points[j];float w=a.w*b.w,d=hypotf(a.x-b.x,a.y-b.y);
+                spread+=w*d;predictive+=w*riceMean(d,pairSigma);
+            }
+        }
+        spread/=sum*sum;predictive/=sum*sum;
+        return {float(loss/sum-spread),float(noisy/sum-predictive),float(spread),float(predictive)};
+    }
+};
+}

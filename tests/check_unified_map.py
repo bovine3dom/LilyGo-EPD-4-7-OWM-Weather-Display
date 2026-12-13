@@ -58,6 +58,7 @@ def run(tmp,edition=None):
     subprocess.run([sys.executable,'tests/test_range_factor.py'],cwd=ROOT,check=True)
     subprocess.run([sys.executable,'tests/test_flight_report.py'],cwd=ROOT,check=True)
     subprocess.run([sys.executable,'tests/test_nav_health.py'],cwd=ROOT,check=True)
+    test('energy-score','test_energy_score.cpp',[])
     test('masked-flight','test_flight_mask.cpp',[APP/'travel.bin',APP/'year.bin',APP/'replay.bin',APP/'places.bin'])
     test('route-estimate','test_route_estimate.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin',tmp])
     test('choice','test_rail_identify.cpp',[])
