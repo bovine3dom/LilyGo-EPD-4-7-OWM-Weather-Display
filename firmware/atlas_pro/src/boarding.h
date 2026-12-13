@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "boarding_index.h"
+#include "through_ride.h"
 #include <cstdio>
 #include <climits>
 #include "field_trips.h"
@@ -37,7 +38,7 @@ inline unsigned matchClass(const char* name,const char* query){
 using Relation=ridebook::Relation;
 using Choice=ridebook::StationHint;
 struct Departure:Choice {
-    uint32_t dep,arr;char train[32];uint32_t at,to;
+    uint32_t dep,arr;char train[32];uint32_t departureClock,to;
     unsigned score,previous;uint32_t left;
     unsigned coverage;float routeCost;
 };
@@ -46,11 +47,12 @@ class Directory {
     const FieldTrips& lines;
     const ridebook::StationPlaces& sites;
     bool reaches[Count]{};
+    through::Index continuations;
     static bool near(Place x,Place y){
         float a=x.east-y.east,b=x.north-y.north;
         return x.id==y.id || a*a+b*b<=350.f*350.f;
     }
-    void offer(Departure row){
+    void offer(const Departure& row){
         unsigned i=0;
         for(;i<n;++i){auto& old=rows[i];
             if(old.dep==row.dep && old.arr==row.arr && old.to==row.to && !strcmp(row.train,old.train)){
@@ -64,6 +66,41 @@ class Directory {
         if(n<Limit)++n;
         for(unsigned j=n-1;j>i;--j)rows[j]=rows[j-1];
         rows[i]=row;
+    }
+    // Enumerate only connected portions of this departure. Read the
+    // shared stop patterns here. Open a successor timetable at handover.
+    bool extend(Departure& row,unsigned code,unsigned day,uint32_t at,unsigned start,unsigned end){
+        auto& path=row.onward;
+        if(path.n==path.Limit)return false;
+        bool offered=false;
+        continuations.each(code,day,[&](uint16_t next,unsigned shift,const uint8_t* list){
+            if(next==unsigned(row.line*2048+row.key.run))return;
+            for(unsigned i=0;i<path.n;++i)if(path.run[i]==next)return;
+            unsigned to=Count,call=0;uint32_t arrival=0;
+            for(unsigned i=1;i<=*list;++i){
+                auto p=list+1+8*(i-1);uint32_t id=val<uint32_t>(p);
+                if(!id)continue;
+                id=sites.canonical(id);
+                unsigned k=0;while(k<Count && point(k).id!=id)++k;
+                if(k==Count || k==start)continue;
+                reaches[k]=true;
+                if(end==Count || near(point(k),point(end))){
+                    call=i;to=k;arrival=at+val<uint32_t>(p+4);
+                    if(end!=Count)break;
+                }
+            }
+            path.run[path.n]=next;
+            path.midnight|=shift<<path.n;++path.n;
+            auto last=list+1+8*(*list-1);
+            bool further=(end==Count || !call) &&
+                extend(row,next,day+shift,at+val<uint32_t>(last+4),start,end);
+            if(call && !further){
+                path.end=call;row.to=to;row.arr=arrival;offer(row);
+            }
+            offered|=further || call!=0;
+            --path.n;path.midnight&=(1u<<path.n)-1;
+        });
+        return offered;
     }
     void table(int line,const ridebook::Timetable& tt,unsigned start,unsigned end,uint32_t now,Relation relation,unsigned delay){
         unsigned dest[ridebook::Timetable::MaxStations];bool src[ridebook::Timetable::MaxStations];
@@ -101,15 +138,18 @@ class Directory {
                     reaches[k]=true;
                     if(end==Count || near(point(k),point(end))){last=j;if(end!=Count)break;}
                 }
-                if(last==board)continue;
-                Departure row{};row.key=key;row.line=line;row.board=board;row.end=last;row.coverage=p.n;
+                bool linked=line>=0 && (end==Count || last==board) && through::edition(line,tt);
+                if(!linked && last==board)continue;
+                Departure row{};row.key=key;row.line=line;row.board=board;row.end=linked?p.n-1:last;row.coverage=p.n;
                 row.relation=relation;row.observed=now;row.call=i;
-                row.dep=stamp;row.arr=p.arr(last);row.at=p.clock(stamp);row.to=dest[&p.stop(last)-tt.anchors];
+                row.dep=stamp;row.arr=p.arr(last);row.departureClock=p.clock(stamp);row.to=dest[&p.stop(last)-tt.anchors];
                 row.previous=dest[&p.stop(board)-tt.anchors];row.left=p.clock(startTime);
                 row.delay=window;row.lag=window.quantile(.5f);
                 row.score=std::abs(int(now-stamp)-row.lag);
-                for(unsigned j=board;j<last;++j)row.routeCost+=p.routeCost(j);
-                std::snprintf(row.train,sizeof(row.train),"%.31s",tt.label(key.run));offer(row);
+                for(unsigned j=board;j<row.end;++j)row.routeCost+=p.routeCost(j);
+                std::snprintf(row.train,sizeof(row.train),"%.31s",tt.label(key.run));
+                if(linked && extend(row,line*2048+key.run,through::day(key.date),p.publishedArr(p.n-1),start,end))continue;
+                if(last!=board){row.end=last;offer(row);}
             }
         });
     }
@@ -134,7 +174,7 @@ public:
     void scan(const uint8_t* pilot,size_t bytes,unsigned start,unsigned end,uint32_t now,Relation relation=Relation::Here,unsigned delay=0){
         n=0;complete=false;std::memset(reaches,0,sizeof(reaches));
         if(!ready() || start>=Count || end>Count || now<14400)return;
-        complete=true;
+        complete=continuations.open();
         for(int i=-1;i<int(lines.count()) && i<31;++i)if(Sections[start]&(1u<<(i+1))){
             FieldTrips::Table side;
             if(lines.inspect(i,side,pilot,bytes))table(i,side.tt,start,end,now,relation,delay);else complete=false;

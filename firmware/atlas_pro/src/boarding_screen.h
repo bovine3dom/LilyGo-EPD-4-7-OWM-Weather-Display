@@ -100,7 +100,7 @@ struct Screen {
         for(unsigned j=0;j<resultCount(view) && first+j<total;++j){auto r=resultRow(view,j);unsigned i=first+j;
             c.box(r.x,r.y,r.w,1);
             if(!runs){c.text(44,r.y+18,24,dir.name(hits[i]));continue;}
-            auto& row=dir.rows[i];char dep[12],arr[12];scheduleClock(dep,row.at);scheduleClock(arr,row.at+row.arr-row.dep);
+            auto& row=dir.rows[i];char dep[12],arr[12];scheduleClock(dep,row.departureClock);scheduleClock(arr,row.departureClock+row.arr-row.dep);
             std::snprintf(label,sizeof(label),"%s  %.31s",dep,row.train);
             c.text(44,r.y+14,24,label);
             if(row.relation==Relation::Next && row.arr==row.dep && row.previous<Count){

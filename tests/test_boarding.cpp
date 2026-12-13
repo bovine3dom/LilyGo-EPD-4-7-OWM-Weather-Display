@@ -137,6 +137,56 @@ int main(int argc,char** argv){
     unsigned eng=find("engelberg"),luzern=find("luzern");
     constexpr uint32_t dep=1797080520;
     auto scan=[&](unsigned start,unsigned end,uint32_t now){menu.scan(pilot.data(),pilot.size(),start,end,now);assert(menu.complete);};
+    {
+        // The 12:02 RE80 crosses the Ticino/Milano map cut as one GTFS trip.
+        using namespace ridebook;
+        constexpr uint32_t dep=1797159720;
+        auto lug=find("lugano"),mil=find("milano centrale"),como=find("como s giovanni");
+        auto choose=[&](const char* name){
+            auto row=std::find_if(menu.rows,menu.rows+menu.n,[&](auto& r){return !strcmp(r.train,name);});
+            assert(row!=menu.rows+menu.n && row->onward.n);
+            return *row;
+        };
+        scan(lug,boarding::Count,dep-90);
+        assert(find("milano centrale",true)==mil && find("como s giovanni",true)==como);
+        assert(choose("RE80 25519").to==mil && !menu.search("genova",true,out));
+        scan(lug,como,dep-90);
+        auto local=choose("RE80 25519");
+        assert(local.to==como && local.arr==dep+33*60 && local.onward.end==1);
+        menu.scan(pilot.data(),pilot.size(),find("mendrisio"),mil,dep+8*60,boarding::Relation::Next);
+        assert(choose("RE80 25519").arr==dep+74*60);
+        scan(lug,mil,dep-60);
+        auto row=choose("RE80 25519");
+        assert(row.dep==dep && row.arr==dep+74*60 && row.to==mil && row.onward.n==1);
+        Timetable tt;assert(lines.open(row.line,tt,nullptr,0));
+        auto plan=tt.plan(row.key);assert(plan.n==4 && row.end==3 && plan.arr(3)==dep+24*60);
+        row.utcMs=1000ll*dep;row.at=1000;
+        RideSession s;s.pin(row.key,row);RailFusion bank;
+        auto at=[&](int seconds){return bank.at(tt,s,{},row.at+1000*seconds);};
+        auto before=at(23*60);assert(!through::advance(lines,tt,s,&before));
+        auto wait=at(25*60);assert(through::advance(lines,tt,s,&wait));
+        assert(s.fromCall() && !s.hint.onward.n && !strcmp(tt.label(s.selected.run),"RE80 25519"));
+        auto next=tt.plan(s.selected);
+        assert(next.n==6 && next.arr(s.hint.end)==row.arr);
+        assert(at(29*60-1).point.platform && !at(30*60).point.platform);
+        auto over=at(32*60);assert(over.point.next==1 && over.point.ok && over.scheduleOnly);
+        // A fresh fix across the cut also carries the selected intermediate destination.
+        int line=lines.active();Position gps{dep+31*60,next.stop(0).chain+1600*next.direction(),next.direction()};
+        assert(lines.open(local.line,tt,nullptr,0));
+        local.utcMs=1000ll*dep;local.at=1000;s.pin(local.key,local);
+        assert(!through::advance(lines,tt,s,nullptr,local.line,gps));
+        assert(through::advance(lines,tt,s,nullptr,line,gps) && s.hint.end==1);
+        assert(tt.plan(s.selected).stop(1).id==menu.point(como).id);
+        // Two separate GTFS trips with a type 4 link at Mendrisio.
+        scan(lug,como,dep);
+        auto change=choose("S10 25769");assert(change.dep==dep+240 && change.arr==dep+48*60);
+        assert(lines.open(change.line,tt,nullptr,0));
+        change.utcMs=1000ll*dep;change.at=1000;s.pin(change.key,change);
+        auto connection=at(26*60);
+        assert(through::advance(lines,tt,s,&connection));
+        assert(!strcmp(tt.label(s.selected.run),"S10 25169") && s.hint.onward.n==1);
+        assert(at(29*60).point.platform && !at(32*60).point.platform);
+    }
     boarding::Screen screen(lines,sites);screen.start=eng;WorldZones zones;
     // One batch can contain duplicate letters, corrections and spaces.
     {boarding::Screen input(lines,sites);input.open(View::Board);
@@ -158,7 +208,7 @@ int main(int argc,char** argv){
     assert(find("luzern",true)==luzern && !menu.search("zurich",true,out));
     assert(!menu.search("engelberg",true,out));
     scan(eng,luzern,dep-180);
-    for(unsigned i=0;i<menu.n;++i)std::cout<<menu.rows[i].train<<" "<<menu.rows[i].at<<"\n";
+    for(unsigned i=0;i<menu.n;++i)std::cout<<menu.rows[i].train<<" "<<menu.rows[i].departureClock<<"\n";
     assert(menu.n && !strcmp(menu.rows[0].train,"IRLEX 2975"));
     auto row=menu.rows[0];assert(row.dep==dep && row.arr==dep+47*60);
     ridebook::Timetable tt;assert(lines.open(row.line,tt,nullptr,0));auto plan=tt.plan(row.key);

@@ -71,11 +71,18 @@ struct DelayBand {
         return (left*l*l+(1-left)*r*r)/12+left*(1-left)*(l+r)*(l+r)*.25f;
     }
 };
+// A boarding choice can span several dated timetables. Each entry
+// identifies the next local run. The current call indices stay local.
+struct Onward {
+    static constexpr unsigned Limit=8;
+    uint16_t run[Limit]{};
+    uint8_t n=0,midnight=0,end=0;
+};
 struct StationHint {
     RunKey key{};int line=-2;unsigned board=0,end=0,call=0;
     Relation relation=Relation::Here;
     uint32_t observed=0;int lag=0;
-    int64_t utcMs=0;uint32_t at=0;DelayBand delay;
+    int64_t utcMs=0;uint32_t at=0;DelayBand delay;Onward onward;
     int64_t clock(uint32_t now)const{return utcMs+int32_t(now-at);}
 };
 // P(motion | phase, run), P(other phase | run), and the marginal

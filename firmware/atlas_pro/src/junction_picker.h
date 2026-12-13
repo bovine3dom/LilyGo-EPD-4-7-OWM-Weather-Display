@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "field_trips.h"
+#include "through_ride.h"
 #include "../../../tools/ridebook/through_selection.hpp"
 #include "../../../tools/ridebook/picker_ends.hpp"
 namespace badge {
@@ -49,6 +49,7 @@ struct JunctionLog {
 inline bool followSection(FieldTrips& fields,ridebook::Timetable& tt,ridebook::RideSession& ride,
                           const ridebook::StationPlaces& places,int line,ridebook::Position p,
                           const uint8_t* pilot,size_t plen){
+    if(ride.fromCall() && ride.hint.onward.n)return through::advance(fields,tt,ride,nullptr,line,p);
     FieldTrips::Table candidate;
     if(!fields.inspect(line,candidate,pilot,plen))return false;
     ridebook::RunKey next;

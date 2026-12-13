@@ -900,6 +900,15 @@ void bootRadioStage(const char* stage){
     if(rail && !lowPower)drainReceiver(millis());
     Serial.printf("RFBOOT %s ms=%lu gga=%lu\n",stage,(unsigned long)millis(),(unsigned long)nmea.gga);
 }
+void throughTick(uint32_t now){
+    static uint32_t checked=0;
+    if(!trip.hint.onward.n || !trip.fromCall() || now-checked<1000 || ui.waiting())return;
+    checked=now;
+    auto estimate=railFusion.at(timetable,trip,anchor,now);
+    if(!badge::through::advance(regions,timetable,trip,&estimate))return;
+    throughAt=now;seat={};motion={};live={};anchor={};radioTrack={};railFusion.reset();strip.reset();
+    probe={};contender={};junctionCount=-1;pendingLine=-3;lineVotes=0;redraw=true;
+}
 void gps(uint32_t now){
     badge::NavFix r;
     if(replay.active()){
@@ -1206,7 +1215,8 @@ void loop(){uint32_t now=millis();if(ready){
     if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){gnssReport(now);if(sleepCount)powerReport();}}
     if(ready){
         if(testOwns){trialUart(now);trialStep(now);}
-        else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));if(!ui.waiting())junctionVote(now);}
+        else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));
+            throughTick(now);if(!ui.waiting())junctionVote(now);}
         now=millis();bool cardSafe=!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting();
         if(cardSafe)cardWork(now);
         if(view==View::Trains && cardPicker && cardRide->changingPage() && now-cardPageAt>5000){
