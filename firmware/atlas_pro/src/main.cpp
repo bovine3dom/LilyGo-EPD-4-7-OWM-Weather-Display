@@ -696,6 +696,9 @@ void junctionReport(uint32_t now){
     for(unsigned j=0;j<std::min(32u,picker.list.total);++j){auto r=picker.row(j);Serial.printf("CHOICE %u line=%d %s rank=%d to=%s\n",j,r->train.line,r->name,r->rank,r->route.to.name);}
 }
 #include "boarding_device.inc"
+#ifdef H752_ATLAS_PROFILE
+#include "profile_atlas.inc"
+#endif
 bool pickCardTrain(unsigned i,uint32_t now){
     bool wasPinned=cardRide->manual;
     if(!cardRide->select(i))return false;
@@ -834,6 +837,9 @@ void input(uint32_t now){
         case 'j':badge::exportRides();break;
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
+#ifdef H752_ATLAS_PROFILE
+        case 'D':case 'F':case 'P':profile::run(command);break;
+#endif
         case 'Z':
         case 'A':{
             static unsigned zoomCheck=0;

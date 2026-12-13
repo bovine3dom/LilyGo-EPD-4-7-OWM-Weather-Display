@@ -18,7 +18,7 @@ class TerrainCard {
     TerrainRef refs{};MapBuf<FatCache> fat;AtlasCache cache;
     CardTracks rails;CardScenery overlay;RegionalRelief regions;
     uint32_t lastTry=0,ioMs=0,reads=0,bytes=0,sceneryLimit=0,hitStart=0;
-    unsigned slices=0;
+    unsigned slices=0,readHz=4000000;
     void close(Cursor& c){if(c.open){f_close(&c.f);c.open=false;}}
     void unmount(){
         for(auto& c:cursors)close(c);
@@ -68,7 +68,7 @@ class TerrainCard {
         auto now=millis();if(!known && tried && now-lastTry<120000)return false;
         tried=true;lastTry=now;++starts;
         digitalWrite(Lora,HIGH);pinMode(Lora,OUTPUT);digitalWrite(CS,HIGH);pinMode(CS,OUTPUT);SPI.begin(14,21,13);bus=true;
-        raw=sdcard_init(CS,&SPI,4000000);
+        raw=sdcard_init(CS,&SPI,readHz);
         if(raw!=0xff && !(disk_initialize(raw)&(STA_NOINIT|STA_NODISK))){uint32_t sectors=sdcard_num_sectors(raw);
             auto layout=inspect(sectors,[&](uint32_t i,uint8_t* buf){return i<sectors && disk_read(raw,buf,i,1)==RES_OK;});
             for(unsigned i=0;i<layout.n;++i){if(layout.volumes[i].fs==Fs::Fat && mount(layout.volumes[i])){
@@ -104,6 +104,9 @@ class TerrainCard {
         out=m.file(which,r);return true;
     }
 public:
+#ifdef H752_ATLAS_PROFILE
+    void profileClock(unsigned hz){if(!bus){readHz=hz;tried=false;}}
+#endif
     ChartBounds bounds{};bool known=false,detailed=false;
     uint32_t starts=0,activeMs=0,readBytes=0;
     uint32_t hits()const{return cache.hits;}
