@@ -75,6 +75,32 @@ The command checks a fixed Chiasso–Como example in a separate reader. Expect f
 
 Check **Trip details**, the picker, BOOT sleep and wake on a real journey. Check the [battery report](field-power.md#measure-card-activity-on-a-ride) after the ride.
 
+### Check railway zoom
+
+Connect USB. Wait for the live map. Send uppercase `Z` six times.
+Wait for the map to finish after each command. Send `v` to check the panel frame count.
+Send `g` to return to the live map.
+
+Each command sets a rotated camera. Compare the `SDTRACK` checksum with the table.
+The checksum covers the one-bit railway layer before the badge adds names and symbols.
+The [host replay](../tests/test_europe_badge.cpp) exports the six maps as `zoom-0.png` through `zoom-5.png`.
+It also compares a rotated pinch preview with a fresh draw at twice the magnification.
+
+| Centre | m/pixel | Railway source | Host and badge CRC32, edition 19 | Badge draw time |
+| --- | ---: | --- | --- | ---: |
+| Zürich HB | 1.6 | Edges | `b016425e` | 1,683 ms |
+| London | 12 | Edges | `8ba75494` | 3,066 ms |
+| London | 56.77 | Grid 0 | `10cd659b` | 1,708 ms |
+| London | 184 | Grid 0 | `acc607ea` | 2,329 ms |
+| Zürich HB | 515 | Grid 1 | `b319f777` | 1,997 ms |
+| Frankfurt | 850 | Grid 1 | `aa22b12e` | 2,395 ms |
+
+These times cover one sequence of complete map draws on the H752-01.
+The badge reported 4,499,015 bytes of free PSRAM after the last draw.
+During a pinch, the badge projects the saved rail strokes onto the new view.
+The background comes from a separate image. Drag with one finger to move the labelled map.
+Release the screen to load the new area and place the names.
+
 ### Badge checks on 13 December 2026
 
 The H752-01 read edition 19 from card generation 1. The first Chiasso–Como query took 1,078 ms.

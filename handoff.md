@@ -85,14 +85,21 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 13 December 2026
 
-**Installed:** `europe-cache-20261213-c939607`, `h752_europe`, source `c939607634e1d7329f4a2de2bb9e3a618da9dfc7` on `pro`.
+**Installed:** `europe-zoom-20261213-f6e4b46`, `h752_europe`, source `f6e4b460a289c82735ff35e2bfa09c08495bb0f9` on `pro`.
+The laptop verified the USB write at 23:03 UTC. The app uses 1,935,008 bytes with 4,618,592 bytes free.
+SHA-256: `683e40ca682cbffa9f57783bc6e16d698dfddc72568bb444502aed2de904c029`.
+The badge opened generation 1 and verified the SD log write.
+All six [zoom checks](docs/europe-badge.md#check-railway-zoom) gave the same railway pixels on the host and the badge.
+USB `g` restored the live map. Check a pinch and a twist on the panel.
+For the next app use `tools/field_atlas/stage_app.py` with this operation as `--previous`.
+Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
+
+**Previous European firmware:** `europe-cache-20261213-c939607`, `h752_europe`, source `c939607634e1d7329f4a2de2bb9e3a618da9dfc7` on `pro`.
 The laptop verified the USB write at 21:49 UTC. The app uses 1,931,696 bytes with 4,621,904 bytes free.
 SHA-256: `f5c1ada16694138e8c4c02f17a16196cb0f031efd4092b2fdb56f44f088cc90c`.
 Boot `3cc7112c` restored the band and brightness, verified the SD log write and opened generation 1.
 The [cache check](docs/europe-badge.md#badge-checks-on-13-december-2026) reduced the first departure lookup and redraw from 1,995 ms to 554 ms.
 The live receiver resumed at 21:51:24 UTC. The badge verified another SD write. The gauge reported 100%.
-For the next app use `tools/field_atlas/stage_app.py` with this operation as `--previous`.
-Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
 
 **First European firmware:** `europe-20261213-484d1ce`, 1,931,328 bytes.
 SHA-256: `19e84f1b3123836c7632b5741b0b098e68e225c8107c105513f12d9211976e13`.
