@@ -62,7 +62,7 @@ def refresh(atlas, dataset, rail, speeds, programs, ground, target, weights=None
     routed = work/'routed'
     routed.mkdir()
     record('routing', route_fill.bake(times, original, track, spool, speeds, programs/'route_fill',
-                                      routed, short_prior=.8458))
+                                      routed, short_prior=.8458, station_pbf=rail/'rail.osm.pbf'))
     # Every old run ordinal and station reference is local to the old
     # timetable. Replace this entire group in one verified manifest.
     changes = {'europe-stations': times, 'europe-curves': routed/'curves.rgp'}

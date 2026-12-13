@@ -56,7 +56,7 @@ def unpack(path, work, magic, base, tag, specs):
     return head, counts
 
 
-def bake(times, original, track, spool, speeds, router, work, short_prior=.60):
+def bake(times, original, track, spool, speeds, router, work, short_prior=.60, station_pbf=None):
     meta = json.loads((spool/'spool.json').read_text())
     edges = spool/'edges.bin'
     with track.open('rb') as f:
@@ -78,8 +78,19 @@ def bake(times, original, track, spool, speeds, router, work, short_prior=.60):
     if (edition != h[8:40] or sha.hex() != card.digest(times) or version != 1
             or radius != 450 or error != 800 or gap != 1500 or any(old[144:4092])):
         raise ValueError('expected the original 8 m route file for this station edition')
-    result = json.loads(subprocess.check_output([router.resolve(), edges.resolve(), speeds.resolve(),
-                                                str(ns[2]), str(meta['pairs'])], cwd=work))
+    graph, tags, added = edges, speeds, 0
+    if station_pbf:
+        from station_links import extend
+        if card.digest(station_pbf) != meta['rail_input_sha256']:
+            raise ValueError('Check the station tracks against the map extract')
+        graph, tags, added = extend(work, station_pbf, edges, speeds)
+    result = json.loads(subprocess.check_output([router.resolve(), graph.resolve(), tags.resolve(),
+                                                str(ns[2]), str(meta['pairs']+added)], cwd=work))
+    if station_pbf:
+        result['station_edges'] = added
+        result['station_pbf_sha256'] = meta['rail_input_sha256']
+        graph.unlink()
+        tags.unlink()
     total = ns[7]-ns[6]
     if sum(result[k] for k in ('qualified_source','routed','no_snap','disconnected','no_path',
                                'detour','budget','implausible')) != total:

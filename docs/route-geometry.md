@@ -7,13 +7,21 @@
 
 A timetable gives the sequence of calls and their times. A shape gives the path between them. The publisher can supply either part separately. Several trains can also share the same two calls and take different branches.
 
-The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pairs as the local map. It keeps all 7,196,103 qualified publisher legs. It inferred another 10,609,106 legs. This gives geometry for **17,805,209 of 17,938,454 legs (99.26%)** in the dated planet file. The regional timetable supplements have separate identifiers. The route object uses 473,952,256 bytes. The [build record](../examples/field-atlas/europe/route-waypoints.json) includes counts and digests. The [route comparison](../examples/field-atlas/europe/route-alternatives.json) gives quality checks.
+The [host router](../tools/ridebook/rail_router.hpp) starts with the OSM node pairs from the local map. The October timetable build kept all 7,196,103 qualified publisher legs. It inferred another 10,609,106 legs. This gives geometry for **17,805,209 of 17,938,454 legs (99.26%)** in the dated planet file. The regional timetable supplements have separate identifiers. The route object uses 473,952,256 bytes. The [build record](../examples/field-atlas/europe/route-waypoints.json) includes counts and digests. The [route comparison](../examples/field-atlas/europe/route-alternatives.json) gives quality checks.
 
 1. For each missing or rejected leg, look for rail nodes within 450 m of each platform. Keep nearby alternatives. Share results for the same incoming track, calls, stop types and speed classes.
 2. Estimate a speed class from the distance between the sites and the scheduled running time. Search from all candidate starts to the candidate ends. Give extra cost to distant platforms, speed deficits, industrial tracks and crossovers. Prefer shorter paths when both lines support the service. Slow services also pay extra cost on high-speed lines.
 3. At a junction, keep the incoming edge in the search state. Check the angle of the turn and the rail type. A connection requires a common OSM node. The same coordinates on two levels of a bridge keep separate node IDs.
 4. Check distance, running time and the search limit. Keep the timetable when a search fails. The badge can use a later measured stop. The input quality flags stay on unresolved publisher legs.
 5. Simplify the connected path at the original cumulative distances. The error limit is 8 m at the source nodes. Store each replacement as a two-call section. Split a longer publisher section at the repaired legs. Preserve the service ID, vehicle ID, absolute call index and original distances for each surviving section.
+
+The [timetable refresh](planet-rail.md#replace-the-dated-layers-of-an-atlas) also checks [station sidings](../tools/ridebook/station_links.py).
+Some railways use these tracks for a passenger stop and a reversal.
+The router tries the usual graph first. If it cannot connect the calls, it can try a siding.
+Both ends of each extra edge must be within 450 m of the same platform at an endpoint station.
+The retry keeps the node, turn, direction, time and distance checks.
+For example, the December extract marks a connection at Meiringen as a siding.
+The Brünig approach and the Brienz departure share one stop node after this check.
 
 The RGP1 header gives the table count at byte 6. The extension begins at byte `84 + 12 × table count`. Its `OSM1` block stores the first inferred shape index and the SHA-256 digests of the source curves, track layer and speed index. The file CRC covers these fields.
 

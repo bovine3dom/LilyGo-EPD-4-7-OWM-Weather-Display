@@ -30,7 +30,7 @@ static_assert(sizeof(Edge)==33 && sizeof(Speeds)==5);
 struct Snap {uint32_t vertex;float error;};
 struct Site {
     std::vector<Point> platforms;
-    std::vector<Snap> snaps;
+    std::vector<Snap> snaps,station;
     Point centre{};
 };
 struct Arrival {
@@ -91,7 +91,8 @@ public:
 };
 enum class Status { Routed, NoSnap, Disconnected, NoPath, Detour, Budget, Count };
 class Router {
-    struct Node {Point p;uint32_t first=None;};
+    static constexpr unsigned Siding=64;
+    struct Node {Point p;uint32_t first=None;uint8_t rails=0;};
     struct Arc {uint32_t to,next;float metres;uint16_t speed;uint8_t kind,use;};
     struct Visit {float cost=INFINITY;uint32_t prev=None;};
     struct Step {
@@ -119,7 +120,7 @@ class Router {
         return dot>=0 && dot*dot>=.12f*(x*x+y*y)*(u*u+v*v);
     }
     static unsigned speed(const Arc& a){
-        return a.speed?a.speed:a.use==3?250:(a.kind&7)?65:a.use==2?140:a.use==1?85:105;
+        return a.speed?a.speed:a.kind&Siding?25:a.use==3?250:(a.kind&7)?65:a.use==2?140:a.use==1?85:105;
     }
     static float cost(const Arc& a,unsigned pace){
         unsigned type=a.kind&7,limit=speed(a);
@@ -128,6 +129,7 @@ class Router {
         float factor=std::max(1.f,float(pace)/limit);
         if(a.use==3 && pace && pace<=130)factor*=1.6f;
         if(a.use==4)factor*=4;
+        if(a.kind&Siding)factor*=2;
         if(type>=2)factor*=1.4f;
         return a.metres*factor+((a.kind&32)?25.f:0.f);
     }
@@ -151,6 +153,8 @@ public:
                    || e.a>=e.b || (e.kind&7)>4 || s.use>4 || s.forward>450 || s.backward>450)
                     throw std::runtime_error("invalid rail edge or speed");
                 auto a=add(e.a,e.u),b=add(e.b,e.v);
+                unsigned rail=(e.kind&Siding)?2:1;
+                nodes[a].rails|=rail;nodes[b].rails|=rail;
                 auto len=std::max(.1f,distance(e.u,e.v));
                 arcs.push_back({b,nodes[a].first,len,s.forward,e.kind,s.use});nodes[a].first=arcs.size()-1;
                 arcs.push_back({a,nodes[b].first,len,s.backward,e.kind,s.use});nodes[b].first=arcs.size()-1;
@@ -184,9 +188,21 @@ public:
             }
         }
         std::sort(seen.begin(),seen.end(),[](auto a,auto b){return a.error==b.error?a.vertex<b.vertex:a.error<b.error;});
+        // A service track can sit closer to the stop coordinate than the
+        // main platform. Preserve the ordinary candidate set and cost.
+        auto add=[](std::vector<Snap>& into,Snap p){
+            if(into.size()<128 && (into.empty() || p.error<=into.front().error+120) &&
+               std::none_of(into.begin(),into.end(),[&](auto s){return s.vertex==p.vertex;}))into.push_back(p);
+        };
+        bool siding=false;
         for(auto p:seen){
-            if(p.error>seen.front().error+120 || site.snaps.size()>=128)break;
-            if(std::none_of(site.snaps.begin(),site.snaps.end(),[&](auto s){return s.vertex==p.vertex;}))site.snaps.push_back(p);
+            auto rails=nodes[p.vertex].rails;
+            if(rails&1)add(site.snaps,p);
+            if(rails&2)siding=true;
+        }
+        if(siding){
+            site.station=site.snaps;
+            for(auto p:seen)if(nodes[p.vertex].rails&2)add(site.station,p);
         }
     }
     // The incoming arc fixes both the level and the direction at a call.
@@ -206,29 +222,56 @@ public:
     using Exits=std::vector<Exit>;
     Status onward(const Site& b,const Site& c,unsigned pace,Exits& exits){
         exits.clear();Path unused;
-        return search(c,b,pace,unused,nullptr,{},nullptr,false,&exits);
+        auto status=search(c,b,pace,unused,nullptr,{},nullptr,false,&exits);
+        if(retry(c,b,status)){
+            exits.clear();
+            status=search(c,b,pace,unused,nullptr,{},nullptr,false,&exits,None,true);
+        }
+        return status;
     }
     Status route(const Site& a,const Site& b,unsigned pace,Path& path,const Corridor* avoid=nullptr,
                  Arrival from={},const Exits* exits=nullptr,bool stop=false,uint32_t finish=None){
-        return search(a,b,pace,path,avoid,from,exits,stop,nullptr,finish);
+        auto status=search(a,b,pace,path,avoid,from,exits,stop,nullptr,finish);
+        if(retry(a,b,status))
+            status=search(a,b,pace,path,avoid,from,exits,stop,nullptr,finish,true);
+        return status;
     }
 private:
+    static bool retry(const Site& a,const Site& b,Status status){
+        return (status==Status::NoSnap || status==Status::Disconnected || status==Status::NoPath) &&
+               (!a.station.empty() || !b.station.empty());
+    }
     Status search(const Site& a,const Site& b,unsigned pace,Path& path,const Corridor* avoid,
-                  Arrival from,const Exits* exits,bool stop,Exits* reverse,uint32_t finish=None){
+                  Arrival from,const Exits* exits,bool stop,Exits* reverse,uint32_t finish=None,bool rescue=false){
         path={};
-        if(a.snaps.empty() || b.snaps.empty())return Status::NoSnap;
+        auto& startSet=rescue && !a.station.empty()?a.station:a.snaps;
+        auto& endSet=rescue && !b.station.empty()?b.station:b.snaps;
+        if(startSet.empty() || endSet.empty())return Status::NoSnap;
         for(auto i:visited)best[i]={};
         visited.clear();
         bool connected=false;
-        for(auto start:a.snaps)if(from.arc==None || start.vertex==arcs[from.arc].to)
-            for(auto end:b.snaps)if(group[start.vertex]==group[end.vertex])connected=true;
+        for(auto start:startSet)if(from.arc==None || start.vertex==arcs[from.arc].to)
+            for(auto end:endSet)if(group[start.vertex]==group[end.vertex])connected=true;
         if(!connected)return Status::Disconnected;
         float direct=distance(a.centre,b.centre),xm=longitudeScale(b.centre.y);
         float maxLength=3.5f*direct+2000;
         float limit=std::min(maxLength*2.5f+5000,3500000.f);
         std::priority_queue<Step> q;
         auto offer=[&](uint32_t edge,uint32_t prev,float g){
-            auto& arc=arcs[edge];g+=cost(arcs[edge^unsigned(reverse!=nullptr)],pace);
+            auto& arc=arcs[edge];
+            if(arc.kind&Siding){
+                if(!rescue)return;
+                // Keep the entire connector inside a single endpoint's
+                // platform radius. Never cut through an intermediate yard.
+                auto u=nodes[arc.to].p,v=nodes[arcs[edge^1].to].p;
+                auto near=[&](const Site& site){
+                    for(auto p:site.platforms)
+                        if(distance(u,p)<=Radius && distance(v,p)<=Radius)return true;
+                    return false;
+                };
+                if(!near(a) && !near(b))return;
+            }
+            g+=cost(arcs[edge^unsigned(reverse!=nullptr)],pace);
             if(avoid && avoid->near(nodes[arc.to].p))g+=arc.metres*.4f;
             if(g>=best[edge].cost || g>=limit)return;
             float total=g+.9f*metres(nodes[arc.to].p,b.centre,xm);
@@ -236,10 +279,10 @@ private:
             if(best[edge].prev==None && !std::isfinite(best[edge].cost))visited.push_back(edge);
             best[edge]={g,prev};q.push({total,g,edge});
         };
-        for(auto p:a.snaps)
+        for(auto p:startSet)
             for(auto i=nodes[p.vertex].first;i!=None;i=arcs[i].next)
                 if(connects(from,i))offer(i,None,p.error*6);
-        for(auto p:b.snaps)goal[p.vertex]=p.error*6;
+        for(auto p:endSet)goal[p.vertex]=p.error*6;
         uint32_t last=None;
         constexpr unsigned Budget=650000;
         while(!q.empty() && visited.size()<Budget){
@@ -272,7 +315,7 @@ private:
             }
         }
         if(last!=None)path.lastError=goal[arcs[last].to]/6;
-        for(auto p:b.snaps)goal[p.vertex]=INFINITY;
+        for(auto p:endSet)goal[p.vertex]=INFINITY;
         if(visited.size()>=Budget)return Status::Budget;
         if(reverse){
             if(reverse->empty())return Status::NoPath;

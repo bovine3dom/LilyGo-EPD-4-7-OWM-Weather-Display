@@ -10,8 +10,8 @@ struct Fixture {
     Router graph;
     unsigned n=0;
     explicit Fixture(std::vector<Point> xy):points(std::move(xy)){}
-    void edge(unsigned i,unsigned j,uint16_t forward=90,uint16_t back=90,uint8_t use=0){
-        assert(i<j);Edge e{i+1,j+1,points.at(i),points.at(j),0};Speeds s{forward,back,use};
+    void edge(unsigned i,unsigned j,uint16_t forward=90,uint16_t back=90,uint8_t use=0,uint8_t kind=0){
+        assert(i<j);Edge e{i+1,j+1,points.at(i),points.at(j),kind};Speeds s{forward,back,use};
         edges.write(reinterpret_cast<const char*>(&e),sizeof(e));
         speeds.write(reinterpret_cast<const char*>(&s),sizeof(s));++n;
     }
@@ -58,6 +58,24 @@ int main(){
     assert((path.lastArc^1)==second.firstArc);
     assert(crossing.graph.onward(crossing.at(1),crossing.at(3),90,exits)==Status::Routed);
     assert(crossing.graph.route(crossing.at(0),crossing.at(1),90,path,nullptr,{},&exits,true)==Status::NoPath);
+    // The branch reaches the platform on a short service track.
+    // Only the station stop permits reversal through the facing switch.
+    Fixture stub({{-2400,0},{-750,0},{0,0},{-2100,450},{-320,90},{-8,90}});
+    stub.edge(0,1);stub.edge(1,2);stub.edge(1,4);stub.edge(3,4);stub.edge(4,5,30,25,0,64);
+    stub.open();
+    auto west=stub.at(0),platform=stub.at(2),branch=stub.at(3);
+    assert(stub.graph.route(west,platform,90,path)==Status::Routed && path.points.back().y==0);
+    assert(stub.graph.onward(platform,branch,90,exits)==Status::Routed);
+    assert(stub.graph.route(west,platform,90,path,nullptr,{},&exits,false)==Status::NoPath);
+    assert(stub.graph.route(west,platform,90,first,nullptr,{},&exits,true)==Status::Routed);
+    assert(first.points.back().y==90 && first.track.back().limit==30);
+    assert(stub.graph.route(platform,branch,90,second,nullptr,{first.lastArc,true})==Status::Routed);
+    assert(second.track.front().limit==25 && (first.lastArc^1)==second.firstArc);
+    // A siding in the middle cannot bridge two disconnected railways,
+    // even if a different service track enables a retry at the origin.
+    Fixture yard({{-3000,0},{-2900,0},{-300,0},{300,0},{3000,0}});
+    yard.edge(0,1,25,25,0,64);yard.edge(1,2);yard.edge(2,3,25,25,0,64);yard.edge(3,4);yard.open();
+    assert(yard.graph.route(yard.at(0),yard.at(4),90,path)==Status::NoPath);
     // Both branches fit a slow train. The longer branch carries fast trains in one direction.
     Fixture split({{0,0},{1500,0},{1500,600},{3000,0}});
     split.edge(0,1);split.edge(1,3);split.edge(0,2,260,50,3);split.edge(2,3,260,50,3);split.open();
