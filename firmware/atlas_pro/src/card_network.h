@@ -95,8 +95,8 @@ public:
         for(unsigned i=0;i<count;++i)tracker.update(rails.project(evidence[i]));
         dirty=false;return true;
     }
-    bool component(float t,int i,field::Component& out)const{
-        if(!count || dirty || !tracker.component(t,i,out))return false;
+    bool component(float t,int i,field::Component& out,field::TravelLimit limit={})const{
+        if(!count || dirty || !tracker.component(t,i,out,limit))return false;
         out.mean=rails.chart(out.mean);return true;
     }
     field::Pose trace(field::Axis a,float s,float* reached)const{

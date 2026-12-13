@@ -2,6 +2,7 @@
 // Replay the application SD reader on a prepared edition. FatFs and SPI are the host boundary.
 #include "../firmware/atlas_pro/src/card_terrain.h"
 #include "../firmware/atlas_pro/src/card_network.h"
+#include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
 #include "portrait_preview.h"
@@ -111,6 +112,17 @@ static void exercise(){
     sample(30,0);assert(europeanTrack() && europeanTimes() && cardNet && cardRide);
     for(int i=31;i<=38;++i)sample(i,0);
     field::Pose snap;assert(cardNet->predict(68,snap));
+    {
+        auto opened=mounts;
+        ridebook::PositionDensity law;MapEstimate position;
+        assert(position.network(law,*cardNet,68,"card-track") && position.visible());
+        assert(field::norm(position.pose.p-snap.p)<1 && position.density()==&law);
+        std::vector<uint8_t> base(field::Plane),fb(field::Plane);
+        auto camera=followPage(position.pose,snap.p,false,nullptr);
+        auto wrong=[](float){assert(false);return field::Pose{};};
+        assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,wrong,&position.axes));
+        assert(mounts==opened && !opens && fb!=base);
+    }
     auto& j=*cardRide;assert(j.visits()==1 && j.page.total>12 && j.stops.n==1 && j.stops.visits[0].observed_ms()==8000);
     view=View::Trains;cardPicker=true;j.gap();
     assert(!j.select(j.rows()-1));cardWork(90000);

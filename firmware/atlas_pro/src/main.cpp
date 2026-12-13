@@ -242,13 +242,21 @@ MapEstimate positionAt(uint32_t now){
     }
     if(awayFromGraph && !replay.active() && !badge::ChartBounds{}.contains(receiverCentre))return e;
     if(seat.atStation()){seat.stationEstimate(e,d,now);return e;}
-    if(gap && line>=0 && !seat.independent() &&
-       e.line(d,motion,motion.predict(line,now,lineLength(line),regions.limits(line)),now,lineLength(line),project))return e;
-    if(netTrack)e.network(d,netTracker,now*.001f,gap?"track-coast":netTracker.wideMatch()?"wide-rail":"receiver");
+    // A gap changes the process uncertainty, not the set of possible tracks.
+    // Apply the directional speed strip to the same observation when available.
+    badge::Coast coast;field::TravelLimit limit;
+    if(line>=0 && !seat.independent()){
+        coast=motion.predict(line,now,lineLength(line),regions.limits(line));
+        float distance=fabsf(coast.chain-motion.chain);
+        if(coast.ok && (distance+.1f<motion.mps*std::min((now-motion.at)*.001f,field::UnassistedSeconds)))
+            limit={motion.at*.001f,distance,coast.speed};
+    }
+    if(netTrack)e.network(d,netTracker,now*.001f,gap?"track-coast":netTracker.wideMatch()?"wide-rail":"receiver",limit);
     else e.network(d,tracker,now*.001f,gap?"track-coast":"receiver");
     if(e.visible()){
         if(!netTrack)e.loc=book.projectedLocation(e.pose,live);
-    }else if(!seat.independent()){
+        else if(line>=0 && !seat.independent())e.loc=regions.on(line,e.pose.p,e.pose.d,e.pose.v,0,150).loc;
+    }else if(!seat.independent() && !e.line(d,motion,coast,now,lineLength(line),project)){
         auto& m=seat.measured();
         e.line(d,m,m.predict(line+1,now,lineLength(line)),now,lineLength(line),project);
     }

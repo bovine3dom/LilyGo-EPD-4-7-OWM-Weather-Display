@@ -135,4 +135,21 @@ int main(int argc,char** argv){
     assert(followSection(f,tt,s,aliases,locarno,p,nullptr,0));
     assert(f.active()==locarno && sameRun(s.selected,key) && s.service.candidates==1 && s.choices(tt,0).total==1);
     std::cout<<"Saturday Engelberg: both directions in the picker at departure and after a 10-minute GPS gap.\n";
+    // On the calendar boundary, query the timed movement picker as well as From/To.
+    assert(f.open(rigi,tt,nullptr,0));
+    s={};log={};RunKey sunday;
+    for(int i=0;*tt.label(i);++i)
+        if(!strcmp(tt.label(i),"S3 21337") && tt.plan({i,20261213}).n)sunday={i,20261213};
+    assert(sunday.run>=0);
+    auto timetable=tt.plan(sunday);
+    assert(timetable.dep(2)==1797153420 && !strcmp(tt.name(timetable.stop(2).id),"Meggen Zentrum"));
+    for(unsigned j=2;j<=5;++j){
+        auto first=timetable.stop(j).chain,last=timetable.stop(j+1).chain;
+        auto at=f.pose(rigi,.5f*(first+last),first<last?1:-1,15,field::Tracked);
+        uint32_t when=(timetable.dep(j)+timetable.arr(j+1))/2;
+        uint32_t now=(when-1797153420)*1000;
+        log.add({when,now,at.p,at.d,54,9});search(now);
+        assert(count("S3 21337")==1);
+    }
+    search(log.last.tick+600000);assert(count("S3 21337")==1);
 }

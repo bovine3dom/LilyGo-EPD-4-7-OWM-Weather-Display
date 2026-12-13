@@ -84,6 +84,12 @@ static void unscheduled(){
     assert(ahead.axes.at(0,-60).p.x==370);
     assert(ahead.axes.at(0,law.paths[0].low).p.x>250);
     assert(filter.predict(1).p.x==250); // ribbon walks never move the filter
+    MapEstimate limited;
+    assert(limited.network(law,filter,10,"limit",{1,100,8}));
+    assert(limited.pose.p.x==350 && limited.pose.v==8 && law.n>=2);
+    MapEstimate missed;
+    filter.update({11,{300,5000},{20,0},10});
+    assert(missed.network(law,filter,12,"gap") && law.n>=2 && missed.hollow());
     MapEstimate stale;
     assert(stale.network(law,filter,90,"gap") && stale.pose.state==field::Stale && stale.pose.p.x==800);
     assert(law.atom(0)>=.499f);

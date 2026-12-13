@@ -24,8 +24,9 @@ struct Pose { V p,d; float v; int edge; State state; };
 // The axis is anchored at the propagated mean. Costs are relative negative log weights.
 struct Axis {int id=-1,dir=1;float s=0;};
 struct Component {
-    Axis origin;Pose mean;float age,speed,cost,xx,xv,vv;
+    Axis origin;Pose mean;float age,speed,cost,xx,xv,vv,travel;
 };
+struct TravelLimit {float epoch=-1,metres=INFINITY,speed=INFINITY;};
 constexpr int BeamSize=6;
 
 // G supplies node(id), edge(id), onRoute(id), nearby(position,radius,callback), incident(node,callback).
@@ -38,7 +39,7 @@ template<class G, bool WideNetwork=false> class Tracker {
     std::array<Hyp,K> old{};
     int count=0,misses=0;
     Fix last{};float lastReceived=-1,lastTrain=-1;
-    Hyp retained{};float retainedAt=-1;
+    std::array<Hyp,K> retained{};int retainedCount=0;float retainedAt=-1;
     bool started=false,standing=false;V standFix{};
     // A GGA can arrive before speed and course for the same epoch. Keep one pre-epoch
     // state so a late RMC can replace that update, including its branch choice and covariance.
@@ -91,7 +92,7 @@ public:
     }
     bool wideMatch()const{return WideNetwork && count && old[0].remote && old[0].verified;}
     void reset(){count=misses=visits=0;started=standing=false;last={};lastReceived=lastTrain=-1;
-        nearest=-1;nearestMetres=-1;cursor={};before.epoch=retainedAt=-1;}
+        nearest=-1;nearestMetres=-1;cursor={};before.epoch=retainedAt=-1;retainedCount=0;}
     void update(Fix fix) {
         if(before.epoch>=0 && fix.t==lastReceived && fix.t==before.epoch && fix.speedMeasured){
             old=before.old;last=before.last;standFix=before.standFix;lastReceived=before.received;
@@ -100,7 +101,7 @@ public:
         }else if(fix.t<=lastReceived)return;
         if(!fix.speedMeasured)before={old,last,standFix,lastReceived,lastTrain,fix.t,count,misses,started,standing};
         else before.epoch=-1;
-        if(count && old[0].verified){retained=old[0];retainedAt=last.t;}
+        if(count && old[0].verified){retained=old;retainedCount=count;retainedAt=last.t;}
         lastReceived=fix.t;
         float dt=started?fix.t-last.t:0;
         float speed=norm(fix.velocity);
@@ -244,15 +245,19 @@ public:
     }
     // Query without modifying the prediction cursor. The map can visit a cell
     // behind the mean, then return to the same epoch with identical results.
-    bool component(float t,int i,Component& out)const{
+    bool component(float t,int i,Component& out,TravelLimit limit={})const{
         bool lost=!count || !old[0].verified;
-        if(lost ? i!=0 || retainedAt<0 : i<0 || i>=count || !old[i].verified)return false;
-        const auto& h=lost?retained:old[i];float epoch=lost?retainedAt:last.t;
+        if(i<0 || i>=(lost?retainedCount:count))return false;
+        const auto& h=lost?retained[i]:old[i];float epoch=lost?retainedAt:last.t;
+        if(!h.verified)return false;
         float age=std::max(0.f,t-epoch);
         Cursor c{epoch,h.id,h.dir,h.s};
-        auto pose=advance(c,double(h.v)*std::min(age,railMode?UnassistedSeconds:3.f),h,age);
+        float travel=h.v*std::min(age,railMode?UnassistedSeconds:3.f);
+        if(limit.epoch==epoch)travel=std::min(travel,limit.metres);
+        auto pose=advance(c,travel,h,age);
+        if(limit.epoch==epoch)pose.v=std::min(pose.v,limit.speed);
         if(lost && pose.state==Tracked)pose.state=Coasting;
-        out={{c.id,c.dir,float(c.s)},pose,age,h.v,h.cost,h.p00,h.p01,h.p11};
+        out={{c.id,c.dir,float(c.s)},pose,age,h.v,h.cost,h.p00,h.p01,h.p11,float(c.walked)};
         return true;
     }
     Pose trace(Axis a,float offset,float* reached=nullptr)const{

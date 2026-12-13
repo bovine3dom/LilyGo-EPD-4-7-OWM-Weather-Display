@@ -46,7 +46,8 @@ public:
                                       uint32_t now,float length,Project project){
         if(!c.ok || !(m.sigma>0))return false;
         float age=(now-m.at)*.001f;
-        auto w=ridebook::RailWindow::reachable(m.chain,m.dir,age,m.mps,m.sigma,1);
+        auto w=ridebook::RailWindow::reachable(m.chain,m.dir,std::min(age,field::UnassistedSeconds),m.mps,m.sigma,1);
+        if(!m.dir)w.low=2*m.chain-w.high;
         d.clear();
         ridebook::RailFusion::unassisted(d,c.chain,m.mps,age,{m.sigma*m.sigma,0,1},1,
             std::max(0.f,std::min(w.low,c.chain)),std::min(length,std::max(w.high,c.chain)));
@@ -58,22 +59,23 @@ public:
         source=c.speedKnown?"line-coast":"rail-hold";speedKnown=c.speedKnown;
         return true;
     }
-    template<class Graph> bool network(ridebook::PositionDensity& d,const Graph& g,float t,const char* name){
+    template<class Graph> bool network(ridebook::PositionDensity& d,const Graph& g,float t,const char* name,
+                                       field::TravelLimit limit={}){
         d.clear();
         axes.graph=&g;
         axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
             return static_cast<const Graph*>(ctx)->trace(a,s,reached);};
         for(int i=0;i<field::BeamSize;++i){
             field::Component c;
-            if(!g.component(t,i,c))continue;
+            if(!g.component(t,i,c,limit))continue;
             float weight=expf(-c.cost);
             if(!(weight>0))continue;
             // Each path is parameterised by displacement about its own prediction.
             // Endpoints and undecided forks receive all mass that reaches them.
             float sigma=sqrtf(c.xx);
-            auto w=ridebook::RailWindow::reachable(0,1,c.age,c.speed,sigma,sqrtf(c.vv));
-            float centre=c.speed*std::min(c.age,field::UnassistedSeconds);
-            float lo=std::min(0.f,w.low-centre),hi=std::max(0.f,w.high-centre);
+            auto w=ridebook::RailWindow::reachable(0,1,std::min(c.age,field::UnassistedSeconds),c.speed,sigma,sqrtf(c.vv));
+            float lo=std::min(0.f,w.low-c.travel),hi=std::max(0.f,w.high-c.travel);
+            if(!c.speed)lo=-hi;
             unsigned k=d.n;
             axes.origin[k]=c.origin;
             axes.at(k,lo,&lo);axes.at(k,hi,&hi);
@@ -111,7 +113,7 @@ class RailDisplay {
     bool rail=false,platform=false,foot=false,haveTick=false,walkingSample=false,boarding=false,other=false;
     uint32_t tick=0,walkAt=0,walkLast=0,boardAt=0,stationAt=0;
 public:
-    bool atStation()const{return foot;}bool independent()const{return other;}bool hasRail()const{return rail;}
+    bool atStation()const{return foot;}bool independent()const{return other;}
     const LineMotion& measured()const{return lane;}
     void stationEstimate(MapEstimate& out,ridebook::PositionDensity& d,uint32_t now)const{
         if(foot)out.station(d,stationFix,stationSigma,(now-stationTick)*.001f);
