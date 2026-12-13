@@ -89,7 +89,7 @@ def bake(times, original, track, spool, speeds, router, work, short_prior=.60):
                         bytes.fromhex(card.digest(track)), bytes.fromhex(card.digest(speeds)))
     if not .01 <= short_prior <= .99:
         raise ValueError('use a shorter-route prior from .01 to .99')
-    info += struct.pack('<4sI', b'ALT1', round(short_prior*10000))
+    info += struct.pack('<4sI4s', b'ALT1', round(short_prior*10000), b'VIA1')
     output = work/'curves.rgp'
     tables = list(zip(FORMATS, (work/k for k in TABLES)))
     if result['routed_shapes'] + counts[3] != (work/'shapes').stat().st_size // curves.SHAPE.size:

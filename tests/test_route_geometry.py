@@ -28,7 +28,8 @@ def feed(src):
     write(src,'routes.txt','route_id agency_id route_type route_short_name',[(1,1,2,'R')])
     write(src,'calendar.txt','service_id monday tuesday wednesday thursday friday saturday sunday start_date end_date',
           [(1,1,1,1,1,1,1,1,20261201,20261231)])
-    stations={1:(47,8),2:(47.002,8.003),3:(47,7.997),4:(47.02,8),5:(0,179.999),6:(0,-179.999),7:(47,8.00260)}
+    stations={1:(47,8),2:(47.002,8.003),3:(47,7.997),4:(47.02,8),5:(0,179.999),6:(0,-179.999),7:(47,8.00260),
+              8:(47.04,8),9:(47.04,8.03),10:(47.04045,8.06),11:(47.065,8.03)}
     write(src,'stops.txt','stop_id stop_name stop_lat stop_lon location_type parent_station',[(n,f'S{n}',*p,0,'') for n,p in stations.items()])
     curves={'loop':[(0,47,8),(200,47.002,8),(400,*stations[2]),(600,47,8.003),(800,47,8)],
             'west':[(0,47,8),(360,*stations[3])],'sparse':[(0,47,8),(2000,*stations[3])],
@@ -49,6 +50,8 @@ def feed(src):
     add('202','loop',[(1,0),(2,400),(1,900)]) # Good leg, followed by an anchor beyond the last point
     add('210','zig',[(1,0),(7,26000)]);add('300','',[(1,''),(2,'')]);add('301','west',[(1,''),(3,360)])
     add('302','west',[(1,42),(3,40)])
+    for train,end in [('303',10),('304',8),('305',11)]:
+        add(train,'',[(8,''),(9,''),(end,'')])
     add('600_0','',[(1,''),(5,'')]);add('600_1','date',[(5,0),(6,300)],5)
     write(src,'trips.txt','route_id service_id trip_id trip_short_name block_id shape_id',trips)
     write(src,'stop_times.txt','trip_id arrival_time departure_time stop_id stop_sequence pickup_type drop_off_type shape_dist_traveled',calls)
@@ -129,6 +132,14 @@ class RouteGeometry(unittest.TestCase):
             d=Path(tmp);spool=d/'spool';spool.mkdir();work=d/'build';work.mkdir()
             rows=[(1,2,800000,4700000,800100,4700100,0),(2,3,800100,4700100,800300,4700200,0),
                   (1,4,800000,4700000,799700,4700000,8)]
+            # Station 9: two levels and a third rail crossing the same XY.
+            # The first train needs the farther track. The second reverses.
+            # The third has two valid legs with a gap in the source graph.
+            rows.extend([(8,9,800000,4704000,801200,4704000,0),
+                         (9,10,801200,4704000,803000,4704000,8),
+                         (9,11,801200,4704000,803000,4704045,0),
+                         (11,12,803000,4704045,806000,4704045,0),
+                         (13,14,803000,4704000,803000,4706500,0)])
             edges=spool/'edges.bin';edges.write_bytes(b''.join(EDGE.pack(*r) for r in rows))
             h=route_catalog.sha(edges);bounds=[790000,4690000,810000,4710000]
             m=dict(format='osm-rail-spool-v1',missing_allowed=False,sha256=h,pairs=len(rows),
@@ -158,6 +169,31 @@ class RouteGeometry(unittest.TestCase):
             self.assertEqual(result(600)['status'],'missing shape or anchors')
             self.assertEqual(result(202,1)['points'][0]['lat_e6'],47002000)
             self.assertEqual(result(202,1)['points'][-1]['lat_e6'],47000000)
+            self.assertEqual(report['joined_legs'],2)
+            self.assertEqual(report['window_breaks'],1)
+            for train,y in [(303,47040450),(304,47040000)]:
+                inbound,outbound=result(train),result(train,1)
+                self.assertEqual(inbound['points'][-1]['lat_e6'],y)
+                self.assertEqual(outbound['points'][0]['lat_e6'],y)
+                self.assertFalse(outbound['starts_window'])
+            self.assertEqual(result(303)['spans'][-1][2],1)
+            self.assertEqual(result(304)['spans'][-1][2],2)
+            self.assertTrue(result(305,1)['starts_window'])
+            self.assertEqual(result(305,1)['status'],'ok')
+
+            # Hide the publisher loop on the two repeated services.
+            # Score it once, against both independent legs and one window.
+            from route_holdout import sample, hide, compare_windows
+            masked=sample(work,1,True)
+            self.assertEqual(len(masked),1)
+            blind=d/'blind'
+            hide(work,blind,masked)
+            n=max(site for _,_,site in struct.iter_unpack('<iiI',(work/'platforms').read_bytes()))+1
+            out=json.loads(subprocess.check_output([self.router,edges,speed,str(n),str(len(rows))],cwd=blind))
+            self.assertEqual(out['routed'],4)
+            metrics=compare_windows(work,blind,masked)
+            self.assertEqual((metrics['common'],metrics['connected']),(1,1))
+            self.assertEqual(metrics['waypoints']['station_gaps'],0)
 
     def test_speed_join_respects_direction_and_clipping(self):
         from types import SimpleNamespace

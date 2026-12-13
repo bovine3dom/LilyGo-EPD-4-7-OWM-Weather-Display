@@ -139,6 +139,7 @@ public:
                 auto j=i-1;auto& leg=a.legs[j];unsigned taken;
                 if(calls[j].departure>=calls[i].arrival ||
                    route.leg(get,t.run,t.match.at.seq+j,leg,flags)!=sd::PathStatus::Ok ||
+                   (j && leg.startsWindow()) ||
                    !route.retain(get,leg,a.points+used,Vertices-used,taken))break;
                 used+=taken;
                 if(leg.paired()){

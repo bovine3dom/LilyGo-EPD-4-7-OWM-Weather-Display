@@ -31,6 +31,33 @@ int main(){
     crossing.edge(0,1);crossing.edge(1,2);crossing.edge(1,3);crossing.open();
     assert(crossing.graph.route(crossing.at(0),crossing.at(3),90,path)==Status::NoPath);
     assert(crossing.graph.route(crossing.at(0),crossing.at(2),90,path)==Status::Routed);
+    // The nearest platform is a stub. A second rail on a different
+    // level reaches the next call. The same A-B pair needs both routes.
+    Fixture levels({{-3000,0},{-1800,0},{0,0},{0,45},{3000,45},{0,0},{0,2500}});
+    levels.edge(0,1);levels.edge(1,2);levels.edge(1,3);levels.edge(3,4);levels.edge(5,6);
+    levels.open();
+    auto origin=levels.at(0),via=levels.at(2),east=levels.at(4),north=levels.at(6);
+    Path first,second;
+    assert(levels.graph.route(origin,via,90,first)==Status::Routed && first.points.back().y==0);
+    Router::Exits exits;
+    assert(levels.graph.onward(via,east,90,exits)==Status::Routed);
+    assert(levels.graph.route(origin,via,90,first,nullptr,{},&exits,true)==Status::Routed);
+    assert(first.points.back().y==45);
+    Arrival at{first.lastArc,true};
+    assert(levels.graph.route(via,east,90,second,nullptr,at)==Status::Routed);
+    assert(second.points.front().y==45 && levels.graph.connects(at,second.firstArc));
+    // The crossing has identical coordinates but different OSM nodes.
+    assert(levels.graph.onward(via,north,90,exits)==Status::Routed);
+    assert(levels.graph.route(origin,via,90,path,nullptr,{},&exits,true)==Status::NoPath);
+    assert(levels.graph.route(via,north,90,path,nullptr,at)==Status::Disconnected);
+    // A real turnback at a passenger stop uses the same rail in reverse.
+    assert(levels.graph.onward(via,origin,90,exits)==Status::Routed);
+    assert(levels.graph.route(origin,via,90,path,nullptr,{},&exits,false)==Status::NoPath);
+    assert(levels.graph.route(origin,via,90,path,nullptr,{},&exits,true)==Status::Routed);
+    assert(levels.graph.route(via,origin,90,second,nullptr,{path.lastArc,true})==Status::Routed);
+    assert((path.lastArc^1)==second.firstArc);
+    assert(crossing.graph.onward(crossing.at(1),crossing.at(3),90,exits)==Status::Routed);
+    assert(crossing.graph.route(crossing.at(0),crossing.at(1),90,path,nullptr,{},&exits,true)==Status::NoPath);
     // Both branches fit a slow train. The longer branch carries fast trains in one direction.
     Fixture split({{0,0},{1500,0},{1500,600},{3000,0}});
     split.edge(0,1);split.edge(1,3);split.edge(0,2,260,50,3);split.edge(2,3,260,50,3);split.open();

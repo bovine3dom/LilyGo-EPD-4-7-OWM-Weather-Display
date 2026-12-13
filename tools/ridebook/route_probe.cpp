@@ -43,6 +43,7 @@ int main(int argc,char** argv){
         CurveLeg other;
         if(leg.paired() && !curves.alternative(route,leg,other))throw std::runtime_error("Bad alternate route");
         std::cout<<"{\"status\":\""<<status(s)<<"\",\"flags\":"<<unsigned(flags)<<",\"inferred\":"<<(leg.inferred()?"true":"false")<<",\"service\":"<<run.service<<",\"run_calls\":"<<run.count<<",\"length_cm\":"<<leg.lengthCm()
+                 <<",\"starts_window\":"<<(leg.startsWindow()?"true":"false")
                  <<",\"other_cm\":"<<other.lengthCm()<<",\"short_prior\":"<<curves.shorterPrior()
                  <<",\"header_and_leg_reads\":"<<headerReads<<",\"spans\":[";
         bool first=true;

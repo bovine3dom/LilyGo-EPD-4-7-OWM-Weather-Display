@@ -91,12 +91,13 @@ struct Fill {
     struct Option {
         uint32_t shape=None,cm=0;
         float freeSeconds=0;
+        uint32_t arrival=None;
         // Allow minute rounding and uncertain or missing OSM speed tags.
         bool fits(unsigned seconds)const{
             return shape!=None && freeSeconds<=seconds*1.12f+45 && cm<=seconds*11000ull+30000;
         }
     };
-    struct Result {Status status;Option main,other;};
+    struct Result {Status status;Option main,other;bool restart=false;};
     std::map<std::pair<uint32_t,uint32_t>,uint32_t> pairs;
     unsigned alternatives=0,longRequests=0,distinct=0;
     Option add(const Path& path){
@@ -118,9 +119,10 @@ struct Fill {
         }
         ranges.put({first,limits.count-first});maxSpans=std::max(maxSpans,limits.count-first);
         withTunnel+=bore;withSpeed+=posted;
-        return {id,len,path.freeSeconds};
+        return {id,len,path.freeSeconds,path.lastArc};
     }
-    Option alternate(const Site& start,const Site& end,unsigned pace,const Path& primary){
+    Option alternate(const Site& start,const Site& end,unsigned pace,const Path& primary,
+                     Arrival from,bool continuing){
         if(primary.length<50000)return {};
         ++longRequests;
         Corridor corridor(primary);
@@ -131,13 +133,20 @@ struct Fill {
             return other.length<=1.35f*primary.length && primary.length<=1.35f*other.length &&
                    corridor.distinct(other);
         };
-        if((graph.route(start,end,pace,other,&corridor)==Status::Routed && usable()) ||
-           (graph.route(start,end,0,other)==Status::Routed && usable())){
+        // Both variants must support the same next leg on the card.
+        uint32_t finish=continuing?primary.lastArc:None;
+        if((graph.route(start,end,pace,other,&corridor,from,nullptr,false,finish)==Status::Routed && usable()) ||
+           (graph.route(start,end,0,other,nullptr,from,nullptr,false,finish)==Status::Routed && usable())){
             ++distinct;return add(other);
         }
         return {};
     }
-    std::map<Key,Result> cache;
+    // A-B can use different tracks for A-B-C and A-B-D. Share the
+    // backwards search from C across trains and all their approaches to B.
+    using Request=std::tuple<Key,uint32_t,bool,uint32_t,unsigned,bool>;
+    std::map<Request,Result> cache;
+    std::map<Key,Router::Exits> exits;
+    unsigned waypoints=0,joined=0,restarts=0;
     std::array<unsigned,unsigned(Status::Count)> counts{};
     unsigned source=0,implausible=0,tooLong=0;
     std::ofstream audit{"routes.tsv"};
@@ -146,24 +155,52 @@ struct Fill {
         audit<<"from\tto\tpace\tstatus\tshape\tmetres\tfast\ttunnel\tfirst_m\tlast_m\tvertices\tfree_s\tother_shape\tother_m\tother_free_s\n";
         for(auto p:load<Platform>("platforms"))sites.at(p.site).platforms.push_back({p.x,p.y});
     }
-    uint32_t replacement(const Call& a,const Call& b){
+    unsigned speedClass(const Call& a,const Call& b)const{
+        if(b.arr<=a.dep || a.site==b.site)return 0;
+        float speed=distance(sites.at(a.site).centre,sites.at(b.site).centre)*3.6f/(b.arr-a.dep);
+        return speed<75?90:speed<105?130:speed<140?170:speed<180?220:280;
+    }
+    uint32_t replacement(const std::vector<Call>& trip,unsigned i,Arrival& arrival){
+        auto& a=trip.at(i);auto& b=trip.at(i+1);
         auto& start=sites.at(a.site);auto& end=sites.at(b.site);
-        auto seconds=b.arr>a.dep?b.arr-a.dep:0;
-        if(!seconds || a.site==b.site){++implausible;return None;}
-        float speed=distance(start.centre,end.centre)*3.6f/seconds;
-        unsigned pace=speed<75?90:speed<105?130:speed<140?170:speed<180?220:280;
-        auto [it,inserted]=cache.try_emplace({a.site,b.site,pace});
+        Arrival from=arrival;arrival={};
+        unsigned pace=speedClass(a,b);
+        if(!pace){++implausible;return None;}
+        unsigned seconds=b.arr-a.dep;
+        bool stop=b.flags<16 && b.flags!=5;
+        unsigned onward=i+2<trip.size()?speedClass(b,trip[i+2]):0;
+        uint32_t to=onward?trip[i+2].site:None;
+        auto [it,inserted]=cache.try_emplace({{a.site,b.site,pace},from.arc,from.stop,to,onward,stop});
         auto& result=it->second;
         if(inserted){
             Path path;
-            result.status=graph.route(start,end,pace,path);
+            const Router::Exits* next=nullptr;
+            if(onward){
+                auto [tail,fresh]=exits.try_emplace({b.site,to,onward});
+                if(fresh && graph.onward(end,sites.at(to),onward,tail->second)!=Status::Routed)
+                    tail->second.clear();
+                if(!tail->second.empty())next=&tail->second;
+            }
+            auto plan=[&](){
+                if(next && graph.route(start,end,pace,path,nullptr,from,next,stop)==Status::Routed){
+                    ++waypoints;return Status::Routed;
+                }
+                // A missing connection beyond the stop still permits arrival.
+                return graph.route(start,end,pace,path,nullptr,from);
+            };
+            result.status=plan();
+            if(result.status!=Status::Routed && from.arc!=None){
+                // Keep independently routable legs. The reader starts a
+                // fresh window here instead of jumping to a different rail.
+                result.restart=true;from={};result.status=plan();
+            }
             unsigned before=vertices.count;
             if(result.status==Status::Routed){
                 result.main=add(path);
                 if(result.main.shape==None){++tooLong;result.status=Status::Budget;}
             }
             unsigned n=vertices.count-before;
-            if(result.status==Status::Routed)result.other=alternate(start,end,pace,path);
+            if(result.status==Status::Routed)result.other=alternate(start,end,pace,path,from,onward!=0);
             audit<<a.site<<'\t'<<b.site<<'\t'<<pace<<'\t'<<unsigned(result.status)<<'\t'<<result.main.shape<<'\t'
                  <<path.length<<'\t'<<path.fast<<'\t'<<path.tunnel<<'\t'<<path.firstError<<'\t'<<path.lastError<<'\t'<<n
                  <<'\t'<<result.main.freeSeconds<<'\t'<<result.other.shape<<'\t'<<result.other.cm*.01<<'\t'<<result.other.freeSeconds<<'\n';
@@ -180,6 +217,9 @@ struct Fill {
         }
         if(primary.cm>seconds*11000ull+30000){++implausible;return None;}
         ++counts[0];
+        if(result.restart){second|=0x80000000u;++restarts;}
+        else if(from.arc!=None)++joined;
+        arrival={primary.arrival,stop};
         auto [p,fresh]=pairs.try_emplace({primary.shape,second});
         if(fresh){
             p->second=patterns.put({primary.shape,marks.count,2});
@@ -200,12 +240,13 @@ struct Fill {
             trip.resize(r.n);at+=r.n;
             for(auto& c:trip)check(read(calls,c),"short call list");
             unsigned last=unsigned(r.at)+r.n-1;
+            Arrival arrival;
             for(unsigned k=r.at;k<last;){
                 auto emit=[&](unsigned j,unsigned n,uint32_t pid){
                     if(pid!=None)sections.put({r.vehicle,r.service,uint16_t(j),uint16_t(n),pid});
                 };
                 if(!has || s.vehicle!=r.vehicle || s.at!=k){
-                    emit(k,2,replacement(trip[k-r.at],trip[k+1-r.at]));++k;continue;
+                    emit(k,2,replacement(trip,k-r.at,arrival));++k;continue;
                 }
                 check(s.n>=2 && s.service==r.service && k+s.n<=last+1,"section/run mismatch");
                 auto p=oldPatterns.at(s.pattern);
@@ -222,8 +263,8 @@ struct Fill {
                     emit(k+start,end-start+1,pid);
                 };
                 for(unsigned j=0;j+1<p.n;++j){
-                    if(!oldMarks.at(p.base+j).flags){++source;continue;}
-                    auto pid=replacement(trip[k+j-r.at],trip[k+j+1-r.at]);
+                    if(!oldMarks.at(p.base+j).flags){++source;arrival={};continue;}
+                    auto pid=replacement(trip,k+j-r.at,arrival);
                     if(pid==None)continue; // Retain original quality flags where routing fails.
                     keep(j);emit(k+j,2,pid);start=j+1;
                 }
@@ -232,6 +273,7 @@ struct Fill {
         }
         check(!has && calls.peek()==EOF,"trailing section or call");
         std::cout<<"{\"qualified_source\":"<<source<<",\"requests\":"<<cache.size()<<",\"routed\":"<<counts[0]
+                 <<",\"waypoint_requests\":"<<waypoints<<",\"joined_legs\":"<<joined<<",\"window_breaks\":"<<restarts
                  <<",\"no_snap\":"<<counts[1]<<",\"disconnected\":"<<counts[2]<<",\"no_path\":"<<counts[3]
                  <<",\"detour\":"<<counts[4]<<",\"budget\":"<<counts[5]<<",\"too_long_requests\":"<<tooLong
                  <<",\"implausible\":"<<implausible<<",\"long_requests\":"<<longRequests

@@ -33,7 +33,12 @@ struct Site {
     std::vector<Snap> snaps;
     Point centre{};
 };
+struct Arrival {
+    uint32_t arc=None;
+    bool stop=false;
+};
 struct Path {
+    uint32_t firstArc=None,lastArc=None;
     struct Track {uint16_t limit;uint8_t cover;};
     std::vector<Point> points;
     std::vector<Track> track;
@@ -183,20 +188,46 @@ public:
             if(std::none_of(site.snaps.begin(),site.snaps.end(),[&](auto s){return s.vertex==p.vertex;}))site.snaps.push_back(p);
         }
     }
-    Status route(const Site& a,const Site& b,unsigned pace,Path& path,const Corridor* avoid=nullptr){
+    // The incoming arc fixes both the level and the direction at a call.
+    // Reversing means retracing that very arc, even at a diamond crossing.
+    bool connects(Arrival from,uint32_t out)const{
+        if(from.arc==None)return true;
+        if(out==None || arcs[from.arc].to!=arcs[out^1].to)return false;
+        if(out==(from.arc^1))return from.stop;
+        auto at=nodes[arcs[from.arc].to].p;
+        return (arcs[from.arc].kind&7)==(arcs[out].kind&7) &&
+            turns(nodes[arcs[from.arc^1].to].p,at,nodes[arcs[out].to].p,longitudeScale(at.y));
+    }
+    // Search backwards from C once for every arrival at B. The forward
+    // search A -> B uses these costs only at B. Keep the two speed classes,
+    // station radii and detour budgets independent.
+    struct Exit {uint32_t arc;float cost;};
+    using Exits=std::vector<Exit>;
+    Status onward(const Site& b,const Site& c,unsigned pace,Exits& exits){
+        exits.clear();Path unused;
+        return search(c,b,pace,unused,nullptr,{},nullptr,false,&exits);
+    }
+    Status route(const Site& a,const Site& b,unsigned pace,Path& path,const Corridor* avoid=nullptr,
+                 Arrival from={},const Exits* exits=nullptr,bool stop=false,uint32_t finish=None){
+        return search(a,b,pace,path,avoid,from,exits,stop,nullptr,finish);
+    }
+private:
+    Status search(const Site& a,const Site& b,unsigned pace,Path& path,const Corridor* avoid,
+                  Arrival from,const Exits* exits,bool stop,Exits* reverse,uint32_t finish=None){
         path={};
         if(a.snaps.empty() || b.snaps.empty())return Status::NoSnap;
         for(auto i:visited)best[i]={};
         visited.clear();
         bool connected=false;
-        for(auto start:a.snaps)for(auto end:b.snaps)if(group[start.vertex]==group[end.vertex])connected=true;
+        for(auto start:a.snaps)if(from.arc==None || start.vertex==arcs[from.arc].to)
+            for(auto end:b.snaps)if(group[start.vertex]==group[end.vertex])connected=true;
         if(!connected)return Status::Disconnected;
         float direct=distance(a.centre,b.centre),xm=longitudeScale(b.centre.y);
         float maxLength=3.5f*direct+2000;
         float limit=std::min(maxLength*2.5f+5000,3500000.f);
         std::priority_queue<Step> q;
         auto offer=[&](uint32_t edge,uint32_t prev,float g){
-            auto& arc=arcs[edge];g+=cost(arc,pace);
+            auto& arc=arcs[edge];g+=cost(arcs[edge^unsigned(reverse!=nullptr)],pace);
             if(avoid && avoid->near(nodes[arc.to].p))g+=arc.metres*.4f;
             if(g>=best[edge].cost || g>=limit)return;
             float total=g+.9f*metres(nodes[arc.to].p,b.centre,xm);
@@ -205,7 +236,8 @@ public:
             best[edge]={g,prev};q.push({total,g,edge});
         };
         for(auto p:a.snaps)
-            for(auto i=nodes[p.vertex].first;i!=None;i=arcs[i].next)offer(i,None,p.error*6);
+            for(auto i=nodes[p.vertex].first;i!=None;i=arcs[i].next)
+                if(connects(from,i))offer(i,None,p.error*6);
         for(auto p:b.snaps)goal[p.vertex]=p.error*6;
         uint32_t last=None;
         constexpr unsigned Budget=650000;
@@ -214,19 +246,44 @@ public:
             if(s.total>=limit)break;
             if(s.cost>best[s.arc].cost)continue;
             auto at=arcs[s.arc].to;
-            if(s.cost+goal[at]<limit){last=s.arc;limit=s.cost+goal[at];}
+            if((finish==None || finish==s.arc) && s.cost+goal[at]<limit){
+                if(reverse){
+                    // Store the *forward* arc out of B. A different level at
+                    // the very same coordinates can have a different cost.
+                    reverse->push_back({s.arc^1,s.cost});
+                    limit=std::min(limit,s.cost+goal[at]+5000.f);
+                }else{
+                    float extra=0;
+                    if(exits){
+                        extra=INFINITY;
+                        for(auto e:*exits)if(connects({s.arc,stop},e.arc))extra=std::min(extra,e.cost);
+                    }
+                    float total=s.cost+goal[at]+extra;
+                    if(total<limit){last=s.arc;limit=total;}
+                }
+            }
             auto p=nodes[at].p,prev=nodes[arcs[s.arc^1].to].p;
             for(auto i=nodes[at].first;i!=None;i=arcs[i].next){
                 auto& edge=arcs[i];
                 if(i==(s.arc^1) || (edge.kind&7)!=(arcs[s.arc].kind&7) ||
-                   !turns(prev,p,nodes[edge.to].p,xm))continue;
+                   !turns(prev,p,nodes[edge.to].p,longitudeScale(p.y)))continue;
                 offer(i,s.arc,s.cost);
             }
         }
         if(last!=None)path.lastError=goal[arcs[last].to]/6;
         for(auto p:b.snaps)goal[p.vertex]=INFINITY;
         if(visited.size()>=Budget)return Status::Budget;
+        if(reverse){
+            if(reverse->empty())return Status::NoPath;
+            // Only the difference between exits belongs in the first
+            // leg's search budget. A long second leg has its own budget.
+            float base=INFINITY;
+            for(auto e:*reverse)base=std::min(base,e.cost);
+            for(auto& e:*reverse)e.cost-=base;
+            return Status::Routed;
+        }
         if(last==None)return Status::NoPath;
+        path.lastArc=last;
         for(auto i=last;i!=None;i=best[i].prev){
             auto& e=arcs[i];path.points.push_back(nodes[e.to].p);path.length+=e.metres;
             path.freeSeconds+=e.metres*3.6f/speed(e);
@@ -234,6 +291,7 @@ public:
             if(e.kind&8)path.tunnel+=e.metres;
             if(e.use==3 || e.speed>=200)path.fast+=e.metres;
             if(best[i].prev==None){
+                path.firstArc=i;
                 path.points.push_back(nodes[arcs[i^1].to].p);
                 path.firstError=(best[i].cost-cost(e,pace)-(avoid && avoid->near(nodes[e.to].p)?e.metres*.4f:0))/6;
             }

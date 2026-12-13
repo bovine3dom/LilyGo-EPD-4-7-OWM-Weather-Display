@@ -16,8 +16,9 @@ class CurveLeg {
     uint32_t epoch=0,first=0,count=0,length=0,lo=0,hi=0,bracket=0,second=0,shape=0;
     CurveVertex a{},b{};
     const CurveVertex* local=nullptr;
-    bool cached=false,routed=false;
+    bool cached=false,routed=false,split=false;
   public:
+    bool startsWindow()const{return split;}
     bool inferred()const{return routed;}
     bool paired()const{return second!=0;}
     uint32_t lengthCm() const {return hi-lo;}
@@ -40,7 +41,7 @@ class RouteCard {
     struct Tab {uint32_t off=0,n=0;uint16_t size=0,cap=0;};
     struct Section {uint32_t vehicle,service;uint16_t at,n;uint32_t pattern;};
     Tab tab[Tables];alignas(4) uint8_t buf[Page]{};
-    uint32_t page=UINT32_MAX,seed=0,epoch=0,firstRouted=UINT32_MAX,shortWeight=0;bool ok=false;
+    uint32_t page=UINT32_MAX,seed=0,epoch=0,firstRouted=UINT32_MAX,shortWeight=0;bool ok=false,waypoints=false;
     static bool span(uint32_t p,uint32_t n,uint32_t total){return p<=total && n<=total-p;}
     static int32_t wrap(int32_t v){return v>180000000?v-360000000:v< -180000000?v+360000000:v;}
     static int32_t scaled(int32_t delta,uint32_t num,uint32_t den){
@@ -96,13 +97,13 @@ class RouteCard {
         }
         // The extension identifies the original curves, routing graph and speed input.
         // Old editions have a zero-filled header tail and only publisher geometry.
-        firstRouted=UINT32_MAX;shortWeight=0;
+        firstRouted=UINT32_MAX;shortWeight=0;waypoints=false;
         auto ext=buf+84+12*tables;
         if(!std::memcmp(ext,"OSM1",4)){
             firstRouted=le32(ext+4);
             if(firstRouted>tab[Shapes].n)return false;
             if(!std::memcmp(ext+104,"ALT1",4)){
-                shortWeight=le32(ext+108);
+                shortWeight=le32(ext+108);waypoints=!std::memcmp(ext+112,"VIA1",4);
                 if(shortWeight<100 || shortWeight>9900)return false;
             }
         }
@@ -129,6 +130,7 @@ class RouteCard {
         if(shortWeight && shape>=firstRouted){
             if(n!=2 || a || q)return PathStatus::Invalid;
             other=le32(p+4);
+            if(waypoints){out.split=other>>31;other&=0x7fffffffu;}
             if(other && (other-1<firstRouted || other>tab[Shapes].n || other-1==shape))return PathStatus::Invalid;
         }
         p=row(rd,Shapes,shape);if(!p)return PathStatus::Invalid;
@@ -145,7 +147,7 @@ class RouteCard {
         auto p=row(rd,Shapes,primary.second-1);if(!p)return false;
         uint32_t start=le32(p),n=le32(p+4),length=le32(p+8);
         if(n<2 || n>4097 || !span(start,n,tab[Points].n) || !length || start==primary.first)return false;
-        out.owner=this;out.epoch=epoch;out.routed=true;out.shape=primary.second-1;
+        out.owner=this;out.epoch=epoch;out.routed=true;out.split=primary.split;out.shape=primary.second-1;
         out.first=start;out.count=n;out.length=out.hi=length;
         return true;
     }

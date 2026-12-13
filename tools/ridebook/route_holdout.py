@@ -15,8 +15,9 @@ import numpy as np
 from route_fill import card, curves, FORMATS, stations, TABLES, unpack
 
 
-def sample(work, every):
-    # Draw once per directed pair. Repeated departures and service days have no extra votes.
+def sample(work, every, waypoints=False):
+    # Draw once per directed pair or triple. Count repeated departures once.
+    count = 3 if waypoints else 2
     marks = (work/'marks').read_bytes()
     patterns = (work/'patterns').read_bytes()
     with (work/'calls').open('rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as calls:
@@ -32,18 +33,16 @@ def sample(work, every):
             if size != n:
                 raise ValueError('call count mismatch')
             first = run[2]+at-run[3]
-            for j in range(n-1):
+            for j in range(n-count+1):
                 off = (base+j)*curves.MARK.size
-                if marks[off+4]:
+                if marks[off+4] or (waypoints and marks[off+curves.MARK.size+4]):
                     continue
                 i = (first+j)*stations.CALL.size
-                a = curves.U.unpack_from(calls,i)[0]
-                b = curves.U.unpack_from(calls,i+stations.CALL.size)[0]
-                if (a,b) in seen or crc32(struct.pack('<II',a,b)) % every:
+                key = tuple(curves.U.unpack_from(calls,i+k*stations.CALL.size)[0] for k in range(count))
+                if key in seen or crc32(struct.pack('<'+'I'*count,*key)) % every:
                     continue
-                lo = curves.U.unpack_from(marks,off)[0]
-                hi = curves.U.unpack_from(marks,off+curves.MARK.size)[0]
-                seen[a,b] = (calls[i:i+2*stations.CALL.size],shape,lo,hi)
+                anchors = tuple(curves.U.unpack_from(marks,off+k*curves.MARK.size)[0] for k in range(count))
+                seen[key] = (calls[i:i+count*stations.CALL.size],shape,*anchors)
     return list(seen.values())
 
 
@@ -53,9 +52,16 @@ def hide(work, test, sample):
     for name in ('original', *TABLES[1:]):
         (test/name).touch()
     with (test/'calls').open('wb') as calls, (test/'runs').open('wb') as runs:
-        for i, (pair, *_) in enumerate(sample):
-            runs.write(stations.RUN.pack(i, 1, 2*i, 0, 2, 0, 0))
-            calls.write(pair)
+        vehicle = first = 0
+        for seq, *_ in sample:
+            # Give each triple two controls: the same legs as independent runs.
+            width = stations.CALL.size
+            for part in ((seq[:2*width],seq[width:],seq) if len(seq)==3*width else (seq,)):
+                count = len(part)//width
+                runs.write(stations.RUN.pack(vehicle, 1, first, 0, count, 0, 0))
+                calls.write(part)
+                first += count
+                vehicle += 1
 
 
 def line_reader(root):
@@ -139,7 +145,7 @@ def compare(work, test, samples):
         a = source(shape,lo,hi)
         first,base,_ = curves.PATTERN.unpack_from(patterns,pattern*curves.PATTERN.size)
         b = inferred(first)
-        second = curves.U.unpack_from(marks,(base+1)*curves.MARK.size+4)[0]
+        second = curves.U.unpack_from(marks,(base+1)*curves.MARK.size+4)[0] & 0x7fffffff
         errors = np.r_[separation(a,b),separation(b,a)]
         if second:
             c = inferred(second-1)
@@ -169,7 +175,63 @@ def compare(work, test, samples):
     return result
 
 
-def audit(source, spool, speeds, router, every):
+def compare_windows(work, test, samples):
+    """Measure continuity and route error for the same masked A-B-C calls."""
+    source, inferred = line_reader(work), line_reader(test)
+    patterns = (test/'patterns').read_bytes()
+    marks = (test/'marks').read_bytes()
+    shapes = {}
+    breaks = set()
+    for v,_,at,n,pid in curves.row_stream(test/'sections', curves.SECTION):
+        if n != 2:
+            raise ValueError('expected independent inferred legs')
+        shape,base,_ = curves.PATTERN.unpack_from(patterns,pid*curves.PATTERN.size)
+        shapes[v,at] = shape
+        if curves.U.unpack_from(marks,(base+1)*curves.MARK.size+4)[0] >> 31:
+            breaks.add(v)
+    independent = complete = joined = matched = changed = 0
+    before, after = [], []
+    def evaluate(a,b,truth):
+        u,v = a[-1,:2],b[0,:2]
+        scale = np.array([.11132*cos(radians(u[1]/1e6)),.11132])
+        gap = np.linalg.norm((u-v)*scale)
+        error = max(np.linalg.norm((p-truth[0][-1,:2])*scale) for p in (u,v))
+        worst = max(max(separation(x,y).max(),separation(y,x).max()) for x,y in zip((a,b),truth))
+        return gap,error,worst
+    for i,(_,shape,lo,mid,hi) in enumerate(samples):
+        v = 3*i
+        old = (shapes.get((v,0)), shapes.get((v+1,0)))
+        new = (shapes.get((v+2,0)), shapes.get((v+2,1)))
+        independent += None not in old
+        complete += None not in new
+        joined += None not in new and v+2 not in breaks
+        if None in old or None in new:
+            continue
+        matched += 1
+        # Include every restart in the comparison. A gap still counts as a gap.
+        a,b = map(inferred,old)
+        c,d = map(inferred,new)
+        if v+2 not in breaks and not np.array_equal(c[-1,:2],d[0,:2]):
+            raise ValueError('unmarked jump between inferred legs')
+        truth = (source(shape,lo,mid),source(shape,mid,hi))
+        before.append(evaluate(a,b,truth))
+        if np.array_equal(a,c) and np.array_equal(b,d):
+            after.append(before[-1])
+        else:
+            changed += 1
+            after.append(evaluate(c,d,truth))
+    def metrics(values):
+        gap,error,worst = np.asarray(values).T
+        return dict(station_gaps=int(sum(gap>0)),gaps_over_50m=int(sum(gap>50)),
+                    platform_median_m=round(float(np.median(error)),1),
+                    platform_over_100m=int(sum(error>100)),corridor_over_1km=int(sum(worst>1000)),
+                    corridor_within_100m=int(sum(worst<=100)))
+    return dict(independent_complete=independent,waypoint_complete=complete,connected=joined,
+                common=matched,changed=changed,independent=metrics(before) if matched else {},
+                waypoints=metrics(after) if matched else {})
+
+
+def audit(source, spool, speeds, router, every, waypoints=False):
     root = source/'FIELDATLAS'
     _,_,edition = card.editions(root)[0]
     def layer(key):
@@ -187,7 +249,7 @@ def audit(source, spool, speeds, router, every):
                        list(zip(('original', *TABLES[1:]), [f.size for f in FORMATS])))
         if old[8:40] != h[8:40] or old[40:72].hex() != edition['layers']['europe-stations']['sha256'] or any(old[144:4092]):
             raise ValueError('use a matching publisher-only edition')
-        samples = sample(work,every)
+        samples = sample(work,every,waypoints)
         test = work/'blind'
         hide(work,test,samples)
         totals = json.loads(subprocess.check_output([router.resolve(), edges.resolve(), speeds.resolve(),
@@ -195,7 +257,7 @@ def audit(source, spool, speeds, router, every):
         if not totals['routed']:
             raise ValueError('empty comparison')
         return dict(generation=edition['generation'],every=every,held_out=len(samples),totals=totals,
-                    corridors=compare(work,test,samples))
+                    corridors=(compare_windows if waypoints else compare)(work,test,samples))
 
 
 if __name__ == '__main__':
@@ -203,7 +265,8 @@ if __name__ == '__main__':
     for name in ('source','spool','speeds','router'):
         p.add_argument(name,type=Path)
     p.add_argument('--every',type=int,default=16)
+    p.add_argument('--waypoints',action='store_true',help='compare independent legs with a three-call route')
     a = p.parse_args()
     if a.every<1:
         p.error('supply a positive sampling interval')
-    print(json.dumps(audit(a.source,a.spool,a.speeds,a.router,a.every),indent=2))
+    print(json.dumps(audit(a.source,a.spool,a.speeds,a.router,a.every,a.waypoints),indent=2))
