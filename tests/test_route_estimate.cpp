@@ -256,6 +256,35 @@ static void labels(Book& book,const SwissGraph& g,Timetable& tt,RunKey k,const R
     }
     std::puts("Guessed and pinned IR26: Airolo takes the first slot at close, terrain and country scales; control and footer bounds clear.");
 }
+// Each field line has its own chainage. A train that reverses between
+// lines must still leave the same physical stop on the same level.
+static void turnback(FieldTrips& fields,const RailPortals& map){
+    auto find=[&](const char* title){
+        for(unsigned i=0;i<fields.count();++i)if(!strcmp(fields.title(i),title))return i;
+        assert(false);return fields.count();
+    };
+    auto in=find("Giovi"),out=find("Ponente");
+    FieldTrips::Table a,b;
+    assert(fields.inspect(in,a,nullptr,0) && fields.inspect(out,b,nullptr,0));
+    auto plan=[](Timetable& tt){
+        int k=0;while(*tt.label(k) && strcmp(tt.label(k),"IC 641"))++k;
+        assert(*tt.label(k));return tt.plan({k,20261213});
+    };
+    auto arrive=plan(a.tt),leave=plan(b.tt);
+    assert(arrive.n>=2 && leave.n>=2);
+    auto last=arrive.n-1;
+    auto u=arrive.stop(last),v=leave.stop(0);
+    assert(u.id==v.id && !strcmp(a.tt.name(u.id),"Genova Piazza Principe"));
+    assert(arrive.arr(last)==leave.arr(0) && arrive.dep(last)==leave.dep(0));
+    for(int d=0;d<=350;d+=10){
+        float s=u.chain-d*arrive.direction(),t=v.chain+d*leave.direction();
+        auto p=fields.pose(in,s,arrive.direction(),0,field::Coasting);
+        auto q=fields.pose(out,t,leave.direction(),0,field::Coasting);
+        assert(field::norm(p.p-q.p)<1 && field::dot(p.d,q.d)<-.99f);
+        if(d<=160)assert(map.at(in,s).kind==RailPortals::Open && map.at(out,t).kind==RailPortals::Open);
+    }
+    puts("IC 641: Genova Piazza Principe has one platform approach for the arrival and departure.");
+}
 // The IC follows the existing direct line. A probability band can span
 // the portal on both sides. Only its centre rail changes under cover.
 static void tunnels(Book& book,const SwissGraph& g,FieldTrips& fields,const RailPortals& map,const char* dest){
@@ -335,6 +364,6 @@ int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;a
                 assert(fields.open(i,tt,nullptr,0));q=tt.plan(key);assert(q.limits);
                 storageParity(tt,key,q,n,portals,i);passage(tt,key,q,n,portals,i);
                 labels(book,graph,tt,key,q,n,argv[4],app);
-                tunnels(book,graph,fields,portals,argv[4]);return 0;}}}
+                turnback(fields,portals);tunnels(book,graph,fields,portals,argv[4]);return 0;}}}
     return 1;
 }

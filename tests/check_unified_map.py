@@ -34,6 +34,7 @@ def run(tmp,edition=None):
     test('line-limits','test_line_limits.cpp',[APP])
     test('platform-tracks','test_platform_tracks.cpp',[APP,tmp])
     subprocess.run([sys.executable,'tests/test_platform_tracks.py'],cwd=ROOT,check=True)
+    subprocess.run([sys.executable,'tests/test_field_waypoint.py'],cwd=ROOT,check=True)
     test('field-radio','test_field_radio.cpp',[APP/'travel.bin',APP/'swiss.bin',APP/'portals.bin'])
     test('field-fusion','test_field_trips.cpp',[APP/'travel.bin',APP/'year.bin'])
     test('calendar','test_long_calendar.cpp',[APP/'year.bin'])

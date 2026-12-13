@@ -22,8 +22,19 @@ from pack import records
 
 DIR=struct.Struct('<32s4i5I'); TZ=ZoneInfo('Europe/Zurich')
 
+def passenger_stops(cache):
+    # The simplified graph retains the original node IDs at way boundaries.
+    import osmium
+    for source in ('national/rail.osm.pbf','journey/riviera-rail.osm.pbf'):
+        nodes=osmium.FileProcessor(cache/source).with_filter(osmium.filter.EntityFilter(osmium.osm.NODE))
+        for n in nodes:
+            if n.tags.get('railway')=='stop' and n.tags.get('train')!='no':
+                yield n.id
+
+
 class Rails:
-    def __init__(self,pos,edges,narrow):
+    def __init__(self,pos,edges,narrow,stops=()):
+        self.edges=edges;self.stops=stops
         self.pos=pos;self.adj=defaultdict(list);self.grid=defaultdict(list)
         for (a,b),f in edges.items():
             if f&4 or bool(f&8)!=narrow:continue
@@ -36,6 +47,41 @@ class Rails:
         near=sorted((math.dist(self.pos[n],p),n) for i in range(x//1024-2,x//1024+3) for j in range(y//1024-2,y//1024+3) for n in self.grid[i,j])
         if not near or near[0][0]>1700:raise ValueError(f'no rail near {loc} ({near[:1]})')
         return {k:d for d,k in near if d<=near[0][0]+120}
+    def through(self,start,calls,end,incoming=None,reverse=False):
+        # A nearby running line can pass above or below the platforms. Search
+        # through a passenger stop to the next control with the incoming edge
+        # in the state. Only a reversal at the call can retrace an edge.
+        queue=[];cost={};prev={}
+        def offer(state,d,parent):
+            if d<cost.get(state,math.inf):
+                cost[state]=d;prev[state]=parent
+                heapq.heappush(queue,(d,state))
+        for k,d in start.items():offer((0,k if incoming is None else incoming,k,reverse),d,None)
+        best=math.inf;win=None
+        while queue:
+            d,state=heapq.heappop(queue)
+            if d>=best:break
+            if d!=cost[state]:continue
+            i,a,b,turn=state
+            if i==len(calls) and b in end:
+                if d+end[b]<best:best=d+end[b];win=state
+                continue
+            if i<len(calls) and b in calls[i][0]:
+                platforms,turnback=calls[i]
+                offer((i+1,a,b,turnback),d+6*platforms[b],state)
+            x,y=self.pos[b];u,v=self.pos[a]
+            for k,w in self.adj[b]:
+                j,l=self.pos[k]
+                if a!=b and (x-u)*(j-x)+(y-v)*(l-y)<=0:
+                    if not (turn and k==a):continue
+                offer((i,b,k,False),d+w,state)
+        if win is None:return []
+        result=[]
+        while win:
+            if not prev[win] or prev[win][0]==win[0]:result.append(win[2])
+            win=prev[win]
+        return result[::-1]
+
     def route(self,via,turnbacks=()):
         targets=[self.near(loc) for _,loc in via];path=[];keep=set()
         for i,(name,_) in enumerate(via):
@@ -43,7 +89,30 @@ class Rails:
                 # The closest edge of the usual 120 m approach window cuts short a reversal.
                 best=min(targets[i].values())
                 targets[i]={k:d for k,d in targets[i].items() if d<=best+10}
-        for j,(start,end) in enumerate(zip(targets,targets[1:])):
+        # Include consecutive multilevel calls in one search. The first
+        # ordinary control beyond them disambiguates the last approach.
+        calls={}
+        for i in range(1,len(targets)-1):
+            platform={k:d for k,d in targets[i].items() if k in self.stops and d<=120}
+            if not platform:continue
+            layers={self.edges[tuple(sorted((k,n)))]&1 for k in targets[i] for n,_ in self.adj[k]}
+            if len(layers)>1:calls[i]=(platform,via[i][0] in turnbacks)
+        j=0
+        while j+1<len(targets):
+            start,end=targets[j:j+2]
+            if j+1 in calls:
+                stop=j+2
+                while stop in calls:stop+=1
+                window=[calls[i] for i in range(j+1,stop)]
+                leg=self.through({path[-1]:0} if path else start,window,targets[stop],
+                                 path[-2] if len(path)>1 else None,via[j][0] in turnbacks)
+                if leg:
+                    for platform,turn in window:
+                        if turn:keep.update(max(0,len(path)-1)+k for k,n in enumerate(leg) if n in platform)
+                    path.extend(leg[1:] if path else leg)
+                    j=stop
+                    if via[j][0] in turnbacks:keep.add(len(path)-1)
+                    continue
             goal=xy(*via[j+1][1]);dist={k:l for k,l in start.items()} if not path else {path[-1]:0}
             queue=[(d+math.dist(self.pos[k],goal),d,k) for k,d in dist.items()];heapq.heapify(queue);prev={};win=None
             while queue:
@@ -57,7 +126,8 @@ class Rails:
             leg=[win]
             while leg[-1] in prev:leg.append(prev[leg[-1]])
             path.extend(reversed(leg[:-1] if path else leg))
-            if via[j+1][0] in turnbacks:keep.add(len(path)-1)
+            j+=1
+            if via[j][0] in turnbacks:keep.add(len(path)-1)
         clean=[]
         for i,n in enumerate(path):
             if len(clean)>1 and n==clean[-2] and i-1 not in keep:clean.pop()
@@ -211,7 +281,8 @@ def section(label,pub,spine,sets,out,report):
 def build(cache,out):
     d=cache/'journey'
     with (d/'network.pickle').open('rb') as f:pos,edges=pickle.load(f)
-    rail=[Rails(pos,edges,narrow) for narrow in (False,True)]
+    stops=set(passenger_stops(cache))
+    rail=[Rails(pos,edges,narrow,stops) for narrow in (False,True)]
     sets=[]
     for f in sorted(d.glob('calls-*.json.gz')):
         with gzip.open(f,'rt') as s:sets.append(json.load(s))
