@@ -15,6 +15,7 @@
 #include "ride_media.h"
 #include "sd_ride.h"
 #include "fusion_log.h"
+#include "flight_energy.h"
 #include "endurance.h"
 #include "../../../tools/ridebook/rail_radio.hpp"
 #include "gps_replay.h"
@@ -807,6 +808,8 @@ void recordRide(const badge::RideReading& r){
         anchor.crossFix={r.raw.x,r.raw.y,anchor.measured(),r.sigma};
 }
 void accept(const badge::NavFix& r,uint32_t now){
+    auto raw=book.project(r.lon,r.lat);
+    flightVerify(r,now,raw);
     resumeCamera=false;
     float angle=r.course*(PI/180);field::V unit=r.hasCourse?field::V{sinf(angle),cosf(angle)}:field::V{};
     auto dir=unit*r.speed;
@@ -817,7 +820,7 @@ void accept(const badge::NavFix& r,uint32_t now){
             gpsClock.format(local,utc,zones.offset(zone.id,utc));Serial.printf("CLOCK GPS local=%s zone=%s\n",local,zones.name(zone.id));}
     }
     measuredSpeed.observe(r,now);
-    auto raw=book.project(r.lon,r.lat);receiverCentre=raw;sawCentre=true;
+    receiverCentre=raw;sawCentre=true;
     auto pilot=book.locate({raw,unit,r.speed,-1,field::Free},live.dir,netTrack?180:350);
     int prior=regions.active(),wanted=prior;
     field::Fix fix{now*.001f,raw,dir,r.sigma,r.hasSpeed,r.hasSpeed?r.speed:-1};
@@ -1218,7 +1221,7 @@ void loop(){uint32_t now=millis();if(ready){
         else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));
             throughTick(now);if(!ui.waiting())junctionVote(now);}
         now=millis();bool cardSafe=!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting();
-        if(cardSafe)cardWork(now);
+        if(cardSafe){flightVerifyTick();cardWork(now);}
         if(view==View::Trains && cardPicker && cardRide->changingPage() && now-cardPageAt>5000){
             cardRide->cancelPage();redraw=true;
         }

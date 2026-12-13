@@ -25,6 +25,35 @@ void flightEvent(uint32_t now,uint8_t kind){if(!rideMedia.room() || replay.activ
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     if(kind==3){auto desc=esp_ota_get_app_description();if(desc){memcpy(&r.x,desc->app_elf_sha256,4);memcpy(&r.y,desc->app_elf_sha256+4,4);}}
     flightAdd(r);}
+badge::FlightEnergy verifyReturn;
+void flightVerify(const badge::NavFix& fix,uint32_t now,field::V raw){
+    if(replay.active() || lowPower || verifyReturn.pending || !rideMedia.room(2,badge::RawFlight::Reserve))return;
+    if(hasFix?(now-lastFix<10000 || int32_t(now-lastFix)<0):!trip.fromCall())return;
+    uint32_t begin=micros();
+    auto r=flightBase(now,18);
+    r.age=hasFix?now-lastFix:UINT32_MAX;r.utc=fix.unixSeconds;
+    // A buffered epoch can predate a terrain update or a rider input.
+    // Count such returns as unavailable. Future evidence would leak in.
+    bool later=(trip.joint.at && int32_t(now-trip.joint.at)<0) ||
+        (trip.fromCall() && int32_t(now-trip.hint.at)<0) ||
+        (anchor.fix.utc && int32_t(now-anchor.at)<=0);
+    verifyReturn.start(r,later?MapEstimate{}:positionAt(now),raw,fix.sigma,[&](float s){
+        return linePose(r.line,s,1,0,field::Coasting).p;
+    });
+    verifyReturn.row.tod=micros()-begin;
+}
+void flightVerifyTick(){
+    if(!verifyReturn.pending)return;
+    auto begin=micros();
+    do{
+        if(verifyReturn.step()){
+            verifyReturn.row.tod+=micros()-begin;
+            if(rideMedia.room(1,badge::RawFlight::Reserve))flightAdd(verifyReturn.row);
+            return;
+        }
+    }while(micros()-begin<1200);
+    verifyReturn.row.tod+=micros()-begin;
+}
 void flightFix(const badge::RideReading& obs){
     bool checking=trip.meter.checking_departure(obs.kmh);
     if(!rideMedia.room() || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500 && !checking && !rxProbe.survey.wantReference(obs.tick)))return;

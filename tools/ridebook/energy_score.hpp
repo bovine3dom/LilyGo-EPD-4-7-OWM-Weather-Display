@@ -80,25 +80,38 @@ public:
         if(!(fabsf(sum-1)<.0001f))return fail();
         return true;
     }
-    EnergyScore score(float x,float y,float sigma=0)const{
-        if(!n || !(sigma>=0) || !std::isfinite(sigma) || !std::isfinite(x) || !std::isfinite(y))return {};
+    // Each call consumes a row of the triangular pair matrix. The
+    // badge can resume in the next idle interval after handling touch.
+    struct Sums {
+        unsigned i=0;
+        double loss=0,noisy=0,spread=0,predictive=0;
+    };
+    bool step(Sums& acc,float x,float y,float sigma,EnergyScore& out)const{
+        if(acc.i>=n || !(sigma>=0) || !std::isfinite(sigma) || !std::isfinite(x) || !std::isfinite(y)){
+            out={};return true;}
         // ES(P,y) = E|X-y| - E|X-X'|/2. For the receiver score,
         // convolve P with measurement error in BOTH expectations.
         // Independent errors in a pair have twice the variance. Even
         // a pair at the same quadrature node then contributes distance.
-        double loss=0,noisy=0,spread=0,predictive=0;
+        auto a=points[acc.i];
+        float e=hypotf(a.x-x,a.y-y);
+        acc.loss+=a.w*e;acc.noisy+=a.w*riceMean(e,sigma);
         float pairSigma=1.4142135624f*sigma;
-        for(unsigned i=0;i<n;++i){
-            auto a=points[i];float e=hypotf(a.x-x,a.y-y);
-            loss+=a.w*e;noisy+=a.w*riceMean(e,sigma);
-            predictive+=a.w*a.w*(.88622692545f*sigma);
-            for(unsigned j=0;j<i;++j){
-                auto b=points[j];float w=a.w*b.w,d=hypotf(a.x-b.x,a.y-b.y);
-                spread+=w*d;predictive+=w*riceMean(d,pairSigma);
-            }
+        float spread=0,predictive=a.w*a.w*(.88622692545f*sigma);
+        for(unsigned j=0;j<acc.i;++j){
+            auto b=points[j];float w=a.w*b.w,d=hypotf(a.x-b.x,a.y-b.y);
+            spread+=w*d;predictive+=w*riceMean(d,pairSigma);
         }
-        spread/=sum*sum;predictive/=sum*sum;
-        return {float(loss/sum-spread),float(noisy/sum-predictive),float(spread),float(predictive)};
+        acc.spread+=spread;acc.predictive+=predictive;
+        if(++acc.i<n)return false;
+        acc.spread/=sum*sum;acc.predictive/=sum*sum;
+        out={float(acc.loss/sum-acc.spread),float(acc.noisy/sum-acc.predictive),float(acc.spread),float(acc.predictive)};
+        return true;
+    }
+    EnergyScore score(float x,float y,float sigma=0)const{
+        Sums acc;EnergyScore out;
+        while(!step(acc,x,y,sigma,out)){}
+        return out;
     }
 };
 }

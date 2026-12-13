@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/rail_display.h"
+#include "../firmware/atlas_pro/src/flight_energy.h"
 #include "../tools/field_atlas/ink.hpp"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include <vector>
@@ -84,6 +85,10 @@ static void unscheduled(){
     assert(ahead.axes.at(0,-60).p.x==370);
     assert(ahead.axes.at(0,law.paths[0].low).p.x>250);
     assert(filter.predict(1).p.x==250); // ribbon walks never move the filter
+    FlightEnergy job;FlightRow sample;sample.kind=18;
+    auto unused=[](float){assert(false);return field::V{};};
+    job.start(sample,ahead,{430,10},4,unused);
+    assert(job.pending && job.row.speed>1 && (job.row.flags&64));
     MapEstimate limited;
     assert(limited.network(law,filter,10,"limit",{1,100,8}));
     assert(limited.pose.p.x==350 && limited.pose.v==8 && law.n>=2);
@@ -95,8 +100,16 @@ static void unscheduled(){
     assert(law.atom(0)>=.499f);
     filter.reset();
     assert(!e.network(law,filter,90,"gap") && !e.visible());
+    // The filter and its paths have been erased. The job still has
+    // both branches of the original forecast, in map coordinates.
+    unsigned steps=1;
+    while(!job.step())assert(++steps<=192);
+    assert(int(steps)==job.row.speed && !job.pending && !job.step());
+    assert((job.row.flags&16) && job.row.x>0 && job.row.x<10000 && job.row.chain>0);
     MapEstimate foot;foot.station(law,{250,10},12,0);
     assert(foot.visible() && foot.axes.onFoot && foot.hollow());
+    job.start(sample,foot,{250,10},4,unused);
+    assert(job.step() && !(job.row.flags&16));
     assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,noTimetable,&foot.axes)==2);
 }
 int main(){unscheduled();confidenceInk();World w;w.fix(1000,2500,10000,18);assert(!w.ink(1000).visible());
@@ -115,6 +128,12 @@ int main(){unscheduled();confidenceInk();World w;w.fix(1000,2500,10000,18);asser
         assert(e.service(estimate,&law,true,!gap,gap,w.project) && e.queried && e.visible() && e.pose.p.y==0 && e.pose.p.x==5000);
         assert(e.service({},nullptr,true,!gap,gap,w.project) && e.queried && !e.visible() && e.loc.s<0);
         assert(!e.service({},nullptr,false,!gap,gap,w.project));}
+    FlightEnergy job;FlightRow sample;sample.kind=18;MapEstimate dwell;
+    law.clear();law.add({},5000,0,1,true);estimate.views=3;estimate.reports=8;
+    assert(dwell.service(estimate,&law,true,false,true,w.project));
+    job.start(sample,dwell,{5003,4},2,[](float s){return field::V{s,0};});
+    assert(job.step() && job.row.flags==(16|32) && job.row.y==500 && job.row.chain==0);
+    assert(job.row.prior==177 && job.row.planned==8 && job.row.predicted==3);
     World indoor;indoor.fix(1200,3000,70,0,false,true,true);assert(!indoor.seat.atStation());
     // A wrong same-line chain must also recover. A subsequent weak fix uses the corrected location.
     World jump;jump.fix(1000,500,0,20,true);jump.fix(2000,8500,3,20,true);jump.fix(3000,8520,100,20);assert(jump.ink(3000).pose.p.x>8400);
