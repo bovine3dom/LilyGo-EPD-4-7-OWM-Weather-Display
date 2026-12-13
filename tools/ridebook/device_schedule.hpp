@@ -142,19 +142,24 @@ public:
             if(i==stations)return out;
             here=anchors[i].chain;
         }
-        bool distinct=false;for(unsigned i=1;i<h.n;++i)distinct|=h.items[i].station!=h.items[0].station;
+        bool distinct=false;unsigned firstTimed=h.n,lastTimed=0;
+        for(unsigned i=0;i<h.n;++i)if(!h.items[i].presenceOnly){
+            firstTimed=std::min(firstTimed,i);lastTimed=i;
+            distinct|=h.items[i].station!=h.items[firstTimed].station;
+        }
         // Allow delay to change through a station approach and dwell. A track endpoint or a
         // witnessed pass separates many trains whose event residuals differ by just a minute.
-        const int tol=h.n?180+int(std::min(240u,(h.items[h.n-1].utc-h.items[0].utc)/15)):0;
+        const int tol=firstTimed<h.n?180+int(std::min(240u,(h.items[lastTimed].utc-h.items[firstTimed].utc)/15)):0;
         bool timed=bool(p.utc),comparable=true,tie=false;int minM=0,maxM=0,best=INT32_MAX;RunKey closest;
         auto examine=[&](RunKey key,const RunPlan& q,bool keep){
             ++out.examined;DelayState evidence;int call=-1,delay=0,order=-1,low=0,high=0;
-            for(unsigned j=0;j<h.n;++j){
-                auto e=h.items[j];int k=q.eventCall(e),seq=k*2+int(e.departure);
+            for(unsigned j=firstTimed;j<h.n;++j){
+                auto e=h.items[j];if(e.presenceOnly)continue;
+                int k=q.eventCall(e),seq=k*2+int(e.departure);
                 if(k<0 || seq<=order)return;
                 delay=int(int64_t(e.utc)-(e.departure?q.dep(k):q.arr(k)));
                 if(delay < -480 || delay>(keep?21600:SchedulePrior::Late))return;
-                low=j?std::min(low,delay):delay;high=j?std::max(high,delay):delay;
+                low=j==firstTimed?delay:std::min(low,delay);high=j==firstTimed?delay:std::max(high,delay);
                 if(!keep && high-low>tol)return;
                 call=k;order=seq;
             }

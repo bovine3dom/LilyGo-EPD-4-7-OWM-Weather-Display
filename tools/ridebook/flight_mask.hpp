@@ -86,7 +86,7 @@ public:
     void row(const FlightRow& r){
         if((live && r.boot!=boot) || r.kind==5)cut();
         live=true;boot=r.boot;
-        if(r.kind==6){sectionAt(r.line);events.add({r.station,r.utc,bool(r.flags&16)});return;}
+        if(r.kind==6){sectionAt(r.line);events.add({r.station,r.utc,bool(r.flags&16),bool(r.flags&32)});return;}
         if(r.kind!=1 || !r.utc || r.x==INT32_MIN || r.y==INT32_MIN)return;
         if(lastUtc){uint32_t ticks=r.ms-lastTick;if(lastUtc==r.utc && ticks<=15000)return;
             if(r.utc<=lastUtc || std::abs(1000*(int64_t(r.utc)-lastUtc)-ticks)>2000){cut();live=true;boot=r.boot;}}

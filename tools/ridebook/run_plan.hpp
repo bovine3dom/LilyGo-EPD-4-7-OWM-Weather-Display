@@ -9,7 +9,9 @@ namespace ridebook {
 inline uint16_t u16(const uint8_t* p){return p[0]|uint16_t(p[1])<<8;}
 inline uint32_t u32(const uint8_t* p){return u16(p)|uint32_t(u16(p+2))<<16;}
 inline uint64_t u64(const uint8_t* p){return u32(p)|uint64_t(u32(p+4))<<32;}
-struct Event {uint32_t station,utc;bool departure;};
+// A platform sighting locates the rider. Only a witnessed rail approach
+// can also time the arrival of the train.
+struct Event {uint32_t station,utc;bool departure;bool presenceOnly=false;};
 struct Evidence {
     static constexpr unsigned Limit=12;Event items[Limit]{};unsigned n=0;
     bool add(Event e){
@@ -147,7 +149,7 @@ struct RunPlan {
     }
     bool active(uint32_t utc)const{return n && int64_t(utc)>=arr(0)-7200 && int64_t(utc)<=dep(n-1)+21600;}
     int eventCall(const Event& e)const{
-        if(active(e.utc))for(unsigned i=0;i<n;++i)if(stop(i).id==e.station && !(flags(i)&3))return int(i);
+        if(!e.presenceOnly && active(e.utc))for(unsigned i=0;i<n;++i)if(stop(i).id==e.station && !(flags(i)&3))return int(i);
         return -1;
     }
     Passage at(Position p,unsigned firstCall=0,bool forSearch=false)const{

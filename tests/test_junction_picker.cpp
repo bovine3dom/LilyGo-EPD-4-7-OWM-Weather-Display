@@ -152,4 +152,36 @@ int main(int argc,char** argv){
         assert(count("S3 21337")==1);
     }
     search(log.last.tick+600000);assert(count("S3 21337")==1);
+
+    // Walk into a station, wait for a later train, sleep, then board.
+    // Time the first departure and the next arrival, but keep the earlier
+    // platform visit out of the train clock in both the picker and fusion.
+    s={};log={};const auto from=timetable.stop(2),to=timetable.stop(3);
+    const auto dep=uint32_t(timetable.dep(2));
+    auto sample=[&](int seconds,const Anchor& a,float displacement,float kmh){
+        uint32_t now=uint32_t(1800+seconds)*1000,utc=dep+seconds;
+        int dir=kmh>7.2f?timetable.direction():0;
+        s.fix(tt,now,utc,kmh,a.chain+displacement,a.east+displacement,a.north,7,dir);
+        log.add({utc,now,{a.east+displacement,a.north},{},kmh,7,s.place.id});
+        log.stationEvents(s.events,aliases);
+    };
+    for(int t=-1625;t<-1600;++t)sample(t,from,0,t<-1619?13:0);
+    Visit waiting;assert(s.meter.current_stop(waiting) && waiting.arrival_seen);
+    assert(s.events.n==1 && s.events.items[0].presenceOnly && !s.trail.n);
+    s.pause(200000);s.wake(1550000,1350000);
+    for(int t=-250;t<68;++t)sample(t,from,0,0);
+    search(s.lastAt);assert(count("S3 21337")==1);
+    auto projected=log.project(f,b,rigi,tt,s);
+    assert(projected.events.n==1 && projected.events.items[0].presenceOnly);
+    assert(tt.match(projected.events,{},projected.p,{}, {},sunday).includes);
+    for(int t=68;t<78;++t)sample(t,from,(t-68)*12*timetable.direction(),43);
+    assert(s.events.n==2 && s.events.items[1].departure && s.events.items[1].utc==dep+68);
+    assert(s.meter.visit_count==2 && s.meter.visits[0].arrival_seen);
+    for(int t=150;t<170;++t)sample(t,to,0,t<154?15:0);
+    assert(s.events.n==3 && !s.events.items[2].presenceOnly && !s.events.items[2].departure);
+    search(s.lastAt);assert(count("S3 21337")==1 && !strcmp(menu.row(0)->name,"S3 21337"));
+    auto fit=s.coast.fit(sunday,s.position.utc);assert(fit && fit->seconds>50 && fit->seconds<75);
+    assert(s.useTrain(tt,sunday,s.lastAt));search(s.lastAt+600000);
+    assert(menu.list.total==1 && count("S3 21337")==1);
+    std::cout<<"First platform wait survives sleep, followed by a timed departure and arrival.\n";
 }

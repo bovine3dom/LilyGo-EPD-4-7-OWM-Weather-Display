@@ -73,7 +73,7 @@ void flightChoices(uint32_t now,bool joint){
         r.candidates=joint?picker.list.total:trip.service.candidates;flightAdd(r);}}
 void flightStation(uint32_t now,unsigned before,uint32_t lastUtc){if(!rideMedia.room() || replay.active())return;
     for(unsigned i=0;i<trip.events.n;++i){auto e=trip.events.items[i];if(before && e.utc<=lastUtc)continue;
-        auto r=flightBase(now,6);r.utc=e.utc;r.station=e.station;if(e.departure)r.flags|=16;flightAdd(r);}}
+        auto r=flightBase(now,6);r.utc=e.utc;r.station=e.station;if(e.departure)r.flags|=16;if(e.presenceOnly)r.flags|=32;flightAdd(r);}}
 void flightStatus(bool arm){bool ok=arm?flight.arm():flight.resume();bool blank=!ok && flight.io.safe() && flight.blank(0,flight.Size);
     Serial.printf("RIDELOG state=%s rows=%u capacity=%u data_offset=0x%lx\n",ok?flight.next==flight.Capacity?"full":"recording":blank?"erased-disabled":"occupied-or-ineligible",flight.next,flight.Capacity,(unsigned long)(0x650000+flight.Data));
     rideMedia.permit(ok);flightCardStatus();if(arm && ok)flightEvent(millis(),3);

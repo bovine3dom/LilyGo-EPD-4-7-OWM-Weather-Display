@@ -240,12 +240,28 @@ struct RideSession {
             if(selected.run>=0)first=lastTimedCall(plan,e);}
         return plan.at(p,unsigned(std::max(0,first)));
     }
-    void stopEvent(const Visit& v,bool dep,uint32_t utc){
+    bool approached(const Anchor& stop,uint32_t utc)const{
+        // The meter also detects movement on foot. Look for an earlier
+        // departure at another stop or an inbound, moving rail checkpoint
+        // outside the platform. Stationary fixes alone cannot date a train.
+        for(unsigned j=0;j<events.n;++j){
+            auto e=events.items[j];
+            if(!e.presenceOnly && e.station!=stop.id && e.utc<utc)return true;
+        }
+        for(unsigned j=0;j<trail.n;++j){
+            auto p=trail.points[j];
+            if(p.utc<utc && (stop.chain-p.chain)*p.dir>315)return true;
+        }
+        return false;
+    }
+    void stopEvent(const Visit& v,bool dep,uint32_t utc,const Anchor& stop){
         uint64_t at=dep?v.last_ms:v.first_ms;
         if(!utc || (!dep && (!v.arrival_seen || (arrivalStation==v.station && arrivalAt==at))) ||
            (dep && !v.departure_seen) || meter.elapsed_ms-at>StationEvidence::Settle+StationEvidence::MaxGap)return;
         uint32_t delta=(meter.elapsed_ms-at+500)/1000;
-        if(utc>delta && events.add({v.station,utc-delta,dep}) && !dep){arrivalStation=v.station;arrivalAt=at;}
+        if(utc<=delta)return;
+        auto t=utc-delta;
+        if(events.add({v.station,t,dep,!dep && !approached(stop,t)}) && !dep){arrivalStation=v.station;arrivalAt=at;}
     }
     static const Anchor* tableAnchor(const Timetable& tt,uint32_t id,const StationPlaces* places=nullptr){
         if(id)for(unsigned i=0;i<tt.stations;++i){auto& a=tt.anchors[i];
@@ -300,7 +316,7 @@ struct RideSession {
         Visit closed;meter.fix(now,kmh,place.id,&closed,places?&ev:nullptr);lastAt=now;inGap=false;
         Event prior=events.n?events.items[events.n-1]:Event{};
         // Match the timetable's own provider ID. The archived visit keeps its physical place ID.
-        auto recordEvent=[&](Visit v,bool departure){if(auto a=tableAnchor(tt,v.station,places)){v.station=a->id;stopEvent(v,departure,utc);}};
+        auto recordEvent=[&](Visit v,bool departure){if(auto a=tableAnchor(tt,v.station,places)){v.station=a->id;stopEvent(v,departure,utc,*a);}};
         if(closed.station){recordEvent(closed,false);recordEvent(closed,true);}
         Visit open;if(meter.current_stop(open))recordEvent(open,false);
         // A broad fix can rank and locate trains. Only close crossings can prove a skipped call.

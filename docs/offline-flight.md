@@ -33,7 +33,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 2 | Receiver signal counts, fourth signal strength, solution quality and number used. Also contains the display estimate at that time. The badge samples at 10-second intervals or at a quality change seen by the five-second radio sampler. A type 2 position is a display output. |
 | 3 | Boot or arming marker. The `x` and `y` bytes hold the first eight ELF fingerprint bytes. |
 | 4 / 5 | Rider selection or return to automatic matching / completed trip reset. |
-| 6 | Measured station event. The station and UTC come from the recorder. Flag `16` marks departure. |
+| 6 | Measured station event. The station and UTC come from the recorder. Flag `16` marks departure. Flag `32` marks a platform sighting with no measured rail approach. The meter keeps the visit. The timetable uses the first measured departure for this stop. |
 | 7 / 8 | Up to three ranked service alternatives from the active table / nearby tables. `x` is the zero-based rank order and `y` is the fit score. The count includes all candidates. The badge saves a changed set at most every 12 seconds and a stable set at most once per minute when queried. |
 | 9 | [Receiver acquisition report](field-gnss.md#check-why-a-receiver-has-signals-but-no-position). One request per record. `receiver_tod_ms` holds receiver uptime where available, or `0xffffffff`. `age_ms` holds the size of the reply payload in bytes. |
 | 10 | One fragment of an original satellite receiver payload. Consecutive fragments form one message. |
