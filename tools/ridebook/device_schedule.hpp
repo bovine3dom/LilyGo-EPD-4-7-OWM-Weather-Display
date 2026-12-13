@@ -13,6 +13,16 @@ class Timetable {
     const uint8_t *days=nullptr,*stat=nullptr,*runs=nullptr,*calls=nullptr,*strings=nullptr;
     unsigned nd=0,nr=0,nc=0,ns=0,calCount=0,calBytes=0;const uint8_t* calendar=nullptr;
     std::unique_ptr<uint8_t[]> advance;
+    // A feed can give one time for an entire passenger call. Use the
+    // same working arrival for a packed pattern and for a dated card run.
+    static uint8_t dwellLead(unsigned gap,float distance,uint8_t previous){
+        int wait=std::min(30u,gap/2);
+        if(!(previous&2) && wait>15){
+            int fastest=int(ceilf(LegSpeed::scheduled(fabsf(distance),0).duration));
+            wait=std::min(wait,std::max(15,int(gap)-fastest));
+        }
+        return uint8_t(wait);
+    }
     RunPlan materialize(const uint8_t* r,int64_t zero,bool typical)const{
         auto at=u16(r+8);
         return {calls+6*at,anchors,r[12],zero+u32(r+4),u32(r+4),typical,advance.get()+at,limits};
@@ -75,6 +85,12 @@ public:
                !c.arrival || c.departure<c.arrival || (i && (rows[i-1].departure>=c.arrival ||
                dir*(anchors[i].chain-anchors[i-1].chain)<=0)))return false;
         }
+        advance.reset(new(std::nothrow) uint8_t[count]{});if(!advance)return false;
+        for(unsigned k=1;k+1<count;++k){
+            auto& c=rows[k];
+            if(!(c.flags&6) && c.arrival==c.departure)
+                advance[k]=dwellLead(c.arrival-rows[k-1].departure,anchors[k].chain-anchors[k-1].chain,rows[k-1].flags);
+        }
         retained=key;trainName=label;window=rows;stations=count;tag=identity;
         first=rows[0].arrival-std::min(rows[0].arrival,7200u);
         until=rows[count-1].departure+21601u;
@@ -113,13 +129,7 @@ public:
                 // at least half the interval for travel. Allow a brief
                 // 15 s call when even a brisk start and stop need longer.
                 if(k+1<r[12] && !(c[7]&6) && u16(c+8)==u16(c+10) && !advance[at+k]){
-                    int gap=u16(c+8)-u16(c+4),wait=std::min(30,gap/2);
-                    if(!(c[1]&2) && wait>15){
-                        float metres=fabsf(anchors[c[6]].chain-anchors[c[0]].chain);
-                        int fastest=int(ceilf(LegSpeed::scheduled(metres,0).duration));
-                        wait=std::min(wait,std::max(15,gap-fastest));
-                    }
-                    advance[at+k]=uint8_t(wait);
+                    advance[at+k]=dwellLead(u16(c+8)-u16(c+4),anchors[c[6]].chain-anchors[c[0]].chain,c[1]);
                 }
             }
         }
@@ -140,7 +150,7 @@ public:
     RunPlan plan(RunKey key)const{
         if(window){
             if(!sameRun(key,retained))return {};
-            return {nullptr,anchors,stations,window[0].departure,window[0].departure%86400,false,nullptr,limits,window};
+            return {nullptr,anchors,stations,window[0].departure,window[0].departure%86400,false,advance.get(),limits,window};
         }
         if(!stations || unsigned(key.run)>=nr)return {};
         unsigned l=0,h=nd;while(l<h){unsigned m=(l+h)/2;if(u32(days+8*m+4)<key.date)l=m+1;else h=m;}

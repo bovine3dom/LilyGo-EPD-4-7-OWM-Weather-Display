@@ -8,6 +8,20 @@ using namespace ridebook;
 namespace {
 constexpr uint32_t zero=1797100000,tick=UINT32_MAX-9000;
 constexpr RunKey key{17,20261212};
+void dwell(){
+    Timetable tt;
+    DatedCall stops[]={{zero,zero,0,"Start"},{zero+120,zero+120,0,"Missing"},
+        {zero+160,zero+160,0,"Short"},{zero+240,zero+240,2,"Passing"},
+        {zero+320,zero+320,4,"Request"},{zero+400,zero+410,0,"Timed"},
+        {zero+600,zero+600,0,"Terminus"}};
+    for(unsigned k=0;k<7;++k)tt.anchors[k]={1+k,float(100*k),0,0};
+    assert(tt.bind(key,"Train",stops,7,93));
+    auto q=tt.plan(key);
+    for(unsigned k=0;k<7;++k){
+        assert(q.publishedArr(k)==stops[k].arrival && q.dep(k)==stops[k].departure);
+        assert(q.publishedArr(k)-q.arr(k)==(k==1?30:k==2?20:0));
+    }
+}
 void test(int dir){
     Timetable tt;
     DatedCall stops[]={{zero,zero,0,"A"},{zero+3600,zero+3720,0,"B"},{zero+4020,zero+4020,0,"C"}};
@@ -88,4 +102,4 @@ void test(int dir){
     }
 }
 }
-int main(){test(1);test(-1);}
+int main(){dwell();test(1);test(-1);}

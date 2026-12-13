@@ -108,9 +108,13 @@ static void storageParity(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,
     assert(q.n<=Timetable::MaxStations);
     for(unsigned i=0;i<q.n;++i){
         card.anchors[i]=q.stop(i);
-        calls[i]={uint32_t(q.arr(i)),uint32_t(q.dep(i)),q.flags(i),tt.name(q.stop(i).id)};
+        calls[i]={uint32_t(q.publishedArr(i)),uint32_t(q.dep(i)),q.flags(i),tt.name(q.stop(i).id)};
     }
     assert(card.bind(key,tt.label(key.run),calls,q.n,4321,q.limits,tt.tracks));
+    for(unsigned i=0;i<q.n;++i){
+        auto r=card.plan(key);
+        assert(r.publishedArr(i)==q.publishedArr(i) && r.arr(i)==q.arr(i) && r.dep(i)==q.dep(i));
+    }
     assert(!card.plan({key.run,key.date+1}).n && !strcmp(card.label(key.run),tt.label(key.run)));
     RideSession a,b;a.pin(key);b.pin(key);
     uint8_t exposure[Timetable::MaxStations]={};
