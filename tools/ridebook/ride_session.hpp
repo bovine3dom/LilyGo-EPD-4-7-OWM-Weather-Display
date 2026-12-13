@@ -81,7 +81,7 @@ struct StationHint {
 // P(motion | phase, run), P(other phase | run), and the marginal
 // observation likelihood for the dated run.
 struct PhasePosterior {
-    MotionLaw law[2];
+    MotionPosterior law[2];
     float other=0;
     int gain=0;unsigned reports=0,views=0;
     // Integrate over motion, then departure phase. Keep the train marginal
@@ -104,8 +104,10 @@ struct RunTiming:PhasePosterior {
 struct ViewHistory {
     float chain=0;uint32_t at=0;
     unsigned panels=0;
-    bool distinct(uint32_t now,float s)const{
-        return !panels || (panels<3 && now-at>=90000 && fabsf(s-chain)>=500);
+    float weight(uint32_t now,float s)const{
+        if(!panels)return 1;
+        if(int32_t(now-at)<=0)return 0;
+        return -expm1f(-float(now-at)/90000.f-fabsf(s-chain)/1500.f);
     }
 };
 struct JointTiming {

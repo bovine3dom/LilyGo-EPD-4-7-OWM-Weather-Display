@@ -30,7 +30,7 @@ struct PortalFactor {
     // Successive observations weight entire paths, including both portal
     // times, short open gaps and any number of consecutive tunnels.
     template<class Path>
-    static float update(MotionLaw& law,const RadioSample& e,const RailPortals& map,int line,Path path){
+    static float update(MotionPosterior& law,const RadioSample& e,const RailPortals& map,int line,Path path){
         float likelihood[MotionLaw::Cells];
         auto a=path(MotionLaw::z(0));
         for(int i=0;i<MotionLaw::Cells;++i){

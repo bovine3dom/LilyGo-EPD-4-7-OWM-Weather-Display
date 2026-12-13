@@ -38,6 +38,26 @@ static void portals(){
     auto empty=PortalFactor::exposure(map,0,1810,1950,30);
     assert(!empty.cover && !empty.surface);
 }
+static void recovery(){
+    // Repeated evidence can make one half invisible at float precision.
+    // Equally strong contrary observations must restore the prior.
+    MotionPosterior law;
+    float ratios[MotionLaw::Cells];
+    float evidence=0;
+    for(int reverse=0;reverse<=1;++reverse){
+        for(int i=0;i<MotionLaw::Cells;++i)
+            ratios[i]=((i<MotionLaw::Half)!=reverse)?1.5f:1/1.5f;
+        for(int step=0;step<150;++step)evidence+=logf(law.condition(ratios));
+        if(!reverse)assert(law.at(MotionLaw::Half)==1);
+    }
+    assert(fabsf(evidence)<.001f);
+    for(int i=0;i<=MotionLaw::Cells;++i)assert(fabsf(law.at(i)-MotionLaw::normal(i))<.0001f);
+    ViewHistory panels;
+    assert(panels.weight(0,0)==1);
+    panels={1000,UINT32_MAX-4000,5};
+    float same=panels.weight(25999,1000),moved=panels.weight(25999,1800);
+    assert(!panels.weight(panels.at,1000) && same>0 && moved>same && moved<1);
+}
 static void observations(){
     constexpr auto start=UINT32_MAX-9000;
     RailRadio rf;
@@ -155,7 +175,7 @@ static void scenario(badge::FieldTrips& fields,const RailPortals& map,int line,T
     auto pinned=RailFusion{}.at(tt,s,a,now);assert(pinned.point.ok);
     std::printf("Embedded %s after %s: %u dated trains, %zu synthetic fades, %u supported updates, leader %s.\n",name,tt.name(q.stop(leg).id),before,rf.size(),caught,v.run<0?"none":tt.label(v.run));
 }
-int main(int argc,char** argv){portals();observations();
+int main(int argc,char** argv){portals();observations();recovery();
     assert(argc==4);auto book=bytes(argv[1]),graph=bytes(argv[2]),blob=bytes(argv[3]);badge::FieldTrips fields;assert(fields.begin(book.data(),book.size()));
     RailPortals map;auto a=record_crc(book.data(),book.size()),b=record_crc(graph.data(),graph.size());
     assert(!map.open(blob.data(),blob.size()-1,a,b,fields.count()) && !map.open(blob.data(),blob.size(),a^1,b,fields.count()));

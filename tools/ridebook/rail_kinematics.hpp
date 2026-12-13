@@ -37,18 +37,32 @@ struct MotionLaw {
         return mass(i)>0?z(i)+(z(i+1)-z(i))*(p-at(i))/mass(i):z(i);
     }
     float median()const{return quantile(.5f);}
-    // Multiply the existing masses by a positive observation likelihood.
-    // Return its integral even when it is below one. Constant likelihood
-    // changes train odds while leaving the conditional CDF bit-for-bit intact.
+};
+
+// A long sequence can put both ends of a cell at 1 in the display CDF.
+// Keep the log likelihood separately so later evidence can revive it.
+// Only the live filter needs this storage. The renderer takes a CDF copy.
+struct MotionPosterior:MotionLaw {
+    float logWeight[Cells]{},integral=1;
     float condition(const float (&likelihood)[Cells]){
-        bool equal=true;float sums[Cells],s=0;
-        for(int i=0;i<Cells;++i){
-            equal&=likelihood[i]==likelihood[0];
-            s+=mass(i)*likelihood[i];sums[i]=s;
-        }
+        bool equal=true;
+        for(int i=1;i<Cells;++i)equal&=likelihood[i]==likelihood[0];
         if(equal)return likelihood[0];
-        for(int i=0;i<Cells;++i)cdf[i+1]=sums[i]/s;
-        return s;
+        float peak=-INFINITY;
+        for(int i=0;i<Cells;++i){
+            logWeight[i]+=logf(likelihood[i]);
+            peak=std::max(peak,logWeight[i]);
+        }
+        float sum=0;
+        for(int i=0;i<Cells;++i){
+            logWeight[i]-=peak;
+            sum+=(normal(i+1)-normal(i))*expf(logWeight[i]);
+            cdf[i+1]=sum;
+        }
+        for(int i=1;i<=Cells;++i)cdf[i]/=sum;
+        float gain=expf(peak)*sum/integral;
+        integral=sum;
+        return gain;
     }
 };
 

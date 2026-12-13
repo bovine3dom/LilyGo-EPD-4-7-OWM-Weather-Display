@@ -15,7 +15,7 @@ class RailView {
     unsigned n=0;
     uint32_t at=0,fix=0,tick=0,revision=0;
     int line=-1;
-    float centre=0;
+    float centre=0,weight=0;
     uint8_t site(float s){
         for(unsigned j=0;j<count;++j)if(fabsf(chain[j]-s)<60)return j+1;
         if(count==Sites)return 0;
@@ -38,7 +38,8 @@ public:
         at=now;fix=a.fix.utc;tick=a.at;revision=ride.revision;centre=d->median();
         auto& joint=ride.joint;
         auto past=joint.n && joint.fix==fix?joint.views:ViewHistory{};
-        if(!past.distinct(now,centre))return false;
+        weight=past.weight(now,centre);
+        if(!(weight>0))return false;
         for(unsigned k=0;k<d->n;++k){
             auto& p=d->paths[k];
             unsigned j=0;while(j<n && !sameRun(runs[j].key,p.key))++j;
@@ -80,7 +81,7 @@ public:
                     auto site=r.place[alt][i];
                     float v=site.id?vote[site.id-1]:0;
                     // Bound the entire panel as one correlated observation.
-                    likelihood[i]=1+(site.surface/255.f)*expm1f(.22f*tanhf(v));
+                    likelihood[i]=1+(site.surface/255.f)*expm1f(weight*.22f*tanhf(v));
                     changed|=likelihood[i]!=1;
                 }
                 return state.law[alt].condition(likelihood);
