@@ -16,8 +16,9 @@ class CurveLeg {
     uint32_t epoch=0,first=0,count=0,length=0,lo=0,hi=0,bracket=0;
     CurveVertex a{},b{};
     const CurveVertex* local=nullptr;
-    bool cached=false;
+    bool cached=false,routed=false;
   public:
+    bool inferred()const{return routed;}
     uint32_t lengthCm() const {return hi-lo;}
 };
 class RouteCard {
@@ -26,7 +27,7 @@ class RouteCard {
     struct Tab {uint32_t off=0,n=0;uint16_t size=0,cap=0;};
     struct Section {uint32_t vehicle,service;uint16_t at,n;uint32_t pattern;};
     Tab tab[Tables];alignas(4) uint8_t buf[Page]{};
-    uint32_t page=UINT32_MAX,seed=0,epoch=0;bool ok=false;
+    uint32_t page=UINT32_MAX,seed=0,epoch=0,firstRouted=UINT32_MAX;bool ok=false;
     static bool span(uint32_t p,uint32_t n,uint32_t total){return p<=total && n<=total-p;}
     static int32_t wrap(int32_t v){return v>180000000?v-360000000:v< -180000000?v+360000000:v;}
     static int32_t scaled(int32_t delta,uint32_t num,uint32_t den){
@@ -76,6 +77,13 @@ class RouteCard {
             if(a.off!=next || a.size!=widths[i] || a.cap!=Payload/a.size)return false;
             next+=(uint64_t(a.n)+a.cap-1)/a.cap;
         }
+        // The extension identifies the original curves, routing graph and speed input.
+        // Old editions have a zero-filled header tail and only publisher geometry.
+        firstRouted=UINT32_MAX;
+        if(!std::memcmp(buf+144,"OSM1",4)){
+            firstRouted=le32(buf+148);
+            if(firstRouted>tab[Shapes].n)return false;
+        }
         return ok=(bytes==next*Page);
     }
     template<class Read> PathStatus leg(Read& rd,const Run& run,unsigned call,CurveLeg& out,uint8_t& flags){
@@ -98,12 +106,13 @@ class RouteCard {
         auto first=le32(p),count=le32(p+4),length=le32(p+8);
         if(count<2 || !span(first,count,tab[Points].n) || a>=b || !length || (b>length && !(q&4)))return PathStatus::Invalid;
         if(q){flags=q;return PathStatus::Uncertain;}
+        out.routed=shape>=firstRouted;
         out.owner=this;out.epoch=epoch;out.first=first;out.count=count;out.length=length;out.lo=a;out.hi=b;return PathStatus::Ok;
     }
     // Copy complete chords, including both boundary chords, while the card is mounted.
     // The caller keeps this buffer alive until the next leg. A short read leaves the leg unchanged.
     template<class Read,size_t N> bool retain(Read& rd,CurveLeg& l,CurveVertex (&buf)[N]){
-        static_assert(N>=2 && N<=1025);
+        static_assert(N>=2 && N<=4097);
         if(!ok || l.owner!=this || l.epoch!=epoch || l.local)return false;
         uint32_t a,b;
         if(!lower(rd,l,l.lo,a) || !lower(rd,l,l.hi,b) || b<a || b-a>N-2)return false;

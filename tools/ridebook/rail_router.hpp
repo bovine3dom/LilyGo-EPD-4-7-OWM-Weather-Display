@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// Host only. Keep the two directions of each original OSM node pair adjacent.
+// The arriving edge, rather than the junction alone, determines legal onward turns.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <limits>
+#include <numeric>
+#include <queue>
+#include <stdexcept>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace ridebook::bake {
+constexpr uint32_t None=UINT32_MAX;
+struct Point {int32_t x,y;}; // WGS84 E5, longitude first
+inline float longitudeScale(int32_t lat){return 1.1132f*std::cos(lat*1.745329252e-7f);}
+inline float metres(Point a,Point b,float xm){
+    float x=(b.x-a.x)*xm,y=(b.y-a.y)*1.1132f;return std::sqrt(x*x+y*y);
+}
+inline float distance(Point a,Point b){return metres(a,b,longitudeScale((a.y+b.y)/2));}
+#pragma pack(push,1)
+struct Edge {uint64_t a,b;Point u,v;uint8_t kind;};
+struct Speeds {uint16_t forward,backward;uint8_t use;};
+#pragma pack(pop)
+static_assert(sizeof(Edge)==33 && sizeof(Speeds)==5);
+struct Snap {uint32_t vertex;float error;};
+struct Site {
+    std::vector<Point> platforms;
+    std::vector<Snap> snaps;
+    Point centre{};
+};
+struct Path {
+    std::vector<Point> points;
+    float length=0,tunnel=0,fast=0,firstError=0,lastError=0;
+};
+enum class Status { Routed, NoSnap, Disconnected, NoPath, Detour, Budget, Count };
+class Router {
+    struct Node {Point p;uint32_t first=None;};
+    struct Arc {uint32_t to,next;float metres;uint16_t speed;uint8_t kind,use;};
+    struct Visit {float cost=INFINITY;uint32_t prev=None;};
+    struct Step {
+        float total,cost;uint32_t arc;
+        bool operator<(const Step& o)const{return total==o.total?arc>o.arc:total>o.total;}
+    };
+    std::vector<Node> nodes;
+    std::vector<Arc> arcs;
+    std::vector<uint32_t> group,visited;
+    std::vector<float> goal;
+    std::vector<Visit> best;
+    static constexpr int Cell=1200;
+    std::vector<std::pair<uint32_t,uint32_t>> cells;
+    static uint32_t cell(int x,int y){return uint32_t(y)*32000+x;}
+    static int col(int x){return (x+18000000)/Cell;}
+    static int row(int y){return (y+9000000)/Cell;}
+    uint32_t root(uint32_t i){
+        while(i!=group[i]){group[i]=group[group[i]];i=group[i];}
+        return i;
+    }
+    static bool turns(Point a,Point b,Point c,float xm){
+        float x=(b.x-a.x)*xm,y=(b.y-a.y)*1.1132f,u=(c.x-b.x)*xm,v=(c.y-b.y)*1.1132f;
+        float dot=x*u+y*v;
+        // A passenger train cannot turn through a trailing switch or a diamond crossing.
+        return dot>=0 && dot*dot>=.12f*(x*x+y*y)*(u*u+v*v);
+    }
+    static float cost(const Arc& a,unsigned pace){
+        unsigned type=a.kind&7;
+        unsigned limit=a.speed?a.speed:a.use==3?250:type?65:a.use==2?140:a.use==1?85:105;
+        // Compare distance among lines that can carry the service. Penalise a speed
+        // shortfall and reserve high speed lines for services likely to need them.
+        float factor=std::max(1.f,float(pace)/limit);
+        if(a.use==3 && pace<=130)factor*=1.6f;
+        if(a.use==4)factor*=4;
+        if(type>=2)factor*=1.4f;
+        return a.metres*factor+((a.kind&32)?25.f:0.f);
+    }
+public:
+    void load(std::istream& edges,std::istream& speeds,size_t expected){
+        if(!expected || expected>100000000)throw std::runtime_error("rail edge count");
+        nodes.reserve(expected+expected/8);arcs.reserve(2*expected);
+        {
+            std::unordered_map<uint64_t,uint32_t> ids;ids.reserve(expected);
+            auto add=[&](uint64_t id,Point p){
+                auto [it,inserted]=ids.emplace(id,uint32_t(nodes.size()));
+                if(inserted)nodes.push_back({p});
+                else if(nodes[it->second].p.x!=p.x || nodes[it->second].p.y!=p.y)
+                    throw std::runtime_error("changing OSM node coordinate");
+                return it->second;
+            };
+            for(size_t i=0;i<expected;++i){
+                Edge e;Speeds s;
+                if(!edges.read(reinterpret_cast<char*>(&e),sizeof(e)) || !speeds.read(reinterpret_cast<char*>(&s),sizeof(s))
+                   || e.a>=e.b || (e.kind&7)>4 || s.use>4 || s.forward>450 || s.backward>450)
+                    throw std::runtime_error("invalid rail edge or speed");
+                auto a=add(e.a,e.u),b=add(e.b,e.v);
+                auto len=std::max(.1f,distance(e.u,e.v));
+                arcs.push_back({b,nodes[a].first,len,s.forward,e.kind,s.use});nodes[a].first=arcs.size()-1;
+                arcs.push_back({a,nodes[b].first,len,s.backward,e.kind,s.use});nodes[b].first=arcs.size()-1;
+            }
+            if(edges.peek()!=EOF || speeds.peek()!=EOF)throw std::runtime_error("extra rail edges");
+        }
+        group.resize(nodes.size());std::iota(group.begin(),group.end(),0);
+        for(unsigned i=0;i<arcs.size();i+=2)group[root(arcs[i].to)]=root(arcs[i+1].to);
+        cells.reserve(nodes.size());
+        for(uint32_t i=0;i<nodes.size();++i){
+            group[i]=root(i);auto p=nodes[i].p;cells.emplace_back(cell(col(p.x),row(p.y)),i);
+        }
+        std::sort(cells.begin(),cells.end());
+        best.resize(arcs.size());goal.resize(nodes.size(),INFINITY);
+    }
+    void prepare(Site& site)const{
+        if(site.platforms.empty())return;
+        int64_t x=0,y=0;
+        for(auto p:site.platforms){x+=p.x;y+=p.y;}
+        auto n=int(site.platforms.size());site.centre={int32_t(x/n),int32_t(y/n)};
+        std::vector<Snap> seen;
+        for(auto p:site.platforms){
+            float xm=longitudeScale(p.y);int dx=int(450/xm)+1;
+            for(int j=row(p.y-405);j<=row(p.y+405);++j){
+                auto start=cell(col(p.x-dx),j),end=cell(col(p.x+dx),j);
+                auto at=std::lower_bound(cells.begin(),cells.end(),std::make_pair(start,0u));
+                for(;at!=cells.end() && at->first<=end;++at){
+                    auto v=at->second;auto d=metres(p,nodes[v].p,xm);
+                    if(d<=450)seen.push_back({v,d});
+                }
+            }
+        }
+        std::sort(seen.begin(),seen.end(),[](auto a,auto b){return a.error==b.error?a.vertex<b.vertex:a.error<b.error;});
+        for(auto p:seen){
+            if(p.error>seen.front().error+120 || site.snaps.size()>=128)break;
+            if(std::none_of(site.snaps.begin(),site.snaps.end(),[&](auto s){return s.vertex==p.vertex;}))site.snaps.push_back(p);
+        }
+    }
+    Status route(const Site& a,const Site& b,unsigned pace,Path& path){
+        path={};
+        if(a.snaps.empty() || b.snaps.empty())return Status::NoSnap;
+        for(auto i:visited)best[i]={};
+        visited.clear();
+        bool connected=false;
+        for(auto start:a.snaps)for(auto end:b.snaps)if(group[start.vertex]==group[end.vertex])connected=true;
+        if(!connected)return Status::Disconnected;
+        float direct=distance(a.centre,b.centre),xm=longitudeScale(b.centre.y);
+        float maxLength=3.5f*direct+2000;
+        float limit=std::min(maxLength*2.5f+5000,3500000.f);
+        std::priority_queue<Step> q;
+        auto offer=[&](uint32_t edge,uint32_t prev,float g){
+            auto& arc=arcs[edge];g+=cost(arc,pace);
+            if(g>=best[edge].cost || g>=limit)return;
+            float total=g+.9f*metres(nodes[arc.to].p,b.centre,xm);
+            if(total>=limit)return;
+            if(best[edge].prev==None && !std::isfinite(best[edge].cost))visited.push_back(edge);
+            best[edge]={g,prev};q.push({total,g,edge});
+        };
+        for(auto p:a.snaps)
+            for(auto i=nodes[p.vertex].first;i!=None;i=arcs[i].next)offer(i,None,p.error*6);
+        for(auto p:b.snaps)goal[p.vertex]=p.error*6;
+        uint32_t last=None;
+        constexpr unsigned Budget=650000;
+        while(!q.empty() && visited.size()<Budget){
+            auto s=q.top();q.pop();
+            if(s.total>=limit)break;
+            if(s.cost>best[s.arc].cost)continue;
+            auto at=arcs[s.arc].to;
+            if(s.cost+goal[at]<limit){last=s.arc;limit=s.cost+goal[at];}
+            auto p=nodes[at].p,prev=nodes[arcs[s.arc^1].to].p;
+            for(auto i=nodes[at].first;i!=None;i=arcs[i].next){
+                auto& edge=arcs[i];
+                if(i==(s.arc^1) || (edge.kind&7)!=(arcs[s.arc].kind&7) ||
+                   !turns(prev,p,nodes[edge.to].p,xm))continue;
+                offer(i,s.arc,s.cost);
+            }
+        }
+        if(last!=None)path.lastError=goal[arcs[last].to]/6;
+        for(auto p:b.snaps)goal[p.vertex]=INFINITY;
+        if(visited.size()>=Budget)return Status::Budget;
+        if(last==None)return Status::NoPath;
+        for(auto i=last;i!=None;i=best[i].prev){
+            auto& e=arcs[i];path.points.push_back(nodes[e.to].p);path.length+=e.metres;
+            if(e.kind&8)path.tunnel+=e.metres;
+            if(e.use==3 || e.speed>=200)path.fast+=e.metres;
+            if(best[i].prev==None){
+                path.points.push_back(nodes[arcs[i^1].to].p);
+                path.firstError=(best[i].cost-cost(e,pace))/6;
+            }
+        }
+        std::reverse(path.points.begin(),path.points.end());
+        return path.length>maxLength || path.length<30?Status::Detour:Status::Routed;
+    }
+};
+}

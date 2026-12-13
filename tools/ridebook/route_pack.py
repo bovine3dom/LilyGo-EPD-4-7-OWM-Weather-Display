@@ -59,7 +59,7 @@ def flags_for(points,stops,ys,xs,ds,bad,radius):
         result.append(reason)
     return cms,result+[0]
 
-def pages(output,edition,station,error,radius,gap,tables):
+def pages(output,edition,station,error,radius,gap,tables,extension=b''):
     h=bytearray(PAGE);HEAD.pack_into(h,0,b'RGP1',1,5,bytes.fromhex(edition),bytes.fromhex(station),error*100,radius,gap)
     layout=[];page=1
     for i,(fmt,path) in enumerate(tables):
@@ -67,6 +67,9 @@ def pages(output,edition,station,error,radius,gap,tables):
         if rem or n>=2**32:raise ValueError('Route table exceeds format')
         DESC.pack_into(h,HEAD.size+i*DESC.size,page,n,fmt.size,cap);layout.append((page,n,cap));page+=(n+cap-1)//cap
     if page*PAGE>1<<30:raise ValueError('Choose a smaller station region (1 GiB route file limit)')
+    ext=HEAD.size+len(tables)*DESC.size
+    if len(extension)>PAGE-4-ext:raise ValueError('Route header extension too large')
+    h[ext:ext+len(extension)]=extension
     seed=crc32(h[:-4]);U.pack_into(h,PAGE-4,seed)
     with output.open('wb') as out:
         out.write(h)

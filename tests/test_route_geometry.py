@@ -5,6 +5,7 @@ from datetime import date
 import io
 import json
 import math
+import struct
 import os
 from pathlib import Path
 import subprocess
@@ -17,6 +18,9 @@ from nearby_pack import build as pack_stations
 import route_anchors
 import route_catalog
 import route_pack
+import route_fill
+from route_speeds import match, SPEED
+from rail_spool import EDGE
 
 def feed(src):
     src.mkdir()
@@ -53,8 +57,8 @@ class RouteGeometry(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp=tempfile.TemporaryDirectory();cls.addClassCleanup(temp.cleanup);d=cls.d=Path(temp.name)
-        cls.encoder=d/'encode';cls.probe=d/'probe';cls.fault=d/'fault'
-        for path,out in [('tools/ridebook/route_curves.cpp',cls.encoder),('tools/ridebook/route_probe.cpp',cls.probe),('tests/test_route_fault.cpp',cls.fault)]:
+        cls.encoder=d/'encode';cls.probe=d/'probe';cls.fault=d/'fault';cls.router=d/'router'
+        for path,out in [('tools/ridebook/route_curves.cpp',cls.encoder),('tools/ridebook/route_probe.cpp',cls.probe),('tests/test_route_fault.cpp',cls.fault),('tools/ridebook/route_fill.cpp',cls.router)]:
             subprocess.run([os.environ.get('CXX','g++'),'-O2','-Wall','-Wextra','-Werror','-std=c++17',ROOT/path,'-o',out],check=True)
         feed(d/'src');cut(d/'src',d/'rail',ED,shapes=True)
         with redirect_stdout(io.StringIO()):extract(d/'rail',d/'region',box_e5((7.9,46.9,8.1,47.1)),ED)
@@ -95,6 +99,46 @@ class RouteGeometry(unittest.TestCase):
         a=fix(100,47002020,8000000,0,40000,40)
         self.assertEqual(a['status'],'ok');self.assertAlmostEqual(a['reference_service_s'],25*3600+135,delta=1)
         self.assertLess(a['lateral_m'],3)
+    def test_route_missing_and_sparse(self):
+        # A bend, a reverse traversal, and an isolated platform. Keep good publisher legs.
+        with tempfile.TemporaryDirectory() as tmp:
+            d=Path(tmp);spool=d/'spool';spool.mkdir();work=d/'build';work.mkdir()
+            rows=[(1,2,800000,4700000,800100,4700100,0),(2,3,800100,4700100,800300,4700200,0),
+                  (1,4,800000,4700000,799700,4700000,8)]
+            edges=spool/'edges.bin';edges.write_bytes(b''.join(EDGE.pack(*r) for r in rows))
+            h=route_catalog.sha(edges);bounds=[790000,4690000,810000,4710000]
+            m=dict(format='osm-rail-spool-v1',missing_allowed=False,sha256=h,pairs=len(rows),
+                   bbox_e5=bounds,source_sha256=h,rail_input_sha256=h,attribution='synthetic')
+            (spool/'spool.json').write_text(json.dumps(m))
+            track=d/'map';blob=bytearray(4096);blob[:4]=b'RLT1'
+            struct.pack_into('<4i',blob,40,*bounds);blob[132:164]=bytes.fromhex(h);track.write_bytes(blob)
+            speed=d/'speed';speed.write_bytes(b'RSP1'+bytes.fromhex(h)+SPEED.pack(80,90,1)*len(rows))
+            report=route_fill.bake(self.st,self.file,track,spool,speed,self.router,work)
+            self.assertEqual(report['qualified_source'],self.report['eligible_legs'])
+            self.assertGreater(report['routed'],3)
+            def result(v,i=0):
+                return json.loads(subprocess.check_output([self.probe,self.st,work/'curves.rgp',ED,self.sha,
+                                                           str(v),'0',str(i),'0','5000','10000']))
+            for v,i in [(200,0),(300,0),(301,0),(302,0),(202,1)]:
+                r=result(v,i)
+                self.assertEqual(r['status'],'ok')
+                self.assertTrue(r['inferred'])
+            self.assertFalse(result(202)['inferred'])
+            self.assertEqual(result(202)['points'],self.lookup(202)['points'])
+            self.assertEqual(result(201)['status'],'uncertain path')
+            self.assertEqual(result(600)['status'],'missing shape or anchors')
+            self.assertEqual(result(202,1)['points'][0]['lat_e6'],47002000)
+            self.assertEqual(result(202,1)['points'][-1]['lat_e6'],47000000)
+
+    def test_speed_join_respects_direction_and_clipping(self):
+        from types import SimpleNamespace
+        way=SimpleNamespace(tags={'railway':'rail','maxspeed:forward':'60 mph','maxspeed:backward':'30'},
+                            nodes=[SimpleNamespace(ref=i) for i in [3,2,1]])
+        edge=(1,2,0,0,0,0,0)
+        self.assertEqual(list(match(iter([edge]),[way])),[(30,97,0)])
+        with self.assertRaises(ValueError):
+            list(match(iter([edge,edge]),[way]))
+
     def test_copy_deterministic_and_faults(self):
         d=self.d;r=route_pack.build(d/'rail',d/'catalog',d/'anchors',d/'copy')
         self.assertEqual(r['sha256'],self.report['sha256'])

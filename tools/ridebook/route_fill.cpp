@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run via route_fill.py. Input: checked, unpacked RNS2/RGP1 tables on a little-endian host.
+#include "rail_router.hpp"
+#include <array>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <tuple>
+
+namespace {
+using namespace ridebook::bake;
+#pragma pack(push,1)
+struct Platform {int32_t y,x;uint32_t site;};
+struct Run {uint32_t vehicle,service,first;uint16_t at,n,mask,pad;};
+struct Call {uint32_t site,arr,dep,word,flags;};
+struct Section {uint32_t vehicle,service;uint16_t at,n;uint32_t pattern;};
+struct Pattern {uint32_t shape,base,n;};
+struct Mark {uint32_t cm,flags;};
+struct Shape {uint32_t first,n,length;};
+struct Vertex {int32_t y,x;uint32_t cm;};
+#pragma pack(pop)
+static_assert(sizeof(Run)==20 && sizeof(Call)==20 && sizeof(Section)==16);
+void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
+template<typename T> bool read(std::istream& f,T& p){
+    if(f.read(reinterpret_cast<char*>(&p),sizeof(p)))return true;
+    check(f.eof() && !f.gcount(),"truncated table");return false;
+}
+template<typename T> std::vector<T> load(const char* path){
+    std::ifstream f(path,std::ios::binary);std::vector<T> v;T t;
+    while(read(f,t))v.push_back(t);
+    return v;
+}
+template<typename T> struct Append {
+    std::ofstream out;
+    uint32_t count;
+    explicit Append(const char* path):out(path,std::ios::binary|std::ios::app){
+        auto len=std::filesystem::file_size(path);
+        check(out && len%sizeof(T)==0 && len/sizeof(T)<None,"table size");
+        count=len/sizeof(T);
+        out.exceptions(std::ios::failbit|std::ios::badbit);
+    }
+    uint32_t put(const T& t){
+        out.write(reinterpret_cast<const char*>(&t),sizeof(t));return count++;
+    }
+};
+
+// Bound interpolation error at the original cumulative distance, including hairpins.
+std::vector<Vertex> simplify(const std::vector<Point>& points){
+    std::vector<Vertex> result;
+    std::vector<uint32_t> cm{0};double sum=0;
+    for(size_t i=1;i<points.size();++i){
+        sum+=100*std::max(.1f,distance(points[i-1],points[i]));
+        check(sum<None,"route length overflow");cm.push_back(uint32_t(std::round(sum)));
+    }
+    std::vector<unsigned> pending{unsigned(points.size()-1)};
+    auto add=[&](unsigned i){result.push_back({points[i].y*10,points[i].x*10,cm[i]});};
+    add(0);unsigned i=0;
+    while(!pending.empty()){
+        unsigned j=pending.back(),split=0;
+        double worst=8*8;
+        Point a=points[i],b=points[j];
+        double xm=longitudeScale((a.y+b.y)/2);
+        for(unsigned k=i+1;k<j;++k){
+            double t=double(cm[k]-cm[i])/(cm[j]-cm[i]);
+            double dx=(points[k].x-a.x-t*(b.x-a.x))*xm,dy=(points[k].y-a.y-t*(b.y-a.y))*1.1132;
+            if(dx*dx+dy*dy>worst){worst=dx*dx+dy*dy;split=k;}
+        }
+        if(split)pending.push_back(split);
+        else{add(j);i=j;pending.pop_back();}
+    }
+    return result;
+}
+
+struct Fill {
+    Router graph;
+    std::vector<Site> sites;
+    std::vector<Pattern> oldPatterns=load<Pattern>("patterns");
+    std::vector<Mark> oldMarks=load<Mark>("marks");
+    Append<Section> sections{"sections"};
+    Append<Pattern> patterns{"patterns"};
+    Append<Mark> marks{"marks"};
+    Append<Shape> shapes{"shapes"};
+    Append<Vertex> vertices{"vertices"};
+    using Key=std::tuple<uint32_t,uint32_t,unsigned>;
+    std::map<Key,uint32_t> slices;
+    struct Result {Status status;uint32_t pattern=None;float length=0;};
+    std::map<Key,Result> cache;
+    std::array<unsigned,unsigned(Status::Count)> counts{};
+    unsigned source=0,implausible=0,tooLong=0;
+    std::ofstream audit{"routes.tsv"};
+    explicit Fill(unsigned siteCount):sites(siteCount){
+        audit.exceptions(std::ios::failbit|std::ios::badbit);
+        audit<<"from\tto\tpace\tstatus\tpattern\tmetres\tfast\ttunnel\tfirst_m\tlast_m\tvertices\n";
+        for(auto p:load<Platform>("platforms"))sites.at(p.site).platforms.push_back({p.x,p.y});
+    }
+    uint32_t replacement(const Call& a,const Call& b){
+        auto& start=sites.at(a.site);auto& end=sites.at(b.site);
+        auto seconds=b.arr>a.dep?b.arr-a.dep:0;
+        if(!seconds || a.site==b.site){++implausible;return None;}
+        float speed=distance(start.centre,end.centre)*3.6f/seconds;
+        unsigned pace=speed<75?90:speed<105?130:speed<140?170:speed<180?220:280;
+        auto [it,inserted]=cache.try_emplace({a.site,b.site,pace});
+        auto& result=it->second;
+        if(inserted){
+            Path path;
+            result.status=graph.route(start,end,pace,path);
+            unsigned n=0;
+            if(result.status==Status::Routed){
+                auto line=simplify(path.points);n=line.size();
+                if(n>4097){++tooLong;result.status=Status::Budget;}
+                else{
+                    auto len=line.back().cm;
+                    result.pattern=patterns.put({shapes.count,marks.count,2});result.length=len*.01f;
+                    marks.put({0,0});marks.put({len,0});shapes.put({vertices.count,n,len});
+                    for(auto v:line)vertices.put(v);
+                }
+            }
+            audit<<a.site<<'\t'<<b.site<<'\t'<<pace<<'\t'<<unsigned(result.status)<<'\t'<<result.pattern<<'\t'
+                 <<path.length<<'\t'<<path.fast<<'\t'<<path.tunnel<<'\t'<<path.firstError<<'\t'<<path.lastError<<'\t'<<n<<'\n';
+            if(cache.size()%10000==0)std::cerr<<cache.size()<<" distinct routing requests\n";
+        }
+        if(result.length>seconds*110.f+300){++implausible;return None;}
+        ++counts[unsigned(result.status)];return result.pattern;
+    }
+    void run(std::istream& edges,std::istream& speeds,unsigned pairs){
+        graph.load(edges,speeds,pairs);
+        for(auto& site:sites)graph.prepare(site);
+        std::cerr<<"Rail graph ready: "<<sites.size()<<" sites\n";
+        std::ifstream runs("runs",std::ios::binary),calls("calls",std::ios::binary),old("original",std::ios::binary);
+        Run r;Section s{};bool has=read(old,s);unsigned at=0;
+        std::vector<Call> trip;
+        while(read(runs,r)){
+            check(r.first==at && r.n>=2 && unsigned(r.at)+r.n<=65536,"run bounds");
+            trip.resize(r.n);at+=r.n;
+            for(auto& c:trip)check(read(calls,c),"short call list");
+            unsigned last=unsigned(r.at)+r.n-1;
+            for(unsigned k=r.at;k<last;){
+                auto emit=[&](unsigned j,unsigned n,uint32_t pid){
+                    if(pid!=None)sections.put({r.vehicle,r.service,uint16_t(j),uint16_t(n),pid});
+                };
+                if(!has || s.vehicle!=r.vehicle || s.at!=k){
+                    emit(k,2,replacement(trip[k-r.at],trip[k+1-r.at]));++k;continue;
+                }
+                check(s.n>=2 && s.service==r.service && k+s.n<=last+1,"section/run mismatch");
+                auto p=oldPatterns.at(s.pattern);
+                check(p.n==s.n && uint64_t(p.base)+p.n<=oldMarks.size(),"pattern bounds");
+                unsigned start=0;
+                auto keep=[&](unsigned end){
+                    if(end==start)return;
+                    uint32_t pid=s.pattern;
+                    if(start || end+1!=p.n){
+                        auto [it,added]=slices.try_emplace({s.pattern,start,end});
+                        if(added)it->second=patterns.put({p.shape,p.base+start,end-start+1});
+                        pid=it->second;
+                    }
+                    emit(k+start,end-start+1,pid);
+                };
+                for(unsigned j=0;j+1<p.n;++j){
+                    if(!oldMarks.at(p.base+j).flags){++source;continue;}
+                    auto pid=replacement(trip[k+j-r.at],trip[k+j+1-r.at]);
+                    if(pid==None)continue; // Retain original quality flags where routing fails.
+                    keep(j);emit(k+j,2,pid);start=j+1;
+                }
+                keep(p.n-1);k+=p.n-1;has=read(old,s);
+            }
+        }
+        check(!has && calls.peek()==EOF,"trailing section or call");
+        std::cout<<"{\"qualified_source\":"<<source<<",\"requests\":"<<cache.size()<<",\"routed\":"<<counts[0]
+                 <<",\"no_snap\":"<<counts[1]<<",\"disconnected\":"<<counts[2]<<",\"no_path\":"<<counts[3]
+                 <<",\"detour\":"<<counts[4]<<",\"budget\":"<<counts[5]<<",\"too_long_requests\":"<<tooLong
+                 <<",\"implausible\":"<<implausible<<",\"sections\":"<<sections.count<<",\"vertices\":"<<vertices.count<<"}\n";
+    }
+};
+}
+int main(int argc,char** argv){
+    try{
+        check(argc==5,"Run route_fill.py in a new scratch directory");
+        std::ifstream edges(argv[1],std::ios::binary),speeds(argv[2],std::ios::binary);
+        speeds.seekg(36);Fill bake(std::stoul(argv[3]));bake.run(edges,speeds,std::stoul(argv[4]));
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
