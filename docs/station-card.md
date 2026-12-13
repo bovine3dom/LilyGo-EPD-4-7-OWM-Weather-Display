@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Find a train from recorded stops on an offline card
 
-For the badge installation and the current reader, see [Europe edition 10](europe-badge.md).
+For the badge installation and the current reader, see [Europe edition 11](europe-badge.md).
 
 At Como San Giovanni, a single stop can fit several trains. In a replay of Sunday, 13 December 2026, an arrival at **10:21 UTC** fit five trains. A measured arrival at **Chiasso at 10:13 UTC** reduced the set to one: **S10 25117**, seven minutes late at Como. The next passenger stop in this edition was **Como Camerlata**. The test added seven minutes to a real timetable. The seven minutes are simulated.
 

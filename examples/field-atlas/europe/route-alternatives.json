@@ -1,0 +1,124 @@
+{
+  "speed_join": {
+    "edges": 8296823,
+    "with_speed": 6178210,
+    "highspeed": 269571,
+    "sha256": "fba0e9ed14f24d4951d0a10d4fd9cacab0538ae5be14cbee417aeaea00113ab1"
+  },
+  "edition": {
+    "qualified_source": 7196103,
+    "requests": 105559,
+    "routed": 10607741,
+    "no_snap": 30230,
+    "disconnected": 11046,
+    "no_path": 40049,
+    "detour": 4125,
+    "budget": 260,
+    "too_long_requests": 1,
+    "implausible": 48900,
+    "long_requests": 7701,
+    "distinct_requests": 2649,
+    "paired_legs": 61357,
+    "sections": 11716014,
+    "vertices": 17657521,
+    "legs": 17938454,
+    "publisher_shapes": 45635,
+    "tables": {
+      "sections": 188194816,
+      "patterns": 2764800,
+      "marks": 7540736,
+      "shapes": 1830912,
+      "vertices": 212721664
+    },
+    "short_prior": 0.8458,
+    "track_sha256": "095849b61e5972da1bb7c2a9cfcd64c561a4a8ea9b548f691bdd6f9119c4ad2f",
+    "speed_sha256": "fba0e9ed14f24d4951d0a10d4fd9cacab0538ae5be14cbee417aeaea00113ab1",
+    "source_sha256": "771a30d29aa9fb16be01ee13ff95f27f84f464f529a5d42139e505352109e350",
+    "attribution": "© OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+    "curve_bytes": 413057024,
+    "curve_sha256": "0bcf7690209fef8d83ac5b5003e25c85b9f6d17d11e5a71af00d88a658a077a3",
+    "generation": 11,
+    "sha256": "3c354ceeb5e092e348172df376637715bb1b714d81cb26c5ecfa221f770a9c72",
+    "objects": 103,
+    "bytes": 2849328243
+  },
+  "blind_replay": {
+    "generation": 9,
+    "every": 1,
+    "held_out": 62959,
+    "totals": {
+      "qualified_source": 0,
+      "requests": 62788,
+      "routed": 61252,
+      "no_snap": 987,
+      "disconnected": 84,
+      "no_path": 421,
+      "detour": 41,
+      "budget": 2,
+      "too_long_requests": 0,
+      "implausible": 172,
+      "long_requests": 1073,
+      "distinct_requests": 216,
+      "paired_legs": 191,
+      "sections": 61252,
+      "vertices": 1441591
+    },
+    "corridors": {
+      "all": {
+        "n": 61252,
+        "median_of_medians_m": 1.4,
+        "median_worst_m": 5.4,
+        "within_100m": 60053,
+        "within_450m": 60720,
+        "over_1km": 354,
+        "length_within_5pct": 58028
+      },
+      "under_10km": {
+        "n": 50352,
+        "median_of_medians_m": 1.5,
+        "median_worst_m": 5.1,
+        "within_100m": 49684,
+        "within_450m": 50190,
+        "over_1km": 65,
+        "length_within_5pct": 47351
+      },
+      "10_to_100km": {
+        "n": 10611,
+        "median_of_medians_m": 1.4,
+        "median_worst_m": 6.5,
+        "within_100m": 10167,
+        "within_450m": 10314,
+        "over_1km": 235,
+        "length_within_5pct": 10416
+      },
+      "over_100km": {
+        "n": 289,
+        "median_of_medians_m": 2.0,
+        "median_worst_m": 22.5,
+        "within_100m": 202,
+        "within_450m": 216,
+        "over_1km": 54,
+        "length_within_5pct": 261
+      },
+      "alternatives": {
+        "paired": 191,
+        "recovered_to_450m": 38,
+        "both_over_1km": 48,
+        "training_pairs": 103,
+        "test_pairs": 27,
+        "fitted_short_prior": 0.8458,
+        "held_out_energy_m": {
+          "short_only": 700.009,
+          "long_only": 4931.425,
+          "default": 1156.229,
+          "fitted": 680.63,
+          "original_router": 862.152
+        },
+        "leave_one_pair_out_range": [
+          0.8372,
+          0.8763
+        ]
+      }
+    }
+  }
+}

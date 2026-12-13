@@ -68,9 +68,11 @@ The badge uses the time when you tap the station. A clock entry supplies this ti
 
 The times in the table are minutes and seconds. Each interval includes its minimum. At a boundary, use the next button. For example, select **+15m** for a delay of 10 minutes. The last interval extends 15 minutes each side of one hour.
 
+When you choose **Here**, a stationary fix at the boarding platform gives a lower limit on the departure time. For example, choose **+1h**. At 50 minutes after the scheduled departure, a stationary fix retains delays from 50 to 75 minutes. The median then gives a delay of 62 minutes and 30 seconds. A measured departure can move the train earlier.
+
 **Plan** on the map identifies a timetable estimate. The marker follows the scheduled route and waits at scheduled stops. The recorder uses measured positions for dwell times. A GPS fix supplies the time and position when reception returns. Tap the footer and **Use automatic** to release the selection.
 
-The [field directory](../firmware/atlas_pro/src/boarding.h) contains 325 stations with timetable calls. It gives priority to exact names, then prefixes, then other matches. Each group uses the longest-route order from *departures*. A search includes platforms within 350 m. It looks for direct rides in one timetable section. It checks departures from four hours ago to two hours ahead. The selected delay sets the earliest possible arrival. The list shows up to 30 trains. The [builder](../tools/ridebook/boarding_index.py) uses the file `make_station_list/friendly_stations_with_distance.json` from *departures*. Run it again after a field timetable change.
+The [field directory](../firmware/atlas_pro/src/boarding.h) contains 325 stations with timetable calls. It gives priority to exact names, then prefixes, then other matches. Each group uses the longest-route order from *departures*. A search includes platforms within 350 m. It follows direct rides across timetable sections with dated links for passengers who stay on the train. It checks departures from four hours ago to two hours ahead. The selected delay sets the earliest possible arrival. The list shows up to 30 trains. The [builder](../tools/ridebook/boarding_index.py) uses the file `make_station_list/friendly_stations_with_distance.json` from *departures*. Run it again after a field timetable change.
 
 ### Optional station hint (host trial)
 
