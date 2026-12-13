@@ -25,7 +25,7 @@ public final class Recorder extends Service {
         }
         volatile GnssStatus sky;
         volatile File file;
-        volatile boolean registered, starting = true, stopping, enabled = true;
+        volatile boolean registered, starting = true, stopping, finalized, enabled = true;
     }
     static volatile Live live;
     static volatile String problem;
@@ -234,10 +234,7 @@ public final class Recorder extends Service {
         if (closed) return;
         state.stopping = closed = true;
         worker.removeCallbacks(heartbeat);
-        try { gps.removeUpdates(location); } catch (RuntimeException ignored) {}
-        try { gps.unregisterGnssMeasurementsCallback(measurements); } catch (RuntimeException ignored) {}
-        try { gps.unregisterGnssNavigationMessageCallback(nav); } catch (RuntimeException ignored) {}
-        try { gps.unregisterGnssStatusCallback(sky); } catch (RuntimeException ignored) {}
+        // Publish the file before any binder call that waits for receiver shutdown.
         if (session != null) {
             try {
                 if (error == null) {
@@ -250,6 +247,11 @@ public final class Recorder extends Service {
             }
         }
         problem = error;
+        state.finalized = true;
+        try { gps.unregisterGnssMeasurementsCallback(measurements); } catch (RuntimeException ignored) {}
+        try { gps.unregisterGnssNavigationMessageCallback(nav); } catch (RuntimeException ignored) {}
+        try { gps.unregisterGnssStatusCallback(sky); } catch (RuntimeException ignored) {}
+        try { gps.removeUpdates(location); } catch (RuntimeException ignored) {}
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
         thread.quitSafely();

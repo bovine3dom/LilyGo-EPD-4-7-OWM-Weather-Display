@@ -229,6 +229,8 @@ public final class MainActivity extends Activity {
 
     private void render() {
         Recorder.Live s = Recorder.live;
+        boolean closing = s != null && s.finalized;
+        if (closing) s = null; // Export stays available while Android releases the receiver.
         if (wasActive != (s != null)) {
             wasActive = s != null;
             starting = false;
@@ -236,11 +238,11 @@ public final class MainActivity extends Activity {
             listSessions();
         }
         mark.setVisibility(s == null ? View.GONE : View.VISIBLE);
-        primary.setEnabled(!starting && (s == null || !s.stopping));
+        primary.setEnabled(!starting && !closing && (s == null || !s.stopping));
         mark.setEnabled(s != null && !s.stopping && !s.starting);
         if (s == null) {
             duration.setText("");
-            primary.setText(starting ? "Starting…" : "Start recording");
+            primary.setText(closing ? "Closing receiver…" : starting ? "Starting…" : "Start recording");
             subtitle.setText("Satellite timing and GPS fixes");
             message.setTextColor(Recorder.problem == null ? SOFT : WARM);
             message.setText(Recorder.problem != null ? Recorder.problem : "Keep recording with the screen locked.\nLogs stay on this phone until you export.");
@@ -275,6 +277,7 @@ public final class MainActivity extends Activity {
         if (logs == null) return;
         Arrays.sort(logs, Comparator.reverseOrder());
         Recorder.Live live = Recorder.live;
+        if (live != null && live.finalized) live = null;
         for (File file : logs) {
             if (live != null && (file.equals(live.file) || live.file == null && file.getName().endsWith(".part"))) continue;
             String name = file.getName(), title = name;
