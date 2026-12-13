@@ -38,10 +38,10 @@ void enduranceStop(){
 }
 eco::Scene ecoScene(uint32_t now){
     eco::Scene s;auto e=positionAt(now);auto& f=e.train.point;s.x=e.pose.p.x;s.y=e.pose.p.y;s.mpp=displayed.scale;
-    s.visible=e.visible;s.station=seat.atStation() || (trip.place.id && !trip.inGap && now-trip.lastAt<=3500) || (anchor.station && now-anchor.at<60000);s.line=regions.active();auto train=trip.displayTrain();s.run=train.run;s.date=train.date;
+    s.visible=e.visible();s.station=seat.atStation() || (trip.place.id && !trip.inGap && now-trip.lastAt<=3500) || (anchor.station && now-anchor.at<60000);s.line=regions.active();auto train=trip.displayTrain();s.run=train.run;s.date=train.date;
     int measured=hasFix?measuredSpeed.kmh(now):-1;
-    s.mps=e.visible && (e.speedKnown || measured>=0 || f.ok)?std::max(0.f,e.pose.v):0;
-    s.speedKind=measured>=0?1:e.visible && e.speedKnown?2:0;s.kmh=measured>=0?measured:s.speedKind==2?int(lroundf(s.mps*3.6f)):-1;
+    s.mps=e.visible() && (e.speedKnown || measured>=0 || f.ok)?std::max(0.f,e.pose.v):0;
+    s.speedKind=measured>=0?1:e.visible() && e.speedKnown?2:0;s.kmh=measured>=0?measured:s.speedKind==2?int(lroundf(s.mps*3.6f)):-1;
     if(measured>=0)s.speedIn=eco::left(3001,now-measuredSpeed.at);
     s.model=f.ok && !e.train.pastEnd;if(s.model){
         s.call=f.next;s.platform=f.platform;s.chain=f.chain;s.dir=f.dir;s.sigma=e.train.positionSpread;s.speedSigma=e.train.speedSpread;

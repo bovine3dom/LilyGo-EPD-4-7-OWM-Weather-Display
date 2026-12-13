@@ -102,7 +102,7 @@ int main(int argc,char** argv){
     TrackLaw previous(t,{a.east,a.north,t.chain()+500,3});
     assert(previous.probability(0)==previous.probability(2));
     MapEstimate m;auto pose=[&](float x,int dir,float v,field::State state){return fields.pose(line,x,dir,v,state);};
-    assert(m.service(e,true,false,true,pose) && m.hollow() && m.pose.p.x==b.east && m.pose.p.y==b.north);
+    assert(m.service(e,d,true,false,true,pose) && m.hollow() && m.pose.p.x==b.east && m.pose.p.y==b.north);
     platformMap(argv[1],argc==3?argv[2]:nullptr,book,fields,line,tt,q,m,*d);
     std::vector<uint8_t> clean(field::Plane),buf(field::Plane+32,0xfa);
     auto dst=buf.data()+16;
@@ -142,7 +142,7 @@ int main(int argc,char** argv){
         assert(tracksHere.probability(0)>tracksHere.probability(1));
         assert(tracksHere.probability(1)>tracksHere.probability(2) && tracksHere.probability(0)<.5f);
         assert(!distribution->atom(0) && distribution->atom(95)>.99f);
-        assert(m.service(held,true,true,false,pose) && m.hollow());
+        assert(m.service(held,distribution,true,true,false,pose) && m.hollow());
         auto pt=shifted.point(tracksHere.median());
         assert(held.trackProbability==tracksHere.probability(tracksHere.median()));
         assert(m.pose.p.x==pt.east && m.pose.p.y==pt.north);

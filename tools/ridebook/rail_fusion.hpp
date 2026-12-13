@@ -166,6 +166,20 @@ class RailFusion {
         base.other=m.departure.alternative();return base;
     }
 public:
+    // The service-free case has measured position, velocity and rail geometry,
+    // but no phase clock. Propagate their joint covariance before projecting
+    // the same probability cells used for scheduled travel. Clip the support
+    // at physical endpoints; the mass arriving there stays at the endpoint.
+    static void unassisted(PositionDensity& d,float centre,float speed,float age,RailCovariance p,
+                           float weight,float low,float high){
+        if(!std::isfinite(centre) || !std::isfinite(speed) || !(weight>0) ||
+           !(p.xx>0 && p.vv>=0 && age>=0 && low<=centre && centre<=high))return;
+        float spread=sqrtf(p.after(age,std::max(1.f,.18f*speed)).xx);
+        if(!std::isfinite(spread))return;
+        float x[MotionLaw::Cells+1];
+        for(int i=0;i<=MotionLaw::Cells;++i)x[i]=std::clamp(centre+MotionLaw::z(i)*spread,low,high);
+        d.project({},x,{},weight,1,false,false);
+    }
     void reset(){built=cached=false;n=0;posterior.clear();}
     static void condition(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
                           const RailRadio& rf,const RailPortals& map){

@@ -215,48 +215,51 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
 }
 #include "card_device.inc"
 using badge::MapEstimate;
+badge::PositionEvidence evidence;
 MapEstimate positionAt(uint32_t now){
-    MapEstimate e;e.loc=live;if(lowPower)return e;
-    bool fromCall=trip.fromCall() && trip.hint.line==regions.active();
-    if(!hasFix && !fromCall && trip.selected.run<0)return e;
+    MapEstimate e;
+    if(lowPower)return e;
     const int line=regions.active();
+    bool fromCall=trip.fromCall() && trip.hint.line==line;
+    bool bound=trip.selected.run>=0 || (trip.bound() && !seat.atStation());
+    if(!hasFix && !fromCall && !bound)return e;
     auto project=[&](float s,int d,float v,field::State k){return linePose(line,s,d,v,k);};
     bool fresh=hasFix && anchor.fix.utc && now-anchor.at<=3000;
-    if(trip.selected.run>=0 || (trip.bound() && !seat.atStation())){
-        e.service(railFusion.at(timetable,trip,anchor,now),true,fresh,!hasFix || now-lastFix>3000,project);
+    bool gap=!hasFix || now-lastFix>3000;
+    if(bound || fromCall || (!seat.atStation() && !seat.independent() && (line>=0 || !netTrack))){
+        auto estimate=railFusion.at(timetable,trip,anchor,now);
+        auto a=ridebook::measuredAnchor(timetable,trip,anchor,now);
+        auto law=railFusion.current(timetable,trip,a,now);
+        if(e.service(estimate,law,bound,fresh && (bound || (live.s>=0 && live.lateral2<=400*400)),gap,project))return e;
+    }
+    if(!hasFix || fromCall)return e;
+    // The unused service posterior stays in RailFusion. Use the existing
+    // profile storage for rail hypotheses without a dated service.
+    auto& d=evidence.density;
+    if(europeanTrack()){
+        if(cardNet)e.network(d,*cardNet,now*.001f,"card-track");
         return e;
     }
-    if(!fromCall && europeanTrack()){
-        e.loc={};e.visible=cardNet && cardNet->predict(now*.001f,e.pose);e.source=e.visible?"card-track":"finding-rail";
-        e.speedKnown=e.visible && e.pose.state==field::Coasting;return e;
-    }
-    if(!fromCall && awayFromGraph && !replay.active() && !badge::ChartBounds{}.contains(receiverCentre))return e;
-    bool region=regions.active()>=0,gap=!hasFix || now-lastFix>3000;
-    auto graph=!hasFix?field::Pose{}:netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);e.pose=graph;e.visible=hasFix;
-    if(!netTrack && e.pose.state==field::Coasting)e.loc=book.projectedLocation(e.pose,e.loc);
-    e.source=gap?"track-coast":netTrack && netTracker.wideMatch()?"wide-rail":"receiver";e.speedKnown=e.pose.state==field::Coasting;
-    if(!seat.atStation() && !seat.independent() && (region || !netTrack) &&
-       (seat.hasRail() || anchor.fix.utc || (live.s>=0 && live.lateral2<=150*150))){
-        auto estimate=railFusion.at(timetable,trip,anchor,now);
-        if(e.service(estimate,false,fresh && live.s>=0 && live.lateral2<=400*400,gap,project))return e;
-    }
-    if(gap && region && !seat.independent() && !seat.atStation()){auto c=motion.predict(line,now,regions.length(line),regions.limits(line));
-        if(c.ok){e.pose=regions.pose(regions.active(),c.chain,c.dir,c.speed,c.speedKnown?field::Coasting:field::Stale);
-            e.loc={c.chain,c.dir,0};e.source=c.speedKnown?"line-coast":"held";e.speedKnown=c.speedKnown;}}
-    if(e.pose.state==field::Stale || e.pose.state==field::Fork){e.speedKnown=false;e.source="held";}
-    if(seat.atStation() || graph.edge<0){
-        auto track=seat.railPoint(now,line,lineLength(line),graph,live,project);
-        e.pose=track.pose;e.loc=track.loc;e.source=track.source;e.speedKnown=track.speed;e.visible=track.visible;
+    if(awayFromGraph && !replay.active() && !badge::ChartBounds{}.contains(receiverCentre))return e;
+    if(seat.atStation()){seat.stationEstimate(e,d,now);return e;}
+    if(gap && line>=0 && !seat.independent() &&
+       e.line(d,motion,motion.predict(line,now,lineLength(line),regions.limits(line)),now,lineLength(line),project))return e;
+    if(netTrack)e.network(d,netTracker,now*.001f,gap?"track-coast":netTracker.wideMatch()?"wide-rail":"receiver");
+    else e.network(d,tracker,now*.001f,gap?"track-coast":"receiver");
+    if(e.visible()){
+        if(!netTrack)e.loc=book.projectedLocation(e.pose,live);
+    }else if(!seat.independent()){
+        auto& m=seat.measured();
+        e.line(d,m,m.predict(line+1,now,lineLength(line)),now,lineLength(line),project);
     }
     e.stationUnresolved=trip.place.id && e.pose.v<1;
     return e;
 }
-badge::PositionEvidence evidence;
 badge::LabelFrames labelFrames;
 uint8_t* densityPixels=nullptr;
 uint32_t densityAt=0;
 void inspectPosition(const MapEstimate& s,uint32_t now){
-    evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly);
+    evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly,s.density());
     if(s.scheduleOnly && trip.hint.observed){
         using badge::boarding::Relation;
         auto& b=trip.hint;auto q=timetable.plan(b.key);
@@ -575,7 +578,7 @@ bool adoptTrain(badge::NamedTrain train,uint32_t now,bool manual){
     anchor={q.p,sight.tick,0,0,sight.kmh/3.6f,sight.sigma};seat={};radioTrack={};railFusion.reset();motion={};strip.reset();
     if(sight.kmh>=0 && sight.kmh<3.6f)anchor.crossFix={sight.xy.x,sight.xy.y,q.p.chain,sight.sigma};
     live=badge::JunctionLog::locate(regions,book,train.line,sight);
-    if(train.line>=0)motion.observe(train.line,live.s,live.lateral2,q.p.dir,sight.kmh/3.6f,std::isfinite(sight.kmh),sight.tick);
+    if(train.line>=0)motion.observe(train.line,live.s,live.lateral2,q.p.dir,sight.kmh/3.6f,std::isfinite(sight.kmh),sight.tick,150,sight.sigma);
     lineVotes=0;pendingLine=-3;if(!detached)redraw=true;
     if(manual)flightEvent(now,4);
     Serial.printf("RIDE junction %s section=%d train=%s observed_utc=%lu age_ms=%lu\n",manual?"picked":"suggestion",train.line,timetable.label(key.run),(unsigned long)q.p.utc,(unsigned long)(now-sight.tick));return true;
@@ -855,7 +858,7 @@ void accept(const badge::NavFix& r,uint32_t now){
     else if(!updated)netTracker.update(fix);
     auto matched=netTrack?netTracker.predict(fix.t):tracker.predict(fix.t);fixCorrection=field::norm(matched.p-raw);
     auto loc=regional?here.loc:netTrack?badge::Location{}:book.locate(matched,live.dir);
-    if(regional)motion.observe(regions.active(),here.loc.s,here.loc.lateral2,here.loc.dir,r.speed,r.hasSpeed,now);
+    if(regional)motion.observe(regions.active(),here.loc.s,here.loc.lateral2,here.loc.dir,r.speed,r.hasSpeed,now,150,r.sigma);
     else motion={};
     auto reading=badge::rideReading(r,now,raw,observation,regions.active());reading.course=unit;
     if(regional && !reading.aligned && supported.line==regions.active())
@@ -995,7 +998,7 @@ void show(uint32_t now){
         }
         tripDrawAt=now;redraw=false;return;
     }
-    auto solution=positionAt(now);bool waiting=!solution.visible,gap=now-lastFix>3000,regional=regions.active()>=0;
+    auto solution=positionAt(now);bool waiting=!solution.visible(),gap=now-lastFix>3000,regional=regions.active()>=0;
     auto p=solution.pose;auto loc=solution.loc;auto model=solution.train.point;
     bool cardTimes=europeanTimes();unsigned cardRevision=cardTimes?cardRide->revision+1:0;
     if(redraw || cardRevision!=printedRide || trip.revision!=stripVersion || now-stripAt>=1000){
@@ -1041,7 +1044,7 @@ void show(uint32_t now){
     auto displayKey=cardTimes?ridebook::RunKey{}:trip.displayTrain();auto plan=timetable.plan(displayKey);
     int call=badge::nextMapCall(plan,loc.s,model.ok?model.next:-1);
     bool changed=redraw || reframe || waiting!=printedWaiting || cardRevision!=printedRide || extra!=twoRows || !ridebook::sameRun(inkTrain,displayKey) || inkTable!=timetable.tag || inkCall!=call;
-    bool atPlatform=!waiting && (model.platform || solution.train.trackCount);
+    bool atPlatform=!waiting && (densityPixels || model.platform || solution.train.trackCount);
     if(!changed && atPlatform && !chartGesture.moving())changed=labelFrames.touches(badge::markerBox(camera,p.p,10));
     if(changed){
         if(!chartGesture.moving())ui.load(false);
@@ -1075,14 +1078,18 @@ void show(uint32_t now){
     // The marker restores the most recent probability layer, even between density updates.
     // Keep the cartography intact for browsing and for the next update.
     int rows=badge::MapRows-(twoRows?badge::TripRows:0);
-    bool band=densityPixels && !waiting && !chartGesture.moving() && !lowPower;
-    bool refreshBand=band && (changed || now-densityAt>=(p.v>0?300u:1000u));
+    bool band=densityPixels && !waiting;
+    static int bandX=-1,bandY=-1;static uint32_t bandFix=0,bandRevision=0;
+    auto xy=displayed.pixel(p.p);int px=lroundf(xy.x),py=lroundf(xy.y);
+    bool refreshBand=band && (changed || px!=bandX || py!=bandY || bandFix!=lastFix ||
+            bandRevision!=trip.revision || now-densityAt>=(p.v>0?300u:1000u));
     if(changed || refreshBand){
         if(refreshBand){
-            densityAt=now;inspectPosition(solution,now);int line=regions.active();
+            densityAt=now;bandX=px;bandY=py;bandFix=lastFix;bandRevision=trip.revision;
+            int line=regions.active();auto& law=*solution.density();
             unsigned drawn=badge::drawRibbon(densityPixels,base,displayed,labelFrames,manual,rows,
-                evidence.density,lineLength(line),[&](float s){return linePose(line,s,1,0,field::Coasting);});
-            if(changed)Serial.printf("BELIEF map paths=%u strokes=%u source=%s\n",evidence.density.n,drawn,evidence.source);
+                law,lineLength(line),[&](float s){return linePose(line,s,1,0,field::Coasting);},&solution.axes);
+            if(changed)Serial.printf("BELIEF map paths=%u strokes=%u source=%s\n",law.n,drawn,solution.source);
         }
         marker=new(markerMem) field::Marker(refreshBand?densityPixels:base,frame,rows,540);
         prevStatus[0]=paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
@@ -1115,7 +1122,7 @@ void show(uint32_t now){
     bool serviceChanged=twoRows && strcmp(tripLine,paintedTrip)!=0;
     if(serviceChanged){badge::clearTripStrip(frame);badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         badge::paintTripLine(ink,tripLine);strcpy(paintedTrip,tripLine);}
-    if(changed || moved || status || clockChanged || heightChanged || serviceChanged)present(now);
+    if(changed || refreshBand || moved || status || clockChanged || heightChanged || serviceChanged)present(now);
 }
 #include "endurance_device.inc"
 #ifdef H752_GNSS_LAB

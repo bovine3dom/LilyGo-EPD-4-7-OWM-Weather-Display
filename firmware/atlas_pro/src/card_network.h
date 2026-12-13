@@ -95,6 +95,13 @@ public:
         for(unsigned i=0;i<count;++i)tracker.update(rails.project(evidence[i]));
         dirty=false;return true;
     }
+    bool component(float t,int i,field::Component& out)const{
+        if(!count || dirty || !tracker.component(t,i,out))return false;
+        out.mean=rails.chart(out.mean);return true;
+    }
+    field::Pose trace(field::Axis a,float s,float* reached)const{
+        return rails.chart(tracker.trace(a,s,reached));
+    }
     bool predict(float t,field::Pose& pose)const{
         if(!count || dirty)return false;
         pose=rails.chart(tracker.predict(t));return pose.edge>=0 && pose.state!=field::Free;

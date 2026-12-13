@@ -4,33 +4,118 @@
 #include "line_motion.h"
 #include "../../../tools/ridebook/rail_fusion.hpp"
 namespace badge {
+// Graph hypotheses have distinct distance axes. Keep their projectors with
+// the probabilities, rather than borrowing the active timetable's polyline.
+struct MapAxes {
+    field::Axis origin[field::BeamSize]{};
+    const void* graph=nullptr;
+    field::Pose (*trace)(const void*,field::Axis,float,float*)=nullptr;
+    field::V station{};
+    bool onFoot=false;
+    field::Pose at(unsigned i,float s,float* reached=nullptr)const{return trace(graph,origin[i],s,reached);}
+};
 struct MapEstimate {
+private:
+    const ridebook::PositionDensity* posterior=nullptr;
+public:
     bool scheduleOnly=false,queried=false,stationUnresolved=false;
-    field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false,visible=false;
-    bool hollow()const{return stationUnresolved || (queried?!train.precise():pose.state!=field::Tracked);}
-    // A selected train has support only on its own route. An empty
-    // distribution must never expose an old marker from the wider graph.
-    template<class Project> bool service(ridebook::RailEstimate estimate,bool bound,bool fresh,bool gap,Project project){
+    field::Pose pose{};badge::Location loc;ridebook::RailEstimate train{};const char* source="no-fix";bool speedKnown=false;
+    MapAxes axes;
+    bool visible()const{return posterior && posterior->n && posterior->total>0;}
+    const ridebook::PositionDensity* density()const{return visible()?posterior:nullptr;}
+    bool hollow()const{return stationUnresolved || !visible() || !train.precise();}
+
+    // Reject a detached point or a stale query. A pinned service has no
+    // support on other lines, even when it has insufficient observations.
+    template<class Project> bool service(ridebook::RailEstimate estimate,const ridebook::PositionDensity* law,
+                                        bool bound,bool fresh,bool gap,Project project){
         auto& f=estimate.point;
-        if(!bound && (!f.ok || (!gap && !fresh)))return false;
-        *this={};queried=true;train=estimate;
-        if(!f.ok){source="route-unresolved";return true;}
+        bool valid=f.ok && law && law->n && law->total>0 && law->median()==f.chain;
+        if(!bound && (!valid || (!gap && !fresh)))return false;
+        *this={};queried=true;
+        if(!valid){source="route-unresolved";return true;}
+        posterior=law;train=estimate;
         loc={f.chain,f.dir,0};pose=project(f.chain,f.dir,f.speed,field::Coasting);
         if(train.trackCount)pose.p={train.platformPoint.east,train.platformPoint.north};
-        visible=true;speedKnown=train.speedKnown;scheduleOnly=train.scheduleOnly;
+        speedKnown=train.speedKnown;scheduleOnly=train.scheduleOnly;
         source=fresh && !scheduleOnly?"rail + fix":(train.fades || train.views)?"rail + signal":scheduleOnly?"rider-schedule":
             train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
         return true;
     }
+    template<class Project> bool line(ridebook::PositionDensity& d,const LineMotion& m,Coast c,
+                                      uint32_t now,float length,Project project){
+        if(!c.ok || !(m.sigma>0))return false;
+        float age=(now-m.at)*.001f;
+        auto w=ridebook::RailWindow::reachable(m.chain,m.dir,age,m.mps,m.sigma,1);
+        d.clear();
+        ridebook::RailFusion::unassisted(d,c.chain,m.mps,age,{m.sigma*m.sigma,0,1},1,
+            std::max(0.f,std::min(w.low,c.chain)),std::min(length,std::max(w.high,c.chain)));
+        if(!d.n)return false;
+        posterior=&d;
+        loc={d.median(),c.dir,0};
+        train.nearby=d.nearby(loc.s);train.positionSpread=d.spread(loc.s);
+        pose=project(loc.s,c.dir,c.speed,c.speedKnown?field::Coasting:field::Stale);
+        source=c.speedKnown?"line-coast":"rail-hold";speedKnown=c.speedKnown;
+        return true;
+    }
+    template<class Graph> bool network(ridebook::PositionDensity& d,const Graph& g,float t,const char* name){
+        d.clear();
+        axes.graph=&g;
+        axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
+            return static_cast<const Graph*>(ctx)->trace(a,s,reached);};
+        for(int i=0;i<field::BeamSize;++i){
+            field::Component c;
+            if(!g.component(t,i,c))continue;
+            float weight=expf(-c.cost);
+            if(!(weight>0))continue;
+            // Each path is parameterised by displacement about its own prediction.
+            // Endpoints and undecided forks receive all mass that reaches them.
+            float sigma=sqrtf(c.xx);
+            auto w=ridebook::RailWindow::reachable(0,1,c.age,c.speed,sigma,sqrtf(c.vv));
+            float centre=c.speed*std::min(c.age,field::UnassistedSeconds);
+            float lo=std::min(0.f,w.low-centre),hi=std::max(0.f,w.high-centre);
+            unsigned k=d.n;
+            axes.origin[k]=c.origin;
+            axes.at(k,lo,&lo);axes.at(k,hi,&hi);
+            ridebook::RailFusion::unassisted(d,0,c.speed,c.age,{c.xx,c.xv,c.vv},weight,lo,hi);
+            if(!k && d.n)pose=c.mean;
+        }
+        if(!d.n){axes={};return false;}
+        // Use the conditional median on the most probable edge. A Euclidean
+        // average of two railway positions can land between the tracks.
+        posterior=&d;
+        auto& path=d.paths[0];auto median=axes.at(0,path.chain);
+        pose.p=median.p;pose.d=median.d;pose.edge=median.edge;
+        train.nearby=d.nearby(path.chain);train.positionSpread=d.spread(path.chain);
+        train.trackProbability=path.mass/d.total;
+        speedKnown=pose.state==field::Coasting;source=pose.state==field::Stale?"held":name;
+        return true;
+    }
+    // A verified walk away from a platform is a two-dimensional measurement.
+    // The profile is one marginal of the isotropic station position law.
+    void station(ridebook::PositionDensity& d,field::V sample,float sigma,float age){
+        if(!(sigma>0))return;
+        d.clear();float spread=hypotf(sigma,age);
+        ridebook::RailFusion::unassisted(d,0,0,0,{spread*spread,0,0},1,-INFINITY,INFINITY);
+        if(!d.n)return;
+        posterior=&d;axes.onFoot=true;axes.station=sample;
+        pose={sample+field::V{d.median(),0},{},0,-1,field::Free};
+        source="station";stationUnresolved=true;train.positionSpread=d.spread(d.median());
+    }
 };
-// This state constrains the displayed position. Its output never enters the ride recorder or the matcher.
+// Accumulate independent station observations and line constraints. These
+// are inputs to fusion; a held display point is never an observation.
 class RailDisplay {
-    field::Pose held{},stationPose{};field::V stop{},walkFrom{},boardFrom{};LineMotion lane;
+    field::V stationFix{},stop{},walkFrom{},boardFrom{};LineMotion lane;
+    float stationSigma=0;uint32_t stationTick=0;
     bool rail=false,platform=false,foot=false,haveTick=false,walkingSample=false,boarding=false,other=false;
     uint32_t tick=0,walkAt=0,walkLast=0,boardAt=0,stationAt=0;
 public:
     bool atStation()const{return foot;}bool independent()const{return other;}bool hasRail()const{return rail;}
-    struct Result {bool visible=false;field::Pose pose{};Location loc{};const char* source="finding-rail";bool speed=false;};
+    const LineMotion& measured()const{return lane;}
+    void stationEstimate(MapEstimate& out,ridebook::PositionDensity& d,uint32_t now)const{
+        if(foot)out.station(d,stationFix,stationSigma,(now-stationTick)*.001f);
+    }
     template<class Project,class Band> void observe(uint32_t now,field::V raw,field::V course,float kmh,float sigma,int line,Location on,field::Pose graph,
                                         float nearest,bool measuredStop,bool picked,float length,float scheduleChain,Project project,Band band){
         if(haveTick && int32_t(now-tick)<=0)return;
@@ -40,7 +125,7 @@ public:
         if(measuredStop && (!measured || kmh<=2)){
             if(!platform){stop=raw;platform=true;}
             stationAt=now;walkingSample=false;
-            if(!picked && !rail && !verified){foot=true;stationPose={raw,{},0,-1,field::Free};}
+            if(!picked && !rail && !verified)foot=true;
         }
         if(platform && measured && v>4 && (verified || (on.s>=0 && on.lateral2<55*55)))platform=walkingSample=false;
         if(platform && now-stationAt>600000)platform=walkingSample=false;
@@ -51,7 +136,8 @@ public:
         }else walkingSample=false;
         if(foot){
             // A station position is measured. A forecast for the train that just left cannot move it.
-            if(sigma<=40 && field::norm(raw-stop)<550)stationPose={raw,{},v,-1,field::Free};
+            if(sigma<=40 && field::norm(raw-stop)<550){
+                stationFix=raw;stationSigma=std::max(3.f,sigma);stationTick=now;}
             bool runs=measured && v>=5 && (verified || (on.dir && on.s>=0 && on.lateral2<=45*45));
             if(!runs){boarding=false;return;}
             if(!boarding || now-boardAt>20000){boarding=true;boardAt=now;boardFrom=raw;return;}
@@ -64,6 +150,7 @@ public:
         // The global graph is an independent proposal. A good fix on a different railway can replace the old route immediately.
         if(alternative){other=true;lane={};}else if(fit)other=false;
         float velocity=measured?v:lane.line==line+1?lane.mps:NAN;
+        float uncertainty=hypotf(std::max(3.f,sigma),on.s>=0?sqrtf(on.lateral2)/6:0);
         // The unrestricted projection can also recover a wrong chain on the same line after a tunnel.
         if(measuredGraph && fit && lane.line==line+1 && std::fabs(on.s-lane.chain)>120+(now-lane.at)*.125f &&
            field::norm(project(on.s,on.dir,v,field::Tracked).p-graph.p)<nearGate+20)lane={};
@@ -73,23 +160,12 @@ public:
             RailBand search{centre,std::max(0.f,lane.chain-reach),std::min(length,lane.chain+reach),spread,std::max(10.f,sigma),raw,course,on.s>=0 && on.dir?on.dir:lane.dir};
             auto m=band(search);if(m.s>=0){float noise=std::max(9.f,sigma)+std::sqrt(m.lateral2)/6;
                 float gain=spread*spread/(spread*spread+noise*noise);
-                if(gain>=.01f){on=m;on.s=std::clamp(centre+gain*(m.s-centre),search.lo,search.hi);fit=true;}else fit=false;}
+                if(gain>=.01f){uncertainty=noise*sqrtf(gain);on=m;on.s=std::clamp(centre+gain*(m.s-centre),search.lo,search.hi);fit=true;}else fit=false;}
         }
-        if(!other && fit && std::isfinite(velocity)){lane.observe(line+1,on.s,on.lateral2,on.dir,velocity,true,now,INFINITY);
-            if(lane.line==line+1 && lane.at==now){held=project(on.s,lane.dir,lane.mps,field::Coasting);rail=true;}}
-        // Keep a display-only rail point when a wide network match later loses support.
-        if(verified || (!fit && graph.edge>=0 && graph.state==field::Coasting)){held=graph;rail=true;}
-    }
-    // Only the unbound map uses the network proposal or its last known point.
-    template<class Project> Result railPoint(uint32_t now,int line,float length,field::Pose graph,Location live,Project project)const{
-        if(foot)return {true,stationPose,{},"station",false};
-        if(graph.edge>=0 && graph.state!=field::Free)return {true,graph,live,"track",graph.state==field::Coasting};
-        auto along=lane.predict(line+1,now,length);
-        if(along.ok){
-            auto p=project(along.chain,along.dir,along.speed,along.speedKnown?field::Coasting:field::Stale);
-            return {true,p,{along.chain,along.dir,0},along.speedKnown?"rail-projection":"rail-hold",along.speedKnown};}
-        if(rail){auto p=held;p.v=0;p.state=field::Stale;return {true,p,{},"rail-hold",false};}
-        return {};
+        if(!other && fit && std::isfinite(velocity)){
+            lane.observe(line+1,on.s,on.lateral2,on.dir,velocity,true,now,INFINITY,uncertainty);
+            if(lane.line==line+1 && lane.at==now)rail=true;}
+        if(verified || (!fit && graph.edge>=0 && graph.state==field::Coasting))rail=true;
     }
 };
 }

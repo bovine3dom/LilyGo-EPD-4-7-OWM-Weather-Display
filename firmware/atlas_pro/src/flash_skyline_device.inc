@@ -34,7 +34,7 @@ struct ShadowTrial {
         frozen=false;
         auto e=positionAt(now);
         auto p=e.pose.p;
-        bool located=e.visible || skySurvey.reference(now,p.x,p.y);
+        bool located=e.visible() || skySurvey.reference(now,p.x,p.y);
         if(!located || !(fabsf(p.x)<1000000 && fabsf(p.y)<1000000)){
             located=false;p={};
         }
@@ -51,7 +51,7 @@ struct ShadowTrial {
         row={};row.boot=bootId;row.ms=now;row.tod=hasFix?now-lastFix:UINT32_MAX;
         if(gpsClock.known)row.utc=uint32_t(time(nullptr));
         if(!located)return true; // Record the cold-start direction supply, with all terrain calls unknown.
-        row.flags=e.visible?(row.tod<=3000?1:2):3; // recent fix, estimated pose, receiver reference
+        row.flags=e.visible()?(row.tod<=3000?1:2):3; // recent fix, estimated pose, receiver reference
         row.x=lroundf(p.x);row.y=lroundf(p.y);
         int line=regions.active();
         if(e.queried && e.train.point.ok && !e.train.pastEnd && freeze(now,line)){

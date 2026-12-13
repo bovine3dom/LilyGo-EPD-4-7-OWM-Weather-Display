@@ -20,16 +20,25 @@ struct Fix { float t; V p,velocity; float sigma; bool speedMeasured=true; float 
 enum State { Tracked, Fork, Stale, Free, Coasting };
 struct Pose { V p,d; float v; int edge; State state; };
 
+// A conditional Kalman component, in metres along its own directed edge.
+// The axis is anchored at the propagated mean. Costs are relative negative log weights.
+struct Axis {int id=-1,dir=1;float s=0;};
+struct Component {
+    Axis origin;Pose mean;float age,speed,cost,xx,xv,vv;
+};
+constexpr int BeamSize=6;
+
 // G supplies node(id), edge(id), onRoute(id), nearby(position,radius,callback), incident(node,callback).
 // Work on each real fix is independent of the display rate. Costs are negative log scores.
 template<class G, bool WideNetwork=false> class Tracker {
     const G& g;bool railMode;
     struct Hyp { int id=-1, dir=1; float s=0,v=0,cost=0, p00=64,p01=0,p11=4; bool verified=false,remote=false;
         uint8_t fixes=1; float travel=0; };
-    static constexpr int K=6, Limit=64;
+    static constexpr int K=BeamSize, Limit=64;
     std::array<Hyp,K> old{};
     int count=0,misses=0;
     Fix last{};float lastReceived=-1,lastTrain=-1;
+    Hyp retained{};float retainedAt=-1;
     bool started=false,standing=false;V standFix{};
     // A GGA can arrive before speed and course for the same epoch. Keep one pre-epoch
     // state so a late RMC can replace that update, including its branch choice and covariance.
@@ -82,7 +91,7 @@ public:
     }
     bool wideMatch()const{return WideNetwork && count && old[0].remote && old[0].verified;}
     void reset(){count=misses=visits=0;started=standing=false;last={};lastReceived=lastTrain=-1;
-        nearest=-1;nearestMetres=-1;cursor={};before.epoch=-1;}
+        nearest=-1;nearestMetres=-1;cursor={};before.epoch=retainedAt=-1;}
     void update(Fix fix) {
         if(before.epoch>=0 && fix.t==lastReceived && fix.t==before.epoch && fix.speedMeasured){
             old=before.old;last=before.last;standFix=before.standFix;lastReceived=before.received;
@@ -91,6 +100,7 @@ public:
         }else if(fix.t<=lastReceived)return;
         if(!fix.speedMeasured)before={old,last,standFix,lastReceived,lastTrain,fix.t,count,misses,started,standing};
         else before.epoch=-1;
+        if(count && old[0].verified){retained=old[0];retainedAt=last.t;}
         lastReceived=fix.t;
         float dt=started?fix.t-last.t:0;
         float speed=norm(fix.velocity);
@@ -230,7 +240,31 @@ public:
         const auto& h=old[0];
         double target=double(h.v)*(railMode?std::min(age,UnassistedSeconds):dt);
         if(cursor.epoch!=last.t || target<cursor.walked)cursor={last.t,h.id,h.dir,h.s,0,false,false};
-        auto& c=cursor;int cycleEdge=-1,cycleDir=0;double cycleAt=0;
+        return advance(cursor,target,h,age);
+    }
+    // Query without modifying the prediction cursor. The map can visit a cell
+    // behind the mean, then return to the same epoch with identical results.
+    bool component(float t,int i,Component& out)const{
+        bool lost=!count || !old[0].verified;
+        if(lost ? i!=0 || retainedAt<0 : i<0 || i>=count || !old[i].verified)return false;
+        const auto& h=lost?retained:old[i];float epoch=lost?retainedAt:last.t;
+        float age=std::max(0.f,t-epoch);
+        Cursor c{epoch,h.id,h.dir,h.s};
+        auto pose=advance(c,double(h.v)*std::min(age,railMode?UnassistedSeconds:3.f),h,age);
+        if(lost && pose.state==Tracked)pose.state=Coasting;
+        out={{c.id,c.dir,float(c.s)},pose,age,h.v,h.cost,h.p00,h.p01,h.p11};
+        return true;
+    }
+    Pose trace(Axis a,float offset,float* reached=nullptr)const{
+        Cursor c{last.t,a.id,offset<0?-a.dir:a.dir,a.s};
+        auto pose=advance(c,fabsf(offset),{},0);
+        if(offset<0)pose.d=pose.d*(-1);
+        if(reached)*reached=c.fork?(offset<0?-1:1)*float(c.walked):offset;
+        return pose;
+    }
+private:
+    Pose advance(Cursor& c,double target,const Hyp& h,float age)const{
+        int cycleEdge=-1,cycleDir=0;double cycleAt=0;
         for(;;){
             auto e=g.edge(c.id);V a=g.node(e.a),delta=g.node(e.b)-a;float len=norm(delta);
             if(!(len>0))return {a,{},0,c.id,Stale};

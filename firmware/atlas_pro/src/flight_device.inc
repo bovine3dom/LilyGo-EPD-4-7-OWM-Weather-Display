@@ -37,7 +37,7 @@ void flightFix(const badge::RideReading& obs){
         r.delay=std::clamp(e.point.delay,-32767,32767);r.spread=std::clamp(long(lroundf(e.positionSpread)),0L,65534L);}}
     flightAdd(r);}
 void flightPose(uint32_t now,uint8_t kind,uint32_t round){auto r=flightBase(now,kind);if(kind==11)r.tod=round;if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
-    if(e.visible){r.x=lroundf(e.pose.p.x);r.y=lroundf(e.pose.p.y);r.predicted=speed10(e.pose.v);if(e.loc.s>=0)r.prior=lroundf(e.loc.s);}
+    if(e.visible()){r.x=lroundf(e.pose.p.x);r.y=lroundf(e.pose.p.y);r.predicted=speed10(e.pose.v);if(e.loc.s>=0)r.prior=lroundf(e.loc.s);}
     if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
     if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
     r.age=hasFix?now-lastFix:UINT32_MAX;flightAdd(r);}

@@ -17,14 +17,14 @@ struct PositionEvidence {
     // can otherwise expose the previous railway's cached distances.
     void read(const ridebook::Timetable& tt,const ridebook::RideSession& trip,const ridebook::RailFusion& bank,
               const ridebook::TunnelAnchor& live,uint32_t now,const ridebook::RailEstimate& e,
-              const char* origin,float marker,bool queried,bool planOnly){
+              const char* origin,float marker,bool queried,bool planOnly,
+              const ridebook::PositionDensity* reported=nullptr){
         estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;centre=marker;anchor={};
-        auto& d=density;d.clear();
-        auto& p=e.point;
-        if(queried){
-            anchor=ridebook::measuredAnchor(tt,trip,live,now);
-            if(p.ok && p.chain==marker)bank.describe(tt,trip,anchor,now,d);
-        }
+        auto& d=density;auto& p=e.point;
+        if(queried)anchor=ridebook::measuredAnchor(tt,trip,live,now);
+        if(reported){if(reported!=&d)d=*reported;}
+        else if(queried && p.ok && p.chain==marker)bank.describe(tt,trip,anchor,now,d);
+        else d.clear();
         if(d.n)centre=d.median();
         dir=p.dir?p.dir:anchor.fix.dir?anchor.fix.dir:1;
     }
@@ -45,7 +45,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     auto label=[&](ridebook::RunKey k){return k.run>=0?tt.label(k.run):"GPS";};
     const char* origin=trip.selected.run>=0?"Selected":trip.service.run>=0?"Matched":"Guess";
     int nearest=-1;
-    if(s.centre>=0)for(unsigned j=0;j<q.n;++j)if(!(q.flags(j)&2) &&
+    if(f.ok && s.centre>=0)for(unsigned j=0;j<q.n;++j)if(!(q.flags(j)&2) &&
         (nearest<0 || fabsf(q.stop(j).chain-s.centre)<fabsf(q.stop(nearest).chain-s.centre)))nearest=j;
     if(nearest>=0){
         ink.line(120,16,"%s: %.20s / %s",origin,label(key),s.source);
@@ -96,7 +96,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         char speed[20]="unknown";if(std::isfinite(a.mps))std::snprintf(speed,sizeof(speed),"%.0f km/h",a.mps*3.6f);
         ink.line(550,16,"Speed %s   /   fix spread %.0f m   /   %u events",speed,a.sigma,trip.events.n);
     }else{
-        ink.line(518,24,"%s",(e.fades || e.views)?"Timetable + reception":s.clockOnly?"Timetable only":"Waiting for a timed rail fix");
+        ink.line(518,24,"%s",(e.fades || e.views)?"Timetable + reception":s.clockOnly?"Timetable only":d.n?s.source:"Waiting for a timed rail fix");
         if(s.clockOnly)ink.line(550,16,"Time spread %.0f s",e.clockSpread);
     }
     c.box(32,582,476,1);
@@ -108,7 +108,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         if(e.fades || e.views)ink.line(655,16,"Tunnel %u / sky %u / shift %+.0f s / spread %.0f m",e.fades,e.views,e.shift,e.positionSpread);
         else if(std::isfinite(e.measuredLag))ink.line(655,16,"Lag %+.0f s   /   time spread %.0f s   /   position %.0f m",e.measuredLag,e.clockSpread,e.positionSpread);
         else ink.line(655,16,"Position spread %.0f m",e.positionSpread);
-    }else if(d.n)ink.line(622,24,"Several possible paths");
+    }else if(d.n)ink.line(622,24,"Position spread %.0f m",e.positionSpread);
     else ink.line(622,24,"Waiting for a timed service");
     c.box(32,690,476,1);
     if(e.departure.call>=0 && unsigned(e.departure.call)<q.n){

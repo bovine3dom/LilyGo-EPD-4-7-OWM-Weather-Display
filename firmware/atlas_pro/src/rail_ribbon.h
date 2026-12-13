@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "swiss_map.h"
+#include "rail_display.h"
 #include "../../../tools/ridebook/rail_density.hpp"
 
 namespace badge {
@@ -19,9 +20,10 @@ inline int ribbonWidth(float relative){
 // Work in distance along the railway. At a hairpin, two nearby map pixels
 // can have very different likelihoods. One common scale preserves relative peaks.
 template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,const Page& page,
-        const LabelFrames& labels,bool detached,int rows,const ridebook::PositionDensity& d,float length,Project project){
+        const LabelFrames& labels,bool detached,int rows,const ridebook::PositionDensity& d,float length,Project project,const MapAxes* axes=nullptr){
     std::memcpy(dst,clean,field::Plane);
-    if(!(length>0) || !(page.scale>0))return 0;
+    bool graph=axes && axes->trace,foot=axes && axes->onFoot;
+    if(!d.n || (!graph && !foot && !(length>0)) || !(page.scale>0))return 0;
     // A station atom has a conditional distribution across the rails.
     // Remove it once from the longitudinal ribbon and give its mass
     // to the corresponding physical tracks below.
@@ -43,7 +45,14 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         }
         return std::max(0.f,m);
     };
-    for(unsigned i=0;i<d.n;++i)for(float s:d.paths[i].x)peak=std::max(peak,railMass(s));
+    // Each graph branch has its own metre zero. Sum coincident cells on a
+    // service line only; a parallel edge has a separate spatial support.
+    auto branchMass=[&](unsigned i,float s){
+        auto& p=d.paths[i];
+        return p.mass*(p.below(s+.5f*pixel)-p.below(s-.5f*pixel))/d.total;
+    };
+    for(unsigned i=0;i<d.n;++i)for(float s:d.paths[i].x)
+        peak=std::max(peak,graph?branchMass(i,s):railMass(s));
     if(!(peak>0))return 0;
     CardInk c{dst,{}};SheetInk ink{c};
     unsigned strokes=0,n=0;
@@ -58,9 +67,43 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         }
         n=0;
     };
+    auto slice=[&](field::Pose pose,field::V z,float mass){
+        int width=ribbonWidth(mass/peak);
+        if(width<=0 || z.x< -30 || z.x>570 || z.y< -30 || z.y>rows+30)return;
+        field::V v{pose.d.x*page.ux+pose.d.y*page.uy,pose.d.x*page.uy-pose.d.y*page.ux};
+        slices[n++]={z,v,width};if(n==96)flush();
+        ++strokes;
+    };
+    if(graph){
+        for(unsigned i=d.n;i--;){
+            auto& p=d.paths[i];float extent=p.high-p.low;
+            int steps=std::clamp(int(ceilf(extent/(pixel*.85f))),1,2048);
+            for(int j=0;j<=steps;++j){
+                float s=p.low+extent*(float(j)/steps);
+                auto pose=axes->at(i,s);
+                slice(pose,page.pixel(pose.p),branchMass(i,s));
+            }
+        }
+    }else if(foot){
+        // 68% and 95% contours of an isotropic pedestrian fix, in map metres.
+        auto centre=page.pixel(axes->station);
+        for(float quantile:{1.51f,2.448f}){
+            float r=d.paths[0].sigma*quantile/pixel;
+            if(r>field::norm(centre-field::V{270,450})+600)continue;
+            for(int pass=0;pass<2;++pass){
+                auto last=centre+field::V{r,0};
+                for(int j=1;j<=48;++j){
+                    float a=j*.130899694f;
+                    auto pt=centre+field::V{cosf(a)*r,sinf(a)*r};
+                    ink.segment(last,pt,pass?1:3,0,pass);last=pt;
+                }
+            }
+            ++strokes;
+        }
+    }
     // Visit the union of the supported pixels once. Jump over empty stretches,
     // including the off-screen part of a long approach. Bound the work on winding lines.
-    float left=0;
+    float left=graph || foot?length:0;
     while(left<length){
         float a=length,b=left;
         for(unsigned i=0;i<d.n;++i){auto& p=d.paths[i];
@@ -75,13 +118,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             auto pose=project(s);auto z=page.pixel(pose.p);
             float outside=std::max(fabsf(z.x-270)-270,fabsf(z.y-rows*.5f)-rows*.5f);
             if(outside>30){s+=(outside-26)*page.scale*.85f;continue;}
-            int width=ribbonWidth(railMass(s)/peak);
-            if(width<=0)continue;
-            // Normal to the track in portrait screen space. A white keyline
-            // separates the two wings from relief, and keeps the central rail visible.
-            field::V v{pose.d.x*page.ux+pose.d.y*page.uy,pose.d.x*page.uy-pose.d.y*page.ux};
-            slices[n++]={z,v,width};if(n==96)flush();
-            ++strokes;
+            slice(pose,z,railMass(s));
         }
         left=b;
     }

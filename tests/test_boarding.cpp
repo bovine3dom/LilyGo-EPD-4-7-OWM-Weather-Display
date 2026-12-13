@@ -58,7 +58,7 @@ static void ir27Gap(FieldTrips& fields,const boarding::Departure& row){
         if(gap==121)a=sample(gap);
         auto now=1000+1000*gap;auto e=bank.at(tt,s,a,now);PositionDensity law;
         bank.describe(tt,s,a,now,law);MapEstimate map;
-        assert(map.service(e,s.bound(),now==a.at,now!=a.at,pose) && map.visible);
+        assert(map.service(e,&law,s.bound(),now==a.at,now!=a.at,pose) && map.visible());
         assert(law.n==1 && sameRun(law.paths[0].key,row.key) && law.total==1);
         assert(s.choices(tt,now).total==1 && law.median()==map.loc.s);
         assert(e.nearby==law.nearby(map.loc.s) && map.hollow()==(gap>=40 && gap<=120));
@@ -78,6 +78,21 @@ int main(int argc,char** argv){
     assert(!strcmp(menu.name(find("zurich hb")),"Z\xfc" "rich HB"));
     assert(!strcmp(menu.name(find("arthgold")),"Arth-Goldau"));
     assert(!strcmp(menu.name(find("arth gold")),"Arth-Goldau"));
+    // First morning of the new Swiss timetable. Check the actual flash
+    // decoder and the on-device station directory, including the short leg.
+    {
+        constexpr uint32_t t=1797153420; // 10:17 local, 13 December 2026
+        unsigned centre=find("meggen zentrum"),arth=find("arth gold");
+        for(int dt:{-120,0,45,90}){
+            menu.scan(pilot.data(),pilot.size(),centre,arth,t+dt,
+                      dt>0?boarding::Relation::Previous:boarding::Relation::Here);
+            assert(menu.complete);
+            bool seen=false;
+            for(unsigned k=0;k<menu.n;++k)
+                if(!strcmp(menu.rows[k].train,"S3 21337") && menu.rows[k].dep==t)seen=true;
+            assert(seen);
+        }
+    }
     unsigned eng=find("engelberg"),luzern=find("luzern");
     constexpr uint32_t dep=1797080520;
     auto scan=[&](unsigned start,unsigned end,uint32_t now){menu.scan(pilot.data(),pilot.size(),start,end,now);assert(menu.complete);};
@@ -347,8 +362,8 @@ int main(int argc,char** argv){
         assert(a.fix.utc==obs.utc && a.sigma>50 && a.fix.chain==hit.loc.s);
         auto now=tick+(outbound?0:180000);
         auto result=filter.at(service,bern,a,now);
-        MapEstimate map;map.visible=true;map.pose.p=raw;
-        assert(map.service(result,bern.bound(),outbound,!outbound,project) && map.visible);
+        MapEstimate map;map.pose.p=raw;
+        assert(map.service(result,filter.current(service,bern,a,now),bern.bound(),outbound,!outbound,project) && map.visible());
         ridebook::PositionDensity p;filter.describe(service,bern,a,now,p);
         assert(p.n && p.median()==map.loc.s && map.loc.s==result.point.chain);
         assert(outbound?map.loc.s>stop:map.loc.s==stop);

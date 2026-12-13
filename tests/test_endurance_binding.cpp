@@ -38,7 +38,7 @@ struct {bool started=true,inGap=false;uint32_t lastAt=0;decltype(placeFake) plac
 struct {int active(){return 4;}} regions;struct {bool atStation(){return false;}bool independent(){return false;}} seat;
 struct {int station=0;uint32_t at=0;int sigma=10;struct{unsigned utc=1;} fix;} anchor;
 struct {bool known=true;} gpsClock;struct {uint32_t at=0;int kmh(uint32_t){return -1;}} measuredSpeed;struct {float scale=40;} displayed;
-struct F {bool ok=true,platform=false;float chain=0;int dir=1,next=2;};struct MapEstimate {bool visible=true,speedKnown=true;
+struct F {bool ok=true,platform=false;float chain=0;int dir=1,next=2;};struct MapEstimate {bool visible()const{return true;}bool speedKnown=true;
     struct {F point;bool pastEnd=false;float positionSpread=12,speedSpread=2;} train;struct{struct{float x=0,y=0;}p;float v=24;}pose;};
 MapEstimate positionAt(uint32_t t){MapEstimate m;m.pose.p.x=t*.024f;m.train.point.chain=m.pose.p.x;return m;}
 struct {} timetable;struct {template<class... A>F ahead(A&&...){return {};}} railFusion;
