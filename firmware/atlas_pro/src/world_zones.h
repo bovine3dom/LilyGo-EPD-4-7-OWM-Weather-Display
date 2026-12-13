@@ -22,21 +22,28 @@ private:
         if(!expand)return word(s.p+pos);
         auto page=pos/Page;
         auto out=cache+Page*level;
+        auto desc=s.p+4+5*page;
+        unsigned mode=desc[4],n=std::min(Page,s.n-page*Page);
         if(loaded[level]!=page+1){
-            auto desc=s.p+4+5*page;
-            unsigned offset=dword(desc),stride=desc[4],n=std::min(Page,s.n-page*Page);
+            unsigned offset=dword(desc),stride=mode&127;
             unsigned end=n==s.n-page*Page?s.bytes:dword(desc+5);
             loaded[level]=0;
             if(offset<4+5*((s.n+Page-1)/Page) || end>s.bytes || offset>=end ||
-               (stride && stride!=2 && stride!=8) || !expand(out,n,s.p+offset,end-offset))return UINT32_MAX;
+               ((mode&128)?(stride>1 || n%8):(stride && stride!=2 && stride!=8)) ||
+               !expand(out,n,s.p+offset,end-offset))return UINT32_MAX;
             if(stride)for(unsigned j=stride;j<n;++j)out[j]+=out[j-stride];
             loaded[level]=page+1;
+        }
+        // Read a little-endian ID directly from adjacent columns. No transpose buffer.
+        if(mode&128){
+            unsigned rows=n/8,lo=(pos%8)*rows+(pos%Page)/8;
+            return out[lo]|unsigned(out[lo+rows])<<8;
         }
         return word(out+pos%Page);
     }
 public:
     bool begin(const uint8_t* data,size_t n,uint8_t* scratch=nullptr,Inflate decode=nullptr){
-        *this={};if(!data || n<8 || std::memcmp(data,decode?"ZPG3\1\0":"FATL\1\0",6) || (decode && !scratch))return false;
+        *this={};if(!data || n<8 || std::memcmp(data,decode?"ZPG4\1\0":"FATL\1\0",6) || (decode && !scratch))return false;
         cache=scratch;expand=decode;
         unsigned sections=word(data+6);if(sections>64 || n<8+16*sections)return false;
         auto get=[&](const char* tag)->Section{

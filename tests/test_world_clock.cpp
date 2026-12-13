@@ -35,11 +35,38 @@ int main(int argc,char** argv){
         assert(!pg.begin(data.data(),data.size(),buf.data(),inflate) && pg.locate(47,8)<0);
         data.back()^=1;
         assert(pg.begin(data.data(),data.size(),buf.data(),inflate));
-        // Every root, all six child levels, page changes, and both sides of zone boundaries.
-        for(int lat=0;lat<180*64;lat+=7)for(int lon=0;lon<360*64;lon+=5){
-            auto x=(lon+.5)/64-180,y=90-(lat+.5)/64;
-            int id=z.locate(y,x);assert(pg.locate(y,x)==id && pg.offset(id,1796857200)==z.offset(id,1796857200));
+        // Follow each shared subtree once. Check its four children through the actual coordinate reader.
+        auto section=[&](const char* key){
+            for(unsigned i=0;i<raw[6];++i){
+                auto p=raw.data()+8+16*i;if(!memcmp(p,key,4))return p;
+            }
+            assert(false);return raw.data();
+        };
+        auto u32=[](const uint8_t* p){uint32_t v;memcpy(&v,p,4);return v;};
+        auto roots=raw.data()+u32(section("ROOT")+4);unsigned zones=u32(section("ZONE")+8)/4;
+        unsigned cells=0;
+        std::vector<uint8_t> seen[6];const uint8_t* nodes[6];
+        for(int i=0;i<6;++i){
+            char label[]="NOD0";label[3]+=i;auto p=section(label);
+            nodes[i]=raw.data()+u32(p+4);seen[i].resize(u32(p+8)/8);
         }
+        auto visit=[&](auto& self,int x,int y,int level,const uint8_t* ref)->void{
+            auto id=ref[0]+256u*ref[1];
+            if(id<zones){
+                auto lon=(x+.5)/64-180,lat=90-(y+.5)/64;
+                assert(pg.locate(lat,lon)==int(id) && pg.offset(id,1796857200)==z.offset(id,1796857200));
+                ++cells;return;
+            }
+            id-=zones;assert(level>=0 && id<seen[level].size());
+            if(seen[level][id])return;
+            seen[level][id]=1;
+            for(int q=0;q<4;++q)self(self,x+((q&1)<<level),y+((q>>1)<<level),
+                                     level-1,nodes[level]+8*id+2*q);
+        };
+        for(int lat=0;lat<180;++lat)for(int lon=0;lon<360;++lon)
+            visit(visit,lon*64,lat*64,5,roots+2*(lat*360+lon));
+        for(auto& flags:seen)assert(std::find(flags.begin(),flags.end(),0)==flags.end());
+        std::printf("Verified %u clock cells against the original. ",cells);
         std::printf("Mapped zones: %zu flash bytes, %u scratch bytes instead of %u.\n",data.size(),WorldZones::Scratch,n);
     }
     assert(!z.begin(raw.data(),4));std::puts("Worldwide GPS zones, DST, quarter hours, Ramadan and border hysteresis passed.");

@@ -12,11 +12,17 @@ def pages(raw):
     blob=bytearray(4+5*n);struct.pack_into('<I',blob,0,len(raw))
     for i in range(n):
         block=raw[i*PAGE:(i+1)*PAGE]
-        def encode(stride):
-            v=block[:stride]+bytes((x-y)&255 for x,y in zip(block[stride:],block)) if stride else block
-            return zlib.compress(v,9),stride
-        data,stride=min(map(encode,(0,2,8)),key=lambda p:len(p[0]))
-        struct.pack_into('<IB',blob,4+i*5,len(blob),stride);blob.extend(data)
+        def encode(mode):
+            # Each node contains four little-endian child IDs. Keep like bytes together
+            # while retaining independent random access to every 8 KiB page.
+            v=columns if mode&0x80 else block
+            stride=mode&0x7f
+            if stride:v=v[:stride]+bytes((x-y)&255 for x,y in zip(v[stride:],v))
+            return zlib.compress(v,9),mode
+        columns=b''.join(block[j::8] for j in range(8))
+        modes=(0,2,8,0x80,0x81) if len(block)%8==0 else (0,2,8)
+        data,mode=min(map(encode,modes),key=lambda p:len(p[0]))
+        struct.pack_into('<IB',blob,4+i*5,len(blob),mode);blob.extend(data)
     return bytes(blob)
 
 
@@ -26,7 +32,7 @@ def build(directory):
     z=src.read_bytes();data=zlib.decompress(z[8:]);magic,version,n=struct.unpack_from('<4sHH',data)
     if z[:4]!=b'ZLB1' or len(data)!=int.from_bytes(z[4:8],'little') or (magic,version)!=(b'FATL',1) or n>64:
         raise ValueError('World zone directory')
-    result=bytearray(struct.pack('<4sHH',b'ZPG3',1,n))+bytearray(16*n)
+    result=bytearray(struct.pack('<4sHH',b'ZPG4',1,n))+bytearray(16*n)
     for i in range(n):
         key,start,size,crc=struct.unpack_from('<4sIII',data,8+16*i);raw=data[start:start+size]
         if len(raw)!=size or zlib.crc32(raw)!=crc:raise ValueError('World zone section')

@@ -71,7 +71,7 @@ The following checks use simulated positions and actual timetables. The host sup
 | London and Portsmouth on 16 December | TL2867 matched St Pancras and Farringdon. SW1629 matched Waterloo, Guildford, Havant and Portsmouth & Southsea. |
 | York in February 2031 | 30 candidates from the usual weekday timetable. |
 
-The reader reserves up to 32 KiB of small index blocks and 384 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 183 KiB together on the host. A retained leg fits up to 1,025 vertices. The compressed world time-zone tree uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
+The reader reserves up to 32 KiB of small index blocks and 384 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 183 KiB together on the host. A retained leg fits up to 1,025 vertices. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
 
 To build a new source directory from edition 8, use a fresh destination on the same filesystem. The builder links verified source files and adds the timetable directory and stop names. Use the project Python environment with `uconv` on the path. For the host replay, install the OpenSSL and zlib development files.
 
