@@ -102,7 +102,8 @@ def copy_edition(source,mount,generation,apply=False):
     notes=[]
     for key,label,ext in (('terrain-credits','Mapterhorn','txt'),('scenery-credits','Scenery','txt'),
                           ('rail-notices','Rail','md'),('rail-sources','Sources','json'),
-                          ('planet-rail-credits','Timetables','gz'),('trenitalia-credits','Trenitalia','md')):
+                          ('planet-rail-credits','Timetables','gz'),('trenitalia-credits','Trenitalia','md'),
+                          ('rail-context-credits','Rail-context','txt')):
         note=layers.get(key)
         if note:
             alias=mount/'FIELDATLAS'/'credits'/(label+'-'+note.stem+'.'+ext)

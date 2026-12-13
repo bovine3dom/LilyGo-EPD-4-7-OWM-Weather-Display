@@ -59,8 +59,8 @@ def flags_for(points,stops,ys,xs,ds,bad,radius):
         result.append(reason)
     return cms,result+[0]
 
-def pages(output,edition,station,error,radius,gap,tables,extension=b''):
-    h=bytearray(PAGE);HEAD.pack_into(h,0,b'RGP1',1,len(tables),bytes.fromhex(edition),bytes.fromhex(station),error*100,radius,gap)
+def pages(output,edition,station,error,radius,gap,tables,extension=b'',*,magic=b'RGP1',data=b'RGD1'):
+    h=bytearray(PAGE);HEAD.pack_into(h,0,magic,1,len(tables),bytes.fromhex(edition),bytes.fromhex(station),error*100,radius,gap)
     layout=[];page=1
     for i,(fmt,path) in enumerate(tables):
         size=path.stat().st_size;cap=PAYLOAD//fmt.size;n,rem=divmod(size,fmt.size)
@@ -78,7 +78,7 @@ def pages(output,edition,station,error,radius,gap,tables,extension=b''):
                 for i in range(0,n,cap):
                     used=min(cap,n-i);block=f.read(used*fmt.size)
                     if len(block)!=used*fmt.size:raise ValueError('Short route table')
-                    p=bytearray(PAGE);PG.pack_into(p,0,b'RGD1',num,k,used);p[12:12+len(block)]=block
+                    p=bytearray(PAGE);PG.pack_into(p,0,data,num,k,used);p[12:12+len(block)]=block
                     U.pack_into(p,PAGE-4,crc32(memoryview(p)[:-4],seed));out.write(p);num+=1
     return {path.name:((n+cap-1)//cap)*PAGE for (_,path),(_,n,cap) in zip(tables,layout)}
 
