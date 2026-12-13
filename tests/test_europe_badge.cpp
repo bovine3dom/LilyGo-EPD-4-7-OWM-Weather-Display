@@ -182,6 +182,41 @@ static void exercise(){
     cardRide->reset();assert(cardRide->buffering() && !cardRide->visits());
 }
 }
+// Check independently chosen points on each corridor, then send two moving receiver epochs
+// through the bounded, in-memory route reader after the card is closed.
+static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
+                            std::initializer_list<sd::CurvePosition> via){
+    atlas.beginFrame();auto files=atlas.rideFiles();assert(lookup.begin(files));
+    MapBytes f;assert(files.open(files.ctx,2,files.refs->curves,f));
+    uint8_t extension[4];assert(f.get(144,extension,sizeof(extension)));
+    if(memcmp(extension,"OSM1",4)){end();return;}
+    uint8_t ed[32],id[32],flags;lookup.planet(ed,id);
+    auto get=[&](uint32_t pg,uint8_t* out){return f.get(pg*4096,out,4096);};
+    sd::RouteCard pc;sd::CurveLeg leg;assert(pc.open(get,f.len,ed,id));
+    assert(pc.leg(get,t.run,t.match.at.seq,leg,flags)==sd::PathStatus::Ok && leg.inferred());
+    auto len=leg.lengthCm();assert(len>=lowKm*100000 && len<=highKm*100000);
+    sd::CurveVertex retained[4097];assert(pc.retain(get,leg,retained));
+    CardPassage passage;passage.prepare(files,lookup,t,true);assert(passage.ready() && passage.inferred());
+    end();auto starts=mounts;unsigned previous=0;
+    auto offline=[](uint32_t,uint8_t*){assert(false);return false;};
+    for(auto waypoint:via){
+        sd::LocatedFix p;
+        auto found=pc.locateFix(offline,leg,waypoint,0,len,350,p);
+        if(found!=sd::FixStatus::Ok)printf("Missed corridor %s at %d,%d: %u\n",t.label,waypoint.latE6,waypoint.lonE6,unsigned(found));
+        assert(found==sd::FixStatus::Ok && p.progressCm>previous);
+        previous=p.progressCm;
+    }
+    int64_t seconds=t.next.utc-t.departure;assert(seconds>0);
+    for(int j=0;j<2;++j){
+        auto dt=seconds/2+j;sd::CurvePosition xy;
+        assert(pc.position(offline,leg,uint32_t(len*dt/seconds),xy)==sd::PathStatus::Ok);
+        passage.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),t.departure+dt+300,
+                         unsigned(1000*j),float(len*.036/seconds),8});
+    }
+    int m=0;assert(mounts==starts && passage.minutes(m) && m==5);
+    printf("Inferred: %s %s -> %s, %.1f km, %zu corridor checks, +5 min, zero further reads\n",
+           t.label,t.here.name,t.next.name,len*.00001,via.size());
+}
 // Test real service dates and endpoints, including observations after midnight on the previous service day.
 // The simulated receiver supplies UTC, never station-local timestamps.
 static void international(){
@@ -207,12 +242,14 @@ static void international(){
     sd::Observation paris{4884228,236489,stamp(5,55,16),E::Arrival};
     auto sleeper=find({nice,marseille},"5772");
     assert(sleeper.next.utc==paris.utc && !strcmp(sleeper.next.name,"Paris Austerlitz"));
+    inferredPassage(sleeper,730,970,{{44043690,4894080}});
     auto arrived=find({nice,marseille,paris},"5772");
     assert(!arrived.next.utc && sd::same(arrived.match.at.key,sleeper.match.at.key));
     auto nord=stamp(8,2,16),london=stamp(10,30,16);
     sd::Observation start{4888095,235531,nord,E::Departure},finish{5153142,-12613,london,E::Arrival};
     auto train=find({start},"9015");
     assert(train.next.utc==london && train.next.utc-train.departure==148*60);
+    inferredPassage(train,470,510,{{49450070,2697390},{50561680,3126330},{50894640,1816160},{51092210,1116430},{51397500,440360}});
     assert(sd::same(train.match.at.key,find({start,finish},"9015").match.at.key));
     for(auto lag:{20,60}){
         auto late=start;late.utc+=60*lag;
@@ -266,11 +303,13 @@ static void international(){
     auto july=stamp(12,0,1,7,2027);assert(zones.offset(fr,july)==120 && zones.offset(zone.id,july)==60);
 
     auto tl=find({{5153312,-12762,stamp(10,42,16),E::Departure}},"TL2867");
+    inferredPassage(tl,2,3,{{51530470,-119680}});
     assert(!strcmp(tl.next.name,"Farringdon") && tl.next.utc==stamp(10,46,16));
     assert(sd::same(tl.match.at.key,find({{5153312,-12762,stamp(10,42,16),E::Departure},
         {5152004,-10385,stamp(10,46,16),E::Arrival}},"TL2867").match.at.key));
     sd::Observation waterloo{5150209,-11383,stamp(11,0,16),E::Departure};
     auto sw=find({waterloo},"SW1629");
+    inferredPassage(sw,37,43,{{51470060,-157980},{51381200,-337850}});
     assert(sw.next.utc==stamp(11,24,16) && !strcmp(sw.next.name,"Woking"));
     auto south=find({waterloo,{5123733,-58123,stamp(11,32,16),E::Arrival},
         {5085448,-98206,stamp(12,28,16),E::Departure},{5079823,-108965,stamp(12,43,16),E::Arrival}},"SW1629");

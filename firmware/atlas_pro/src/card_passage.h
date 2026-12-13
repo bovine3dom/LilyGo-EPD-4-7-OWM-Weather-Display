@@ -9,7 +9,7 @@ namespace badge::card {
 class CardPassage {
     sd::RouteCard route;
     sd::CurveLeg leg;
-    sd::CurveVertex points[1025];
+    sd::CurveVertex points[4097];
     sd::Hit call{};
     bool active=false,estimated=false;
     int64_t depart=0,arrive=0,previous=0;
@@ -22,6 +22,7 @@ class CardPassage {
 public:
     void clear(){active=estimated=false;previous=0;route.remove();}
     bool ready()const{return active;}
+    bool inferred()const{return active && leg.inferred();}
     bool minutes(int& m)const{
         if(!estimated)return false;
         m=(delay+(delay<0?-30:30))/60;return true;
