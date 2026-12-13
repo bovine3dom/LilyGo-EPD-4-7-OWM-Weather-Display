@@ -1,0 +1,100 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Rail Sidecar
+
+Use an Android phone as a second receiver on a train. The phone and the LilyGO record separately. Compare the files after the trip. The app runs offline on Android 14 or later.
+
+## Check the phone before a trip
+
+1. Install `rail-sidecar.apk` on the phone. Switch on Location. Turn Battery Saver off for the test.
+2. Go outside. Open **Rail Sidecar** and tap **Start recording**.
+3. Select **Precise** and **While using the app**. Allow notifications. The notification has a stop control.
+4. Check **Raw epochs**. The counter increases when the phone supplies measurements with a new receiver time. The **GPS fixes** counter shows position reports.
+5. Lock the screen for two minutes. Unlock it and check that **Raw epochs** increased. At one update per second, expect about 120 more.
+6. Tap **Stop & save**. Tap **Export** beside the recording. Select **Downloads** on the phone.
+
+You can export as soon as the **Export** button appears. Wait for **Start recording** before you start another recording.
+
+A rising fix count with zero raw epochs means that the phone supplies positions only during that interval. **Receiver time stalled** means that the phone repeats an earlier timestamp. Keep the file for diagnosis. A measurement can have weak or ambiguous timing. The offline reader checks the timing fields.
+
+## Record the train journey
+
+- Start outside before boarding. Give both receivers a few minutes of open sky to set their clocks. Use the normal live map on the badge.
+- Put the two devices side by side near the same window. Keep their antennas clear. Leave a small gap between the devices.
+- Start one recording for the trip. Lock the phone. Keep the badge awake during the comparison.
+- Optional: tap **Mark** at an identifiable event, such as the train starting to move. Keep a note of the event and mark number.
+- After arrival, give the receivers another minute of open sky. Stop and export the recording. Keep the matching [badge files](../../docs/offline-flight.md#record-to-the-sd-card).
+
+The phone requests full tracking once a second. This uses more battery than standard location tracking. Check free space and charge before a long trip. For a storage estimate, multiply the file size from a ten-minute outdoor test by six for each hour. Allow space for the original and the export.
+
+The app uses a [location foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types#location). Start it from the visible app. The recording continues when you switch apps. Android can stop the process. After a restart, export any **Interrupted** file and start a new session.
+
+## Read the files
+
+Run these commands from the repository root. Keep the files in a private folder. Each file can reveal positions, times and movements.
+
+```sh
+python3 tools/ridebook/phone_gnss.py /private/rail-test.jsonl.gz
+python3 tools/ridebook/phone_gnss.py /private/rail-trip.jsonl.gz \
+  --ride /private/trip.ride --epochs /private/trip.phone-epochs.jsonl
+```
+
+For `--ride`, you can also supply one session folder with `.RID` files from the SD card. The terminal report contains counts and statistics. The optional `--epochs` file contains private measurements. The reader creates a new file for each export.
+
+**Check these results:**
+
+- `closed` means that the reader found the stop record. `incomplete_tail` means that a write ended before the last gzip member was complete. The reader keeps all earlier verified members.
+- `distinct_epochs` counts each hardware time once per clock sequence. `repeated_clock_epochs` counts extra callbacks at the same time. `max_epoch_gap_s` includes the intervals at the ends of the recording. Check heartbeat and engine events to investigate a gap.
+- `full_tracking_confirmed_epochs` counts explicit confirmations from the receiver. A receiver can omit this field.
+- `epoch_timing` separates the UTC sources. The reader uses GNSS time with the receiver's leap seconds. If necessary, supply the verified GPS minus UTC value for that date with `--leap-seconds`. The fallback uses a GPS fix and elapsed time within 120 seconds. The reader keeps undated epochs and clock conflicts separate.
+- `badge_outage_s` counts whole UTC seconds between consecutive LilyGO radio samples with fix quality zero. The reader requires the same boot, a stable dated clock and a gap of at most 16 seconds. Fixes, damaged records and sleep events split the intervals. `within_dated_phone_span_s` restricts the count to the first and last dated phone observations.
+- During these outages, `phone_fix_s` and `phone_raw_s` count seconds with a phone fix or a raw measurement. `gps_l1_pair_s` counts seconds with candidate ranges to at least two distinct GPS satellites at one epoch.
+- **`gps_l1_pair_without_nearby_phone_fix_s`** is the first result to check for partial reception. It counts seconds with a candidate pair and a gap of more than 1.5 seconds to the nearest recorded phone fix.
+- `separation_grid_m` compares the badge receiver and the displayed marker separately with nearby phone positions. The reader uses the field atlas grid. It accepts phone accuracy estimates up to 25 m and time differences up to 750 ms. The badge radio sample time has one-second resolution. These distances include clock error, motion and error in both receivers.
+
+### Test the value of two signals
+
+The first pass uses GPS L1 only. It requires code lock, known or decoded time of week, unambiguous milliseconds and a plausible transit time. It keeps one signal per satellite. The original file retains all constellations and frequencies.
+
+Use the same badge predictions for each replay. Compare three cases: badge alone, badge with phone fixes, and badge with raw ranges. For the range replay, obtain satellite positions and clock corrections for the time of transmission. Apply propagation corrections. Use the [range factor](../../tools/ridebook/range_factor.py) to remove the common receiver clock error and score the rail positions once per observation. Test on held-out badge fixes after gaps and on marked events. Compare along-track error and probability interval coverage. The phone fixes share errors with its raw measurements. Use independent checks for the final score.
+
+The current reader measures availability and position separation. The range replay needs the trip data and satellite geometry. Use the pair count to select intervals for that test.
+
+## File format and privacy
+
+The app requests location and notification access. It operates offline. Each recording stays in private app storage. **Export** saves a copy at the location you select. Use the menu beside **Export** to delete the original. Android removes private files when you uninstall the app.
+
+Each file contains concatenated gzip members with UTF-8 JSON Lines. The app normally closes and syncs a member every ten seconds and at each mark. It reserves 64 MiB of free space. Each event includes `type`, `bootNs` (elapsed time at receipt) and `wallMs` (phone wall time). Keep the nanosecond integers at full precision.
+
+| Event | Contents |
+| --- | --- |
+| `start`, `listeners` | Schema 1, receiver capabilities, Android version and listener registration |
+| `raw` | Receiver clock, elapsed time when available, discontinuity counter, measurements and gain control |
+| `sky`, `nav` | Signal directions, strength, use in fixes and optional navigation messages |
+| `fix` | GPS provider time, elapsed time, coordinates, accuracy and available motion fields |
+| `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
+| `mark`, `stop` | User timing mark or final counters |
+
+See [Android raw GNSS](https://developer.android.com/develop/sensors-and-location/sensors/gnss), [GnssClock](https://developer.android.com/reference/android/location/GnssClock), [measurement time offsets](https://developer.android.com/reference/android/location/GnssMeasurement#getTimeOffsetNanos()) and [full tracking](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder#setFullTracking(boolean)).
+
+## Build and test
+
+Install a JDK, OpenSSL, Android SDK Platform 36 and Build Tools 36.0.0. Set `ANDROID_HOME` to the SDK root. Run:
+
+```sh
+android/rail-sidecar/build.sh
+python3 tests/test_phone_gnss.py
+```
+
+The build produces `android/rail-sidecar/build/rail-sidecar.apk` and verifies the signature. The first build creates a signing key and password under `${XDG_DATA_HOME:-$HOME/.local/share}/rail-sidecar`. Keep both files private. Use the same key for each update. Export recordings before changing signing keys.
+
+### Check the storage capacity
+
+Run this command to simulate eight hours of data with the app's Java file writer and the Python reader:
+
+```sh
+SIDECAR_TEST_SECONDS=28800 python3 tests/test_phone_gnss.py
+```
+
+The test writes 32 synthetic signals per second. It omits position reports for five minutes each hour. It checks every measurement time and the recovery of a separate interrupted recording. The Java writer uses a 48 MiB heap limit. The test removes the temporary files when it finishes.
+
+On 13 December 2026, the eight-hour test produced 73,558,847 compressed bytes. The reader recovered 28,800 distinct measurement times and 26,400 position reports. The interrupted file contained all ten observations from the last complete checkpoint. Use the outdoor phone test to measure the file size for your receiver.

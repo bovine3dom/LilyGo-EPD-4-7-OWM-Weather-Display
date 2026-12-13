@@ -175,6 +175,8 @@ The [stationary test on 13 December](offline-flight.md#stationary-results-13-dec
 
 ## Compare the same trip
 
+For a second receiver, put an Android phone beside the badge. Use [Rail Sidecar](../android/rail-sidecar/README.md) to record raw satellite timing and GPS fixes with the screen locked. The offline reader compares both streams with the badge log.
+
 Run the [portal tool](../tools/ridebook/tunnel_windows.py) with the files already in the repository. Example for the public southbound mountain service:
 
 ```sh

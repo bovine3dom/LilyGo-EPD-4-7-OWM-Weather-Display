@@ -3,7 +3,11 @@ import gzip
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 import zlib
 
@@ -34,6 +38,34 @@ def slot(t, kind=2, **changes):
 
 
 class Sidecar(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'requires JDK 11 or later')
+    def test_android_writer(self):
+        app = Path(__file__).resolve().parents[1] / 'android/rail-sidecar'
+        seconds = int(os.environ.get('SIDECAR_TEST_SECONDS', '25'))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'sessions'
+            subprocess.run(['javac', '--release', '11', '-d', tmp,
+                            app / 'src/org/railbadge/sidecar/Session.java',
+                            app / 'test/SessionProbe.java'], check=True)
+            subprocess.run(['java', '-Xmx48m', '-cp', tmp, 'org.railbadge.sidecar.SessionProbe',
+                            out, str(seconds)], check=True)
+            finished, = out.glob('*.jsonl.gz')
+            partial, = out.glob('*.jsonl.gz.part')
+            with finished.open('rb') as f:
+                report, fixes, times, pairs = read_session(f)
+            self.assertTrue(report['closed'])
+            self.assertEqual(report['duration_s'], seconds)
+            self.assertEqual(report['distinct_epochs'], seconds)
+            self.assertEqual(len(fixes), sum(i % 3600 < 3300 for i in range(1, seconds + 1)))
+            self.assertEqual(len(times), seconds)
+            self.assertEqual(times, pairs)
+            with partial.open('rb') as f:
+                interrupted = read_session(f)[0]
+            self.assertFalse(interrupted['closed'])
+            self.assertEqual(interrupted['distinct_epochs'], 10)
+            if seconds >= 3600:
+                print(f'{seconds} seconds: {finished.stat().st_size} compressed bytes')
+
     def test_integer_week_rollover_and_fractional_bias(self):
         a, b = gps_l1(RAW)
         self.assertEqual((a['sv'], b['sv']), (1, 2))
