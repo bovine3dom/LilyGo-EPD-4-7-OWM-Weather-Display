@@ -17,12 +17,9 @@ int main(int argc,char** argv){
     auto travel=bytes(argv[1]),year=bytes(argv[2]);badge::FieldTrips lines;badge::Book book;std::ifstream in(argv[3],std::ios::binary);
     if(!in || !book.begin() || !lines.begin(travel.data(),travel.size())){std::cerr<<"Map or input unavailable.\n";return 2;}
     Maps maps(lines,book,year.data(),year.size());if(!maps.table(-1)){std::cerr<<"Pilot timetable unavailable.\n";return 2;}
-    Replay replay(maps);FlightRow r;
-    while(in.read(reinterpret_cast<char*>(&r),sizeof(r))){
-        if(r.tag!=0x31474c52 || r.crc!=ridebook::record_crc(reinterpret_cast<uint8_t*>(&r),sizeof(r)-4))replay.bad();
-        else replay.row(r);}
-    if(in.gcount() || !in.eof()){std::cerr<<"Incomplete capture.\n";return 2;}
-    replay.finish();std::cout<<"{\"dated_raw_fixes\":"<<replay.fixes<<",\"damaged_slots\":"<<replay.damaged<<",\"horizons\":[";
+    Replay replay(maps);
+    if(!replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
+    std::cout<<"{\"dated_raw_fixes\":"<<replay.fixes<<",\"damaged_slots\":"<<replay.damaged<<",\"horizons\":[";
     for(unsigned j=0;j<Replay::H.size();++j){auto& s=replay.scores[j];if(j)std::cout<<',';
         std::cout<<"{\"seconds\":"<<Replay::H[j]<<",\"starts\":"<<s.starts<<",\"returns\":"<<s.returns<<",\"missed_target\":"<<s.missing
                  <<",\"boundary\":"<<s.boundary<<",\"end_of_capture\":"<<s.end<<",\"returns_without_model\":"<<s.returns-s.service.size()
