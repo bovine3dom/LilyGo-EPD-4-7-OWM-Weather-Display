@@ -44,6 +44,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 15 | [Satellite shadows](sky-forecast.md#use-the-terrain-in-flash). The badge compares the same signals at the centre, two points along the line and a rotated sky. |
 | 16 | Individual GPS and GLONASS observations from the same survey. Each row holds up to 13 satellite reports. |
 | 17 | [Live rail visibility](sky-forecast.md#compare-live-rail-positions). Compare the median before and after the observation at the same tick. |
+| 18 | [Position forecast score](#score-the-position-distribution). The badge stores one result for a GPS return. |
 
 From field build `7cd9830`, bytes 16–19 of type 2 hold four counts: GP positive, GL positive, GP at least 25 dB-Hz and GL at least 25 dB-Hz. Check bits 0 and 1 of `systems` for current GP and GL reports. Earlier builds store `0xffffffff` in this word. Use [sky_trace.py](../tools/ridebook/sky_trace.py) for the comparison.
 
@@ -211,3 +212,50 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 9 -- sh -ec '
 Each test starts with a dated receiver fix. Freeze the service the badge believed at that moment, the measured direction and Doppler speed, the earlier sampled positions and any recorded station events on that section. The test uses that one service. It compares three positions: the forecast, the track point held at the start, and travel along the same railway at the last measured speed. It also scores holding the raw GPS point on every usable return, including those outside the timetable. The service forecast uses its platform and signal-stop models. Recorded arrival and departure events supply evidence about delay. The replay has no record of the complete live dwell counter at the start of a mask.
 
 For each horizon, the replay makes its predictions at the start. Only then does it read the hidden observations. The first dated fix from the target second through three seconds later supplies the measured position. A new fix on another line still gives a geographical error. A later selection leaves the frozen service unchanged. The output counts actual returns, missing target fixes, trip or boot boundaries and the end of the capture separately. An empty model result on a measured return also has its own count. Windows at the same horizon share at most one endpoint. A forecast for one hour needs a real GPS observation near that endpoint. See the [synthetic control results](rail-fusion.md#compare-forecast-horizons).
+
+### Score the position distribution
+
+The [energy score](https://scoringrules.readthedocs.io/en/latest/theory.html) measures the quality of a position forecast in metres. A lower mean score is better. Use map coordinates in metres. This lets two nearby tracks share some credit. It also lets a distant branch change the score.
+
+```text
+score = mean distance from X to y − ½ × mean distance from X to X′
+```
+
+X and X′ are independent draws from the forecast. The observation y is the raw GPS position. A point forecast gives the usual position error. The second term measures the spread of the distribution. A very narrow forecast can get a poor score if it misses the train.
+
+The [scorer](../tools/ridebook/energy_score.hpp) uses weighted points on each rail path. Each cell has uniform mass along its segment. A stop can put all the mass of a cell at one point. The scorer splits that mass across the platform tracks. It keeps the weight of each alternative.
+
+GPS has [measurement error](https://ascmo.copernicus.org/articles/7/53/2021/). The main score predicts what the receiver will report. It adds independent Gaussian error to each forecast draw. The standard deviation on each axis is the logged GPS uncertainty. The distance between two draws then includes twice the error variance. The Rice mean gives the expected distance for each pair. The raw score treats the same observation as exact. Reflections and a common receiver bias can affect both scores.
+
+**Live score.** Run `flight_report.py --json` and read `live_energy`. The badge freezes the map distribution before it uses the first fix after a gap of at least ten seconds. It also checks the first fix after a timetable start. The forecast includes the radio and terrain observations available at that time. The badge calculates the score in short steps between input checks. Type 18 can thus follow the fix in the file. Its tick identifies the receiver epoch.
+
+- Flag 16 identifies a complete score. Flags 32, 64 and 128 identify a service forecast, a graph forecast and a timetable start.
+- Fields `x` and `y` give the receiver score and raw score in centimetres. Fields `chain` and `prior` give the intrinsic spread and the spread with GPS error in centimetres.
+- Fields `speed`, `planned` and `predicted` count integration points, radio reports and terrain updates. Field `receiver_tod_ms` holds computation time in microseconds.
+- The badge counts partial distributions, station walks and forecasts above 192 points as unavailable. The report counts a sharp return when the forecast spread is at least four times the spread of the receiver error. All complete scores enter the mean.
+
+**Offline trials.** Keep four additional files with the three assets above: `swiss.bin`, `speeds.bin`, `tracks.bin` and `portals.bin`. Make a report for each ride with the same source revision. Keep each ride in a separate file.
+
+```sh
+sogotf --cpu shared --threads 1 --approx-execution-time 15 -- sh -ec '
+  export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
+  python3 tools/ridebook/replay_flight.py --energy trip.ride \
+    --firmware "$FW" --assets "$(dirname "$FW")/assets" > trip.json'
+```
+
+The [trials](../tools/ridebook/flight_energy.hpp) change one setting at a time. They test cruise uncertainty, velocity correlation time, radio weight and radio correlation time. Two controls test the mapped speeds. One omits the speed sheet. One combines both speed hypotheses with prior odds of 99:1 for the sheet. That trial allows 2 m/s of speed uncertainty. A high Doppler speed above the mapped envelope favours the alternative. The two paths also receive their own radio likelihoods.
+
+The replay uses the recorded service key, sampled fixes and station events. It uses the geometry and timetable from the recording build. The live filter can have additional observations between samples. Use the live score to check the forecast that the badge actually made.
+
+- `first_return` checks the first raw fix after a gap of 10 seconds to one hour. This forecast uses earlier receiver counts from the gap. It starts with a rider selection or an automatic confirmation.
+- `provisional_return` checks a single service guess. The log stores only the displayed service key. Keep these results separate from the training set.
+- `mask_30s` through `mask_3600s` use the frozen starting information. The masks hide later GPS, radio and rider observations. A fix that falls off the predicted railway still supplies a target.
+
+Select settings on earlier rides. Reserve whole later journeys for a final check. Keep all recordings from one journey on the same side of the split.
+
+```sh
+sogotf --cpu shared --threads 1 --approx-execution-time 2 -- \
+  python3 tools/ridebook/fit_energy.py --train trip.json trip2.json --holdout trip3.json
+```
+
+The [comparison](../tools/ridebook/fit_energy.py) gives each report equal weight at each horizon. It checks for repeated boots. A positive `gain_m` means that the selected setting reduced the mean score. A null holdout means that this horizon still needs verification. Check how often the improvement repeats on different routes. The badge retains its original settings.
