@@ -43,7 +43,9 @@ struct F {bool ok=true,platform=false;float chain=0;int dir=1,next=2;};struct Ma
 MapEstimate positionAt(uint32_t t){MapEstimate m;m.pose.p.x=t*.024f;m.train.point.chain=m.pose.p.x;return m;}
 struct {} timetable;struct {template<class... A>F ahead(A&&...){return {};}} railFusion;
 namespace ridebook_eco {struct RailPortals{enum{Unknown,Open,Bore};};enum class RFLevel {Weak,Strong};RFLevel reception(int,int,int,int,int){return RFLevel::Strong;}}
-struct {struct Span {float lo=0,hi=1000000;unsigned kind=1;};Span at(int,float){return {};}} portals;
+struct {enum {Open=1,Bore=2};struct Span {float lo=0,hi=1000000;unsigned kind=1;};Span at(int,float)const{return {};}} portals;
+struct FakeRide {unsigned gaps=0;void gap(){++gaps;}} card,*cardRide=&card;
+bool cardEndurance(::badge::eco::Scene&,::badge::eco::Policy&,uint32_t){return false;}
 struct {struct S{int systems=1,over25=3,signal=5,listed=5,quality=1;};S sample(uint32_t){return {};}} sky;
 namespace badge_eco {namespace eco=::badge::eco;struct Bench{enum Phase{Idle,Test};};int64_t clockUs(){return 1797033600000000LL+ticks*1000LL;}}
 struct {badge_eco::Bench::Phase phase=badge_eco::Bench::Idle;} bench;
@@ -68,7 +70,7 @@ int main(){
     h752::src=h752::Supply::Usb;assert(!enduranceCycle(ticks) && !ecoActive && rail && !touch.asleep);
     h752::src=h752::Supply::Battery;busy=true;assert(!enduranceCycle(ticks));busy=false;
     ecoPolicy.observe(ticks,10,4,0,false);lastPower=ticks;
-    assert(enduranceCycle(ticks) && ecoActive && naps==1 && !rail && onCalls==0 && flushed==1 && finishes==1 && trip.inGap);
+    assert(enduranceCycle(ticks) && ecoActive && naps==1 && !rail && onCalls==0 && flushed==1 && finishes==1 && trip.inGap && card.gaps==1);
     assert(!ext && !timerMs && !screen.on && !pwm && shows==1);
     lastPower=ticks;assert(enduranceCycle(ticks) && shows==2 && naps==2 && onCalls==0); // motion-only wake
     hit=true;lastPower=ticks;assert(enduranceCycle(ticks));

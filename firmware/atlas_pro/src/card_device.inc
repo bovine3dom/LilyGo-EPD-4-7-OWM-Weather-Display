@@ -24,6 +24,21 @@ bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t no
     }
     return cardNet && e.network(d,*cardNet,now*.001f,"card-track");
 }
+bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now){
+    if(!timedPath())return false;
+    auto& p=cardRide->passage;auto& b=p.active();auto& a=b.anchor;
+    s.line=0;s.run=b.trip.selected.run;s.date=b.trip.selected.date;
+    s.station=a.station && now-a.at<60000;
+    // SD matching may finish after the receiver epoch was counted.
+    // Only that exact measurement can contradict a tunnel blackout.
+    policy.fixChain=-1;
+    if(policy.measured && a.fix.utc && a.at==policy.fixAt){
+        policy.fixLine=s.line;policy.fixChain=a.measured();
+    }
+    float w=p.primaryWeight();
+    badge::eco::route(s,now,w>.95f || w<.05f,b.profile.portals(),b.fusion,b.tt,b.trip,a);
+    return true;
+}
 bool cardAhead(field::Pose& ahead,uint32_t now){
     if(timedPath() && cardRide->passage.ahead(ahead,now))return true;
     return cardNet && cardNet->predict(now*.001f+25,ahead);

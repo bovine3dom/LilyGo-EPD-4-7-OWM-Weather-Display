@@ -13,6 +13,7 @@ bool ecoReceiver(bool on){
     flightCardTick(millis(),rail && !tripped && !lowPower,true);
     uint32_t now=millis();if(rail){if(!gpsPower(false))return false;ecoRadioMs+=now-ecoRadioAt;}
     Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);btst::Peripherals::releasePins();ecoPortOff=true;nmea={};batch={};fixTicks={};
+    if(cardRide)cardRide->gap();
     if(trip.started && !trip.inGap)trip.pause(now); // no measured motion, dwell or blackout while the rail is off
     return true;
 }
@@ -45,10 +46,8 @@ eco::Scene ecoScene(uint32_t now){
     if(measured>=0)s.speedIn=eco::left(3001,now-measuredSpeed.at);
     s.model=f.ok && !e.train.pastEnd;if(s.model){
         s.call=f.next;s.platform=f.platform;s.chain=f.chain;s.dir=f.dir;s.sigma=e.train.positionSpread;s.speedSigma=e.train.speedSpread;
-        s.trusted=trip.reference().run>=0 && !seat.independent() && !s.station && anchor.fix.utc && anchor.sigma<=60;
-        auto span=portals.at(s.line,s.chain);s.tunnel={span.lo,span.hi,span.kind==ridebook::RailPortals::Bore};
-        s.open=span.kind==ridebook::RailPortals::Open && s.chain-2*s.sigma>=span.lo && s.chain+2*s.sigma<span.hi;
-        s.phaseIn=eco::phaseDue(s.call,s.platform,[&](uint32_t dt){return railFusion.ahead(timetable,trip,anchor,now,dt);});
+        if(!cardEndurance(s,ecoPolicy,now))
+            eco::route(s,now,!seat.independent(),portals,railFusion,timetable,trip,anchor);
     }
     if(gpsClock.known){int64_t us=badge::clockUs();if(us>0){s.minute=us/60000000;s.minuteIn=60000-uint32_t(us/1000%60000);}}
     if(rail){auto rf=sky.sample(now);s.goodSky=rf.systems && (rf.over25>=2 || rf.signal>=4);

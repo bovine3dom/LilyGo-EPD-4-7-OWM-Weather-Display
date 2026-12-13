@@ -55,6 +55,15 @@ template<class Preview> uint32_t phaseDue(int call,bool platform,Preview predict
         }last=t;
     }return Horizon;
 }
+// Read the actual phase, tunnel and next transition from the same
+// service clock as the marker. Trust requires a measured route anchor.
+template<class Map,class Bank,class Table,class Ride,class Anchor>
+void route(Scene& s,uint32_t now,bool resolved,const Map& map,Bank& bank,const Table& tt,Ride& ride,const Anchor& anchor){
+    s.trusted=resolved && ride.reference().run>=0 && !s.station && anchor.fix.utc && anchor.sigma<=60;
+    auto span=map.at(s.line,s.chain);s.tunnel={span.lo,span.hi,span.kind==Map::Bore};
+    s.open=span.kind==Map::Open && s.chain-2*s.sigma>=span.lo && s.chain+2*s.sigma<span.hi;
+    s.phaseIn=phaseDue(s.call,s.platform,[&](uint32_t dt){return bank.ahead(tt,ride,anchor,now,dt);});
+}
 struct Policy {
     Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false,missedBore=false,timedStart=false;int missedLine=-2;
     uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,streak=0,misses=0;

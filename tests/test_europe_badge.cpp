@@ -4,6 +4,7 @@
 #include "../firmware/atlas_pro/src/card_network.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
+#include "../firmware/atlas_pro/src/endurance.h"
 #include "../firmware/atlas_pro/src/badge_clock.h"
 #include "../firmware/atlas_pro/src/boarding_screen.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
@@ -439,6 +440,25 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                 if(s.kind==ridebook::RailPortals::Bore && s.hi-s.lo>bore.hi-bore.lo)bore=s;
             }
             assert(branch.tt.limits && bore.hi-bore.lo>47000 && bore.lo>entry*.01f && bore.hi<exit*.01f);
+        }
+        if(pc.annotated()){
+            // Use the firmware binding, including its late SD association of a receiver tick.
+            auto& j=*binding::cardRide;j.reset();j.manual=true;
+            atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();starts=mounts;
+            auto& path=j.passage.active();
+            auto measured=branch.anchor;
+            path.anchor=measured;path.trip.started=true;
+            uint32_t when=measured.at+600000;MapEstimate marker;
+            assert(binding::cardPosition(marker,law,when));
+            eco::Scene s;s.model=true;s.call=marker.train.point.next;s.chain=marker.train.point.chain;
+            s.sigma=marker.train.positionSpread;s.dir=marker.train.point.dir;
+            s.mps=marker.pose.v;s.speedSigma=marker.train.speedSpread;
+            eco::Policy policy;policy.observe(measured.at,measured.sigma,-1,-1,false);
+            assert(binding::cardEndurance(s,policy,when) && s.run==branch.trip.selected.run && s.trusted);
+            assert(s.tunnel.bore && !s.open && s.tunnel.lo==bore.lo && s.tunnel.hi==bore.hi);
+            assert(policy.fixChain==measured.measured() && eco::shelter(s,s.sigma)>60000);
+            policy.fixAt++;assert(binding::cardEndurance(s,policy,when) && policy.fixChain<0);
+            j.reset();assert(!binding::cardEndurance(s,policy,when));
         }
         float last=entry*.01f;int age=0;uint32_t atExit=0;
         for(age=4;age<2000;++age){
