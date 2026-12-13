@@ -198,7 +198,8 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     sd::CurveVertex retained[4097];assert(pc.retain(get,leg,retained));
     CardPassage passage;passage.prepare(files,lookup,t,true);assert(passage.ready() && passage.inferred());
     assert(passage.branches()==1+unsigned(leg.paired()));
-    sd::CurveLeg other;sd::CurveVertex extra[4097];CardPassage trial;
+    sd::CurveLeg other;sd::CurveVertex extra[4097];
+    auto& trial=binding::cardRide->passage;
     if(leg.paired()){
         assert(pc.alternative(get,leg,other) && pc.retain(get,other,extra));
         trial.prepare(files,lookup,t,true);assert(trial.branches()==2);
@@ -218,9 +219,31 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     }
     int64_t seconds=t.next.utc-t.departure;assert(seconds>0);
     if(leg.paired()){
-        // Start on a section that only the second path can explain. Neither
-        // receiver epoch can read from the card. A repeated lookup keeps the odds.
-        int64_t dt=30;
+        // Use the common track, then lose the receiver. Both paths must
+        // appear in the distribution with the original relative mass.
+        binding::cardRide->manual=true;
+        float prior=trial.primaryWeight();int64_t shared=30;
+        for(;shared<seconds-30;shared+=30){
+            sd::CurvePosition xy;sd::LocatedFix match;
+            assert(pc.position(offline,leg,len*shared/seconds,xy)==sd::PathStatus::Ok);
+            if(pc.locateFix(offline,other,xy,0,other.lengthCm(),40,match)==sd::FixStatus::Ok && match.lateralMetres<10)break;
+        }
+        assert(shared<seconds-30);
+        for(int j=0;j<2;++j){
+            sd::CurvePosition xy;
+            assert(pc.position(offline,leg,len*(shared+j)/seconds,xy)==sd::PathStatus::Ok);
+            trial.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),t.departure+shared+j,
+                           unsigned(1000*j),float(len*.036/seconds),8});
+        }
+        ridebook::PositionDensity law;MapEstimate marker;
+        assert(!binding::timedPath(3000,1000) && !binding::timedPath(31000,2000));
+        assert(binding::cardPosition(marker,law,31000,1000) && marker.density()==&law);
+        assert(law.n==2 && fabsf(law.paths[0].mass-std::max(prior,1-prior))<.001f);
+        assert(field::norm(marker.axes.at(0,law.paths[0].chain).p-marker.pose.p)<.1f);
+        printf("Shared %s: %.3f / %.3f at 30 s, card offline\n",t.label,law.paths[0].mass,law.paths[1].mass);
+        // Continue on a section that only the second path can explain.
+        // Neither receiver epoch can read the card. A repeated lookup keeps the odds.
+        int64_t dt=shared+30;
         for(;dt<seconds-30;dt+=30){
             sd::CurvePosition xy;sd::LocatedFix miss;
             assert(pc.position(offline,other,other.lengthCm()*dt/seconds,xy)==sd::PathStatus::Ok);
@@ -237,7 +260,21 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
         assert(weight<.25f && trial.minutes(minutes) && minutes==5);
         trial.prepare(files,lookup,t,true);
         assert(trial.primaryWeight()==weight && mounts==starts);
+        assert(trial.follows(1000));
+        MapEstimate after;
+        assert(binding::cardPosition(after,law,121000,1000) && law.n==1 && after.axes.origin[0].id==1);
+        assert(!strcmp(after.source,"card-route") && after.visible());
+        field::Pose ahead;assert(binding::cardAhead(ahead,121000,1000));
+        assert(field::norm(ahead.p-after.pose.p)>100);
+        std::vector<uint8_t> base(field::Plane),fb(field::Plane);
+        auto camera=followPage(after.pose,ahead.p,false,nullptr);
+        auto wrong=[](float){assert(false);return field::Pose{};};
+        assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,wrong,&after.axes)>0);
         printf("Alternate %s: %.3f, %+d min, card offline\n",t.label,1-weight,minutes);
+        MapEstimate endOfLeg;
+        assert(binding::cardPosition(endOfLeg,law,1000+2000*seconds,1000));
+        assert(endOfLeg.hollow() && endOfLeg.train.pastEnd && endOfLeg.pose.v==0);
+        binding::cardRide->reset();assert(!trial.follows(1000));
     }
     for(int j=0;j<2;++j){
         auto dt=seconds/2+j;sd::CurvePosition xy;
@@ -246,6 +283,12 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                          unsigned(1000*j),float(len*.036/seconds),8});
     }
     int m=0;assert(mounts==starts && passage.minutes(m) && m==5);
+    assert(passage.follows(1000));
+    field::Component origin,coast,arrived;
+    assert(passage.component(0,0,origin) && passage.component(120,0,coast) && passage.component(2*seconds,0,arrived));
+    assert(coast.travel>100 && arrived.mean.v==0 && arrived.mean.state==field::Stale);
+    assert(fabsf(arrived.origin.s-len*.01f)<1 && mounts==starts);
+    if(seconds>900)assert(coast.mean.v>0 && coast.travel>1000);
     printf("Inferred: %s %s -> %s, %.1f km, %zu corridor checks, +5 min, zero further reads\n",
            t.label,t.here.name,t.next.name,len*.00001,via.size());
 }

@@ -11,6 +11,25 @@ bool europeanTimes(){
     return trip.selected.run<0 && cardRide && !replay.active() && (cardRide->manual ||
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
+// The last measured position selects the geometry. A gap on a timed
+// path can extend past a fork or the edge of the local rail tile.
+bool timedPath(uint32_t now,uint32_t lastFix){
+    return now-lastFix>3000 && europeanTimes() && cardRide->passage.follows(lastFix);
+}
+bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,uint32_t lastFix){
+    if(timedPath(now,lastFix) && e.network(d,cardRide->passage,(now-lastFix)*.001f,"card-route",{},INFINITY)){
+        e.train.pastEnd=e.pose.state==field::Stale;
+        return true;
+    }
+    return cardNet && e.network(d,*cardNet,now*.001f,"card-track");
+}
+bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lastFix){
+    field::Component c;
+    if(timedPath(now,lastFix) && cardRide->passage.component((now-lastFix)*.001f+25,0,c)){
+        ahead=c.mean;return true;
+    }
+    return cardNet && cardNet->predict(now*.001f+25,ahead);
+}
 void cardObserve(const badge::RideReading& r,bool onGraph){
     if(replay.active() || !(r.sigma>=0 && r.sigma<=60))return;
     bool old=awayFromGraph;

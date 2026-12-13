@@ -21,6 +21,17 @@ class CurveLeg {
     bool inferred()const{return routed;}
     bool paired()const{return second!=0;}
     uint32_t lengthCm() const {return hi-lo;}
+    // For retained paths only. The caller owns the vertices and can
+    // sample a point and its tangent together, without a card session.
+    const CurveVertex* chord(uint32_t progress)const{
+        if(!local || progress>lengthCm())return nullptr;
+        uint32_t a=0,b=count-1;
+        while(a+1<b){
+            auto mid=(a+b)/2;
+            if(local[mid].cm<lo+progress)a=mid;else b=mid;
+        }
+        return local+a;
+    }
 };
 class RouteCard {
     static constexpr unsigned Page=4096,Payload=4080;

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "swiss_map.h"
+#include "card_chart.h"
 #include "../../../tools/field_atlas/rail_tiles.hpp"
 #include <new>
 namespace badge {
-class CardTracks {
+class CardTracks:private card::RailChart {
     using Reader=field::tiles::RailTiles;using Box=field::tiles::Box;
     MapBuf<Reader> reader;MapBuf<uint8_t> mask;
-    static constexpr float dx=1.11320f*.680720869f,dy=1.11132f; // chart units per E5 longitude/latitude
-    static field::V point(int x,int y){return {(x-900000)*dx,(y-4710000)*dy};}
     // Fill an occupied overview cell with a rotated quadrilateral. Keep subpixel tracks visible.
     static void quad(SheetInk& ink,field::V a,field::V u,field::V v){
         auto mid=a+(u+v)*.5f;

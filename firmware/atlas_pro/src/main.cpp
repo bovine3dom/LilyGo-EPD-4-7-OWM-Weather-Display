@@ -244,7 +244,7 @@ MapEstimate positionAt(uint32_t now){
     // profile storage for rail hypotheses without a dated service.
     auto& d=evidence.density;
     if(onCard){
-        if(cardNet)e.network(d,*cardNet,now*.001f,"card-track");
+        cardPosition(e,d,now,lastFix);
         return e;
     }
     if(awayFromGraph && !replay.active() && !badge::ChartBounds{}.contains(receiverCentre))return e;
@@ -1046,7 +1046,7 @@ void show(uint32_t now){
             if(view==View::Overview || waiting)camera={int32_t(lroundf(at.x)),int32_t(lroundf(at.y)),
                 view==View::Overview?220.f:terrain?40.f:4.f,0,1,0,0,0,0};
             else{
-                field::Pose ahead;bool ok=cardNet && cardNet->predict(now*.001f+25,ahead);
+                field::Pose ahead;bool ok=cardAhead(ahead,now,lastFix);
                 camera=badge::followPage(p,ok?ahead.p:p.p,terrain,vectorBase && camera.scale<100?&displayed:nullptr);
             }
             reframe=true;

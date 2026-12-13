@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "elevation.h"
+#include "card_chart.h"
 #include "../../../tools/field_atlas/rail_tiles.hpp"
 #include <new>
 
 namespace badge::card {
 // Rebuild a small topological graph in local metres. Grade-separated tracks keep their OSM
 // node identities. Neither the paint loop nor prediction follows a pointer back to the card.
-class LocalRails {
+class LocalRails:private RailChart {
     static constexpr unsigned Nodes=4096,Links=3000;
     struct Vertex {field::V xy;uint32_t low;uint16_t high,first;};
     struct Link {uint16_t a,b,nextA,nextB,flags;};
     Vertex vertex[Nodes];Link links[Links];unsigned n=0,used=0;
     field::V centre{};float half=0,xScale=1;
-    static constexpr float dx=1.11320f*.680720869f,dy=1.11132f;
     field::V metres(field::V p)const{return {p.x*xScale,p.y};}
     unsigned insert(const field::tiles::Node& p){
         unsigned i=uint32_t(p.id*2654435761u)>>(32-12);
@@ -22,7 +22,7 @@ class LocalRails {
             i=(i+1)%Nodes;
         }
         if(used>=Nodes*7/8)return Nodes;
-        ++used;vertex[i]={metres({(p.x-900000)*dx,(p.y-4710000)*dy}),uint32_t(p.id),uint16_t(1+(p.id>>32)),0};
+        ++used;vertex[i]={metres(point(p.x,p.y)),uint32_t(p.id),uint16_t(1+(p.id>>32)),0};
         return i;
     }
 public:

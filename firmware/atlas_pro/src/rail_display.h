@@ -60,7 +60,7 @@ public:
         return true;
     }
     template<class Graph> bool network(ridebook::PositionDensity& d,const Graph& g,float t,const char* name,
-                                       field::TravelLimit limit={}){
+                                       field::TravelLimit limit={},float horizon=field::UnassistedSeconds){
         d.clear();
         axes.graph=&g;
         axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
@@ -73,7 +73,7 @@ public:
             // Each path is parameterised by displacement about its own prediction.
             // Endpoints and undecided forks receive all mass that reaches them.
             float sigma=sqrtf(c.xx);
-            auto w=ridebook::RailWindow::reachable(0,1,std::min(c.age,field::UnassistedSeconds),c.speed,sigma,sqrtf(c.vv));
+            auto w=ridebook::RailWindow::reachable(0,1,std::min(c.age,horizon),c.speed,sigma,sqrtf(c.vv));
             float lo=std::min(0.f,w.low-c.travel),hi=std::max(0.f,w.high-c.travel);
             if(!c.speed)lo=-hi;
             unsigned k=d.n;
