@@ -87,6 +87,12 @@ python3 tests/test_phone_gnss.py
 
 The build produces `android/rail-sidecar/build/rail-sidecar.apk` and verifies the signature. The first build creates a signing key and password under `${XDG_DATA_HOME:-$HOME/.local/share}/rail-sidecar`. Keep both files private. Use the same key for each update. Export recordings before changing signing keys.
 
+### Android 16 emulator check
+
+On 13 December 2026, version 1.1 recorded with the screen locked. The test added a mark, stopped the service and exported the file. The reader counted 19 simulated GPS fixes and 27 raw callbacks. All 27 callbacks had the same receiver time. The app showed **Receiver time stalled**. The reader counted one distinct epoch.
+
+A second test stopped the process during recording. After restart, the app exported the **Interrupted** file. The reader recovered the first ten seconds. Use the outdoor test to check live signals on the phone.
+
 ### Check the storage capacity
 
 Run this command to simulate eight hours of data with the app's Java file writer and the Python reader:
