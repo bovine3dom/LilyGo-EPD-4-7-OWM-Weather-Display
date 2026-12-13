@@ -12,7 +12,7 @@ APP = ROOT / 'firmware/atlas_pro'
 sys.path.insert(0, str(APP))
 
 
-def check(edition, tmp):
+def check(edition, tmp, cache=None):
     from compress_zones import build
     import make_ui
     build(APP)
@@ -27,16 +27,17 @@ def check(edition, tmp):
                     '-DH752_EUROPE', '-Itests/atlas_fake', '-Itests/h752_fake', '-Itests/atlas_sd',
                     'tests/test_europe_badge.cpp', tmp / 'ui.o', '-Wl,-z,noexecstack', '-lz', '-lcrypto',
                     '-o', exe], cwd=ROOT, check=True)
-    subprocess.run([exe, edition.resolve(), tmp, tmp], cwd=tmp, check=True)
+    subprocess.run([exe, edition.resolve(), tmp, tmp] + ([cache.resolve()] if cache else []), cwd=tmp, check=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('edition', type=Path)
     parser.add_argument('--preview-dir', type=Path)
+    parser.add_argument('--cache', type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as d:
-        check(args.edition, Path(d))
+        check(args.edition, Path(d), args.cache)
         if args.preview_dir:
             from PIL import Image
             args.preview_dir.mkdir(exist_ok=True, parents=True)

@@ -34,7 +34,9 @@ def main():
         for tag in ('book_flash','book','travel','speeds','tracks','heights','portals','swiss','scenic','lakes','terrain','close','places','year'):
             data=directory/(tag+'.bin')
             if data.is_file():assert data.read_bytes() not in app,tag
-        print(f'UI {len(ui):,} B. The SD card supplies all railway, timetable and map layers.')
+        quick=(directory/'quick.bin').read_bytes()
+        assert quick[:4]==b'QAT1' and quick in app
+        print(f'UI {len(ui):,} B. Edition-bound cache {len(quick):,} B.')
     else:
         check_field(directory,app)
     check_partitions(build,app)

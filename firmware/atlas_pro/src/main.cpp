@@ -65,6 +65,7 @@ SET_LOOP_TASK_STACK_SIZE(32768);
 namespace {
 #ifdef H752_EUROPE
 constexpr bool sdOnly=true;
+extern const uint8_t quickStart[] asm("_binary_quick_bin_start"),quickEnd[] asm("_binary_quick_bin_end");
 extern const uint8_t traceStart[] asm("_binary_replay_bin_start"),traceEnd[] asm("_binary_replay_bin_end");
 #else
 constexpr bool sdOnly=false;
@@ -1310,6 +1311,7 @@ void setup(){
     bootRadioStage("uart-open");
     if(!(sdOnly?book.beginUI():book.begin()) || !(base=(uint8_t*)ps_malloc(field::Plane)) || !(frame=(uint8_t*)ps_malloc(field::Plane))){Serial.println("ATLAS portrait allocation/pack failure");return;}
 #ifdef H752_EUROPE
+    badge::card::quickAtlas={quickStart,size_t(quickEnd-quickStart)};
     if(!allocateJourney()){Serial.println("SD journey allocation failed");return;}
     replay.open(traceStart,traceEnd-traceStart);
     Serial.printf("MAP SD only, replay=%d psram_free=%u\n",replay.available(),ESP.getFreePsram());

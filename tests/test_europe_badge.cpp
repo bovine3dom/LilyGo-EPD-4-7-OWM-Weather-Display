@@ -849,7 +849,26 @@ static void boardingWithoutFix(){
     BoardDirectory dir;
     auto first=mounts;
     atlas.beginBoard();assert(dir.begin(atlas.rideFiles()));end();
-    assert(mounts>=first+3);
+    if(quickAtlas.len)assert(mounts==first);else assert(mounts>first);
+    // The fast path must retain the SD keyboard's ordering and group aliases.
+    if(quickAtlas.len){
+        auto fast=quickAtlas;quickAtlas={};
+        StationKeys original;
+        atlas.beginBoard();assert(original.begin(atlas.rideFiles()));end();
+        quickAtlas=fast;
+        for(unsigned id=0;id<dir.size();id+=7){original.add(id);dir.add(id);}
+        for(const auto* q:{"","z","l","a"," ","st","lo","er","4","la"," z","ve","lon","bad","nce","paris nord","sud","zurich","port","st pancras","brux","koeln","genova","basel","nice ville","sch","ss","tgv","biel"," d","ul","waterloo","a fictitious name"}){
+            for(bool onward:{false,true}){
+                uint16_t a[512],b[512];auto n=dir.search(q,onward,a);
+                assert(n==original.search(q,onward,b) && std::equal(a,a+n,b));
+            }
+        }
+        dir.clearReach();
+        auto ref=atlas.rideFiles().refs->keyboard;
+        ref.hash[1]=ref.hash[1]=='0'?'1':'0';
+        assert(!quickLayer("KEY1",ref).len);
+    }
+
     printf("Station directory: %u sites\n",dir.size());assert(dir.size()>40000);
     auto station=[&](const char* q,bool onward){
         uint16_t hits[325];
@@ -1175,7 +1194,9 @@ int main(int argc,char** argv){
     odds.observe(181,0,750,8);odds.observe(182,NAN,0,8);odds.observe(1200,12,16,8);
     assert(odds.primary()==w);
     odds.observe(1210,8,750,8);odds.observe(1216,6,750,8);assert(odds.primary()>.9f);
-    assert(argc==4);root=argv[1];output=argv[2];assert(book.beginUI());
+    assert(argc==4 || argc==5);root=argv[1];output=argv[2];assert(book.beginUI());
+    std::vector<uint8_t> fast;
+    if(argc==5){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();terrain();
     // A timetable refresh between two draws used to evict nearly the whole map.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "card_schedule.h"
+#include "fast_atlas.h"
 #include "station_name.h"
 #include "world_zones.h"
 
@@ -10,6 +10,8 @@ namespace badge::card {
 class StationKeys {
     static constexpr unsigned Header=52;
     MapBuf<uint8_t> data,seen,reach;
+    const uint8_t* rows=nullptr;
+    NameIndex index;
     // One degree / 100 per strip. The three adjacent strips cover 350 m
     // even at the edge of a cell. Avoid a full scan for every onward call.
     static constexpr unsigned Strips=18001;
@@ -17,24 +19,28 @@ class StationKeys {
     MapBuf<uint32_t> offsets;
     unsigned n=0,base[RideRefs::Tables+1]{};
     char bound[65]{};
-    const uint8_t* row(unsigned k)const{return data.get()+offsets.get()[k];}
+    const uint8_t* row(unsigned k)const{return rows+offsets.get()[k];}
     static bool test(const MapBuf<uint8_t>& b,unsigned k){return b.get()[k/8]&(1<<(k%8));}
     static void set(const MapBuf<uint8_t>& b,unsigned k){b.get()[k/8]|=1<<(k%8);}
     bool decode(RideFiles f){
         auto& ref=f.refs->keyboard;
-        MapBytes input;
-        if(ref.bytes<12 || ref.bytes>1024*1024 || !f.open(f.ctx,0,ref,input) || input.len!=ref.bytes)return false;
-        MapBuf<uint8_t> packed((uint8_t*)ps_malloc(ref.bytes));if(!packed)return false;
-        for(unsigned at=0;at<ref.bytes;at+=57344)
-            if(!input.get(at,packed.get()+at,std::min(57344u,ref.bytes-at)))return false;
-        if(!f.verify((const char*)packed.get(),ref.bytes,ref.hash))return false;
-        unsigned length=sd::le32(packed.get());
-        if(length<Header || length>2*1024*1024)return false;
-        data.reset((uint8_t*)ps_malloc(length));
-        auto b=data.get();
-        if(!b || tinfl_decompress_mem_to_mem(b,length,packed.get()+4,ref.bytes-4,TINFL_FLAG_PARSE_ZLIB_HEADER)!=length ||
-           memcmp(b,"RKB1",4) || !RideLookup::matches(b+4,f.refs->stops))return false;
-        packed.reset();
+        if(ref.bytes<12 || ref.bytes>1024*1024)return false;
+        Part baked=index.open(ref);
+        unsigned length=unsigned(baked.len);rows=baked.p;
+        if(!rows){
+            MapBytes input;
+            if(!f.open(f.ctx,0,ref,input) || input.len!=ref.bytes)return false;
+            MapBuf<uint8_t> packed((uint8_t*)ps_malloc(ref.bytes));if(!packed)return false;
+            for(unsigned at=0;at<ref.bytes;at+=57344)
+                if(!input.get(at,packed.get()+at,std::min(57344u,ref.bytes-at)))return false;
+            if(!f.verify((const char*)packed.get(),ref.bytes,ref.hash))return false;
+            length=sd::le32(packed.get());
+            if(length<Header || length>2*1024*1024)return false;
+            data.reset((uint8_t*)ps_malloc(length));rows=data.get();
+            if(!rows || tinfl_decompress_mem_to_mem(data.get(),length,packed.get()+4,ref.bytes-4,TINFL_FLAG_PARSE_ZLIB_HEADER)!=length)return false;
+        }
+        auto b=rows;
+        if(length<Header || length>2*1024*1024 || memcmp(b,"RKB1",4) || !RideLookup::matches(b+4,f.refs->stops))return false;
         unsigned count=sd::le16(b+36),tables=sd::le16(b+38);
         if(!count || count==None || !tables || tables>RideRefs::Tables)return false;
         for(unsigned k=0;k<RideRefs::Tables;++k){
@@ -118,13 +124,30 @@ public:
     }
     unsigned search(const char* query,bool onward,uint16_t* out,unsigned limit)const{
         if(!n || !limit)return 0;
+        Part candidates=index.candidates(query);
+        if(candidates.p && (!query[1] || !query[2])){
+            // The cached short lists contain the top 512 unfiltered answers.
+            if(onward || limit>512)candidates={};
+            else{
+                unsigned count=std::min(limit,unsigned(candidates.len/2));
+                for(unsigned j=0;j<count;++j)out[j]=sd::le16(candidates.p+2*j);
+                return count;
+            }
+        }
         memset(seen.get(),0,(n+7)/8);
         unsigned found=0,exact=0,prefix=0;
-        auto p=data.get()+Header;
-        for(unsigned k=0;k<n;++k){
+        auto next=rows+Header;
+        unsigned total=candidates.p?unsigned(candidates.len/2):n;
+        for(unsigned k=0;k<total;++k){
+            const auto* p=next;
+            if(candidates.p){
+                unsigned id=sd::le16(candidates.p+2*k);
+                if(id>=n)return 0;
+                p=row(id);
+            }else next+=13+strlen((const char*)(p+12));
             unsigned id=sd::le16(p+8),group=sd::le16(p+10);
             bool mapped=sd::le32(p) || sd::le32(p+4);
-            const char* label=(const char*)(p+12);p+=13+strlen(label);
+            const char* label=(const char*)(p+12);
             if(!mapped || (onward && !test(reach,id)) || test(seen,group))continue;
             unsigned quality=boarding::matchClass(label,query);if(!quality)continue;
             set(seen,group);
