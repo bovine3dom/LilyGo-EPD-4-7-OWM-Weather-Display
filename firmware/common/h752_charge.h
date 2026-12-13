@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <Arduino.h>
-#include <Wire.h>
+#include <esp32-hal-i2c.h>
 #include <algorithm>
 #include "battery_eta.h"
 
 namespace h752 {
 constexpr uint8_t Charger=0x6b,Gauge=0x55,Expander=0x20;
 inline int readReg(uint8_t addr,uint8_t reg,uint8_t size=1) {
-    Wire.beginTransmission(addr);Wire.write(reg);
-    if(Wire.endTransmission(false)!=0 || Wire.requestFrom(addr,size)!=size) return -1;
-    int v=Wire.read();if(size==2) v|=Wire.read()<<8;return v;
+    // The paint task owns Wire's transaction state and RX cursor. Use
+    // the same bus lock as touch, with a private buffer through the read.
+    uint8_t bytes[2]{};size_t got=0;
+    if(!size || size>sizeof(bytes) ||
+       i2cWriteReadNonStop(0,addr,&reg,1,bytes,size,40,&got)!=ESP_OK || got!=size)return -1;
+    return bytes[0]|(int(bytes[1])<<8);
+}
+inline bool writeReg(uint8_t addr,uint8_t reg,uint8_t value) {
+    const uint8_t cmd[]={reg,value};
+    return i2cWrite(0,addr,cmd,sizeof(cmd),40)==ESP_OK;
 }
 inline bool updateReg(uint8_t addr,uint8_t reg,uint8_t mask,uint8_t bits) {
     int was=readReg(addr,reg);if(was<0)return false;
     uint8_t next=(was&~mask)|(bits&mask);if(next==was)return true;
-    Wire.beginTransmission(addr);Wire.write(reg);Wire.write(next);
-    if(Wire.endTransmission()!=0)return false;
+    if(!writeReg(addr,reg,next))return false;
     int got=readReg(addr,reg);return got>=0 && (got&mask)==(next&mask);
 }
 struct Sample {
@@ -41,8 +47,7 @@ inline Supply supply(const Sample& s){
 // A successful BATFET cut can remove I2C power before readback or even the final ACK.
 inline bool switchOffBattery(){
     auto s=sample();if(supply(s)!=Supply::Battery)return false;
-    Wire.beginTransmission(Charger);Wire.write(9);Wire.write(uint8_t(s.batfet|0x20));
-    return Wire.endTransmission()==0;
+    return writeReg(Charger,9,uint8_t(s.batfet|0x20));
 }
 // Read-only standard commands from BQ27220 TRM sections 2.8–2.12. This is separate from charger control.
 inline PowerReading powerReading(const Sample& s){
@@ -80,7 +85,7 @@ inline const char* policy(const Sample& s,bool& safetyTrip) {
     // precharge, termination, the safety timer, watchdog settings and BATFET.
     if(!updateReg(Charger,3,0x10,0x10))return "write-error";
     // Service an already enabled I2C watchdog; this is separate from the charge safety timer.
-    if(s.timer&0x30){int v=readReg(Charger,3);if(v>=0){Wire.beginTransmission(Charger);Wire.write(3);Wire.write(v|64);Wire.endTransmission();}}
+    if(s.timer&0x30){int v=readReg(Charger,3);if(v>=0)writeReg(Charger,3,v|64);}
     return "usb-limits";
 }
 } // namespace h752

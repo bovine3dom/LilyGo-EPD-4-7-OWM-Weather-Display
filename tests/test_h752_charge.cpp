@@ -15,8 +15,14 @@ void plugged(){ Wire.charger[11]=0x54;Wire.charger[17]=0x98; }
 void expect(bool& trip,const char* result){ assert(!std::strcmp(policy(sample(),trip),result)); }
 int main(){
     bool trip=false;reset();
+    // A paint transaction can remain in progress during an entire sample.
+    Wire.beginTransmission(Expander);Wire.write(2);
     assert(int16_t(sample().ma)==-93);
+    shortRead=true;assert(readReg(Gauge,12,2)==-1 && !sample().valid());shortRead=false;
+    assert(readReg(Gauge,12,0)==-1 && readReg(Gauge,12,3)==-1);
+    failWrite=true;expect(trip,"limit-error");assert(Wire.charger[0]==63);failWrite=false;
     expect(trip,"boost-off"); // VBUS_GD and PG are both zero in boost mode.
+    assert(Wire.addr==Expander && Wire.reg==2 && Wire.size==1);
     assert(Wire.charger[3]==0x10 && Wire.charger[0]==8);
     assert(Wire.charger[4]==6 && Wire.charger[6]==0x5a && Wire.charger[7]==0x8d);
     Wire.charger[3]=0;expect(trip,"input-or-power-path");assert(Wire.charger[3]==0);

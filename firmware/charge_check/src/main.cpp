@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #ifdef H752_CHARGE_MONITOR
+#include <Wire.h>
 #include "../../common/h752_charge.h"
 using namespace h752;
 namespace { Sample initial; bool safetyTrip=false; }
