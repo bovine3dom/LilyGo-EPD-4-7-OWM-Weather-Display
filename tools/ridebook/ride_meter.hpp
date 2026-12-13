@@ -41,7 +41,7 @@ public:
         bool observed=good || (evidence && evidence->located);
         unsigned gap=evidence?StationEvidence::MaxGap:MaxGap;
         if(prev_observed && observed && dt<=gap)observed_ms+=dt;
-        else{finish(last_still,false,closed);recent_motion=false;}
+        else{finish(last_still,false,closed);recent_motion=false;motion={};}
         // Position-only epochs leave the last Doppler sample intact. Only two measured
         // endpoints within MaxGap can add moving time or weight to a speed bin.
         uint32_t speedDt=now-speed_tick;
@@ -56,6 +56,7 @@ public:
         if(!observed)return;
         any_good=true;
         bool settled=evidence && evidence->settled, moving=good && kmh>=5;
+        motion.observe(now,good?kmh:NAN,evidence,gap);
         if(station && ((good && kmh<=2) || settled)){
             if(active.station!=station){
                 finish(last_still,false,closed);
@@ -63,19 +64,17 @@ public:
                 active={station,first,first,recent_motion && first>=last_motion && first-last_motion<=20000,false};
             }
             // A single speed spike or uncertain fix can precede another good stationary sample.
-            leaving=0;last_still=elapsed_ms;++still_samples;
+            last_still=elapsed_ms;++still_samples;
             auto span=last_still-active.first_ms;
             confirmed=confirmed || settled || (still_samples>=3 && span>=8000 &&
                 (!needs_cluster || (evidence && evidence->span>=span)));
+            if(confirmed)recent_motion=false;
         }else if(active.station){
-            if(moving && confirmed){
-                if(elapsed_ms-(leaving?first_move:last_still)>gap)finish(last_still,false,closed);
-                else{
-                    if(!leaving)first_move=elapsed_ms;
-                    if(++leaving>=2)finish(first_move,true,closed);
-                }
-            }else if(confirmed && leaving && evidence && !good && elapsed_ms-first_move<=gap){
-                // An intervening position-only epoch leaves the first moving observation intact.
+            if(confirmed && motion.pending){
+                // Keep the first moving time through a short position-only interval.
+                auto first=elapsed_ms-uint32_t(now-motion.first);
+                if(first<last_still || first-last_still>gap)finish(last_still,false,closed);
+                else if(moving && motion.proven)finish(first,true,closed);
             }else{
                 auto since=elapsed_ms-last_still;
                 // Keep the candidate while the same raw position window builds evidence.
@@ -84,19 +83,18 @@ public:
                     (since<=StationEvidence::Settle+gap && evidence->span>=since);
                 if(pending && !confirmed)needs_cluster=true;
                 if(!pending && (!confirmed || moving || station!=active.station || since>gap))finish(last_still,false,closed);
-                leaving=0;
             }
         }
-        if(moving){recent_motion=true;last_motion=elapsed_ms;}
+        if(moving && motion.proven){recent_motion=true;last_motion=elapsed_ms;}
     }
     // End the observed interval at its last measured sample. Account for sleep and reception gaps separately.
     void gap(uint32_t now){
         if(int32_t(now-last_tick)<0)return;
-        elapsed_ms+=now-last_tick;last_tick=now;finish(last_still,false);
+        elapsed_ms+=now-last_tick;last_tick=now;finish(last_still,false);motion={};
         sampled=prev_observed=prev_good=recent_motion=false;
     }
     void resume(uint32_t now,uint64_t skipped){
-        elapsed_ms+=skipped;last_tick=now;sampled=prev_observed=prev_good=recent_motion=false;
+        elapsed_ms+=skipped;last_tick=now;motion={};sampled=prev_observed=prev_good=recent_motion=false;
     }
     // Finalize a copy. A failed archive leaves both the readings and the open stop intact.
     template<class Archive> bool new_trip(uint32_t now,Archive archive){
@@ -108,8 +106,9 @@ public:
 private:
     std::array<uint64_t,Bins> hist{};
     uint32_t last_tick,speed_tick=0;
-    uint64_t last_still=0,first_move=0,last_motion=0,last_end=0;
-    Visit active{};unsigned leaving=0,still_samples=0;
+    uint64_t last_still=0,last_motion=0,last_end=0;
+    StationMotion motion{};
+    Visit active{};unsigned still_samples=0;
     bool confirmed=false,needs_cluster=false,recent_motion=false,sampled=false,prev_good=false,prev_observed=false,any_good=false;
     float prev_speed=0;
     void finish(uint64_t until,bool departed,Visit* closed=nullptr){
@@ -118,7 +117,7 @@ private:
             if(closed)*closed=active;
             if(visit_count<Slots)visits[visit_count++]=active;else ++excess_visits;
         }
-        active={};leaving=still_samples=0;confirmed=needs_cluster=false;
+        active={};still_samples=0;confirmed=needs_cluster=false;
     }
 };
 }

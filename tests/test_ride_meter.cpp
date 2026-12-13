@@ -55,5 +55,20 @@ int main(){
     m.fix(21000,8,111);m.fix(22000,22,0);assert(m.visit_count==1 && m.visit_ms==20000);
     m=RideMeter();for(int t=0;t<=20;++t)m.fix(t*1000,t%4==0?4:0,111);
     m.fix(21000,12,111);m.fix(22000,24,0);assert(!m.visit_count); // frequent rolling interrupts confirmation
+    // A weak burst can drop the station ID. It supplies neither end of a new visit.
+    m=RideMeter();
+    for(unsigned t=0;t<=40;++t){
+        bool spike=t==10 || t==11 || t==20 || t==21;
+        m.fix(t*1000,spike?9:0,spike?0:111);
+    }
+    assert(m.current_stop(open) && !open.arrival_seen && open.observed_ms()==40000 && !m.visit_count);
+    m.fix(41000,6,111);m.fix(42000,7,111);m.fix(43000,8,0);m.fix(44000,11,0);
+    assert(m.visit_count==1 && m.visits[0].departure_seen && m.visits[0].last_ms==41000);
+    // Loss of reception ends the pending attempt. A later fast speed belongs to another interval.
+    m=RideMeter();for(unsigned t=0;t<=10;++t)m.fix(t*1000,0,111);
+    m.fix(11000,8,0);m.gap(12000);m.resume(13000,1000);m.fix(14000,24,0);
+    for(unsigned t=15;t<=25;++t)m.fix(t*1000,0,111);
+    assert(m.visit_count==1 && !m.visits[0].departure_seen && m.visits[0].last_ms==10000);
+    assert(m.current_stop(open) && !open.arrival_seen);
     std::cout << "RideMeter host bytes: " << sizeof(m) << "; observed dwell: 83 s; archive/reset, gaps, quantiles and gates passed\n";
 }

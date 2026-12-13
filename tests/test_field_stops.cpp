@@ -180,6 +180,32 @@ static void guards(Book& book,StationPlaces& places){
         std::string(border.tt.name(local))=="Ventimiglia" && border.trip.events.items[1].station==local);
 }
 
+static void slowStarts(Book& book,StationPlaces& places){
+    // Use real NMEA parsing and a dated table. The receiver can advance its
+    // clock while it repeats the same speed and position for 57 seconds.
+    constexpr int X=-105313,Y=-367562;
+    for(unsigned mode=0;mode<4;++mode){
+        Rig r(book,places);r.line("Ponente");
+        for(unsigned t=0;t<90;++t){
+            bool rolling=t>=12 && t<70;
+            int dx=mode==0?0:mode==1?int(t>12)*100:int(2.2f*(int(t)-12));
+            r.epoch(t,X+(rolling?dx:0),Y,rolling?(t==17?nullptr:"3.7"):"0",mode==2?"10":"1");
+            if(t==21)assert(!r.trip.events.n);
+            if(t==22 && mode==3){
+                assert(r.trip.events.n==1 && r.trip.events.items[0].departure);
+                assert(r.trip.events.items[0].utc==dated("101226",12*3600000+12000));
+                assert(r.trip.meter.visit_count==1 && r.trip.meter.visits[0].observed_ms()==12000);
+            }
+        }
+        if(mode!=3){
+            assert(!r.trip.events.n);
+            auto& m=r.trip.meter;
+            for(unsigned i=0;i<m.visit_count;++i)assert(!m.visits[i].departure_seen && !m.visits[i].arrival_seen);
+            Visit v;assert(m.current_stop(v) && !v.arrival_seen);
+        }
+    }
+}
+
 static void sparseSpeed(Book& book,StationPlaces& places){
     Rig r(book,places);r.line("Giovi");
     for(unsigned t=0;t<=20;++t)r.epoch(t,-10000+10*int(t),10000,t%2?nullptr:"20");
@@ -204,7 +230,7 @@ int main(int argc,char** argv){
     blob.back()^=1;assert(!places.begin(blob.data(),blob.size()));blob.back()^=1;
     assert(places.begin(blob.data(),blob.size()) && places.points()==1959);
     assert(fields.begin(packed.data(),packed.size()));Book book;assert(book.begin());
-    audit(places);olten(book,places);genova(book,places);positions(book,places);guards(book,places);sparseSpeed(book,places);
+    audit(places);olten(book,places);genova(book,places);positions(book,places);guards(book,places);slowStarts(book,places);sparseSpeed(book,places);
     std::cout<<"Field NMEA replay: Olten 37 s, saved; Genova Bolzaneto 30 s; Spiez 25 s+, GGA only; border calls mapped to local IDs. "
              <<"Pass, crawl, tunnel, ambiguous platforms and poor fixes yielded zero visits.\n";
 }
