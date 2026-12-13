@@ -146,7 +146,15 @@ int main(){unscheduled();confidenceInk();World w;w.fix(1000,2500,10000,18);asser
         MapEstimate e;e.pose=w.graph;
         assert(e.service(estimate,&law,true,!gap,gap,w.project) && e.queried && e.visible() && e.pose.p.y==0 && e.pose.p.x==5000);
         assert(e.service({},nullptr,true,!gap,gap,w.project) && e.queried && !e.visible() && e.loc.s<0);
-        assert(!e.service({},nullptr,false,!gap,gap,w.project));}
+        assert(!e.service({},nullptr,false,!gap,gap,w.project));
+        assert(!e.service(estimate,&law,false,!gap,false,w.project));
+        assert(e.service(estimate,&law,false,!gap,true,w.project));
+        assert(e.estimatedKmh()==-1);
+        e.train.meanSpeed=19.5f;
+        assert(e.estimatedKmh()==70);
+        law.partial=true;assert(e.estimatedKmh()==-1);law.partial=false;
+        e.speedKnown=true;assert(e.estimatedKmh()==90);
+        e.train.pastEnd=true;assert(e.estimatedKmh()==-1);}
     FlightEnergy job;FlightRow sample;sample.kind=18;MapEstimate dwell;
     law.clear();law.add({},5000,0,1,true);estimate.views=3;estimate.reports=8;
     assert(dwell.service(estimate,&law,true,false,true,w.project));

@@ -258,7 +258,9 @@ MapEstimate positionAt(uint32_t now){
     if((!onCard || trip.selected.run>=0 || fromCall) &&
        (bound || fromCall || (!seat.atStation() && !seat.independent() && (line>=0 || !netTrack)))){
         auto q=railFusion.query(timetable,trip,anchor,now);
-        if(e.service(q.estimate,q.density,bound,fresh && (bound || (live.s>=0 && live.lateral2<=400*400)),gap,project)){
+        bool supported=hasFix && anchor.fix.utc && int32_t(lastFix-anchor.at)<=3000 &&
+                       live.s>=0 && live.lateral2<=400*400;
+        if(e.service(q.estimate,q.density,bound,fresh,supported,project)){
             e.axes.cover[0]=&portals;e.axes.line=line;
             return e;
         }
@@ -1202,8 +1204,8 @@ void show(uint32_t now){
     bool moved=marker->move(mx,my,heading,solution.hollow());
     // The speed instrument reports a fresh receiver speed, including at a fork where the marker waits.
     int speed=!lowPower && hasFix?measuredSpeed.kmh(now):-1;
-    bool estimated=!lowPower && (hasFix || solution.scheduleOnly) && speed<0 && solution.speedKnown;
-    if(estimated)speed=int(lroundf(p.v*3.6f));
+    bool estimated=false;
+    if(!lowPower && speed<0){speed=solution.estimatedKmh();estimated=speed>=0;}
     char text[37];h752::footer(text,speed,battery.soc,batteryTime,false,estimated);
     bool status=strcmp(text,prevStatus)!=0;if(status){book.status(frame,text,twoRows);strcpy(prevStatus,text);}
     char height[8]={};
@@ -1331,6 +1333,7 @@ void loop(){uint32_t now=millis();if(ready){
         if(restLater && view==View::BatteryTest && now-restAt>=60000){
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
         if(enduranceCycle(millis())){delay(1);return;}
+        now=millis(); // Card and radio work can take more than one frame.
         if(now-lastTick>=40 && !ui.waiting()){lastTick=now;show(now);
             if((refreshDue || manualClear) && !testOwns && ui.clearIdle())clearComplete();}
     }delay(1);}

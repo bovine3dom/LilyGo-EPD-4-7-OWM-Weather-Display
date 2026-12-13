@@ -25,6 +25,7 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
 struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned reports=0,views=0;float shift=0;bool scheduleOnly=false;float nearby=NAN;
     PlatformTracks::Point platformPoint{};
     unsigned trackCount=0;float trackProbability=1;
+    float meanSpeed=NAN; // marginal over all running and waiting paths (m/s)
     bool precise()const{return !pastEnd && nearby>=.90f && trackProbability>=.90f;}
 };
 // The cells belong to this bank until the next query or reset.
@@ -516,6 +517,7 @@ public:
         }
         envelope.clockSpread=clock/posterior.total;
         envelope.speedSpread=sqrtf(std::max(0.f,(v2-2*f.speed*v1)/posterior.total+f.speed*f.speed));
+        if(!posterior.partial && !envelope.pastEnd)envelope.meanSpeed=v1/posterior.total;
         float hold=stopped/posterior.total;
         envelope.speedKnown=!posterior.partial && !envelope.pastEnd && (hold<.15f || hold>.85f) &&
             envelope.speedSpread<=std::max(6.f,.30f*f.speed);

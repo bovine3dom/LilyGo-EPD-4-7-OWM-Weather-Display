@@ -345,6 +345,9 @@ public:
                 }
                 d.total=1;d.partial|=alt.partial;
                 e.train.trackProbability*=w;
+                e.train.meanSpeed=w*e.train.meanSpeed+(1-w)*other.estimate.meanSpeed;
+                e.speedKnown=e.train.speedKnown=e.speedKnown && other.estimate.speedKnown &&
+                    fabsf(e.pose.v-other.estimate.point.speed)<=std::max(6.f,.30f*e.pose.v);
             }
         }
         return true;

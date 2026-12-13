@@ -34,13 +34,25 @@ public:
     const ridebook::PositionDensity* density()const{return visible()?posterior:nullptr;}
     bool hollow()const{return stationUnresolved || !visible() || !train.precise();}
 
+    // Keep the confidence test for diagnostics. A broad but complete
+    // speed law still supplies a useful, coarsely rounded estimate.
+    int estimatedKmh()const{
+        if(!visible() || train.pastEnd)return -1;
+        if(speedKnown && pose.v>=0 && std::isfinite(pose.v))return int(lroundf(pose.v*3.6f));
+        if(posterior->partial || !(train.meanSpeed>=0) || !std::isfinite(train.meanSpeed))return -1;
+        if(train.point.platform && posterior->atom(train.point.chain)>.5f)return 0;
+        return 5*int(lroundf(train.meanSpeed*(3.6f/5)));
+    }
+
     // Reject a detached point or a stale query. A pinned service has no
     // support on other lines, even when it has insufficient observations.
     template<class Project> bool service(ridebook::RailEstimate estimate,const ridebook::PositionDensity* law,
-                                        bool bound,bool fresh,bool gap,Project project){
+                                        bool bound,bool fresh,bool supported,Project project){
         auto& f=estimate.point;
         bool valid=f.ok && law && law->n && law->total>0 && law->median()==f.chain;
-        if(!bound && (!valid || (!gap && !fresh)))return false;
+        // The age of the receiver sample affects the label and the
+        // motion law. It cannot turn a rejected alignment into evidence.
+        if(!bound && (!valid || !supported))return false;
         *this={};queried=true;
         if(!valid){source="route-unresolved";return true;}
         posterior=law;train=estimate;
@@ -99,7 +111,9 @@ public:
         pose.p=median.p;pose.d=median.d;pose.edge=median.edge;
         train.nearby=d.nearby(path.chain);train.positionSpread=d.spread(path.chain);
         train.trackProbability=path.mass/d.total;
-        speedKnown=pose.state==field::Coasting;source=pose.state==field::Stale?"held":name;
+        // GGA can continue to locate a moving train after Doppler drops out.
+        speedKnown=pose.state==field::Coasting || (pose.state==field::Tracked && pose.v>0);
+        source=pose.state==field::Stale?"held":name;
         return true;
     }
     // A verified walk away from a platform is a two-dimensional measurement.

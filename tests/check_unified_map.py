@@ -46,6 +46,7 @@ def run(tmp,edition=None):
     test('junctions','test_junction_picker.cpp',[APP/'travel.bin',APP/'year.bin'])
     test('junction-coverage','test_junction_coverage.cpp',[APP/'travel.bin',APP/'year.bin',APP/'places.bin'])
     test('rail-display','test_rail_display.cpp',[])
+    test('rail-gap','replay_rail_motion.cpp',[APP,'20261213','Cap-d','1'])
     test('wide-network','test_wide_network.cpp',[])
     test('offline-log','test_ride_flight.cpp',[])
     test('sd-layout','test_card_layout.cpp',[])
