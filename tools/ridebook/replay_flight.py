@@ -87,6 +87,13 @@ def summarize(report, data):
         cols = ('energy_m', 'raw_m', 'spread_m', 'predictive_spread_m')
         g['means'] = {key: {col: fmean(p['scores'][key][i] for p in pairs) for i, col in enumerate(cols)}
                       for key in pairs[0]['scores']}
+        if 'opposing_traffic' in g['means']:
+            # Select on prior spread alone. The returned GPS position plays
+            # no part in deciding which windows could test this model.
+            changed = [p['scores'] for p in pairs
+                       if p['scores']['opposing_traffic'][2] != p['scores']['default'][2]]
+            g['traffic_test'] = dict(changed_spread=len(changed), energy_delta_m=fmean(
+                row['opposing_traffic'][0]-row['default'][0] for row in changed) if changed else None)
         if name.endswith('_return'):
             g['returns'] = [dict(seconds=p['ms'] * .001, reports=p['reports'], sharp=bool(p['sharp']),
                                  energy_m={k: v[0] for k, v in p['scores'].items()}) for p in pairs]
@@ -123,7 +130,7 @@ def train_segments(data, windows):
         yield part
 
 
-def run(capture, firmware, assets, energy=False, windows=(), signals=None):
+def run(capture, firmware, assets, energy=False, windows=(), signals=None, meets=None):
     data = capture.read_bytes()
     blobs = verify(firmware.read_bytes(), data, assets, ENERGY_ASSETS if energy else ASSETS)
     with tempfile.TemporaryDirectory() as work:
@@ -139,10 +146,11 @@ def run(capture, firmware, assets, energy=False, windows=(), signals=None):
             raise ValueError('the exclusions cover the recording')
         for name, blob in blobs.items():
             (work / name).write_bytes(blob)
-        if signals is not None:
-            if not energy:
-                raise ValueError('Use --signals with --energy')
-            (work / 'signals.bin').write_bytes(signals.read_bytes())
+        for option, sheet in [('signals', signals), ('meets', meets)]:
+            if sheet is not None:
+                if not energy:
+                    raise ValueError(f'Use --{option} with --energy')
+                (work / f'{option}.bin').write_bytes(sheet.read_bytes())
         obj, exe = work / 'book.o', work / 'flight-mask'
         subprocess.run(['ld', '-r', '-b', 'binary', 'book_flash.bin', '-o', obj], cwd=work, check=True)
         source = 'tools/ridebook/flight_energy.cpp' if energy else 'tools/ridebook/flight_mask.cpp'
@@ -161,9 +169,10 @@ if __name__ == '__main__':
     p.add_argument('--assets', type=Path, default=ROOT / 'firmware/atlas_pro', help='directory of matching map and timetable assets')
     p.add_argument('--energy', action='store_true', help='score 2D forecast distributions on GPS returns and fixed masks')
     p.add_argument('--signals', type=Path, help='test a directional FSG1 signal sheet against the same returns')
+    p.add_argument('--meets', type=Path, help='test a dated MET1 opposing traffic sheet against the same returns')
     args = parse_with_windows(p)
     try:
-        result = run(args.capture, args.firmware, args.assets.resolve(), args.energy, args.exclude_utc, args.signals)
+        result = run(args.capture, args.firmware, args.assets.resolve(), args.energy, args.exclude_utc, args.signals, args.meets)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         p.exit(2, f'{exc}\n')
     print(json.dumps(result, indent=2, allow_nan=False))

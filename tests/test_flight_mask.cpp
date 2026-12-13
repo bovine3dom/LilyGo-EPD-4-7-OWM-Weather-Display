@@ -37,6 +37,36 @@ static void signals(){
     assert(near.slow>plain.slow && near.held>plain.held && near.slow<1);
     bytes[24]^=1;assert(!sheet.open(bytes,sizeof(bytes),8,9,1) && !sheet.at(0).count);
 }
+static void meetIndex(Maps& maps,int line,Leg leg){
+    using namespace ridebook;
+    std::vector<uint8_t> data{'M','E','T','1',0,0,0,0,7,0,0,0,9,0,0,0,
+        uint8_t(line),uint8_t(leg.key.run),uint8_t(leg.key.run>>8)};
+    for(int i=0;i<4;++i)data.push_back(uint8_t(leg.key.date>>(8*i)));
+    data.push_back(uint8_t(leg.q.n-1));
+    data.resize(data.size()+leg.q.n-1,127);
+    MeetIndex index;
+    auto open=[&](){
+        uint32_t crc=record_crc(data.data()+8,data.size()-8);
+        memcpy(data.data()+4,&crc,4);
+        return index.open(data.data(),data.size(),7,9,maps);
+    };
+    assert(open());
+    auto row=index.at(line,leg.key);
+    assert(row && row->legs==leg.q.n-1 && row->exposure[0]==127 && row->tag==maps.table(line)->tag);
+    assert(!index.at(-1,leg.key) && !index.at(line,{leg.key.run,leg.key.date+1}));
+    for(unsigned i:{4,8,12}){
+        data[i]^=1;
+        assert(!index.open(data.data(),data.size(),7,9,maps) && !index.at(line,leg.key));
+        data[i]^=1;
+    }
+    assert(!index.open(data.data(),data.size(),8,9,maps));
+    assert(!index.open(data.data(),data.size(),7,8,maps));
+    auto duplicate=data;
+    data.insert(data.end(),duplicate.begin()+16,duplicate.end());
+    assert(!open() && !index.at(line,leg.key));
+    data=duplicate;data.pop_back();assert(!open());
+    --data[23];assert(!open());
+}
 static void calibration(Maps& m,FlightRow entry,FlightRow exit){
     ridebook::RailPortals map;
     using Bytes=std::vector<uint8_t>;
@@ -105,6 +135,7 @@ static void check(Maps& m,int line,int dir){
         r.course=(int(std::lround(std::atan2(pose.d.x,pose.d.y)*57.29578))+360)%360;return r;};
     float start=a.chain+dir*l.q.profile(l.to-1).at(60).metres;
     auto entry=fix(0,start,l.cruise),exit=fix(30,start+dir*30*l.cruise,l.cruise);
+    if(line>=0)meetIndex(m,line,l);
     calibration(m,entry,exit);
     Replay clean(m),changed(m);clean.row(entry);changed.row(entry);
     // These samples and a rider correction occur inside the mask. Only the return coordinates can affect its error.

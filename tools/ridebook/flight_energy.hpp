@@ -2,8 +2,36 @@
 #pragma once
 #include "flight_mask.hpp"
 #include "energy_score.hpp"
+#include <map>
+#include <tuple>
 
 namespace ridebook::mask {
+// Host-only index of dated exposure strips. The immutable bytes belong
+// to the caller. The trial uses the same RunPlan for either storage format.
+class MeetIndex {
+    using Key=std::tuple<int,int,uint32_t>;
+    std::map<Key,MeetService> rows;
+public:
+    bool open(const uint8_t* b,size_t bytes,uint32_t book,uint32_t graph,Maps& maps){
+        rows.clear();
+        if(!b || bytes<16 || std::memcmp(b,"MET1",4) || u32(b+4)!=record_crc(b+8,bytes-8) ||
+           u32(b+8)!=book || u32(b+12)!=graph)return false;
+        decltype(rows) valid;
+        for(size_t at=16;at<bytes;){
+            if(bytes-at<8)return false;
+            int line=b[at];RunKey k{u16(b+at+1),u32(b+at+3)};unsigned count=b[at+7];at+=8;
+            auto tt=maps.table(line);
+            if(!count || count>bytes-at || !tt || tt->plan(k).n!=count+1)return false;
+            if(!valid.emplace(Key{line,k.run,k.date},MeetService{tt->tag,k,b+at,count}).second)return false;
+            at+=count;
+        }
+        rows.swap(valid);return true;
+    }
+    const MeetService* at(int line,RunKey k)const{
+        auto i=rows.find({line,k.run,k.date});
+        return i==rows.end()?nullptr:&i->second;
+    }
+};
 // Change one parameter at a time. Every candidate uses the same physical
 // support, schedule, previous observations and raw verification epochs.
 enum class Sheet {Mapped,Absent,Mixture};
@@ -13,7 +41,7 @@ struct Trial {
     RadioNoise radio;
     Sheet sheet=Sheet::Mapped;
     float gpsScale=1;
-    bool trafficHistory=true,signals=false;
+    bool trafficHistory=true,signals=false,meets=false;
 };
 inline constexpr Trial trials[]={
     {"default",{},{}},
@@ -25,7 +53,8 @@ inline constexpr Trial trials[]={
     {"correlation_8s",{},{1,8}},{"correlation_66s",{},{1,66}},
     {"no_speed_sheet",{},{},Sheet::Absent},{"soft_speed_sheet",{},{},Sheet::Mixture},
     {"single_speed",{},{},Sheet::Mapped,1,false},
-    {"mapped_signals",{},{},Sheet::Mapped,1,true,true}
+    {"mapped_signals",{},{},Sheet::Mapped,1,true,true},
+    {"opposing_traffic",{},{},Sheet::Mapped,1,true,false,true}
 };
 struct EnergyReturn {
     unsigned ms=0,reports=0;
@@ -93,6 +122,7 @@ class Calibration final:public FlightStream {
         }
         auto motion=trial.motion;
         if(trial.signals)motion.signals=signals.at(o.line);
+        if(trial.meets)motion.meets=meets.at(o.line,o.seed.key);
         if(natural && trial.radio.power>0){
             RailRadio rf;
             for(auto& c:reception){
@@ -142,6 +172,7 @@ class Calibration final:public FlightStream {
         sample.reports=mapped.reports;
         for(unsigned i=0;i<std::size(trials);++i){
             auto& t=trials[i];
+            if(t.meets && !meets.at(o.line,o.seed.key)){sample.score[i]=sample.score[0];continue;}
             // All reception settings give the same forecast with no reports.
             if(!sample.reports && (t.radio.power!=trials[0].radio.power || t.radio.seconds!=trials[0].radio.seconds)){
                 sample.score[i]=sample.score[0];continue;}
@@ -183,6 +214,7 @@ class Calibration final:public FlightStream {
 public:
     EnergyGroup fixed[Replay::H.size()],gaps,guesses;
     RailSignals signals;
+    MeetIndex meets;
     unsigned anchors=0;
     Calibration(Maps& m,const RailPortals& p):FlightStream(m),portals(p),
         withoutSpeeds(m.lines,m.book,m.year,m.bytes,false){}
