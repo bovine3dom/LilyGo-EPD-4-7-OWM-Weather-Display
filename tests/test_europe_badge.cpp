@@ -360,7 +360,7 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
         binding::cardRide->reset();assert(!trial.ready());
     }
     auto plan=passage.active().plan();
-    assert(plan.n>=2 && plan.dep(0)==t.departure && plan.arr(1)==t.next.utc);
+    assert(plan.n>=2 && plan.dep(0)==t.departure && plan.publishedArr(1)==t.next.utc);
     auto profile=plan.profile(0);
     for(int j=0;j<2;++j){
         auto dt=seconds/2+j;auto sim=profile.at(dt);sd::CurvePosition xy;
@@ -401,6 +401,19 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
         auto f=trial.forecast(tick);
         assert(f.ok && f.platform && f.next==2 && !strcmp(trial.stop(f.next)->name,"City Thameslink"));
         assert(mounts==starts && !b.trip.meter.visit_count);
+        // The same physical rail returns through London later on the loop.
+        // A second pass must win even if it is more than 150 m along the
+        // timetable axis from the first and both are within the GPS strip.
+        unsigned k=2;while(k+1<plan.n && strcmp(trial.stop(k)->name,"Farringdon"))++k;
+        assert(k+1<plan.n && plan.dep(k)-plan.dep(1)>3600);
+        auto back=b.plan().profile(k).at(60);
+        sd::CurvePosition again;
+        assert(pc.position(offline,leg,len/2,again)==sd::PathStatus::Ok);
+        auto tick2=tick+uint32_t(plan.dep(k)-plan.dep(1)+120)*1000;
+        trial.observe({int32_t(lround(again.latE6*.1)),int32_t(lround(again.lonE6*.1)),
+                       plan.dep(k)+105,tick2,back.mps*3.6f,8});
+        assert(b.anchor.at==tick2 && b.anchor.fix.chain>plan.stop(k).chain &&
+               b.anchor.fix.chain<plan.stop(k+1).chain && mounts==starts);
         trial.clear();
     }
     // Follow 9015 from the last French checkpoint to the first British
@@ -613,6 +626,29 @@ static void boardingWithoutFix(){
             };
             auto start=at(600),gap=at(1800);
             assert(start.point.chain>0 && gap.point.chain>start.point.chain && gap.positionSpread>start.positionSpread);
+        }
+        if(relation==R::Here){
+            // Run from boarding to the final call with no SD, receiver or
+            // phone. In particular a station estimate cannot refill a route.
+            auto& service=journey.choice;auto& b=journey.passage.active();auto plan=b.plan();
+            printf("Offline %s: %u/%u calls from %s to %s, %u bytes\n",train,plan.n,
+                   service.run.count-service.match.at.seq,journey.passage.stop(0)->name,
+                   journey.passage.stop(plan.n-1)->name,atlas.readBytes-bytes);
+            assert(plan.n+service.match.at.seq==service.run.count);
+            assert(plan.publishedArr(plan.n-1)==service.to.utc);
+            int32_t duration=service.to.utc-utc;
+            float prior=-1;
+            for(int32_t elapsed=0;elapsed<=duration+1800;elapsed+=60){
+                assert(journey.passage.position(marker,law,t+1000*elapsed));
+                auto f=marker.train.point;
+                assert(f.ok && marker.visible() && law.n && marker.scheduleOnly);
+                assert(f.chain+.1f>=prior);prior=f.chain;
+                for(unsigned j=0;j+1<plan.n;++j){
+                    if(utc+elapsed<plan.dep(j) && !(plan.flags(j)&6))assert(f.chain<=plan.stop(j).chain+.1f);
+                }
+            }
+            assert(marker.train.point.platform && marker.train.point.next==int(plan.n)-1);
+            assert(!journey.visits() && !journey.stops.n && !b.anchor.fix.utc);
         }
         assert(mounts==m && journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
     };

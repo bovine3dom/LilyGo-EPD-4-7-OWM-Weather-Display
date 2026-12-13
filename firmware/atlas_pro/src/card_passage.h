@@ -35,7 +35,9 @@ public:
 // A bounded, resident view of a selected run. Each physical alignment has
 // its own distance coordinate. RailFusion owns all timing and motion.
 class CardPassage {
-    static constexpr unsigned Legs=8,Vertices=4097;
+    // Retain every call that fits the service clock, including short
+    // suburban legs. Keep the vertex and alternative-path budgets fixed.
+    static constexpr unsigned Legs=ridebook::Timetable::MaxStations-1,Vertices=4097;
 public:
     struct Branch {
         sd::RouteProfile profile;
@@ -81,22 +83,44 @@ private:
         auto offline=[](uint32_t,uint8_t*){return false;};
         sd::CurvePosition xy{fix.lat*10,fix.lon*10};
         unsigned strip=unsigned(std::clamp(3*fix.sigmaM,45.f,100.f));
-        float distance=INFINITY,chain=-1,second=INFINITY;
+        struct Crossing {float chain,distance;};
+        Crossing hits[Legs];unsigned nh=0;
+        float nearest=INFINITY,unresolved=INFINITY;
         for(unsigned i=0;i+1<n;++i){
             auto& leg=b.legs[i];sd::LocatedFix p;
             auto status=route.locateFix(offline,leg,xy,0,leg.lengthCm(),strip,p);
             if(status==sd::FixStatus::NoMatch && p.lateralMetres<=400)
                 status=route.locateFix(offline,leg,xy,0,leg.lengthCm(),400,p);
             if(status==sd::FixStatus::Invalid)return NAN;
-            float s=b.tt.anchors[i].chain+.01f*p.progressCm;
-            bool separate=chain<0 || fabsf(chain-s)>std::max(150.f,3.f*strip);
-            if(p.lateralMetres<distance){
-                if(separate)second=distance;
-                distance=p.lateralMetres;chain=status==sd::FixStatus::Ok?s:-1;
-            }else if(separate)second=std::min(second,p.lateralMetres);
+            nearest=std::min(nearest,p.lateralMetres);
+            if(status!=sd::FixStatus::Ok){
+                if(status==sd::FixStatus::Ambiguous)unresolved=std::min(unresolved,p.lateralMetres);
+                continue;
+            }
+            Crossing hit{b.tt.anchors[i].chain+.01f*p.progressCm,p.lateralMetres};
+            // Incident legs can both project onto the same station.
+            if(nh && hit.chain-hits[nh-1].chain<=std::max(150.f,3.f*strip)){
+                if(hit.distance<hits[nh-1].distance)hits[nh-1]=hit;
+            }else hits[nh++]=hit;
         }
-        // Keep the earlier anchor at a crossing with two plausible occurrences.
-        if(chain<0 || second<=distance+20)return std::min(distance,750.f);
+        if(!nh || unresolved<=nearest+20)return std::min(nearest,750.f);
+        // A loop may run over the same track twice, hours apart. Compare
+        // the passage times only when geometry leaves several occurrences.
+        // One spatial match is still useful during a severe disruption.
+        unsigned best=0;
+        if(nh>1){
+            auto q=b.plan();float peak=0,total=0;
+            for(unsigned k=0;k<nh;++k){
+                auto h=hits[k];if(h.distance>nearest+20)continue;
+                auto p=q.at({uint32_t(fix.utc),h.chain,1,0,fix.sigmaM});
+                float prior=p.phase==ridebook::Phase::Unknown?0:ridebook::SchedulePrior::overlap(p.seconds,p.radius);
+                float w=std::max(.0001f,prior)/(1+h.distance*h.distance/(900+fix.sigmaM*fix.sigmaM));
+                if(w>peak){peak=w;best=k;}
+                total+=w;
+            }
+            if(peak<.90f*total)return nearest;
+        }
+        auto [chain,distance]=hits[best];
         auto raw=RailChart::point(fix.lon,fix.lat);
         RideReading r{0,fix.ms,uint32_t(fix.utc),0,fix.kmh,fix.sigmaM,raw,{chain,1,distance*distance},distance<=strip};
         ridebook::StationPlaces places; // Use the resident stops for this run.
@@ -104,7 +128,7 @@ private:
         r.record(b.tt,b.trip,0,&places);
         anchorRide(b.anchor,r,b.tt,b.trip,0,&places);
         serviceAnchor(b.anchor,prior,r,b.plan(),r.loc);
-        return distance;
+        return nearest;
     }
 public:
     void clear(){count=n=0;last=0;route.remove();}
