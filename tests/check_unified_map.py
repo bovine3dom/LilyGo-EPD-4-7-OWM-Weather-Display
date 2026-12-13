@@ -70,6 +70,7 @@ def run(tmp,edition=None):
 
 
 def preview(tmp,dest):
+    dest.mkdir(parents=True,exist_ok=True)
     from PIL import Image
     from font import Font
     from pack import Atlas
