@@ -66,29 +66,60 @@ Hardware confirmed: LilyGO T5-4.7 E-Paper S3 Pro, H752-01 GPS variant.
 
 Official repository: https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO
 
-Offline European map: use [edition 13](docs/europe-badge.md). Keep all European files on the VM until the rider confirms an unmetered connection. The verified source directory is `~/.cache/lily-field-atlas/europe-ride/edition13-ready/`, with 103 objects, installer and checksums. Copy this directory to local storage on the computer with the card reader. Back up the private `FIELDLOG` folder. Use `card.py from-edition` with source generation 13 on the existing FAT32 volume. A clean target assigns generation 1.
+Offline European map: use [edition 19](docs/europe-badge.md).
+The rider confirmed an unmetered connection. The laptop copy is `~/.cache/lily-field-atlas/europe-20261213-19/`.
+The VM source is `~/.cache/lily-field-atlas/transitous/europe-20261213/candidate19/`.
+All 123 files passed the laptop checksum test. The 120 atlas objects use 4,413,543,175 bytes.
+The manifest digest is `f3ba23b2cbb11fcffe940905b8bbfe38175cd52024216d9ca4b720b82e97f9a8`.
+The card is in the badge. USB exposes a serial port. Use a card reader for the transfer.
+Put the badge to sleep. Back up the private `FIELDLOG` folder before the copy.
+Use `card.py from-edition` with source generation 19 on the existing FAT32 volume. A clean target assigns generation 1.
+Keep the field firmware until the card passes verification.
 
-The matching `h752_gnss` app uses source `0c4ce72`. The VM stores `~/.cache/lily-field-atlas/operations/europe-20261213-0c4ce72-from-380e5da/` (6,517,168-byte app, SHA-256 `e36b3da549c2fc66f8093f681765548267f207c7336a97ce8600a8dfd6fa2656`). It has 36,432 bytes of app space available. The operation uses the field image `delay-20261213-380e5da` as its base. Check this ID before transfer. Prepare a new operation after a field update.
+Flash and SD calls use [one estimator](docs/rail-fusion.md#use-the-same-estimate-with-flash-and-sd-data). See [route validation](docs/route-geometry.md). For the hardware check, send USB `A` twice, then `v` and `l`. Verify the Glenfinnan display, tap the location control, and check the live map and the picker. On a dated planet path, check for `FUSION source=card-route` from the first usable fix. Check the report count in a tunnel and the position band at a station.
 
-Flash and SD calls now use [one estimator](docs/rail-fusion.md#use-the-same-estimate-with-flash-and-sd-data). Edition 13 keeps speed and tunnel spans. It uses the next two calls to choose connected tracks at a station. The host verified all 103 objects, a scratch install and the Europe replay. See [route validation](docs/route-geometry.md). For the hardware check, send USB `A` twice, then `v` and `l`. Verify the Glenfinnan display, tap the location control, and check the live map and the picker. On a dated planet path, check for `FUSION source=card-route` from the first usable fix. Check the report count in a tunnel and the position band at a station.
-
-The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.cache/lily-field-atlas/gps-acquisition/`. It contains the checked `europe.sky` experiment, `sky-lab-67ba029.bin` (6,537,680 bytes), the checksums in `sky.sha256`, and the host probes. The earlier lab image adds passive `RXSKY` diagnostics. The current build checks [live terrain shadows](docs/sky-forecast.md#compare-live-rail-positions) from the flash map. Keep the European image and sky file on the VM until the next field test.
+The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.cache/lily-field-atlas/gps-acquisition/`. It contains the checked `europe.sky` experiment, `sky-lab-67ba029.bin` (6,537,680 bytes), the checksums in `sky.sha256`, and the host probes. The earlier lab image adds passive `RXSKY` diagnostics. The current build checks [live terrain shadows](docs/sky-forecast.md#compare-live-rail-positions) from the flash map. Keep the separate sky experiment on the VM.
 
 ## Field badge, 13 December 2026
 
-**Installed:** `delay-20261213-380e5da` on `field-endurance-20261212` in `/home/olie/projects/.lily-h752-range-lab`. Use this operation as the base for the next update. Source `380e5da7149d283ab226286552bfc8b272f2d303`, SHA-256 `47ed891a2e2c7dcd3f5664b8a60e927517c06ef70dfa87d180299b34699d3845`, 6,552,096 bytes. The field app has 1,504 bytes available. The VM stores each operation in `~/.cache/lily-field-atlas/operations/`. Use the transfer tool `tools/gnss_wire/stage_field_debug.py` from `pro` with `--prepare-only` for local checks. Its default command sends data. Get the rider's approval before interrupting the live trip. The `--journey` option builds a delta with expanded timetable data. The laptop checks the full app hash before it starts the USB worker.
+**Installed:** `witness-20261213-484d1ce`, `h752_gnss`, source `484d1ce5aebefd8f71261da124d2066e56c93d8c` on `pro`.
+The laptop verified the USB write at 21:17 UTC. The app uses 6,542,640 bytes with 10,960 bytes free.
+SHA-256: `9555d296c22b919f296539baa08fa8ef941a6227ea7afa64abd1444312358195`.
+Boot `ea8cfc49` restored the band, verified the SD write and entered the live map.
+A USB check recovered 63 records with valid CRCs. The app resumed as `feb27a10`.
+The field app includes the [screening model](docs/rail-fusion.md#distinguish-a-tunnel-from-a-shielded-antenna), speed estimates, frame timing and type 2 radio corrections.
+The laptop also has the staged `h752_europe` operation `europe-20261213-484d1ce`.
+Use the [European installation checks](docs/europe-badge.md#install-after-the-unmetered-transfer) before starting that operation.
+Its required previous app is `witness-20261213-484d1ce`. For a full app, use `tools/field_atlas/stage_app.py`.
+Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop. The system rsync needs a missing library.
+This image uses 1,931,328 bytes. SHA-256: `19e84f1b3123836c7632b5741b0b098e68e225c8107c105513f12d9211976e13`.
+
+The private VM directory `~/.cache/lily-field-atlas/return-20261213/private/` holds the phone logs, serial snapshot and internal flash export.
+The folders `west`, `east`, `morning` and `short` hold eight SD sessions.
+The USB reader checked every record CRC. Keep each boot separate. Use the original recording assets for each replay.
+The main comparison in `train.json` includes the earlier boots from `meggen/`. It starts at 09:30:47 UTC and ends at 20:12 UTC.
+Exclude 12:15–14:22 UTC for the Milan walk. Use the same intervals with the [phone tools](android/rail-sidecar/README.md).
+The archive `assets/` matches the final travelling app. The earlier type 4 events identify the train only.
+The old radio log sampled every ten seconds. It permits a sensitivity test with the logged reports.
+The latest app records each accepted report when space permits.
+The comparison covers 22,970 seconds of badge GPS outages. The phone supplied fixes in 12,692 seconds.
+For 6,895 seconds, the phone reported an accuracy of 25 m or better.
+GPS L1 pairs added two seconds with the nearest phone fix more than 1.5 seconds away.
+Use the [known-line trial](android/rail-sidecar/README.md#replay-gps-ranges-from-the-phone-alone) for the raw measurements.
+
+**Previous travelling app:** `delay-20261213-380e5da` on `field-endurance-20261212` in `/home/olie/projects/.lily-h752-range-lab`. Source `380e5da7149d283ab226286552bfc8b272f2d303`, SHA-256 `47ed891a2e2c7dcd3f5664b8a60e927517c06ef70dfa87d180299b34699d3845`, 6,552,096 bytes. This version had 1,504 bytes available. The VM stores each operation in `~/.cache/lily-field-atlas/operations/`. Use the transfer tool `tools/gnss_wire/stage_field_debug.py` from `pro` with `--prepare-only` for local checks. Its default command sends data. Get the rider's approval before interrupting the live trip. The `--journey` option builds a delta with expanded timetable data. The laptop checks the full app hash before it starts the USB worker.
 
 At 17:04 UTC the laptop verified the USB write after a 66,680-byte patch from `band-20261213-d513559`. Boot `ef12c80d` restored the rider's band setting and verified the SD write. The rider selected IC 641 again at 17:05 UTC. The map footer now uses the same delay units for all forecasts. The host replay checked the clock, text bounds, arrow and bottom margin.
 
 At 16:51 UTC the laptop verified the USB write after a 74,963-byte patch from `tunnels-20261213-9f724c5`. Boot `09c0c9dc` restored the band and brightness settings and verified the SD write. The rider selected IC 641. At 16:53 UTC the badge drew 329 strokes on one path. The band now uses the panel frame. The former 64,800-byte allocation failed after the rider hid the band. At 16:57:41 and 16:57:46 UTC the badge logged `BELIEF band=0 saved=1` and `BELIEF band=1 saved=1`. At 16:58:21 UTC it drew 329 strokes again.
 
-The rider reported the Savona arrival at about 17:57 CET (16:57 UTC). Scheduled arrival was 17:29 CET. In boot `09c0c9dc` at 17:57:03, the forecast gave 2,057 seconds of delay and a speed of 28.9 m/s. The receiver had sent 316 GGA reports without a fix. Use the Pixel log to check the arrival and the tunnel timing.
+The rider reported the Savona arrival at about 17:57 CET (16:57 UTC). Scheduled arrival was 17:29 CET. In boot `09c0c9dc` at 17:57:03, the forecast gave 2,057 seconds of delay and a speed of 28.9 m/s. The receiver had sent 316 GGA reports without a fix. The Pixel fixes show a long wait at Savona, approximately 17:57–18:19 CET.
 
 The VM build `874d55f` also has a revised field path at Genova Piazza Principe. For a log replay, use `firmware/atlas_pro/travel.bin` from the source commit for that boot.
 
 At 16:17 UTC the laptop verified the USB write for [tunnel marks on the position band](docs/rail-fusion.md#see-tunnels-on-the-position-band). The patch from `traffic-20261213-d474122` used 67,715 bytes. Boot `bc20bd5b` verified its first SD write. The rider selected IC 641 on line 20 and enabled the band. At 16:20 UTC the log showed one path and 612 strokes. The receiver had sent 210 GGA reports without a position fix. The rider confirmed the centre dashes. The rider also reported a different approach track and movement on the map during the stop.
 
-Keep the two sessions separate for the Genova Piazza Principe comparison. Before the update, the badge predicted arrival at about 17:14 CET, 53 minutes after the last fix. The rider reported arrival about two minutes earlier. The timetable gives 16:44–16:58 CET. In boot `bc20bd5b`, the rider changed the delay from +15 to +30 at 17:22:23 CET. The train was still at the platform. The prediction showed a stop at 17:27:50 and motion at 17:28:05. The delay selection alone gives 17:28. The rider estimated 17:29. Compare with the Pixel log at 16:29 UTC. Exclude the Milan walk.
+Keep the two sessions separate for the Genova Piazza Principe comparison. Before the update, the badge predicted arrival at about 17:14 CET, 53 minutes after the last fix. The rider reported arrival about two minutes earlier. The timetable gives 16:44–16:58 CET. In boot `bc20bd5b`, the rider changed the delay from +15 to +30 at 17:22:23 CET. The train was still at the platform. The prediction showed a stop at 17:27:50 and motion at 17:28:05. The delay selection alone gives 17:28. The rider estimated 17:29. The Pixel fixes show motion by 17:23 CET. By 17:29 the position was about 2.6 km from the station.
 
 At 15:15 UTC the laptop verified the USB write after a 111,441-byte patch. Boot `80ef8fb1` verified the first SD write. The badge then received fixes and showed IC 641. The field model uses recent speeds and platform displacement. See the [Pavia replay and signal trial](docs/rail-fusion.md#predict-a-traffic-delay). USB `rail + signal` identifies receiver evidence. The OSM signal trial runs on the host.
 
@@ -96,7 +127,7 @@ At 15:07 UTC the laptop saved 1,276 records from boot `099f73fd` in private oper
 
 The [opposing traffic experiment](docs/rail-fusion.md#test-opposing-traffic-on-single-track) runs on the VM. Use `routecheck/principe/field.met2` for the map and timetable of field boot `ef12c80d`. Use `routecheck/principe/pro.met2` for the revised field geometry on `pro`. The exact recording assets must match the archived firmware. Check `traffic_test` and `timing_test` in the energy replay. Keep the Milan walk outside all railway tests.
 
-At 14:21 UTC the laptop saved 2,953 verified records from boot `c3c3fc7d` in private operation `range-20261213T142128Z`. The VM has a private copy under `~/.cache/lily-field-atlas/meggen/reader-c3c3fc7d/`. Use the archived app `soft-20261213-967c3f3` for source verification. Exclude the Milan walk from all railway comparisons. The morning replay ends at 12:19 UTC. Keep the next session separate.
+At 14:21 UTC the laptop saved 2,953 verified records from boot `c3c3fc7d` in private operation `range-20261213T142128Z`. The VM has a private copy under `~/.cache/lily-field-atlas/meggen/reader-c3c3fc7d/`. Use the archived app `soft-20261213-967c3f3` for source verification. Exclude the Milan walk from all railway comparisons. End the morning comparison at 12:15 UTC. Keep the next session separate.
 
 The installed field image includes the through links, the speed profiles and the score of the forecast before GPS returns. It keeps the rider's stated delay during a wait at the boarding platform. Check the installed operation before each transfer.
 
