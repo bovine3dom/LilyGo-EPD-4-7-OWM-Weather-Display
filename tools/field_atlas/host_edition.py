@@ -18,7 +18,9 @@ def publish(root, previous, slot, generation, ready, changes):
         if obj.exists():
             continue
         obj.parent.mkdir(parents=True, exist_ok=True)
-        obj.hardlink_to(changes.get(key, card.object_at(root, ref['sha256'])))
+        # A transfer must work after the build directory disappears.
+        source = changes.get(key, card.object_at(root, ref['sha256']))
+        obj.hardlink_to(source.resolve(strict=True))
     edition = dict(previous, generation=generation, layers=layers)
     digest = hashlib.sha256(card.body(edition)).hexdigest()
     manifest = card.body(dict(edition=edition, sha256=digest)) + b'\n'

@@ -7,6 +7,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools/field_atlas'))
 from card import install,editions,object_at,copy_edition
+from host_edition import publish
 sys.path.insert(0,str(ROOT/'tools/ridebook'))
 from long_calendar import typical
 
@@ -49,6 +50,28 @@ class Offline(unittest.TestCase):
                 alias,=credits.glob('*.'+ext);self.assertEqual(alias.read_bytes(),note.read_bytes())
             places.write_text('keep');self.assertRaises(ValueError,copy_edition,stage,target,1,True)
             self.assertEqual(ride.read_bytes(),b'ride')
+    def test_published_edition_can_leave_the_build_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            source = base / 'times'
+            source.write_bytes(b'old')
+            install(base, {'times': source})
+            root = base / 'FIELDATLAS'
+            _, slot, previous = editions(root)[0]
+            source.write_bytes(b'new')
+            link = base / 'alias'
+            link.symlink_to(source)
+            ready = base / 'ready'
+            publish(root, previous, slot, 2, ready, {'times': link})
+            link.unlink()
+            source.unlink()
+            stage = ready / 'FIELDATLAS'
+            generation, _, manifest = editions(stage)[0]
+            self.assertEqual(generation, 2)
+            payload = object_at(stage, manifest['layers']['times']['sha256'])
+            self.assertFalse(payload.is_symlink())
+            self.assertEqual(payload.read_bytes(), b'new')
+
     def test_badge_manifest_limit(self):
         with tempfile.TemporaryDirectory() as d:
             base=Path(d);card=base/'card';card.mkdir();a=base/'file';a.write_bytes(b'grid')
