@@ -229,7 +229,11 @@ MapEstimate positionAt(uint32_t now){
     auto project=[&](float s,int d,float v,field::State k){return linePose(line,s,d,v,k);};
     bool fresh=hasFix && anchor.fix.utc && now-anchor.at<=3000;
     bool gap=!hasFix || now-lastFix>3000;
-    if(bound || fromCall || (!seat.atStation() && !seat.independent() && (line>=0 || !netTrack))){
+    // A previous automatic match can outlive the last rail of the flash map.
+    // Once the card covers the fix, use its local graph in place of that old prediction.
+    bool onCard=europeanTrack();
+    if((!onCard || trip.selected.run>=0 || fromCall) &&
+       (bound || fromCall || (!seat.atStation() && !seat.independent() && (line>=0 || !netTrack)))){
         auto estimate=railFusion.at(timetable,trip,anchor,now);
         auto a=ridebook::measuredAnchor(timetable,trip,anchor,now);
         auto law=railFusion.current(timetable,trip,a,now);
@@ -239,7 +243,7 @@ MapEstimate positionAt(uint32_t now){
     // The unused service posterior stays in RailFusion. Use the existing
     // profile storage for rail hypotheses without a dated service.
     auto& d=evidence.density;
-    if(europeanTrack()){
+    if(onCard){
         if(cardNet)e.network(d,*cardNet,now*.001f,"card-track");
         return e;
     }
@@ -1042,7 +1046,7 @@ void show(uint32_t now){
             if(view==View::Overview || waiting)camera={int32_t(lroundf(at.x)),int32_t(lroundf(at.y)),
                 view==View::Overview?220.f:terrain?40.f:4.f,0,1,0,0,0,0};
             else{
-                field::Pose ahead;bool ok=cardNet->predict(now*.001f+25,ahead);
+                field::Pose ahead;bool ok=cardNet && cardNet->predict(now*.001f+25,ahead);
                 camera=badge::followPage(p,ok?ahead.p:p.p,terrain,vectorBase && camera.scale<100?&displayed:nullptr);
             }
             reframe=true;

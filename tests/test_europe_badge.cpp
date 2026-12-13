@@ -152,6 +152,34 @@ static void exercise(){
     Page preview{};assert(previewAtlas(preview) && preview.scale==3 && !j.visits());
     auto m=mounts;assert(previewAtlas(preview) && mounts==m && !j.visits() && !europeanTimes());
     puts("Measured epochs: field bypass, London snap, picker during a gap, 18 s observed dwell, departure and reset passed");
+
+    // The departure is on the embedded map. The receiver reaches the card-only map later.
+    // Send measured epochs through the real handoff and require zero card starts at the origin.
+    view=View::Rail;cardPicker=false;cardRide.reset();auto originMounts=mounts;
+    auto departure=stamp(18,0,15);
+    auto send=[&](int lat,int lon,int64_t utc,float speed,bool embedded){
+        uint32_t now=uint32_t(utc-departure+180)*1000;
+        NavFix f{};f.lat=lat*1e-5;f.lon=lon*1e-5;f.unixSeconds=utc;f.utc=(utc%86400)*1000;
+        f.hasSpeed=true;f.speed=speed;receiverCentre=book.project(f.lon,f.lat);
+        trip.place.id=embedded && !speed?1:0;
+        auto r=rideReading(f,now,receiverCentre,embedded?Location{30,1,1}:Location{},-1);
+        epochs.push(r,[&](RideReading obs){cardObserve(obs,embedded);});cardWork(now);
+        assert(!SPI.active && !opens);
+    };
+    for(int s=-15;s<2;++s)send(4370456,726190,departure+s,s<0?0:5,true);
+    assert(cardRide && cardRide->visits()==1 && !cardRide->hasWork() && !europeanTimes());
+    assert(cardRide->stops.visits[0].departure_seen && mounts==originMounts);
+    send(4368000,720000,departure+240,25,false);
+    cardWork(421000);
+    assert(europeanTimes() && !cardRide->error && cardRide->visits()==1);
+    assert(!strcmp(cardRide->choice.label,"5772") && !cardRide->choice.minutes() && !cardRide->choice.presence);
+    cardRide->gap();
+    for(int s=-1;s<=8;++s)send(4329620,540659,stamp(20,30,15)+s,s<0?8:0,false);
+    assert(cardRide->visits()==2 && cardRide->page.total==1 && !strcmp(cardRide->choice.label,"5772"));
+    assert(cardRide->choice.next.utc==stamp(5,55,16) && cardRide->stops.n==2);
+    char desc[66];cardRide->footer(desc,zones);assert(strstr(desc,"06:55"));
+    printf("Flash -> SD with zero SD starts at origin: %s\n",desc);
+    cardRide->reset();assert(cardRide->buffering() && !cardRide->visits());
 }
 }
 // Test real service dates and endpoints, including observations after midnight on the previous service day.

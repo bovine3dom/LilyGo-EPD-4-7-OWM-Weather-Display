@@ -85,7 +85,7 @@ public:
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
-        head=count=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
+        edition[0]=0;head=count=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
@@ -97,6 +97,16 @@ public:
         }
     }
     void gap(){ride.gap();}
+    // Before the first card lookup, the flash station index can admit a real platform
+    // observation. Retain the same dwell and departure evidence for the first SD query.
+    bool buffering()const{return !*edition && !count;}
+    void field(sd::ReceiverEpoch obs,const ridebook::Timetable& timetable,uint32_t place){
+        bool changed=ride.measured(obs,[&](const sd::Observation&){return place!=0;});
+        NearbyStop station;
+        if(changed && place)std::snprintf(station.name,sizeof(station.name),"%.31s",timetable.name(place));
+        if(!changed)ride.refreshBoarding();
+        measure(changed,station);
+    }
     void add(sd::ReceiverEpoch obs){
         if(count==Slots){head=(head+1)%Slots;--count;ride.gap();}
         pending[(head+count++)%Slots]=obs;

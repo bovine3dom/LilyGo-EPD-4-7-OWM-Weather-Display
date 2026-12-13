@@ -22,9 +22,12 @@ void cardObserve(const badge::RideReading& r,bool onGraph){
         bool measured=std::isfinite(r.kmh);float v=measured?r.kmh/3.6f:0;
         if(cardNet)cardNet->observe({r.tick*.001f,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f});
     }
-    if(!awayFromTable && !(cardRide && cardRide->manual))return;
+    if(!awayFromTable && !cardRide && !trip.place.id)return;
     if(!cardRide){auto p=ps_malloc(sizeof(eur::CardJourney));if(p)cardRide.reset(new(p) eur::CardJourney);}
-    if(cardRide)cardRide->add({r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma});
+    if(!cardRide)return;
+    eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma};
+    if(!awayFromTable && cardRide->buffering())cardRide->field(epoch,timetable,trip.place.id);
+    else cardRide->add(epoch);
 }
 // USB diagnostic: keep both test stops in a separate reader. Only the detached camera can change.
 bool previewAtlas(badge::Page& page){
