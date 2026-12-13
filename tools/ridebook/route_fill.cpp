@@ -18,6 +18,8 @@ struct Pattern {uint32_t shape,base,n;};
 struct Mark {uint32_t cm,flags;};
 struct Shape {uint32_t first,n,length;};
 struct Vertex {int32_t y,x;uint32_t cm;};
+struct Range {uint32_t first,n;};
+struct Limit {uint32_t end;uint16_t kmh;uint8_t cover,reserved;};
 #pragma pack(pop)
 static_assert(sizeof(Run)==20 && sizeof(Call)==20 && sizeof(Section)==16);
 void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
@@ -45,9 +47,9 @@ template<typename T> struct Append {
 };
 
 // Bound interpolation error at the original cumulative distance, including hairpins.
-std::vector<Vertex> simplify(const std::vector<Point>& points){
+std::vector<Vertex> simplify(const std::vector<Point>& points,std::vector<uint32_t>& cm){
     std::vector<Vertex> result;
-    std::vector<uint32_t> cm{0};double sum=0;
+    cm.push_back(0);double sum=0;
     for(size_t i=1;i<points.size();++i){
         sum+=100*std::max(.1f,distance(points[i-1],points[i]));
         check(sum<None,"route length overflow");cm.push_back(uint32_t(std::round(sum)));
@@ -81,6 +83,9 @@ struct Fill {
     Append<Mark> marks{"marks"};
     Append<Shape> shapes{"shapes"};
     Append<Vertex> vertices{"vertices"};
+    Append<Range> ranges{"ranges"};
+    Append<Limit> limits{"limits"};
+    unsigned maxSpans=0,withTunnel=0,withSpeed=0;
     using Key=std::tuple<uint32_t,uint32_t,unsigned>;
     std::map<Key,uint32_t> slices;
     struct Option {
@@ -95,11 +100,24 @@ struct Fill {
     std::map<std::pair<uint32_t,uint32_t>,uint32_t> pairs;
     unsigned alternatives=0,longRequests=0,distinct=0;
     Option add(const Path& path){
-        auto line=simplify(path.points);
+        std::vector<uint32_t> cm;
+        auto line=simplify(path.points,cm);
         if(line.size()>4097)return {};
         uint32_t len=line.back().cm;
         auto id=shapes.put({vertices.count,uint32_t(line.size()),len});
         for(auto v:line)vertices.put(v);
+        // Keep exact speed and portal boundaries before chord simplification.
+        // Store only posted limits. The router's defaults are search costs.
+        check(cm.size()==path.track.size()+1,"missing edge attributes");
+        unsigned first=limits.count;bool bore=false,posted=false;
+        for(unsigned i=0;i<path.track.size();++i){
+            auto a=path.track[i];
+            bore|=a.cover==2;posted|=a.limit!=0;
+            if(i+1<path.track.size() && a.cover==path.track[i+1].cover && a.limit==path.track[i+1].limit)continue;
+            limits.put({cm[i+1],a.limit,a.cover,0});
+        }
+        ranges.put({first,limits.count-first});maxSpans=std::max(maxSpans,limits.count-first);
+        withTunnel+=bore;withSpeed+=posted;
         return {id,len,path.freeSeconds};
     }
     Option alternate(const Site& start,const Site& end,unsigned pace,const Path& primary){
@@ -217,6 +235,8 @@ struct Fill {
                  <<",\"no_snap\":"<<counts[1]<<",\"disconnected\":"<<counts[2]<<",\"no_path\":"<<counts[3]
                  <<",\"detour\":"<<counts[4]<<",\"budget\":"<<counts[5]<<",\"too_long_requests\":"<<tooLong
                  <<",\"implausible\":"<<implausible<<",\"long_requests\":"<<longRequests
+                 <<",\"max_spans\":"<<maxSpans<<",\"with_tunnel\":"<<withTunnel<<",\"with_speed\":"<<withSpeed
+                 <<",\"routed_shapes\":"<<ranges.count<<",\"spans\":"<<limits.count
                  <<",\"distinct_requests\":"<<distinct<<",\"paired_legs\":"<<alternatives<<",\"sections\":"<<sections.count<<",\"vertices\":"<<vertices.count<<"}\n";
     }
 };

@@ -44,14 +44,25 @@ int main(int argc,char** argv){
         if(leg.paired() && !curves.alternative(route,leg,other))throw std::runtime_error("Bad alternate route");
         std::cout<<"{\"status\":\""<<status(s)<<"\",\"flags\":"<<unsigned(flags)<<",\"inferred\":"<<(leg.inferred()?"true":"false")<<",\"service\":"<<run.service<<",\"run_calls\":"<<run.count<<",\"length_cm\":"<<leg.lengthCm()
                  <<",\"other_cm\":"<<other.lengthCm()<<",\"short_prior\":"<<curves.shorterPrior()
-                 <<",\"header_and_leg_reads\":"<<headerReads<<",\"points\":[";
+                 <<",\"header_and_leg_reads\":"<<headerReads<<",\"spans\":[";
+        bool first=true;
+        if(s==PathStatus::Ok && !curves.profile(route,leg,[&](uint32_t cm,unsigned kmh,unsigned cover){
+            std::cout<<(first?"":",")<<"["<<cm<<","<<kmh<<","<<cover<<"]";first=false;
+        }))throw std::runtime_error("Bad track limits");
+        std::cout<<"],\"points\":[";
         int i=8;Call a{},b{};
+        // A geometry diagnostic: label the sampled distance fraction in
+        // service seconds. The badge uses RailFusion for train times.
+        auto fraction=[&](uint32_t cm){
+            if(b.arr<=a.dep)return std::string("null");
+            uint32_t len=leg.lengthCm();
+            return std::to_string(a.dep+(uint64_t(b.arr-a.dep)*cm+len/2)/len);
+        };
         if(s==PathStatus::Ok){if(!card.call(station,run,call,a)||!card.call(station,run,call+1,b))throw std::runtime_error("Bad call page");
             for(;i<argc && std::string_view(argv[i])!="--fix";++i){uint32_t bp=num(argv[i],10000),cm=uint32_t((uint64_t(leg.lengthCm())*bp+5000)/10000);
                 auto reads=curves.reads;CurvePosition p;if(curves.position(route,leg,cm,p)!=PathStatus::Ok)throw std::runtime_error("Bad curve vertex");
-                int64_t ref;bool timed=curves.referencePassageUtc(leg,a.dep,b.arr,cm,ref);
                 std::cout<<(i>8?",":"")<<"{\"bp\":"<<bp<<",\"lat_e6\":"<<p.latE6<<",\"lon_e6\":"<<p.lonE6<<",\"reference_service_s\":"
-                         <<(timed?std::to_string(ref):"null")<<",\"page_reads\":"<<curves.reads-reads<<"}";
+                         <<fraction(cm)<<",\"page_reads\":"<<curves.reads-reads<<"}";
             }
         }
         std::cout<<"],\"fixes\":[";
@@ -62,8 +73,7 @@ int main(int argc,char** argv){
                 if(state==FixStatus::Invalid)throw std::runtime_error("Invalid fix window or route page");
                 std::cout<<(comma?",":"")<<"{\"status\":\""<<status(state)<<"\",\"page_reads\":"<<curves.reads-reads;comma=true;
                 if(state==FixStatus::Ok){
-                    int64_t ref;bool timed=curves.referencePassageUtc(leg,a.dep,b.arr,fix.progressCm,ref);
-                    std::cout<<",\"progress_cm\":"<<fix.progressCm<<",\"lateral_m\":"<<fix.lateralMetres<<",\"reference_service_s\":"<<(timed?std::to_string(ref):"null");
+                    std::cout<<",\"progress_cm\":"<<fix.progressCm<<",\"lateral_m\":"<<fix.lateralMetres<<",\"reference_service_s\":"<<fraction(fix.progressCm);
                 }
                 std::cout<<"}";
             }

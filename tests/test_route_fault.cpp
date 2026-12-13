@@ -28,8 +28,8 @@ int main(int argc,char** argv){
         if(pg==fault && mode==1)dst[41]^=128;
         return true;
     };
-    RouteCard card,other;CurveLeg leg;CurvePosition p;uint8_t flags=0;int64_t utc;
-    Run run{100,1,0,0,4,0};constexpr int64_t t=2345678900;
+    RouteCard card,other;CurveLeg leg;CurvePosition p;uint8_t flags=0;
+    Run run{100,1,0,0,4,0};
     auto start=[&](){return card.open(read,file.size(),ed,sh);};
     auto query=[&](){
         auto s=card.leg(read,run,0,leg,flags);
@@ -45,12 +45,11 @@ int main(int argc,char** argv){
     assert(card.position(read,leg,40001,p)==PathStatus::OutsideLeg && !p.latE6 && !p.lonE6);
     LocatedFix fix;
     assert(card.locateFix(read,leg,{47002000,8000000},0,40000,40,fix)==FixStatus::Ok && fix.progressCm==20000);
-    assert(card.referencePassageUtc(leg,t,t+600,fix.progressCm,utc) && t+720-utc==420);
+    auto unknown=[](uint32_t cm,unsigned speed,unsigned cover){assert(cm==40000 && !speed && !cover);};
+    assert(!card.annotated() && card.profile(read,leg,unknown));
     assert(card.locateFix(read,leg,{47020000,8000000},0,40000,40,fix)==FixStatus::NoMatch && !fix.progressCm);
     assert(card.locateFix(read,leg,{47002000,8000000},21000,40000,40,fix)==FixStatus::AtWindowEdge && !fix.progressCm);
     assert(card.locateFix(read,leg,{47002000,8000000},20000,50000,40,fix)==FixStatus::Invalid);
-    assert(!card.referencePassageUtc(leg,t,t+600,40001,utc) && !utc);
-    assert(!card.referencePassageUtc(leg,t,t,100,utc) && !utc);
     CurveVertex retained[64];auto cached=leg;
     assert(card.retain(read,cached,retained));
     auto offline=[](uint32_t,uint8_t*){assert(false && "I/O on a retained leg");return false;};
@@ -63,11 +62,11 @@ int main(int argc,char** argv){
     }
     assert(other.open(read,file.size(),ed,sh));
     assert(other.position(read,leg,20000,p)==PathStatus::Invalid && !p.latE6 && !p.lonE6);
-    assert(!other.referencePassageUtc(leg,t,t+600,100,utc) && !utc);
+    assert(!other.profile(read,leg,unknown));
     card.remove();
     assert(card.position(offline,cached,0,p)==PathStatus::Invalid);
     assert(card.position(read,leg,20000,p)==PathStatus::Invalid && !p.latE6 && !p.lonE6);
-    assert(!card.referencePassageUtc(leg,t,t+600,100,utc) && !utc);
+    assert(!card.profile(read,leg,unknown));
     assert(card.locateFix(read,leg,{47002000,8000000},0,40000,40,fix)==FixStatus::Invalid);
     assert(start() && card.position(read,leg,0,p)==PathStatus::Invalid);
     assert(card.leg(read,run,3,leg,flags)==PathStatus::OutsideLeg);

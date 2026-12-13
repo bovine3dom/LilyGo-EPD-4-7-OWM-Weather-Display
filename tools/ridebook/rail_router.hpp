@@ -34,7 +34,9 @@ struct Site {
     Point centre{};
 };
 struct Path {
+    struct Track {uint16_t limit;uint8_t cover;};
     std::vector<Point> points;
+    std::vector<Track> track;
     float length=0,tunnel=0,fast=0,firstError=0,lastError=0;
     float freeSeconds=0;
 };
@@ -228,6 +230,7 @@ public:
         for(auto i=last;i!=None;i=best[i].prev){
             auto& e=arcs[i];path.points.push_back(nodes[e.to].p);path.length+=e.metres;
             path.freeSeconds+=e.metres*3.6f/speed(e);
+            path.track.push_back({e.speed,uint8_t(e.kind&8?2:1)});
             if(e.kind&8)path.tunnel+=e.metres;
             if(e.use==3 || e.speed>=200)path.fast+=e.metres;
             if(best[i].prev==None){
@@ -236,6 +239,7 @@ public:
             }
         }
         std::reverse(path.points.begin(),path.points.end());
+        std::reverse(path.track.begin(),path.track.end());
         return path.length>maxLength || path.length<30?Status::Detour:Status::Routed;
     }
 };

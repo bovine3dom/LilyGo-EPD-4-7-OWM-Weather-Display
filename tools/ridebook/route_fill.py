@@ -91,8 +91,11 @@ def bake(times, original, track, spool, speeds, router, work, short_prior=.60):
         raise ValueError('use a shorter-route prior from .01 to .99')
     info += struct.pack('<4sI', b'ALT1', round(short_prior*10000))
     output = work/'curves.rgp'
-    sizes = curves.pages(output, edition.hex(), sha.hex(), error//100, radius, gap,
-                         list(zip(FORMATS, (work/k for k in TABLES))), info)
+    tables = list(zip(FORMATS, (work/k for k in TABLES)))
+    if result['routed_shapes'] + counts[3] != (work/'shapes').stat().st_size // curves.SHAPE.size:
+        raise ValueError('missing directed track attributes')
+    tables.extend([(struct.Struct('<II'), work/'ranges'), (struct.Struct('<IHBB'), work/'limits')])
+    sizes = curves.pages(output, edition.hex(), sha.hex(), error//100, radius, gap, tables, info)
     return dict(**result, legs=total, publisher_shapes=counts[3], tables=sizes, short_prior=round(short_prior,4),
                 track_sha256=card.digest(track), speed_sha256=card.digest(speeds),
                 source_sha256=meta['source_sha256'], attribution=meta['attribution'],

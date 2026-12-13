@@ -37,7 +37,9 @@ int main(){
     auto a=split.at(0),b=split.at(3);
     assert(split.graph.route(a,b,90,path)==Status::Routed && path.points.at(1).y==0);
     assert(split.graph.route(a,b,220,path)==Status::Routed && path.points.at(1).y==600);
+    assert(path.track.size()==2 && path.track[0].limit==260 && path.track[1].cover==1);
     assert(split.graph.route(b,a,220,path)==Status::Routed && path.points.at(1).y==0);
+    assert(path.track[0].limit==90);
     assert(split.graph.route({},a,220,path)==Status::NoSnap);
     // Opposite bores on the same railway stay one hypothesis. The inland line
     // separates for several kilometres and can satisfy the same running time.

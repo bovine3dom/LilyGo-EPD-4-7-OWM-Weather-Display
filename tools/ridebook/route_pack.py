@@ -60,7 +60,7 @@ def flags_for(points,stops,ys,xs,ds,bad,radius):
     return cms,result+[0]
 
 def pages(output,edition,station,error,radius,gap,tables,extension=b''):
-    h=bytearray(PAGE);HEAD.pack_into(h,0,b'RGP1',1,5,bytes.fromhex(edition),bytes.fromhex(station),error*100,radius,gap)
+    h=bytearray(PAGE);HEAD.pack_into(h,0,b'RGP1',1,len(tables),bytes.fromhex(edition),bytes.fromhex(station),error*100,radius,gap)
     layout=[];page=1
     for i,(fmt,path) in enumerate(tables):
         size=path.stat().st_size;cap=PAYLOAD//fmt.size;n,rem=divmod(size,fmt.size)
