@@ -36,13 +36,13 @@ def compress(directory):
             if plain is not None:
                 if len(b)<len(plain):packed='D'+packed[1:]
                 else:b=plain
-            if original=='VERT':
-                # Adjacent vertex deltas have similar high bytes. Group each byte column
-                # in 128-record blocks so the decoder needs only 1 KiB of scratch space.
-                if len(delta)%stride:raise ValueError('vertex size')
-                cols=b''.join(delta[i+j:i+1024:stride] for i in range(0,len(delta),1024) for j in range(stride))
+                # Group similar delta bytes in columns. A block holds
+                # 128 vertices or 113 edges and fits in 1 KiB of scratch.
+                if len(delta)%stride:raise ValueError('graph record size')
+                block=1024-1024%stride
+                cols=b''.join(delta[i+j:i+block:stride] for i in range(0,len(delta),block) for j in range(stride))
                 columns=zlib.compress(cols,9)
-                if len(columns)<len(b):b=columns;packed='CVRT'
+                if len(columns)<len(b):b=columns;packed='C'+packed[1:]
         else:b=zlib.compress(raw,9)
         parts[packed]=struct.pack('<I',len(raw))+b
     # Preserve the timestamp on incremental builds.

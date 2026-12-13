@@ -67,9 +67,9 @@ class Book {
         unsigned n=val<uint32_t>(p.p);if(!n || n>limit)return {};auto b=static_cast<uint8_t*>(ps_malloc(n));
         if(!b || tinfl_decompress_mem_to_mem(b,n,p.p+4,p.len-4,TINFL_FLAG_PARSE_ZLIB_HEADER)!=n){free(b);return {};}
         if(compressed[0]=='C'){
-            // CVRT stores byte columns in blocks of 128 vertices, including a short final block.
-            constexpr unsigned block=1024;
-            if(!delta || n%delta || block%delta){free(b);return {};}
+            // The final column block can contain fewer complete records.
+            if(!delta || delta>1024 || n%delta){free(b);return {};}
+            const unsigned block=1024-1024%delta;
             auto scratch=static_cast<uint8_t*>(ps_malloc(block));
             if(!scratch){free(b);return {};}
             for(unsigned base=0;base<n;base+=block){
@@ -99,7 +99,9 @@ public:
         vert=lookup("VERT","CVRT",700000,8);
         if(!vert.p)vert=lookup("VERT","DVRT",700000,8);
         if(!vert.p)vert=lookup("VERT","ZVRT",700000);
-        edges=lookup("EDGE","DEDG",800000,9);if(!edges.p)edges=lookup("EDGE","ZEDG",800000);
+        edges=lookup("EDGE","CEDG",800000,9);
+        if(!edges.p)edges=lookup("EDGE","DEDG",800000,9);
+        if(!edges.p)edges=lookup("EDGE","ZEDG",800000);
         bins=lookup("BINS","DBNS",100000,12);refs=lookup("EIDS","DIDS",500000,4);if(!refs.p)refs=lookup("EIDS","ZIDS",500000);proj=section("PROJ");
         route=lookup("PATH","DPTH",150000,12);pages=section("PRT2");images=section("IMGS");font=section("FONT");demo=section("DEMO");ridx=lookup("RIDX","DRIX",150000,8);
         size_t n=vert.len/8,m=edges.len/9;
