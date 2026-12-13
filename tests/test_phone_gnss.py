@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import ROW, FIELDS, Reading
 from replay_flight import train_segments
 from utc_windows import instant
-from phone_gnss import compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS
+from phone_gnss import compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS, forecast_by_age
 
 CLOCK = dict(timeNs=10000007, fullBiasNs=-2400 * WEEK_NS, biasNs=.25,
              discontinuities=0, leapS=18, elapsedNs=4000000000)
@@ -188,6 +188,32 @@ class Sidecar(unittest.TestCase):
         self.assertEqual(result['separation_grid_m']['both_fixes']['median'], 14)
         marker = result['separation_grid_m']['marker_during_badge_loss']
         self.assertEqual((marker['median'], marker['n']), (5, 1))
+
+    def test_recorded_uncertainty_after_a_pick(self):
+        def marker(t, **changes):
+            row = dict(flags=33, run=58, x_m=300, y_m=-400, spread_m=60, age_ms=2**32-1)
+            row.update(changes)
+            return slot(t, **row)
+        choose = slot(100, 4, run=58, flags=1)
+        data = (choose + marker(110) + marker(110, kind=11, spread_m=780)
+                + marker(400, spread_m=400) + marker(700, flags=161, spread_m=0)
+                + marker(710, run=86) + marker(720, utc=740) + marker(750, age_ms=2500)
+                + slot(751, 5) + marker(760))
+        fix = dict(lon=9., lat=47.1, accuracyM=10)
+        fixes = {1000*t+500: fix for t in (110, 400, 700, 710, 740, 750, 760)}
+        report = forecast_by_age(data, fixes)
+        p = report['since_pick']
+        self.assertEqual(list(p['running']), ['<1 min', '5 to <10 min'])
+        self.assertEqual(p['running']['<1 min']['predicted_spread_m'], dict(n=1, median=60, p95=60))
+        self.assertEqual(p['running']['5 to <10 min']['separation_grid_m']['median'], 500)
+        self.assertEqual(p['platform']['10 to <20 min']['predicted_spread_m']['median'], 0)
+        self.assertEqual(report['since_fix']['running']['<1 min']['separation_grid_m']['n'], 1)
+        # Exclude an entire walking interval and all forecasts that straddle it.
+        cut = forecast_by_age(data, fixes, [(110000, 399000)])
+        self.assertEqual(set(cut), {'since_fix'})
+        self.assertFalse(forecast_by_age(data, {110500: dict(fix, accuracyM=40)}))
+        self.assertFalse(forecast_by_age(choose + bytes(ROW.size) + marker(110), fixes))
+        self.assertFalse(forecast_by_age(choose + marker(110, boot=4), fixes))
 
     def test_boundaries_and_wrap(self):
         a, b = slot(100), slot(110)

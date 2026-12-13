@@ -3,7 +3,7 @@
 """Check a Rail Sidecar session. Compare raw timing and fixes during dated LilyGO outages."""
 import argparse
 from bisect import bisect_left
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from math import hypot
 import os
@@ -14,7 +14,7 @@ import zlib
 from card_ride import collect
 from decode_flight import slots
 from utc_windows import excluded, parse_with_windows
-from flight_report import adjacent, stats, xy
+from flight_report import U32, adjacent, elapsed, stats, xy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'field_atlas'))
 from corridor import xy as project
 
@@ -183,6 +183,59 @@ def nearest(times, t):
     return min(times[max(0, i-1):i+1], key=lambda v: abs(t - v), default=None)
 
 
+def forecast_by_age(data, fixes, windows=()):
+    """Compare the recorded marker and spread with a separate receiver, once per second."""
+    times = sorted(t for t, f in fixes.items() if not excluded(windows, t) and 0 < f.get('accuracyM', 0) <= 25)
+    if not times:
+        return {}
+    picked = None
+    samples = defaultdict(list)
+    used, seen = set(), set()
+    for r in slots(data):
+        if r is None or r.kind in (3, 5, 12, 13) or (picked and r.boot != picked.boot):
+            picked = None
+        if r is None:
+            continue
+        if r.kind == 4:
+            picked = r if r.flags & 1 and r.utc and not excluded(windows, r.utc*1000) else None
+            continue
+        if (r.kind not in (2, 11) or not r.utc or not (r.flags & 32) or not xy(r)
+                or r.spread_m == 65535 or r.utc in seen):
+            continue
+        # The snapshot time is truncated to a whole second. An application
+        # selection fixes identity; older records omit the exact input button.
+        t = r.utc*1000 + 500
+        if excluded(windows, t):
+            continue
+        age, source = r.age_ms, 'since_fix'
+        if picked and (r.flags & 1) and (picked.line, picked.run, picked.date) == (r.line, r.run, r.date):
+            dt = elapsed(picked, r)
+            if dt <= age and abs(dt - 1000*(r.utc - picked.utc)) <= 2000:
+                age, source = dt, 'since_pick'
+        if age == U32:
+            continue
+        stamp = nearest(times, t)
+        if stamp in used or abs(stamp - t) > 750:
+            continue
+        # A break splits an episode even when neither endpoint lies in it.
+        if any(end > min(t-age-500, stamp) and start <= max(t, stamp) for start, end in windows):
+            continue
+        f = fixes[stamp]
+        x, y = project(f['lon'], f['lat'])
+        bucket = sum(age >= s*1000 for s in (60, 300, 600, 1200, 2400))
+        state = 'platform' if r.flags & 128 else 'running'
+        samples[source, state, bucket].append((hypot(r.x_m-x, r.y_m-y), r.spread_m, f['accuracyM']))
+        used.add(stamp)
+        seen.add(r.utc)
+    result = {}
+    ranges = ('<1 min', '1 to <5 min', '5 to <10 min', '10 to <20 min', '20 to <40 min', '40 min or more')
+    for (source, state, k), pairs in sorted(samples.items()):
+        error, width, accuracy = zip(*pairs)
+        result.setdefault(source, {}).setdefault(state, {})[ranges[k]] = dict(
+            separation_grid_m=stats(error), predicted_spread_m=stats(width), phone_accuracy_m=stats(accuracy))
+    return result
+
+
 def compare(data, fixes, raw_times, pair_times, windows=()):
     """Compare whole UTC seconds strictly inside adjacent zero-quality radio samples."""
     previous = None
@@ -238,6 +291,7 @@ def compare(data, fixes, raw_times, pair_times, windows=()):
                 phone_fix_s=covered(fix_times),
                 phone_raw_s=covered(raw_times), gps_l1_pair_s=covered(pair_times),
                 gps_l1_pair_without_nearby_phone_fix_s=covered(no_fix),
+                forecast_by_age=forecast_by_age(data, fixes, windows),
                 separation_grid_m={k: stats(v) for k, v in offsets.items()})
 
 
