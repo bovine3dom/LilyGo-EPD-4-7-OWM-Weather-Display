@@ -210,12 +210,13 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     }
     end();auto starts=mounts;unsigned previous=0;
     auto offline=[](uint32_t,uint8_t*){assert(false);return false;};
+    std::vector<uint32_t> checkpoints;
     for(auto waypoint:via){
         sd::LocatedFix p;
         auto found=pc.locateFix(offline,leg,waypoint,0,len,350,p);
         if(found!=sd::FixStatus::Ok)printf("Missed corridor %s at %d,%d: %u\n",t.label,waypoint.latE6,waypoint.lonE6,unsigned(found));
         assert(found==sd::FixStatus::Ok && p.progressCm>previous);
-        previous=p.progressCm;
+        previous=p.progressCm;checkpoints.push_back(previous);
     }
     int64_t seconds=t.next.utc-t.departure;assert(seconds>0);
     if(leg.paired()){
@@ -241,6 +242,18 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
         assert(law.n==2 && fabsf(law.paths[0].mass-std::max(prior,1-prior))<.001f);
         assert(field::norm(marker.axes.at(0,law.paths[0].chain).p-marker.pose.p)<.1f);
         printf("Shared %s: %.3f / %.3f at 30 s, card offline\n",t.label,law.paths[0].mass,law.paths[1].mass);
+        // Sample both map axes until the tracks separate. Repeated
+        // rendering during this gap must preserve the branch weights.
+        float widest=0;
+        for(int64_t age=60;age<seconds-shared;age+=60){
+            MapEstimate gap;
+            assert(binding::cardPosition(gap,law,1000+1000*age,1000) && law.n==2);
+            auto first=gap.axes.at(0,law.paths[0].chain),second=gap.axes.at(1,law.paths[1].chain);
+            widest=std::max(widest,field::norm(first.p-second.p));
+            assert(field::norm(first.p-gap.pose.p)<.1f && trial.primaryWeight()==prior);
+        }
+        assert(widest>900 && mounts==starts);
+        printf("Split %s: %.1f km maximum separation, unchanged weights\n",t.label,widest*.001);
         // Continue on a section that only the second path can explain.
         // Neither receiver epoch can read the card. A repeated lookup keeps the odds.
         int64_t dt=shared+30;
@@ -289,6 +302,34 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     assert(coast.travel>100 && arrived.mean.v==0 && arrived.mean.state==field::Stale);
     assert(fabsf(arrived.origin.s-len*.01f)<1 && mounts==starts);
     if(seconds>900)assert(coast.mean.v>0 && coast.travel>1000);
+    // Follow 9015 from the last French checkpoint to the first British
+    // checkpoint. Exercise the real map estimator for every missing second.
+    if(!strcmp(t.label,"9015")){
+        assert(checkpoints.size()==5);
+        auto entry=checkpoints[2],exit=checkpoints[3];
+        auto elapsed=seconds*entry/len;
+        assert(exit>entry+4800000 && exit<entry+8000000);
+        for(int j=0;j<2;++j){
+            sd::CurvePosition xy;
+            assert(pc.position(offline,leg,entry-4400*(1-j),xy)==sd::PathStatus::Ok);
+            passage.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),
+                              t.departure+elapsed+300+j,unsigned(4000+1000*j),158.4f,8});
+        }
+        assert(passage.follows(5000));
+        ridebook::PositionDensity law;
+        float last=entry*.01f;int age=0;
+        for(age=4;age<2000;++age){
+            MapEstimate marker;
+            assert(marker.network(law,passage,age,"card-route",{},INFINITY));
+            auto at=marker.axes.origin[0].s;
+            assert(at>last && marker.pose.v>0 && marker.visible() && law.n);
+            assert(field::norm(marker.axes.at(0,law.paths[0].chain).p-marker.pose.p)<.1f);
+            last=at;
+            if(at>=exit*.01f)break;
+        }
+        assert(age>600 && age<2000 && mounts==starts);
+        printf("Channel: %.1f km, %d s simulated gap, zero SD starts\n",(exit-entry)*.00001,age);
+    }
     printf("Inferred: %s %s -> %s, %.1f km, %zu corridor checks, +5 min, zero further reads\n",
            t.label,t.here.name,t.next.name,len*.00001,via.size());
 }
