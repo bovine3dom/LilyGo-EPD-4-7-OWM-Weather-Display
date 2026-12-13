@@ -227,7 +227,9 @@ public:
         e.axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
             return static_cast<const CardPassage*>(ctx)->trace(a,s,reached);};
         static_assert(field::BeamSize>=4); // pinned run: two phases on each of two paths
-        for(unsigned j=0;j<d.n;++j)e.axes.origin[j]={int(k),1,0};
+        for(unsigned j=0;j<d.n;++j){
+            e.axes.origin[j]={int(k),1,0};e.axes.cover[j]=&b.profile.portals();
+        }
         if(count==2){
             auto other=paths[k^1].query(now);
             if(other.valid()){
@@ -236,6 +238,7 @@ public:
                 for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=w/d.total;
                 for(unsigned j=0;j<alt.n;++j){
                     e.axes.origin[d.n]={int(k^1),1,0};
+                    e.axes.cover[d.n]=&paths[k^1].profile.portals();
                     d.paths[d.n]=alt.paths[j];d.paths[d.n++].mass*=(1-w)/alt.total;
                 }
                 d.total=1;d.partial|=alt.partial;

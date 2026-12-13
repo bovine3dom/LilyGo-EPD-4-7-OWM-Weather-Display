@@ -2,6 +2,7 @@
 // Replay the production estimator and map placer on the same dated IR26 run.
 #include "../firmware/atlas_pro/src/field_trips.h"
 #include "../firmware/atlas_pro/src/swiss_map.h"
+#include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/fusion_log.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
 #include "../tools/ridebook/rail_radio.hpp"
@@ -255,6 +256,71 @@ static void labels(Book& book,const SwissGraph& g,Timetable& tt,RunKey k,const R
     }
     std::puts("Guessed and pinned IR26: Airolo takes the first slot at close, terrain and country scales; control and footer bounds clear.");
 }
+// The IC follows the existing direct line. A probability band can span
+// the portal on both sides. Only its centre rail changes under cover.
+static void tunnels(Book& book,const SwissGraph& g,FieldTrips& fields,const RailPortals& map,const char* dest){
+    int line=-1;for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Giovi")line=i;
+    assert(line>=0);
+    Timetable tt;assert(fields.open(line,tt,nullptr,0));
+    int train=0;while(*tt.label(train) && strcmp(tt.label(train),"IC 641"))++train;
+    auto q=tt.plan({train,20261213});
+    unsigned leg=0;while(leg<q.n && strcmp(tt.name(q.stop(leg).id),"Voghera"))++leg;
+    assert(leg+1<q.n && q.direction()==1);
+    auto run=q.profile(leg);
+    unsigned found=0;
+    for(unsigned i=0;i<map.count(line);++i){
+        auto t=map.span(line,i);
+        if(t.kind!=RailPortals::Bore || t.lo<108000 || t.lo>115000)continue;
+        float len=t.hi-t.lo;assert(len>700);
+        printf("Giovi: %.0f..%.0f m, %.0f..%.0f s from scheduled departure at Voghera.\n",
+               t.lo,t.hi,run.timeTo(t.lo-q.stop(leg).chain),run.timeTo(t.hi-q.stop(leg).chain));
+        ++found;
+    }
+    assert(found==3);
+    auto gate=map.at(line,113000);
+    assert(gate.kind==RailPortals::Bore && gate.hi-gate.lo>700 && gate.hi-gate.lo<800);
+    auto project=[&](float s){return fields.pose(line,s,1,25,field::Coasting);};
+    auto centre=project(gate.lo);auto page=followPage(centre,project(gate.lo+250).p,false,nullptr);
+    std::vector<uint8_t> clean(field::Plane),plain(field::Plane),ink(field::Plane),frame(field::Plane);
+    CardInk c{clean.data(),{}};const char* font[]={"FONT","F024","F032"},*ext[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;++i)c.faces[i]={book.diagnostic(font[i]).p,book.diagnostic(ext[i]).p};
+    for(float scale:{2.f,4.f}){
+        page.scale=scale;page.x=lroundf(centre.p.x);page.y=lroundf(centre.p.y);
+        LabelFrames labels;ServiceLabels service{&tt,q,int(leg+1)};service.protect=&labels;
+        assert(drawSwiss(g,c,page,false,false,nullptr,nullptr,nullptr,service).lines);
+        PositionDensity d;d.add({},gate.lo+150,525,1,false);
+        MapAxes axes;axes.cover[0]=&map;axes.line=line;
+        auto draw=[&](uint8_t* out,const MapAxes* paths){
+            return drawRibbon(out,c.fb,page,labels,false,MapRows-TripRows,d,fields.length(line),project,paths);
+        };
+        auto strokes=draw(plain.data(),nullptr);
+        assert(strokes>200 && draw(ink.data(),&axes)==strokes);
+        int gaps=0,solid=0;
+        for(int j=-195;j<195;++j){
+            float s=gate.lo+j*scale;
+            auto p=page.pixel(project(s).p);int x=lroundf(p.x),y=lroundf(p.y);
+            if(x<0 || x>=540 || y<40 || y>=MapRows-TripRows-8)continue;
+            int k=(539-x)*field::Stride+y/8,bit=128>>(y%8);
+            if(!(plain[k]&bit))continue;
+            if(map.at(line,s).kind==RailPortals::Bore){
+                if(ink[k]&bit)++solid;else ++gaps;
+            }else if(std::fabs(s-gate.lo)>10)assert(ink[k]&bit);
+        }
+        assert(gaps>20 && solid>40);
+        for(unsigned j=0;j<labels.n;++j){
+            auto r=labels.rects[j];
+            for(int x=r.x;x<r.x+r.w;++x)for(int y=r.y;y<r.y+r.h;++y){
+                int k=(539-x)*field::Stride+y/8;assert(clean[k]==ink[k]);
+            }
+        }
+        if(scale==2)for(bool covered:{false,true}){
+            field::Marker tip(covered?ink.data():plain.data(),frame.data(),MapRows-TripRows,540);
+            auto train=project(d.median());auto xy=page.pixel(train.p);
+            tip.move(lroundf(xy.y),539-lroundf(xy.x),field::headingFor(page.panelDir(train.d)),true);
+            preview::save(frame.data(),dest,covered?"giovi-band":"giovi-solid");
+        }
+    }
+}
 int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;assert(book.begin());
     auto travel=bytes(argv[1]),swiss=bytes(argv[2]),index=bytes(argv[3]);FieldTrips fields;SwissGraph graph;
     assert(fields.begin(travel.data(),travel.size()) && graph.begin(swiss.data(),swiss.size()));RailPortals portals;
@@ -268,6 +334,7 @@ int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;a
                 assert(fields.loadLimits(sheet.data(),sheet.size(),record_crc(travel.data(),travel.size()),book.diagnostic("PATH")));
                 assert(fields.open(i,tt,nullptr,0));q=tt.plan(key);assert(q.limits);
                 storageParity(tt,key,q,n,portals,i);passage(tt,key,q,n,portals,i);
-                labels(book,graph,tt,key,q,n,argv[4],app);return 0;}}}
+                labels(book,graph,tt,key,q,n,argv[4],app);
+                tunnels(book,graph,fields,portals,argv[4]);return 0;}}}
     return 1;
 }

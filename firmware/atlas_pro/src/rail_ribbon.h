@@ -56,22 +56,29 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     if(!(peak>0))return 0;
     CardInk c{dst,{}};SheetInk ink{c};
     unsigned strokes=0,n=0;
-    struct Slice {field::V xy,v;int width;} slices[96];
+    struct Slice {field::V xy,v;int16_t width;bool gap;} slices[96];
     // Paint each colour across successive slices. A white margin on one cross
     // section must stay outside the black fill of its neighbours.
     auto flush=[&](){
         for(unsigned pass=0;pass<4;++pass)for(unsigned j=0;j<n;++j){
-            auto& x=slices[j];int half=pass==0?x.width+5:pass==1?x.width+3:pass==2?3:1;
+            auto& x=slices[j];
+            if(pass==3 && x.gap)continue;
+            int half=pass==0?x.width+5:pass==1?x.width+3:pass==2?3:1;
             auto arm=x.v*float(half);
             ink.segment(x.xy-arm,x.xy+arm,3,0,pass&1);
         }
         n=0;
     };
-    auto slice=[&](field::Pose pose,field::V z,float mass){
+    auto slice=[&](field::Pose pose,field::V z,float mass,unsigned path,float s){
         int width=ribbonWidth(mass/peak);
         if(width<=0 || z.x< -30 || z.x>570 || z.y< -30 || z.y>rows+30)return;
         field::V v{pose.d.x*page.ux+pose.d.y*page.uy,pose.d.x*page.uy-pose.d.y*page.ux};
-        slices[n++]={z,v,width};if(n==96)flush();
+        // Keep both probability flanks continuous. Break only the
+        // centre rail under cover. Anchor the dashes to track distance
+        // so that a moving posterior cannot slide them along the map.
+        bool gap=axes && axes->cover[path] && (int(s/pixel)&15)>=9 &&
+            axes->cover[path]->at(axes->line,s).kind==ridebook::RailPortals::Bore;
+        slices[n++]={z,v,int16_t(width),gap};if(n==96)flush();
         ++strokes;
     };
     if(graph){
@@ -81,7 +88,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             for(int j=0;j<=steps;++j){
                 float s=p.low+extent*(float(j)/steps);
                 auto pose=axes->at(i,s);
-                slice(pose,page.pixel(pose.p),branchMass(i,s));
+                slice(pose,page.pixel(pose.p),branchMass(i,s),i,s);
             }
         }
     }else if(foot){
@@ -124,7 +131,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             auto pose=project(s);auto z=page.pixel(pose.p);
             float outside=std::max(fabsf(z.x-270)-270,fabsf(z.y-rows*.5f)-rows*.5f);
             if(outside>30){s+=(outside-26)*page.scale*.85f;continue;}
-            slice(pose,z,railMass(s));
+            slice(pose,z,railMass(s),0,s);
         }
         left=b;
     }

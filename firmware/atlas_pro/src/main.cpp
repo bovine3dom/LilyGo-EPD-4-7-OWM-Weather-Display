@@ -246,7 +246,10 @@ MapEstimate positionAt(uint32_t now){
     if((!onCard || trip.selected.run>=0 || fromCall) &&
        (bound || fromCall || (!seat.atStation() && !seat.independent() && (line>=0 || !netTrack)))){
         auto q=railFusion.query(timetable,trip,anchor,now);
-        if(e.service(q.estimate,q.density,bound,fresh && (bound || (live.s>=0 && live.lateral2<=400*400)),gap,project))return e;
+        if(e.service(q.estimate,q.density,bound,fresh && (bound || (live.s>=0 && live.lateral2<=400*400)),gap,project)){
+            e.axes.cover[0]=&portals;e.axes.line=line;
+            return e;
+        }
     }
     if(!hasFix || fromCall)return e;
     // The unused service posterior stays in RailFusion. Use the existing
