@@ -10,5 +10,6 @@ struct MockSPI {
     void end(){assert(active);active=false;}
 };
 inline MockSPI SPI;
+inline void delay(unsigned){assert(!SPI.active);}
 inline void digitalWrite(int,int){}
 inline void pinMode(int,int){}

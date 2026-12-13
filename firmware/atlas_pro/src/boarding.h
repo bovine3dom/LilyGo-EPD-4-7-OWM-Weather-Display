@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "boarding_index.h"
+#include "station_name.h"
 #include "through_ride.h"
 #include <cstdio>
 #include <climits>
@@ -11,30 +12,6 @@
 namespace badge::boarding {
 constexpr unsigned Count=sizeof(Site)/sizeof(*Site);
 static_assert(Count==sizeof(Sections)/sizeof(*Sections));
-// The field names use Latin-1. The keyboard supplies plain, lower-case searches.
-// Preserve the station rank inside a match class. An exact Giswil search
-// must put it ahead of a more frequent Hergiswil service.
-inline unsigned matchClass(const char* name,const char* query){
-    if(!*query)return 1;
-    unsigned best=0;
-    for(bool spaces:{false,true}){
-        char folded[66];
-        unsigned out=0;
-        for(const unsigned char* s=(const unsigned char*)name;*s && out<63;++s){
-            unsigned c=*s;
-            if(c>=192){const char* latin="aaaaaaaceeeeiiiidnoooooxouuuuypsaaaaaaaceeeeiiiidnoooooxouuuuypy";
-                if(c==223)folded[out++]='s';
-                c=latin[c-192];}
-            if(c>='A' && c<='Z')c+='a'-'A';
-            if((c>='a' && c<='z') || (c>='0' && c<='9') || c==' ')folded[out++]=char(c);
-            else if(spaces)folded[out++]=' ';
-        }
-        folded[out]=0;
-        if(!std::strcmp(folded,query))return 3;
-        if(auto at=std::strstr(folded,query))best=std::max(best,at==folded?2u:1u);
-    }
-    return best;
-}
 using Relation=ridebook::Relation;
 using Choice=ridebook::StationHint;
 struct Departure:Choice {
@@ -125,10 +102,7 @@ class Directory {
                 while(target<p.n && (p.flags(target)&2))++target;
                 if(target==p.n)continue;
                 int64_t startTime=p.dep(board),limit=here?stamp:p.arr(target);
-                if(!here && limit<=startTime)continue;
-                // Here also permits waiting for a future train. Previous and
-                // Next put the rider between the same two passenger calls.
-                auto window=ridebook::DelayBand::choose(delay,int(now-limit),here?INT_MAX:int(now-startTime)+1);
+                auto window=boardingWindow(delay,now,here,startTime,limit);
                 if(!window.valid())continue;
                 unsigned last=board;
                 for(unsigned j=next?i:i+1;j<p.n;++j){

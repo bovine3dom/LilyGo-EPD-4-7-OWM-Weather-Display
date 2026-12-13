@@ -66,7 +66,7 @@ private:
     int64_t last=0;
     unsigned preferred()const{
         if(count<2)return 0;
-        if(!paths[0].anchor.fix.utc || !paths[1].anchor.fix.utc)return paths[1].anchor.fix.utc!=0;
+        if(bool(paths[0].anchor.fix.utc)!=bool(paths[1].anchor.fix.utc))return paths[1].anchor.fix.utc!=0;
         return odds.primary()<.5f;
     }
     bool covers(const CardTrain& t)const{
@@ -169,6 +169,16 @@ public:
         }
         count=branches;n=length;
     }
+    // A station observation sets the service clock, never a receiver fix.
+    bool seed(ridebook::StationHint h){
+        if(!count || !h.utcMs || h.call>=n || !h.delay.valid())return false;
+        h.line=0;h.board=0;h.end=n-1;h.lag=h.delay.quantile(.5f);
+        for(unsigned i=0;i<count;++i){
+            auto& b=paths[i];h.key=b.trip.selected;
+            b.trip.pin(h.key,h);b.fusion.reset();
+        }
+        return true;
+    }
     void observe(const sd::ReceiverEpoch& fix){
         if(!count || fix.utc<=last || fix.utc>UINT32_MAX || !(fix.sigmaM>=0 && fix.sigmaM<=60) ||
            !paths[0].tt.covers(uint32_t(fix.utc)) || fix.lat< -9000000 || fix.lat>9000000 ||
@@ -183,13 +193,14 @@ public:
         int gain[2]={};
         for(unsigned i=0;i<count;++i){
             auto& b=paths[i];auto& joint=b.trip.joint;
-            if(!b.anchor.fix.utc || !b.profile.portals().count(0))continue;
+            if((!b.anchor.fix.utc && !b.trip.fromCall()) || !b.profile.portals().count(0))continue;
             auto before=joint.find(b.trip.selected);
             int old=before && joint.fix==b.anchor.fix.utc?before->gain:0;
             ridebook::RailFusion::condition(b.tt,b.trip,b.anchor,now,rf,b.profile.portals());
             if(auto p=joint.find(b.trip.selected))gain[i]=p->gain-old;
         }
-        if(count==2 && paths[0].anchor.fix.utc && paths[1].anchor.fix.utc)
+        if(count==2 && ((paths[0].anchor.fix.utc && paths[1].anchor.fix.utc) ||
+                        (paths[0].trip.fromCall() && paths[1].trip.fromCall())))
             odds.updateLogOdds((gain[0]-gain[1])/600.f);
     }
     field::Pose trace(field::Axis axis,float shift,float* reached=nullptr)const{
@@ -221,7 +232,7 @@ public:
         auto project=[&](float s,int,float v,field::State state){
             auto pose=trace({int(k),1,0},s);pose.v=v;pose.state=state;return pose;
         };
-        e.service(q.estimate,&d,true,now-b.anchor.at<=3000,true,project);
+        e.service(q.estimate,&d,true,b.anchor.fix.utc && now-b.anchor.at<=3000,true,project);
         if(!e.visible())return false;
         e.source="card-route";
         e.axes.graph=this;

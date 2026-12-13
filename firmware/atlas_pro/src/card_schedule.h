@@ -51,11 +51,13 @@ class RideLookup {
     sd::StationCard::Area area;
     sd::Answer answer;
     const uint8_t* entry(unsigned k)const{return directory+48+96*k;}
+public:
     static bool matches(const uint8_t* digest,const ObjectRef& ref){
         constexpr char hex[]="0123456789abcdef";
         for(int i=0;i<32;++i)if(hex[digest[i]>>4]!=ref.hash[2*i] || hex[digest[i]&15]!=ref.hash[2*i+1])return false;
         return true;
     }
+private:
     bool covers(unsigned k,const sd::Observation& o)const{
         auto r=entry(k);return o.lon>=val<int32_t>(r+76) && o.lat>=val<int32_t>(r+80) &&
             o.lon<=val<int32_t>(r+84) && o.lat<=val<int32_t>(r+88);
@@ -101,10 +103,7 @@ class RideLookup {
         sd::Run run;sd::Call c;char name[96];
         if(!card.run(*this,key.run,run) || !card.call(*this,run,m.at.seq,c) || c.flags>=16 || c.flags==5 ||
            !card.word(*this,c.word,name) || !stop(c,zero+c.arr,out.here))return false;
-        // Some feeds prefix the public number with two codes. The picker already shows both endpoints.
-        const char* arrow=strstr(name," -> ");
-        const char* suffix=arrow && arrow[4]?strchr(arrow+4,' '):nullptr;
-        trainName(suffix && strpbrk(suffix,"0123456789")?suffix+1:name,out.label);
+        label(name,out.label);
         out.run=run;int64_t departure=zero+c.dep;
         if(!card.call(*this,run,0,c) || !stop(c,zero+c.dep,out.from) ||
            !card.call(*this,run,run.count-1,c) || !stop(c,zero+c.arr,out.to))return false;
@@ -142,6 +141,32 @@ public:
         if(pages!=sd::le32(directory+8) || uint64_t(pages)*Page!=f.refs->stops.bytes ||
             !f.open(f.ctx,0,f.refs->stops,stops) || stops.len!=f.refs->stops.bytes)return false;
         tables=n;return true;
+    }
+    // A station name supplies an area. Match every timetable separately:
+    // neither the displayed name nor a publisher's station ID is unique.
+    template<class Emit> bool visits(const sd::Observation& o,unsigned early,unsigned late,Emit emit){
+        for(unsigned k=0;k<tables;++k)if(covers(k,o)){
+            if(!select(k))return false;
+            auto status=card.locate(*this,o,450,area);
+            if(status==sd::Status::OutsideDates || status==sd::Status::NoStation || status==sd::Status::OutsideArea)continue;
+            if(status!=sd::Status::Ok || card.visit(*this,area,o,early,late,[&](sd::Hit h){return emit(k,h);})!=sd::Status::Ok)return false;
+        }
+        return true;
+    }
+    template<class Visit> bool journey(unsigned source,sd::Hit h,Visit visit){
+        if(source>=tables || !select(source))return false;
+        sd::Run r;
+        return card.run(*this,h.key.run,r) && h.seq<r.count && visit(card,r,card.dayZero(h.key.day));
+    }
+    bool board(unsigned source,sd::Hit h,CardTrain& out){
+        sd::Match m;m.at=h;m.score=0;
+        return source<tables && select(source) && detail(m,sd::Event::Departure,out);
+    }
+    static void label(const char* name,char (&out)[32]){
+        // Some feeds prefix the public number with two codes. The picker already shows both endpoints.
+        const char* arrow=strstr(name," -> ");
+        const char* suffix=arrow && arrow[4]?strchr(arrow+4,' '):nullptr;
+        trainName(suffix && strpbrk(suffix,"0123456789")?suffix+1:name,out);
     }
     // Decode the same dated passenger and passing calls used by the flash
     // service clock. The label storage belongs to the caller, outside SPI.

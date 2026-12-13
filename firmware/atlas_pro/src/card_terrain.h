@@ -18,6 +18,7 @@ class TerrainCard {
     TerrainRef refs{};MapBuf<FatCache> fat;AtlasCache cache;
     CardTracks rails;CardScenery overlay;RegionalRelief regions;
     uint32_t lastTry=0,ioMs=0,reads=0,bytes=0,sceneryLimit=0,hitStart=0;
+    unsigned slices=0;
     void close(Cursor& c){if(c.open){f_close(&c.f);c.open=false;}}
     void unmount(){
         for(auto& c:cursors)close(c);
@@ -77,6 +78,13 @@ class TerrainCard {
     bool read(Cursor& c,size_t at,void* out,size_t n){
         if(failed || ioMs>=4500)return false;
         return cache.get(c.ref,at,out,n,[&](){
+            // Busy departure boards span multiple bounded transactions.
+            // Close between reads and require the same edition on remount.
+            if(slices && bus && (bytes>=256*1024 || ioMs>=1600 || ReadWindow::self().reads>=8192)){
+                --slices;release();activeMs+=millis()-lastTry;readBytes+=bytes;
+                ioMs=reads=bytes=0;
+                delay(1);
+            }
             if(!connect() || ioMs>=4500)return false;
             uint32_t t=millis();ReadWindow::self().started=t;UINT got=0;
             if(!c.open){char path[110];object(path,c.ref);c.open=f_open(&c.f,path,FA_READ)==FR_OK;}
@@ -101,7 +109,8 @@ public:
     uint32_t hits()const{return cache.hits;}
     const char* timetableId()const{return known && (refs.ride.index.bytes==512 || refs.ride.index.bytes==1024)?refs.digest:nullptr;}
     bool canProbe(uint32_t now)const{return !known && (!tried || now-lastTry>=120000);}
-    void beginFrame(){attempted=failed=false;ioMs=reads=bytes=0;hitStart=cache.hits;}
+    void beginFrame(){attempted=failed=false;ioMs=reads=bytes=slices=0;hitStart=cache.hits;}
+    void beginBoard(){beginFrame();slices=24;}
     bool open(Terrain& terrain){
         if(terrain.europe.active())return true;
         if(attempted)return false;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_passage.h"
+#include "card_boarding.h"
 #include "trip_screens.h"
 #include "trip_strip.h"
 #include "world_zones.h"
@@ -109,6 +110,17 @@ public:
             else{choice={};more=ride.size()!=0;}
             publish();
         }
+    }
+    bool fromStation(RideFiles files,const BoardPick& p,int64_t utcMs,uint32_t now){
+        CardTrain t;
+        if(!p.observed || !p.delay.valid() || !utcMs || !search.begin(files) || !search.board(p.source,p.hit,t))return false;
+        ridebook::StationHint h;
+        h.relation=p.relation;h.call=p.call;h.delay=p.delay;h.observed=p.observed;h.utcMs=utcMs;h.at=now;
+        passage.clear();choice=t;manual=refreshOnClear=true;loadLeg=retry=more=error=false;
+        staging={};staging.table=p.source;staging.status=sd::Status::Ok;
+        publish();prepareLeg(files,true);
+        if(passage.seed(h))passage.condition(radio,now);
+        return true;
     }
     void gap(){ride.gap();radio.interrupt();}
     // Before the first card lookup, the flash station index can admit a real platform

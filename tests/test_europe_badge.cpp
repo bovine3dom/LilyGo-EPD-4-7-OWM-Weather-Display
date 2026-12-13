@@ -520,10 +520,71 @@ static void international(){
     assert(sd::same(sw.match.at.key,south.match.at.key) && !strcmp(south.here.name,"Portsmouth & Southsea"));
     assert(south.next.utc==stamp(12,48,16) && !strcmp(south.next.name,"Portsmouth Harbour"));
 }
+static void boardingWithoutFix(){
+    if(!atlas.rideFiles().refs->keyboard.bytes)return;
+    using R=ridebook::Relation;
+    BoardDirectory dir;
+    auto first=mounts;
+    atlas.beginBoard();assert(dir.begin(atlas.rideFiles()));end();
+    assert(mounts>=first+3);
+    printf("Station directory: %u sites\n",dir.size());assert(dir.size()>40000);
+    auto station=[&](const char* q,bool onward){
+        uint16_t hits[325];
+        unsigned n=dir.search(q,onward,hits,325);
+        printf("%s (%u):",q,n);for(unsigned i=0;i<std::min(n,4u);++i)printf(" %s;",dir.name(hits[i]));
+        puts("");assert(n);
+        return unsigned(hits[0]);
+    };
+    auto board=[&](const char* from,const char* to,int64_t utc,const char* train,R relation=R::Here,unsigned button=0){
+        auto before=mounts;auto id=station(from,false);assert(before==mounts);
+        auto bytes=atlas.readBytes;
+        atlas.beginBoard();assert(dir.scan(lookup,atlas.rideFiles(),id,utc,relation,button));end();
+        before=mounts;auto dest=station(to,true);
+        assert(!dir.near(id,dest) || relation==R::Next);
+        dir.filter(dest,zones);
+        printf("From/To %s: %u departures, %u options, %u bytes\n",train,dir.departures(),dir.n,atlas.readBytes-bytes);
+        auto row=std::find_if(dir.rows,dir.rows+dir.n,[&](auto& r){return !strcmp(r.train,train);});
+        if(row==dir.rows+dir.n)for(unsigned j=0;j<dir.n;++j)printf("  %s\n",dir.rows[j].train);
+        assert(row!=dir.rows+dir.n && mounts==before);
+        auto p=row->pick;
+        assert(p.delay.valid() && p.observed==utc && p.relation==relation);
+        if(!strcmp(train,"9015") && relation!=R::Next){
+            assert(row->departureClock==9*3600+120 && row->arrivalClock==10*3600+1800);
+        }
+        journey.reset();journey.bind(atlas.timetableId());uint32_t t=UINT32_MAX-9000;
+        atlas.beginFrame();assert(journey.fromStation(atlas.rideFiles(),p,utc*1000,t));end();
+        assert(journey.manual && journey.page.total==1 && journey.page.n==1 && !journey.visits() && !journey.stops.n);
+        assert(!strcmp(journey.choice.label,train) && journey.passage.ready());
+        auto m=mounts;MapEstimate marker;ridebook::PositionDensity law;
+        assert(journey.passage.position(marker,law,t) && marker.visible() && marker.scheduleOnly);
+        assert(!journey.passage.active().anchor.fix.utc);
+        char desc[66];journey.footer(desc,zones,t);puts(desc);
+        if(relation==R::Here)assert(marker.train.point.platform);
+        if(!strcmp(train,"9015") && relation==R::Here){
+            auto& b=journey.passage.active();
+            auto at=[&](unsigned sec){
+                auto q=b.query(t+sec*1000);assert(q.valid() && q.estimate.point.chain==q.density->median());
+                return q.estimate;
+            };
+            auto start=at(600),gap=at(1800);
+            assert(start.point.chain>0 && gap.point.chain>start.point.chain && gap.positionSpread>start.positionSpread);
+        }
+        assert(mounts==m && journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
+    };
+    board("paris nord","pancras",stamp(8,0,16),"9015");
+    board("paris nord","pancras",stamp(8,42,16),"9015",R::Previous,2);
+    board("st pancras international","pancras",stamp(10,25,16),"9015",R::Next);
+    board("nice ville","paris austerlitz",stamp(17,58,15),"5772");
+    board("st pancras","farringdon",stamp(10,40,16),"TL2867");
+    board("london waterloo","portsmouth",stamp(10,58,16),"SW1629");
+    board("luzern","brienz",stamp(14,4,12),"LIX 2930");
+    journey.reset();
+}
 static void live(const std::string& assets){
     auto tree=data(assets+"/zones_flash.bin");std::vector<uint8_t> scratch(WorldZones::Scratch);
     assert(zones.begin(tree.data(),tree.size(),scratch.data(),[](uint8_t* d,size_t n,const uint8_t* b,size_t len){
         return tinfl_decompress_mem_to_mem(d,n,b,len,TINFL_FLAG_PARSE_ZLIB_HEADER)==n;}));
+    boardingWithoutFix();
     binding::exercise();
     journey.bind(atlas.timetableId());uint32_t t=5000;
     auto sample=[&](int lat,int lon,int64_t utc,float v){

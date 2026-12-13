@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "card_schedule.h"
+#include "station_name.h"
+#include "world_zones.h"
+
+namespace badge::card {
+// The station table and its rank order fit in PSRAM while the keyboard is open.
+// All key presses, paging and destination checks work with the SPI bus released.
+class StationKeys {
+    static constexpr unsigned Header=52;
+    MapBuf<uint8_t> data,seen,reach;
+    MapBuf<uint32_t> offsets;
+    unsigned n=0,base[RideRefs::Tables+1]{};
+    char bound[65]{};
+    const uint8_t* row(unsigned k)const{return data.get()+offsets.get()[k];}
+    static bool test(const MapBuf<uint8_t>& b,unsigned k){return b.get()[k/8]&(1<<(k%8));}
+    static void set(const MapBuf<uint8_t>& b,unsigned k){b.get()[k/8]|=1<<(k%8);}
+    bool decode(RideFiles f){
+        auto& ref=f.refs->keyboard;
+        MapBytes input;
+        if(ref.bytes<12 || ref.bytes>1024*1024 || !f.open(f.ctx,0,ref,input) || input.len!=ref.bytes)return false;
+        MapBuf<uint8_t> packed((uint8_t*)ps_malloc(ref.bytes));if(!packed)return false;
+        for(unsigned at=0;at<ref.bytes;at+=57344)
+            if(!input.get(at,packed.get()+at,std::min(57344u,ref.bytes-at)))return false;
+        if(!f.verify((const char*)packed.get(),ref.bytes,ref.hash))return false;
+        unsigned length=sd::le32(packed.get());
+        if(length<Header || length>2*1024*1024)return false;
+        data.reset((uint8_t*)ps_malloc(length));
+        auto b=data.get();
+        if(!b || tinfl_decompress_mem_to_mem(b,length,packed.get()+4,ref.bytes-4,TINFL_FLAG_PARSE_ZLIB_HEADER)!=length ||
+           memcmp(b,"RKB1",4) || !RideLookup::matches(b+4,f.refs->stops))return false;
+        packed.reset();
+        unsigned count=sd::le16(b+36),tables=sd::le16(b+38);
+        if(!count || count==None || !tables || tables>RideRefs::Tables)return false;
+        for(unsigned k=0;k<RideRefs::Tables;++k){
+            unsigned len=sd::le16(b+40+2*k);
+            if((k<tables)!=(len>0))return false;
+            base[k+1]=base[k]+len;
+        }
+        if(base[RideRefs::Tables]!=count)return false;
+        offsets.reset((uint32_t*)ps_calloc(count,sizeof(uint32_t)));
+        seen.reset((uint8_t*)ps_malloc((count+7)/8));
+        reach.reset((uint8_t*)ps_calloc((count+7)/8,1));
+        if(!offsets || !seen || !reach)return false;
+        unsigned off=Header;
+        for(unsigned k=0;k<count;++k){
+            if(length-off<14)return false;
+            auto p=b+off;unsigned id=sd::le16(p+8),group=sd::le16(p+10);
+            int32_t y=val<int32_t>(p),x=val<int32_t>(p+4);
+            auto end=(const uint8_t*)memchr(p+12,0,std::min(40u,length-off-12));
+            if(id>=count || offsets.get()[id] || group>=count || !p[12] || !end ||
+               y< -9000000 || y>9000000 || x< -18000000 || x>18000000)return false;
+            offsets.get()[id]=off;off=unsigned(end+1-b);
+        }
+        if(off!=length)return false;
+        memcpy(bound,ref.hash,65);n=count;return true;
+    }
+public:
+    static constexpr uint16_t None=UINT16_MAX;
+    bool boundTo(RideFiles f)const{return n && f.refs && !strcmp(bound,f.refs->keyboard.hash);}
+    unsigned size()const{return n;}
+    bool ready()const{return n!=0;}
+    bool begin(RideFiles f){
+        if(!f.refs || !f.verify || !f.open)return false;
+        if(boundTo(f))return true;
+        *this={};
+        if(decode(f))return true;
+        *this={};return false;
+    }
+    unsigned site(unsigned k,unsigned local)const{
+        return k<RideRefs::Tables && local<base[k+1]-base[k]?base[k]+local:None;
+    }
+    int32_t lat(unsigned id)const{return id<n?val<int32_t>(row(id)):0;}
+    int32_t lon(unsigned id)const{return id<n?val<int32_t>(row(id)+4):0;}
+    const char* name(unsigned id)const{return id<n?(const char*)(row(id)+12):"?";}
+    int zoneId(unsigned id,const WorldZones& zones)const{
+        return id<n?zones.locate(lat(id)*.00001,lon(id)*.00001):-1;
+    }
+    uint32_t local(unsigned id,uint32_t utc,const WorldZones& zones)const{
+        int off=zones.offset(zoneId(id,zones),utc);
+        return (utc+(off==WorldZones::Unknown?0:60*off))%86400;
+    }
+    bool near(unsigned id,unsigned other)const{
+        if(id>=n || other>=n)return false;
+        if(id==other || sd::le16(row(id)+10)==sd::le16(row(other)+10))return true;
+        float dy=(lat(id)-lat(other))*1.1132f;
+        if(fabsf(dy)>350)return false;
+        float dx=(lon(id)-lon(other))*1.1132f*cosf(lat(id)*1.74532925e-7f);
+        return dx*dx+dy*dy<=350*350;
+    }
+    void clearReach(){if(n)memset(reach.get(),0,(n+7)/8);}
+    void add(unsigned id){if(id<n)set(reach,id);}
+    unsigned search(const char* query,bool onward,uint16_t* out,unsigned limit)const{
+        if(!n || !limit)return 0;
+        memset(seen.get(),0,(n+7)/8);
+        unsigned found=0,exact=0,prefix=0;
+        auto p=data.get()+Header;
+        for(unsigned k=0;k<n;++k){
+            unsigned id=sd::le16(p+8),group=sd::le16(p+10);
+            bool mapped=sd::le32(p) || sd::le32(p+4);
+            const char* label=(const char*)(p+12);p+=13+strlen(label);
+            if(!mapped || (onward && !test(reach,id)) || test(seen,group))continue;
+            unsigned quality=boarding::matchClass(label,query);if(!quality)continue;
+            set(seen,group);
+            unsigned pos=quality==3?exact:quality==2?prefix:found;
+            if(pos>=limit)continue;
+            if(found<limit)++found;
+            memmove(out+pos+1,out+pos,(found-1-pos)*sizeof(*out));out[pos]=id;
+            exact+=quality==3;prefix+=quality>=2;
+            if(exact==limit || (!*query && found==limit))break;
+        }
+        return found;
+    }
+};
+}
