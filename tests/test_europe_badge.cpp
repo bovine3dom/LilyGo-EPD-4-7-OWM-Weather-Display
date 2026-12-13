@@ -197,6 +197,16 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     auto len=leg.lengthCm();assert(len>=lowKm*100000 && len<=highKm*100000);
     sd::CurveVertex retained[4097];assert(pc.retain(get,leg,retained));
     CardPassage passage;passage.prepare(files,lookup,t,true);assert(passage.ready() && passage.inferred());
+    assert(passage.branches()==1+unsigned(leg.paired()));
+    sd::CurveLeg other;sd::CurveVertex extra[4097];CardPassage trial;
+    if(leg.paired()){
+        assert(pc.alternative(get,leg,other) && pc.retain(get,other,extra));
+        trial.prepare(files,lookup,t,true);assert(trial.branches()==2);
+        float prior=other.lengthCm()==len?.5f:pc.shorterPrior();
+        if(other.lengthCm()<len)prior=1-prior;
+        printf("Pair %s %.1f / %.1f km; primary prior %.4f\n",t.label,len*.00001,other.lengthCm()*.00001,prior);
+        assert(fabsf(passage.primaryWeight()-prior)<.0001f);
+    }
     end();auto starts=mounts;unsigned previous=0;
     auto offline=[](uint32_t,uint8_t*){assert(false);return false;};
     for(auto waypoint:via){
@@ -207,6 +217,28 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
         previous=p.progressCm;
     }
     int64_t seconds=t.next.utc-t.departure;assert(seconds>0);
+    if(leg.paired()){
+        // Start on a section that only the second path can explain. Neither
+        // receiver epoch can read from the card. A repeated lookup keeps the odds.
+        int64_t dt=30;
+        for(;dt<seconds-30;dt+=30){
+            sd::CurvePosition xy;sd::LocatedFix miss;
+            assert(pc.position(offline,other,other.lengthCm()*dt/seconds,xy)==sd::PathStatus::Ok);
+            if(pc.locateFix(offline,leg,xy,0,len,40,miss)==sd::FixStatus::NoMatch && miss.lateralMetres>900)break;
+        }
+        assert(dt<seconds-30);
+        for(int j=0;j<2;++j,++dt){
+            sd::CurvePosition xy;
+            assert(pc.position(offline,other,other.lengthCm()*dt/seconds,xy)==sd::PathStatus::Ok);
+            trial.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),t.departure+dt+300,
+                           unsigned(1000*j),float(other.lengthCm()*.036/seconds),8});
+        }
+        float weight=trial.primaryWeight();int minutes;
+        assert(weight<.25f && trial.minutes(minutes) && minutes==5);
+        trial.prepare(files,lookup,t,true);
+        assert(trial.primaryWeight()==weight && mounts==starts);
+        printf("Alternate %s: %.3f, %+d min, card offline\n",t.label,1-weight,minutes);
+    }
     for(int j=0;j<2;++j){
         auto dt=seconds/2+j;sd::CurvePosition xy;
         assert(pc.position(offline,leg,uint32_t(len*dt/seconds),xy)==sd::PathStatus::Ok);
@@ -469,6 +501,13 @@ static void cache(){
     assert(!c.get(r,1,mem.data(),60002,[](){return true;}));
 }
 int main(int argc,char** argv){
+    RouteOdds odds;odds.start(.6f);
+    for(int i=1;i<=180;++i)odds.observe(i,18,4,9);
+    assert(fabsf(odds.primary()-.6f)<.0001f);
+    odds.observe(181,750,7,9);assert(odds.primary()<.1f);auto w=odds.primary();
+    odds.observe(181,0,750,8);odds.observe(182,NAN,0,8);odds.observe(1200,12,16,8);
+    assert(odds.primary()==w);
+    odds.observe(1210,8,750,8);odds.observe(1216,6,750,8);assert(odds.primary()>.9f);
     assert(argc==4);root=argv[1];output=argv[2];auto swiss=data(std::string(argv[3])+"/swiss.bin");
     assert(book.begin() && graph.begin(swiss.data(),swiss.size()));cache();
     maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();platforms();
