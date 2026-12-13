@@ -304,10 +304,11 @@ class RailFusion {
         return f;
     }
     static void conditionPhase(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
-                               PhasePosterior& state,const RadioSample& e,const RailPortals& map,int line,MotionNoise noise){
+                               RunTiming& state,const RadioSample& e,const RailPortals& map,int line,MotionNoise noise){
         Motion move(m,a,e.at,noise);
+        float keep=state.observed && e.memory>0?expf(-.001f*float(e.at-state.lastRf)/e.memory):0;
         state.condition([&](unsigned other){
-            return PortalFactor::update(state.law[other],e,map,line,[&](float z){
+            return PortalFactor::update(state.law[other],state.reception[other],keep,e,map,line,[&](float z){
                 return trajectory(q,m,hint,a,e.at,other,z,move);
             });
         });

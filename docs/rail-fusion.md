@@ -45,6 +45,28 @@ The badge uses a bounded approximation:
 3. The [rail filter](../tools/ridebook/rail_fusion.hpp) retains up to 16 runs and two initial departure phases per run. Each phase has 24 probability cells. The measured position sets the initial spread. Use the delay quantiles for the additional spread during travel. A path with an earlier arrival can wait longer at a platform. Project the cell boundaries through the calls with the same UTC. Probability is uniform in distance within each projected cell. Coincident boundaries put the entire cell at one point. This represents a station stop.
 4. An [observed radio fade](../tools/ridebook/portal_factor.hpp) or a [sky observation](../tools/ridebook/rail_view.hpp) changes the cell weights. The sum of the updated weights gives the likelihood of each phase. Sum those likelihoods with the phase probabilities to update the service. A longer trace of the same incomplete fade replaces the provisional update. A completed fade contributes once. At the next rail fix, keep its service evidence and start the motion cells at the new measurement.
 
+### Distinguish a tunnel from a shielded antenna
+
+Each motion cell carries a probability that the carriage blocks reception.
+The [radio model](../tools/ridebook/portal_factor.hpp) uses a two-state Markov chain.
+The initial probability of shielding is 0.12. The trial correlation time is 30 minutes.
+These are model settings. The receiver supplies signal counts.
+
+For an interval `dt` in seconds, set `p = 0.12 + (previous - 0.12) × exp(-dt / 1800)`.
+Use `B` for the likelihood of the report in a bore.
+Use `L` for the likelihood on this cell's mixture of tunnel, surface and unknown track.
+The predictive likelihood is `M = p × B + (1 - p) × L`.
+The new probability of shielding in this cell is `p × B / M`.
+Run the same calculation with `L = 1` for the reference.
+Multiply the cell weight by `M / M_reference`.
+This keeps an unmapped route neutral.
+
+A weak report on open track can indicate shielding.
+A series of similar reports then supplies less evidence for a tunnel.
+Strong reports on open track can restore the antenna's influence.
+Compare `no_screening` and `screening_300s` in the [energy replay](offline-flight.md).
+The position band and marker use the updated cell masses.
+
 The initial timetable prior has half its probability on each side of the on-time peak. Its relative density goes through these points: (−300 s, 0), (0 s, 1), (+240 s, 1/60), (+3,600 s, 0). Use straight lines between the points. The change of slope gives equal areas and a continuous peak. A small background likelihood lets strong measurements identify a train with a larger delay. A first stationary fix during a stop restricts the possible times to those that put the train at the platform.
 
 The [joint replay](../tests/test_flash_skyline.cpp) checks a terrain observation followed by a simulated tunnel passage. Freeze the same 24 cells at the observation time. For each cell, multiply its terrain-only mass by its tunnel-only mass. Divide by the initial mass to count the prior once. Normalize the products. The largest absolute difference from the live cells was below 0.000001 for the partial and complete passage. Repeated queries kept the same median. The test also checks the reverse direction of travel.

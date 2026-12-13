@@ -30,14 +30,30 @@ struct PortalFactor {
     // Successive observations weight entire paths, including both portal
     // times, short open gaps and any number of consecutive tunnels.
     template<class Path>
-    static float update(MotionPosterior& law,const RadioSample& e,const RailPortals& map,int line,Path path){
+    static float update(MotionPosterior& law,ReceptionLaw& rx,float keep,
+                        const RadioSample& e,const RailPortals& map,int line,Path path){
+        // A shielded antenna can give a tunnel-like report anywhere.
+        // Marginalise this two-state Markov chain inside each trajectory:
+        // weak signals on open track increase P(shielded | that path).
+        // A clear patch makes the next fade informative again.
+        const float screened=e.likelihood(1,0);
+        auto predict=[&](int i,float responsive){
+            float prior=e.screening+(rx.shielded[i]-e.screening)*keep;
+            float joint=prior*screened;
+            float marginal=joint+(1-prior)*responsive;
+            rx.shielded[i]=joint/marginal;
+            return marginal;
+        };
+        // Same receiver process for the neutral reference so absent
+        // portal coverage contributes a likelihood ratio of one.
+        float reference=predict(MotionLaw::Cells,1);
         float likelihood[MotionLaw::Cells];
         auto a=path(MotionLaw::z(0));
         for(int i=0;i<MotionLaw::Cells;++i){
             auto b=path(MotionLaw::z(i+1));
             if(a.ok && b.ok && (b.chain-a.chain)*a.dir<0)b.chain=a.chain;
             auto p=a.ok && b.ok?exposure(map,line,a.chain,b.chain,45+2.5f*(a.speed+b.speed)):PortalFactor{};
-            likelihood[i]=e.likelihood(p.cover,p.surface);
+            likelihood[i]=predict(i,e.likelihood(p.cover,p.surface))/reference;
             a=b;
         }
         return law.condition(likelihood);

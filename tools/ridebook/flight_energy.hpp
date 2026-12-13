@@ -68,7 +68,8 @@ inline constexpr Trial trials[]={
     {"single_speed",{},{},Sheet::Mapped,1,false},
     {"mapped_signals",{},{},Sheet::Mapped,1,true,true},
     {"opposing_traffic",{},{},Sheet::Mapped,1,true,false,Meetings::Average},
-    {"opposing_timing",{},{},Sheet::Mapped,1,true,false,Meetings::Timed}
+    {"opposing_timing",{},{},Sheet::Mapped,1,true,false,Meetings::Timed},
+    {"no_screening",{},{1,22,0}},{"screening_300s",{},{1,22,.12f,300}}
 };
 struct EnergyReturn {
     unsigned ms=0,reports=0;
@@ -194,7 +195,8 @@ class Calibration final:public FlightStream {
             if(t.meetings!=Meetings::Off && ((t.meetings==Meetings::Timed && !meets.timed) ||
                !meets.at(o.line,o.seed.key))){sample.score[i]=sample.score[0];continue;}
             // All reception settings give the same forecast with no reports.
-            if(!sample.reports && (t.radio.power!=trials[0].radio.power || t.radio.seconds!=trials[0].radio.seconds)){
+            if(!sample.reports && (t.radio.power!=trials[0].radio.power || t.radio.seconds!=trials[0].radio.seconds ||
+                    t.radio.screening!=trials[0].radio.screening || t.radio.memory!=trials[0].radio.memory)){
                 sample.score[i]=sample.score[0];continue;}
             ForecastLaw other;
             const PositionDensity* law=&other.density;

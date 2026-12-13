@@ -115,7 +115,13 @@ struct PhasePosterior {
         return evidence;
     }
 };
+// Per trajectory, the probability of carriage shielding given its RF
+// history. The final slot is a neutral route with unknown cover.
+struct ReceptionLaw {
+    float shielded[MotionLaw::Cells+1]{};
+};
 struct RunTiming:PhasePosterior {
+    ReceptionLaw reception[2];
     RunKey key;
     uint32_t lastRf=0;
     bool observed=false;

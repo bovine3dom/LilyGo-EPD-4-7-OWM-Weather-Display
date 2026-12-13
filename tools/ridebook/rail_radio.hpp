@@ -57,13 +57,14 @@ inline RFLevel reception(unsigned groups,int listed,int seen,int good,int qualit
 struct RadioSample {
     uint32_t at;
     float contrast,weight;
+    float screening=.12f,memory=1800;
     // cover and surface are fractions of the cell. Unmapped parts keep
     // unit likelihood. Both reception channels have nonzero support.
     float likelihood(float cover,float surface)const{
         return powf(1+contrast*(cover-surface),weight);
     }
 };
-struct RadioNoise {float power=1,seconds=22;};
+struct RadioNoise {float power=1,seconds=22,screening=.12f,memory=1800;};
 class RailRadio {
     static constexpr unsigned Limit=48;
     RadioSample data[Limit]{};
@@ -96,7 +97,7 @@ public:
         // A gap supplies time for decorrelation but no invented samples.
         float weight=tuning.power*(n?-expm1f(-float(now-latest().at)/(1000*tuning.seconds)):1);
         if(n==Limit){head=(head+1)%Limit;--n;}
-        data[(head+n++)%Limit]={now,contrast,weight};
+        data[(head+n++)%Limit]={now,contrast,weight,tuning.screening,tuning.memory};
         live=true;return true;
     }
 };

@@ -58,6 +58,35 @@ static void recovery(){
     float same=panels.weight(25999,1000),moved=panels.weight(25999,1800);
     assert(!panels.weight(panels.at,1000) && same>0 && moved>same && moved<1);
 }
+static void screening(){
+    // A weak report is credible under a bore. On open track it can
+    // also come from a shielded antenna. These hypotheses coexist.
+    RailPortals map;
+    RailPortals::End spans[]={{2000,RailPortals::Open},{4000,RailPortals::Bore}};
+    assert(map.bind(spans,2));MotionPosterior law;ReceptionLaw rx;
+    auto observe=[&](float contrast,float keep){
+        RadioSample sample{0,contrast,.2f};
+        auto path=[](float z){Forecast f;f.ok=true;f.dir=1;f.chain=2000+300*z;return f;};
+        return PortalFactor::update(law,rx,keep,sample,map,0,path);
+    };
+    float keep=expf(-5.f/1800);
+    float gain=observe(.7f,0);assert(gain>0 && law.median()>0);
+    for(int i=1;i<72;++i)gain*=observe(.7f,keep);
+    assert(rx.shielded[0]>.99f && fabsf(rx.shielded[23]-.12f)<1e-4);
+    assert(law.at(6)>0 && std::isfinite(gain));
+    // A persistent low count has little new information. A change
+    // in the received sky can still recover open-track reception.
+    float p=law.at(6);observe(.7f,keep);assert(law.at(6)>.99f*p);
+    for(int i=0;i<60;++i)observe(-.8f,keep);
+    assert(rx.shielded[0]<.05f && law.median()<0);
+    // Unknown cover uses the neutral receiver model at every step.
+    RailPortals absent;MotionPosterior unknown;ReceptionLaw neutral;
+    for(int i=0;i<80;++i){
+        auto path=[](float){return Forecast{};};
+        assert(PortalFactor::update(unknown,neutral,keep,{0,.7f,.2f},absent,0,path)==1);
+    }
+    for(int i=0;i<=MotionLaw::Cells;++i)assert(unknown.at(i)==MotionLaw::normal(i));
+}
 static void observations(){
     constexpr auto start=UINT32_MAX-9000;
     RailRadio rf;
@@ -175,7 +204,7 @@ static void scenario(badge::FieldTrips& fields,const RailPortals& map,int line,T
     auto pinned=RailFusion{}.at(tt,s,a,now);assert(pinned.point.ok);
     std::printf("Embedded %s after %s: %u dated trains, %zu synthetic fades, %u supported updates, leader %s.\n",name,tt.name(q.stop(leg).id),before,rf.size(),caught,v.run<0?"none":tt.label(v.run));
 }
-int main(int argc,char** argv){portals();observations();recovery();
+int main(int argc,char** argv){portals();observations();recovery();screening();
     assert(argc==4);auto book=bytes(argv[1]),graph=bytes(argv[2]),blob=bytes(argv[3]);badge::FieldTrips fields;assert(fields.begin(book.data(),book.size()));
     RailPortals map;auto a=record_crc(book.data(),book.size()),b=record_crc(graph.data(),graph.size());
     assert(!map.open(blob.data(),blob.size()-1,a,b,fields.count()) && !map.open(blob.data(),blob.size(),a^1,b,fields.count()));
