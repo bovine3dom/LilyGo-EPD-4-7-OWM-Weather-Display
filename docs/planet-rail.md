@@ -41,6 +41,32 @@ export EDITION=${EDITION%% *}
 Continue with the regional build below. Add `--shapes` to the filter to retain curves.
 Use the same source edition for all timetable, geometry, context and movement tables.
 
+### Replace the dated layers of an atlas
+
+The [refresh tool](../tools/ridebook/refresh_rail.py) uses a complete European atlas as a base.
+Keep the source and output directories on the same filesystem.
+The tool links the unchanged objects and builds a new manifest.
+The previous atlas stays available for comparison.
+
+Prepare `world-shapes/`, `curves-8m/` and `europe.rns2` under `$DATA`.
+Use the [route build](route-geometry.md) and the [station file](#european-station-file).
+Set `TOOLS` to the directory with the host programs `route_fill`, `geometry`, `platforms`, `traffic` and `motion`.
+Use the map extract, speed table and ground heights for the base atlas.
+Set `WEIGHTS` to the station ranking file. Use `--axes` for the optional surveyed rail heights.
+
+```sh
+export BASE DATA RAIL SPEEDS TOOLS GROUND TARGET WEIGHTS PY
+sogotf --cpu shared --threads 1 --memory-mib 10500 --approx-execution-time 1050 -- sh -ec '
+  export OSMIUM_POOL_THREADS="$SOGOTF_THREADS" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+  "$PY" tools/ridebook/refresh_rail.py "$BASE" "$DATA" "$RAIL" "$SPEEDS" \
+    "$TOOLS" "$GROUND" "$TARGET" --weights "$WEIGHTS"'
+```
+
+Check the reports under `$DATA/refresh/`. Use a new work directory for the next build.
+Each timetable has its own station numbers and run numbers.
+The tool rebuilds the routes, station index, keyboard, context, motion index and source notices together.
+Run the [badge replay](europe-badge.md) before installation.
+
 ## Results from the local planet
 
 The [build record](../examples/field-atlas/europe/rail-build.json) includes the source edition, byte counts and table hashes. The routed Nigiri export contains **106,180,816,163 bytes** of GTFS tables, including **1,030,710,252** calls across all modes. The timetable-only filter kept **2,241,446** passenger-rail sections, **30,518,629** calls, **95,708** platforms and **24,234** station parents. Its nine GTFS tables total **1,567,272,052 bytes (1.46 GiB)** on the host. Of the retained sections, **941,605** had no source shape.

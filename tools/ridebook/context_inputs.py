@@ -83,6 +83,10 @@ def prepare(source, rail, speeds, measured, work):
     layers = previous['layers']
     def layer(key):
         return card.object_at(root, layers[key]['sha256'])
+    return prepare_tables(generation, layers, layer, rail, speeds, measured, work)
+
+
+def prepare_tables(generation, layers, layer, rail, speeds, measured, work):
     h, counts = unpack(layer('europe-stations'), work, b'RNS2', stations.HEAD.size, b'RNP1', (
         (None, 4), ('platforms', 12), (None, 24), (None, 4), (None, 16), ('masks', 1),
         ('runs', 20), ('calls', 20), (None, 1)))
