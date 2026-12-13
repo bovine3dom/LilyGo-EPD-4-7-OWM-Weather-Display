@@ -10,7 +10,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import Reading, ROW, FIELDS, slots, records
 from flight_report import report, stationary, U32, MISSING_XY
-from replay_flight import ASSETS, ENERGY_ASSETS, summarize, verify
+from replay_flight import ASSETS, ENERGY_ASSETS, packed_year, summarize, verify
 from fit_energy import fit
 
 
@@ -98,6 +98,16 @@ class FlightReport(unittest.TestCase):
             report(data[:-1])
         self.assertEqual(report(b'')['gps']['epochs'], 0)
 
+    def test_packed_year(self):
+        import struct
+        calendar = b'calendar' * 100
+        part = struct.pack('<I', len(calendar)) + zlib.compress(calendar, 9)
+        book = struct.pack('<4sHH4sIII', b'FATL', 1, 1, b'ZYER', 24, len(part), zlib.crc32(part)) + part
+        self.assertTrue(packed_year(book, calendar))
+        for bad in (book[1:], book[:-1], book[:-1] + b'x'):
+            self.assertFalse(packed_year(bad, calendar))
+        self.assertFalse(packed_year(book, calendar[::-1]))
+
     def test_mask_requires_the_recording_edition(self):
         with tempfile.TemporaryDirectory() as work:
             assets = Path(work)
@@ -130,6 +140,21 @@ class FlightReport(unittest.TestCase):
             (assets / 'year.bin').write_bytes(b'different calendar')
             with self.assertRaises(ValueError):
                 verify(image, capture, assets)
+
+    def test_live_energy(self):
+        data = (row(18, 11000, x_m=6052, y_m=5764, measured_chain_or_unused_m=3010, prior_chain_m=3435,
+                    flags=16|32|128, scheduled_dmps=7, predicted_dmps=2, sigma_m=6, receiver_tod_ms=3500) +
+                row(18, 51000, flags=0, receiver_tod_ms=100) +
+                row(18, 61000, x_m=448, y_m=512, measured_chain_or_unused_m=240, prior_chain_m=435,
+                    flags=16|64, sigma_m=4, receiver_tod_ms=5200))
+        out = report(data)
+        self.assertEqual(out['gps']['epochs'], 0)
+        e = out['live_energy']
+        self.assertEqual(e['mean_energy_m'], 32.5)
+        self.assertEqual(e['compute_ms']['median'], 3.5)
+        self.assertEqual(e['n'], 2)
+        for key in ('sharp', 'unavailable', 'service', 'graph', 'with_radio', 'with_shadow', 'timetable_start'):
+            self.assertEqual(e[key], 1)
 
     def test_energy_blocks(self):
         def ride(boot, n, gain):

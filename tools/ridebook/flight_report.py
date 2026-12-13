@@ -7,7 +7,7 @@ from collections import Counter
 import json
 from math import ceil, hypot
 from pathlib import Path
-from statistics import median
+from statistics import fmean, median
 
 from decode_flight import slots
 
@@ -261,6 +261,26 @@ def stationary(data, start_s, end_s):
                 arrivals=arrivals, departures=departures, departure_checks=checks)
 
 
+def energy_summary(rows):
+    # Type 18 stores scores and spreads in centimetres. The position
+    # and speed field names in the generic decoder refer to type 1.
+    valid = [r for r in rows if r.flags & 16]
+    out = dict(n=len(valid), unavailable=len(rows)-len(valid),
+               compute_ms=stats([r.receiver_tod_ms / 1000 for r in rows]))
+    if valid:
+        out.update(mean_energy_m=fmean(r.x_m for r in valid)/100,
+                   mean_raw_m=fmean(r.y_m for r in valid)/100,
+                   mean_spread_m=fmean(r.measured_chain_or_unused_m for r in valid)/100,
+                   mean_predictive_spread_m=fmean(r.prior_chain_m for r in valid)/100,
+                   sharp=sum(r.measured_chain_or_unused_m >= 400*.88622692545*r.sigma_m for r in valid),
+                   service=sum(bool(r.flags & 32) for r in valid),
+                   graph=sum(bool(r.flags & 64) for r in valid),
+                   timetable_start=sum(bool(r.flags & 128) for r in valid),
+                   with_radio=sum(r.scheduled_dmps > 0 for r in valid),
+                   with_shadow=sum(r.predicted_dmps > 0 for r in valid))
+    return out
+
+
 def report(data):
     kinds, boots = Counter(), set()
     gps = Counter(dict.fromkeys(('epochs', 'dated', 'doppler', 'aligned', 'without_projection', 'repeated_epochs'), 0))
@@ -268,6 +288,7 @@ def report(data):
     radio, choices = Radio(), Choices()
     last_rf = last_fix = boot = None
     distances, separations, horizons = [], [], []
+    scores = []
     damaged = no_marker = arrivals = departures = markers = 0
     for r in slots(data):
         if r is None or r.boot != boot or r.kind == 5:
@@ -280,6 +301,9 @@ def report(data):
         kinds[r.kind] += 1
         boot = r.boot
         boots.add(boot)
+        if r.kind == 18:
+            scores.append(r)
+            continue
         choices.feed(r)
         if r.kind == 4:
             last_rf = None  # The rider can change the map between the snapshot and the returning fix.
@@ -321,7 +345,7 @@ def report(data):
     return dict(record_slots=sum(kinds.values()) + damaged, damaged_slots=damaged, boots=len(boots), kinds=dict(kinds),
                 gps=dict(gps), radio_samples=dict(radio.count), radio_with_marker=markers, zero_signal_edges=dict(radio.bounds),
                 observed_zero_span_s=stats(radio.durations), station_events=dict(arrivals=arrivals, departures=departures),
-                choices=dict(choices.rank), prior_errors={k: v.result() for k, v in zip(HORIZONS, ages)},
+                live_energy=energy_summary(scores), choices=dict(choices.rank), prior_errors={k: v.result() for k, v in zip(HORIZONS, ages)},
                 gap_returns=dict(prior_age_s=stats(horizons), without_marker=no_marker,
                                  marker_to_next_raw_fix_m=stats(distances), time_between_points_s=stats(separations)))
 
@@ -346,6 +370,10 @@ def display(out):
                   f"absolute speed error {error(e['abs_speed_mps'], 'm/s')}.")
     if not seen:
         print('No same-epoch timetable forecasts to score.')
+    e = out['live_energy']
+    if e['n']:
+        print(f"Live 2D energy score: {e['mean_energy_m']:.1f} m over {e['n']} returns "
+              f"({e['sharp']} sharp, {e['unavailable']} unavailable).")
     g = out['gap_returns']
     print(f"GPS returns paired with an earlier gap snapshot: {g['prior_age_s']['n']} ({g['without_marker']} without a marker).")
     if g['marker_to_next_raw_fix_m']['n']:

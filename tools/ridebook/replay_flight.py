@@ -9,12 +9,34 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import zlib
 
 from decode_flight import ROW, slots
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ('book_flash.bin', 'travel.bin', 'year.bin')
 ENERGY_ASSETS = ASSETS + ('swiss.bin', 'speeds.bin', 'tracks.bin', 'portals.bin')
+
+
+def packed_year(book, calendar):
+    if len(book) < 8 or book[:6] != b'FATL\x01\0':
+        return False
+    count, = struct.unpack_from('<H', book, 6)
+    if count > 64 or len(book) < 8 + 16 * count:
+        return False
+    sections = [(pos, size, crc) for key, pos, size, crc in struct.iter_unpack('<4sIII', book[8:8+16*count])
+                if key == b'ZYER']
+    if len(sections) != 1:
+        return False
+    pos, size, crc = sections[0]
+    part = book[pos:pos+size]
+    if len(part) != size or zlib.crc32(part) != crc or part[:4] != struct.pack('<I', len(calendar)):
+        return False
+    arc = zlib.decompressobj()
+    try:
+        return arc.decompress(part[4:], len(calendar)+1) == calendar and arc.eof and not arc.unused_data
+    except zlib.error:
+        return False
 
 
 def verify(image, capture, assets, required=ASSETS):
@@ -43,6 +65,8 @@ def verify(image, capture, assets, required=ASSETS):
         raise ValueError('Supply the trimmed USB ride export.')
     blobs = {key: (assets / key).read_bytes() for key in required}
     for key, data in blobs.items():
+        if key == 'year.bin' and data and data not in image and packed_year(blobs['book_flash.bin'], data):
+            continue
         if not data or image.count(data) != 1:
             raise ValueError(f'{key} differs from the recording firmware.')
     return blobs
