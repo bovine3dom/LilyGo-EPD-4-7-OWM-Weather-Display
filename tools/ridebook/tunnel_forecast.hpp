@@ -45,7 +45,7 @@ inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
                               int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false,
-                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN){
+                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={}){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -118,6 +118,23 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         auto leg=reference;
         if(anchored){
             float v=restart?0:a.mps;
+            if(traffic.seconds>0){
+                // Spend the delay on this leg. Reserve room to brake before
+                // the next call, even on a path with a long clearance time.
+                v=std::min(v,std::min(q.ceiling(s),sqrtf(2*TrainRates::Brake*distance)));
+                used=traffic.seconds;
+                if(!traffic.brake && v>0)used=std::min(used,std::max(0.f,distance/v-v/(2*TrainRates::Brake)));
+                auto release=traffic.at(v,used);
+                if(t<used){
+                    auto here=traffic.at(v,t);
+                    out.chain=s+dir*here.metres;out.speed=here.mps;
+                    out.scheduleMps=reference.passage(span-distance+here.metres).mps;
+                }
+                s+=dir*release.metres;distance=std::max(0.f,distance-release.metres);
+                // Use the same cruise evidence on each side of the
+                // free/slow boundary. A short wait must cost time.
+                v=release.mps;
+            }
             if(measured){
                 // Scale the moving portion of this path, then fit the
                 // braking curve. Time scaling after the fit would also
@@ -125,7 +142,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                 float cruise=i==fitted && std::isfinite(target)?target:leg.goal;
                 leg.goal=std::min(LegSpeed::Top,cruise*rate);
                 leg.finish=q.passageSpeed(i+1,rate);
-                if(!restart && std::isfinite(v)){
+                if(!restart && !traffic.seconds && std::isfinite(v)){
                     float bound=4*sqrtf(a.speedVar);
                     v+=std::clamp(v*(rate-1),-bound,bound);
                 }
@@ -136,6 +153,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                                     q.limits?q.limits->direction(dir):nullptr,dir*s);
         float dur=leg.duration;
         firstLeg=false;
+        if(t<used){arrival(i+1,used+dur,leg.finish);return out;}
         if(t<used+dur){
             float dt=t-used;auto p=leg.at(dt);
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);

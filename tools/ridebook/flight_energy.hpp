@@ -40,6 +40,7 @@ class Calibration final:public FlightStream {
         Trail trail;
         Evidence events;
         ServicePace running;
+        TrafficHistory traffic;
         int line;
         bool manual,bound;
     };
@@ -59,7 +60,7 @@ class Calibration final:public FlightStream {
         // A log saves the displayed service key. Keep provisional guesses
         // in a separate diagnostic group, even after a later confirmation.
         if(!s.tt)return;
-        last={s,trail,events,running,r.line,bool(r.flags&1),bool(r.flags&3)};
+        last={s,trail,events,running,traffic,r.line,bool(r.flags&1),bool(r.flags&3)};
         if(!last.bound)return;
         ++anchors;
         for(unsigned j=0;j<Replay::H.size();++j)if(!masks[j].seed.tt){
@@ -77,7 +78,7 @@ class Calibration final:public FlightStream {
                  uint32_t elapsed,bool natural)const{
         auto a=o.seed.a;
         RideSession ride;ride.started=true;ride.selected=o.seed.key;
-        ride.trail=o.trail;ride.events=o.events;ride.running=o.running;
+        ride.trail=o.trail;ride.events=o.events;ride.running=o.running;ride.traffic=o.traffic;
         // Only vary the noise assigned to *past* position measurements.
         // Every model answers to the same receiver error on the return.
         if(trial.gpsScale!=1){

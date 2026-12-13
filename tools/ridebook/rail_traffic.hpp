@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "rail_kinematics.hpp"
+namespace ridebook {
+// Doppler survives a poor lateral position. Keep a few separate epochs
+// so an isolated low speed has less weight than a sustained crawl.
+struct TrafficHistory {
+    struct Sample {uint32_t utc;float mps;};
+    static constexpr unsigned Count=12;
+    Sample samples[Count]{};
+    unsigned next=0;
+    void observe(uint32_t utc,float v){
+        if(!utc || !(v>=0 && v<=TrainRates::Top))return;
+        auto last=samples[(next+Count-1)%Count].utc;
+        if(last && utc<=last+1)return;
+        samples[next]={utc,v};next=(next+1)%Count;
+    }
+    float support(uint32_t utc,float v)const{
+        float weight=0;
+        for(auto s:samples){
+            if(!s.utc || s.utc>=utc || utc-s.utc>150)continue;
+            float age=(utc-s.utc)/30.f,d=(s.mps-v)/4.f;
+            weight+=1/((1+age*age)*(1+d*d));
+        }
+        // Correlated fixes saturate. A repaint contributes no evidence.
+        return std::min(1.f,weight*.25f);
+    }
+};
+struct TrafficPhase {
+    float seconds=0;
+    bool brake=false;
+    LegSpeed::Point at(float v,float t)const{
+        float moving=brake?std::min(t,v/TrainRates::Brake):t;
+        float end=brake?std::max(0.f,v-TrainRates::Brake*moving):v;
+        return {.5f*(v+end)*moving,end};
+    }
+};
+struct TrafficLaw {
+    float slow=0,held=0,lifetime=0;
+    void fit(const TrafficHistory& history,uint32_t utc,float v,float scheduled){
+        // Engineering priors in SI units. Compare with the local profile,
+        // including its launch, line limits and normal braking at the call.
+        float deficit=std::clamp((scheduled-v)/std::max(3.f,.22f*scheduled),0.f,4.f);
+        float evidence=history.support(utc,v);
+        float odds=(1.4f+.75f*evidence)*deficit-3-v*v/20+4/(1+v*v);
+        slow=1/(1+expf(-odds));
+        held=slow/(1+v*v/6.25f);
+        lifetime=90+60*evidence;
+    }
+    TrafficPhase phase(float z)const{
+        // Ordered paths: brake and wait, crawl, or run freely. The
+        // probability of a continuing restriction is slow*exp(-t/lifetime).
+        float p=MotionLaw::percentile(z);
+        if(p>=slow || slow<=.00001f)return {};
+        return {lifetime*logf(slow/std::max(.00001f,p)),p<held};
+    }
+};
+}

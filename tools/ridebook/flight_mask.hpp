@@ -39,7 +39,7 @@ protected:
     static constexpr unsigned Slack=3; // first sampled fix in [target, target+3 s]
     struct Seed {TunnelAnchor a{};RunKey key{};const Timetable* tt=nullptr;int dir=0;};
     struct Target {uint32_t utc,ms;field::V raw;int speed,sigma;};
-    Maps& maps;Evidence events;Trail trail;ServicePace running;
+    Maps& maps;Evidence events;Trail trail;ServicePace running;TrafficHistory traffic;
     virtual void boundary(bool eof)=0;
     virtual void radio(const FlightRow&){}
     virtual void target(const Target&)=0;
@@ -48,10 +48,11 @@ private:
     int section=-2;
     uint32_t boot=0,lastUtc=0,lastTick=0;bool live=false;
     void cut(bool eof=false){
-        boundary(eof);events={};trail={};running={};section=-2;lastUtc=0;live=false;}
-    void sectionAt(int line){if(section!=line){events={};trail={};running={};section=line;}}
+        boundary(eof);events={};trail={};running={};traffic={};section=-2;lastUtc=0;live=false;}
+    void sectionAt(int line){if(section!=line){events={};trail={};running={};traffic={};section=line;}}
     Seed observe(const FlightRow& r){
         sectionAt(r.line);
+        traffic.observe(r.utc,r.speed*.1f);
         if(!(r.flags&16) || r.chain<0 || r.sigma==255 || r.line < -1 || r.line>=int(maps.lines.count()) || r.chain>maps.length(r.line)+1){trail.interrupt();return {};}
         auto tt=maps.table(r.line);if(!tt){trail.interrupt();return {};}
         int dir=0;float mps=r.speed<0?NAN:r.speed*.1f;
@@ -105,7 +106,7 @@ class Replay final:public FlightStream {
         auto& w=windows[j];w={};w.open=true;w.utc=r.utc;w.flags=r.flags;w.raw={float(r.x),float(r.y)};++scores[j].starts;
         if(!s.tt)return;
         // Condition on exactly the service key available at the anchor. Use only prior observed events and running pace.
-        RideSession ride;ride.started=true;ride.selected=s.key;ride.events=events;ride.trail=trail;
+        RideSession ride;ride.started=true;ride.selected=s.key;ride.events=events;ride.trail=trail;ride.traffic=traffic;ride.running=running;
         RailFusion model;
         for(unsigned d=0;d<=Slack;++d){unsigned seconds=H[j]+d;
             auto e=model.at(*s.tt,ride,s.a,r.ms+1000*seconds);if(!e.point.ok || e.pastEnd)continue;

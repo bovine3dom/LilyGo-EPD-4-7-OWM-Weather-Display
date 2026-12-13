@@ -49,7 +49,7 @@ class RailFusion {
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
         LegSpeed reference{0,0,0};int leg=-1;
-        float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN;bool signalStop=false;
+        float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN;TrafficLaw traffic;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
             return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
@@ -99,7 +99,7 @@ class RailFusion {
             float change=(1-direct)*(ratio-1)+direct*std::max(0.f,v/leg.goal-1);
             // 10% timing scatter over 40 s, plus endpoint uncertainty.
             float error2=a.sigma*a.sigma+a.paceFrom.spread*a.paceFrom.spread;
-            float w=1/(error2/(metres*metres)+.4f/dt+missing*missing);
+            float w=(1-m.traffic.slow)/(error2/(metres*metres)+.4f/dt+missing*missing);
             shift+=w*std::clamp(change,-.5f,.5f);precision+=w;
             m.target=leg.goal*(1+shift/precision);
             m.pace+=(w/precision)*(m.target-m.pace);
@@ -154,9 +154,9 @@ class RailFusion {
         }
         m.lag.integrate(&m.clock);
         m.departure=m.lag.departure;
-        m.signalStop=!m.departure.held() && a.mps>=0 && a.mps<1 && !a.station && !a.fix.stationOnly;
+        bool open=!m.departure.held() && m.lag.platform.call<0 && a.mps>=0 && a.mps<18 && !a.station && !a.fix.stationOnly;
         for(unsigned i=0;i<q.n;++i){
-            if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)m.signalStop=false;
+            if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)open=false;
             if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
                 float limit=q.ceiling(a.fix.chain);
                 m.leg=i-1;m.reference=q.profile(i-1);
@@ -166,6 +166,10 @@ class RailFusion {
             }
         }
         if(m.leg>=0){
+            if(open){
+                float done=(a.fix.chain-q.stop(m.leg).chain)*q.direction();
+                m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps);
+            }
             running(m,q,a,ride.running);
             m.cruise=std::min(std::isfinite(m.target)?m.target:m.reference.goal,q.ceiling(a.fix.chain));
         }
@@ -212,17 +216,10 @@ class RailFusion {
         Forecast f;
         if(stop>=0){
             f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true);
-        }else if(!m.signalStop || waitHere){
-            f=forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,offset,nullptr,rate,false,false,m.leg,&m.reference,m.target);
         }else{
-            // After a measured stand between stations, marginalise a signal
-            // hold with a 90 s mean. Some paths have yet to start moving.
-            float wait=-90*logf(std::max(.00001f,.5f*erfcf(-z*.70710678f)));
-            uint32_t ms=std::min(now-a.at,uint32_t(wait*1000));
-            auto start=a;start.mps=NAN;
-            f=forecastPhase(q,start,now-ms,lag,NAN,m.departure.call,false,offset,nullptr,rate,false,true,m.leg,&m.reference);
-            f.blend=false;if(ms==now-a.at)f.speed=0;
-            f.delay+=int(lroundf(wait));
+            bool open=m.traffic.slow>0 && !waitHere;
+            auto phase=open?m.traffic.phase(z):TrafficPhase{};
+            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,m.leg,&m.reference,m.target,phase);
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;

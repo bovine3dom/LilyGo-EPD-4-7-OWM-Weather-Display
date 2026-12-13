@@ -2,7 +2,7 @@
 #pragma once
 #include "device_schedule.hpp"
 #include "station_places.hpp"
-#include "rail_kinematics.hpp"
+#include "rail_traffic.hpp"
 namespace ridebook {
 // Keys from the most recent measured query. A partial candidate list cannot establish agreement.
 struct CoastKeys {
@@ -157,7 +157,7 @@ struct ServicePace {
     }
 };
 struct RideSession {
-    JointTiming joint;ServicePace running;
+    JointTiming joint;ServicePace running;TrafficHistory traffic;
     StationHint hint;
     bool fromCall()const{return hint.utcMs && selected.run>=0 && sameRun(hint.key,selected);}
     RideMeter meter{0};StationGate gate;Evidence events;Trail trail;Service service;RunKey selected;CoastKeys coast;Position position,compared;
@@ -313,11 +313,12 @@ struct RideSession {
         if(utc){
             uint64_t t=elapsed(now);
             if(lastUtc && std::abs(int64_t(utc)-int64_t(lastUtc)-int64_t((t-datedAt)/1000))>5){
-                events={};trail={};running={};joint.n=0;position=compared={};arrivalStation=0;++revision;
+                events={};trail={};running={};traffic={};joint.n=0;position=compared={};arrivalStation=0;++revision;
                 if(selected.run<0){service={};coast.n=0;}
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
             lastUtc=utc;datedAt=t;
+            if(measured)traffic.observe(utc,kmh/3.6f);
         }
         uint32_t dt=now-lastAt;
         if(dt>RideMeter::MaxGap){gate={};position={};trail.interrupt();}
@@ -377,7 +378,7 @@ struct RideSession {
     }
     void changeLine(){
         // Chainage belongs to one railway. Keep the rider's meter, measured visits and trip clock.
-        gate={};events={};trail={};running={};service={};hint={};selected={};joint.n=coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
+        gate={};events={};trail={};running={};traffic={};service={};hint={};selected={};joint.n=coast.n=0;position=compared={};arrivalStation=0;searchAt=0;++revision;
     }
     void continueOn(RunKey next,StationHint call={}){
         auto pace=running;

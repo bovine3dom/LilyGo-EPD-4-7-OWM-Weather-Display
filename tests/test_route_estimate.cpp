@@ -38,6 +38,40 @@ static void history(){
     std::vector<uint32_t> saved;log.each([&](auto& s){saved.push_back(s.ms);});
     assert(saved.size()==FusionLog::Limit && saved.back()==r.ms && saved[1]-saved[0]==13000);
 }
+static void traffic(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
+    int dir=q.direction();auto leg=q.profile(to-1);
+    auto at=leg.at(150);
+    float x=q.stop(to-1).chain+dir*at.metres;
+    uint32_t utc=q.dep(to-1)+150+1200,tick=UINT32_MAX-12345;
+    RideSession s;s.pin(key);
+    // The positions miss the track. Only the receiver speeds survive.
+    for(unsigned i=16;i;--i)s.fix(tt,tick-i*1000,utc-i,3*3.6f,-1,0,0,40,0,false);
+    assert(!s.position.utc && s.traffic.support(utc,3)>.9f);
+    TrafficLaw slow,single,normal;
+    slow.fit(s.traffic,utc,3,at.mps);single.fit({},utc,3,at.mps);normal.fit(s.traffic,utc,3,3);
+    assert(slow.slow>single.slow && single.slow>normal.slow && normal.slow<.15f);
+    assert(slow.held>0 && slow.held<slow.slow && slow.slow<1);
+    assert(slow.phase(-2).brake && !slow.phase(0).brake && !slow.phase(4).seconds);
+    assert(s.traffic.support(utc+180,3)==0);
+    // A long wait and a release are possible from the same observation.
+    RailFusion bank;
+    TunnelAnchor a{{utc,x,dir,0,7,3},tick,0,0,3,7};
+    auto start=bank.at(tt,s,a,tick),one=bank.at(tt,s,a,tick+60000);
+    auto d=bank.current(tt,s,a,tick+60000);
+    assert(start.point.ok && start.point.speed==3 && fabsf(start.point.chain-x)<.1f);
+    assert(d && d->n==1 && fabsf(d->median()-one.point.chain)<.01f);
+    assert(d->probability(x-50,x+50)>.05f && d->probability(x-320,x+320)<.95f);
+    assert(fabsf(one.point.chain-x-180*dir)<1 && one.point.speed==3 && one.point.delay>1200);
+    auto five=bank.at(tt,s,a,tick+300000);
+    assert(five.point.speed>15 && five.point.delay>=one.point.delay-1 && !s.meter.visit_count);
+    // The next measured cruise speed supersedes the earlier crawl.
+    a.fix.chain+=300*dir;a.at+=70000;a.fix.utc+=70;a.mps=a.fix.mps=at.mps;
+    auto clear=bank.at(tt,s,a,a.at+1000);
+    assert(fabsf(clear.point.speed-at.mps)<1);
+    s.changeLine();assert(s.traffic.support(utc,3)==0);
+    std::printf("Signal replay: 60 s %.0f m, %.1f m/s; 300 s %.1f m/s; ETA +%d s.\n",
+        fabsf(one.point.chain-x),one.point.speed,five.point.speed,five.point.delay);
+}
 static void speeds(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
     unsigned from=to-1;int dir=q.stop(to).chain>q.stop(from).chain?1:-1;
     auto leg=q.profile(from);float mean=leg.goal;
@@ -136,7 +170,7 @@ int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;a
     for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Gotthard mountain"){
         Timetable tt;assert(fields.open(i,tt,nullptr,0));for(int j=0;*tt.label(j);++j)if(std::string(tt.label(j))=="IR26 2319"){
             RunKey key{j,20261211};auto q=tt.plan(key);for(unsigned n=2;n+1<q.n;++n)if(std::string(tt.name(q.stop(n).id))=="Airolo"){
-                speeds(tt,key,q,n);passage(tt,key,q,n,portals,i);
+                traffic(tt,key,q,n);speeds(tt,key,q,n);passage(tt,key,q,n,portals,i);
                 auto app=std::filesystem::path(argv[1]).parent_path();
                 auto sheet=bytes((app/"speeds.bin").c_str());
                 assert(fields.loadLimits(sheet.data(),sheet.size(),record_crc(travel.data(),travel.size()),book.diagnostic("PATH")));
