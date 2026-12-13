@@ -94,6 +94,8 @@ At 15:15 UTC the laptop verified the USB write after a 111,441-byte patch. Boot 
 
 At 15:07 UTC the laptop saved 1,276 records from boot `099f73fd` in private operation `range-20261213T150738Z`. The VM has a private copy under `~/.cache/lily-field-atlas/meggen/reader-099f73fd/`. Use the archived app `score-20261213-e653a8d` for source verification. The local signal files are in `~/.cache/lily-field-atlas/routecheck/`. Keep `field.sig` and `europe.sig` separate from the verified card edition.
 
+The [opposing traffic experiment](docs/rail-fusion.md#test-opposing-traffic-on-single-track) runs on the VM. Use `routecheck/principe/field.met2` for the map and timetable of field boot `ef12c80d`. Use `routecheck/principe/pro.met2` for the revised field geometry on `pro`. The exact recording assets must match the archived firmware. Check `traffic_test` and `timing_test` in the energy replay. Keep the Milan walk outside all railway tests.
+
 At 14:21 UTC the laptop saved 2,953 verified records from boot `c3c3fc7d` in private operation `range-20261213T142128Z`. The VM has a private copy under `~/.cache/lily-field-atlas/meggen/reader-c3c3fc7d/`. Use the archived app `soft-20261213-967c3f3` for source verification. Exclude the Milan walk from all railway comparisons. The morning replay ends at 12:19 UTC. Keep the next session separate.
 
 The installed field image includes the through links, the speed profiles and the score of the forecast before GPS returns. It keeps the rider's stated delay during a wait at the boarding platform. Check the installed operation before each transfer.

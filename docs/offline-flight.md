@@ -247,6 +247,21 @@ The [trials](../tools/ridebook/flight_energy.hpp) change one setting at a time. 
 
 The `single_speed` control removes the recent speed and displacement samples from the traffic model. It keeps the current speed and the other inputs. Use `--signals field.sig` to add the [mapped signal trial](rail-fusion.md#test-mapped-signal-positions). Use the same trial list for all reports in a comparison.
 
+For the [opposing traffic trials](rail-fusion.md#test-opposing-traffic-on-single-track), use the assets from the recording build. Set `FW` to the application file. Select a new output file for the traffic table.
+
+```sh
+export FW
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 50 -- sh -ec '
+  export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=/home/olie/.cache/ccache
+  P=$HOME/.cache/lily-field-atlas/venv/bin/python
+  A=$(dirname "$FW")/assets
+  "$P" tools/ridebook/meet_trial.py --assets "$A" --timed trip.met
+  "$P" tools/ridebook/replay_flight.py --energy trip.ride \
+    --firmware "$FW" --assets "$A" --meets trip.met > trip.json'
+```
+
+The host checks the map and timetable CRCs and the dated call counts. The hourly file (`MET1`, 216,825 bytes) enables `opposing_traffic`. The timed file (`MET2`, 837,480 bytes) also enables `opposing_timing`. In each group, `traffic_test` and `timing_test` count pairs with a change in forecast spread. On those pairs, `energy_delta_m` gives the mean trial score minus the mean control score. A lower score is better. A null result means that the group needs more observations.
+
 The replay uses the recorded service key, sampled fixes and station events. For a rider selection, the replay can project a wide fix onto the selected field railway. It includes the lateral error in the uncertainty of the position. It uses the geometry and timetable from the recording build. The live filter can have additional observations between samples. Use the live score to check the forecast that the badge actually made.
 
 - `first_return` checks the first raw fix after a gap of 10 seconds to one hour. This forecast uses earlier receiver counts from the gap. It starts with a rider selection or an automatic confirmation.

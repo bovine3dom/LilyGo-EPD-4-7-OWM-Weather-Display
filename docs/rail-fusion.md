@@ -254,6 +254,34 @@ After the published departure, a slow fix can lie just beyond the platform refer
 
 The last forecast still went 2,814 m too far. The [energy test](offline-flight.md) compared the new model with its own single-speed control. The mean score on seven returns was 759 m with history and 1,445 m with the control. The platform wait accounts for most of this difference. Use other journeys for calibration.
 
+### Test opposing traffic on single track
+
+The [offline builder](../tools/ridebook/meet_trial.py) uses the field railway graph and 25 dated timetables. It checks each part of a path for a second track. A parallel alignment within 1.1 km can carry traffic in the other direction. This check also covers widely separated tunnel bores. A second railway in the same valley can reduce coverage. Keep the remaining stretches of at least 500 m. Split them at junctions and station references. Give the same physical stretch one identity across timetable lines.
+
+For each train, estimate the time on the shared track from the two adjacent UTC calls. Use the departure at the start and the arrival at the end. Limit each occupation to five minutes at the centre of the passage. The graph can omit passing loops. Timetable coverage, interpolation and track selection also affect the result.
+
+For an occupation from `s` to `e` and an opposing occupation from `a` to `b`, a delay `d` gives an overlap when `a − e < d < b − s`. Merge the intervals from all opposing trains. The fraction of the next hour inside these intervals gives the hourly exposure. Each departure uses the highest exposure on its outgoing passenger leg.
+
+The [timing check](../examples/field-atlas/switzerland/meet-timing.json) found 95 candidate stretches with traffic in both directions. They cover 242.8 km. It shifted one passage at a time and kept the opposing timetable fixed. The table gives the percentage of passages with a potential overlap. Actual holds require observations.
+
+| Hourly exposure | Passages | On time | +5 min | +15 min | +30 min | +60 min |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Below 10% | 10,891 | 1.8% | 2.7% | 6.3% | 2.5% | 2.7% |
+| Above 25% | 24,803 | 10.2% | 39.3% | 37.1% | 18.2% | 10.8% |
+| All | 66,736 | 5.8% | 23.6% | 25.3% | 13.2% | 6.4% |
+
+The hourly trial uses one byte per leg. The timed trial adds seven bytes. It stores 13 four-bit samples at five-minute intervals and their maximum. Each sample covers 150 seconds on each side of its time. For each path, interpolate at the predicted delay. Give the hourly value and the local value equal weight. This allows for uncertainty in the opposing train's time. Beyond the last sample, return to the hourly value over five minutes.
+
+The [waiting model](../tools/ridebook/rail_traffic.hpp) applies only to future passenger departures. It preserves the initial measured leg and the rider's boarding interval. For positive delay `d` in seconds, the trial gives each train equal priority. With exposure `L` and peak exposure `P`, the extra wait at motion percentile `u` is:
+
+```text
+180 × d / (d + 300) × max(0, L − 2u) / P   seconds
+```
+
+Zero exposure or an on-time release gives zero extra wait. The slower paths can wait longer. The median initially stays on the original course. A radio observation can change the weights on these same paths. Each path keeps the largest wait across calls. This limits the contribution of a single opposing train. A new measured position starts a new forecast.
+
+The [synthetic test](../tests/test_rail_meets.cpp) kept the hourly traffic and delay fixed. A minute after the expected departure, the probability of still being at the station was 21.2% during an overlap and zero in a gap. These values test the calculation. The [energy replay](offline-flight.md) compared 11 recorded GPS returns on selected or confirmed trains, one provisional return and 47 fixed intervals. Both trials gave the original spread on every interval. Keep the trials on the host until recorded waits and clear runs can test the weights.
+
 ### Test mapped signal positions
 
 Use [main](https://wiki.openstreetmap.org/wiki/Key:railway:signal:main) and combined signals from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The source way gives the valid direction. A distant signal can give advance notice. The index includes only main and combined signals with a known direction. The signal aspect stays unknown.
