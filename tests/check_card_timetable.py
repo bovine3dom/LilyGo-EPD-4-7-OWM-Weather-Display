@@ -93,7 +93,7 @@ def check(region, path):
     assert len(sites) == len(places['names'])
     runs, calls = rows(6, '<IIIHHHH'), rows(7, '<IIIIB3x')
     verified, cache = {}, {}
-    total = excluded = checked = skipped = 0
+    total = excluded = checked = skipped = inferred = 0
     with gzip.open(region/'runs.jsonl.gz', 'rt') as f:
         for line in f:
             vehicle, section, service, stops = json.loads(line)
@@ -107,11 +107,20 @@ def check(region, path):
             if slot not in verified:
                 verified[slot] = sum(1 << i for i in range(days) if bits[stride*i+slot//8] & (1 << (slot % 8)))
             assert verified[slot] == active[service], (v, s)
-            for place, arr, dep, flags, name in stops:
+            for seq, (place, arr, dep, flags, name) in enumerate(stops):
                 p, a, d, k, fl = next(calls)
                 if k not in cache:
                     cache[k] = label(k)
-                assert (p, a, d, fl) == (platform[place], arr, dep, flags), (v, part, checked)
+                assert (p, d, fl) == (platform[place], dep, flags), (v, part, checked)
+                # The reader reserves a dwell only for intermediate passenger
+                # calls with an equal arrival and departure in the source.
+                dwell = dep-arr
+                if not dwell and 0 < seq < n-1 and flags % 16 in (0, 1, 4):
+                    interval = dep-stops[seq-1][2]
+                    assert interval >= 0, (v, part, checked)
+                    dwell = min(interval//2, 30)
+                    inferred += int(dwell > 0)
+                assert d-a == dwell, (v, part, checked, a, arr, dep, flags)
                 assert cache[k] == name or cache[k] == display(name), (v, name, cache[k])
                 checked += 1
             total += 1
@@ -119,7 +128,8 @@ def check(region, path):
     assert total + excluded == meta['runs'] and checked + skipped == meta['calls']
     day = lambda i: (EPOCH + timedelta(days=i)).isoformat()
     return dict(edition=edition.hex(), first=day(first), last=day(last), runs=total, calls=checked,
-                calendar_patterns=len(verified), outside_calendar_runs=excluded, outside_calendar_calls=skipped)
+                inferred_arrivals=inferred, calendar_patterns=len(verified),
+                outside_calendar_runs=excluded, outside_calendar_calls=skipped)
 
 
 if __name__ == '__main__':

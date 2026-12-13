@@ -67,7 +67,23 @@ Each timetable has its own station numbers and run numbers.
 The tool rebuilds the routes, station index, keyboard, context, motion index and source notices together.
 Run the [badge replay](europe-badge.md) before installation.
 
-## Results from the local planet
+## Check the 13 December 2026 import
+
+The [independent calendar and call check](../tests/check_card_timetable.py) compared all **1,263,079** active runs and **17,101,050** calls with the regional export.
+It checked **56,424** calendar patterns. The date window covers 1 December 2026 through 31 December 2027.
+Another 20,197 runs had zero service days in this window.
+
+At 7,491,503 intermediate passenger calls, the source gave the same arrival and departure.
+The pack reserves up to 30 seconds for a stop. The limit is half the interval from the preceding departure.
+The check verifies this adjustment separately and checks each departure against the source.
+The original regional files keep the published times.
+
+```sh
+sogotf --cpu shared --threads 1 --memory-mib 2400 --approx-execution-time 125 -- \
+  python3 tests/check_card_timetable.py "$DATA/europe-region" "$DATA/europe.rns2"
+```
+
+## Results from the October planet
 
 The [build record](../examples/field-atlas/europe/rail-build.json) includes the source edition, byte counts and table hashes. The routed Nigiri export contains **106,180,816,163 bytes** of GTFS tables, including **1,030,710,252** calls across all modes. The timetable-only filter kept **2,241,446** passenger-rail sections, **30,518,629** calls, **95,708** platforms and **24,234** station parents. Its nine GTFS tables total **1,567,272,052 bytes (1.46 GiB)** on the host. Of the retained sections, **941,605** had no source shape.
 
