@@ -121,6 +121,13 @@ For 6,895 seconds, the phone reported an accuracy of 25 m or better.
 GPS L1 pairs added two seconds with the nearest phone fix more than 1.5 seconds away.
 Use the [known-line trial](android/rail-sidecar/README.md#replay-gps-ranges-from-the-phone-alone) for the raw measurements.
 
+**Phone comparison, 13 December:** The same private directory holds `train-manifest.json` for ten verified boots.
+Use the [forecast test and results](docs/offline-flight.md#check-a-forecast-against-the-phone).
+Files `summary7.json` and `summary8.json` use the 25 m and 10 m phone limits.
+The last block in each file starts after Pavia. Keep the next journey separate for validation.
+The installed app remains `c939607`. The source includes the new [departure check](docs/offline-rides.md).
+The speed, noise and extended wait trials run on the host. For SD card rides, use the raw receiver comparison and type 18 scores.
+
 **Previous travelling app:** `delay-20261213-380e5da` on `field-endurance-20261212` in `/home/olie/projects/.lily-h752-range-lab`. Source `380e5da7149d283ab226286552bfc8b272f2d303`, SHA-256 `47ed891a2e2c7dcd3f5664b8a60e927517c06ef70dfa87d180299b34699d3845`, 6,552,096 bytes. This version had 1,504 bytes available. The VM stores each operation in `~/.cache/lily-field-atlas/operations/`. Use the transfer tool `tools/gnss_wire/stage_field_debug.py` from `pro` with `--prepare-only` for local checks. Its default command sends data. Get the rider's approval before interrupting the live trip. The `--journey` option builds a delta with expanded timetable data. The laptop checks the full app hash before it starts the USB worker.
 
 At 17:04 UTC the laptop verified the USB write after a 66,680-byte patch from `band-20261213-d513559`. Boot `ef12c80d` restored the rider's band setting and verified the SD write. The rider selected IC 641 again at 17:05 UTC. The map footer now uses the same delay units for all forecasts. The host replay checked the clock, text bounds, arrow and bottom margin.

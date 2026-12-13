@@ -104,7 +104,7 @@ Each row uses its own median position. The receiver reported a fix throughout th
 
 In the first interval the badge estimated a median position error of 5 m from HDOP. The 4,800 positions moved as much as 929 m from their median. The median distance between fixes grew from 1.41 m at five seconds to 5.83 m at 30 seconds, 22.85 m at two minutes and 78.16 m at ten minutes. Successive fixes can share a large error.
 
-In one sequence, 20 samples over 57 seconds had the same position to the nearest metre and speed to the nearest 0.1 m/s. The receiver clock advanced. The speed was 1.9 m/s. The old recorder accepted two readings at this speed as a departure. The [new motion check](offline-rides.md) uses position change for slow starts. The [receiver replay](../tests/test_field_stops.cpp) checks a repeated point, a jump, high position error and a slow train. The original log sampled about one fix in three. Use the extra type 1 rows in a new recording to check each decision.
+In one sequence, 20 samples over 57 seconds had the same position to the nearest metre and speed to the nearest 0.1 m/s. The receiver clock advanced. The speed was 1.9 m/s. The old recorder accepted two readings at this speed as a departure. The [new motion check](offline-rides.md) uses position change for slow and fast departures. The [receiver replay](../tests/test_field_stops.cpp) checks a repeated point, a jump, high position error and a slow train. The original log sampled about one fix in three. Use the extra type 1 rows in a new recording to check each decision.
 
 ## Export after the ride
 
@@ -245,7 +245,7 @@ sogotf --cpu shared --threads 1 --approx-execution-time 15 -- sh -ec '
     --firmware "$FW" --assets "$(dirname "$FW")/assets" > trip.json'
 ```
 
-The [trials](../tools/ridebook/flight_energy.hpp) change one setting at a time. They test GPS uncertainty, cruise uncertainty, velocity correlation time, radio weight and radio correlation time. The GPS trials change the uncertainty of earlier positions. All trials use the same error model for the return. Two controls test the mapped speeds. One omits the speed sheet. One combines both speed hypotheses with prior odds of 99:1 for the sheet. That trial allows 2 m/s of speed uncertainty. A high Doppler speed above the mapped envelope favours the alternative. The two paths also receive their own radio likelihoods.
+The [trials](../tools/ridebook/flight_energy.hpp) include single changes and two combinations. They test GPS uncertainty, cruise uncertainty, velocity correlation time, radio weight and radio correlation time. The GPS trials change the uncertainty of earlier positions. All trials use the same error model for the return. Two controls test the mapped speeds. One omits the speed sheet. One combines both speed hypotheses with prior odds of 99:1 for the sheet. That trial allows 2 m/s of speed uncertainty. A high Doppler speed above the mapped envelope favours the alternative. The two paths also receive their own radio likelihoods.
 
 The `single_speed` control removes the recent speed and displacement samples from the traffic model. It keeps the current speed and the other inputs. Use `--signals field.sig` to add the [mapped signal trial](rail-fusion.md#test-mapped-signal-positions). Use the same trial list for all reports in a comparison.
 
@@ -278,3 +278,108 @@ sogotf --cpu shared --threads 1 --approx-execution-time 2 -- \
 ```
 
 The [comparison](../tools/ridebook/fit_energy.py) gives each report equal weight at each horizon. It checks for repeated boots. A positive `gain_m` means that the selected setting reduced the mean score. A null holdout means that this horizon still needs verification. Check how often the improvement repeats on different routes. The badge retains its original settings.
+
+## Check a forecast against the phone
+
+Use [phone_forecast.py](../tools/ridebook/phone_forecast.py) for rides recorded with the flash map.
+For a European SD card ride, use the [receiver comparison](../android/rail-sidecar/README.md#read-the-files) and the [live score](#score-the-position-distribution).
+
+Make a private JSON file with one entry per recording. Give each boot once.
+Use the seven original [energy replay files](../tools/ridebook/replay_flight.py) in each assets directory.
+The tool checks the boot fingerprint and the firmware contents before each replay.
+
+```json
+[
+  {"capture":"/private/a.ride","firmware":"/private/build/firmware.bin","assets":"/private/build/assets"}
+]
+```
+
+This example removes the Milan walk. It starts the score after the delayed departure from Pavia.
+
+```sh
+umask 077
+sogotf --cpu shared --threads 1 --approx-execution-time 75 -- sh -ec '
+  export PATH=/usr/lib/ccache/bin:$PATH
+  python3 tools/ridebook/phone_forecast.py /private/train-manifest.json \
+    --phone /private/train.jsonl.gz \
+    --exclude-utc 2026-12-13T12:15:00Z 2026-12-13T14:22:00Z \
+    --score-utc 2026-12-13T15:04:00Z 2026-12-13T19:07:00Z
+'
+```
+
+- Repeat `--phone` for more recordings. The reader checks the length and CRC of each gzip block.
+- Repeat `--exclude-utc` to remove other intervals. The tool starts a new history at each break.
+- Repeat `--score-utc` to compare sections in input order. Each section includes only complete pairs. Earlier evidence stays in the history.
+- Use `--pairs /private/pairs.json` for individual results. This file contains private timestamps for all pairs outside the exclusions. Each trial gives the energy score, predictive spread and marker error in metres.
+
+The replay uses the dated service available at the start of each interval. A selection, loss of confirmation, clock step or reset ends the section.
+The model receives the earlier observations and the logged signal counts before the target.
+It uses the portal map for the signal test. The original badge can also use terrain observations and more frequent receiver reports.
+The target stays at the raw phone position, including when it lies off the railway.
+Use the reported 68% radius divided by 1.5096 as the horizontal error per axis. The energy score includes this error in both terms.
+
+Compare the groups separately:
+
+- **gap:** Start from the badge. The log has zero further position samples before the target.
+- **masked:** Start from the badge and hide the later position samples. If the last measurement fails the rail check, keep the age of the previous valid measurement. The field `earlier_anchor` counts these cases in both badge groups.
+- **phone:** Supply earlier phone positions and speeds at intervals of at least 2.5 seconds. Hide the phone until the target. This checks motion after a good fix, including on sections where the badge had poor reception.
+- **receiver:** Compare raw measurements within 100 ms. Use a phone speed uncertainty of at most 1 m/s. The `moving` group requires a phone speed above 5 m/s. The `still` group requires a speed below 0.5 m/s.
+
+At each horizon, the forecast intervals in each group and section have separate interiors.
+The tool accepts a target within 750 ms of the requested time. It uses the actual interval for the forecast.
+A single incident can affect many forecasts. Check `improved_blocks` against `blocks` for each trial.
+Each block groups starts in the same ten minutes of UTC. Reserve another journey for an independent test.
+
+### Return journey on 13 December 2026
+
+Ten verified badge boots supplied the service history. The primary check covers 15:04–19:07 UTC.
+The train had already accumulated about 30 minutes of delay. At Voghera the live badge showed a delay of 29 min 54 s.
+The timetable gives 14:50 UTC for arrival. The phone showed a stationary train at 15:19:53 UTC.
+
+The table shows mean energy scores in map metres. Lower values are better.
+Each row uses the same phone starts and targets for all three settings.
+
+| Time after fix | Pairs | Current | Motion trial | Motion and wait trial |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 s | 200 | 73.0 | 64.8 | 60.6 |
+| 2 min | 59 | 458.9 | 433.5 | 417.0 |
+| 5 min | 28 | 1,440.7 | 1,377.3 | 1,258.2 |
+| 10 min | 14 | 3,748.2 | 3,486.3 | 3,279.9 |
+| 20 min | 7 | 5,799.8 | 5,608.2 | 5,608.2 |
+
+The motion trial increases the nominal time to retire a measured speed from 30 to 60 seconds.
+It increases the cruise speed uncertainty from 18% to 27% of the expected cruise speed. The pace interval stays at 120 seconds.
+The time constant for velocity errors stays at 45 seconds. The line limits and braking curves stay active.
+
+- At 30 seconds the mean marker error changed from 96.4 to 84.6 m. The energy score improved in 17 of 23 blocks.
+- Inland, 49 pairs gave scores of 62.9 and 55.5 m. On the coast, 151 pairs gave 76.3 and 67.8 m.
+- With `--max-accuracy-m 10`, 114 pairs gave scores of 82.1 and 66.6 m.
+- The badge supplied only two real gaps with a target at 30 seconds. Eleven more tests hid later badge fixes.
+  These eleven tests gave scores of 68.4 and 58.1 m. At five minutes the two masked tests gave 198.7 and 243.5 m.
+- Removing radio evidence improved the two-minute score from 458.9 to 446.9 m. It increased the ten-minute score from 3,748.2 to 3,870.0 m.
+  Keep the radio settings for the next comparison.
+
+The wait trial uses the elapsed stop as evidence. Subtract the planned dwell near a call.
+For an extra wait of `t` seconds, the trial gives a probability of `((1+t)/(1+t+u))²` for another `u` seconds.
+Use the longer of this wait and the existing clearance time on each trajectory.
+The continuous trial requires samples at intervals of at most six seconds.
+The cluster trial accepts a slow fix within 30 m of the first point after a gap of up to three minutes.
+The last column combines the motion and cluster trials.
+This trial changes the forecast only. The visit recorder counts measured dwell separately.
+
+At Savona, the 17:13:28 UTC phone start gave a five-minute score of 4,739 m. The cluster trial alone gave 1,620 m.
+Close to departure at Finale Ligure, the 17:44:03 start gave 771 m and 1,255 m.
+The long stops belong to the same disrupted service. The badge lacked fixes at Savona.
+Keep these settings as host trials until a separate ride tests them.
+
+**Receiver error.** Combine 09:30:47–12:15 and 15:04–19:07 UTC for this check.
+The 473 pairs came from 14 stretches of reception. The median separation was 12.1 m.
+The two reported errors together gave a nominal 95% radius. Only 68.3% of the separations fell inside it.
+Among moving pairs three seconds apart, 95.5% of the separation vectors pointed into the same half-plane.
+At 30 seconds the fraction was 76.4%. Both receivers contribute to the difference.
+Test a persistent position bias separately from the noise of a single fix.
+
+At Voghera, the badge reported 15.5, 15.8 and 25.6 km/h during a stand.
+The recorder marked a departure with the first of these times. The phone still showed less than 1 km/h.
+The [new departure check](offline-rides.md) also requires displacement consistent with movement.
+The tests cover the [flash recorder](../tests/test_field_stops.cpp) and the [SD recorder](../tests/test_station_ride.cpp).

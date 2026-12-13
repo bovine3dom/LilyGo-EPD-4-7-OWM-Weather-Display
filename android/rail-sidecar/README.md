@@ -55,6 +55,8 @@ For `--ride`, you can also supply one session folder with `.RID` files from the 
 - During these outages, `phone_fix_s` and `phone_raw_s` count seconds with a phone fix or a raw measurement. `phone_fix_25m_s` counts the seconds with a phone fix that reports an accuracy of 25 m or better. `gps_l1_pair_s` counts seconds with candidate ranges to at least two distinct GPS satellites at one epoch.
 - **`gps_l1_pair_without_nearby_phone_fix_s`** is the first result to check for partial reception. It counts seconds with a candidate pair and a gap of more than 1.5 seconds to the nearest recorded phone fix.
 - `separation_grid_m` compares the badge receiver and the displayed marker separately with nearby phone positions. The reader uses the field atlas grid. It accepts phone accuracy estimates up to 25 m and time differences up to 750 ms. The badge radio sample time has one-second resolution. These distances include clock error, motion and error in both receivers.
+- `receiver` compares the raw antenna fixes within 100 ms. It shows the distance, speed difference and agreement with the two error estimates. Check `lags` to see how long an error can persist. Each row gives the elapsed seconds, pair count and change in the difference between receivers. A positive dot product puts the two difference vectors in the same half-plane.
+- Use the [phone forecast test](../../docs/offline-flight.md#check-a-forecast-against-the-phone) for a recording from the flash map. It scores the complete position distribution. Use `--exclude-utc` for walks. Use `--score-utc` to start the score after an unexpected delay. This keeps the earlier train observations available to the model.
 
 ### Test the value of two signals
 
