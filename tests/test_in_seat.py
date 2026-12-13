@@ -42,7 +42,7 @@ class Through(unittest.TestCase):
             return label, 7, [(str(s), *args) for s, *args in seq]
         feed = dict(publisher='CH', trips=[src('First', a.seq+b.seq[1:]), src('New', c.seq), src('First', d.seq)],
                     in_seat=[[0, 1, 3, 0]])
-        edges = joins(tables, {'L': 'CH', 'R': 'CH'}, [feed], Counter())
+        edges = joins(tables, {}, [feed], Counter())
         self.assertEqual(edges, {(0, 2048, 0): 7, (2048, 2049, 0): 3})
         n, m, payload = pack(tables, edges)
         data = bytearray(zlib.decompress(payload))

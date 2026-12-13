@@ -20,14 +20,28 @@ EDGE = struct.Struct('<HHHB')
 CALL = struct.Struct('<II')
 
 
-def joins(tables, sources, feeds, stats):
+def aliases(path):
+    data = path.read_bytes()
+    magic, n, size, crc = struct.unpack_from('<4sHHI', data)
+    if magic != b'PLS1' or len(data) != 12+14*n+8*size or zlib.crc32(data[12:]) != crc:
+        raise ValueError('Field station identity')
+    return dict(struct.iter_unpack('<II', data[12+14*n:]))
+
+
+def joins(tables, places, feeds, stats):
     """Match complete call slices, including both clocks, inside each source row."""
+    # A provider can publish a longer version of the same train. Join
+    # station IDs with the badge's verified cross-provider aliases.
+    def call(k, a, d, f):
+        return places.get(k, k), a, d, f
+
     lookup = defaultdict(list)
     for i, t in enumerate(tables):
         if i >= 32 or len(t.runs) > 2048:
             raise ValueError('Field run index overflow')
         for j, r in enumerate(t.runs):
-            lookup[sources[t.title], r.label, *r.seq[:2]].append((i << 11 | j, r))
+            seq = tuple(call(*c) for c in r.seq)
+            lookup[r.label, *seq[:2]].append((i << 11 | j, r.mask, seq))
 
     edges = defaultdict(int)
     for feed in feeds:
@@ -35,16 +49,16 @@ def joins(tables, sources, feeds, stats):
         starts, ends = defaultdict(list), defaultdict(list)
         for u, (label, mask, seq) in enumerate(feed['trips']):
             label = display(label)[:31].decode('latin1')
-            seq = tuple((uid(pub, v[0]), *v[1:]) if v else None for v in seq)
+            seq = tuple(call(uid(pub, v[0]), *v[1:]) if v else None for v in seq)
             # Map one source row at a time. Two trains that share a
             # number, a platform and a clock can still be separate trips.
             here = defaultdict(list)
             for k in range(len(seq)-1):
-                for code, r in lookup.get((pub, label, seq[k], seq[k+1]), ()):
-                    days = mask & r.mask
-                    if not days or r.seq != seq[k:k+len(r.seq)]:
+                for code, active, part in lookup.get((label, seq[k], seq[k+1]), ()):
+                    days = mask & active
+                    if not days or part != seq[k:k+len(part)]:
                         continue
-                    last = k+len(r.seq)-1
+                    last = k+len(part)-1
                     if k == 0:
                         starts[u].append((code, days))
                     if last == len(seq)-1:
@@ -93,8 +107,7 @@ def build(app, directory, output):
     dates = [int(d.strftime('%Y%m%d')) for d in DATES]
     if len(dates) > 7 or any(t.dates != dates for t in tables):
         raise ValueError('Field calendar mismatch')
-    info = json.loads((directory/'field-services.json').read_bytes())['lines']
-    sources = {display(k)[:31].decode('latin1'): v['source'] for k, v in info.items()}
+    places = aliases(app/'places.bin')
     def feeds():
         for path in sorted(directory.glob('calls-*.json.gz')):
             with gzip.open(path, 'rt') as f:
@@ -103,7 +116,7 @@ def build(app, directory, output):
                 raise ValueError(f'Rebuild {path.name} with field_services.py')
             yield feed
     stats = Counter()
-    edges = joins(tables, sources, feeds(), stats)
+    edges = joins(tables, places, feeds(), stats)
     if not edges:
         raise ValueError('Empty continuation index')
     size, calls, data = pack(tables, edges)

@@ -44,6 +44,26 @@ public:
     }
 };
 
+// Searches and map handovers share one expanded copy in PSRAM.
+inline Index links;
+
+// A pin from the train list has no chosen destination. At a coupling
+// follow a unique continuation supported by the measured outbound line.
+inline ridebook::RunKey observed(int line,ridebook::RunKey key,int target,
+                                 const ridebook::Timetable& next,ridebook::Position p){
+    ridebook::RunKey result;
+    if(!links.open())return result;
+    unsigned d=day(key.date),count=0;
+    links.each(line*2048+key.run,d,[&](uint16_t dest,unsigned shift,const uint8_t*){
+        if(int(dest>>11)!=target)return;
+        ridebook::RunKey candidate{int(dest&2047),Dates[d+shift]};
+        if(next.plan(candidate).at(p,0,true).phase!=ridebook::Phase::Unknown){
+            result=candidate;++count;
+        }
+    });
+    return count==1?result:ridebook::RunKey{};
+}
+
 // Hand off the pin and its clock. A real location can establish the new
 // section. In a receiver gap wait for the posterior to reach the cut.
 inline bool advance(FieldTrips& fields,ridebook::Timetable& tt,ridebook::RideSession& ride,

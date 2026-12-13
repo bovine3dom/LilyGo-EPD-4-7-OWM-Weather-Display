@@ -186,6 +186,22 @@ int main(int argc,char** argv){
         assert(through::advance(lines,tt,s,&connection));
         assert(!strcmp(tt.label(s.selected.run),"S10 25169") && s.hint.onward.n==1);
         assert(at(29*60).point.platform && !at(32*60).point.platform);
+        auto leg=tt.plan(s.selected);
+        Position moving{dep+32*60,leg.stop(0).chain+1100*leg.direction(),leg.direction()};
+        auto known=through::observed(change.line,change.key,lines.active(),tt,moving);
+        assert(sameRun(known,s.selected));
+        moving.dir*=-1;
+        assert(through::observed(change.line,change.key,lines.active(),tt,moving).run<0);
+        // The longer Italian publications cover both sides of the border.
+        scan(lug,mil,dep-213*60);
+        assert(choose("EC 11").arr==dep-131*60);
+        scan(mil,lug,dep-295*60);
+        assert(choose("EC 10").arr==dep-214*60);
+        scan(lug,mil,dep-60);
+        for(unsigned j=0;j<menu.n;++j){
+            assert(strcmp(menu.rows[j].train,"S10 25769"));  // ends in Como
+            assert(strcmp(menu.rows[j].train,"RE80 25821")); // ends at Chiasso
+        }
     }
     boarding::Screen screen(lines,sites);screen.start=eng;WorldZones zones;
     // One batch can contain duplicate letters, corrections and spaces.

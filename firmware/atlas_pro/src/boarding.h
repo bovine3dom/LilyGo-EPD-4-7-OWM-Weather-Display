@@ -47,7 +47,6 @@ class Directory {
     const FieldTrips& lines;
     const ridebook::StationPlaces& sites;
     bool reaches[Count]{};
-    through::Index continuations;
     static bool near(Place x,Place y){
         float a=x.east-y.east,b=x.north-y.north;
         return x.id==y.id || a*a+b*b<=350.f*350.f;
@@ -73,7 +72,7 @@ class Directory {
         auto& path=row.onward;
         if(path.n==path.Limit)return false;
         bool offered=false;
-        continuations.each(code,day,[&](uint16_t next,unsigned shift,const uint8_t* list){
+        through::links.each(code,day,[&](uint16_t next,unsigned shift,const uint8_t* list){
             if(next==unsigned(row.line*2048+row.key.run))return;
             for(unsigned i=0;i<path.n;++i)if(path.run[i]==next)return;
             unsigned to=Count,call=0;uint32_t arrival=0;
@@ -174,7 +173,7 @@ public:
     void scan(const uint8_t* pilot,size_t bytes,unsigned start,unsigned end,uint32_t now,Relation relation=Relation::Here,unsigned delay=0){
         n=0;complete=false;std::memset(reaches,0,sizeof(reaches));
         if(!ready() || start>=Count || end>Count || now<14400)return;
-        complete=continuations.open();
+        complete=through::links.open();
         for(int i=-1;i<int(lines.count()) && i<31;++i)if(Sections[start]&(1u<<(i+1))){
             FieldTrips::Table side;
             if(lines.inspect(i,side,pilot,bytes))table(i,side.tt,start,end,now,relation,delay);else complete=false;

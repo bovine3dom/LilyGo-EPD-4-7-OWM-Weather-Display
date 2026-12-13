@@ -49,13 +49,17 @@ struct JunctionLog {
 inline bool followSection(FieldTrips& fields,ridebook::Timetable& tt,ridebook::RideSession& ride,
                           const ridebook::StationPlaces& places,int line,ridebook::Position p,
                           const uint8_t* pilot,size_t plen){
-    if(ride.fromCall() && ride.hint.onward.n)return through::advance(fields,tt,ride,nullptr,line,p);
+    if(ride.fromCall())return through::advance(fields,tt,ride,nullptr,line,p);
     FieldTrips::Table candidate;
     if(!fields.inspect(line,candidate,pilot,plen))return false;
     ridebook::RunKey next;
     if(ride.selected.run>=0){
-        ridebook::ThroughSelection carried;carried.take(tt,ride.selected,places);
-        next=carried.on(candidate.tt,p,places);
+        if(through::edition(fields.active(),tt) && through::edition(line,candidate.tt)){
+            next=through::observed(fields.active(),ride.selected,line,candidate.tt,p);
+        }else{
+            ridebook::ThroughSelection carried;carried.take(tt,ride.selected,places);
+            next=carried.on(candidate.tt,p,places);
+        }
         if(next.run<0)return false;
     }
     fields.use(line,std::move(candidate),tt);
