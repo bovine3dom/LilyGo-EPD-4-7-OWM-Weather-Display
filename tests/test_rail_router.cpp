@@ -39,4 +39,17 @@ int main(){
     assert(split.graph.route(a,b,220,path)==Status::Routed && path.points.at(1).y==600);
     assert(split.graph.route(b,a,220,path)==Status::Routed && path.points.at(1).y==0);
     assert(split.graph.route({},a,220,path)==Status::NoSnap);
+    // Opposite bores on the same railway stay one hypothesis. The inland line
+    // separates for several kilometres and can satisfy the same running time.
+    Fixture main({{0,0},{20000,0},{20000,25},{20000,5000},{30000,0},{30000,25},{30000,5000},{50000,0}});
+    for(int i=1;i<=3;++i){main.edge(0,i,110,110);main.edge(i,i+3,110,110);main.edge(i+3,7,110,110);}
+    main.open();
+    auto start=main.at(0),finish=main.at(7);
+    assert(main.graph.route(start,finish,90,path)==Status::Routed && path.length>50000);
+    Corridor mask(path);Path parallel=path;
+    parallel.points[1].y=25;assert(!mask.distinct(parallel));
+    Path alternate;
+    assert(main.graph.route(start,finish,90,alternate,&mask)==Status::Routed);
+    assert(alternate.points[1].y==5000 && mask.distinct(alternate));
+    assert(alternate.length>path.length && alternate.freeSeconds>path.freeSeconds);
 }

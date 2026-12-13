@@ -39,8 +39,12 @@ int main(int argc,char** argv){
         if(lo==card.runCount()||!card.run(station,lo,run)||run.vehicle!=v||run.section!=part){std::cout<<"{\"status\":\"unknown dated run\"}\n";return 0;}
         CurveLeg leg;uint8_t flags;auto s=curves.leg(route,run,call,leg,flags);
         if(s==PathStatus::Invalid)throw std::runtime_error("Route pages failed validation");
+        auto headerReads=curves.reads;
+        CurveLeg other;
+        if(leg.paired() && !curves.alternative(route,leg,other))throw std::runtime_error("Bad alternate route");
         std::cout<<"{\"status\":\""<<status(s)<<"\",\"flags\":"<<unsigned(flags)<<",\"inferred\":"<<(leg.inferred()?"true":"false")<<",\"service\":"<<run.service<<",\"run_calls\":"<<run.count<<",\"length_cm\":"<<leg.lengthCm()
-                 <<",\"header_and_leg_reads\":"<<curves.reads<<",\"points\":[";
+                 <<",\"other_cm\":"<<other.lengthCm()<<",\"short_prior\":"<<curves.shorterPrior()
+                 <<",\"header_and_leg_reads\":"<<headerReads<<",\"points\":[";
         int i=8;Call a{},b{};
         if(s==PathStatus::Ok){if(!card.call(station,run,call,a)||!card.call(station,run,call+1,b))throw std::runtime_error("Bad call page");
             for(;i<argc && std::string_view(argv[i])!="--fix";++i){uint32_t bp=num(argv[i],10000),cm=uint32_t((uint64_t(leg.lengthCm())*bp+5000)/10000);

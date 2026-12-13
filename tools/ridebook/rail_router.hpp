@@ -36,6 +36,51 @@ struct Site {
 struct Path {
     std::vector<Point> points;
     float length=0,tunnel=0,fast=0,firstError=0,lastError=0;
+    float freeSeconds=0;
+};
+// Local cells cover the primary corridor on both sides. A second running track,
+// platform throat or opposite tunnel bore should receive the same penalty.
+class Corridor {
+    Point origin;
+    float xm;
+    int width,height;
+    std::vector<uint8_t> occupied;
+    int x(Point p)const{return int(std::floor((p.x-origin.x)*xm/400))+2;}
+    int y(Point p)const{return int(std::floor((p.y-origin.y)*1.1132f/400))+2;}
+public:
+    explicit Corridor(const Path& path){
+        Point hi=origin=path.points.front();
+        for(auto p:path.points){
+            origin.x=std::min(origin.x,p.x);origin.y=std::min(origin.y,p.y);
+            hi.x=std::max(hi.x,p.x);hi.y=std::max(hi.y,p.y);
+        }
+        xm=longitudeScale((hi.y+origin.y)/2);
+        width=x(hi)+3;height=y(hi)+3;
+        occupied.resize(size_t(width)*height);
+        auto prev=path.points.front();
+        for(auto p:path.points){
+            int n=1+int(metres(prev,p,xm)/200);
+            for(int j=1;j<=n;++j){
+                Point v{int32_t(prev.x+int64_t(p.x-prev.x)*j/n),int32_t(prev.y+int64_t(p.y-prev.y)*j/n)};
+                int at=y(v)*width+x(v);
+                for(int r=-1;r<=1;++r)std::fill_n(&occupied[at+r*width-1],3,1);
+            }
+            prev=p;
+        }
+    }
+    bool near(Point p)const{
+        int u=x(p),v=y(p);
+        return u>=0 && v>=0 && u<width && v<height && occupied[v*width+u];
+    }
+    bool distinct(const Path& other)const{
+        float total=0,longest=0,stretch=0;
+        for(unsigned j=1;j<other.points.size();++j){
+            Point p=other.points[j],q=other.points[j-1];
+            if(near(p) || near(q)){stretch=0;continue;}
+            auto d=metres(q,p,xm);total+=d;stretch+=d;longest=std::max(longest,stretch);
+        }
+        return longest>=3000 && total>=other.length*.03f;
+    }
 };
 enum class Status { Routed, NoSnap, Disconnected, NoPath, Detour, Budget, Count };
 class Router {
@@ -66,13 +111,15 @@ class Router {
         // A passenger train cannot turn through a trailing switch or a diamond crossing.
         return dot>=0 && dot*dot>=.12f*(x*x+y*y)*(u*u+v*v);
     }
+    static unsigned speed(const Arc& a){
+        return a.speed?a.speed:a.use==3?250:(a.kind&7)?65:a.use==2?140:a.use==1?85:105;
+    }
     static float cost(const Arc& a,unsigned pace){
-        unsigned type=a.kind&7;
-        unsigned limit=a.speed?a.speed:a.use==3?250:type?65:a.use==2?140:a.use==1?85:105;
+        unsigned type=a.kind&7,limit=speed(a);
         // Compare distance among lines that can carry the service. Penalise a speed
         // shortfall and reserve high speed lines for services likely to need them.
         float factor=std::max(1.f,float(pace)/limit);
-        if(a.use==3 && pace<=130)factor*=1.6f;
+        if(a.use==3 && pace && pace<=130)factor*=1.6f;
         if(a.use==4)factor*=4;
         if(type>=2)factor*=1.4f;
         return a.metres*factor+((a.kind&32)?25.f:0.f);
@@ -134,7 +181,7 @@ public:
             if(std::none_of(site.snaps.begin(),site.snaps.end(),[&](auto s){return s.vertex==p.vertex;}))site.snaps.push_back(p);
         }
     }
-    Status route(const Site& a,const Site& b,unsigned pace,Path& path){
+    Status route(const Site& a,const Site& b,unsigned pace,Path& path,const Corridor* avoid=nullptr){
         path={};
         if(a.snaps.empty() || b.snaps.empty())return Status::NoSnap;
         for(auto i:visited)best[i]={};
@@ -148,6 +195,7 @@ public:
         std::priority_queue<Step> q;
         auto offer=[&](uint32_t edge,uint32_t prev,float g){
             auto& arc=arcs[edge];g+=cost(arc,pace);
+            if(avoid && avoid->near(nodes[arc.to].p))g+=arc.metres*.4f;
             if(g>=best[edge].cost || g>=limit)return;
             float total=g+.9f*metres(nodes[arc.to].p,b.centre,xm);
             if(total>=limit)return;
@@ -179,11 +227,12 @@ public:
         if(last==None)return Status::NoPath;
         for(auto i=last;i!=None;i=best[i].prev){
             auto& e=arcs[i];path.points.push_back(nodes[e.to].p);path.length+=e.metres;
+            path.freeSeconds+=e.metres*3.6f/speed(e);
             if(e.kind&8)path.tunnel+=e.metres;
             if(e.use==3 || e.speed>=200)path.fast+=e.metres;
             if(best[i].prev==None){
                 path.points.push_back(nodes[arcs[i^1].to].p);
-                path.firstError=(best[i].cost-cost(e,pace))/6;
+                path.firstError=(best[i].cost-cost(e,pace)-(avoid && avoid->near(nodes[e.to].p)?e.metres*.4f:0))/6;
             }
         }
         std::reverse(path.points.begin(),path.points.end());

@@ -102,6 +102,27 @@ class RouteGeometry(unittest.TestCase):
     def test_rail_junctions(self):
         subprocess.run([self.d/'test-router'],check=True)
 
+    def test_learn_route_prior(self):
+        import numpy as np
+        from route_holdout import fit_prior, route_loss
+        a=np.array([[0,0,0],[10000,0,120000]])
+        b=np.array([[0,0,0],[5000,3000,70000],[10000,0,140000]])
+        x=route_loss(a,b,a)
+        y=route_loss(a,b,b)
+        self.assertAlmostEqual(x[0],0)
+        self.assertAlmostEqual(x[1],x[2])
+        self.assertGreater(x[1],0)
+        np.testing.assert_allclose(x,y[[1,0,2]],atol=1e-8)
+        # One vote per unordered station pair. Reverse runs can have a different path.
+        rows=[np.r_[x,x[0]]]*3+[np.r_[y,y[0]]]
+        result=fit_prior({(i,i+1):rows for i in range(90)})
+        self.assertEqual(result['training_pairs']+result['test_pairs'],90)
+        self.assertEqual(result['fitted_short_prior'],.75)
+        scores=result['held_out_energy_m']
+        self.assertLess(scores['fitted'],scores['default'])
+        self.assertLess(scores['fitted'],scores['short_only'])
+        self.assertNotIn('fitted_short_prior',fit_prior({(1,2):rows}))
+
     def test_route_missing_and_sparse(self):
         # A bend, a reverse traversal, and an isolated platform. Keep good publisher legs.
         with tempfile.TemporaryDirectory() as tmp:

@@ -84,15 +84,73 @@ def separation(a,b):
     return np.sqrt(((delta-step*along[:,:,None])**2).sum(axis=2).min(axis=1))
 
 
+def route_loss(a, b, observed, count=64):
+    """Energy distance / 2 between uniform spatial samples on complete corridors, in metres."""
+    def sample(line):
+        d = line[:,2]
+        t = d[0]+(np.arange(count)+.5)*(d[-1]-d[0])/count
+        xy = np.column_stack([np.interp(t,d,col) for col in line[:,:2].T])
+        scale = np.array([.11132*cos(radians(observed[:,1].mean()/1e6)),.11132])
+        return (xy-observed[0,:2])*scale
+    def mean(x,y):
+        return np.hypot(x[:,None,0]-y[:,0],x[:,None,1]-y[:,1]).mean()
+    x,y,z = map(sample,(a,b,observed))
+    xx,yy,zz = (mean(t,t)*.5 for t in (x,y,z))
+    return np.array([mean(x,z)-xx-zz,mean(y,z)-yy-zz,mean(x,y)-xx-yy])
+
+
+def fit_prior(groups):
+    """Group reverse directions before splitting. Learn solely on the training pairs."""
+    train,test = [],[]
+    for key, rows in groups.items():
+        bucket = crc32(struct.pack('<II',*key)) % 5
+        (test if bucket==0 else train).append(np.mean(rows,axis=0))
+    def score(p,rows):
+        short,long,cross = np.mean(rows,axis=0)[:3]
+        return round(float(p*short+(1-p)*long-p*(1-p)*cross),3)
+    result = dict(training_pairs=len(train),test_pairs=len(test))
+    if not train or not test:
+        return result
+    short,long,cross = np.mean(train,axis=0)[:3]
+    if cross<=1e-6:
+        return result
+    candidate = round(float(np.clip(.5+(long-short)/(2*cross),.01,.99)),4)
+    losses = {name:score(p,test) for name,p in [('short_only',1),('long_only',0),('default',.60),('fitted',candidate)]}
+    losses['original_router'] = round(float(np.mean(test,axis=0)[3]),3)
+    result.update(fitted_short_prior=candidate, held_out_energy_m=losses)
+    # Sensitivity to one large geographical error. Keep both directions in the same group.
+    loo = np.sum(train,axis=0)-train
+    valid = loo[loo[:,2]>1e-6]
+    if len(valid):
+        values = np.clip(.5+(valid[:,1]-valid[:,0])/(2*valid[:,2]),.01,.99)
+        result['leave_one_pair_out_range'] = [round(float(x),4) for x in (min(values),max(values))]
+    return result
+
+
 def compare(work, test, samples):
     source, inferred = line_reader(work), line_reader(test)
     patterns = (test/'patterns').read_bytes()
+    marks = (test/'marks').read_bytes()
+    groups = {}
     bins = {name:[] for name in ('all','under_10km','10_to_100km','over_100km')}
+    alternate = rescued = both_miss = 0
     for i,_,_,_,pattern in curves.row_stream(test/'sections', curves.SECTION):
-        _, shape, lo, hi = samples[i]
+        pair, shape, lo, hi = samples[i]
         a = source(shape,lo,hi)
-        b = inferred(curves.PATTERN.unpack_from(patterns,pattern*curves.PATTERN.size)[0])
+        first,base,_ = curves.PATTERN.unpack_from(patterns,pattern*curves.PATTERN.size)
+        b = inferred(first)
+        second = curves.U.unpack_from(marks,(base+1)*curves.MARK.size+4)[0]
         errors = np.r_[separation(a,b),separation(b,a)]
+        if second:
+            c = inferred(second-1)
+            other = np.r_[separation(a,c),separation(c,a)]
+            alternate += 1
+            rescued += int(errors.max()>1000 and other.max()<=450)
+            both_miss += int(errors.max()>1000 and other.max()>1000)
+            x,y = (curves.U.unpack_from(pair,i*stations.CALL.size)[0] for i in (0,1))
+            short,long = sorted((b,c),key=lambda path:path[-1,2])
+            loss = route_loss(short,long,a)
+            groups.setdefault((min(x,y),max(x,y)),[]).append(np.r_[loss,loss[0 if short is b else 1]])
         km = (hi-lo)*1e-5
         row = (float(np.median(errors)),float(errors.max()),abs(1-float(b[-1,2])/(hi-lo)))
         bins['all'].append(row)
@@ -106,6 +164,8 @@ def compare(work, test, samples):
                            median_worst_m=round(float(np.median(worst)),1),
                            within_100m=int(sum(worst<=100)),within_450m=int(sum(worst<=450)),
                            over_1km=int(sum(worst>1000)),length_within_5pct=int(sum(relative<=.05)))
+    result['alternatives'] = dict(paired=alternate,recovered_to_450m=rescued,both_over_1km=both_miss,
+                                  **fit_prior(groups))
     return result
 
 

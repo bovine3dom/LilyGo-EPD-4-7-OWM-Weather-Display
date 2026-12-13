@@ -57,7 +57,7 @@ def unpack(path, work, magic, base, tag, specs):
     return head, counts
 
 
-def bake(times, original, track, spool, speeds, router, work):
+def bake(times, original, track, spool, speeds, router, work, short_prior=.60):
     meta = json.loads((spool/'spool.json').read_text())
     edges = spool/'edges.bin'
     with track.open('rb') as f:
@@ -87,16 +87,23 @@ def bake(times, original, track, spool, speeds, router, work):
         raise ValueError('incomplete leg accounting')
     info = ROUTING.pack(b'OSM1', counts[3], bytes.fromhex(card.digest(original)),
                         bytes.fromhex(card.digest(track)), bytes.fromhex(card.digest(speeds)))
+    if not .01 <= short_prior <= .99:
+        raise ValueError('use a shorter-route prior from .01 to .99')
+    info += struct.pack('<4sI', b'ALT1', round(short_prior*10000))
     output = work/'curves.rgp'
     sizes = curves.pages(output, edition.hex(), sha.hex(), error//100, radius, gap,
                          list(zip(FORMATS, (work/k for k in TABLES))), info)
-    return dict(**result, legs=total, publisher_shapes=counts[3], tables=sizes,
+    return dict(**result, legs=total, publisher_shapes=counts[3], tables=sizes, short_prior=round(short_prior,4),
                 track_sha256=card.digest(track), speed_sha256=card.digest(speeds),
                 source_sha256=meta['source_sha256'], attribution=meta['attribution'],
                 curve_bytes=output.stat().st_size, curve_sha256=card.digest(output))
 
 
-def stage(source, generation, spool, speeds, router, target):
+def stage(source, generation, spool, speeds, router, target, short_prior=.60, output_generation=None):
+    if output_generation is None:
+        output_generation = generation+1
+    if not generation < output_generation < 0x7fffffff:
+        raise ValueError('choose a higher output generation')
     root = source/'FIELDATLAS'
     old = card.editions(root)
     audit = target.parent/(target.name+'.routes.tsv')
@@ -109,7 +116,7 @@ def stage(source, generation, spool, speeds, router, target):
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         work = Path(tmp)
         report = bake(layer('europe-stations'), layer('europe-curves'), layer('europe-track'),
-                      spool, speeds, router, work)
+                      spool, speeds, router, work, short_prior)
         ready = work/'ready'
         dest = ready/'FIELDATLAS'
         layers['europe-curves'] = dict(bytes=report['curve_bytes'], sha256=report['curve_sha256'])
@@ -119,15 +126,15 @@ def stage(source, generation, spool, speeds, router, target):
                 continue
             obj.parent.mkdir(parents=True, exist_ok=True)
             obj.hardlink_to(work/'curves.rgp' if key == 'europe-curves' else layer(key))
-        edition = dict(previous, generation=generation+1, layers=layers)
+        edition = dict(previous, generation=output_generation, layers=layers)
         digest = hashlib.sha256(card.body(edition)).hexdigest()
         manifest = card.body(dict(edition=edition, sha256=digest))+b'\n'
         if len(manifest)>16384:
             raise ValueError('manifest exceeds badge buffer')
         (dest/f'edition{1-slot}.json').write_bytes(manifest)
-        if card.editions(dest) != [(generation+1, 1-slot, edition)]:
+        if card.editions(dest) != [(output_generation, 1-slot, edition)]:
             raise ValueError('output object verification')
-        report.update(generation=generation+1, sha256=digest, objects=len(layers),
+        report.update(generation=output_generation, sha256=digest, objects=len(layers),
                       bytes=sum(r['bytes'] for r in layers.values()))
         shutil.copyfile(card.__file__, ready/'card.py')
         files = sorted(p for p in ready.rglob('*') if p.is_file())
@@ -143,5 +150,8 @@ if __name__ == '__main__':
     for name in ('source', 'spool', 'speeds', 'router', 'target'):
         p.add_argument(name, type=Path)
     p.add_argument('--generation', type=int, required=True)
+    p.add_argument('--short-prior', type=float, default=.60)
+    p.add_argument('--output-generation', type=int)
     a = p.parse_args()
-    print(json.dumps(stage(a.source, a.generation, a.spool, a.speeds, a.router, a.target), indent=2))
+    print(json.dumps(stage(a.source, a.generation, a.spool, a.speeds, a.router, a.target,
+                           a.short_prior, a.output_generation), indent=2))

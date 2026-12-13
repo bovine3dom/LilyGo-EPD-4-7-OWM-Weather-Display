@@ -13,12 +13,13 @@ class RouteCard;
 class CurveLeg {
     friend class RouteCard;
     const RouteCard* owner=nullptr;
-    uint32_t epoch=0,first=0,count=0,length=0,lo=0,hi=0,bracket=0;
+    uint32_t epoch=0,first=0,count=0,length=0,lo=0,hi=0,bracket=0,second=0;
     CurveVertex a{},b{};
     const CurveVertex* local=nullptr;
     bool cached=false,routed=false;
   public:
     bool inferred()const{return routed;}
+    bool paired()const{return second!=0;}
     uint32_t lengthCm() const {return hi-lo;}
 };
 class RouteCard {
@@ -27,7 +28,7 @@ class RouteCard {
     struct Tab {uint32_t off=0,n=0;uint16_t size=0,cap=0;};
     struct Section {uint32_t vehicle,service;uint16_t at,n;uint32_t pattern;};
     Tab tab[Tables];alignas(4) uint8_t buf[Page]{};
-    uint32_t page=UINT32_MAX,seed=0,epoch=0,firstRouted=UINT32_MAX;bool ok=false;
+    uint32_t page=UINT32_MAX,seed=0,epoch=0,firstRouted=UINT32_MAX,shortWeight=0;bool ok=false;
     static bool span(uint32_t p,uint32_t n,uint32_t total){return p<=total && n<=total-p;}
     static int32_t wrap(int32_t v){return v>180000000?v-360000000:v< -180000000?v+360000000:v;}
     static int32_t scaled(int32_t delta,uint32_t num,uint32_t den){
@@ -64,6 +65,7 @@ class RouteCard {
     }
   public:
     uint32_t reads=0;
+    float shorterPrior()const{return shortWeight*.0001f;}
     void remove(){ok=false;page=UINT32_MAX;if(!++epoch)++epoch;}
     // The local atlas manifest supplies both hashes. A new station object has a new object hash.
     template<class Read> bool open(Read& rd,uint64_t bytes,const uint8_t (&edition)[32],const uint8_t (&station)[32]){
@@ -79,10 +81,14 @@ class RouteCard {
         }
         // The extension identifies the original curves, routing graph and speed input.
         // Old editions have a zero-filled header tail and only publisher geometry.
-        firstRouted=UINT32_MAX;
+        firstRouted=UINT32_MAX;shortWeight=0;
         if(!std::memcmp(buf+144,"OSM1",4)){
             firstRouted=le32(buf+148);
             if(firstRouted>tab[Shapes].n)return false;
+            if(!std::memcmp(buf+248,"ALT1",4)){
+                shortWeight=le32(buf+252);
+                if(shortWeight<100 || shortWeight>9900)return false;
+            }
         }
         return ok=(bytes==next*Page);
     }
@@ -102,12 +108,29 @@ class RouteCard {
         uint32_t m=base+absolute-s.at;p=row(rd,Marks,m);if(!p)return PathStatus::Invalid;
         uint32_t a=le32(p);uint8_t q=p[4];if(q>7 || p[5]||p[6]||p[7])return PathStatus::Invalid;
         p=row(rd,Marks,m+1);if(!p)return PathStatus::Invalid;uint32_t b=le32(p);
+        uint32_t other=0;
+        if(shortWeight && shape>=firstRouted){
+            if(n!=2 || a || q)return PathStatus::Invalid;
+            other=le32(p+4);
+            if(other && (other-1<firstRouted || other>tab[Shapes].n || other-1==shape))return PathStatus::Invalid;
+        }
         p=row(rd,Shapes,shape);if(!p)return PathStatus::Invalid;
         auto first=le32(p),count=le32(p+4),length=le32(p+8);
         if(count<2 || !span(first,count,tab[Points].n) || a>=b || !length || (b>length && !(q&4)))return PathStatus::Invalid;
         if(q){flags=q;return PathStatus::Uncertain;}
-        out.routed=shape>=firstRouted;
+        out.routed=shape>=firstRouted;out.second=other;
+        if(other && length!=b)return PathStatus::Invalid;
         out.owner=this;out.epoch=epoch;out.first=first;out.count=count;out.length=length;out.lo=a;out.hi=b;return PathStatus::Ok;
+    }
+    template<class Read> bool alternative(Read& rd,const CurveLeg& primary,CurveLeg& out){
+        out={};
+        if(!ok || primary.owner!=this || primary.epoch!=epoch || !primary.second)return false;
+        auto p=row(rd,Shapes,primary.second-1);if(!p)return false;
+        uint32_t start=le32(p),n=le32(p+4),length=le32(p+8);
+        if(n<2 || n>4097 || !span(start,n,tab[Points].n) || !length || start==primary.first)return false;
+        out.owner=this;out.epoch=epoch;out.routed=true;
+        out.first=start;out.count=n;out.length=out.hi=length;
+        return true;
     }
     // Copy complete chords, including both boundary chords, while the card is mounted.
     // The caller keeps this buffer alive until the next leg. A short read leaves the leg unchanged.
@@ -124,6 +147,7 @@ class RouteCard {
     }
     // Project one receiver measurement onto a bounded part of an already selected, directed leg.
     // The second pass detects another plausible track occurrence (a loop, crossing, or hairpin).
+    // NoMatch supplies only the lateral error. Use it to compare candidate corridors.
     template<class Read> FixStatus locateFix(Read& rd,const CurveLeg& l,CurvePosition fix,uint32_t from,uint32_t to,
                                               unsigned radiusM,LocatedFix& out){
         out={};
@@ -153,12 +177,13 @@ class RouteCard {
                     (!ds && std::max(chain,right)-std::min(chain,right)>separated)))return FixStatus::Ambiguous;
             }
             if(!pass){
+                out.lateralMetres=std::sqrt(best);
                 if(best>float(radiusM*radiusM))return FixStatus::NoMatch;
-                plausible=std::min(float(radiusM),std::sqrt(best)+std::min(20.f,radiusM*.5f));plausible*=plausible;
+                plausible=std::min(float(radiusM),out.lateralMetres+std::min(20.f,radiusM*.5f));plausible*=plausible;
             }
         }
         if((chain==lo && from) || (chain==hi && to<l.lengthCm()))return FixStatus::AtWindowEdge;
-        out={chain-l.lo,std::sqrt(best)};return FixStatus::Ok;
+        out.progressCm=chain-l.lo;return FixStatus::Ok;
     }
     // Linear reference between departure and the next arrival. The caller supplies measured progress.
     bool referencePassageUtc(const CurveLeg& l,int64_t departure,int64_t arrival,uint32_t progress,int64_t &utc) const {

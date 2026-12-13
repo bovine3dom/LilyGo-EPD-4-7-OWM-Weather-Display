@@ -83,14 +83,49 @@ struct Fill {
     Append<Vertex> vertices{"vertices"};
     using Key=std::tuple<uint32_t,uint32_t,unsigned>;
     std::map<Key,uint32_t> slices;
-    struct Result {Status status;uint32_t pattern=None;float length=0;};
+    struct Option {
+        uint32_t shape=None,cm=0;
+        float freeSeconds=0;
+        // Allow minute rounding and uncertain or missing OSM speed tags.
+        bool fits(unsigned seconds)const{
+            return shape!=None && freeSeconds<=seconds*1.12f+45 && cm<=seconds*11000ull+30000;
+        }
+    };
+    struct Result {Status status;Option main,other;};
+    std::map<std::pair<uint32_t,uint32_t>,uint32_t> pairs;
+    unsigned alternatives=0,longRequests=0,distinct=0;
+    Option add(const Path& path){
+        auto line=simplify(path.points);
+        if(line.size()>4097)return {};
+        uint32_t len=line.back().cm;
+        auto id=shapes.put({vertices.count,uint32_t(line.size()),len});
+        for(auto v:line)vertices.put(v);
+        return {id,len,path.freeSeconds};
+    }
+    Option alternate(const Site& start,const Site& end,unsigned pace,const Path& primary){
+        if(primary.length<50000)return {};
+        ++longRequests;
+        Corridor corridor(primary);
+        Path other;
+        // Penalise the entire corridor. Also try pure distance when the speed cost
+        // selects the same corridor twice. The budget limits each A* search.
+        auto usable=[&](){
+            return other.length<=1.35f*primary.length && primary.length<=1.35f*other.length &&
+                   corridor.distinct(other);
+        };
+        if((graph.route(start,end,pace,other,&corridor)==Status::Routed && usable()) ||
+           (graph.route(start,end,0,other)==Status::Routed && usable())){
+            ++distinct;return add(other);
+        }
+        return {};
+    }
     std::map<Key,Result> cache;
     std::array<unsigned,unsigned(Status::Count)> counts{};
     unsigned source=0,implausible=0,tooLong=0;
     std::ofstream audit{"routes.tsv"};
     explicit Fill(unsigned siteCount):sites(siteCount){
         audit.exceptions(std::ios::failbit|std::ios::badbit);
-        audit<<"from\tto\tpace\tstatus\tpattern\tmetres\tfast\ttunnel\tfirst_m\tlast_m\tvertices\n";
+        audit<<"from\tto\tpace\tstatus\tshape\tmetres\tfast\ttunnel\tfirst_m\tlast_m\tvertices\tfree_s\tother_shape\tother_m\tother_free_s\n";
         for(auto p:load<Platform>("platforms"))sites.at(p.site).platforms.push_back({p.x,p.y});
     }
     uint32_t replacement(const Call& a,const Call& b){
@@ -104,23 +139,36 @@ struct Fill {
         if(inserted){
             Path path;
             result.status=graph.route(start,end,pace,path);
-            unsigned n=0;
+            unsigned before=vertices.count;
             if(result.status==Status::Routed){
-                auto line=simplify(path.points);n=line.size();
-                if(n>4097){++tooLong;result.status=Status::Budget;}
-                else{
-                    auto len=line.back().cm;
-                    result.pattern=patterns.put({shapes.count,marks.count,2});result.length=len*.01f;
-                    marks.put({0,0});marks.put({len,0});shapes.put({vertices.count,n,len});
-                    for(auto v:line)vertices.put(v);
-                }
+                result.main=add(path);
+                if(result.main.shape==None){++tooLong;result.status=Status::Budget;}
             }
-            audit<<a.site<<'\t'<<b.site<<'\t'<<pace<<'\t'<<unsigned(result.status)<<'\t'<<result.pattern<<'\t'
-                 <<path.length<<'\t'<<path.fast<<'\t'<<path.tunnel<<'\t'<<path.firstError<<'\t'<<path.lastError<<'\t'<<n<<'\n';
+            unsigned n=vertices.count-before;
+            if(result.status==Status::Routed)result.other=alternate(start,end,pace,path);
+            audit<<a.site<<'\t'<<b.site<<'\t'<<pace<<'\t'<<unsigned(result.status)<<'\t'<<result.main.shape<<'\t'
+                 <<path.length<<'\t'<<path.fast<<'\t'<<path.tunnel<<'\t'<<path.firstError<<'\t'<<path.lastError<<'\t'<<n
+                 <<'\t'<<result.main.freeSeconds<<'\t'<<result.other.shape<<'\t'<<result.other.cm*.01<<'\t'<<result.other.freeSeconds<<'\n';
             if(cache.size()%10000==0)std::cerr<<cache.size()<<" distinct routing requests\n";
         }
-        if(result.length>seconds*110.f+300){++implausible;return None;}
-        ++counts[unsigned(result.status)];return result.pattern;
+        if(result.status!=Status::Routed){++counts[unsigned(result.status)];return None;}
+        // Calls in the same speed class can have different scheduled running times.
+        // Apply the clock test for each service, outside the geometric cache.
+        auto primary=result.main;
+        uint32_t second=0;
+        if(result.other.fits(seconds)){
+            if(primary.fits(seconds)){second=result.other.shape+1;++alternatives;}
+            else primary=result.other;
+        }
+        if(primary.cm>seconds*11000ull+30000){++implausible;return None;}
+        ++counts[0];
+        auto [p,fresh]=pairs.try_emplace({primary.shape,second});
+        if(fresh){
+            p->second=patterns.put({primary.shape,marks.count,2});
+            // Only a two-call inferred shape has a spare terminal word.
+            marks.put({0,0});marks.put({primary.cm,second});
+        }
+        return p->second;
     }
     void run(std::istream& edges,std::istream& speeds,unsigned pairs){
         graph.load(edges,speeds,pairs);
@@ -168,7 +216,8 @@ struct Fill {
         std::cout<<"{\"qualified_source\":"<<source<<",\"requests\":"<<cache.size()<<",\"routed\":"<<counts[0]
                  <<",\"no_snap\":"<<counts[1]<<",\"disconnected\":"<<counts[2]<<",\"no_path\":"<<counts[3]
                  <<",\"detour\":"<<counts[4]<<",\"budget\":"<<counts[5]<<",\"too_long_requests\":"<<tooLong
-                 <<",\"implausible\":"<<implausible<<",\"sections\":"<<sections.count<<",\"vertices\":"<<vertices.count<<"}\n";
+                 <<",\"implausible\":"<<implausible<<",\"long_requests\":"<<longRequests
+                 <<",\"distinct_requests\":"<<distinct<<",\"paired_legs\":"<<alternatives<<",\"sections\":"<<sections.count<<",\"vertices\":"<<vertices.count<<"}\n";
     }
 };
 }
