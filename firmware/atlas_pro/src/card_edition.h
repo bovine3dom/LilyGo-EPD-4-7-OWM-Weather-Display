@@ -7,16 +7,23 @@ namespace badge::card {
 struct ObjectRef {uint32_t bytes=0;char hash[65]{};};
 struct RideRefs {
     static constexpr unsigned Tables=5;
-    ObjectRef index{},stops{},keyboard{},curves{},context{},sky{},times[Tables]{};
+    ObjectRef index{},stops{},keyboard{},sky{},times[Tables]{},curves[Tables]{},context[Tables]{};
     ObjectRef* layer(const char* key){
         if(!strcmp(key,"ride-index"))return &index;
         if(!strcmp(key,"ride-stops"))return &stops;
         if(!strcmp(key,"ride-keyboard"))return &keyboard;
-        if(!strcmp(key,"europe-curves"))return &curves;
-        if(!strcmp(key,"rail-context"))return &context;
         if(!strcmp(key,"rail-sky"))return &sky;
-        constexpr const char* names[Tables]={"europe-stations","great-britain-times","irish-rail-times","northern-ireland-times","trenitalia-times"};
-        for(unsigned k=0;k<Tables;++k)if(!strcmp(key,names[k]))return times+k;
+        if(!strcmp(key,"europe-stations"))return times;
+        if(!strcmp(key,"europe-curves"))return curves;
+        if(!strcmp(key,"rail-context"))return context;
+        constexpr const char* feeds[]={"great-britain-","irish-rail-","northern-ireland-","trenitalia-"};
+        static_assert(sizeof(feeds)/sizeof(*feeds)==Tables-1);
+        for(unsigned k=1;k<Tables;++k){
+            size_t n=strlen(feeds[k-1]);if(strncmp(key,feeds[k-1],n))continue;
+            if(!strcmp(key+n,"times"))return times+k;
+            if(!strcmp(key+n,"curves"))return curves+k;
+            if(!strcmp(key+n,"context"))return context+k;
+        }
         return nullptr;
     }
 };

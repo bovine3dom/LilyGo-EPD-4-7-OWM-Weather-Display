@@ -71,6 +71,47 @@ static void platforms(){
         maps(at.title,at.lat,at.lon);
     }
 }
+static void supplements(){
+    auto files=atlas.rideFiles();
+    if(!files.refs->curves[1].bytes)return;
+    for(unsigned source=1;source<RideRefs::Tables;++source){
+        assert(files.refs->curves[source].bytes && files.refs->context[source].bytes);
+        atlas.beginBoard();assert(lookup.begin(files));
+        auto& ref=files.refs->times[source];MapBytes f;
+        assert(files.open(files.ctx,1,ref,f));uint8_t header[4096];assert(f.get(0,header,sizeof(header)));
+        unsigned first=sd::le32(header+76),n=sd::le32(header+88),stride=(sd::le32(header+100)+7)/8;
+        unsigned calendar=sd::le32(header+104+5*12);
+        CardPassage path;CardTrain train;
+        for(unsigned j=0;j<20 && !path.ready();++j){
+            sd::Hit h{{j,int32_t(first)},0,0};
+            assert(lookup.journey(source,h,[&](auto& card,sd::Run run,int64_t){
+                unsigned day=0;
+                for(;day<n;++day){
+                    unsigned at=day*stride+run.mask/8;
+                    uint8_t bits;
+                    if(!f.get(4096*(calendar+at/4080)+12+at%4080,&bits,1))return false;
+                    if(bits&(1<<(run.mask%8)))break;
+                }
+                if(day==n || !card.dated(card.dayZero(first+day)))return false;
+                h.key.day=first+day;
+                return true;
+            }));
+            if(!lookup.board(source,h,train) || !train.departure)continue;
+            path.prepare(files,lookup,train,true,true);
+        }
+        end();
+        assert(path.ready() && path.active().context.ready() && train.source==source);
+        assert(unsigned(path.active().trip.selected.run)>>26==source);
+        ridebook::StationHint h;
+        h.utcMs=train.departure*1000;h.at=1000;h.observed=train.departure;
+        h.delay=ridebook::DelayBand::choose(0);h.relation=ridebook::Relation::Here;
+        assert(path.seed(h));auto m=mounts;
+        MapEstimate marker;ridebook::PositionDensity law;
+        assert(path.position(marker,law,60000) && marker.visible() && law.n && marker.scheduleOnly && mounts==m);
+        printf("Supplement %u: %s (%s > %s), %u resident calls\n",
+               source,train.label,train.here.name,train.next.name,path.active().plan().n);
+    }
+}
 static void stations(){
     sd::StationRide ride;TrainPage page;CardTrain pick;bool manual=false;
     auto query=[&](std::initializer_list<sd::Observation> obs,unsigned total,const char* title){
@@ -112,6 +153,11 @@ static void stations(){
     manual=false;
     query({{5395830,-109300,stamp(12,0,2,2,2031),E::Present}},0,"York");
     assert(page.table==1 && pick.usual());
+    if(atlas.rideFiles().refs->curves[1].bytes){
+        atlas.beginBoard();CardPassage path;
+        for(unsigned i=0;i<page.n && !path.ready();++i)path.prepare(atlas.rideFiles(),lookup,page.trains[i],true);
+        end();assert(path.ready() && path.active().context.ready());
+    }
 }
 static CardJourney journey;
 static WorldZones zones;
@@ -302,12 +348,12 @@ static void exercise(){
 static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                             std::initializer_list<sd::CurvePosition> via){
     atlas.beginFrame();auto files=atlas.rideFiles();assert(lookup.begin(files));
-    MapBytes f;assert(files.open(files.ctx,2,files.refs->curves,f));
+    MapBytes f;assert(files.open(files.ctx,2,files.refs->curves[0],f));
     uint8_t header[8],extension[4];assert(f.get(0,header,sizeof(header)));
     auto tables=sd::le16(header+6);assert(tables==5 || tables==7);
     assert(f.get(84+12*tables,extension,sizeof(extension)));
     if(memcmp(extension,"OSM1",4)){assert(tables==5);end();return;}
-    uint8_t ed[32],id[32],flags;lookup.planet(ed,id);
+    uint8_t ed[32],id[32],flags;assert(lookup.identity(0,ed,id));
     auto get=[&](uint32_t pg,uint8_t* out){return f.get(pg*4096,out,4096);};
     sd::RouteCard pc;sd::CurveLeg leg;assert(pc.open(get,f.len,ed,id));
     assert(pc.leg(get,t.run,t.match.at.seq,leg,flags)==sd::PathStatus::Ok && leg.inferred());
@@ -656,7 +702,7 @@ static void international(){
 }
 static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     auto files=atlas.rideFiles();
-    if(!files.refs->context.bytes)return;
+    if(!files.refs->context[service.source].bytes)return;
     auto& b=path.active();auto plan=b.plan();auto& map=b.profile.portals();
     for(unsigned i=0;i<path.branches();++i)assert(path.branch(i).context.ready());
     unsigned known=0,all=0,groups=0,maximum=0,tunnels=0;
@@ -938,7 +984,7 @@ static void between(){
             atlas.beginFrame();auto files=atlas.rideFiles();journey.tick(now,files);end();
             auto& t=journey.choice;if(!journey.passage.ready() || t.next.utc-t.departure<120)continue;
             atlas.beginFrame();files=atlas.rideFiles();assert(lookup.begin(files));uint8_t ed[32],id[32],flags;
-            lookup.planet(ed,id);MapBytes f;assert(files.open(files.ctx,2,files.refs->curves,f));
+            assert(lookup.identity(0,ed,id));MapBytes f;assert(files.open(files.ctx,2,files.refs->curves[0],f));
             auto get=[&](uint32_t pg,uint8_t* out){return f.get(pg*4096,out,4096);};
             sd::RouteCard pc;sd::CurveLeg leg;assert(pc.open(get,f.len,ed,id));
             assert(pc.leg(get,t.run,t.match.at.seq,leg,flags)==sd::PathStatus::Ok);
@@ -1012,7 +1058,7 @@ int main(int argc,char** argv){
     assert(argc==4);root=argv[1];output=argv[2];assert(book.beginUI());
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();terrain();
-    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();platforms();
+    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();supplements();platforms();
     absent=true;atlas.beginFrame();assert(atlas.open(dem));
     assert(!lookup.begin(atlas.rideFiles()) || lookup.near({5153100,-12600,stamp(12,5)})==sd::Status::Invalid);
     end();assert(!atlas.known && !atlas.timetableId());

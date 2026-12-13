@@ -31,7 +31,7 @@ class CardJourney {
     void prepareLeg(RideFiles files,bool opened=false,const ridebook::StationHint* start=nullptr){
         loadLeg=false;
         if(manual && page.status!=sd::Status::Ok)return;
-        passage.prepare(files,search,choice,page.table==0 && page.status==sd::Status::Ok && page.total==1,opened);
+        passage.prepare(files,search,choice,page.table==choice.source && page.status==sd::Status::Ok && page.total==1,opened);
         if(!passage.ready())return;
         if(start)passage.seed(*start);
         for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots]);
@@ -80,7 +80,7 @@ class CardJourney {
         if(page.n)list.service.guess=key(automatic);
         ++revision;
     }
-    static ridebook::RunKey key(const CardTrain& t){return {int(t.match.at.key.run),uint32_t(t.match.at.key.day)};}
+    static ridebook::RunKey key(const CardTrain& t){return t.key();}
     static uint32_t local(const StopName& stop,const WorldZones& zones,bool& utc){
         int zone=stop.mapped()?zones.locate(stop.lat*.00001,stop.lon*.00001):-1;
         int shift=zones.offset(zone,stop.utc);utc=shift==WorldZones::Unknown;
@@ -184,7 +184,7 @@ public:
         }else if(manual)return true;
         else if(i-offset<page.n){choice=page.trains[i-offset];manual=true;}
         else{more=true;retry=false;return false;}
-        publish();passage.clear();loadLeg=page.table==0 && page.total==1;
+        publish();passage.clear();loadLeg=page.table==choice.source && page.total==1;
         return true;
     }
     ridebook::PickerRoute route(ridebook::RunKey k,const char*& name,const WorldZones& zones)const{
@@ -212,7 +212,7 @@ public:
         auto next=f.ok?passage.stop(f.next):nullptr;
         const auto& to=next?*next:t.next.utc?t.next:t.here;
         auto sec=local(to,zones,utc);
-        std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",t.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
+        std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",to.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
         // Standing on a platform at 08:58 says nothing about a train's delay at 09:00.
         if(next)mapDelay(delta,f.delay,"~");
         else if(!t.presence)mapDelay(delta,t.match.at.delta,"");

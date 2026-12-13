@@ -170,7 +170,11 @@ struct Builder {
 }
 int main(int argc,char** argv){
     try{
-        check(argc==2,"platforms edges.bin");
-        Tables t;Board g(argv[1]);Builder(t,g).run();
+        check(argc>=2,"platforms edges.bin [additional-table-dir ...]");
+        Board g(argv[1]);auto home=std::filesystem::current_path();
+        for(int i=1;i<argc;++i){
+            if(i>1)std::filesystem::current_path(home/argv[i]);
+            Tables t;Builder(t,g).run();
+        }
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

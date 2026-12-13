@@ -21,13 +21,14 @@ private:
     uint32_t seed=0,original=0;
     bool ok=false;
 public:
-    bool open(RideFiles f){
+    bool open(RideFiles f,unsigned source){
         ok=false;
-        if(!f.refs || !f.open || !f.refs->context.bytes ||
-           !f.open(f.ctx,3,f.refs->context,file) || file.len!=f.refs->context.bytes)return false;
+        if(!f.refs || !f.open || source>=RideRefs::Tables)return false;
+        auto& ref=f.refs->context[source];
+        if(!ref.bytes || !f.open(f.ctx,3,ref,file) || file.len!=ref.bytes)return false;
         auto p=tables[0].bytes;
         if(!file.get(0,p,Page) || memcmp(p,"RCX1",4) || sd::le16(p+4)!=1 || sd::le16(p+6)!=Tables ||
-           !RideLookup::matches(p+8,f.refs->curves) || !RideLookup::matches(p+40,f.refs->times[0]) ||
+           !RideLookup::matches(p+8,f.refs->curves[source]) || !RideLookup::matches(p+40,f.refs->times[source]) ||
            sd::le32(p+72) || sd::le32(p+76)!=12800 || (seed=sd::crc32(p,Page-4))!=sd::le32(p+Page-4))return false;
         original=sd::le32(p+80);
         constexpr unsigned widths[]={16,2,8,12,1};

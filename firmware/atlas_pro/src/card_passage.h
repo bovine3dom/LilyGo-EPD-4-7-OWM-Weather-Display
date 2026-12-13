@@ -71,7 +71,7 @@ private:
     StopName stops[Legs+1];
     char label[32]{};
     RouteOdds odds;
-    unsigned count=0,n=0;
+    unsigned count=0,n=0,source=0;
     int64_t last=0;
     int displayZone=-1;
     int64_t zoneCheck=0;
@@ -81,7 +81,7 @@ private:
         return odds.primary()<.5f;
     }
     bool covers(const CardTrain& t)const{
-        if(!count || !sd::same(call.key,t.match.at.key) || t.match.at.seq<call.seq)return false;
+        if(!count || source!=t.source || !sd::same(call.key,t.match.at.key) || t.match.at.seq<call.seq)return false;
         unsigned i=t.match.at.seq-call.seq;
         if(i+1==n && call.seq+n==t.run.count && calls[i].arrival==t.here.utc)return true;
         // Refill near the last retained call. Keep the existing observation
@@ -197,15 +197,15 @@ public:
     void prepare(RideFiles files,RideLookup& search,const CardTrain& t,bool identified,bool opened=false,
                  bool trafficTrial=false){
         if(identified && covers(t))return;
-        if(!identified || !t.departure || t.next.utc<=t.departure || t.usual() ||
-           !files.refs || !files.open || !files.refs->curves.bytes){clear();return;}
-        clear();
+        if(!identified || !t.departure || t.next.utc<=t.departure || t.source>=RideRefs::Tables ||
+           !files.refs || !files.open || !files.refs->curves[t.source].bytes){clear();return;}
+        clear();source=t.source;
         if(!opened && !search.begin(files))return;
-        MapBytes f;auto& layer=files.refs->curves;
+        MapBytes f;auto& layer=files.refs->curves[source];
         if(!files.open(files.ctx,2,layer,f) || f.len!=layer.bytes)return;
         auto get=[&](uint32_t page,uint8_t* out){return page<f.len/4096 && f.get(page*4096,out,4096);};
-        uint8_t edition[32],digest[32],flags;search.planet(edition,digest);
-        if(!route.open(get,f.len,edition,digest))return;
+        uint8_t edition[32],digest[32],flags;
+        if(!search.identity(source,edition,digest) || !route.open(get,f.len,edition,digest))return;
         auto& a=paths[0];auto& b=paths[1];
         unsigned used=0,branches=1,length=0;
         for(unsigned i=0;i<=Legs && t.match.at.seq+i<t.run.count;++i){
@@ -237,8 +237,8 @@ public:
         }
         if(length<2 || calls[0].departure!=t.departure)return;
         call=t.match.at;memcpy(label,t.label,sizeof(label));
-        ridebook::RunKey key{int(call.key.run),uint32_t(call.key.day)};
-        bool extra=context.open(files);
+        auto key=t.key();
+        bool extra=context.open(files,source);
         for(unsigned i=0;i<branches;++i){
             auto& b=paths[i];
             uint64_t id=(uint64_t(key.date)<<32)|uint32_t(key.run);

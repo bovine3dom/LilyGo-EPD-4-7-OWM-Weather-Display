@@ -65,7 +65,7 @@ struct Arc {
         return xy(*a)+(xy(*b)-xy(*a))*(double(s-a->cm)/(b->cm-a->cm));
     }
 };
-struct Leg {uint32_t shape=None,lo=0,hi=0;};
+struct Leg {uint32_t shape=None,lo=0,hi=0,alternative=None;};
 struct Tables {
     File<Shape> shapes{"shapes"};
     File<Vertex> vertices{"vertices"};
@@ -77,7 +77,7 @@ struct Tables {
     unsigned original,days,masks;
     Tables(){
         std::ifstream in("dimensions");
-        check(bool(in>>original>>days>>masks) && original<=shapes.n && days<=1024 && masks<=65535,"input dimensions");
+        check(bool(in>>original>>days>>masks) && original<=shapes.n && days<=2048 && masks<=65535,"input dimensions");
     }
     Arc arc(unsigned id)const{
         auto s=shapes[id];check(s.n>=2 && uint64_t(s.first)+s.n<=vertices.n,"shape bounds");
@@ -101,6 +101,10 @@ struct Tables {
                     if(a.flags)continue; // Retained publisher gaps have no usable alignment.
                     check(l.shape==None && a.cm<b.cm && b.cm<=shapes[p.shape].length,"leg bounds");
                     l={p.shape,a.cm,b.cm};
+                    if(p.shape>=original && (b.flags&0x7fffffffu)){
+                        l.alternative=(b.flags&0x7fffffffu)-1;
+                        check(p.n==2 && l.alternative>=original && l.alternative<shapes.n,"alternative shape");
+                    }
                 }
                 ++k;
             }

@@ -195,8 +195,13 @@ void generate(const Tables& t,const Model& model,const Levels& levels){
 }
 int main(int argc,char** argv){
     try{
-        check(argc==4,"geometry edges.bin speeds.rsp ground.sgr");
-        Tables tables;Board graph(argv[1]);Levels levels(argv[3]);Model model(graph,argv[2]);
-        generate(tables,model,levels);
+        check(argc>=4,"geometry edges.bin speeds.rsp ground.sgr [additional-table-dir ...]");
+        Board graph(argv[1]);Levels levels(argv[3]);Model model(graph,argv[2]);
+        auto home=std::filesystem::current_path();
+        generate(Tables{},model,levels);
+        for(int i=4;i<argc;++i){
+            std::filesystem::current_path(home/argv[i]);
+            generate(Tables{},model,levels);
+        }
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

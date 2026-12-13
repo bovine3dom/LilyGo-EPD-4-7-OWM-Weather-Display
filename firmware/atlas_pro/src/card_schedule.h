@@ -19,6 +19,7 @@ struct StopName {
     int32_t lat=0,lon=0;
     char name[40]{};
     int64_t utc=0;
+    bool approximate=false;
     bool mapped()const{return lat || lon;}
 };
 struct CardTrain {
@@ -26,6 +27,12 @@ struct CardTrain {
     StopName from,to,here,next;
     char label[32]{};
     bool approximate=false,presence=false;
+    uint8_t source=0;
+    // Run ordinals are file-local. Even at minimum row size a 1 GiB
+    // object cannot have 2^26 separate two-call runs.
+    ridebook::RunKey key()const{
+        return {int((uint32_t(source)<<26)|match.at.key.run),uint32_t(match.at.key.day)};
+    }
     int16_t estimate()const{return presence?INT16_MIN:minutes();}
     bool usual()const{return match.at.basis==sd::Basis::Usual;}
     int minutes()const{int s=match.at.delta;return (s+(s<0?-30:30))/60;}
@@ -85,7 +92,7 @@ private:
         }
         auto p=block+12+48*(c.site%Capacity);out.lat=val<int32_t>(p);out.lon=val<int32_t>(p+4);
         if(out.lat< -9000000 || out.lat>9000000 || out.lon< -18000000 || out.lon>18000000 || !p[8] || p[47])return false;
-        memcpy(out.name,p+8,sizeof(out.name));out.utc=stamp;return true;
+        memcpy(out.name,p+8,sizeof(out.name));out.utc=stamp;out.approximate=c.flags&16;return true;
     }
     static void trainName(const char* in,char (&out)[32]){
         // The stop dictionary already has panel glyphs. Convert the short UTF-8 service label here.
@@ -99,7 +106,7 @@ private:
         out[n]=0;
     }
     bool detail(sd::Match m,sd::Event event,CardTrain& out){
-        out={};out.match=m;out.presence=event==sd::Event::Present;auto key=m.at.key;int64_t zero=card.dayZero(key.day);
+        out={};out.match=m;out.source=table;out.presence=event==sd::Event::Present;auto key=m.at.key;int64_t zero=card.dayZero(key.day);
         sd::Run run;sd::Call c;char name[96];
         if(!card.run(*this,key.run,run) || !card.call(*this,run,m.at.seq,c) || c.flags>=16 || c.flags==5 ||
            !card.word(*this,c.word,name) || !stop(c,zero+c.arr,out.here))return false;
@@ -111,7 +118,7 @@ private:
             if(!card.call(*this,run,j,c))return false;
             if((c.flags&15)==5)continue;
             out.approximate=c.flags&16;
-            if(!out.approximate)out.departure=departure;
+            out.departure=departure;
             return stop(c,zero+c.arr,out.next);
         }
         return true;
@@ -173,16 +180,17 @@ public:
     bool readCall(const CardTrain& t,unsigned offset,StopName& name,ridebook::DatedCall& row,uint32_t& station){
         unsigned i=t.match.at.seq+offset;
         sd::Call c;
-        if(!tables || i>=t.run.count || !select(0) || !card.call(*this,t.run,i,c) || (c.flags&16))return false;
+        if(t.source>=tables || i>=t.run.count || !select(t.source) || !card.call(*this,t.run,i,c))return false;
         int64_t zero=card.dayZero(t.match.at.key.day);
         if(zero+c.arr<=0 || zero+c.dep>UINT32_MAX || c.arr>c.dep || !stop(c,zero+c.arr,name) || !name.mapped())return false;
-        uint8_t flags=c.flags==5?2:(c.flags&10)?4:0;
+        uint8_t flags=(c.flags&15)==5?2:(c.flags&10)?4:0;
         station=c.site+1;
         row={uint32_t(name.utc),uint32_t(zero+c.dep),flags,name.name};
         return true;
     }
-    void planet(uint8_t (&edition)[32],uint8_t (&digest)[32])const{
-        memcpy(edition,entry(0)+32,32);memcpy(digest,entry(0),32);
+    bool identity(unsigned source,uint8_t (&edition)[32],uint8_t (&digest)[32])const{
+        if(source>=tables)return false;
+        memcpy(edition,entry(source)+32,32);memcpy(digest,entry(source),32);return true;
     }
     sd::Status near(const sd::Observation& o,NearbyStop* single=nullptr){
         for(unsigned k=0;k<tables;++k)if(covers(k,o)){
