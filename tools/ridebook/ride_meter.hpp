@@ -58,7 +58,7 @@ public:
         if(!observed)return;
         any_good=true;
         bool settled=evidence && evidence->settled, moving=good && kmh>=5;
-        motion.observe(now,good?kmh:NAN,evidence,gap);
+        motion.observe(now,good?kmh:NAN,evidence,gap,confirmed);
         if(station && ((good && kmh<=2) || settled)){
             if(active.station!=station){
                 finish(last_still,false,closed);

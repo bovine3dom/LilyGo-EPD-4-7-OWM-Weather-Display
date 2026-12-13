@@ -129,7 +129,7 @@ class StationRide {
                 StationEvidence evidence;
                 float scale = 1.1132f * std::cos(firstFix.lat * (3.14159265358979323846f / 18000000.f));
                 evidence.raw = {(f.lon - firstFix.lon) * scale, (f.lat - firstFix.lat) * 1.1132f, f.sigmaM};
-                departure.observe(f.ms, f.kmh, &evidence, SpeedGap);
+                departure.observe(f.ms, f.kmh, &evidence, SpeedGap, true);
                 if (!departure.proven)
                     return false;
                 moved = true;

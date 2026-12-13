@@ -7,12 +7,15 @@
 namespace ridebook {
 struct StationPoint {
     float x=0,y=0,sigma=-1;
-    bool rolledTo(StationPoint to,uint32_t dt) const {
-        if(dt<10000 || sigma<0 || to.sigma<0)return false;
-        // A slow train must move clear of the joint position error, at a speed
-        // consistent with the two low Doppler readings. Use the raw antenna fixes.
-        float d=hypotf(to.x-x,to.y-y),margin=2.5f*hypotf(sigma,to.sigma);
-        return d>=std::max(20.f,margin) && d<=.003f*dt+margin;
+    bool rolledTo(StationPoint to,uint32_t dt,float fastKmh=0) const {
+        if(!dt || (!fastKmh && dt<10000) || sigma<0 || to.sigma<0)return false;
+        // Even several fast Doppler samples can come from the same
+        // stationary antenna. Require displacement beyond the position
+        // noise. A fast exit has stronger speed evidence than a slow roll.
+        float d=hypotf(to.x-x,to.y-y),joint=hypotf(sigma,to.sigma);
+        float minimum=fastKmh?std::max(12.f,1.5f*joint):std::max(20.f,2.5f*joint);
+        float maximum=dt*(.003f+fastKmh/3600.f)+2.5f*joint;
+        return d>=minimum && d<=maximum;
     }
 };
 struct StationEvidence {
@@ -29,14 +32,18 @@ struct StationMotion {
     StationPoint start{};
     uint32_t first=0,last=0;
     bool pending=false,fast=false,proven=false;
-    void observe(uint32_t now,float kmh,const StationEvidence* evidence,unsigned gap){
+    void observe(uint32_t now,float kmh,const StationEvidence* evidence,unsigned gap,bool leaving){
         if(now-last>gap || (evidence && evidence->settled))pending=false;
         if(!std::isfinite(kmh))return;
         if(kmh<5){pending=false;return;}
         StationPoint point=evidence?evidence->raw:StationPoint{};
         if(!pending || (!proven && now-first>StationEvidence::Settle+gap)){
             first=now;start=point;proven=false;
-        }else if(fast || kmh>=FastKmh || start.rolledTo(point,now-first))proven=true;
+        }else{
+            bool quick=fast || kmh>=FastKmh;
+            if(quick && (!leaving || !evidence))proven=true;
+            else if(start.rolledTo(point,now-first,quick?kmh:0))proven=true;
+        }
         pending=true;fast=kmh>=FastKmh;last=now;
     }
 };

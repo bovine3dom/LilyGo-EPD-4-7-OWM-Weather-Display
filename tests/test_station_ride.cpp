@@ -136,7 +136,9 @@ int main(int argc, char **argv) {
     assert(A(8, 0) && ride.size() == 1 && admissions == 1);
     assert(ride.observations()[0].utc == t && ride.observations()[0].event == Event::Arrival);
     assert(!A(8, 20) && !A(4, 20)); // duplicate and out-of-order GNSS messages
-    assert(!A(9, 0) && !A(10, 12) && A(11, 14));
+    assert(!A(9, 0) && !A(10, 12) && !A(11, 14));
+    for (int i = 1; i <= 5; ++i)
+        assert(fix(11+i, 4700000 + 4*i, 800000, 16) == (i == 5));
     assert(ride.size() == 1 && ride.observations()[0].utc == t + 10 &&
            ride.observations()[0].event == Event::Departure);
     ride.gap(); // reception returns at the same platform; keep the measured visit
@@ -185,6 +187,15 @@ int main(int argc, char **argv) {
         assert(!A(s, 6.8f));
     assert(ride.revision() == beforeDrift && ride.observations()[0].event == Event::Present);
     assert(ride.observations()[0].utc == t);
+    // Correlated speed spikes, less than one position uncertainty apart.
+    ride.reset();
+    for (int s = 0; s <= 12; ++s)
+        A(s, 0);
+    assert(!fix(13, 4700000, 800000, 15.5f, 14));
+    assert(!fix(14, 4700003, 800000, 15.8f, 14));
+    assert(!fix(17, 4700015, 800000, 25.6f, 14));
+    ride.gap();
+    assert(ride.size() == 1 && ride.observations()[0].event == Event::Present);
     // A genuine low-speed roll clears the error margin. Backdate to the first
     // moving sample across the millis() wrap, with the original platform position.
     ride.reset();

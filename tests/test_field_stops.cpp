@@ -118,7 +118,7 @@ static void genova(Book& book,StationPlaces& places){
     assert(a.id);
     auto at=fields.on(fields.active(),{a.east,a.north},{},0,0,260);StationGate old;
     assert(!old.locate(r.tt.anchors,r.tt.stations,at.loc.s<0?NAN:at.loc.s,a.east,a.north,7));
-    for(unsigned t=0;t<40;++t)r.epoch(t,a.east,a.north,t<4 || t>=34?"15":"0.2");
+    for(unsigned t=0;t<40;++t)r.epoch(t,a.east+8*std::max(0,int(t)-34),a.north,t<4 || t>=34?"15":"0.2");
     assert(r.trip.meter.visit_count==1 && r.trip.meter.visits[0].observed_ms()==30000);
     auto w=r.details(41000);assert(w.has("Genova Bolzaneto") && w.has("30 s"));
     assert(r.trip.events.n==2 && r.trip.events.items[1].departure);
@@ -126,7 +126,7 @@ static void genova(Book& book,StationPlaces& places){
     // at this station, never a direction of travel or a fabricated running speed.
     Rig p(book,places);p.line("Giovi");
     for(unsigned t=0;t<=32;++t){
-        p.epoch(t,a.east+int(t%3),a.north,t<4 || t==29 || t>=31?"16":nullptr);
+        p.epoch(t,a.east+int(t%3)+8*std::max(0,int(t)-29),a.north,t<4 || t==29 || t>=31?"16":nullptr);
         if(t==22){Visit v;assert(p.trip.meter.current_stop(v) && p.trip.position.utc &&
                         p.trip.position.stationOnly==a.id && p.trip.position.dir==0);
             assert(p.saved.station==a.id && p.saved.mps==0 && p.saved.fix.utc==p.trip.position.utc && p.saved.observed>=16);}
@@ -173,7 +173,7 @@ static void guards(Book& book,StationPlaces& places){
     // Measured arrival and departure remain timetable evidence on a locally loaded line.
     Rig border(book,places);border.line("Ponente");constexpr int VX=-105313,VY=-367562;
     auto id=places.locate(VX,VY,6).id;assert(id);
-    for(unsigned t=0;t<=30;++t)border.epoch(t,VX+int(t%3),VY,t<4 || t>=26?"12":"0");
+    for(unsigned t=0;t<=30;++t)border.epoch(t,VX+int(t%3)+6*std::max(0,int(t)-26),VY,t<4 || t>=26?"12":"0");
     assert(border.trip.meter.visit_count==1 && border.trip.meter.visits[0].station==id);
     assert(border.trip.events.n==2 && !border.trip.events.items[0].departure && border.trip.events.items[1].departure);
     auto local=border.trip.events.items[0].station;assert(places.canonical(local)==id &&
@@ -184,6 +184,14 @@ static void slowStarts(Book& book,StationPlaces& places){
     // Use real NMEA parsing and a dated table. The receiver can advance its
     // clock while it repeats the same speed and position for 57 seconds.
     constexpr int X=-105313,Y=-367562;
+    {
+        Rig v(book,places);v.line("Ponente");
+        for(unsigned t=0;t<=12;++t)v.epoch(t,X,Y,"0");
+        v.epoch(13,X,Y,"8.4","3.5");v.epoch(14,X+3,Y,"8.5","3.5");
+        v.epoch(17,X+16,Y,"13.8","3.5");v.poll(30000);
+        auto& m=v.trip.meter;
+        assert(m.visit_count==1 && !m.visits[0].departure_seen && !v.trip.events.n);
+    }
     for(unsigned mode=0;mode<4;++mode){
         Rig r(book,places);r.line("Ponente");
         for(unsigned t=0;t<90;++t){

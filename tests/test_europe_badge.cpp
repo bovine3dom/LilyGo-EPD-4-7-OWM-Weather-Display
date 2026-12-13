@@ -282,7 +282,7 @@ static void exercise(){
     view=View::Rail;
     RideEpochs epochs;
     auto sample=[&](unsigned sec,float speed,bool field=false){
-        NavFix f{};f.lat=51.531;f.lon=-.126;f.unixSeconds=stamp(12,5,feed.ukDay)+sec;f.utc=(f.unixSeconds%86400)*1000;
+        NavFix f{};f.lat=51.531+std::max(0,int(sec)-71)*.000036;f.lon=-.126;f.unixSeconds=stamp(12,5,feed.ukDay)+sec;f.utc=(f.unixSeconds%86400)*1000;
         f.hasSpeed=true;f.speed=speed;receiverCentre=book.project(f.lon,f.lat);
         auto now=30000+1000*sec;
         auto r=rideReading(f,now,receiverCentre,field?Location{30,1,1}:Location{},-1);
@@ -316,9 +316,11 @@ static void exercise(){
     for(int i=61;i<=70;++i)sample(i,0);
     assert(mounts==warm && j.stops.n==1 && j.stops.visits[0].observed_ms()==17000);
     sample(71,4);sample(72,4);
+    assert(!j.stops.visits[0].departure_seen);
+    for(int i=73;i<=76;++i)sample(i,4);
     assert(j.stops.visits[0].departure_seen && j.stops.visits[0].observed_ms()==18000 && !j.stops.visits[0].arrival_seen);
     replay.running=true;assert(!europeanTimes() && !europeanTrack());replay.running=false;
-    j.reset();assert(!j.stops.n && !j.manual && !j.list.n);sample(73,5,true);
+    j.reset();assert(!j.stops.n && !j.manual && !j.list.n);sample(77,5,true);
     assert(!europeanTrack() && !europeanTimes());
     Page preview{};assert(previewAtlas(preview) && preview.scale==3 && !j.visits());
     auto m=mounts;assert(previewAtlas(preview) && mounts==m && !j.visits() && !europeanTimes());
@@ -337,7 +339,7 @@ static void exercise(){
         epochs.push(r,[&](RideReading obs){cardObserve(obs,embedded);});cardWork(now);
         assert(!SPI.active && !opens);
     };
-    for(int s=-15;s<2;++s)send(4370456,726190,departure+s,s<0?0:5,true);
+    for(int s=-15;s<=5;++s)send(4370456+std::max(0,s)*5,726190,departure+s,s<0?0:5,true);
     assert(cardRide && cardRide->visits()==1 && !cardRide->hasWork() && !europeanTimes());
     assert(cardRide->stops.visits[0].departure_seen && mounts==originMounts);
     send(4368000,720000,departure+240,25,false);
