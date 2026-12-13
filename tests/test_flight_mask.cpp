@@ -54,6 +54,8 @@ static void calibration(Maps& m,FlightRow entry,FlightRow exit){
     const auto& base=clean.gaps.pairs[0];
     const auto& sky=weak.gaps.pairs[0];
     assert(base.ms==30000 && base.manual && !base.reports && !leak.gaps.pairs[0].reports);
+    for(unsigned j=0;j<std::size(trials);++j)if(trials[j].gpsScale!=1)
+        assert(base.score[j].spread!=base.score[0].spread);
     if(n)assert(sky.reports==3 && fabsf(sky.score[0].observed-base.score[0].observed)>.01f);
     assert(surprise.gaps.pairs.size()==1 && surprise.gaps.pairs[0].score[0].observed>4000);
     for(unsigned j=0;j<std::size(trials);++j){

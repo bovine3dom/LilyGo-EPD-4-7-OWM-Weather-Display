@@ -243,7 +243,7 @@ sogotf --cpu shared --threads 1 --approx-execution-time 15 -- sh -ec '
     --firmware "$FW" --assets "$(dirname "$FW")/assets" > trip.json'
 ```
 
-The [trials](../tools/ridebook/flight_energy.hpp) change one setting at a time. They test cruise uncertainty, velocity correlation time, radio weight and radio correlation time. Two controls test the mapped speeds. One omits the speed sheet. One combines both speed hypotheses with prior odds of 99:1 for the sheet. That trial allows 2 m/s of speed uncertainty. A high Doppler speed above the mapped envelope favours the alternative. The two paths also receive their own radio likelihoods.
+The [trials](../tools/ridebook/flight_energy.hpp) change one setting at a time. They test GPS uncertainty, cruise uncertainty, velocity correlation time, radio weight and radio correlation time. The GPS trials change the uncertainty of earlier positions. All trials use the same error model for the return. Two controls test the mapped speeds. One omits the speed sheet. One combines both speed hypotheses with prior odds of 99:1 for the sheet. That trial allows 2 m/s of speed uncertainty. A high Doppler speed above the mapped envelope favours the alternative. The two paths also receive their own radio likelihoods.
 
 The replay uses the recorded service key, sampled fixes and station events. It uses the geometry and timetable from the recording build. The live filter can have additional observations between samples. Use the live score to check the forecast that the badge actually made.
 

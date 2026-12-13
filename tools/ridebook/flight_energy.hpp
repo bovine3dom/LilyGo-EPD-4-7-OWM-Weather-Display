@@ -7,9 +7,16 @@ namespace ridebook::mask {
 // Change one parameter at a time. Every candidate uses the same physical
 // support, schedule, previous observations and raw verification epochs.
 enum class Sheet {Mapped,Absent,Mixture};
-struct Trial {const char* name;MotionNoise motion;RadioNoise radio;Sheet sheet=Sheet::Mapped;};
+struct Trial {
+    const char* name;
+    MotionNoise motion;
+    RadioNoise radio;
+    Sheet sheet=Sheet::Mapped;
+    float gpsScale=1;
+};
 inline constexpr Trial trials[]={
     {"default",{},{}},
+    {"gps_half",{},{},Sheet::Mapped,.5f},{"gps_double",{},{},Sheet::Mapped,2},
     {"motion_09",{.09f},{}},{"motion_27",{.27f},{}},
     {"memory_15s",{.18f,15},{}},{"memory_135s",{.18f,135},{}},
     {"no_radio",{},{0}},{"power_010",{},{.1f}},{"power_025",{},{.25f}},
@@ -68,9 +75,17 @@ class Calibration final:public FlightStream {
     struct ForecastLaw {PositionDensity density;unsigned reports=0;float logRadio=0;};
     bool predict(ForecastLaw& out,const Timetable& tt,const Origin& o,const Trial& trial,
                  uint32_t elapsed,bool natural)const{
-        auto& a=o.seed.a;
+        auto a=o.seed.a;
         RideSession ride;ride.started=true;ride.selected=o.seed.key;
         ride.trail=o.trail;ride.events=o.events;ride.running=o.running;
+        // Only vary the noise assigned to *past* position measurements.
+        // Every model answers to the same receiver error on the return.
+        if(trial.gpsScale!=1){
+            float k=trial.gpsScale;
+            a.sigma*=k;a.fix.spread*=k;a.crossFix.sigma*=k;a.paceFrom.spread*=k;
+            ride.trail.first.spread*=k;ride.trail.last.spread*=k;
+            for(unsigned i=0;i<ride.trail.n;++i)ride.trail.points[i].spread*=k;
+        }
         if(natural && trial.radio.power>0){
             RailRadio rf;
             for(auto& c:reception){
@@ -115,19 +130,23 @@ class Calibration final:public FlightStream {
         EnergyCloud<512> cloud;
         ForecastLaw mapped,absent;
         auto plain=withoutSpeeds.table(o.line);
-        if(!plain){++group.unsupported;return;}
+        if(!plain || !predict(mapped,*o.seed.tt,o,trials[0],sample.ms,natural) ||
+           !predict(absent,*plain,o,trials[0],sample.ms,natural)){++group.unsupported;return;}
+        sample.reports=mapped.reports;
         for(unsigned i=0;i<std::size(trials);++i){
             auto& t=trials[i];
             // All reception settings give the same forecast with no reports.
-            if(i && !sample.reports && t.sheet==Sheet::Mapped && t.motion.fraction==trials[0].motion.fraction &&
-               t.motion.seconds==trials[0].motion.seconds){sample.score[i]=sample.score[0];continue;}
+            if(!sample.reports && (t.radio.power!=trials[0].radio.power || t.radio.seconds!=trials[0].radio.seconds)){
+                sample.score[i]=sample.score[0];continue;}
             ForecastLaw other;
-            auto& law=!i?mapped:t.sheet==Sheet::Absent?absent:other;
-            auto& tt=t.sheet==Sheet::Absent?*plain:*o.seed.tt;
-            bool ok=t.sheet==Sheet::Mixture?mix(law.density,mapped,absent,o):predict(law,tt,o,t,sample.ms,natural);
-            if(!ok || !cloud.freeze(law.density,[&](unsigned,float s){return maps.pose(o.line,s).p;},96)){
+            const PositionDensity* law=&other.density;
+            if(!i)law=&mapped.density;
+            else if(t.sheet==Sheet::Absent)law=&absent.density;
+            else if(t.sheet==Sheet::Mixture){
+                if(!mix(other.density,mapped,absent,o)){++group.unsupported;return;}
+            }else if(!predict(other,*o.seed.tt,o,t,sample.ms,natural)){++group.unsupported;return;}
+            if(!cloud.freeze(*law,[&](unsigned,float s){return maps.pose(o.line,s).p;},96)){
                 ++group.unsupported;return;}
-            if(!i)sample.reports=law.reports;
             sample.score[i]=cloud.score(y.raw.x,y.raw.y,y.sigma);
             if(!sample.score[i].valid()){++group.unsupported;return;}
         }
