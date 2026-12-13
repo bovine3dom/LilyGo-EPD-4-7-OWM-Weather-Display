@@ -1113,6 +1113,12 @@ int main(int argc,char** argv){
     assert(argc==4);root=argv[1];output=argv[2];assert(book.beginUI());
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();terrain();
+    // A timetable refresh between two draws used to evict nearly the whole map.
+    Page preview{};
+    assert(binding::previewAtlas(preview));
+    const auto warm=mounts;
+    terrain();
+    assert(binding::previewAtlas(preview) && mounts==warm);
     if(!strcmp(atlas.rideFiles().refs->times[0].hash,
                "39adfcd75f037db895857dc6eee0b1263a1e56765387c5995831797da5083d9c"))feed=december;
     maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();supplements();platforms();

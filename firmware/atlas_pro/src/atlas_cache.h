@@ -42,7 +42,9 @@ public:
 };
 class AtlasCache {
     RangeCache<512,64> index;
-    RangeCache<4096,96> blocks;
+    // A terrain redraw and a station lookup share this LRU. Allow each
+    // working set about 384 KiB before one starts to evict the other.
+    RangeCache<4096,192> blocks;
 public:
     uint32_t hits=0,bytes=0;
     void clear(){index.clear();blocks.clear();}
