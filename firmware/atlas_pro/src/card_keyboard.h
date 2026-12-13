@@ -10,6 +10,10 @@ namespace badge::card {
 class StationKeys {
     static constexpr unsigned Header=52;
     MapBuf<uint8_t> data,seen,reach;
+    // One degree / 100 per strip. The three adjacent strips cover 350 m
+    // even at the edge of a cell. Avoid a full scan for every onward call.
+    static constexpr unsigned Strips=18001;
+    MapBuf<uint16_t> strip,link;
     MapBuf<uint32_t> offsets;
     unsigned n=0,base[RideRefs::Tables+1]{};
     char bound[65]{};
@@ -42,7 +46,10 @@ class StationKeys {
         offsets.reset((uint32_t*)ps_calloc(count,sizeof(uint32_t)));
         seen.reset((uint8_t*)ps_malloc((count+7)/8));
         reach.reset((uint8_t*)ps_calloc((count+7)/8,1));
-        if(!offsets || !seen || !reach)return false;
+        strip.reset((uint16_t*)ps_malloc(Strips*sizeof(uint16_t)));
+        link.reset((uint16_t*)ps_malloc(count*sizeof(uint16_t)));
+        if(!offsets || !seen || !reach || !strip || !link)return false;
+        std::fill_n(strip.get(),Strips,None);
         unsigned off=Header;
         for(unsigned k=0;k<count;++k){
             if(length-off<14)return false;
@@ -51,6 +58,8 @@ class StationKeys {
             auto end=(const uint8_t*)memchr(p+12,0,std::min(40u,length-off-12));
             if(id>=count || offsets.get()[id] || group>=count || !p[12] || !end ||
                y< -9000000 || y>9000000 || x< -18000000 || x>18000000)return false;
+            auto& first=strip.get()[(y+9000000)/1000];
+            link.get()[id]=first;first=id;
             offsets.get()[id]=off;off=unsigned(end+1-b);
         }
         if(off!=length)return false;
@@ -91,6 +100,19 @@ public:
     }
     void clearReach(){if(n)memset(reach.get(),0,(n+7)/8);}
     void add(unsigned id){if(id<n)set(reach,id);}
+    // The operator of the selected train may omit the city, or spell it
+    // differently from another operator at the same station. Expand just
+    // the directly reachable sites. An alias cannot seed another alias.
+    void aliases(){
+        if(!n)return;
+        memcpy(seen.get(),reach.get(),(n+7)/8);
+        for(unsigned id=0;id<n;++id)if(test(seen,id) && (lat(id) || lon(id))){
+            unsigned y=(lat(id)+9000000)/1000;
+            for(unsigned k=y?y-1:0;k<=y+1 && k<Strips;++k)
+                for(unsigned j=strip.get()[k];j!=None;j=link.get()[j])
+                    if(!test(reach,j) && near(id,j))add(j);
+        }
+    }
     template<size_t N> unsigned search(const char* query,bool onward,uint16_t (&out)[N])const{
         return search(query,onward,out,N);
     }

@@ -108,7 +108,7 @@ public:
             return a.source!=b.source?a.source<b.source:sd::before(a.hit.key,b.hit.key);
         });
         for(unsigned j=0;j<m;++j)if(!append(lookup,found[j],now,relation,button))return false;
-        complete=true;return true;
+        aliases();complete=true;return true;
     }
     void filter(unsigned end,const WorldZones& zones){
         n=0;if(!complete)return;

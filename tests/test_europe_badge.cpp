@@ -140,7 +140,7 @@ static void keyboard(){
     for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
     auto type=[&](const char* q,const char* file){
         auto m=mounts;
-        for(auto c=static_cast<const char*>(q);*c;++c){
+        for(auto c=q;*c;++c){
             auto k=strchr(screen.Letters,*c);assert(k);
             input(Tap::Key,k-screen.Letters);
         }
@@ -151,7 +151,7 @@ static void keyboard(){
     input(Tap::Find);assert(view==View::Board);
     type("paris nord","from-paris");
     input(Tap::Result);assert(view==View::Alight && gpsClock.known);
-    type("pancras","to-london");
+    type("london","to-london");
     input(Tap::Result);assert(view==View::Departures);
     screen.paint(ink,view,0);preview::save(fb.data(),output,"services");
     assert(screen.count(view) && !strcmp(screen.dir.rows[0].train,"9015"));
