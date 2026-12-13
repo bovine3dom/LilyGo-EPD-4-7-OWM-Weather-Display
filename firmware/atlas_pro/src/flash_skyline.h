@@ -113,7 +113,7 @@ static_assert(sizeof(ShadowCounts)==6);
 class FlashSkyline {
     struct Direction {
         uint16_t az;uint8_t el,guard,cn;
-        bool useful()const{return cn>=25 && el+5+guard<90;}
+        bool useful()const{return cn>0 && el<90;} // zenith has no azimuth
     };
     Direction directions[64];
     ElevGrid grid; // independent of the renderer's working tile
@@ -142,7 +142,7 @@ public:
         }
         return true;
     }
-    // Trace only the cones around strong signals. A missing vehicle, a
+    // Trace only the cones around received signals. A missing vehicle, a
     // blank strength and a direction by itself all have zero weight.
     bool rays(bool (&needed)[72])const{
         bool any=false;
@@ -161,16 +161,30 @@ public:
         for(unsigned i=0;i<n && panel.count;++i){
             auto& d=directions[i];if(!d.useful())continue;
             Bearing b{float(d.az),float(d.el),float(d.guard)};
-            bool clear=false,blocked=false;
-            int8_t sign[ridebook::RailView::Sites];
+            float visible[ridebook::RailView::Sites]{},sum=0;
+            unsigned known=0;int width=b.radius(),k=lroundf(b.az/5);
+            // Average a smooth angular margin over the bearing cone.
+            // Forecast age increases both its width and vertical error.
+            float scale=5+b.guard;
             for(unsigned j=0;j<panel.count;++j){
-                auto e=b.exposure(h[j].angles);
-                clear|=e==Exposure::Clear;blocked|=e==Exposure::Blocked;
-                sign[j]=e==Exposure::Clear?1:e==Exposure::Blocked?-1:0;
+                float score=0;int rays=0;
+                for(int r=-width;r<=width;++r){
+                    auto height=h[j].angles[(k+r+72)%72];if(height>90)continue;
+                    float m=b.el-height;
+                    score+=m/sqrtf(m*m+scale*scale);++rays;
+                }
+                visible[j]=rays?score/rays:NAN;
+                if(rays){sum+=visible[j];++known;}
             }
-            if(!clear || !blocked)continue;
-            ++signals;
-            for(unsigned j=0;j<panel.count;++j)panel.vote[j]+=sign[j];
+            if(known<2)continue;
+            float mean=sum/known,power=d.cn*d.cn;
+            bool contrast=false;
+            for(unsigned j=0;j<panel.count;++j)if(std::isfinite(visible[j])){
+                float delta=visible[j]-mean;
+                panel.vote[j]+=delta*power/(power+20*20);
+                contrast|=fabsf(delta)>.00001f;
+            }
+            signals+=contrast;
         }
         return signals;
     }

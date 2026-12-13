@@ -232,10 +232,10 @@ int main(int argc,char** argv){
         auto now=tick+1000*t;
         if(rf.sample(now,express.line,3,12,low?0:4,low?0:2,0))
             bank.condition(tt,cold,{},now,rf,portals);
-        if(t==105)assert(rf.inside() && bank.at(tt,cold,{},now).fades==1);
+        if(t==105)assert(rf.latest().contrast>0 && bank.at(tt,cold,{},now).reports==13);
     }
     auto lateBore=bank.at(tt,cold,{},tick+155000);
-    assert(rf.pairs()==1 && lateBore.fades==1 && lateBore.shift>30 && lateBore.shift<75);
+    assert(lateBore.reports==23 && lateBore.shift>30 && lateBore.shift<75);
     assert(lateBore.point.delay==lroundf(lateBore.shift) && !cold.started && !cold.events.n);
     assert(!bank.at(tt,cold,{},tick+155000).point.platform);
     cold.started=true;

@@ -79,12 +79,11 @@ struct StationHint {
     int64_t clock(uint32_t now)const{return utcMs+int32_t(now-at);}
 };
 // P(motion | phase, run), P(other phase | run), and the marginal
-// observation likelihood for the dated run. Preserve the completed result
-// while an entrance observation awaits its exit.
+// observation likelihood for the dated run.
 struct PhasePosterior {
     MotionLaw law[2];
     float other=0;
-    int gain=0;unsigned fades=0,views=0;
+    int gain=0;unsigned reports=0,views=0;
     // Integrate over motion, then departure phase. Keep the train marginal
     // in the same log units as the timetable fit.
     template<class Update> float condition(Update update){
@@ -97,15 +96,14 @@ struct PhasePosterior {
     }
 };
 struct RunTiming:PhasePosterior {
-    RunKey key;PhasePosterior completed;
-    uint32_t lastExit=0;
+    RunKey key;
+    uint32_t lastRf=0;
     bool observed=false;
 };
 // Reception from the same carriage and adjacent terrain is correlated.
 struct ViewHistory {
     float chain=0;uint32_t at=0;
     unsigned panels=0;
-    bool lit=false,dark=false;
     bool distinct(uint32_t now,float s)const{
         return !panels || (panels<3 && now-at>=90000 && fabsf(s-chain)>=500);
     }
@@ -117,7 +115,7 @@ struct JointTiming {
         for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];
         if(n==CoastKeys::Limit+1)return nullptr;
         if(!n)views={};
-        auto& r=runs[n++];r={};r.key=key;r.completed.other=prior;return &r;
+        auto& r=runs[n++];r={};r.key=key;r.other=prior;return &r;
     }
     const RunTiming* find(RunKey key)const{
         for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];

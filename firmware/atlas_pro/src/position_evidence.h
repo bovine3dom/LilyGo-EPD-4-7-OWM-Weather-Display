@@ -37,7 +37,7 @@ template<class C> struct EvidenceInk {
     }
 };
 template<class C> void drawEvidence(C& c,const PositionEvidence& s,const ridebook::RideSession& trip,
-        const ridebook::Timetable& tt,uint32_t now,unsigned sheet,bool enabled,unsigned fades,int used,int view){
+        const ridebook::Timetable& tt,uint32_t now,unsigned sheet,bool enabled,unsigned recent,int used,int view){
     header(c,"Position evidence");
     EvidenceInk<C> ink{c};
     auto& d=s.density;auto& a=s.anchor;auto& e=s.estimate;auto& f=e.point;
@@ -89,14 +89,14 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         c.text(32,380,16,"Choose a service in Matching trains > From / To.");
     }
     c.box(32,476,476,1);
-    ink.line(490,16,"RECEIVER   /   %d used, %d in view   /   fades: %u",used,view,fades);
+    ink.line(490,16,"RECEIVER   /   %d used, %d in view   /   samples: %u",used,view,recent);
     if(a.fix.utc){
         if(s.centre<0)ink.line(518,24,"Last fix %lu s ago",(unsigned long)((now-a.at)/1000));
         else ink.line(518,24,"%+.0f m at fix   %lu s ago",(a.fix.chain-s.centre)*s.dir,(unsigned long)((now-a.at)/1000));
         char speed[20]="unknown";if(std::isfinite(a.mps))std::snprintf(speed,sizeof(speed),"%.0f km/h",a.mps*3.6f);
         ink.line(550,16,"Speed %s   /   fix spread %.0f m   /   %u events",speed,a.sigma,trip.events.n);
     }else{
-        ink.line(518,24,"%s",(e.fades || e.views)?"Timetable + reception":s.clockOnly?"Timetable only":d.n?s.source:"Waiting for a timed rail fix");
+        ink.line(518,24,"%s",(e.reports || e.views)?"Timetable + reception":s.clockOnly?"Timetable only":d.n?s.source:"Waiting for a timed rail fix");
         if(s.clockOnly)ink.line(550,16,"Time spread %.0f s",e.clockSpread);
     }
     c.box(32,582,476,1);
@@ -105,7 +105,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     if(f.ok && unsigned(f.next)<q.n){
         char time[12];scheduleClock(time,q.clock(q.arr(f.next)));
         ink.line(622,24,"%.21s  %s  %+d s",tt.name(q.stop(f.next).id),time,f.delay);
-        if(e.fades || e.views)ink.line(655,16,"Tunnel %u / sky %u / shift %+.0f s / spread %.0f m",e.fades,e.views,e.shift,e.positionSpread);
+        if(e.reports || e.views)ink.line(655,16,"RF %u / sky %u / shift %+.0f s / spread %.0f m",e.reports,e.views,e.shift,e.positionSpread);
         else if(std::isfinite(e.measuredLag))ink.line(655,16,"Lag %+.0f s   /   time spread %.0f s   /   position %.0f m",e.measuredLag,e.clockSpread,e.positionSpread);
         else ink.line(655,16,"Position spread %.0f m",e.positionSpread);
     }else if(d.n)ink.line(622,24,"Position spread %.0f m",e.positionSpread);

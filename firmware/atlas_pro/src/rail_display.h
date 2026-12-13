@@ -38,7 +38,7 @@ public:
         loc={f.chain,f.dir,0};pose=project(f.chain,f.dir,f.speed,field::Coasting);
         if(train.trackCount)pose.p={train.platformPoint.east,train.platformPoint.north};
         speedKnown=train.speedKnown;scheduleOnly=train.scheduleOnly;
-        source=fresh && !scheduleOnly?"rail + fix":(train.fades || train.views)?"rail + signal":scheduleOnly?"rider-schedule":
+        source=fresh && !scheduleOnly?"rail + fix":(train.reports || train.views)?"rail + signal":scheduleOnly?"rider-schedule":
             train.pastEnd?"end-of-table":f.platform?"scheduled-stop":"scheduled-run";
         return true;
     }

@@ -55,8 +55,8 @@ class ShadowReport(unittest.TestCase):
         a = report(Path(os.environ['SHADOW_FIXTURE']).read_bytes())
         self.assertEqual((a['epochs'], a['invalid_shadow_rows']), (1, 0))
         v = a['live']
-        self.assertEqual((v['panels'], v['applied'], v['opposite_bearings']), (2, 1, 1))
-        self.assertTrue(50 < v['median_shift_abs_m']['median'] < 300)
+        self.assertEqual((v['panels'], v['applied'], v['opposite_bearings'], v['angular_contrasts']), (2, 2, 0, 2))
+        self.assertTrue(5 < v['median_shift_abs_m']['median'] < 25)
         b = a['groups']['recent_fix/surface/includes_forecast']
         self.assertEqual((b['bearings'], b['forecasts']), (4, 1))
         self.assertEqual(b['centre']['clear']['at_least_25'], 2)

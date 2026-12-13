@@ -123,9 +123,9 @@ void counts(const char* out){
     for(auto k:{1,3})assert(scan.result[k].strongClear==1 && scan.result[k].silentBlocked==1);
     assert(!scan.result[2].clear && !scan.result[2].blocked);
     ridebook::RailView view;view.count=3;std::fill_n(view.vote,3,0);
-    // Opposite clear/blocked predictions, a blank, one direction near the
-    // horizon, and one that is clear at both sites. Only one contrast.
-    assert(scan.compare(scan.sites,view)==1 && view.vote[0]==1 && view.vote[1]==-1 && !view.vote[2]);
+    // A near-horizon signal and a strong contrast in the opposite
+    // direction contribute different amounts. Missing terrain is neutral.
+    assert(scan.compare(scan.sites,view)==2 && view.vote[0]>0 && view.vote[1]<0 && !view.vote[2]);
     bool needed[72]{};
     assert(scan.rays(needed) && needed[71] && needed[0] && needed[1] && needed[36] && !needed[12]);
     badge::FlightRow r;r.tod=100;r.flags=5;r.line=0;r.chain=2500;
@@ -159,9 +159,9 @@ void combined(uint32_t departure,int line){
             railFusion.condition(timetable,trip,{},at,rf,portals);
         }
         if(sec!=3115 && sec!=3200)continue;
-        assert(rf.inside()==low && rf.pairs()==unsigned(!low));
+        assert((rf.latest().contrast>0)==low);
         auto only=control.joint.find(trip.selected),both=trip.joint.find(trip.selected);
-        assert(only && only->fades==1 && !only->views && both && both->fades==1 && both->views==1);
+        assert(only && only->reports==rf.count() && !only->views && both && both->reports==rf.count() && both->views==1);
         // P(i | sky,fade) is proportional to P(i | sky) P(i | fade) / P(i).
         float product[MotionLaw::Cells],sum=0;
         for(int i=0;i<MotionLaw::Cells;++i){
@@ -173,7 +173,7 @@ void combined(uint32_t departure,int line){
         auto now=railFusion.at(timetable,trip,{},at);
         auto d=railFusion.current(timetable,trip,{},at);
         assert(d && d->n==1 && d->paths[0].reverse && d->median()==now.point.chain);
-        assert(old.point.chain==now.point.chain && now.views==1 && now.fades==1);
+        assert(old.point.chain==now.point.chain && now.views==1 && now.reports==rf.count());
         float error=0,difference=0;
         for(int i=0;i<MotionLaw::Cells;++i){
             float actual=d->paths[0].law.mass(MotionLaw::Cells-1-i);
@@ -223,22 +223,25 @@ void moving(const char* out){
             positionAt(lastTick);trial.tick(lastTick);
         }
         auto after=railFusion.at(timetable,trip,anchor,t);
-        bool applied=mode==1 || mode==2;
+        bool applied=mode!=3 && mode!=4;
         assert(after.views==unsigned(applied) && trip.joint.n==unsigned(applied));
         assert(!trip.started && !trip.position.utc && !trip.events.n && !trip.meter.visit_count);
         if(applied){
-            assert(before.point.chain-after.point.chain>50 && before.point.chain-after.point.chain<300);
+            // Almost identical horizons have negligible effect. The steep
+            // angular contrast in the delayed sample shifts the median.
+            if(!mode)assert(fabsf(after.point.chain-before.point.chain)<1);
+            else assert(after.point.chain-before.point.chain>10 && after.point.chain-before.point.chain<50);
             if(mode==1)reference=after.point.chain;
-            else assert(reference==after.point.chain);
+            if(mode==2)assert(reference==after.point.chain);
         }else assert(before.point.chain==after.point.chain);
         if(mode==1)combined(h.at,line);
         if(rideMedia.full){assert(rows.empty());continue;}
         assert(rows.size()==2 && rows[0].kind==16 && rows[1].kind==17);
         auto& r=rows[1];
-        assert(r.ms==t && r.listed==unsigned(shifted) && r.flags==unsigned(applied));
+        assert(r.ms==t && r.sigma==2 && r.listed==1 && r.flags==unsigned(applied));
         assert(r.age>0 && r.age<4500 && r.quality>=1 && r.quality<12);
         if(mode<=1 || mode==5){
-            printf("GPS 11, %s: %u positions, %u opposite bearings, %.1f -> %.1f m, %d tiles.\n",
+            printf("GPS 11, %s: %u positions, %u angular contrasts, %.1f -> %.1f m, %d tiles.\n",
                    shifted?"+15 min, clock +20 s":mode?"+15 min":"on time",r.view,r.listed,before.point.chain,after.point.chain,r.quality);
             if(out && mode<=1){
                 r.crc=ridebook::record_crc((uint8_t*)&r,76);

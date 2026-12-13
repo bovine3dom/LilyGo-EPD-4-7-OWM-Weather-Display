@@ -3,43 +3,42 @@
 #include "rail_radio.hpp"
 
 namespace ridebook {
-// A likelihood on the existing trajectory. The map contains distances, and
-// the receiver contains ticks. Only the caller knows how a train moves.
+// Integrate the uniform position cell convolved with a uniform error
+// in the portal location and the time of the receiver's sky survey.
 struct PortalFactor {
-    static float alignment(const RailPortals& map,int line,const Forecast& a,const Forecast& b,bool complete,float& portal){
-        if(!a.ok || !b.ok || a.platform || a.dir!=b.dir || (b.chain-a.chain)*a.dir<1)return 0;
-        float mid=.5f*(a.chain+b.chain),best=0;
-        auto consider=[&](RailPortals::Span s){
-            if(s.kind!=RailPortals::Bore || map.at(line,s.lo-.1f).kind!=RailPortals::Open ||
-               map.at(line,s.hi).kind!=RailPortals::Open)return;
-            // Compare both ends with ONE bore. Partial darkness only requires the
-            // exit to be ahead. Allow for the sampling interval and speed errors.
-            float in=a.dir>0?s.lo:s.hi,out=a.dir>0?s.hi:s.lo;
-            float dx=(a.chain-in)*a.dir/std::max(6.f,a.speed);
-            float dy=(b.chain-out)*b.dir/std::max(6.f,b.speed);
-            if(!complete)dy=std::max(0.f,dy);
-            float width=10+std::min(16.f,.10f*(s.hi-s.lo)/std::max(6.f,a.speed));
-            float z=(dx*dx+dy*dy)/(width*width);
-            if(z<16){float value=expf(-.5f*z);if(value>best){best=value;portal=s.lo;}}
+    float cover=0,surface=0;
+    static PortalFactor exposure(const RailPortals& map,int line,float left,float right,float radius){
+        float lo=std::min(left,right)-radius,hi=std::max(left,right)+radius;
+        auto at=[&](float x){
+            float d=std::min(x-lo,hi-x);
+            if(d<=0)return x<=lo?0.f:1.f;
+            float a=std::max(fabsf(right-left),2*radius),b=hi-lo-a;
+            float p=d<b?.5f*d*d/(a*b):(d-.5f*b)/a;
+            return x-lo<hi-x?p:1-p;
         };
-        auto s=map.at(line,mid);
-        if(s.kind==RailPortals::Open){consider(map.at(line,s.lo-.1f));consider(map.at(line,s.hi));}
-        else consider(s);
-        return best;
+        PortalFactor p;
+        for(float x=std::max(0.f,lo);x<hi;){
+            auto s=map.at(line,x);if(!(s.hi>x))break;
+            float fraction=at(s.hi)-at(s.lo);
+            if(s.kind==RailPortals::Bore)p.cover+=fraction;
+            if(s.kind==RailPortals::Open)p.surface+=fraction;
+            x=s.hi;
+        }
+        return p;
     }
-    // Update P(progress | phase, train). The returned normaliser is
-    // P(observation | phase, train) relative to a surface fade. The caller
-    // uses it for both phase selection and train identification.
+    // Project every edge of the same travel-ordered cells as the map.
+    // Successive observations weight entire paths, including both portal
+    // times, short open gaps and any number of consecutive tunnels.
     template<class Path>
-    static float update(MotionLaw& law,const Fade& e,const RailPortals& map,int line,Path path){
-        float odds=e.zero>=2?64.f:e.dark>=2?9.f:3.f;
-        if(!e.complete)odds=sqrtf(odds);
+    static float update(MotionLaw& law,const RadioSample& e,const RailPortals& map,int line,Path path){
         float likelihood[MotionLaw::Cells];
+        auto a=path(MotionLaw::z(0));
         for(int i=0;i<MotionLaw::Cells;++i){
-            float z=.5f*(MotionLaw::z(i)+MotionLaw::z(i+1));
-            auto a=path(e.entry,z),b=path(e.exit,z);
-            float portal=-1;
-            likelihood[i]=1+odds*alignment(map,line,a,b,e.complete,portal);
+            auto b=path(MotionLaw::z(i+1));
+            if(a.ok && b.ok && (b.chain-a.chain)*a.dir<0)b.chain=a.chain;
+            auto p=a.ok && b.ok?exposure(map,line,a.chain,b.chain,45+2.5f*(a.speed+b.speed)):PortalFactor{};
+            likelihood[i]=e.likelihood(p.cover,p.surface);
+            a=b;
         }
         return law.condition(likelihood);
     }

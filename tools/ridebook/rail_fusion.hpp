@@ -21,7 +21,7 @@ inline TunnelAnchor measuredAnchor(const Timetable& tt,const RideSession& ride,T
     if(age>21600000)return {};
     return {p,now-uint32_t(age),station,0,mps,std::max(12.f,p.spread)};
 }
-struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned fades=0,views=0;float shift=0;bool scheduleOnly=false;float nearby=NAN;
+struct RailEstimate {Forecast point{};float positionSpread=0,speedSpread=0,clockSpread=0;bool speedKnown=false;float measuredLag=NAN;bool pastEnd=false;DepartureBelief departure{};unsigned reports=0,views=0;float shift=0;bool scheduleOnly=false;float nearby=NAN;
     PlatformTracks::Point platformPoint{};
     unsigned trackCount=0;float trackProbability=1;
     bool precise()const{return !pastEnd && nearby>=.90f && trackProbability>=.90f;}
@@ -44,6 +44,7 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
 class RailFusion {
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
+        LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY;bool signalStop=false;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
@@ -83,7 +84,8 @@ class RailFusion {
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)m.signalStop=false;
             if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
                 float limit=q.ceiling(a.fix.chain);
-                m.cruise=std::min(q.profile(i-1).goal,limit);
+                m.leg=i-1;m.reference=q.profile(i-1);
+                m.cruise=std::min(m.reference.goal,limit);
                 // Keep the reachable window consistent with the first
                 // braking curve, even after the platform dwell ends.
                 m.entryLimit=q.flags(i)&2?limit:std::min(limit,sqrtf(2*LegSpeed::MaxBrake*fabsf(q.stop(i).chain-a.fix.chain)));
@@ -133,14 +135,14 @@ class RailFusion {
         if(stop>=0){
             f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true);
         }else if(!m.signalStop || waitHere){
-            f=forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,offset,nullptr,rate);
+            f=forecastPhase(q,a,now,lag,m.pace,m.departure.call,waitHere,offset,nullptr,rate,false,false,m.leg,&m.reference);
         }else{
             // After a measured stand between stations, marginalise a signal
             // hold with a 90 s mean. Some paths have yet to start moving.
             float wait=-90*logf(std::max(.00001f,.5f*erfcf(-z*.70710678f)));
             uint32_t ms=std::min(now-a.at,uint32_t(wait*1000));
             auto start=a;start.mps=NAN;
-            f=forecastPhase(q,start,now-ms,lag,NAN,m.departure.call,false,offset,nullptr,rate,false,true);
+            f=forecastPhase(q,start,now-ms,lag,NAN,m.departure.call,false,offset,nullptr,rate,false,true,m.leg,&m.reference);
             f.blend=false;if(ms==now-a.at)f.speed=0;
             f.delay+=int(lroundf(wait));
         }
@@ -152,14 +154,14 @@ class RailFusion {
         return f;
     }
     static void conditionPhase(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
-                               PhasePosterior& state,const Fade& e,const RailPortals& map,int line){
-        Motion enter(m,a,e.entry),exit(m,a,e.exit);
-        auto update=[&](unsigned other){
-            return PortalFactor::update(state.law[other],e,map,line,[&](uint32_t t,float z){
-                return trajectory(q,m,hint,a,t,other,z,t==e.entry?enter:exit);
+                               PhasePosterior& state,const RadioSample& e,const RailPortals& map,int line){
+        Motion move(m,a,e.at);
+        state.condition([&](unsigned other){
+            return PortalFactor::update(state.law[other],e,map,line,[&](float z){
+                return trajectory(q,m,hint,a,e.at,other,z,move);
             });
-        };
-        if(state.condition(update)>1.005f)++state.fades;
+        });
+        ++state.reports;
     }
     static const PhasePosterior& conditional(const RideSession& ride,const Mode& m,const TunnelAnchor& a,PhasePosterior& base){
         if(ride.joint.fix==a.fix.utc)if(auto p=ride.joint.find(m.key))return *p;
@@ -186,29 +188,32 @@ public:
         auto a=measuredAnchor(tt,ride,live,now);
         auto& post=ride.joint;
         if(post.fix!=a.fix.utc)post.n=0;
-        post.at=now;post.fix=a.fix.utc;
+        post.fix=a.fix.utc;
+        bool changed=false;
         auto fit=[&](RunKey key){
             if(key.run<0)return;
             auto q=tt.plan(key);if(!q.n || q.typical)return;
+            auto prev=post.find(key);
+            // Preserve each active run's history across receiver gaps.
+            // A new fix anchors the next trajectory. Its predecessor's
+            // marginal likelihood has already entered the train score.
+            unsigned j=0;
+            for(;j<rf.count();++j){
+                auto t=rf.event(j).at;
+                if(now-t>300000 || (a.fix.utc && now-t>=now-a.at))continue;
+                if(prev && prev->observed && int32_t(t-prev->lastRf)<=0)continue;
+                break;
+            }
+            if(j==rf.count())return;
             auto m=prior(key,q,ride,a);
             auto x=post.get(key,m.departure.alternative());if(!x)return;
-            // Each completed entrance/exit pair makes one update. Rebuild a
-            // partial fade from the last completed state as its bracket grows.
-            static_cast<PhasePosterior&>(*x)=x->completed;
-            for(unsigned j=0;j<rf.count();++j){
-                auto e=rf.event(j);
-                if(x->observed && int32_t(e.entry-x->lastExit)<=0)continue;
-                // The last real fix can fall inside the entrance bracket
-                // between receiver summaries. Start there, never before it.
-                if(a.fix.utc && now-e.entry>now-a.at){
-                    if(a.at-e.entry>5500 || now-e.exit>=now-a.at)continue;
-                    e.entry=a.at;
-                }
+            for(;j<rf.count();++j){
+                auto& e=rf.event(j);
                 conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line());
-                if(e.complete){x->completed=*x;x->observed=true;x->lastExit=e.exit;}
+                x->observed=true;x->lastRf=e.at;changed=true;
             }
         };
-        if(rf.count() || post.n){
+        if(rf.count() && map.count(rf.line())){
             if(ride.selected.run>=0){
                 if(a.fix.utc || (ride.fromCall() && ride.hint.line==rf.line()))fit(ride.selected);
             }else if(a.fix.utc && ride.started){
@@ -219,7 +224,7 @@ public:
                 if(!included)fit(key);
             }
         }
-        if(post.n)++ride.revision;
+        if(changed){post.at=now;++ride.revision;}
     }
     // Read the actual distribution for this frame. A stale query gives no
     // data, so a new selection cannot use the preceding service's band.
@@ -281,8 +286,8 @@ public:
                 if(preferred){
                     best=weight;winner=j;envelope.point=f;envelope.departure=m.departure;
                     if(m.departure.call>=0)envelope.departure.waiting=m.departure.held()?1-state.other:state.other;
-                    envelope.fades=state.fades;envelope.views=state.views;
-                    envelope.shift=(state.fades || state.views)?float(f.delay-path(0).delay):0;
+                    envelope.reports=state.reports;envelope.views=state.views;
+                    envelope.shift=(state.reports || state.views)?float(f.delay-path(0).delay):0;
                     envelope.measuredLag=m.lag.at?m.lag.seconds:NAN;
                     envelope.pastEnd=f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
                         !start && int64_t(a.fix.utc)+(now-a.at)/1000>q.arr(q.n-1)+f.delay+120;

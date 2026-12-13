@@ -204,13 +204,13 @@ void exportSky(){
 // Sample on the awake badge, also on battery with the USB cable out. No serial input is required.
 void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     int line=regions.active();if(!portals.count(line))return;
-    if(!radioTrack.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality))return;
+    if(!radioTrack.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality,skyNow.bySystem[1]))return;
     ridebook::RailFusion::condition(timetable,trip,anchor,now,radioTrack,portals);
-    if(radioTrack.count()){
-        auto key=trip.displayTrain();auto p=trip.joint.find(key);
-        Serial.printf("BELIEF RF fades=%u inside=%d train=%s supported=%u log_gain=%.3f other=%.3f\n",
-            radioTrack.count(),radioTrack.inside(),key.run<0?"--":timetable.label(key.run),
-            p?p->fades:0,p?p->gain/600.f:0,p?p->other:0);
+    auto key=trip.displayTrain();auto p=trip.joint.find(key);
+    if(p){
+        const auto& r=radioTrack.latest();
+        Serial.printf("BELIEF RF train=%s reports=%u ratio=%.3f weight=%.3f log_gain=%.3f other=%.3f\n",
+            timetable.label(key.run),p->reports,r.likelihood(1,0)/r.likelihood(0,1),r.weight,p->gain/600.f,p->other);
     }
 }
 #include "card_device.inc"
@@ -288,10 +288,10 @@ void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
     if((hasFix || trip.fromCall()) && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
-        Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d fades=%u sky=%u tracks=%u ptrack=%.3f\n",
+        Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d reports=%u sky=%u tracks=%u ptrack=%.3f\n",
             e.source,regions.active(),(unsigned long)(hasFix?now-lastFix:UINT32_MAX),e.pose.v,f.ok?f.scheduleMps:NAN,
             f.ok?e.train.positionSpread:NAN,f.ok?e.train.speedSpread:NAN,e.train.measuredLag,f.delay,measuredSpeed.kmh(now)>=0 || e.speedKnown,
-            e.train.departure.call,e.train.departure.waiting,e.train.nearby,e.hollow(),e.train.fades,e.train.views,e.train.trackCount,e.train.trackProbability);
+            e.train.departure.call,e.train.departure.waiting,e.train.nearby,e.hollow(),e.train.reports,e.train.views,e.train.trackCount,e.train.trackProbability);
     }
     Serial.printf("GNSS baud=%d rail=%d bytes=%lu valid=%lu bad=%lu rmc=%lu gga=%lu fix=%lu used=%d view=%d q=%d age_ms=%ld\n",
         baud,rail,(unsigned long)nmea.bytes,(unsigned long)nmea.good,(unsigned long)nmea.bad,(unsigned long)nmea.rmc,
@@ -772,12 +772,6 @@ void recordRide(const badge::RideReading& r){
     float planChain=NAN;
     if(r.line==line && anchor.fix.utc && r.tick-anchor.at>3000 && !seat.independent() && trip.displayTrain().run>=0){
         auto prior=railFusion.at(timetable,trip,anchor,r.tick);if(prior.point.ok)planChain=prior.point.chain;}
-    // Keep the innovation blind to the new observation. Then finish any
-    // blackout before record() marginalises the old cells into train odds.
-    if(!replay.active() && r.utc && r.line==line && r.sigma>=0 && r.sigma<=60 && radioTrack.reacquired(r.tick,line)){
-        ridebook::RailFusion::condition(timetable,trip,anchor,r.tick,radioTrack,portals);
-        Serial.printf("BELIEF RF exit=fix pairs=%u\n",radioTrack.pairs());
-    }
     unsigned eventCount=trip.events.n;uint32_t prevEvent=eventCount?trip.events.items[eventCount-1].utc:0,version=trip.revision;
     r.record(timetable,trip,line,&places);if(trip.revision!=version){flightChoices(r.tick,false);flightStation(r.tick,eventCount,prevEvent);}
     if(r.line==line && r.sigma<=60 && r.sigma>=0){
@@ -1014,7 +1008,7 @@ void show(uint32_t now){
         else if(solution.scheduleOnly){
             auto run=timetable.plan(trip.selected);char clock[12];badge::scheduleClock(clock,run.clock(run.arr(model.next)));
             char note[14]="Plan";
-            if(solution.train.fades || solution.train.views)std::snprintf(note,sizeof(note),"~%+ds",model.delay);
+            if(solution.train.reports || solution.train.views)std::snprintf(note,sizeof(note),"~%+ds",model.delay);
             else if(model.delay)std::snprintf(note,sizeof(note),"Plan +%dm",std::min(999,(model.delay+30)/60));
             std::snprintf(tripLine,sizeof(tripLine),"%.16s  > %.20s  %.5s  %.11s",timetable.label(trip.selected.run),timetable.name(run.stop(model.next).id),clock,note);
         }else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);

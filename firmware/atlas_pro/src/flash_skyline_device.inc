@@ -12,7 +12,7 @@ struct ShadowTrial {
     bool freeze(uint32_t now,int line){
         if(line<0 || radioTrack.line()!=line || row.tod<12000)return false;
         auto r=sky.sample(now);
-        if(!radioTrack.consistent(now,r.systems,r.listed,r.signal,r.over25,r.quality))return false;
+        if(!r.systems || !r.signal || (r.quality!=0 && r.quality!=6))return false;
         bool needed[72]{};
         if(!panel.freeze(railFusion,timetable,trip,anchor,now,radioTrack,portals,scan.rays(needed)))return false;
         if(panel.count && !sites){
@@ -24,7 +24,7 @@ struct ShadowTrial {
             auto q=regions.pose(line,panel.chain[j],1,0,field::Coasting).p;
             sites.get()[j].begin(q.x,q.y,needed);
         }
-        return panel.count || panel.comparesBore();
+        return panel.count>=2;
     }
     static bool surface(int line,float s){
         auto a=portals.at(line,s);
@@ -115,13 +115,13 @@ struct ShadowTrial {
                 auto after=railFusion.at(timetable,trip,anchor,row.ms);
                 if(after.point.ok)row.chain=lroundf(after.point.chain);
             }
-            row.flags=unsigned(used) | (unsigned(panel.comparesBore())<<1) | (unsigned(panel.blackout())<<2);
-            row.sigma=1;row.view=panel.count;row.listed=contrasts;row.groups=scan.forecasts;
+            row.flags=unsigned(used);
+            row.sigma=2;row.view=panel.count;row.listed=contrasts;row.groups=scan.forecasts;
             uint32_t step=micros()-begin;total+=step-cost;peak=std::max(peak,step);
             row.quality=std::min(127,int(scan.tiles));row.date=total;row.station=peak;row.age=now-row.ms;
             if(record)flightAdd(row);
-            Serial.printf("BELIEF SKY sites=%u contrasts=%u bore=%d used=%d before=%ld after=%ld tiles=%u us=%lu peak=%lu\n",
-                panel.count,contrasts,panel.comparesBore(),used,long(row.prior),long(row.chain),
+            Serial.printf("BELIEF SKY sites=%u contrasts=%u used=%d before=%ld after=%ld tiles=%u us=%lu peak=%lu\n",
+                panel.count,contrasts,used,long(row.prior),long(row.chain),
                 scan.tiles,(unsigned long)total,(unsigned long)peak);
             return;
         }

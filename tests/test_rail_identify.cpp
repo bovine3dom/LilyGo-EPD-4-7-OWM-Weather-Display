@@ -337,7 +337,8 @@ static void visibility(const RailPortals& map){
     // Identical track, two schedules. The local is still at the platform
     // while some express trajectories are deep inside the mapped bore.
     Pack p({{Local},{Express,36060}});
-    for(int seen:{0,6}){
+    float previous=1;
+    for(int seen=0;seen<=8;++seen){
         RideSession s;for(int t=0;t<=20;++t)fix(s,p.tt,t);
         TunnelAnchor a{s.position,tick(20),0,0,20,7};
         uint32_t now=a.at+80000;RailFusion bank;RailRadio rf;
@@ -348,18 +349,20 @@ static void visibility(const RailPortals& map){
             return d->probability(5750,6250);
         };
         auto prior=probability();assert(prior>0 && prior<1);
-        RailView view;assert(view.freeze(bank,p.tt,s,a,now,rf,map,false) && view.comparesBore());
-        auto stale=rf;stale.interrupt();
-        assert(!view.apply(p.tt,s,a,now,stale) && !view.apply(p.tt,s,a,now+4501,rf));
         int rank=s.ranked({1,Date},0);
-        assert(view.apply(p.tt,s,a,now,rf) && !view.apply(p.tt,s,a,now,rf));
+        bank.condition(p.tt,s,a,now,rf,map);
         assert(!bank.current(p.tt,s,a,now));
         auto final=bank.at(p.tt,s,a,now);
         auto posterior=probability();
         int after=s.ranked({1,Date},0);
-        assert(seen?(posterior<prior && after>rank):(posterior>prior && after<rank));
-        assert(initial.point.ok && final.point.ok && !final.fades && !s.events.n);
-        assert(!view.freeze(bank,p.tt,s,a,now,rf,map,false));
+        assert(posterior>0 && posterior<previous);
+        previous=posterior;
+        assert(rf.latest().contrast<0?(posterior<prior && after>rank):(posterior>prior && after<rank));
+        assert(initial.point.ok && final.point.ok && final.reports==3 && !s.events.n);
+        auto rev=s.revision;
+        bank.condition(p.tt,s,a,now,rf,map);
+        assert(rev==s.revision && probability()==posterior);
+        RailView view;assert(!view.freeze(bank,p.tt,s,a,now,rf,map,false));
         auto list=s.choices(p.tt,now);
         float mass[2]{};auto d=bank.current(p.tt,s,a,now);
         for(unsigned j=0;j<d->n;++j)mass[d->paths[j].key.run]+=d->paths[j].mass;
@@ -376,6 +379,7 @@ static void visibility(const RailPortals& map){
         uint32_t now=a.at+185000;RailFusion bank;RailRadio rf;
         for(int t=10;t>=0;t-=5)rf.sample(now-1000*t,0,1,6,1,1,0);
         auto& tt=express.tt;
+        bank.condition(tt,s,a,now,rf,map);
         auto initial=bank.at(tt,s,a,now);
         RailView view;assert(view.freeze(bank,tt,s,a,now,rf,map,true) && view.count>1);
         assert(!view.apply(tt,s,a,now,rf));
@@ -384,10 +388,12 @@ static void visibility(const RailPortals& map){
         for(unsigned j=0;j<view.count;++j)view.vote[j]=view.chain[j]>.5f*(low+high)?1:-1;
         bank.at(tt,s,a,now+1500);
         auto newer=a;newer.fix.utc++;newer.at++;
+        auto stale=rf;stale.interrupt();
+        assert(!view.apply(tt,s,a,now,stale) && !view.apply(tt,s,a,now+4501,rf));
         assert(!view.apply(tt,s,newer,now+1500,rf));
         assert(view.apply(tt,s,a,now+1500,rf));
         auto changed=bank.at(tt,s,a,now);auto d=bank.current(tt,s,a,now);
-        assert(changed.views==1 && !changed.fades && d && d->n==1 && d->median()==changed.point.chain);
+        assert(changed.views==1 && changed.reports==3 && d && d->n==1 && d->median()==changed.point.chain);
         assert(changed.point.chain>initial.point.chain && !view.freeze(bank,tt,s,a,now,rf,map,true));
         assert(s.joint.views.panels==1 && s.joint.find(s.selected)->views==1);
         bank.condition(tt,s,a,now+2000,rf,map);
@@ -418,23 +424,20 @@ static void jointPosition(){
         return now;
     };
     for(int t=0;t<110;t+=5)feed(t,t>=65 && t<105);
-    // The GPS fix returns after just one bright summary. Both ways to
-    // close this bracket must give exactly the same service likelihood.
-    auto resumed=s;auto early=rf;uint32_t backAt=a.at+106000;
-    assert(early.reacquired(backAt,0));
-    bank.condition(p.tt,resumed,a,backAt,early,map);
+    // Each distinct summary contributes once. The next fix carries
+    // the marginal score and starts a fresh position distribution.
+    auto resumed=s;uint32_t backAt=a.at+106000;
     int completed=resumed.joint.find(express)->gain;
     assert(completed>0 && resumed.joint.find(express)->observed);
     resumed.fix(p.tt,backAt,a.fix.utc+106,72,6500,6500,0,6,1);
     assert(!resumed.joint.n && resumed.coast.gain(express)==completed);
     auto now=feed(110,false);
-    assert(s.joint.find(express)->gain==completed);
-    assert(rf.pairs()==1 && s.joint.n && s.displayTrain().run==1);
+    assert(s.joint.find(express)->reports==22 && s.displayTrain().run==1);
     auto ranked=s.choices(p.tt,now);
     assert(ranked.n==2 && ranked.items[0].key.run==1 && ranked.service.guess.run==1);
     auto fused=bank.at(p.tt,s,a,now);
     PositionDensity d;bank.describe(p.tt,s,a,now,d);
-    assert(fused.fades && d.n>=2 && d.paths[0].key.run==1 && d.median()==fused.point.chain);
+    assert(fused.reports && d.n>=2 && d.paths[0].key.run==1 && d.median()==fused.point.chain);
     // Sum over positions and phases to recover exactly the picker odds.
     float weights[2]{};
     for(unsigned i=0;i<d.n;++i)weights[d.paths[i].key.run]+=d.paths[i].mass;
@@ -463,12 +466,12 @@ static void jointPosition(){
     // A real fix supersedes the correction, and a new line drops all old distances.
     auto next=a;next.at=now+1000;next.fix.utc+=116;next.fix.chain=6800;
     auto back=bank.at(p.tt,s,next,next.at);
-    assert(back.point.chain==next.fix.chain && !back.fades);
+    assert(back.point.chain==next.fix.chain && !back.reports);
     int gain=s.joint.find(express)->gain;assert(gain>0);
     s.fix(p.tt,next.at,next.fix.utc,72,6800,6800,0,6,1);
     assert(!s.joint.n && s.coast.gain(express)==gain);
     bank.condition(p.tt,s,next,next.at,rf,map);
-    assert(s.coast.gain(express)==gain && !s.joint.find(express)->gain);
+    assert(s.coast.gain(express)==gain && !s.joint.n);
     s.changeLine();assert(!s.joint.n && !s.coast.gain(express) && s.displayTrain().run<0);
 }
 static void kinematics(){

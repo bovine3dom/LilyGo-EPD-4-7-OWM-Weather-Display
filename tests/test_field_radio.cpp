@@ -12,52 +12,31 @@ using Bytes=std::vector<uint8_t>;
 static Bytes bytes(const char* p){std::ifstream f(p,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 static void observations(){
     constexpr auto start=UINT32_MAX-9000;
-    for(int seen:{0,1,7}){
-        RailRadio view;
-        for(int t=0;t<=10;t+=5){
-            auto ms=start+t*1000;
-            view.sample(ms,0,1,7,seen,seen,0);
-            if(t<10)assert(view.sky(ms)==SkyState::Unavailable);
-        }
-        auto kind=seen==0?SkyState::Dark:seen==1?SkyState::Signals:SkyState::Strong;
-        assert(view.sky(start+10000)==kind && !view.inside());
-        assert(view.consistent(start+10000,1,7,seen,seen,0));
-        assert(!view.consistent(start+10000,1,7,seen?0:1,seen?0:1,0));
-        assert(!view.consistent(start+10000,0,-1,-1,-1,-1));
-        assert(view.sky(start+17000)==SkyState::Unavailable);
-        view.sample(start+15000,0,0,-1,-1,-1,-1);
-        assert(view.sky(start+15000)==SkyState::Unavailable);
+    RailRadio rf;
+    assert(!rf.sample(start,0,0,-1,-1,-1,-1) && !rf.available(start));
+    assert(!rf.sample(start,0,1,7,3,4,0));
+    assert(!rf.sample(start,0,1,7,3,1,1));
+    float last=INFINITY;
+    for(unsigned i=0;i<10;++i){
+        auto t=start+i*5000;
+        assert(rf.sample(t,0,3,14,i,i/2,0));
+        auto r=rf.latest();
+        float ratio=r.likelihood(1,0)/r.likelihood(0,1);
+        assert(ratio>0 && ratio<last && r.likelihood(0,0)==1);
+        assert(rf.available(t) && !rf.available(t+7000));
+        assert(!rf.sample(t,0,3,14,0,0,0));
+        if(i==3)assert(ratio>1);
+        last=ratio;
     }
-    for(bool bright:{false,true}){
-        RailRadio exit;
-        for(int t=0;t<=20;t+=5)exit.sample(start+t*1000,0,3,17,t<10?5:0,t<10?3:0,0);
-        if(bright)exit.sample(start+25000,0,3,17,5,3,0);
-        assert(exit.inside() && !exit.reacquired(start+26000,1) && !exit.reacquired(start+38000,0));
-        assert(exit.reacquired(start+26000,0) && !exit.reacquired(start+27000,0));
-        assert(!exit.inside() && exit.pairs()==1 && exit.event(0).exit-start==(bright?22500u:23000u));
-        for(unsigned t=30;t<=60;t+=5)exit.sample(start+t*1000,0,3,17,5,3,0);
-        assert(exit.count()==1 && exit.event(0).complete);
-    }
-    for(int interrupt=0;interrupt<=6;++interrupt){
-        RailRadio radio;
-        for(unsigned t=0;t<=75;t+=5){
-            if(t==35 && interrupt==2)radio.interrupt();
-            if(t>=30 && t<=45 && interrupt==3)continue;
-            bool low=interrupt==5 || (t>=15 && t<55);
-            radio.sample(start+t*1000,t>=35 && interrupt==6?1:0,t==35 && interrupt==1?0:3,17,
-                         low?0:6,low?0:3,t==35 && interrupt==4?-1:0);
-            if(!interrupt && t==30)assert(radio.inside() && !radio.pairs());
-            if(!interrupt && t>=15 && t<70)assert(radio.sky(start+t*1000)==SkyState::Unavailable);
-            assert(!radio.sample(start+t*1000,radio.line(),3,17,0,0,0));
-        }
-        if(interrupt)assert(!radio.count());
-        else{
-            assert(radio.pairs()==1 && !radio.inside());
-            auto& fade=radio.event(0);
-            assert(fade.zero==8 && fade.entry-start==12500 && fade.exit-fade.entry==40000);
-            radio.sample(start+700000,0,3,17,4,3,0);assert(!radio.count());
-        }
-    }
+    assert(rf.count()==10 && rf.event(0).at==start);
+    assert(rf.event(1).weight<rf.event(0).weight && rf.event(1).weight>0);
+    rf.interrupt();assert(!rf.available(start+45000));
+    assert(rf.sample(start+90000,0,3,14,2,2,0,2));
+    assert(rf.latest().contrast>rf.event(2).contrast && rf.latest().weight>rf.event(2).weight);
+    assert(rf.sample(start+500000,0,3,14,0,0,0) && rf.count()==1);
+    for(unsigned i=1;i<=60;++i)assert(rf.sample(start+500000+5000*i,0,3,14,1,1,0));
+    assert(rf.count()==48 && rf.event(0).at==start+565000);
+    assert(rf.sample(start+810000,1,3,14,2,2,0) && rf.count()==1 && rf.line()==1);
 }
 // Timetable-only departure from Luzern on the Arth-Goldau branch. Simulate
 // a late traversal of the first long tunnel, then drop the UART instead.
@@ -74,22 +53,22 @@ static void rigi(const Timetable& tt,const RailPortals& map,int line){
         return unsigned(std::lround(seconds/5))*5;
     };
     unsigned start=pulse(bore.lo),end=pulse(bore.hi);
-    for(bool missing:{false,true}){
+    for(bool missing:{true,false}){
         RideSession s;s.pin(key,h);RailFusion bank;RailRadio radio;
         for(unsigned t=start-30;t<=end+5;t+=5){
             auto now=h.at+t*1000;bool low=t>=start && t<end;
-            if(radio.sample(now,line,low && missing?0:1,15,low?0:6,low?0:3,0))
+            if(radio.sample(now,line,missing?0:1,15,low?0:6,low?0:3,0))
                 bank.condition(tt,s,{},now,radio,map);
             if(t!=start+35 && t!=end+5)continue;
             auto e=bank.at(tt,s,{},now);auto d=bank.current(tt,s,{},now);
             assert(e.scheduleOnly && d && d->n==1 && e.point.chain==d->median());
             assert(!s.started && !s.events.n && !s.meter.visit_count && s.service.candidates==1);
-            printf("VAE 2039 at +%u s (%s): median %.0f m, delay %+d s, %u tunnel fit.\n",t,
-                   missing?"missing reports":"zero signals",e.point.chain,e.point.delay,e.fades);
-            if(missing)assert(!radio.count() && !e.fades && !e.shift && e.point.delay==0);
+            printf("VAE 2039 at +%u s (%s): median %.0f m, delay %+d s, %u summaries.\n",t,
+                   missing?"missing reports":"zero signals",e.point.chain,e.point.delay,e.reports);
+            if(missing)assert(!radio.count() && !e.reports && !e.shift && e.point.delay==0);
             else{
-                assert(radio.inside()==low && e.fades==1 && e.shift>15 && e.shift<75);
-                if(!low)assert(radio.pairs()==1 && e.point.chain<q.stop(1).chain-250);
+                assert(e.reports==radio.count() && e.shift>15 && e.shift<75);
+                if(!low)assert(e.point.chain<q.stop(1).chain-250);
             }
         }
     }
@@ -113,8 +92,7 @@ struct RFClock {
         return -1;}
 };
 
-struct Result {unsigned count,pairs;RunKey vote,target;};
-static Result scenario(badge::FieldTrips& fields,const RailPortals& map,int line,Timetable& tt,const char* name,unsigned leg){
+static void scenario(badge::FieldTrips& fields,const RailPortals& map,int line,Timetable& tt,const char* name,unsigned leg){
     constexpr unsigned date=20261213;RunKey target;RunPlan q;for(int i=0;*tt.label(i);++i){auto run=tt.plan({i,date});
         if(run.n>leg+1 && std::string(tt.label(i))==name){target={i,date};q=run;break;}}
     assert(q.n);RFClock sim(q);float start=q.stop(leg).chain;
@@ -138,7 +116,7 @@ static Result scenario(badge::FieldTrips& fields,const RailPortals& map,int line
         now=a.at+t*1000;
         if(radio.sample(now,line,3,17,low?0:6,low?0:3,0)){
             RailFusion::condition(tt,s,a,now,radio,map);
-            if(auto p=s.joint.find(target);p && p->fades)++caught;
+            if(auto p=s.joint.find(target);p && p->reports)++caught;
         }
     }
     assert(caught && s.events.n==0 && s.meter.visit_count==0 && s.reference().run<0);
@@ -148,15 +126,8 @@ static Result scenario(badge::FieldTrips& fields,const RailPortals& map,int line
     assert(s.useTrain(tt,target,now));assert(sameRun(s.displayTrain(),target));
     auto pinned=RailFusion{}.at(tt,s,a,now);assert(pinned.point.ok);
     std::printf("Embedded %s after %s: %u dated trains, %zu synthetic fades, %u supported updates, leader %s.\n",name,tt.name(q.stop(leg).id),before,rf.size(),caught,v.run<0?"none":tt.label(v.run));
-    return {before,radio.pairs(),v,target};
 }
-int main(int argc,char** argv){observations();if(argc==2 && !std::strcmp(argv[1],"--receiver")){
-    RailRadio d;unsigned t,groups;int n,cn,g,q;
-    while(std::scanf("%u %u %d %d %d %d",&t,&groups,&n,&cn,&g,&q)==6){
-        bool pending=d.inside();
-        if(d.sample(t,0,groups,n,cn,g,q) && pending && !d.inside() && d.pairs()){
-            auto& f=d.event(d.pairs()-1);std::printf("%u %u\n",f.entry,f.exit);}}
-    return 0;}
+int main(int argc,char** argv){observations();
     assert(argc==4);auto book=bytes(argv[1]),graph=bytes(argv[2]),blob=bytes(argv[3]);badge::FieldTrips fields;assert(fields.begin(book.data(),book.size()));
     RailPortals map;auto a=record_crc(book.data(),book.size()),b=record_crc(graph.data(),graph.size());
     assert(!map.open(blob.data(),blob.size()-1,a,b,fields.count()) && !map.open(blob.data(),blob.size(),a^1,b,fields.count()));

@@ -48,7 +48,8 @@ def live_change(r):
     # Type 17 uses the same instant for both projections. Flag 0 means
     # the badge made a comparison and kept the prior.
     used = bool(r.flags & 1)
-    if not (r.sigma_m == 1 and r.flags in (0, 1, 2, 3, 6, 7) and r.line >= 0 and
+    valid = (r.sigma_m == 1 and r.flags in (0, 1, 2, 3, 6, 7)) or (r.sigma_m == 2 and r.flags in (0, 1))
+    if not (valid and r.line >= 0 and
             r.prior_chain_m >= 0 and 0 <= r.quality <= 127 and r.station <= r.date and
             r.age_ms <= 4500 and r.view <= 32 and r.listed <= 64 and
             (r.view >= 2 or (r.flags & 2 and not r.listed)) and
@@ -101,7 +102,8 @@ def report(blob):
                               complete_skylines=sum(r.signals == 72 for r in rows),
                               **{k: contrast(v) for k, v in zip(CONTROLS, zip(*calls))})
     active = dict(panels=len(panels), applied=len(changes),
-                  opposite_bearings=sum(r.listed for r in panels),
+                  opposite_bearings=sum(r.listed for r in panels if r.sigma_m == 1),
+                  angular_contrasts=sum(r.listed for r in panels if r.sigma_m == 2),
                   lit_vs_bore=sum((r.flags & 7) == 3 for r in panels),
                   dark_vs_bore=sum((r.flags & 7) == 7 for r in panels),
                   median_shift_abs_m=stats(changes), sites=stats([r.view for r in panels]),

@@ -40,7 +40,8 @@ inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
 }
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
-                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false){
+                              int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false,
+                              int fitted=-1,const LegSpeed* prepared=nullptr){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -105,7 +106,9 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         if(!(span>0) || runtime<=0 || ((q.flags(i)|q.flags(i+1))&1))return {};
         bool anchored=firstLeg && !launch;
         bool measured=anchored && (restart || std::isfinite(a.mps) || std::isfinite(pace));
-        auto reference=q.profile(i,measured?1:rate,launch?NAN:through);
+        // The unperturbed profile of the measured leg is common to all
+        // motion cells and frames until the anchor or the service changes.
+        auto reference=measured && i==fitted && prepared?*prepared:q.profile(i,measured?1:rate,launch?NAN:through);
         auto leg=reference;
         if(anchored){
             float v=restart?0:a.mps;
