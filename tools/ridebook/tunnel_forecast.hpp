@@ -45,7 +45,7 @@ inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
                               int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false,MeetHold meet={},
-                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={}){
+                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={},SpeedMemory memory={}){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -152,7 +152,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                     v+=std::clamp(v*(rate-1),-bound,bound);
                 }
             }
-            leg=leg.remaining(distance,v,pace*rate);
+            leg=leg.remaining(distance,v,pace*rate,memory);
         }else if(launch && distance!=span)
             leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish,
                                     q.limits?q.limits->direction(dir):nullptr,dir*s);
@@ -169,7 +169,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                 if(out.blend && measured){
                     float raw=std::max(0.f,1-dt/leg.first);
                     if(std::isfinite(a.mps))out.gpsWeight=raw;
-                    if(std::isfinite(pace))out.paceWeight=raw-out.gpsWeight+(1-raw)*(1-LegSpeed::Fast/LegSpeed::Slow)*
+                    if(std::isfinite(pace))out.paceWeight=raw-out.gpsWeight+(1-raw)*(1-memory.speed/memory.pace)*
                         std::clamp(1-(dt-leg.first)/leg.second,0.f,1.f);
                 }
             }

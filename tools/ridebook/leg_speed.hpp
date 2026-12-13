@@ -3,22 +3,24 @@
 #include "line_limits.hpp"
 
 namespace ridebook {
+// Seconds to retire the instantaneous speed and the longer pace residual.
+struct SpeedMemory {float speed=30,pace=120;};
 // A directed running leg. SI units. The same integral gives distance,
 // velocity, arrival time and the inverse clock used by the train picker.
 struct LegSpeed:TrainRates {
-    static constexpr float Fast=30,Slow=120; // seconds to retire each measured residual
+    static constexpr float Fast=SpeedMemory{}.speed,Slow=SpeedMemory{}.pace;
     struct Point {float metres,mps;};
     float start,knot,goal,first,second;
     float span=INFINITY,duration=INFINITY,brakeAt=INFINITY,finish=0,brake=Brake;
     // The unimpeded run has two linear ramps. A large discrepancy can
     // require longer than the usual 30 s to approach the measured pace.
-    LegSpeed(float timetable,float doppler,float pace):goal(timetable){
+    LegSpeed(float timetable,float doppler,float pace,SpeedMemory memory={}):goal(timetable){
         pace=std::isfinite(pace)?std::min(pace,Top):goal;
         start=std::isfinite(doppler)?std::min(doppler,Top):pace;
-        knot=goal+(pace-goal)*(1-Fast/Slow);
+        knot=goal+(pace-goal)*(1-memory.speed/memory.pace);
         auto change=[](float v,float w){return v<w?(w-v)/Power:(v-w)/Brake;};
-        first=std::max(Fast,change(start,knot));
-        second=std::max(Slow-Fast,change(knot,goal));
+        first=std::max(memory.speed,change(start,knot));
+        second=std::max(memory.pace-memory.speed,change(knot,goal));
     }
     static Point ramp(float v,float end,float seconds,float t){
         float m=v+(end-v)*(t/seconds);return {.5f*(v+m)*t,m};
@@ -90,7 +92,7 @@ private:
     // Join the measured forward run to the reverse service-braking
     // curve at x + (v^2 - finish^2)/(2b) = span. This expression is
     // linear in x on each ramp, so at most two corners need a check.
-    LegSpeed resume(float distance,float speed,float pace)const{
+    LegSpeed resume(float distance,float speed,float pace,SpeedMemory memory)const{
         if(distance<=0){auto p=*this;p.span=p.duration=p.brakeAt=0;return p;}
         // A position without a speed observation picks a phase on the
         // existing leg. Preserve the part of its ramp still to run.
@@ -107,7 +109,7 @@ private:
             b=std::min(MaxBrake,(speed*speed-finish*finish)/(2*distance));
             speed=std::min(speed,sqrtf(finish*finish+2*b*distance));
         }
-        LegSpeed p(goal,speed,pace);
+        LegSpeed p(goal,speed,pace,memory);
         // Host trial: keep the current departure ramp if the speed agrees
         // with it. An off-profile speed still relaxes over the usual time.
         float done=span-distance;
@@ -285,10 +287,10 @@ public:
         p.restrictTo(&strip,from);
         return p.at(seconds);
     }
-    LegSpeed remaining(float distance,float speed,float pace)const{
+    LegSpeed remaining(float distance,float speed,float pace,SpeedMemory memory={})const{
         auto base=*this;
         if(freeDuration){base.duration=freeDuration;base.brakeAt=freeBrakeAt;base.freeDuration=0;}
-        auto p=base.resume(distance,speed,pace);p.fastLimit=fastLimit;
+        auto p=base.resume(distance,speed,pace,memory);p.fastLimit=fastLimit;
         p.measured=std::isfinite(speed) || std::isfinite(pace);
         p.restrictTo(track,origin+span-distance);
         return p;

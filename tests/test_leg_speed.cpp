@@ -41,6 +41,12 @@ static void envelopes(){
         assert(close(r.duration,500-i) && close(r.at(0).mps,a.mps));
         assert(close(a.metres+r.at(4).metres,p.at(i+4).metres));
     }
+    // Change the lifetime of a measured speed without changing the timetable.
+    auto shortMemory=p.remaining(8000,15,NAN,{15,120});
+    auto longMemory=p.remaining(8000,15,NAN,{60,120});
+    check(shortMemory);check(longMemory);
+    assert(shortMemory.at(30).metres>longMemory.at(30).metres);
+    assert(close(shortMemory.at(120).mps,longMemory.at(120).mps));
     auto brisk=LegSpeed::scheduled(2306,60);
     assert(brisk.duration>93 && brisk.duration<95);
     auto fast=LegSpeed::scheduled(40000,1200).remaining(1500,100/3.6f,100/3.6f);

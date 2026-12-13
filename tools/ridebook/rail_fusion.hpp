@@ -56,7 +56,12 @@ struct MeetService {
 };
 // Keep these parameters fixed for the lifetime of a trajectory bank.
 // Apply the same process law during every RF update and projection.
-struct MotionNoise {float fraction=.18f,seconds=RailCovariance::Tau;SignalStrip signals{};const MeetService* meets=nullptr;};
+struct MotionNoise {
+    float fraction=.18f,seconds=RailCovariance::Tau;
+    SignalStrip signals{};const MeetService* meets=nullptr;
+    SpeedMemory memory{};
+    float clearanceScale=1;
+};
 // One conditional distribution per dated train and departure phase.
 // The motion coordinate z is shared across observations on a trajectory.
 // An RF update reweights the same cells that a map query projects.
@@ -80,7 +85,7 @@ class RailFusion {
     // A speed through a restriction and an open-line cruising speed
     // are different observations. Compare elapsed times over the exact
     // stretch we just measured, including ramps and changes of limit.
-    static void running(Mode& m,const RunPlan& q,const TunnelAnchor& a,const ServicePace& earlier){
+    static void running(Mode& m,const RunPlan& q,const TunnelAnchor& a,const ServicePace& earlier,SpeedMemory memory){
         auto& leg=m.reference;
         if(!q.limits || !(a.mps>0 && leg.goal>0) || a.station || a.fix.stationOnly)return;
         float start=q.stop(m.leg).chain,done=q.direction()*(a.fix.chain-start);
@@ -95,7 +100,7 @@ class RailFusion {
         auto at=leg.passage(done);
         // A slow feeder gives little information about a distant express
         // section. Look ahead by the lifetime of the pace observation.
-        float horizon=done+(interval?m.pace:a.mps)*LegSpeed::Slow;
+        float horizon=done+(interval?m.pace:a.mps)*memory.pace;
         float soon=leg.passage(horizon).mps;
         float missing=std::max(0.f,1-std::max(at.mps,soon)/leg.goal);
         if(previous && earlier.speed>leg.goal){
@@ -217,8 +222,9 @@ class RailFusion {
             if(open){
                 float site=noise.signals.proximity(a.fix.chain,q.direction(),a.mps,a.sigma);
                 m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps,site);
+                m.traffic.lifetime*=noise.clearanceScale;
             }
-            running(m,q,a,ride.running);
+            running(m,q,a,ride.running,noise.memory);
             m.cruise=std::min(std::isfinite(m.target)?m.target:m.reference.goal,q.ceiling(a.fix.chain));
         }
         return m;
@@ -228,13 +234,14 @@ class RailFusion {
     struct Motion {
         float rate=0,correlated=0,independent=0;
         float fraction=0,tau=0;
-        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise){
+        SpeedMemory memory;
+        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise):memory(noise.memory){
             if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
             float age=(now-a.at)*.001f,cruise=std::max(2.f,noise.fraction*m.cruise);
             if(std::isfinite(m.pace))cruise=hypotf(cruise,.5f*fabsf(m.pace-m.cruise)*std::max(0.f,1-age/180));
             auto p=a.covariance(cruise).after(age,cruise,noise.seconds);
             float sigma=sqrtf(std::max(.01f,p.xx));
-            float travel=LegSpeed(m.cruise,a.mps,m.pace).at(age).metres;
+            float travel=LegSpeed(m.cruise,a.mps,m.pace,memory).at(age).metres;
             rate=std::max(0.f,sigma-a.sigma)/std::max(1.f,travel);
             correlated=p.xv/sigma;independent=std::max(0.f,p.vv-correlated*correlated);
         }
@@ -293,7 +300,7 @@ class RailFusion {
         }else{
             bool open=m.traffic.slow>0 && !waitHere;
             auto phase=open?m.traffic.phase(z):TrafficPhase{};
-            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,&m.reference,m.target,phase);
+            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,&m.reference,m.target,phase,move.memory);
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
