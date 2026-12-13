@@ -19,6 +19,7 @@ def check(edition, tmp):
     make_ui.build(tmp / 'ui.bin')
     if (tmp / 'ui.bin').read_bytes() != (APP / 'ui.bin').read_bytes():
         raise ValueError('Regenerate firmware/atlas_pro/ui.bin with make_ui.py')
+    (tmp / 'replay.bin').write_bytes((APP / 'replay.bin').read_bytes())
     (tmp / 'zones_flash.bin').write_bytes((APP / 'zones_flash.bin').read_bytes())
     subprocess.run(['ld', '-r', '-b', 'binary', 'ui.bin', '-o', 'ui.o'], cwd=tmp, check=True)
     exe = tmp / 'europe'

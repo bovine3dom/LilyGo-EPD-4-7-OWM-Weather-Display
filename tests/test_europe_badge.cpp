@@ -8,6 +8,7 @@
 #include "../firmware/atlas_pro/src/badge_clock.h"
 #include "../firmware/atlas_pro/src/boarding_screen.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
+#include "../firmware/atlas_pro/src/gps_replay.h"
 #include "portrait_preview.h"
 #include <cassert>
 #include <ctime>
@@ -165,6 +166,60 @@ static void keyboard(){
     assert(cardRide->select(1) && !timedPath());
     cardRide.reset();hasFix=true;sdOnly=cardPicker=false;
     puts("Touch: Paris to London before a first fix, no card reads while typing or projecting");
+}
+static void replayRide(const std::string& assets){
+    auto trace=data(assets+"/replay.bin");
+    GpsReplay rx;assert(rx.open(trace.data(),trace.size()));
+    assert(allocateJourney());sdOnly=replay.running=true;hasFix=false;
+    view=View::Rail;trip={};
+    constexpr uint32_t first=2123;
+    rx.start(first);Nmea parser;FixBatch batch;EpochTicks ticks;RideEpochs epochs;
+    auto& j=*cardRide;unsigned version=0,poses=0,timed=0,missing=0;
+    field::V last{};float coast=0;sd::Key matched{};int unique=-1;
+    auto record=[](const RideReading& r){
+        r.record(timetable,trip,-1,nullptr);cardObserve(r,false);
+    };
+    for(uint32_t sec=0;!rx.ended(first+sec*1000);++sec){
+        uint32_t now=first+sec*1000;rx.poll(now,parser,batch);bool got=false;
+        batch.deliver(now,ticks,[&](const NavFix& f,uint32_t at){
+            assert(!got && f.unixSeconds==rx.utc(now));hasFix=got=true;
+            receiverCentre=book.project(f.lon,f.lat);
+            auto r=rideReading(f,at,receiverCentre,{},-1);float theta=f.course*.01745329252f;
+            r.course={sinf(theta),cosf(theta)};epochs.push(r,record);
+        });
+        if(!got)++missing;
+        epochs.drain(now,record);trip.idle(epochs.observedThrough(now));cardWork(now);
+        assert(!SPI.active && !opens && !j.error && !j.manual);
+        if(version!=j.revision){
+            char label[66];j.footer(label,zones,now);
+            auto key=j.choice.match.at.key;
+            printf("Replay +%u s: %s (%u visits, %u candidates, %u:%u:%d seq %u/%u)\n",sec,label,
+                   j.visits(),j.list.total,j.page.table,key.run,key.day,j.choice.match.at.seq,j.choice.run.count);
+            if(j.list.total==1){
+                if(unique<0){unique=sec;matched=key;assert(strstr(j.choice.label,"12341"));}
+                assert(j.page.table==0 && sd::same(key,matched));
+            }
+            version=j.revision;
+        }
+        MapEstimate e;ridebook::PositionDensity law;
+        if(cardPosition(e,law,now)){
+            assert(e.visible() && law.n && law.total>0);++poses;
+            if(e.train.point.ok)++timed;
+            if(sec==112)last=e.pose.p;
+            if(sec==132)coast=field::norm(e.pose.p-last);
+        }
+    }
+    printf("Walensee SD ride: %u poses, %u timetable, %u missing, %.1f m coast, %u stops\n",
+           poses,timed,missing,coast,j.stops.n);
+    for(unsigned i=0;i<j.stops.n;++i)
+        printf("Replay stop %s: %u s\n",j.stops.names[i],unsigned(j.stops.visits[i].observed_ms()/1000));
+    assert(!parser.bad && parser.fixes==1233 && missing==46 && poses==parser.fixes+missing && coast>100);
+    assert(j.stops.n==6 && j.list.total==1 && unique>=0 && unique<=300 && timed>950);
+    // The vehicle changes its public number at the join. Keep one dated identity.
+    assert(strstr(j.choice.label,"11448") && !strcmp(j.stops.names[5],"Sargans"));
+    assert(!strcmp(j.stops.names[0],"Murg") && j.stops.visits[0].observed_ms()>=20000);
+    sdOnly=replay.running=awayFromTable=awayFromGraph=false;hasFix=true;
+    cardRide.reset();cardNet.reset();trip={};
 }
 static void exercise(){
     view=View::Rail;
@@ -714,6 +769,7 @@ static void live(const std::string& assets){
         return tinfl_decompress_mem_to_mem(d,n,b,len,TINFL_FLAG_PARSE_ZLIB_HEADER)==n;}));
     boardingWithoutFix();
     binding::keyboard();
+    binding::replayRide(assets);
     binding::exercise();
     journey.bind(atlas.timetableId());uint32_t t=5000;
     auto sample=[&](int lat,int lon,int64_t utc,float v){

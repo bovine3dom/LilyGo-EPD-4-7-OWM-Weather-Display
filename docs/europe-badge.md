@@ -79,7 +79,8 @@ The following checks use simulated positions and actual timetables. The host sup
 | Test | Result |
 | --- | --- |
 | Walensee at 40 m per pixel | The SD reader drew 2,343 rail segments, 35 names, 17 summit symbols, 6,474 contour segments and 56 water segments. |
-| From/To, receiver off | The marker reached the last call of 5772, 9015, TL2867, SW1629 and LIX 2930. The test read the position once per minute. Each forecast used the retained route. The measured visit count stayed at zero. |
+| Walensee GPS replay | The SD reader gave 1,279 positions for 1,233 fixes and 46 missing seconds. S17 12341 ranked first after 46 seconds. It became the only match at 286 seconds. The same dated run changed to S4 11448 at Sargans. The reader counted six measured stops. |
+| From / To, receiver off | The marker reached the last call of 5772, 9015, TL2867, SW1629 and LIX 2930. The test read the position once per minute. Each forecast used the retained route. The measured visit count stayed at zero. |
 | London Waterloo, 10:58 UTC on 16 December | The search read 2,272,280 bytes for 296 departures. Filtering for Portsmouth gave 12 choices. The reader retained all 16 calls of SW1629. |
 | Glenfinnan / Brighton close map | 55,271 / 52,402 bytes on first draw. A repeat and a 300 m pan each used zero further sessions. |
 | ICE 602, Berlin Hbf to Spandau | 12.625 km in 8 minutes. 12,025 position requests, 17 map draws, 6 local graph loads, 9 SD sessions, 594,696 bytes. |

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included on the application task, after the flash maps and their estimators.
 namespace eur=badge::card;
-badge::MapBuf<eur::CardJourney> cardRide;
+// The journey owns the two timetable clocks. Release their allocations
+// when the rider returns from a replay to the saved live journey.
+struct DropJourney {
+    void operator()(eur::CardJourney* p)const{p->~CardJourney();free(p);}
+};
+std::unique_ptr<eur::CardJourney,DropJourney> cardRide;
 badge::MapBuf<eur::Network> cardNet;
 bool awayFromTable=false,awayFromGraph=false,cardPicker=false,visibleCardPicker=false;
 unsigned printedRide=0;
