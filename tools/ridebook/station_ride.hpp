@@ -67,6 +67,12 @@ class StationRide {
         end = lastStill.utc;
         return true;
     }
+    // At the boarding platform we may have started watching long before departure.
+    // Update presence from measured stillness. Preserve arrival times and the measured dwell.
+    bool refreshBoarding() {
+        return phase == AtStop && count == 1 && log[0].event == Event::Present &&
+               lastStill.utc - log[0].utc >= 120 && remember(lastStill, true);
+    }
     const Observation *observations() const { return log; }
     uint32_t revision() const { return version; }
     // Restore only recorded GNSS evidence. Motion and candidate identities belong to the current session.

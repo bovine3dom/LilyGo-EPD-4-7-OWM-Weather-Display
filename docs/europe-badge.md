@@ -8,16 +8,20 @@ The build host has **edition 9**. Its 103 objects use **2,611,932,275 bytes (2.4
 - The flash map and the 25 field timetables supply the Swiss and Riviera routes. They retain the field train estimator and the Walensee replay.
 - Beyond the field routes, the card supplies [railways](europe-rail-map.md), [terrain](europe-terrain.md), [water and names](europe-scenery.md) and [station times](station-card.md). The reader loads a small rail graph around each part of the journey. It can move the marker on this graph during short GPS gaps.
 - The station search uses dated GPS measurements. After eight seconds of stillness, it looks for stations within 450 m. It distinguishes an observed arrival from a first fix on the platform. Slow departures require [measured displacement](station-card.md#how-a-lookup-works). **Trip details** shows measured dwell. A plus sign identifies a partial observation. Sleep and GPS gaps add zero measured dwell.
-- The matcher keeps the first and the three most recent visits. It looks for one train that serves them in order, from five minutes early to fifteen minutes late. Tap the map footer to review the matches. Use **More matches** for the next group. A GPS gap preserves the results. At a transfer, use **Reset trip**. The saved ride summary can keep the selected or unique train name. The detailed card stop list lasts for the current ride.
+- The matcher keeps the first and the three most recent visits. It checks trains from five minutes early to one hour late. At the first platform, it updates the search every two minutes while the receiver measures a standstill. The list stays steady while the picker is open. The delay appears after a measured arrival, departure or passage. Tap the map footer to review the matches. Use **More matches** for the next group. A GPS gap preserves the results. At a transfer, use **Reset trip**. The saved ride summary can keep the selected or unique train name. The detailed card stop list lasts for the current ride.
 - A single match or a rider selection can load a [directed route curve](route-geometry.md). For an eligible leg, two consistent GPS observations support an estimated delay between stations. The badge compares progress with a constant pace from the scheduled departure to the next arrival. `~` before the delay identifies this estimate. The curve supplies a time reference. The rail tracker supplies the marker. At other stations the badge uses the latest stop comparison.
 
 The [dated planet file](planet-rail.md) spans 15 October 2026 to 14 October 2027. [Coverage varies by operator and date](europe-rail-map.md#what-fits). The British, Irish and Italian supplements can supply a supported recurring weekday pattern. The display marks these results **Usual**. The map stays available after the timetable dates.
+
+### Read cross-border times
+
+The clock runs in UTC. The map shows local time for the last confirmed zone. Two distinct GPS epochs in a new zone within ten seconds confirm a change. During a GPS gap the clock retains the previous zone. The picker uses each station's local time, including the date of the call. A selected service keeps its original day across midnight. A later stop on that service can restore the next call after an unrelated observation.
 
 ### Check operator coverage
 
 The [card audit](planet-rail.md#european-station-file) compares every run with the regional export. The [Riviera test](../tests/check_riviera_coverage.py) also checks an independent publisher. On 13 December 2026, the planet file supplied seven of the 14 direct Genova Piazza Principe–Ventimiglia trains. IC 518 had a five-minute difference. The [Trenitalia file](../examples/field-atlas/europe/trenitalia.md) supplied all 14 with matching endpoint times. It adds 7,827,456 bytes and covers 15,704 run records with 191,501 calls.
 
-The badge first checks the planet table. If the observations match zero trains there, the badge checks the regional supplements. The next match set comes from one table. This policy can hide a regional option while another planet service still fits. The [field picker](offline-rides.md#choose-a-train-before-the-first-fix) covers the dated Swiss and Riviera sections. It includes all 14 direct trains in flash.
+The badge first checks the planet table. The rank score adds the absolute time differences and twice the changes in those differences, in seconds. A score above 900 or an empty result starts a check of the regional timetables. The best table supplies the list. This policy can hide a regional option while another planet service still fits. The [field picker](offline-rides.md#choose-a-train-before-the-first-fix) covers the dated Swiss and Riviera sections. It includes all 14 direct trains in flash.
 
 ## Install after the unmetered transfer
 
@@ -45,7 +49,7 @@ The badge first checks the planet table. If the observations match zero trains t
 
 On USB, let the live map start. Send uppercase `A` in the serial console. If `SDCHECK busy` appears, wait for the receiver survey to finish. Send `A` again.
 
-The command checks a fixed Chiasso–Como example in a separate reader. Expect one match, **S10 25117**, **Como Camerlata**, **+7 minutes**. The detached map opens at Glenfinnan. Check the railway, water, names, map scale and return control. Repeat `A` and compare `SDCHECK` and `SDTERRAIN` for cold and warm reads. Send `v` for `SDUSE` and the panel counters. Tap the location control to return to the live map. The ride recorder continues to use the receiver.
+The command checks a fixed Chiasso–Como example in a separate reader. Expect five matches. The first suggestion is **S10 25117**, **Como Camerlata**, **+7 minutes**. The detached map opens at Glenfinnan. Check the railway, water, names, map scale and return control. Repeat `A` and compare `SDCHECK` and `SDTERRAIN` for cold and warm reads. Send `v` for `SDUSE` and the panel counters. Tap the location control to return to the live map. The ride recorder continues to use the receiver.
 
 Check **Trip details**, the picker, BOOT sleep and wake on a real journey. Check the [battery report](field-power.md#measure-card-activity-on-a-ride) after the ride. Physical card latency, display appearance and current require badge measurements.
 
@@ -60,9 +64,12 @@ The following checks use simulated positions and actual timetables. The host sup
 | Glenfinnan / Brighton close map | 55,271 / 52,402 bytes on first draw. A repeat and a 300 m pan each used zero further sessions. |
 | ICE 602, Berlin Hbf to Spandau | 12.625 km in 8 minutes. 12,025 position requests, 17 map draws, 6 local graph loads, 9 SD sessions, 594,696 bytes. |
 | ICE 602, middle third of the leg | 159 estimated delays of +5 minutes from a +5 minute input. Zero further SD reads for the delay calculation. |
-| London at 12:05 UTC on 10 December | 30 candidate trains. Selection from the second group worked across a reception gap. |
-| Chiasso to Como on 13 December | Two observations selected S10 25117 at +7 minutes. |
-| York in February 2031 | 13 candidates from the usual weekday timetable. |
+| London at 12:05 UTC on 10 December | 85 candidate trains. Selection from the second group worked across a reception gap. |
+| Chiasso to Como on 13 December | Two observations ranked S10 25117 first at +7 minutes. |
+| Nice to Paris, 15–16 December | Two evening departures and the next morning's arrival matched the same dated run of 5772. |
+| Paris to London on 16 December | The picker showed 09:02 and 10:30 in the local times of the stations. The elapsed time was 148 minutes. Service 9015 appeared at delays of 0, 20 and 60 minutes. |
+| London and Portsmouth on 16 December | TL2867 matched St Pancras and Farringdon. SW1629 matched Waterloo, Guildford, Havant and Portsmouth & Southsea. |
+| York in February 2031 | 30 candidates from the usual weekday timetable. |
 
 The reader reserves up to 32 KiB of small index blocks and 384 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 183 KiB together on the host. A retained leg fits up to 1,025 vertices. The compressed world time-zone tree uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
 

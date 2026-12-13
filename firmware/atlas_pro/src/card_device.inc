@@ -68,7 +68,7 @@ void cardWork(uint32_t now){
     if(lookup){
         auto& j=*cardRide;j.bind(sdTerrain.timetableId());unsigned before=sdTerrain.starts;
         if(view==View::Trains && cardPicker && j.changingPage())ui.load(true);
-        if(j.tick(now,sdTerrain.rideFiles())){
+        if(j.tick(now,sdTerrain.rideFiles(),view==View::Trains && cardPicker)){
             if(j.error)sdTerrain.invalidate();
             Serial.printf("SDTIMES visits=%u matches=%u shown=%u source=%u status=%s mount=%u elapsed_ms=%u\n",
                 j.visits(),j.page.total,j.page.n,j.page.table,j.error?"read-error":eur::sd::message(j.page.status),sdTerrain.starts-before,unsigned(millis()-now));

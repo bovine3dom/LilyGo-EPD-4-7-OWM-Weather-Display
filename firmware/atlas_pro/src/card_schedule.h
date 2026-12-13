@@ -24,7 +24,8 @@ struct CardTrain {
     sd::Match match{};sd::Run run{};int64_t departure=0;
     StopName from,to,here,next;
     char label[32]{};
-    bool approximate=false;
+    bool approximate=false,presence=false;
+    int16_t estimate()const{return presence?INT16_MIN:minutes();}
     bool usual()const{return match.at.basis==sd::Basis::Usual;}
     int minutes()const{int s=match.at.delta;return (s+(s<0?-30:30))/60;}
 };
@@ -94,12 +95,16 @@ class RideLookup {
         }
         out[n]=0;
     }
-    bool detail(sd::Match m,CardTrain& out){
-        out={};out.match=m;auto key=m.at.key;int64_t zero=card.dayZero(key.day);
+    bool detail(sd::Match m,sd::Event event,CardTrain& out){
+        out={};out.match=m;out.presence=event==sd::Event::Present;auto key=m.at.key;int64_t zero=card.dayZero(key.day);
         sd::Run run;sd::Call c;char name[96];
         if(!card.run(*this,key.run,run) || !card.call(*this,run,m.at.seq,c) || c.flags>=16 || c.flags==5 ||
            !card.word(*this,c.word,name) || !stop(c,zero+c.arr,out.here))return false;
-        trainName(name,out.label);out.run=run;int64_t departure=zero+c.dep;
+        // Some feeds prefix the public number with two codes. The picker already shows both endpoints.
+        const char* arrow=strstr(name," -> ");
+        const char* suffix=arrow && arrow[4]?strchr(arrow+4,' '):nullptr;
+        trainName(suffix && strpbrk(suffix,"0123456789")?suffix+1:name,out.label);
+        out.run=run;int64_t departure=zero+c.dep;
         if(!card.call(*this,run,0,c) || !stop(c,zero+c.dep,out.from) ||
            !card.call(*this,run,run.count-1,c) || !stop(c,zero+c.arr,out.to))return false;
         if(!m.repeated)for(unsigned j=m.at.seq+1;j<run.count;++j){
@@ -152,7 +157,7 @@ public:
         }
         return sd::Status::NoStation;
     }
-    // Prefer the dated planet. A regional calendar can fill a hole, including a supported usual weekday.
+    // Prefer a close planet match. A better regional fit can beat a train that needs a large delay.
     // Keep a query in a single identity space: a run index from one file means nothing in another.
     bool find(const sd::StationRide& ride,TrainPage& result,CardTrain& choice,bool manual,
               unsigned source=UINT32_MAX,const sd::Match* after=nullptr){
@@ -165,10 +170,11 @@ public:
             if(source<tables && covers(source,log[n-1])){
                 if(!select(source))return false;
                 sd::Match pinned;
-                auto status=search.query(card,*this,log,n,450,300,900,answer,nullptr,&choice.match.at.key,&pinned,true);
+                // The selection fixes the identity and day. An unrelated earlier stop must not veto a later call.
+                auto status=search.query(card,*this,log+n-1,1,450,300,3600,answer,nullptr,&choice.match.at.key,&pinned,true);
                 if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
-                if(status==sd::Status::Ok && pinned.score!=INT32_MAX){
-                    if(!detail(pinned,choice))return false;
+                if(status==sd::Status::Ok && pinned.score!=INT32_MAX && pinned.at.seq>=choice.match.at.seq){
+                    if(!detail(pinned,log[n-1].event,choice))return false;
                     result.status=status;
                 }else result.status=sd::Status::NoStation;
             }
@@ -177,17 +183,19 @@ public:
         for(unsigned k=0;k<tables;++k){
             if((after && source!=k) || !covers(k,log[n-1]))continue;
             if(!select(k))return false;
-            auto status=search.query(card,*this,log,n,450,300,900,answer,after);
+            auto status=search.query(card,*this,log,n,450,300,3600,answer,after);
             if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
-            if(status==sd::Status::TooDense){result.status=status;break;}
+            if(status==sd::Status::TooDense){if(!result.n)result.status=status;break;}
             if(status!=sd::Status::Ok)continue;
             result.status=status;
-            if(!answer.shown)continue;
+            if(!answer.shown || (result.n && answer.best[0].score>=choice.match.score))continue;
             result.table=k;result.n=answer.shown;result.total=answer.total;result.skipped=answer.skipped;
-            for(unsigned i=0;i<result.n;++i)if(!detail(answer.best[i],result.trains[i]))return false;
-            if(!after)choice=result.trains[0];
-            return true;
+            for(unsigned i=0;i<result.n;++i)if(!detail(answer.best[i],log[n-1].event,result.trains[i]))return false;
+            if(after)return true;
+            choice=result.trains[0];
+            if(choice.match.score<=900)return true;
         }
+        if(result.n)return true;
         if(after)return false;
         choice={};return true;
     }

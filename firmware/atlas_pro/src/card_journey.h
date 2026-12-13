@@ -52,13 +52,13 @@ class CardJourney {
             page.n=page.total=1;page.skipped=0;page.trains[0]=choice;
             list.service.candidates=list.total=list.n=1;
             static_cast<ridebook::RunKey&>(list.service)=key(choice);
-            list.items[0]={key(choice),0,0,page.status==sd::Status::Ok?int16_t(choice.minutes()):int16_t(INT16_MIN)};
+            list.items[0]={key(choice),0,0,page.status==sd::Status::Ok?choice.estimate():int16_t(INT16_MIN)};
             ++revision;return;
         }
         list.service.candidates=list.total=page.total;list.skipped=page.skipped;
         for(unsigned i=0;i<page.n;++i){
             auto& t=page.trains[i];
-            list.items[list.n++]={key(t),0,t.match.score,int16_t(t.minutes())};
+            list.items[list.n++]={key(t),0,t.match.score,t.estimate()};
         }
         if(!page.skipped)automatic=page.n?page.trains[0]:CardTrain{};
         if(page.n)list.service.guess=key(automatic);
@@ -102,21 +102,21 @@ public:
         pending[(head+count++)%Slots]=obs;
     }
     // The caller supplies one short, exclusive read session. A failed transfer keeps the previous
-    // published page and pending epoch together. Only a new visit, selection or More request can do I/O.
-    bool tick(uint32_t now,RideFiles files){
+    // published page and pending epoch together. Hold the ranking steady while the rider reads it.
+    bool tick(uint32_t now,RideFiles files,bool picking=false){
         if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
         if(loadLeg && !more)prepareLeg(files);
         if(!count && !more)return false;
         bool opened=false,failed=false;
         auto begin=[&](){if(!opened)opened=search.begin(files);return opened;};
-        bool paging=more;auto before=ride;NearbyStop station;
+        bool paging=more,changed=false;auto before=ride;NearbyStop station;
         if(!paging){
-            bool changed=ride.measured(pending[head],[&](const sd::Observation& o){
+            changed=ride.measured(pending[head],[&](const sd::Observation& o){
                 auto s=begin()?search.near(o,&station):sd::Status::Invalid;
                 failed=s==sd::Status::Invalid;
                 return s==sd::Status::Ok || s==sd::Status::TooDense;
             });
-            if(!failed && !changed){
+            if(!failed && !changed && (manual || picking || !ride.refreshBoarding())){
                 passage.observe(pending[head]);measure(false,station);head=(head+1)%Slots;--count;return false;
             }
         }
@@ -128,7 +128,7 @@ public:
         if(!paging){head=(head+1)%Slots;--count;}
         retry=more=error=false;choice=pick;publish();
         if(!after)prepareLeg(files);
-        if(!paging)measure(true,station);
+        if(!paging)measure(changed,station);
         return true;
     }
     // Return true for a completed selection. The last row changes the window on the ranked list.
@@ -169,7 +169,10 @@ public:
         const auto& t=choice;const auto& to=t.next.utc?t.next:t.here;
         auto sec=local(to,zones,utc);int m=t.minutes();bool between=passage.minutes(m);
         std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",t.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
-        if(m)std::snprintf(delta,sizeof(delta),"%s%+d min",between?"~":"",m);else strcpy(delta,between?"~on time":"on time");
+        // Standing on a platform at 08:58 says nothing about a train's delay at 09:00.
+        if(between || !t.presence){
+            if(m)std::snprintf(delta,sizeof(delta),"%s%+d min",between?"~":"",m);else strcpy(delta,between?"~on time":"on time");
+        }
         const char* type=t.usual()?"Usual ":"";
         int room=63-int(strlen(lead)+strlen(type)+strlen(clock)+strlen(delta))-7;
         int label=std::min({18,int(strlen(t.label)),room/2});

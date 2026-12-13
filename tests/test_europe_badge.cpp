@@ -4,6 +4,7 @@
 #include "../firmware/atlas_pro/src/card_network.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
+#include "../firmware/atlas_pro/src/badge_clock.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
 #include "portrait_preview.h"
 #include <cassert>
@@ -42,6 +43,17 @@ static void maps(const char* label,double lat,double lon){
     preview::save(fb.data(),output,label);
     printf("%s: %u cold bytes, 0 warm, %u at +300 m, %u further sessions\n",label,cold,nearby,mounts-starts);
 }
+static void platforms(){
+    struct Platform {const char* title;double lat,lon;};
+    for(auto at:{Platform{"nice",43.70456,7.26190},{"paris-nord",48.88095,2.35531},
+                 {"st-pancras",51.53142,-.12613},{"waterloo",51.50209,-.11383},{"portsmouth",50.79823,-1.08965}}){
+        auto pos=book.project(at.lon,at.lat);
+        Network net;net.observe({1,pos,{},8,true,0});atlas.beginFrame();assert(net.refresh(1000,atlas.trackFile()));end();
+        auto count=mounts;field::Pose snap;
+        assert(net.predict(1,snap) && snap.edge>=0 && field::norm(snap.p-pos)<55 && count==mounts);
+        maps(at.title,at.lat,at.lon);
+    }
+}
 static void stations(){
     sd::StationRide ride;TrainPage page;CardTrain pick;bool manual=false;
     auto query=[&](std::initializer_list<sd::Observation> obs,unsigned total,const char* title){
@@ -52,17 +64,17 @@ static void stations(){
         assert(page.n && (total==0 || page.total==total));
     };
     using E=sd::Event;
-    query({{4583210,903180,stamp(10,13,13),E::Arrival},{4580900,907230,stamp(10,21,13),E::Arrival}},1,"Chiasso - Como");
+    query({{4583210,903180,stamp(10,13,13),E::Arrival},{4580900,907230,stamp(10,21,13),E::Arrival}},5,"Chiasso - Como");
     assert(!strcmp(pick.label,"S10 25117") && pick.minutes()==7 && !strcmp(pick.next.name,"Como Camerlata"));
     assert(pick.next.utc>stamp(10,14,13) && pick.next.utc<stamp(10,30,13));
-    query({{4705018,831018,stamp(14,6,12),E::Departure},{4672734,818426,stamp(15,22,12),E::Departure}},1,"Brünig");
+    query({{4705018,831018,stamp(14,6,12),E::Departure},{4672734,818426,stamp(15,22,12),E::Departure}},2,"Brünig");
     assert(!strcmp(pick.label,"LIX 2930") && !strcmp(pick.next.name,"Brienz") && pick.next.utc==stamp(15,33,12));
     if(atlas.rideFiles().refs->times[4].bytes){
-        struct Direct{const char* number;int dh,dm,ah,am;};
-        const Direct regional[]={{"RV 3356",4,22,7,3},{"RV 3350",5,1,8,3},{"RV 3368",10,43,13,12},
+        struct Direct{const char* number;int dh,dm,ah,am;unsigned matches=1;};
+        const Direct regional[]={{"RV 3356",4,22,7,3},{"RV 3350",5,1,8,3,2},{"RV 3368",10,43,13,12,2},
             {"RV 3372",12,43,15,3},{"RV 3376",14,43,17,2},{"RV 3380",16,43,19,3},{"RV 3384",18,43,21,3}};
         for(auto t:regional){
-            query({{4441620,892090,stamp(t.dh,t.dm,13),E::Departure},{4379250,760960,stamp(t.ah,t.am,13),E::Arrival}},1,"Liguria");
+            query({{4441620,892090,stamp(t.dh,t.dm,13),E::Departure},{4379250,760960,stamp(t.ah,t.am,13),E::Arrival}},t.matches,"Liguria");
             assert(page.table==4 && !strcmp(pick.label,t.number) && !pick.minutes());
         }
     }
@@ -70,7 +82,7 @@ static void stations(){
     assert(!strcmp(pick.label,"XC1020") && !pick.next.utc);
     query({{5418866,-636253,stamp(10,59),E::Arrival},{5400114,-641252,stamp(11,19),E::Arrival},{5371200,-633550,stamp(11,43),E::Arrival}},2,"Enterprise");
     assert(pick.minutes()==7 && !strncmp(pick.next.name,"Dublin Connolly",15));
-    query({{5153100,-12600,stamp(12,5),E::Present}},30,"London");
+    query({{5153100,-12600,stamp(12,5),E::Present}},85,"London");
     assert(page.n==12 && page.more());auto after=page.trains[11].match;auto first=pick.match.at.key;
     atlas.beginFrame();assert(lookup.begin(atlas.rideFiles()));
     assert(lookup.find(ride,page,pick,manual,0,&after) && page.skipped==12 && page.n==12);
@@ -142,6 +154,101 @@ static void exercise(){
     puts("Measured epochs: field bypass, London snap, picker during a gap, 18 s observed dwell, departure and reset passed");
 }
 }
+// Test real service dates and endpoints, including observations after midnight on the previous service day.
+// The simulated receiver supplies UTC, never station-local timestamps.
+static void international(){
+    using E=sd::Event;
+    auto find=[&](std::initializer_list<sd::Observation> obs,const char* name,int minutes=0){
+        sd::StationRide ride;TrainPage page;CardTrain pick;
+        assert(ride.restore(obs.begin(),obs.size()));atlas.beginFrame();assert(lookup.begin(atlas.rideFiles()));
+        sd::Match last{};
+        for(unsigned skip=0;;skip+=page.n){
+            assert(lookup.find(ride,page,pick,false,0,skip?&last:nullptr));
+            assert(page.table==0 && page.n && page.skipped==skip);
+            for(unsigned k=0;k<page.n;++k){
+                auto t=page.trains[k];
+                if(strcmp(t.label,name) || t.minutes()!=minutes)continue;
+                printf("Dated: %s %s -> %s (%+d min), rank %u/%u\n",name,t.here.name,t.next.name,minutes,skip+k+1,page.total);
+                end();return t;
+            }
+            assert(page.more());last=page.trains[page.n-1].match;
+        }
+    };
+    sd::Observation nice{4370456,726190,stamp(18,0,15),E::Departure};
+    sd::Observation marseille{4329620,540659,stamp(20,32,15),E::Departure};
+    sd::Observation paris{4884228,236489,stamp(5,55,16),E::Arrival};
+    auto sleeper=find({nice,marseille},"5772");
+    assert(sleeper.next.utc==paris.utc && !strcmp(sleeper.next.name,"Paris Austerlitz"));
+    auto arrived=find({nice,marseille,paris},"5772");
+    assert(!arrived.next.utc && sd::same(arrived.match.at.key,sleeper.match.at.key));
+    auto nord=stamp(8,2,16),london=stamp(10,30,16);
+    sd::Observation start{4888095,235531,nord,E::Departure},finish{5153142,-12613,london,E::Arrival};
+    auto train=find({start},"9015");
+    assert(train.next.utc==london && train.next.utc-train.departure==148*60);
+    assert(sd::same(train.match.at.key,find({start,finish},"9015").match.at.key));
+    for(auto lag:{20,60}){
+        auto late=start;late.utc+=60*lag;
+        assert(sd::same(train.match.at.key,find({late},"9015",lag).match.at.key));
+    }
+    // A spurious station observation in the middle must not poison a pinned run.
+    sd::Observation calls[]={start,{5150209,-11383,london-600,E::Present},finish};
+    sd::StationRide ride;TrainPage page;auto pin=train;
+    atlas.beginFrame();assert(lookup.begin(atlas.rideFiles()));
+    assert(ride.restore(calls,2) && lookup.find(ride,page,pin,true,0));
+    assert(page.total==1 && page.status==sd::Status::NoStation && pin.match.at.seq==0);
+    assert(ride.restore(calls,3) && lookup.find(ride,page,pin,true,0));
+    assert(page.status==sd::Status::Ok && pin.match.at.seq==1 && !pin.next.utc);
+    assert(ride.restore(&start,1) && lookup.find(ride,page,pin,true,0));
+    assert(pin.match.at.seq==1 && sd::same(train.match.at.key,pin.match.at.key));end();
+
+    // Start the reader early on the platform. Keep a single dwell, then choose the train during a gap.
+    journey.reset();
+    for(unsigned s=0;s<=360;++s){
+        journey.add({start.lat,start.lon,nord-360+s,s*1000,0,8});
+        atlas.beginFrame();bool changed=journey.tick(s*1000,atlas.rideFiles(),s>=120 && s<130);end();
+        assert(changed==(s==8 || s==130 || s==250) && !journey.error);
+    }
+    assert(journey.visits()==1 && journey.stops.n==1 && journey.stops.visits[0].observed_ms()==360000);
+    journey.gap();unsigned i=0;
+    while(i<journey.page.n && strcmp(journey.page.trains[i].label,"9015"))++i;
+    assert(i<journey.page.n && journey.select(i+1) && journey.manual && journey.page.total==1);
+    auto before=mounts;char line[66];const char* title;
+    auto t=journey.route(journey.pinned(),title,zones);journey.footer(line,zones);
+    assert(!strcmp(title,"9015") && !t.from.utc && !t.to.utc);
+    assert(t.from.seconds==9*3600+120 && t.to.seconds==10*3600+1800);
+    assert(strstr(line,"9015") && strstr(line,"St-Pancras-International") && strstr(line,"10:30"));
+    assert(!strstr(line,"min") && journey.list.items[0].minutes==INT16_MIN);
+    printf("Picker 09:02 -> 10:30 (148 min); footer: %s\n",line);
+    assert(mounts==before && strlen(line)<=63);journey.reset();
+
+    GpsClock clock;ZoneLatch zone;char display[6];int64_t rtc=0;unsigned resets=0;
+    auto fix=[&](int lat,int lon,int64_t utc){
+        assert(clock.observe(utc,0,1100,1100,[&](){return rtc;},[&](int64_t us){rtc=us;++resets;return true;}));
+        return zone.fix(zones.locate(lat*.00001,lon*.00001),utc);
+    };
+    auto local=[&](const char* expected){
+        clock.format(display,rtc/1000000,zones.offset(zone.id,rtc/1000000));
+        assert(!strcmp(display,expected));
+    };
+    assert(fix(start.lat,start.lon,nord));local("09:02");int fr=zone.id;
+    rtc+=(london-nord-1)*1000000;local("11:29");
+    assert(!fix(finish.lat,finish.lon,london-1) && !fix(finish.lat,finish.lon,london-1));
+    rtc+=1000000;assert(fix(finish.lat,finish.lon,london));local("10:30");
+    assert(resets==1 && rtc==london*1000000);
+    auto july=stamp(12,0,1,7,2027);assert(zones.offset(fr,july)==120 && zones.offset(zone.id,july)==60);
+
+    auto tl=find({{5153312,-12762,stamp(10,42,16),E::Departure}},"TL2867");
+    assert(!strcmp(tl.next.name,"Farringdon") && tl.next.utc==stamp(10,46,16));
+    assert(sd::same(tl.match.at.key,find({{5153312,-12762,stamp(10,42,16),E::Departure},
+        {5152004,-10385,stamp(10,46,16),E::Arrival}},"TL2867").match.at.key));
+    sd::Observation waterloo{5150209,-11383,stamp(11,0,16),E::Departure};
+    auto sw=find({waterloo},"SW1629");
+    assert(sw.next.utc==stamp(11,24,16) && !strcmp(sw.next.name,"Woking"));
+    auto south=find({waterloo,{5123733,-58123,stamp(11,32,16),E::Arrival},
+        {5085448,-98206,stamp(12,28,16),E::Departure},{5079823,-108965,stamp(12,43,16),E::Arrival}},"SW1629");
+    assert(sd::same(sw.match.at.key,south.match.at.key) && !strcmp(south.here.name,"Portsmouth & Southsea"));
+    assert(south.next.utc==stamp(12,48,16) && !strcmp(south.next.name,"Portsmouth Harbour"));
+}
 static void live(const std::string& assets){
     auto tree=data(assets+"/zones_flash.bin");std::vector<uint8_t> scratch(WorldZones::Scratch);
     assert(zones.begin(tree.data(),tree.size(),scratch.data(),[](uint8_t* d,size_t n,const uint8_t* b,size_t len){
@@ -158,10 +265,10 @@ static void live(const std::string& assets){
     stop(4580900,907230,stamp(10,21,13),true);
     char text[66];journey.footer(text,zones);printf("Como: %s\n",text);
     assert(journey.stops.n==2 && journey.stops.visits[1].arrival_seen && journey.stops.visits[1].observed_ms()==8000);
-    assert(journey.visits()==2 && journey.list.total==1 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"+7 min") && strstr(text,"11:"));
+    assert(journey.visits()==2 && journey.list.total==5 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"+7 min") && strstr(text,"11:"));
     journey.reset();assert(!journey.visits() && !journey.list.n && !journey.manual);
     stop(5153100,-12600,stamp(12,5),false);auto m=mounts;
-    assert(journey.list.total==30);journey.gap();
+    assert(journey.list.total==85);journey.gap();
     for(unsigned i=0;i<200;++i){journey.footer(text,zones);assert(strlen(text)<=63 && !journey.hasWork());}
     assert(journey.select(3) && journey.manual && m==mounts && journey.list.total==1 && journey.page.total==1);
     assert(journey.select(1) && !journey.manual);
@@ -180,7 +287,7 @@ static void live(const std::string& assets){
     assert(journey.list.n==1 && journey.manual && journey.visits()==1);
     journey.footer(text,zones);assert(strstr(text,"Selected: "));
     assert(journey.select(1) && !journey.manual && !journey.list.n && journey.hasWork());
-    journey.reset();
+    journey.reset();international();
 }
 static void drive(const std::vector<sd::ReceiverEpoch>& fixes){
     std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
@@ -297,7 +404,7 @@ static void cache(){
 int main(int argc,char** argv){
     assert(argc==4);root=argv[1];output=argv[2];auto swiss=data(std::string(argv[3])+"/swiss.bin");
     assert(book.begin() && graph.begin(swiss.data(),swiss.size()));cache();
-    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();
+    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();platforms();
     absent=true;atlas.beginFrame();assert(atlas.open(dem));
     assert(!lookup.begin(atlas.rideFiles()) || lookup.near({5153100,-12600,stamp(12,5)})==sd::Status::Invalid);
     end();assert(!atlas.known && !atlas.timetableId());
