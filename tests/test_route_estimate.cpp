@@ -115,7 +115,9 @@ static void storageParity(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,
     RideSession a,b;a.pin(key);b.pin(key);
     uint8_t exposure[Timetable::MaxStations]={};
     exposure[to]=160;
-    MeetService fieldLoad{tt.tag,key,exposure,q.n-1},cardLoad{card.tag,key,exposure,q.n-1};
+    uint8_t timing[7*Timetable::MaxStations]={};
+    timing[to*7]=240;timing[to*7+6]=240;
+    MeetService fieldLoad{tt.tag,key,exposure,q.n-1,timing},cardLoad{card.tag,key,exposure,q.n-1,timing};
     MotionNoise fieldNoise,cardNoise;
     if(withTraffic){fieldNoise.meets=&fieldLoad;cardNoise.meets=&cardLoad;}
     RailFusion flash(fieldNoise),sd(cardNoise);TunnelAnchor x{},y{};

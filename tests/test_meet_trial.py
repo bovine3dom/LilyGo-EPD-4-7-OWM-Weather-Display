@@ -8,7 +8,7 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools/ridebook'))
-from meet_trial import Clock, audit, candidates, conflict, encode, loads, occupations, sections
+from meet_trial import Clock, audit, candidates, conflict, encode, loads, occupations, pack, profile, sections
 
 
 def line(idx, xy, zero=0, day=20260101, departure=0):
@@ -56,6 +56,18 @@ class MeetTest(unittest.TestCase):
         self.assertEqual(conflict(100, 200, [(200, 300), (200, 300), (250, 400), (3700, 3890)]),
                          round(255*400/3600))
 
+    def test_time_profile(self):
+        # Exposure has peaks at the actual crossing times. It drops to zero
+        # at a later opening in the timetable, even on the same line.
+        a = profile(1000, 1150, [(1300, 1450), (2200, 2350)])
+        self.assertEqual(a[:6], [0, 15, 0, 0, 15, 0])
+        self.assertEqual(pack(a), bytes([240, 0, 15, 0, 0, 0, 240]))
+        # Both endpoints use a whole bin, including adjacent service days.
+        b = profile(1000, 1150, [(850, 1000), (4750, 4900)])
+        self.assertEqual(b[0], 8)
+        self.assertEqual(b[-1], 8)
+        self.assertEqual(pack(b)[-1], 136)
+
     def test_shift_control(self):
         # The timetable fits as published. An offset of five minutes puts
         # both trains here. At ten minutes the earlier train has cleared.
@@ -76,6 +88,10 @@ class MeetTest(unittest.TestCase):
         # Another service on the identical path and clock cannot add a second vote.
         b.runs *= 2
         self.assertEqual(loads([b, a], graph)[0], rows)
+        timed, _ = loads([a, b], graph, timed=True)
+        table = encode(timed, 42, 75, timed=True)
+        self.assertEqual(table[:4], b'MET2')
+        self.assertEqual(table[23:26], bytes([1, 17, 12 << 4]))
         data = encode(rows, 42, 75)
         self.assertEqual(struct.unpack('<4sIIIBHIBB', data),
                          (b'MET1', zlib.crc32(data[8:]), 42, 75, 2, 0, 20260101, 1, 17))

@@ -19,6 +19,8 @@ RADIUS = 1100
 CELL = 512
 HOUR = 3600
 MAX_TRAVERSAL = 300
+BIN = 300
+KNOTS = HOUR//BIN+1
 
 
 def cells(a, b, margin=0):
@@ -132,29 +134,47 @@ def occupations(clock, spans):
             yield block, step*clock.dir, i, enter, leave
 
 
-def windows(start, end, opposite):
+def windows(start, end, opposite, margin=0):
     """Open delay intervals with simultaneous opposing occupation."""
     # For [a,b) against [start+lag,end+lag), lag must lie in (a-end,b-start).
-    j = bisect_left(opposite, (start-MAX_TRAVERSAL,))
+    j = bisect_left(opposite, (start-MAX_TRAVERSAL-margin,))
     while j < len(opposite):
         a, b = opposite[j]
-        if a >= end+HOUR:
+        if a >= end+HOUR+margin:
             break
-        if b > start:
+        if b > start-margin:
             yield a-end, b-start
         j += 1
 
 
-def conflict(start, end, opposite):
-    """Fraction of offsets in [0, 1 h) with simultaneous opposing occupation."""
+def occupied(ranges, begin, end):
     # Merge the offset intervals. Duplicate services add zero extra weight.
-    total = last = 0
-    for lo, hi in windows(start, end, opposite):
-        lo, hi = max(last, lo), min(HOUR, hi)
+    total, last = 0, begin
+    for lo, hi in ranges:
+        lo, hi = max(last, lo), min(end, hi)
         if hi > lo:
             total += hi-lo
             last = hi
-    return round(255*total/HOUR)
+    return total/(end-begin)
+
+
+def conflict(start, end, opposite):
+    """Fraction of offsets in [0, 1 h) with simultaneous opposing occupation."""
+    return round(255*occupied(windows(start, end, opposite), 0, HOUR))
+
+
+def profile(start, end, opposite):
+    # Include opposing trains just outside the hour at either boundary.
+    half = BIN//2
+    ranges = list(windows(start, end, opposite, half))
+    return [round(15*occupied(ranges, t-half, t+half)) for t in range(0, HOUR+1, BIN)]
+
+
+def pack(values):
+    # Thirteen local samples, then the peak. The estimator can normalise
+    # a path with a single indexed read and two adjacent samples.
+    nibbles = [*values, max(values)]
+    return bytes(a+16*b for a, b in zip(nibbles[::2], nibbles[1::2]))
 
 
 def audit(traffic):
@@ -175,7 +195,7 @@ def audit(traffic):
             for key, c in counts.items()}
 
 
-def loads(lines, network):
+def loads(lines, network, timed=False):
     spans = defaultdict(list)
     lengths = {}
     for idx, span in sections(lines, network):
@@ -204,14 +224,22 @@ def loads(lines, network):
     result = {}
     for key, n, zero, passes in movements:
         load = bytearray(n)
+        if timed:
+            timing = [[0]*KNOTS for _ in range(n)]
         legs['single'] += len({i for _, _, i, _, _ in passes})
         for block, direction, i, a, b in passes:
             # One opposing train can occupy several consecutive blocks.
             # Take the strongest local constraint on this departure.
-            value = conflict(zero+a, zero+b, traffic.get((block, -direction), ()))
+            opposite = traffic.get((block, -direction), ())
+            value = conflict(zero+a, zero+b, opposite)
             load[i] = max(load[i], value)
-        if any(load):
+            if timed:
+                local = profile(zero+a, zero+b, opposite)
+                timing[i] = list(map(max, timing[i], local))
+        if any(load) or (timed and any(map(any, timing))):
             result[key] = bytes(load)
+            if timed:
+                result[key] += b''.join(map(pack, timing))
             legs['opposing'] += sum(bool(b) for b in load)
             legs['over_quarter'] += sum(b >= 64 for b in load)
     shared = [k for k in lengths if (k, 1) in traffic and (k, -1) in traffic]
@@ -221,23 +249,25 @@ def loads(lines, network):
                         timetable_shift=audit(traffic))
 
 
-def encode(rows, book_crc, map_crc):
+def encode(rows, book_crc, map_crc, timed=False):
     data = bytearray(struct.pack('<II', book_crc, map_crc))
     for (line, run, date), row in sorted(rows.items()):
-        if not 0 < len(row) <= 254 or not any(row):
+        count, remainder = divmod(len(row), 8 if timed else 1)
+        if remainder or not 0 < count <= 254 or not any(row):
             raise ValueError('Expected 1 to 254 legs with some opposing traffic')
-        data += struct.pack('<BHIB', line, run, date, len(row))+row
-    return struct.pack('<4sI', b'MET1', zlib.crc32(data))+data
+        data += struct.pack('<BHIB', line, run, date, count)+row
+    return struct.pack('<4sI', b'MET2' if timed else b'MET1', zlib.crc32(data))+data
 
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('output', type=Path)
     p.add_argument('--assets', type=Path, default=ROOT)
+    p.add_argument('--timed', action='store_true', help='also retain a five-minute exposure profile per leg')
     args = p.parse_args()
     graph, book = args.assets/'swiss.bin', args.assets/'travel.bin'
-    rows, report = loads(field_lines(book, graph), topology(graph))
-    data = encode(rows, zlib.crc32(book.read_bytes()), zlib.crc32(graph.read_bytes()))
+    rows, report = loads(field_lines(book, graph), topology(graph), args.timed)
+    data = encode(rows, zlib.crc32(book.read_bytes()), zlib.crc32(graph.read_bytes()), args.timed)
     with args.output.open('xb') as f:
         f.write(data)
     print(json.dumps(dict(**report, bytes=len(data)), indent=2))

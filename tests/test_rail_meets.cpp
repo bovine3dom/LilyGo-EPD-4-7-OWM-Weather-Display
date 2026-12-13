@@ -45,6 +45,17 @@ void test(int dir){
     values[1]=64;float quiet=mass();
     values[1]=128;float busy=mass();
     assert(quiet>0 && busy>quiet && busy<.25f);
+    // Same hour, same count, different crossing time. Knot six
+    // corresponds to +30 minutes in this trajectory.
+    uint8_t timing[21]{};
+    timing[7+6]=240;timing[7+3]=15;
+    load.timing=timing;
+    auto clash=mass();
+    timing[7+3]=240;
+    auto clear=mass();
+    assert(clash>busy && clear<busy);
+    std::printf("Holding hourly traffic fixed: P(at B) %.3f in a clash, %.3f in a gap.\n",clash,clear);
+    load.timing=nullptr;
     RailFusion bank(tuned);
     auto first=bank.query(tt,ride,{},tick+135000);
     assert(first.valid() && first.estimate.positionSpread<.1f);
@@ -94,5 +105,16 @@ int main(){
     float first=wait.extra(0,1800);
     assert(first>0 && first<180 && wait.extra(1,1800+first)<.001f);
     assert(wait.extra(2,1800+first)>0 && wait.added<=180);
+    uint8_t alternating[]={240,240,240,240,240,240,240};
+    // Sweep the offsets and the tail, including the end of the profile.
+    for(float u:{0.f,.01f,.05f,.1f,.2f,.3f,.5f}){
+        float previous=0;
+        for(int lag=0;lag<=4500;++lag){
+            MeetHold hold{load,u,0,alternating};
+            float release=lag+hold.extra(0,lag);
+            assert(release>=previous && release>=lag && release<=lag+180);
+            previous=release;
+        }
+    }
     test(1);test(-1);
 }

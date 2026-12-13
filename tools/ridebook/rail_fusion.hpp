@@ -45,12 +45,13 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
         out.paceZ=(doppler-f.scheduleMps)/hypotf(std::max(2.f,.18f*f.scheduleMps),1.f);}
     return out;
 }
-// Immutable, one byte per outbound leg of one dated timetable window.
+// Immutable hourly loads and optional local timing on one dated window.
 struct MeetService {
     uint64_t tag;
     RunKey key;
     const uint8_t* exposure;
     unsigned legs;
+    const uint8_t* timing=nullptr;
 };
 // Keep these parameters fixed for the lifetime of a trajectory bank.
 // Apply the same process law during every RF update and projection.
@@ -62,7 +63,7 @@ class RailFusion {
     MotionNoise noise;
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
-        const uint8_t* exposure=nullptr;
+        const MeetService* meets=nullptr;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
         float spread(const TunnelAnchor& a,uint32_t age)const{
@@ -149,7 +150,7 @@ class RailFusion {
         Mode m;m.key=key;
         auto load=noise.meets;
         if(load && load->tag==tag && sameRun(load->key,key) && q.n>1 && load->legs==q.n-1)
-            m.exposure=load->exposure;
+            m.meets=load;
         if(!a.fix.utc)return m;
         if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
         else{
@@ -227,7 +228,7 @@ class RailFusion {
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
                                uint32_t now,bool alternate,float z,const Motion& move){
         MeetHold meet;
-        if(m.exposure)meet={m.exposure,MotionLaw::percentile(z)};
+        if(m.meets)meet={m.meets->exposure,MotionLaw::percentile(z),0,m.meets->timing};
         if(!a.fix.utc){
             auto h=hint;
             if(h.delay.valid())h.lag=h.delay.quantile(1-MotionLaw::percentile(z));
@@ -418,7 +419,7 @@ public:
                 }
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
                 float previousLag=0,lag1=0,lag2=0;
-                bool bounded=start || m.exposure,extraHold=false;
+                bool bounded=start || m.meets,extraHold=false;
                 bool wasStopped=false,wasPlatform=false;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);

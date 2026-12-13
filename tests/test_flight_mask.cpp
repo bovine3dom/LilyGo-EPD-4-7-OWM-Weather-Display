@@ -51,8 +51,8 @@ static void meetIndex(Maps& maps,int line,Leg leg){
         return index.open(data.data(),data.size(),7,9,maps);
     };
     assert(open());
-    auto row=index.at(line,leg.key);
-    assert(row && row->legs==leg.q.n-1 && row->exposure[0]==127 && row->tag==maps.table(line)->tag);
+    auto service=index.at(line,leg.key);
+    assert(service && service->legs==leg.q.n-1 && service->exposure[0]==127 && service->tag==maps.table(line)->tag);
     assert(!index.at(-1,leg.key) && !index.at(line,{leg.key.run,leg.key.date+1}));
     for(unsigned i:{4,8,12}){
         data[i]^=1;
@@ -66,6 +66,52 @@ static void meetIndex(Maps& maps,int line,Leg leg){
     assert(!open() && !index.at(line,leg.key));
     data=duplicate;data.pop_back();assert(!open());
     --data[23];assert(!open());
+    data=duplicate;data[3]='2';
+    assert(!open() && !index.timed);
+    data.resize(24+8*(leg.q.n-1),0);
+    data.back()=240; // A stored peak must match the thirteen samples.
+    assert(!open());
+    data.back()=255;
+    assert(open() && index.timed);
+    assert(index.at(line,leg.key)->timing==data.data()+24+leg.q.n-1);
+    data[3]='3';
+    assert(!open() && !index.timed);
+    // Forecast from the approach. Score two possible returns after the
+    // scheduled dwell. Both forecasts must have identical prior spreads.
+    data[3]='2';
+    auto profile=data.data()+24+leg.q.n-1+7*leg.to;
+    profile[2]=240;profile[3]=255;profile[6]=240;
+    assert(open());
+    RailPortals empty;
+    auto& q=leg.q;auto to=leg.to;
+    auto run=q.profile(to-1);
+    auto at=run.at(run.duration-20);
+    float start=q.stop(to-1).chain+leg.dir*at.metres;
+    float stop=q.stop(to).chain;
+    auto row=[&](uint32_t seconds,float chain,float speed){
+        FlightRow r;
+        auto pose=maps.pose(line,chain,leg.dir);
+        r.kind=1;r.line=line;r.flags=17;r.boot=7;r.run=leg.key.run;r.date=leg.key.date;
+        r.ms=seconds*1000;r.utc=uint32_t(q.arr(to)-20+1800+seconds);
+        r.x=std::lround(pose.p.x);r.y=std::lround(pose.p.y);r.chain=std::lround(chain);
+        r.speed=std::lround(10*speed);r.sigma=6;r.course=-1;return r;
+    };
+    auto forecast=[&](float chain){
+        Calibration trial(maps,empty);
+        assert(trial.meets.open(data.data(),data.size(),7,9,maps));
+        trial.row(row(0,start,at.mps));
+        trial.row(row(80+dwell(q,to),chain,0));
+        assert(trial.gaps.pairs.size()==1);
+        return trial.gaps.pairs.front();
+    };
+    auto held=forecast(stop);
+    auto clear=forecast(stop+leg.dir*q.profile(to).at(60).metres);
+    for(unsigned j=0;j<std::size(trials);++j)if(trials[j].meetings!=Meetings::Off){
+        auto& late=held.score[j];
+        assert(late.spread==clear.score[j].spread && late.spread>held.score[0].spread);
+        assert(late.observed<held.score[0].observed);
+        assert(clear.score[j].observed>clear.score[0].observed);
+    }
 }
 static void calibration(Maps& m,FlightRow entry,FlightRow exit){
     ridebook::RailPortals map;

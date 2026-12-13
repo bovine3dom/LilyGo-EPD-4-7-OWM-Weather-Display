@@ -49,14 +49,30 @@ struct TrafficHistory {
 struct MeetHold {
     const uint8_t* exposure=nullptr;
     float quantile=.5f,added=0;
+    const uint8_t* timing=nullptr;
     float extra(unsigned call,float late){
         if(!exposure || late<=added)return 0;
         // Trial prior: equal chances of yielding in a conflict, a uniform
         // clearance up to three minutes, half the scale at +5 minutes.
-        float p=.5f*exposure[call]/255;
-        if(quantile>=p)return 0;
         float lag=late-added;
-        float wait=180*(lag/(lag+300))*(1-quantile/p);
+        float hour=exposure[call]/255.f,load=hour,peak=hour;
+        if(timing){
+            // Mix the local slot with the broad prior. Other trains can
+            // also run late. Return to the hourly mean after the last bin.
+            auto knots=timing+7*call;
+            auto at=[&](unsigned j){return float((knots[j/2]>>(4*(j%2)))&15)/15;};
+            peak=.5f*(hour+std::max(hour,at(13)));
+            float x=lag/300;
+            if(x<13){
+                unsigned i=unsigned(x);
+                float left=at(i),right=i==12?hour:at(i+1);
+                load=.5f*(hour+left+(right-left)*(x-i));
+            }
+        }
+        // Use a common normaliser at every knot. A 300 s interval
+        // can remove at most 180 s of hold, preserving time order.
+        if(2*quantile>=load || peak<=0)return 0;
+        float wait=180*(lag/(lag+300))*((load-2*quantile)/peak);
         // One opposing service can affect several successive blocks.
         // Another projected stop can increase the budget, not repeat it.
         float increment=std::max(0.f,wait-added);

@@ -87,13 +87,15 @@ def summarize(report, data):
         cols = ('energy_m', 'raw_m', 'spread_m', 'predictive_spread_m')
         g['means'] = {key: {col: fmean(p['scores'][key][i] for p in pairs) for i, col in enumerate(cols)}
                       for key in pairs[0]['scores']}
-        if 'opposing_traffic' in g['means']:
+        for trial, result in [('opposing_traffic', 'traffic_test'), ('opposing_timing', 'timing_test')]:
+            if trial not in g['means']:
+                continue
             # Select on prior spread alone. The returned GPS position plays
             # no part in deciding which windows could test this model.
             changed = [p['scores'] for p in pairs
-                       if p['scores']['opposing_traffic'][2] != p['scores']['default'][2]]
-            g['traffic_test'] = dict(changed_spread=len(changed), energy_delta_m=fmean(
-                row['opposing_traffic'][0]-row['default'][0] for row in changed) if changed else None)
+                       if p['scores'][trial][2] != p['scores']['default'][2]]
+            g[result] = dict(changed_spread=len(changed), energy_delta_m=fmean(
+                row[trial][0]-row['default'][0] for row in changed) if changed else None)
         if name.endswith('_return'):
             g['returns'] = [dict(seconds=p['ms'] * .001, reports=p['reports'], sharp=bool(p['sharp']),
                                  energy_m={k: v[0] for k, v in p['scores'].items()}) for p in pairs]
@@ -169,7 +171,7 @@ if __name__ == '__main__':
     p.add_argument('--assets', type=Path, default=ROOT / 'firmware/atlas_pro', help='directory of matching map and timetable assets')
     p.add_argument('--energy', action='store_true', help='score 2D forecast distributions on GPS returns and fixed masks')
     p.add_argument('--signals', type=Path, help='test a directional FSG1 signal sheet against the same returns')
-    p.add_argument('--meets', type=Path, help='test a dated MET1 opposing traffic sheet against the same returns')
+    p.add_argument('--meets', type=Path, help='test a dated MET1 or MET2 opposing traffic sheet against the same returns')
     args = parse_with_windows(p)
     try:
         result = run(args.capture, args.firmware, args.assets.resolve(), args.energy, args.exclude_utc, args.signals, args.meets)

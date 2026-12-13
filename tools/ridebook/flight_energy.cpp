@@ -9,7 +9,7 @@ static std::vector<uint8_t> bytes(const char* path){
     std::ifstream f(path,std::ios::binary);
     return {std::istreambuf_iterator<char>(f),{}};
 }
-static void group(const EnergyGroup& g,bool signals,bool meets){
+static void group(const EnergyGroup& g,bool signals,Meetings meets){
     std::cout<<"{\"starts\":"<<g.starts<<",\"missed\":"<<g.missed<<",\"cut\":"<<g.cut
              <<",\"unsupported\":"<<g.unsupported<<",\"pairs\":[";
     bool first=true;
@@ -19,7 +19,7 @@ static void group(const EnergyGroup& g,bool signals,bool meets){
         std::cout<<"{\"ms\":"<<p.ms<<",\"manual\":"<<p.manual<<",\"reports\":"<<p.reports
                  <<",\"sharp\":"<<p.sharp<<",\"scores\":{";
         for(unsigned i=0;i<std::size(trials);++i){
-            if((trials[i].signals && !signals) || (trials[i].meets && !meets))continue;
+            if((trials[i].signals && !signals) || trials[i].meetings>meets)continue;
             if(i)std::cout<<',';
             auto& s=p.score[i];
             std::cout<<'"'<<trials[i].name<<"\":["<<s.observed<<','<<s.raw<<','<<s.spread<<','<<s.predictiveSpread<<']';
@@ -49,10 +49,11 @@ int main(int argc,char** argv){
         std::cerr<<"Check the signal sheet and both route identities.\n";return 2;
     }
     auto loads=bytes("meets.bin");
-    bool meets=std::ifstream("meets.bin").good();
-    if(meets && !replay.meets.open(loads.data(),loads.size(),crc,ridebook::record_crc(swiss.data(),swiss.size()),maps)){
+    bool supplied=std::ifstream("meets.bin").good();
+    if(supplied && !replay.meets.open(loads.data(),loads.size(),crc,ridebook::record_crc(swiss.data(),swiss.size()),maps)){
         std::cerr<<"Check the opposing traffic sheet, map and timetable.\n";return 2;
     }
+    auto meets=!supplied?Meetings::Off:replay.meets.timed?Meetings::Timed:Meetings::Average;
     for(int i=1;i<argc;++i){
         std::ifstream in(argv[i],std::ios::binary);
         if(!in || !replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
