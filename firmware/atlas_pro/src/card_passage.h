@@ -4,7 +4,7 @@
 #include "card_chart.h"
 #include "ride_fix.h"
 #include "rail_display.h"
-#include "../../../tools/ridebook/route_card.hpp"
+#include "../../../tools/ridebook/route_profile.hpp"
 
 namespace badge::card {
 // Two alternative corridors for the same train, date and call. Keep the route
@@ -15,6 +15,7 @@ class RouteOdds {
 public:
     void start(float first){logOdds=std::log(first/(1-first));last=0;}
     float primary()const{return 1.f/(1.f+std::exp(-logOdds));}
+    void updateLogOdds(float delta){logOdds=std::clamp(logOdds+delta,-7.f,7.f);}
     void observe(int64_t utc,float first,float other,float sigma){
         if(utc<=last || !(first>=0 && other>=0 && sigma>=0))return;
         // A 40 m strip covers adjacent tracks and map error. Beyond the strip a
@@ -26,7 +27,7 @@ public:
         float evidence=loss(other)-loss(first);
         if(!evidence)return;
         float weight=last?std::min(.5f,float(utc-last)/12):.5f;
-        logOdds=std::clamp(logOdds+weight*evidence,-7.f,7.f);
+        updateLogOdds(weight*evidence);
         last=utc;
     }
 };
@@ -37,6 +38,7 @@ class CardPassage {
     static constexpr unsigned Legs=8,Vertices=4097;
 public:
     struct Branch {
+        sd::RouteProfile profile;
         ridebook::Timetable tt;
         ridebook::RideSession trip;
         ridebook::RailFusion fusion;
@@ -54,6 +56,7 @@ public:
 private:
     Branch paths[2];
     sd::RouteCard route;
+    sd::RouteProfile::Scratch scratch;
     sd::Hit call{};
     ridebook::DatedCall calls[Legs+1];
     StopName stops[Legs+1];
@@ -159,7 +162,8 @@ public:
         for(unsigned i=0;i<branches;++i){
             auto& b=paths[i];
             uint64_t id=(uint64_t(key.date)<<32)|uint32_t(key.run);
-            if(!b.tt.bind(key,label,calls,length,id))return;
+            if(!b.profile.load(route,get,b.legs,b.tt.anchors,length,scratch) ||
+               !b.tt.bind(key,label,calls,length,id,b.profile.speeds()))return;
             b.start(key);
         }
         count=branches;n=length;
@@ -171,6 +175,21 @@ public:
         last=fix.utc;
         auto d=update(paths[0],fix);
         if(count==2)odds.observe(fix.utc,d,update(paths[1],fix),fix.sigmaM);
+    }
+    void condition(const ridebook::RailRadio& rf,uint32_t now){
+        // The same samples update phase, position and the odds between
+        // physical routes. Only add the change in marginal likelihood.
+        int gain[2]={};
+        for(unsigned i=0;i<count;++i){
+            auto& b=paths[i];auto& joint=b.trip.joint;
+            if(!b.anchor.fix.utc || !b.profile.portals().count(0))continue;
+            auto before=joint.find(b.trip.selected);
+            int old=before && joint.fix==b.anchor.fix.utc?before->gain:0;
+            ridebook::RailFusion::condition(b.tt,b.trip,b.anchor,now,rf,b.profile.portals());
+            if(auto p=joint.find(b.trip.selected))gain[i]=p->gain-old;
+        }
+        if(count==2 && paths[0].anchor.fix.utc && paths[1].anchor.fix.utc)
+            odds.updateLogOdds((gain[0]-gain[1])/600.f);
     }
     field::Pose trace(field::Axis axis,float shift,float* reached=nullptr)const{
         if(unsigned(axis.id)>=count)return {{},{},0,-1,field::Free};

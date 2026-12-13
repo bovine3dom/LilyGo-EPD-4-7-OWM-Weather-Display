@@ -204,10 +204,17 @@ void exportSky(){
     unsigned n=0;if(skyLog)skyLog->each([&](const badge::SkyLog::Row& r){printSky("RFLOG",r);if(!(++n%16))delay(1);});
     Serial.println("RFLOG end");
 }
+#include "card_device.inc"
 // Sample on the awake badge, also on battery with the USB cable out. No serial input is required.
 void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
-    int line=regions.active();if(!portals.count(line))return;
-    if(!radioTrack.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality,skyNow.bySystem[1]))return;
+    auto observe=[&](ridebook::RailRadio& radio,int line){
+        return radio.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality,skyNow.bySystem[1]);
+    };
+    if(europeanTimes()){
+        if(observe(cardRide->radio,0))cardRide->passage.condition(cardRide->radio,now);
+        return;
+    }
+    int line=regions.active();if(!portals.count(line) || !observe(radioTrack,line))return;
     ridebook::RailFusion::condition(timetable,trip,anchor,now,radioTrack,portals);
     auto key=trip.displayTrain();auto p=trip.joint.find(key);
     if(p){
@@ -216,7 +223,6 @@ void radioObservation(uint32_t now,const badge::SkyReading& skyNow){
             timetable.label(key.run),p->reports,r.likelihood(1,0)/r.likelihood(0,1),r.weight,p->gain/600.f,p->other);
     }
 }
-#include "card_device.inc"
 using badge::MapEstimate;
 badge::PositionEvidence evidence;
 MapEstimate positionAt(uint32_t now){
@@ -1008,7 +1014,7 @@ void show(uint32_t now){
         else if(view==View::Evidence){
             auto s=positionAt(now);inspectPosition(s,now);
             auto* b=s.queried && s.axes.trace && timedPath()?&cardRide->passage.active():nullptr;
-            badge::drawEvidence(ink,evidence,b?b->trip:trip,b?b->tt:timetable,now,nav.sheet,densityPixels,b?0:radioTrack.count(),nmea.used,nmea.view);
+            badge::drawEvidence(ink,evidence,b?b->trip:trip,b?b->tt:timetable,now,nav.sheet,densityPixels,b?cardRide->radio.count():radioTrack.count(),nmea.used,nmea.view);
             if(redraw)Serial.printf("BELIEF page paths=%u source=%s\n",evidence.density.n,evidence.source);
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}

@@ -8,8 +8,26 @@ class RailPortals {
 public:
     enum {Unknown=0,Open=1,Bore=2};
     struct Span{float lo,hi;unsigned kind;};
-    unsigned count(int line)const{return unsigned(line)<lines?u16(offset+2*(line+1))-u16(offset+2*line):0;}
-    Span span(int line,unsigned i)const{auto p=rows+5*(u16(offset+2*line)+i);float lo=0,hi;
+    struct End {float chain;unsigned kind;};
+private:
+    const End* path=nullptr;
+    unsigned ends=0;
+public:
+    // The aligned, resident form represents one directed path, line zero.
+    bool bind(const End* p,unsigned n){
+        *this={};
+        if(!p || !n)return false;
+        for(unsigned i=0;i<n;++i)
+            if(!std::isfinite(p[i].chain) || !(p[i].chain>(i?p[i-1].chain:0.f)) || p[i].kind>Bore)return false;
+        path=p;ends=n;return true;
+    }
+    unsigned count(int line)const{
+        if(path)return line==0?ends:0;
+        return unsigned(line)<lines?u16(offset+2*(line+1))-u16(offset+2*line):0;
+    }
+    Span span(int line,unsigned i)const{
+        if(path)return {i?path[i-1].chain:0,path[i].chain,path[i].kind};
+        auto p=rows+5*(u16(offset+2*line)+i);float lo=0,hi;
         if(i)std::memcpy(&lo,p-5,4);
         std::memcpy(&hi,p,4);return {lo,hi,p[4]};}
     Span at(int line,float chain)const{

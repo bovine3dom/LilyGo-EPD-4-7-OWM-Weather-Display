@@ -84,6 +84,7 @@ class CardJourney {
     }
 public:
     CardPassage passage;
+    ridebook::RailRadio radio;
     MeasuredStops stops;
     TrainPage page;
     CardTrain choice;
@@ -97,7 +98,7 @@ public:
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
-        edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
+        radio={};edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
@@ -108,7 +109,7 @@ public:
             publish();
         }
     }
-    void gap(){ride.gap();}
+    void gap(){ride.gap();radio.interrupt();}
     // Before the first card lookup, the flash station index can admit a real platform
     // observation. Retain the same dwell and departure evidence for the first SD query.
     bool buffering()const{return !*edition && !count;}
@@ -128,7 +129,7 @@ public:
     // published page and pending epoch together. Hold the ranking steady while the rider reads it.
     bool tick(uint32_t now,RideFiles files,bool picking=false){
         if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
-        if(loadLeg && !more)prepareLeg(files);
+        if(loadLeg && !more){prepareLeg(files);passage.condition(radio,now);}
         if(!count && !more)return false;
         bool opened=false,failed=false;
         auto begin=[&](){if(!opened)opened=search.begin(files);return opened;};
@@ -150,7 +151,7 @@ public:
         }
         if(!paging){remember(pending[head]);head=(head+1)%Slots;--count;}
         retry=more=error=false;choice=pick;publish();
-        if(!after)prepareLeg(files,true);
+        if(!after){prepareLeg(files,true);passage.condition(radio,now);}
         if(!paging)measure(changed,station);
         return true;
     }
@@ -185,7 +186,7 @@ public:
         return "No train fits these stops yet.";
     }
     void footer(char (&out)[66],const WorldZones& zones,uint32_t now){
-        if(manual && page.status!=sd::Status::Ok){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
+        if(manual && page.status!=sd::Status::Ok && !passage.ready()){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
         char lead[30]={},clock[16]={},delta[18]={};bool utc;
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);

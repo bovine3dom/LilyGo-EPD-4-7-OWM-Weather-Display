@@ -188,8 +188,10 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                             std::initializer_list<sd::CurvePosition> via){
     atlas.beginFrame();auto files=atlas.rideFiles();assert(lookup.begin(files));
     MapBytes f;assert(files.open(files.ctx,2,files.refs->curves,f));
-    uint8_t extension[4];assert(f.get(144,extension,sizeof(extension)));
-    if(memcmp(extension,"OSM1",4)){end();return;}
+    uint8_t header[8],extension[4];assert(f.get(0,header,sizeof(header)));
+    auto tables=sd::le16(header+6);assert(tables==5 || tables==7);
+    assert(f.get(84+12*tables,extension,sizeof(extension)));
+    if(memcmp(extension,"OSM1",4)){assert(tables==5);end();return;}
     uint8_t ed[32],id[32],flags;lookup.planet(ed,id);
     auto get=[&](uint32_t pg,uint8_t* out){return f.get(pg*4096,out,4096);};
     sd::RouteCard pc;sd::CurveLeg leg;assert(pc.open(get,f.len,ed,id));
@@ -198,6 +200,13 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     sd::CurveVertex retained[4097];assert(pc.retain(get,leg,retained));
     CardPassage passage;passage.prepare(files,lookup,t,true);assert(passage.ready() && passage.inferred());
     assert(passage.branches()==1+unsigned(leg.paired()));
+    assert(pc.annotated()==(tables==7));
+    if(pc.annotated()){
+        auto& b=passage.active();auto& cover=b.profile.portals();
+        assert(cover.count(0) && !cover.count(1));
+        assert(cover.span(0,cover.count(0)-1).hi==b.plan().stop(b.plan().n-1).chain);
+        printf("Track %s: %u speed knots, %u cover spans\n",t.label,b.tt.limits?b.tt.limits->forward.count:0,cover.count(0));
+    }
     sd::CurveLeg other;sd::CurveVertex extra[4097];
     auto& trial=binding::cardRide->passage;
     if(!strcmp(t.label,"TL2867"))trial.prepare(files,lookup,t,true);
@@ -351,18 +360,44 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
         }
         assert(passage.forecast(5000).ok);
         ridebook::PositionDensity law;
-        float last=entry*.01f;int age=0;
+        auto& branch=passage.active();auto& map=branch.profile.portals();
+        ridebook::RailPortals::Span bore{};
+        if(pc.annotated()){
+            for(unsigned i=0;i<map.count(0);++i){
+                auto s=map.span(0,i);
+                if(s.kind==ridebook::RailPortals::Bore && s.hi-s.lo>bore.hi-bore.lo)bore=s;
+            }
+            assert(branch.tt.limits && bore.hi-bore.lo>47000 && bore.lo>entry*.01f && bore.hi<exit*.01f);
+        }
+        float last=entry*.01f;int age=0;uint32_t atExit=0;
         for(age=4;age<2000;++age){
             MapEstimate marker;
             assert(passage.position(marker,law,5000+1000*age));
             auto at=marker.train.point.chain;
             assert(at>last && marker.pose.v>0 && marker.visible() && law.n);
             assert(field::norm(marker.axes.at(0,law.paths[0].chain).p-marker.pose.p)<.1f);
+            if(!atExit && at>=bore.hi)atExit=5000+1000*age;
             last=at;
             if(at>=exit*.01f)break;
         }
         assert(age>600 && age<2000 && mounts==starts);
         printf("Channel: %.1f km, %d s simulated gap, zero SD starts\n",(exit-entry)*.00001,age);
+        if(pc.annotated()){
+            // Replay the forecast at its median exit. An actual all-dark
+            // report should shift mass back into the tunnel exactly once.
+            MapEstimate marker;assert(atExit && passage.position(marker,law,atExit));
+            auto prob=[&]{return law.probability(bore.lo,bore.hi);};
+            float before=prob(),chain=marker.train.point.chain;
+            ridebook::RailRadio rf;assert(rf.sample(atExit,0,1,0,0,0,0));
+            passage.condition(rf,atExit);
+            assert(passage.position(marker,law,atExit) && marker.train.reports==1);
+            float after=prob();
+            printf("Channel: %.1f km bore, dark report P(inside) %.4f -> %.4f, median shift %.0f m\n",
+                   (bore.hi-bore.lo)*.001,before,after,marker.train.point.chain-chain);
+            assert(before>.3f && before<.7f && after>before+.1f && marker.train.point.chain<chain);
+            passage.condition(rf,atExit);
+            assert(passage.position(marker,law,atExit) && marker.train.reports==1 && prob()==after && mounts==starts);
+        }
     }
     printf("Inferred: %s %s -> %s, %.1f km, %zu corridor checks, +5 min, zero further reads\n",
            t.label,t.here.name,t.next.name,len*.00001,via.size());

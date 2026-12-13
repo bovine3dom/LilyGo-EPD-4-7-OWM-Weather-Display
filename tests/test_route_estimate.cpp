@@ -102,7 +102,7 @@ static void traffic(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
 }
 // Decode the same run into card-style dated rows. Use the actual flash
 // reader as a reference, including its synthetic dwell times and limits.
-static void storageParity(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
+static void storageParity(Timetable& tt,RunKey key,const RunPlan& q,unsigned to,const RailPortals& map,int line){
     Timetable card;DatedCall calls[Timetable::MaxStations];
     assert(q.n<=Timetable::MaxStations);
     for(unsigned i=0;i<q.n;++i){
@@ -113,10 +113,14 @@ static void storageParity(Timetable& tt,RunKey key,const RunPlan& q,unsigned to)
     assert(!card.plan({key.run,key.date+1}).n && !strcmp(card.label(key.run),tt.label(key.run)));
     RideSession a,b;a.pin(key);b.pin(key);
     RailFusion flash,sd;TunnelAnchor x{},y{};
+    std::vector<RailPortals::End> intervals;
+    for(unsigned i=0;i<map.count(line);++i){auto s=map.span(line,i);intervals.push_back({s.hi,s.kind});}
+    RailPortals directed;assert(directed.bind(intervals.data(),intervals.size()));
+    RailRadio rf,radio;
     unsigned frames=0;bool running=false,stopped=false,resumed=false;
     auto compare=[&](uint32_t now){
         auto u=flash.query(tt,a,x,now),v=sd.query(card,b,y,now);
-        assert(u.valid() && v.valid());
+        assert(u.valid() && v.valid() && u.estimate.reports==v.estimate.reports);
         auto& f=u.estimate.point;auto& g=v.estimate.point;
         assert(f.chain==g.chain && f.speed==g.speed && f.delay==g.delay && f.platform==g.platform && f.next==g.next);
         assert(u.estimate.speedKnown==v.estimate.speedKnown && u.estimate.positionSpread==v.estimate.positionSpread);
@@ -144,7 +148,17 @@ static void storageParity(Timetable& tt,RunKey key,const RunPlan& q,unsigned to)
         measure(tt,a,x);measure(card,b,y);compare(r.tick);
     }
     // A long gap crosses a scheduled call and a wrap of the device timer.
-    for(unsigned t=61;t<leg.duration+300;++t)compare(tick+t*1000);
+    for(unsigned t=61;t<leg.duration+300;++t){
+        uint32_t now=tick+t*1000;
+        if(t%30==0){
+            int seen=t<420?0:6;
+            assert(rf.sample(now,line,1,8,seen,seen,0) && radio.sample(now,0,1,8,seen,seen,0));
+            RailFusion::condition(tt,a,x,now,rf,map);
+            RailFusion::condition(card,b,y,now,radio,directed);
+        }
+        compare(now);
+    }
+    assert(b.joint.find(key) && b.joint.find(key)->reports>15);
     assert(stopped && resumed && !a.meter.visit_count && !b.meter.visit_count);
     printf("IR26 storage parity: %u frames, identical cells, mass, speed, delay and stops (%s).\n",frames,q.limits?"limits":"control");
     calls[1].departure=calls[1].arrival-1;
@@ -248,12 +262,12 @@ int main(int argc,char** argv){assert(argc==5);integrals();history();Book book;a
     for(unsigned i=0;i<fields.count();++i)if(std::string(fields.title(i))=="Gotthard mountain"){
         Timetable tt;assert(fields.open(i,tt,nullptr,0));for(int j=0;*tt.label(j);++j)if(std::string(tt.label(j))=="IR26 2319"){
             RunKey key{j,20261211};auto q=tt.plan(key);for(unsigned n=2;n+1<q.n;++n)if(std::string(tt.name(q.stop(n).id))=="Airolo"){
-                storageParity(tt,key,q,n);traffic(tt,key,q,n);speeds(tt,key,q,n);passage(tt,key,q,n,portals,i);
+                storageParity(tt,key,q,n,portals,i);traffic(tt,key,q,n);speeds(tt,key,q,n);passage(tt,key,q,n,portals,i);
                 auto app=std::filesystem::path(argv[1]).parent_path();
                 auto sheet=bytes((app/"speeds.bin").c_str());
                 assert(fields.loadLimits(sheet.data(),sheet.size(),record_crc(travel.data(),travel.size()),book.diagnostic("PATH")));
                 assert(fields.open(i,tt,nullptr,0));q=tt.plan(key);assert(q.limits);
-                storageParity(tt,key,q,n);passage(tt,key,q,n,portals,i);
+                storageParity(tt,key,q,n,portals,i);passage(tt,key,q,n,portals,i);
                 labels(book,graph,tt,key,q,n,argv[4],app);return 0;}}}
     return 1;
 }
