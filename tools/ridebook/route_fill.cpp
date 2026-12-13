@@ -146,7 +146,8 @@ struct Fill {
     using Request=std::tuple<Key,uint32_t,bool,uint32_t,unsigned,bool>;
     std::map<Request,Result> cache;
     std::map<Key,Router::Exits> exits;
-    unsigned waypoints=0,joined=0,restarts=0;
+    std::map<Key,float> independent;
+    unsigned waypoints=0,joined=0,restarts=0,detourCuts=0;
     std::array<unsigned,unsigned(Status::Count)> counts{};
     unsigned source=0,implausible=0,tooLong=0;
     std::ofstream audit{"routes.tsv"};
@@ -181,12 +182,24 @@ struct Fill {
                     tail->second.clear();
                 if(!tail->second.empty())next=&tail->second;
             }
-            auto plan=[&](){
-                if(next && graph.route(start,end,pace,path,nullptr,from,next,stop)==Status::Routed){
-                    ++waypoints;return Status::Routed;
+            // Joining station tracks can change both snaps by up to
+            // the platform radius. A longer diversion just to force
+            // continuity is weaker evidence than a break in the graph.
+            auto attempt=[&](const Router::Exits* onward){
+                auto status=graph.route(start,end,pace,path,nullptr,from,onward,stop);
+                if(status!=Status::Routed || (!onward && from.arc==None))return status;
+                auto [base,fresh]=independent.try_emplace({a.site,b.site,pace},INFINITY);
+                if(fresh){
+                    Path plain;
+                    if(graph.route(start,end,pace,plain)==Status::Routed)base->second=plain.length;
                 }
+                if(path.length>base->second+2*Router::Radius){++detourCuts;return Status::Detour;}
+                return status;
+            };
+            auto plan=[&](){
+                if(next && attempt(next)==Status::Routed){++waypoints;return Status::Routed;}
                 // A missing connection beyond the stop still permits arrival.
-                return graph.route(start,end,pace,path,nullptr,from);
+                return attempt(nullptr);
             };
             result.status=plan();
             if(result.status!=Status::Routed && from.arc!=None){
@@ -274,7 +287,7 @@ struct Fill {
         check(!has && calls.peek()==EOF,"trailing section or call");
         std::cout<<"{\"qualified_source\":"<<source<<",\"requests\":"<<cache.size()<<",\"routed\":"<<counts[0]
                  <<",\"waypoint_requests\":"<<waypoints<<",\"joined_legs\":"<<joined<<",\"window_breaks\":"<<restarts
-                 <<",\"no_snap\":"<<counts[1]<<",\"disconnected\":"<<counts[2]<<",\"no_path\":"<<counts[3]
+                 <<",\"detour_cuts\":"<<detourCuts<<",\"no_snap\":"<<counts[1]<<",\"disconnected\":"<<counts[2]<<",\"no_path\":"<<counts[3]
                  <<",\"detour\":"<<counts[4]<<",\"budget\":"<<counts[5]<<",\"too_long_requests\":"<<tooLong
                  <<",\"implausible\":"<<implausible<<",\"long_requests\":"<<longRequests
                  <<",\"max_spans\":"<<maxSpans<<",\"with_tunnel\":"<<withTunnel<<",\"with_speed\":"<<withSpeed

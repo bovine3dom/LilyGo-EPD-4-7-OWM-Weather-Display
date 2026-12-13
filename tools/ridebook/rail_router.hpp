@@ -132,6 +132,7 @@ class Router {
         return a.metres*factor+((a.kind&32)?25.f:0.f);
     }
 public:
+    static constexpr int Radius=450;
     void load(std::istream& edges,std::istream& speeds,size_t expected){
         if(!expected || expected>100000000)throw std::runtime_error("rail edge count");
         nodes.reserve(expected+expected/8);arcs.reserve(2*expected);
@@ -172,13 +173,13 @@ public:
         auto n=int(site.platforms.size());site.centre={int32_t(x/n),int32_t(y/n)};
         std::vector<Snap> seen;
         for(auto p:site.platforms){
-            float xm=longitudeScale(p.y);int dx=int(450/xm)+1;
+            float xm=longitudeScale(p.y);int dx=int(Radius/xm)+1;
             for(int j=row(p.y-405);j<=row(p.y+405);++j){
                 auto start=cell(col(p.x-dx),j),end=cell(col(p.x+dx),j);
                 auto at=std::lower_bound(cells.begin(),cells.end(),std::make_pair(start,0u));
                 for(;at!=cells.end() && at->first<=end;++at){
                     auto v=at->second;auto d=metres(p,nodes[v].p,xm);
-                    if(d<=450)seen.push_back({v,d});
+                    if(d<=Radius)seen.push_back({v,d});
                 }
             }
         }

@@ -29,7 +29,7 @@ def feed(src):
     write(src,'calendar.txt','service_id monday tuesday wednesday thursday friday saturday sunday start_date end_date',
           [(1,1,1,1,1,1,1,1,20261201,20261231)])
     stations={1:(47,8),2:(47.002,8.003),3:(47,7.997),4:(47.02,8),5:(0,179.999),6:(0,-179.999),7:(47,8.00260),
-              8:(47.04,8),9:(47.04,8.03),10:(47.04045,8.06),11:(47.065,8.03)}
+              8:(47.04,8),9:(47.04,8.03),10:(47.04045,8.06),11:(47.065,8.03),12:(47.015,8.03)}
     write(src,'stops.txt','stop_id stop_name stop_lat stop_lon location_type parent_station',[(n,f'S{n}',*p,0,'') for n,p in stations.items()])
     curves={'loop':[(0,47,8),(200,47.002,8),(400,*stations[2]),(600,47,8.003),(800,47,8)],
             'west':[(0,47,8),(360,*stations[3])],'sparse':[(0,47,8),(2000,*stations[3])],
@@ -50,7 +50,7 @@ def feed(src):
     add('202','loop',[(1,0),(2,400),(1,900)]) # Good leg, followed by an anchor beyond the last point
     add('210','zig',[(1,0),(7,26000)]);add('300','',[(1,''),(2,'')]);add('301','west',[(1,''),(3,360)])
     add('302','west',[(1,42),(3,40)])
-    for train,end in [('303',10),('304',8),('305',11)]:
+    for train,end in [('303',10),('304',8),('305',11),('306',12)]:
         add(train,'',[(8,''),(9,''),(end,'')])
     add('600_0','',[(1,''),(5,'')]);add('600_1','date',[(5,0),(6,300)],5)
     write(src,'trips.txt','route_id service_id trip_id trip_short_name block_id shape_id',trips)
@@ -140,6 +140,13 @@ class RouteGeometry(unittest.TestCase):
                          (9,11,801200,4704000,803000,4704045,0),
                          (11,12,803000,4704045,806000,4704045,0),
                          (13,14,803000,4704000,803000,4706500,0)])
+            # A fourth can only reach the direct southbound train by
+            # switching levels. The long loop is a legal but spurious join.
+            rows.extend([(13,15,803000,4704000,803000,4701500,0),
+                         (11,16,803000,4704045,804200,4703800,0),
+                         (16,17,804200,4703800,804850,4702850,0),
+                         (17,18,804850,4702850,804200,4701610,0),
+                         (15,18,803000,4701500,804200,4701610,0)])
             edges=spool/'edges.bin';edges.write_bytes(b''.join(EDGE.pack(*r) for r in rows))
             h=route_catalog.sha(edges);bounds=[790000,4690000,810000,4710000]
             m=dict(format='osm-rail-spool-v1',missing_allowed=False,sha256=h,pairs=len(rows),
@@ -170,7 +177,10 @@ class RouteGeometry(unittest.TestCase):
             self.assertEqual(result(202,1)['points'][0]['lat_e6'],47002000)
             self.assertEqual(result(202,1)['points'][-1]['lat_e6'],47000000)
             self.assertEqual(report['joined_legs'],2)
-            self.assertEqual(report['window_breaks'],1)
+            self.assertEqual(report['window_breaks'],2)
+            self.assertGreater(report['detour_cuts'],0)
+            self.assertTrue(result(306,1)['starts_window'])
+            self.assertLess(result(306,1)['length_cm'],300000)
             for train,y in [(303,47040450),(304,47040000)]:
                 inbound,outbound=result(train),result(train,1)
                 self.assertEqual(inbound['points'][-1]['lat_e6'],y)
