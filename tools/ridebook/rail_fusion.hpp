@@ -38,10 +38,14 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
         out.paceZ=(doppler-f.scheduleMps)/hypotf(std::max(2.f,.18f*f.scheduleMps),1.f);}
     return out;
 }
+// Keep these parameters fixed for the lifetime of a trajectory bank.
+// Apply the same process law during every RF update and projection.
+struct MotionNoise {float fraction=.18f,seconds=RailCovariance::Tau;};
 // One conditional distribution per dated train and departure phase.
 // The motion coordinate z is shared across observations on a trajectory.
 // An RF update reweights the same cells that a map query projects.
 class RailFusion {
+    MotionNoise noise;
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
         LegSpeed reference{0,0,0};int leg=-1;
@@ -146,11 +150,11 @@ class RailFusion {
     // braking, waiting and departure. All paths use the actual UTC.
     struct Motion {
         float rate=0,correlated=0,independent=0;
-        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now){
+        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise){
             if(!a.fix.utc)return;
-            float age=(now-a.at)*.001f,cruise=std::max(2.f,.18f*m.cruise);
+            float age=(now-a.at)*.001f,cruise=std::max(2.f,noise.fraction*m.cruise);
             if(std::isfinite(m.pace))cruise=hypotf(cruise,.5f*fabsf(m.pace-m.cruise)*std::max(0.f,1-age/180));
-            auto p=a.covariance(cruise).after(age,cruise);
+            auto p=a.covariance(cruise).after(age,cruise,noise.seconds);
             float sigma=sqrtf(std::max(.01f,p.xx));
             float travel=LegSpeed(m.cruise,a.mps,m.pace).at(age).metres;
             rate=std::max(0.f,sigma-a.sigma)/std::max(1.f,travel);
@@ -204,8 +208,8 @@ class RailFusion {
         return f;
     }
     static void conditionPhase(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
-                               PhasePosterior& state,const RadioSample& e,const RailPortals& map,int line){
-        Motion move(m,a,e.at);
+                               PhasePosterior& state,const RadioSample& e,const RailPortals& map,int line,MotionNoise noise){
+        Motion move(m,a,e.at,noise);
         state.condition([&](unsigned other){
             return PortalFactor::update(state.law[other],e,map,line,[&](float z){
                 return trajectory(q,m,hint,a,e.at,other,z,move);
@@ -218,6 +222,8 @@ class RailFusion {
         base.other=m.departure.alternative();return base;
     }
 public:
+    RailFusion()=default;
+    explicit RailFusion(MotionNoise tuning):noise(tuning){}
     // The service-free case has measured position, velocity and rail geometry,
     // but no phase clock. Propagate their joint covariance before projecting
     // the same probability cells used for scheduled travel. Clip the support
@@ -234,7 +240,7 @@ public:
     }
     void reset(){built=cached=false;n=0;posterior.clear();}
     static void condition(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
-                          const RailRadio& rf,const RailPortals& map){
+                          const RailRadio& rf,const RailPortals& map,MotionNoise noise={}){
         auto a=measuredAnchor(tt,ride,live,now);
         auto& post=ride.joint;
         if(post.fix!=a.fix.utc)post.n=0;
@@ -259,7 +265,7 @@ public:
             auto x=post.get(key,m.departure.alternative());if(!x)return;
             for(;j<rf.count();++j){
                 auto& e=rf.event(j);
-                conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line());
+                conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line(),noise);
                 x->observed=true;x->lastRf=e.at;changed=true;
             }
         };
@@ -292,7 +298,7 @@ public:
         auto a=measuredAnchor(tt,ride,live,now);if(a.at!=anchorAt || a.fix.utc!=anchorUtc)return {};
         auto& m=modes[winner];PhasePosterior base;auto& state=conditional(ride,m,a,base);
         bool other=state.other>.5f;
-        auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law[other].median(),Motion(m,a,now+ms));
+        auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law[other].median(),Motion(m,a,now+ms,noise));
         if(ride.displayTrain().run<0)p.next=-1;
         return p;
     }
@@ -323,7 +329,7 @@ public:
         float best=-1,clock=0,v1=0,v2=0,stopped=0;
         uint32_t heldStation=0;
         for(unsigned j=0;j<n;++j){
-            auto& m=modes[j];auto q=tt.plan(m.key);Motion move(m,a,now);
+            auto& m=modes[j];auto q=tt.plan(m.key);Motion move(m,a,now,noise);
             PhasePosterior base;auto& state=conditional(ride,m,a,base);
             for(unsigned alt=0;alt<2;++alt){
                 float weight=m.weight*(alt?state.other:1-state.other);if(!(weight>0))continue;

@@ -72,13 +72,13 @@ struct MotionPosterior:MotionLaw {
 struct RailCovariance {
     float xx=0,xv=0,vv=1;
     static constexpr float Tau=45;
-    RailCovariance after(float seconds,float cruiseSigma)const{
+    RailCovariance after(float seconds,float cruiseSigma,float tau=Tau)const{
         if(!(seconds>0))return *this;
-        float z=seconds/Tau,u=-expm1f(-z),decay=1-u,travel=Tau*u,variance=cruiseSigma*cruiseSigma;
+        float z=seconds/tau,u=-expm1f(-z),decay=1-u,travel=tau*u,variance=cruiseSigma*cruiseSigma;
         // The difference is O(z^3). Avoid cancellation on sub-second updates.
         float noise=z<.05f?z*z*z*(2.f/3-z*(.5f-z*7.f/30)):2*z-2*u-u*u;
-        return {xx+2*travel*xv+travel*travel*vv+variance*Tau*Tau*noise,
-                decay*(xv+travel*vv)+variance*Tau*u*u,
+        return {xx+2*travel*xv+travel*travel*vv+variance*tau*tau*noise,
+                decay*(xv+travel*vv)+variance*tau*u*u,
                 decay*decay*vv+variance*u*(2-u)};
     }
 };

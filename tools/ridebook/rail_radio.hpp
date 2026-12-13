@@ -45,6 +45,7 @@ struct RadioSample {
         return powf(1+contrast*(cover-surface),weight);
     }
 };
+struct RadioNoise {float power=1,seconds=22;};
 class RailRadio {
     static constexpr unsigned Limit=48;
     RadioSample data[Limit]{};
@@ -58,7 +59,8 @@ public:
     const RadioSample& latest()const{return event(n-1);}
     bool available(uint32_t now)const{return live && now-latest().at<=6500;}
     void interrupt(){live=false;}
-    bool sample(uint32_t now,int line,unsigned groups,int listed,int seen,int good,int quality,int gl=0){
+    bool sample(uint32_t now,int line,unsigned groups,int listed,int seen,int good,int quality,int gl=0,
+                RadioNoise tuning={}){
         if(route!=line){route=line;n=head=0;live=false;}
         while(n && now-event(0).at>=300000){head=(head+1)%Limit;--n;}
         if(n && now-latest().at<4000)return false;
@@ -74,7 +76,7 @@ public:
         float contrast=.90f*tanhf(.5f*score);
         // Power likelihood for correlated reports from the same carriage.
         // A gap supplies time for decorrelation but no invented samples.
-        float weight=n?-expm1f(-float(now-latest().at)/22000.f):1;
+        float weight=tuning.power*(n?-expm1f(-float(now-latest().at)/(1000*tuning.seconds)):1);
         if(n==Limit){head=(head+1)%Limit;--n;}
         data[(head+n++)%Limit]={now,contrast,weight};
         live=true;return true;
