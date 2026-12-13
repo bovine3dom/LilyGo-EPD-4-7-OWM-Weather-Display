@@ -62,7 +62,7 @@ struct SheetInk {
     }
 };
 inline void scaleNorth(CardInk& c,const Page& p){
-    int bar=1;for(int n:{2,5,10,20,50,100,200,500,1000,2000,5000,10000,20000,50000,100000})if(n<=p.scale*77)bar=n;
+    int bar=1;for(int n:{2,5,10,20,50,100,200,500,1000,2000,5000,10000,20000,50000,100000,200000,500000})if(n<=p.scale*77)bar=n;
     int width=std::max(1,int(lroundf(bar/p.scale)));char label[16];
     if(bar>=1000)std::snprintf(label,sizeof(label),"%d km",bar/1000);else std::snprintf(label,sizeof(label),"%d m",bar);
     c.box(0,MapRows,540,1);c.box(8,StatusY+7,width,2);c.box(8,StatusY+3,2,9);c.box(7+width,StatusY+3,2,9);
@@ -124,7 +124,8 @@ template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Pa
         return true;
     };
     list([&](field::V a,unsigned kind,unsigned rank,const uint8_t* s,unsigned n){
-        if(out.names==64 || (kind<2 && ((country && (kind!=1 || rank<201)) ||
+        unsigned cityRank=p.scale>4500?238:p.scale>1800?222:201;
+        if(out.names==64 || (kind<2 && ((country && (kind!=1 || rank<cityRank)) ||
             (p.scale>22 && kind==1 && rank<163 && (!sparseTowns || out.names>=10)) || (!country && p.scale>=12 && out.names>=23))))return;
         auto uv=p.pixel(a);if(uv.x<4 || uv.x>535 || uv.y<4 || uv.y>safe-4)return;
         for(unsigned i=0;i<out.names;++i)if(lengths[i]==n && !memcmp(shown[i],s,n))return;

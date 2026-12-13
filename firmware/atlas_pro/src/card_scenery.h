@@ -33,12 +33,12 @@ class CardScenery {
         float m=(b.x-a.x)/dy;for(int y=lo;y<hi;++y){int x=std::max(0,int(ceilf(a.x+(y+.5f-a.y)*m-.5f)));if(x<540)fill.get()[y*Stride+x/8]^=1<<(x%8);}}
 public:
     unsigned tiles=0,bytes=0;
-    template<class Ink> bool prepare(MapBytes file,const Page& p){
+    template<class Ink> bool prepare(MapBytes file,const Page& p,bool continental=false){
         ready=false;count=edges=bytes=tiles=0;std::fill_n(used,4,0u);
         alignas(4) uint8_t idx[512];if(file.len>(1u<<30) || !file.get(0,idx,512) || memcmp(idx,"ESC1",4) || val<uint16_t>(idx+4)!=1 || val<uint16_t>(idx+6)!=3 ||
             val<uint32_t>(idx+8)!=file.len || val<uint32_t>(idx+16)!=0x43484731 || mapCrc(idx,508)!=val<uint32_t>(idx+508))return false;
         unsigned tag=val<uint32_t>(idx+508),start=val<uint32_t>(idx+12),next=1,level=p.scale<48?0:p.scale<200?1:2;
-        if(!std::isfinite(p.scale) || !std::isfinite(p.ux) || !std::isfinite(p.uy) || p.scale<=0 || p.scale>850 || fabsf(p.ux*p.ux+p.uy*p.uy-1)>.001f)return false;
+        if(!std::isfinite(p.scale) || !std::isfinite(p.ux) || !std::isfinite(p.uy) || p.scale<=0 || p.scale>(continental?12000:850) || fabsf(p.ux*p.ux+p.uy*p.uy-1)>.001f)return false;
         for(int i=0;i<3;i++){auto r=idx+20+12*i;int x=val<int16_t>(r),y=val<int16_t>(r+2),nx=val<uint16_t>(r+4),ny=val<uint16_t>(r+6);
             if(!nx || !ny || nx>512 || ny>512 || abs(x)>512 || abs(y)>512 || val<uint32_t>(r+8)!=next)return false;
             next+=(nx*ny+40)/41;}
@@ -47,7 +47,7 @@ public:
         unsigned off=val<uint32_t>(r+8),page=0;float rx=p.scale*(270*fabsf(p.uy)+MapRows*.5f*fabsf(p.ux)),ry=p.scale*(270*fabsf(p.ux)+MapRows*.5f*fabsf(p.uy));
         int w=std::max(x0,int(floorf((p.x-rx)/step))),e=std::min(x0+nx-1,int(floorf((p.x+rx)/step)));
         int s=std::max(y0,int(floorf((p.y-ry)/step))),n=std::min(y0+ny-1,int(floorf((p.y+ry)/step)));
-        if(e<w || n<s || (e-w+1)*(n-s+1)>128)return false;
+        if(e<w || n<s || (e-w+1)*(n-s+1)>(continental?512:128))return false;
         if(!names)names.reset((Name*)ps_malloc(Group*4*sizeof(Name)));
         if(!fill)fill.reset((uint8_t*)ps_malloc(MapRows*Stride));
         if(!stroke)stroke.reset((uint8_t*)ps_malloc(field::Plane));

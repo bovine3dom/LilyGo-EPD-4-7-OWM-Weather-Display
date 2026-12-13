@@ -98,7 +98,9 @@ public:
         constexpr unsigned MaxEdges=36000; // 864 kB of source records before page rounding.
         auto status=p.scale<125?reader->detail(rd,view,MaxEdges,line):r::Result::TooWide;
         if(status==r::Result::TooWide){
-            level=p.scale<card::RailSketch::CoarseScale?0:1;
+            level=card::RailSketch::gridLevel(p.scale);
+            // A continental camera can extend beyond the chart's latitude domain.
+            view.s=std::max(view.s,-8500000);view.n=std::min(view.n,8500000);
             card::RailSketch s;
             if(s.begin(view,level)){
                 status=reader->overview(rd,view,level,s.Cols*s.Rows,[&](Box b,const uint8_t* bits){s.put(b,bits);++emitted;});

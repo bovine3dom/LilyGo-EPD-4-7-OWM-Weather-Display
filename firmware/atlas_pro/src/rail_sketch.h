@@ -59,7 +59,11 @@ public:
     // The 540 x 920 camera spans at most 1,067 pixels on either grid axis.
     // Up to 350 m/px each patch covers 6.2 x 9.1 km. The next level is 4x wider.
     static constexpr int Cols=64,Rows=44;
-    static constexpr float CoarseScale=350;
+    static int gridLevel(float scale){
+        int level=0;
+        for(float step=350;level+1<int(field::tiles::Levels) && scale>=step;step*=4)++level;
+        return level;
+    }
     bool begin(Box view,unsigned level){
         namespace t=field::tiles;
         if(!t::valid(view) || level>=t::Levels)return false;

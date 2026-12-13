@@ -21,6 +21,15 @@ inline Page followPage(field::Pose p,field::V ahead,bool terrain,const Page* pri
 struct ChartBounds {
     float west=-340000,south=-445000,east=215000,north=150000;
     bool contains(field::V p)const{return p.x>=west && p.x<=east && p.y>=south && p.y<=north;}
+    // Align the long side of the atlas with the long side of the panel.
+    Page overview()const{
+        float w=east-west,h=north-south;
+        bool wide=w>h;
+        float scale=std::max(std::min(w,h)/512,std::max(w,h)/840);
+        return {int32_t(lroundf((west+east)*.5f)),int32_t(lroundf((south+north)*.5f)),
+            scale,wide?1.f:0.f,wide?0.f:1.f,0,0,0,0};
+    }
+    float maxScale()const{return std::clamp(std::max(east-west,north-south)/512,850.f,12000.f);}
 };
 class MapGesture {
     Contacts start{};Page initial{};bool moved=false;
@@ -44,7 +53,7 @@ public:
             if(old>=14 && now>=14){
                 float co=(dx0*dx+dy0*dy)/(old*now),si=(dx0*dy-dy0*dx)/(old*now);
                 ux=initial.ux*co-initial.uy*si;uy=initial.uy*co+initial.ux*si;
-                scale=std::clamp(initial.scale*old/now,.85f,850.f);
+                scale=std::clamp(initial.scale*old/now,.85f,bounds.maxScale());
                 changed|=fabsf(old-now)>=5 || fabsf(si)>.035f;
             }
         }

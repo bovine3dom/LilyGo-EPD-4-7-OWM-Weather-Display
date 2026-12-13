@@ -24,9 +24,9 @@ struct ScrollSheet {
         float zoom=camera.scale/page.scale;
         float co=zoom*(camera.ux*page.ux+camera.uy*page.uy);
         float si=zoom*(camera.ux*page.uy-camera.uy*page.ux);
-        // The largest permitted scale ratio is 1000. Rebase at each
-        // column to keep all inner-loop coordinates in signed 32 bits.
-        if(!(zoom>0 && zoom<=1001))return false;
+        // Once the whole source fits in one pixel, keep the target clear.
+        if(!(zoom>0))return false;
+        if(zoom>1001)return true;
         constexpr int unit=2048;
         int dx=int(lroundf(-si*unit)),dy=int(lroundf(co*unit));
         int bottom=Locate.y+Locate.h;

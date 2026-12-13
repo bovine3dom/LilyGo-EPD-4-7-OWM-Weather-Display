@@ -1159,6 +1159,9 @@ void show(uint32_t now){
     if(manual){
         reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=100);
         if(reframe || redraw)camera=manualPage;
+    }else if(sdOnly && view==View::Overview && sdTerrain.known){
+        camera=sdTerrain.bounds.overview();
+        reframe|=camera.scale!=displayed.scale || camera.x!=displayed.x || camera.y!=displayed.y;
     }else if(!lowPower && ((timedPath() && !waiting) || (hasFix && sawCentre && (sdOnly || europeanTrack() || timedPath())))){
         auto at=waiting?receiverCentre:p.p;auto uv=camera.pixel(at);
         if(redraw || reframe || waiting!=printedWaiting || uv.x<82 || uv.x>458 || uv.y<240 || uv.y>814){

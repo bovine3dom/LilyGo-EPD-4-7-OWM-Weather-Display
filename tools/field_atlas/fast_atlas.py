@@ -83,6 +83,81 @@ def keys(packed):
     return struct.pack('<I', len(raw)) + raw + directory + b''.join(postings)
 
 
+def wide_map(raw):
+    """Reuse the checked ESC1 reader for a small-scale coastline and city layer."""
+    from shapely.geometry import LineString
+    from mapterhorn_grid import EUROPE, LON0, LAT0, MX, MY
+    bounds = [[round((u-origin)*d/16) for u in ends] for origin,d,ends in
+              ((LON0,MX,EUROPE[::2]), (LAT0,MY,EUROPE[1::2]))]
+    if raw[:4] != b'ESC1':
+        raise ValueError('Scenery header')
+    x0, y0, nx, ny, first = struct.unpack_from('<hhHHI', raw, 44)
+    pages = 3 + (nx*ny+40)//41
+    data = bytearray(pages*512)
+    # This layer uses only level 2. Keep the two reserved directory pages.
+    for i in range(2):
+        struct.pack_into('<hhHHI', data, 20+i*12, 0, 0, 1, 1, i+1)
+    struct.pack_into('<hhHHI', data, 44, x0, y0, nx, ny, 3)
+    for k in range(nx*ny):
+        pos, size, crc = struct.unpack_from('<III', raw, 512*(first+k//41)+12+12*(k%41))
+        if not size:
+            continue
+        if zlib.crc32(raw[pos:pos+size]) != crc:
+            raise ValueError('Scenery tile')
+        stop = pos+size
+        tile = (x0 + k%nx, y0 + k//nx)
+        paths, names = struct.unpack_from('<HH', raw, pos)
+        pos += 5
+        coast, cities = [], []
+        for _ in range(paths):
+            river, n = struct.unpack_from('<BH', raw, pos)
+            pos += 3
+            pts = list(struct.iter_unpack('<HH', raw[pos:pos+n*4]))
+            pos += n*4
+            if river:
+                continue
+            def emit(line):
+                if len(line)<2:
+                    return
+                simple = LineString(line).simplify(110, preserve_topology=False)
+                if simple.length >= 360:
+                    coast.append(simple.coords)
+            # Tile cuts close the water polygons. Remove them before simplification.
+            line = [pts[0]]
+            for a, b in zip(pts, pts[1:]):
+                if any(u == v and (u in (0, 16384) or tile[j]*16384+u in bounds[j])
+                       for j, (u, v) in enumerate(zip(a, b))):
+                    emit(line)
+                    line = []
+                line.append(b)
+            emit(line)
+        for _ in range(names):
+            n = 9+raw[pos+8]
+            if raw[pos+4] == 1 and raw[pos+5] >= 201:
+                cities.append(raw[pos:pos+n])
+            pos += n
+        if pos != stop:
+            raise ValueError('Scenery layout')
+        if not coast and not cities:
+            continue
+        body = bytearray(struct.pack('<HHB', len(coast), len(cities), 0))
+        for line in coast:
+            body.extend(struct.pack('<BH', 1, len(line)))
+            for x, y in line:
+                body.extend(struct.pack('<HH', int(x), int(y)))
+        body.extend(b''.join(cities))
+        struct.pack_into('<III', data, 512*(3+k//41)+12+12*(k%41), len(data), len(body), zlib.crc32(body))
+        data.extend(body)
+    struct.pack_into('<4sHHIII', data, 0, b'ESC1', 1, 3, len(data), pages*512, 0x43484731)
+    tag = zlib.crc32(data[:508])
+    struct.pack_into('<I', data, 508, tag)
+    for page in range(1, pages):
+        pos = 512*page
+        struct.pack_into('<4sII', data, pos, b'ESI2', page, tag)
+        struct.pack_into('<I', data, pos+508, zlib.crc32(data[pos:pos+508]))
+    return data
+
+
 def build(root):
     editions = card.editions(root)
     if not editions:
@@ -99,6 +174,7 @@ def build(root):
         output.extend(data)
         print(f'{tag.decode()}: {len(data):,} bytes')
     include(b'KEY1', 'ride-keyboard', keys)
+    include(b'SEA1', 'europe-scenery', wide_map)
     return output
 
 

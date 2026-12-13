@@ -1178,6 +1178,22 @@ static void zoomPages(){
     std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
     const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
     for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    auto all=atlas.bounds.overview();
+    assert(all.scale>8000 && all.scale<atlas.bounds.maxScale());
+    for(float x:{atlas.bounds.west,atlas.bounds.east})for(float y:{atlas.bounds.south,atlas.bounds.north}){
+        auto uv=all.pixel({x,y});
+        assert(uv.x>=12 && uv.x<=528 && uv.y>=34 && uv.y<MapRows-TripRows);
+    }
+    for(float scale:{all.scale,atlas.bounds.maxScale(),5600.f,1399.f,851.f}){
+        Page page=all;page.scale=scale;
+        if(scale!=all.scale){page.ux=.6f;page.uy=.8f;}
+        if(scale==atlas.bounds.maxScale()){page.ux=0;page.uy=1;}
+        atlas.beginFrame();auto stats=atlas.draw(dem,ink,page,false);end();
+        assert(stats.lines);
+        if(quickAtlas.len && scale==all.scale)assert(stats.water && stats.names);
+        printf("Wide %.1f m/px: %u patches, %u names, %u coast edges\n",scale,stats.lines,stats.names,stats.water);
+        preview::save(fb.data(),output,"europe-"+std::to_string(int(scale)));
+    }
     for(unsigned i=0;i<6;++i){
         Page p{};assert(binding::previewZoom(p,i));atlas.beginFrame();auto stats=atlas.draw(dem,ink,p,true);end();
         assert(stats.lines && stats.names);preview::save(fb.data(),output,"zoom-"+std::to_string(i));

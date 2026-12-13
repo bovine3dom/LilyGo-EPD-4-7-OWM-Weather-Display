@@ -2,6 +2,7 @@
 #pragma once
 #include "card_probe.h"
 #include "card_schedule.h"
+#include "fast_atlas.h"
 #include "regional_relief.h"
 #include "card_tracks.h"
 #include "atlas_cache.h"
@@ -135,6 +136,10 @@ public:
     }
     CardScenery* scenery(const Page& p){
         if(!known || !refs.scenery.bytes || failed || ioMs>=3500)return nullptr;
+        if(p.scale>850){
+            auto part=quickLayer("SEA1",refs.scenery);
+            return part.p && overlay.prepare<SheetInk>({part.p,part.len},p,true)?&overlay:nullptr;
+        }
         sceneryLimit=std::min(3500u,ioMs+1300u);
         auto f=file(5,refs.scenery);
         f.reader=[](const void* ctx,size_t at,void* out,size_t n){auto& m=*((Cursor*)ctx)->card;return m.ioMs<m.sceneryLimit && get(ctx,at,out,n);};
