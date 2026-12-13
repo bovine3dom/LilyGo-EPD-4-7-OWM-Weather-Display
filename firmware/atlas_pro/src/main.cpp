@@ -666,6 +666,12 @@ void junctionReport(uint32_t now){
     for(unsigned j=0;j<std::min(32u,picker.list.total);++j){auto r=picker.row(j);Serial.printf("CHOICE %u line=%d %s rank=%d to=%s\n",j,r->train.line,r->name,r->rank,r->route.to.name);}
 }
 #include "boarding_device.inc"
+bool pickCardTrain(unsigned i,uint32_t now){
+    bool wasPinned=cardRide->manual;
+    if(!cardRide->select(i))return false;
+    if(wasPinned!=cardRide->manual)flightEvent(now,4);
+    return true;
+}
 void apply(badge::Act action,uint32_t now){
     if(action==badge::Act::PowerOff){powerOff();return;}
     changedView();
@@ -678,7 +684,7 @@ void apply(badge::Act action,uint32_t now){
         if(nav.sheet%3==2)selectView(View::Menu);else startTrial(nav.sheet%3==1);
     }else if(action==badge::Act::Save)splitTrip(now);
     else if(action==badge::Act::ListTrains){pickerParent=View::Trip;scanTrains(now,nav.sheet,true);}
-    else if(action==badge::Act::PickTrain && cardPicker){if(cardRide->select(nav.sheet))selectView(pickerParent);}
+    else if(action==badge::Act::PickTrain && cardPicker){if(pickCardTrain(nav.sheet,now))selectView(pickerParent);}
     else if(action==badge::Act::PickTrain && picker.select(nav.sheet,[&](badge::NamedTrain k){if(adoptTrain(k,now,true))return true;scanTrains(now,nav.sheet,true);return false;})){
         probe.report(now);selectView(pickerParent);
     }
@@ -705,7 +711,7 @@ void pickDisplayed(unsigned i,uint32_t now){
     if(!i){selectView(pickerParent);return;}
     if(visibleCardPicker || cardPicker){
         if(visibleCardPicker && cardPicker && visibleEdition==pickerEdition && cardRide){
-            if(cardRide->select(i))selectView(pickerParent);
+            if(pickCardTrain(i,now))selectView(pickerParent);
             else{nav.sheet=0;redraw=false;cardPageAt=now;}
         }
         return;

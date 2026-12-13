@@ -215,6 +215,19 @@ class Sidecar(unittest.TestCase):
         self.assertFalse(forecast_by_age(choose + bytes(ROW.size) + marker(110), fixes))
         self.assertFalse(forecast_by_age(choose + marker(110, boot=4), fixes))
 
+    def test_card_selection_keeps_whole_key_and_observation_age(self):
+        # The station was entered 70 s before the service selection.
+        key = dict(line=-3, station=65536+52, run=52, date=24)
+        pick = slot(100, 4, flags=17, measured_chain_or_unused_m=1, age_ms=70000, **key)
+        row = dict(key, flags=33, x_m=3, y_m=-4, spread_m=500, age_ms=2**32-1)
+        fixes = {1000*t+500: dict(lon=9., lat=47.1, accuracyM=10) for t in (110, 115, 120)}
+        wrong = slot(115, **dict(row, station=52))
+        newer = slot(120, **dict(row, age_ms=30000))
+        report = forecast_by_age(pick + slot(110, **row) + wrong + newer, fixes)
+        self.assertEqual(report['since_here']['running']['1 to <5 min']['separation_grid_m']['n'], 1)
+        self.assertEqual(report['since_fix']['running']['<1 min']['separation_grid_m']['n'], 1)
+        self.assertEqual(set(report), {'since_here', 'since_fix'})
+
     def test_boundaries_and_wrap(self):
         a, b = slot(100), slot(110)
         for data in (a + slot(110, quality=-1), a + slot(110, boot=2), a + slot(110, utc=0),

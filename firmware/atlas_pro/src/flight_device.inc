@@ -17,26 +17,44 @@ int16_t speed10(float v){return std::isfinite(v) && v>=0?int16_t(std::min(32767L
 badge::FlightRow flightBase(uint32_t now,uint8_t kind,uint32_t tod=UINT32_MAX){badge::FlightRow r;r.boot=bootId;r.ms=now;r.kind=kind;r.view=uint8_t(view);r.line=regions.active();
     auto k=trip.displayTrain();r.run=k.run<0?65535:k.run;r.date=k.date;r.candidates=trip.service.candidates;r.station=trip.place.id;
     r.flags=(trip.selected.run>=0?1:0)|(trip.service.confirmed?2:0)|(seat.atStation()?8:0);
+    if(europeanTimes() && (kind==1 || kind==2 || kind==4 || kind==11 || kind==18)){
+        auto& j=*cardRide;auto& m=j.choice.match.at;
+        bool selected=j.page.n && j.page.table<8 && (j.manual || j.page.total==1);
+        // The planet table has more than 65535 runs. Keep its full key
+        // in the station word of these records, including platform waits.
+        r.line=selected?-3-int(j.page.table):-1;r.station=selected?m.key.run:0;
+        r.run=selected?uint16_t(m.key.run):65535;r.date=selected?m.key.day:0;
+        r.candidates=std::min(j.page.total,65535u);r.flags=j.manual?1:selected?2:0;
+    }
     auto rf=sky.sample(kind==1?nmea.radioAt(now,tod):now);r.quality=rf.quality;r.groups=rf.systems;r.listed=rf.listed<0?255:rf.listed;r.signal=rf.signal;r.good=rf.over25;r.used=rf.used;r.fourth=rf.fourth;
     if(kind==2)r.tod=rf.split();
     return r;}
 void flightAdd(badge::FlightRow r){if(!rideMedia.add(r))Serial.printf("RIDELOG stopped rows=%u\n",flight.next);}
 void flightEvent(uint32_t now,uint8_t kind){if(!rideMedia.room() || replay.active())return;auto r=flightBase(now,kind);
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
+    if(kind==4 && (r.flags&1)){
+        auto& ride=timedPath()?cardRide->passage.active().trip:trip;
+        if(ride.fromCall() && ride.hint.observed && r.utc>=ride.hint.observed){
+            r.flags|=16;r.chain=int(ride.hint.relation);r.delay=ride.hint.lag;
+            r.age=1000u*(r.utc-ride.hint.observed);
+        }
+    }
     if(kind==3){auto desc=esp_ota_get_app_description();if(desc){memcpy(&r.x,desc->app_elf_sha256,4);memcpy(&r.y,desc->app_elf_sha256+4,4);}}
     flightAdd(r);}
 badge::FlightEnergy verifyReturn;
 void flightVerify(const badge::NavFix& fix,uint32_t now,field::V raw){
     if(replay.active() || lowPower || verifyReturn.pending || !rideMedia.room(2,badge::RawFlight::Reserve))return;
-    if(hasFix?(now-lastFix<10000 || int32_t(now-lastFix)<0):!trip.fromCall())return;
+    auto b=timedPath()?&cardRide->passage.active():nullptr;
+    auto& ride=b?b->trip:trip;auto& fixOrigin=b?b->anchor:anchor;
+    if(hasFix?(now-lastFix<10000 || int32_t(now-lastFix)<0):!ride.fromCall())return;
     uint32_t begin=micros();
     auto r=flightBase(now,18);
     r.age=hasFix?now-lastFix:UINT32_MAX;r.utc=fix.unixSeconds;
     // A buffered epoch can predate a terrain update or a rider input.
     // Count such returns as unavailable. Future evidence would leak in.
-    bool later=(trip.joint.at && int32_t(now-trip.joint.at)<0) ||
-        (trip.fromCall() && int32_t(now-trip.hint.at)<0) ||
-        (anchor.fix.utc && int32_t(now-anchor.at)<=0);
+    bool later=(ride.joint.at && int32_t(now-ride.joint.at)<0) ||
+        (ride.fromCall() && int32_t(now-ride.hint.at)<0) ||
+        (fixOrigin.fix.utc && int32_t(now-fixOrigin.at)<=0);
     verifyReturn.start(r,later?MapEstimate{}:positionAt(now),raw,fix.sigma,[&](float s){
         return linePose(r.line,s,1,0,field::Coasting).p;
     });
@@ -57,7 +75,7 @@ void flightVerifyTick(){
 void flightFix(const badge::RideReading& obs){
     bool checking=trip.meter.checking_departure(obs.kmh);
     if(!rideMedia.room() || replay.active() || (logGpsAt && obs.tick-logGpsAt<2500 && !checking && !rxProbe.survey.wantReference(obs.tick)))return;
-    logGpsAt=obs.tick;auto r=flightBase(obs.tick,1,obs.tod);r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
+    logGpsAt=obs.tick;auto r=flightBase(obs.tick,1,obs.tod);if(!europeanTimes())r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
     r.speed=speed10(obs.kmh/3.6f);r.sigma=std::clamp(int(lroundf(obs.sigma)),0,255);if(field::norm(obs.course)>.8f)r.course=(int(lroundf(atan2f(obs.course.x,obs.course.y)*180/PI))+360)%360;
     if(obs.loc.s>=0)r.chain=lroundf(obs.loc.s);if(obs.aligned)r.flags|=16;if(checking)r.flags|=32;
     // Forecast against the ride evidence BEFORE this receiver epoch enters the recorder.

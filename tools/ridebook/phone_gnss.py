@@ -188,6 +188,9 @@ def forecast_by_age(data, fixes, windows=()):
     times = sorted(t for t, f in fixes.items() if not excluded(windows, t) and 0 < f.get('accuracyM', 0) <= 25)
     if not times:
         return {}
+    def service(row):
+        return row.line, row.station if row.line <= -3 else row.run, row.date
+
     picked = None
     samples = defaultdict(list)
     used, seen = set(), set()
@@ -208,10 +211,16 @@ def forecast_by_age(data, fixes, windows=()):
         if excluded(windows, t):
             continue
         age, source = r.age_ms, 'since_fix'
-        if picked and (r.flags & 1) and (picked.line, picked.run, picked.date) == (r.line, r.run, r.date):
+        if picked and (r.flags & 1) and service(picked) == service(r):
             dt = elapsed(picked, r)
-            if dt <= age and abs(dt - 1000*(r.utc - picked.utc)) <= 2000:
-                age, source = dt, 'since_pick'
+            if abs(dt - 1000*(r.utc - picked.utc)) <= 2000:
+                button = picked.measured_chain_or_unused_m
+                name = 'since_pick'
+                if picked.flags & 16 and 0 <= button <= 2:
+                    dt += picked.age_ms
+                    name = ('since_previous', 'since_here', 'since_next')[button]
+                if dt <= age:
+                    age, source = dt, name
         if age == U32:
             continue
         stamp = nearest(times, t)
