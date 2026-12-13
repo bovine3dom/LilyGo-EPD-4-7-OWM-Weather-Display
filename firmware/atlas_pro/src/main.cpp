@@ -726,7 +726,8 @@ void apply(badge::Act action,uint32_t now){
 void mapInput(const badge::Contacts& contacts){
     if(!contacts.n){if(chartGesture.moving())manualDirty=true;chartGesture.end();touchMap=false;return;}
     if(splash || !badge::mapView(view) || !(sdOnly?sdTerrain.known:swiss.ready()) || current<0)return;
-    if(!touchMap){scrollSheet.forget();touchMap=true;}
+    // A second pinch can start before the first release redraw. Keep its original source.
+    touchMap=true;
     bool manual=detached && manualView==view;auto camera=manual?manualPage:displayed;badge::Page moved;
     if(chartGesture.update(contacts,camera,moved,sdTerrain.bounds)){
         if(view==View::Endurance)selectView(View::Terrain);
@@ -806,7 +807,8 @@ void input(uint32_t now){
     if(boot.sample(digitalRead(0)==LOW,now)){if(view==View::Endurance)selectView(View::Terrain);else sleepNow();return;}
     if(touchInput(now) || ui.waiting())return;
     if(nav.timeout(now))changedView();
-    while(Serial.available())switch(Serial.read()){
+    int command;
+    while(Serial.available())switch(command=Serial.read()){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'u':if(!testOwns)selectView(View::Evidence);break;
         case 'U':if(!testOwns){toggleDensity();selectView(nav.lastMap);}break;
@@ -832,13 +834,18 @@ void input(uint32_t now){
         case 'j':badge::exportRides();break;
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
-        case 'A':
+        case 'Z':
+        case 'A':{
+            static unsigned zoomCheck=0;
             if(!ready || testOwns || ecoActive || bench.phase!=badge::Bench::Idle || lowPower || !rail ||
                tripped || receiverBusy() || replay.active() || ui.occupied() || h752::supply(battery)!=h752::Supply::Usb){
                 Serial.println("SDCHECK busy");break;}
             ui.load(true);redraw=true;
-            if(previewAtlas(manualPage)){selectView(View::Rail);manualView=view;detached=manualDirty=true;}
-            break;
+            if(command=='Z'?previewZoom(manualPage,zoomCheck):previewAtlas(manualPage)){
+                if(command=='Z')++zoomCheck;
+                selectView(View::Rail);manualView=view;detached=manualDirty=true;
+            }
+            break;}
         case 'l':if(ready && !testOwns)flightStatus(false);break;
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
         case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
@@ -1194,9 +1201,9 @@ void show(uint32_t now){
             sdTerrain.finish(relief);printedWaiting=waiting;printedRide=cardRevision;inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
             if(fast){
                 int rows=badge::MapRows-(extra?badge::TripRows:0);
-                if(sdOnly)scrollSheet.transform(base,camera,rows);
+                if(sdOnly)sdTerrain.preview(scrollSheet,ink,camera,rows);
                 else scrollSheet.translate(base,camera,rows);
-            }
+            }else scrollSheet.forget();
             if(!manual || !chartGesture.moving())
                 Serial.printf("MAP mode=%s scale=%.2f edges=%u labels=%u summits=%u water=%u contours=%u dem_tiles=%u draw_ms=%lu\n",manual?"browse":"follow",camera.scale,stats.lines,stats.names,stats.summits,stats.water,stats.contours,stats.tiles,(unsigned long)(millis()-started));
             displayed=camera;vectorAt=millis();manualDirty=false;if(!manual || !vectorBase)vectorTarget=10000+(vectorTarget+1)%10000;

@@ -89,6 +89,16 @@ bool previewAtlas(badge::Page& page){
     if(!opened || !sdTerrain.known || !sdTerrain.bounds.contains(centre))return false;
     page={int32_t(lroundf(centre.x)),int32_t(lroundf(centre.y)),3,0,1,0,0,0,0};return true;
 }
+// USB zoom check: reproduce dense stations and the two overview grids.
+bool previewZoom(badge::Page& page,unsigned i){
+    struct Sample {double lon,lat;float scale;};
+    constexpr Sample samples[]={{8.54,47.378,1.6f},{-.12613,51.5314,12},{-.12613,51.5314,56.77f},
+                               {-.12613,51.5314,184},{8.54,47.378,515},{8.65,50.11,850}};
+    auto& at=samples[i%(sizeof(samples)/sizeof(*samples))];
+    auto c=book.project(at.lon,at.lat);
+    if(!sdTerrain.known || !sdTerrain.bounds.contains(c))return false;
+    page={int32_t(lroundf(c.x)),int32_t(lroundf(c.y)),at.scale,.6f,.8f,0,0,0,0};return true;
+}
 void cardWork(uint32_t now){
     if((!hasFix && !(cardRide && cardRide->manual)) || touchMap || ui.occupied())return;
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(now);

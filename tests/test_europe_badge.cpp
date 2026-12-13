@@ -81,7 +81,18 @@ static void railZoom(){
             Page page{int32_t(centre.x),int32_t(centre.y),scale,up.x,up.y,0,0,0,0};
             atlas.beginFrame();assert(atlas.open(dem));auto track=atlas.trackFile();
             auto rd=[&](uint32_t pg,uint8_t* out){return track.get(4096*pg,out,4096);};
-            ink.clear();assert(rails.draw(ink,page,track.len,rd));
+            ink.clear();assert(rails.draw(ink,page,track.len,rd,true) && rails.strokes());
+            if(scale==5.43f){
+                // Pinch, turn, then pinch again before the release redraw. All samples
+                // for this smaller viewport are already in the first vector layer.
+                ScrollSheet sheet;sheet.capture(fb.data(),page,MapRows,false);
+                auto q=page;q.scale*=1.5f;ink.clear();assert(rails.preview(sheet,ink,q,MapRows));
+                sheet.capture(fb.data(),q,MapRows,true);q.scale=page.scale*.5f;q.ux=0;q.uy=1;
+                auto bytes=atlas.readBytes;ink.clear();assert(rails.preview(sheet,ink,q,MapRows));
+                assert(atlas.readBytes==bytes);
+                auto pinch=fb;CardTracks fresh;ink.clear();assert(fresh.draw(ink,q,track.len,rd) && fresh.level==-1);
+                SheetInk{ink}.locator();assert(fb==pinch);free(sheet.saved);
+            }
             if(scale<=12)assert(rails.level==-1);
             if(scale>=184)assert(rails.level==(scale<350?0:1));
             unsigned pixels=0;for(auto b:fb)pixels+=__builtin_popcount(b);
@@ -89,7 +100,7 @@ static void railZoom(){
             if(scale==12 || scale==850){
                 std::fill(fb.begin(),fb.end(),0x55);auto before=fb;unsigned fail=rails.pages-1;
                 auto interrupted=[&](uint32_t pg,uint8_t* out){return fail-- && rd(pg,out);};
-                assert(!rails.draw(ink,page,track.len,interrupted) && before==fb);
+                assert(!rails.draw(ink,page,track.len,interrupted,true) && before==fb && !rails.strokes());
             }
             end();
         }
@@ -1144,6 +1155,18 @@ static void cache(){
     r.hash[2]='z';assert(!c.get(r,0,mem.data(),60002,[](){return false;}));
     assert(!c.get(r,1,mem.data(),60002,[](){return true;}));
 }
+static void zoomPages(){
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    for(unsigned i=0;i<6;++i){
+        Page p{};assert(binding::previewZoom(p,i));atlas.beginFrame();auto stats=atlas.draw(dem,ink,p,true);end();
+        assert(stats.lines && stats.names);preview::save(fb.data(),output,"zoom-"+std::to_string(i));
+        ScrollSheet sheet;sheet.capture(fb.data(),p,MapRows,true);Page q=p;q.scale*=.5f;
+        auto starts=mounts;ink.clear();assert(atlas.preview(sheet,ink,q,MapRows) && mounts==starts);
+        preview::save(fb.data(),output,"pinch-"+std::to_string(i));free(sheet.saved);
+    }
+}
 int main(int argc,char** argv){
     RouteOdds odds;odds.start(.6f);
     for(int i=1;i<=180;++i)odds.observe(i,18,4,9);
@@ -1163,7 +1186,7 @@ int main(int argc,char** argv){
     assert(binding::previewAtlas(preview) && mounts==warm);
     if(!strcmp(atlas.rideFiles().refs->times[0].hash,
                "39adfcd75f037db895857dc6eee0b1263a1e56765387c5995831797da5083d9c"))feed=december;
-    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();supplements();platforms();railZoom();
+    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();supplements();platforms();railZoom();zoomPages();
     absent=true;atlas.beginFrame();assert(atlas.open(dem));
     assert(!lookup.begin(atlas.rideFiles()) || lookup.near({5153100,-12600,stamp(12,5,feed.ukDay)})==sd::Status::Invalid);
     end();assert(!atlas.known && !atlas.timetableId());

@@ -16,9 +16,10 @@ struct ScrollSheet {
     // Pinch and rotate the captured map without starting an SD session.
     // Inverse mapping keeps the target pixel grid full. The release redraw
     // replaces the preview with upright labels and the correct tile level.
-    bool transform(uint8_t* to,const Page& camera,int height)const{
+    bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
         if(!saved || !rows || height<=0 || height>MapRows || !(page.scale>0))return false;
-        if(translate(to,camera,height))return true;
+        if(!terrain && translate(to,camera,height))return true;
+        auto source=terrain?terrain:saved;
         auto at=page.pixel({float(camera.x),float(camera.y)});
         float zoom=camera.scale/page.scale;
         float co=zoom*(camera.ux*page.ux+camera.uy*page.uy);
@@ -41,9 +42,9 @@ struct ScrollSheet {
             for(int y=start;y<height;++y,a+=dx,b+=dy){
                 if(unsigned(a)>=540*unit || unsigned(b)>=unsigned(rows*unit))continue;
                 int sx=a/unit,sy=b/unit;
-                if((sx<129 && sy<32) || (locator && sy<bottom && sx>=Locate.x && sx<Locate.x+Locate.w))continue;
+                if(!terrain && ((sx<129 && sy<32) || (locator && sy<bottom && sx>=Locate.x && sx<Locate.x+Locate.w)))continue;
                 uint8_t mask=uint8_t(128>>(y%8));
-                if(saved[(539-sx)*field::Stride+sy/8]&(128>>(sy%8)))col[y/8]|=mask;
+                if(source[(539-sx)*field::Stride+sy/8]&(128>>(sy%8)))col[y/8]|=mask;
                 else col[y/8]&=~mask;
             }
         }

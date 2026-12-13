@@ -136,16 +136,21 @@ public:
         Serial.printf("SDSCENERY tiles=%u bytes=%u complete=%u\n",overlay.tiles,overlay.bytes,unsigned(ok));return ok?&overlay:nullptr;
     }
     MapBytes trackFile(){return known && refs.track.bytes?file(6,refs.track):MapBytes{};}
-    unsigned paintRails(CardInk& ink,const Page& p){
+    bool preview(const ScrollSheet& sheet,CardInk& ink,const Page& p,int rows)const{
+        return rails.preview(sheet,ink,p,rows);
+    }
+    unsigned paintRails(CardInk& ink,const Page& p,bool capture=false){
         if(!known || !refs.track.bytes || failed || ioMs>=4500)return 0;
         auto f=trackFile();auto rd=[&](uint32_t page,uint8_t* out){return page<f.len/4096 && f.get(page*4096,out,4096);};
-        unsigned n=rails.draw(ink,p,f.len,rd);
-        Serial.printf("SDTRACK level=%d pages=%u records=%u\n",rails.level,rails.pages,n);return n;
+        unsigned n=rails.draw(ink,p,f.len,rd,capture);
+        Serial.printf("SDTRACK level=%d pages=%u records=%u strokes=%u crc=%08x\n",
+            rails.level,rails.pages,n,rails.strokes(),n?unsigned(rails.checksum()):0);return n;
     }
     // All layers belong to one card edition, including at a former field site.
     SheetStats draw(Terrain& dem,CardInk& c,const Page& p,bool detached,const ServiceLabels& service={},bool fast=false){
         c.clear();SheetInk ink{c};SheetStats out{};
         CardScenery* overlay=nullptr;
+        if(!fast)rails.forget();
         if(!fast && !dem.core.count() && !dem.detail.count() && open(dem)){
             if(p.scale<=85){
                 float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux));
@@ -154,7 +159,7 @@ public:
             }
             overlay=scenery(p);
             if(overlay)out.water=overlay->paint(ink,p);
-            out.lines=paintRails(c,p);
+            out.lines=paintRails(c,p,true);
         }
         sheetLabels([&](auto label){
             service.visit(label);
