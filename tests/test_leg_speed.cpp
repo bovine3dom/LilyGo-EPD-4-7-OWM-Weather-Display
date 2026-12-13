@@ -108,6 +108,27 @@ static void calls(int dir){
     assert(before.next==2 && after.next==2 && after.speed<4 && (after.chain-10000)*dir>0);
     assert(before.delay==after.delay && after.delay>5);
 }
+static void mixedCorridor(){
+    // A single published runtime covers two conventional approaches
+    // and a long express section. Neither end is a timing point in transit.
+    SpeedStrip::Span spans[]={{20000,100,100},{80000,220,220},{100000,100,100}};
+    SpeedStrip::Knot knots[10];SpeedStrip track;
+    for(bool reverse:{false,true}){
+        assert(track.build(reinterpret_cast<const uint8_t*>(spans),3,reverse,knots));
+        auto plan=LegSpeed::scheduled(100000,3000,0,0,&track,reverse?-100000:0);
+        check(plan);
+        auto approach=plan.passage(12000),fast=plan.passage(45000),exit=plan.passage(91000);
+        assert(close(plan.duration,3000,.1f) && fast.mps>1.9f*approach.mps);
+        assert(close(approach.mps,exit.mps) && fast.mps<220/3.6f);
+        // A measured approach speed retires. The train can accelerate
+        // to the express profile and return to the approach speed.
+        auto tail=plan.remaining(88000,approach.mps,approach.mps);
+        check(tail);
+        assert(close(tail.passage(33000).mps,fast.mps));
+        assert(close(tail.passage(79000).mps,exit.mps));
+        assert(close(tail.duration+approach.seconds,3000,.1f));
+    }
+}
 static void restrictions(){
     // A 36 km/h restriction eastbound, 54 westbound. Acceleration starts
     // at its far end. Fit the same timetable using different cruise speeds.
@@ -172,6 +193,6 @@ static void restrictions(){
     assert(free.duration==same.duration && free.at(302).metres==same.at(302).metres);
 }
 int main(){
-    envelopes();continueLaunch();calls(1);calls(-1);restrictions();
+    envelopes();continueLaunch();calls(1);calls(-1);restrictions();mixedCorridor();
     std::puts("Leg motion: integrals, directed limits, forward and reverse calls and passing speeds agree.");
 }

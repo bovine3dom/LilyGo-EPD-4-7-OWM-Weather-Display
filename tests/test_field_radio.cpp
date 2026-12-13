@@ -10,6 +10,34 @@
 using namespace ridebook;
 using Bytes=std::vector<uint8_t>;
 static Bytes bytes(const char* p){std::ifstream f(p,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
+static void portals(){
+    // Two short tunnels separated by 40 m of open track. The final
+    // span is uncharted. Use the same binary reader as the device.
+    Bytes blob{'R','F','0','1',0,0,0,0,1,0,0,0,2,0,0,0,1,0,0,0,6,0};
+    auto append=[&](float end,unsigned kind){
+        auto p=reinterpret_cast<const uint8_t*>(&end);
+        blob.insert(blob.end(),p,p+4);blob.push_back(kind);
+    };
+    append(1000,1);append(1200,2);append(1240,1);append(1440,2);append(1700,1);append(2000,0);
+    auto crc=record_crc(blob.data()+8,blob.size()-8);memcpy(blob.data()+4,&crc,4);
+    RailPortals map;assert(map.open(blob.data(),blob.size(),1,2,1));
+    float last=0;
+    for(int s=950;s<=1050;++s){
+        auto p=PortalFactor::exposure(map,0,s,s,50);
+        assert(fabsf(p.cover+p.surface-1)<.00001f);
+        assert(fabsf(p.cover-(s-950)*.01f)<.00001f);
+        assert(p.cover>=last && p.cover-last<.0101f);
+        last=p.cover;
+    }
+    for(int dir:{-1,1}){
+        auto p=PortalFactor::exposure(map,0,1220-dir*250,1220+dir*250,20);
+        assert(fabsf(p.cover-.8f)<.00001f && fabsf(p.surface-.2f)<.00001f);
+    }
+    auto gap=PortalFactor::exposure(map,0,1220,1220,100);
+    assert(fabsf(gap.cover-.8f)<.00001f);
+    auto empty=PortalFactor::exposure(map,0,1810,1950,30);
+    assert(!empty.cover && !empty.surface);
+}
 static void observations(){
     constexpr auto start=UINT32_MAX-9000;
     RailRadio rf;
@@ -127,7 +155,7 @@ static void scenario(badge::FieldTrips& fields,const RailPortals& map,int line,T
     auto pinned=RailFusion{}.at(tt,s,a,now);assert(pinned.point.ok);
     std::printf("Embedded %s after %s: %u dated trains, %zu synthetic fades, %u supported updates, leader %s.\n",name,tt.name(q.stop(leg).id),before,rf.size(),caught,v.run<0?"none":tt.label(v.run));
 }
-int main(int argc,char** argv){observations();
+int main(int argc,char** argv){portals();observations();
     assert(argc==4);auto book=bytes(argv[1]),graph=bytes(argv[2]),blob=bytes(argv[3]);badge::FieldTrips fields;assert(fields.begin(book.data(),book.size()));
     RailPortals map;auto a=record_crc(book.data(),book.size()),b=record_crc(graph.data(),graph.size());
     assert(!map.open(blob.data(),blob.size()-1,a,b,fields.count()) && !map.open(blob.data(),blob.size(),a^1,b,fields.count()));
