@@ -1,9 +1,61 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Follow a dated train between stations
 
-[Europe edition 8](europe-badge.md) retains a complete eligible leg in PSRAM for a selected or unique planet train. The reader checks the file identities and point order. It retains up to 1,024 segments, with the original distances on both boundary segments. The search covers the full retained leg. It requires two consistent fixes, a unique projection and at least 120 m from each platform. The delay uses the scheduled departure and arrival of consecutive calls. An ambiguous position returns the display to the stop comparison. The field rail tracker retains control of the marker.
+[Europe edition 10](europe-badge.md) retains a complete eligible leg in PSRAM for a selected or unique planet train. The reader checks file identities and point order. It retains up to 4,096 segments, with the original distances on both boundary segments. The search covers the full retained leg. It requires two consistent fixes, a unique projection and at least 120 m from each platform. The delay uses the scheduled departure and arrival of consecutive calls. An ambiguous position returns the display to the stop comparison. The field rail tracker retains control of the marker.
 
-The European timetable and its route curves fit in **919,216,128 bytes (876.6 MiB)**. Both files work offline. The curve file adds **167.5 MiB** to the [station timetable](planet-rail.md#european-station-file). Track layout, hills, hiking trails and place labels have separate budgets. The field badge still uses the maps and timetables in its internal flash. These results come from host replays and an ESP32-S3 cross-compile.
+## Fill gaps with the railway graph
+
+A timetable gives the sequence of calls and their times. A shape gives the path between them. The publisher can supply either part separately. Several trains can also share the same two calls and take different branches.
+
+The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pairs as the local map. It keeps all 7,196,103 qualified publisher legs. It inferred another 10,607,741 legs. This gives geometry for **17,803,844 of 17,938,454 legs (99.25%)** in the dated planet file. The regional timetable supplements have separate identifiers. The route object uses 401,559,552 bytes. The [build record](../examples/field-atlas/europe/route-fill.json) includes counts, digests and quality checks.
+
+1. For each missing or rejected leg, look for rail nodes within 450 m of each platform. Keep nearby alternatives. Use the same result for a directed station pair and speed class.
+2. Estimate a speed class from the distance between the sites and the scheduled running time. Search from all candidate starts to the candidate ends. Give extra cost to distant platforms, speed deficits, industrial tracks and crossovers. Prefer shorter paths when both lines support the service. Slow services also pay extra cost on high-speed lines.
+3. At a junction, keep the incoming edge in the search state. Check the angle of the turn and the rail type. A connection requires a common OSM node. The same coordinates on two levels of a bridge keep separate node IDs.
+4. Check distance, running time and the search limit. Keep the timetable when a search fails. The badge can use a later measured stop. The input quality flags stay on unresolved publisher legs.
+5. Simplify the connected path at the original cumulative distances. The error limit is 8 m at the source nodes. Store each replacement as a two-call section. Split a longer publisher section at the repaired legs. Preserve the service ID, vehicle ID, absolute call index and original distances for each surviving section.
+
+The RGP1 header extension at byte 144 starts with `OSM1`. It stores the first inferred shape index and the SHA-256 digests of the source curves, track layer and speed index. The file CRC covers these fields. `CurveLeg::inferred()` identifies a route from the graph. The badge treats this route as a hypothesis. Two measured positions support a passage estimate. Station dwell depends on observations.
+
+### Blind corridor check
+
+The [replay](../tools/ridebook/route_holdout.py) removed the shape for the first qualified example of each of 62,959 directed station pairs. The router received the two calls, the platform locations, the timetable and the rail graph. It returned 61,252 routes. The check sampled both lines by distance. Each interior sample used the nearest segment on the other line. A leg had 9 to 99 samples per direction.
+
+| Publisher distance | Routed pairs | All samples within 100 m | At least one sample over 1 km away |
+| --- | ---: | ---: | ---: |
+| Below 10 km | 50,352 | 49,684 | 65 |
+| 10 to 100 km | 10,611 | 10,166 | 236 |
+| Above 100 km | 289 | 202 | 54 |
+| Total | 61,252 | 60,052 | 355 |
+
+The check measures agreement with the publisher. A train can use a different line. Long gaps between calls leave more possible routes. Keep GPS evidence and intermediate points from the source for further checks.
+
+The reader replay tested a 491.1 km high-speed path from Paris to London and an 866.2 km path from Marseille to Paris. It also checked St Pancras to Farringdon and Waterloo to Woking. Each test injected a five-minute delay into two simulated measurements on the inferred path. The reader recovered five minutes on all four paths. This test checks the reader and clock arithmetic. The blind check above measures route agreement.
+
+### Build the railway fallback
+
+Use the [local card source](europe-badge.md) for edition 9. Use the railway spool and filtered PBF from the [map build](europe-rail-map.md). The host needs Python 3.11, pyosmium, NumPy and a C++17 compiler. Use a new target directory on the same filesystem as the input. The builder links all unchanged objects.
+
+```sh
+D=$HOME/.cache/lily-field-atlas
+export PY=$D/venv/bin/python W=$D/europe-ride E=$D/europe-rail-map/europe-geofabrik-261209
+export PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=$HOME/.cache/ccache
+sogotf --wait --cpu shared --threads 1 --memory-mib 600 --approx-execution-time 95 -- sh -ec '
+  export OSMIUM_POOL_THREADS="$SOGOTF_THREADS"
+  "$PY" tools/ridebook/route_speeds.py "$E/spool" "$E/rail.osm.pbf" "$W/rail.rsp"
+  g++ -O3 -std=c++17 -Wall -Wextra -Werror tools/ridebook/route_fill.cpp -o "$W/fill"'
+sogotf --wait --cpu shared --threads 1 --memory-mib 1850 --approx-execution-time 210 -- \
+  "$PY" tools/ridebook/route_fill.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" \
+  "$W/rebuilt-10" --generation 9
+sogotf --wait --cpu shared --threads 1 --memory-mib 1650 --approx-execution-time 170 -- \
+  "$PY" tools/ridebook/route_holdout.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" --every 1
+```
+
+The builder writes the per-pair audit next to the new directory. Keep that file on the build host. The manifest, installer and checksums are inside the directory. Use source generation 10 for the [card installation](europe-badge.md#install-after-the-unmetered-transfer).
+
+## Publisher geometry in edition 9
+
+The European timetable and its original route curves fit in **919,216,128 bytes (876.6 MiB)**. Both files work offline. The curve file adds **167.5 MiB** to the [station timetable](planet-rail.md#european-station-file). Track layout, hills, hiking trails and place labels have separate budgets. The field badge still uses the maps and timetables in its internal flash. These results come from host replays and an ESP32-S3 cross-compile.
 
 ## How much of the timetable has a path?
 
@@ -28,7 +80,7 @@ The [build record](../examples/field-atlas/europe/route-geometry.json) gives the
 1. Use the [station reader](station-card.md) to identify a dated run and a call from the recorded ride. Keep the candidate set when more than one train fits.
 2. Open the route file with the same planet edition and the SHA-256 of the mounted station object. Pass the selected run and its call index to [`RouteCard::leg`](../tools/ridebook/route_card.hpp). The reader resolves the original section and verifies its calendar and call range. This also works across a change of public train number. A terminal call has no onward leg.
 3. For an eligible leg, `position` takes the distance travelled from the first call in centimetres. It returns a position on the directed curve in millionths of a degree. Use measured motion and elapsed time to advance a predicted marker during a signal gap. Limit the prediction to the known leg. The cursor reuses its two surrounding vertices; an update inside that span needs zero further card reads.
-4. For a fresh GPS measurement, give `locateFix` the measured coordinates, error radius and a plausible distance range along the leg. Use the last measured progress and elapsed time to choose the range. The reader checks up to 128 curve segments. It reports competing track occurrences, a fix outside the radius, a fix at an artificial search boundary, or an over-wide search. Use a new measurement or more ride history to resolve these cases.
+4. For a fresh GPS measurement, give `locateFix` the measured coordinates, error radius and a plausible distance range along the leg. Use the last measured progress and elapsed time to choose the range. The reader checks up to 128 curve segments from storage or the full retained leg in RAM. It reports competing track occurrences, a fix outside the radius, a fix at an artificial search boundary, or an over-wide search. Use a new measurement or more ride history to resolve these cases.
 5. For measured progress, `referencePassageUtc` interpolates from the scheduled departure to the next arrival. Subtract that reference from the measured UTC time to estimate delay between calls. This reference assumes constant progress per second. Signal checks, acceleration and braking can change the running profile. Keep the last measured delay during a GPS gap. A prediction can move the marker; station arrivals and dwell still come from observations.
 6. On card removal, call `remove()`. A new mount requires a fresh leg lookup. A page read or checksum failure suspends that route lookup. Station times remain available when only route geometry is missing.
 
