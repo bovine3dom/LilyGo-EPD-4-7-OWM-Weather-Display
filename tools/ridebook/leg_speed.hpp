@@ -31,7 +31,8 @@ struct LegSpeed:TrainRates {
 private:
     // Retain the unrestricted ramps for a fresh anchor or a change of pace.
     const SpeedStrip* track=nullptr;
-    float origin=0,freeDuration=0,freeBrakeAt=0;
+    float origin=0,freeDuration=0,freeBrakeAt=0,fastLimit=0,usage2=1;
+    bool measured=false;
     Point freeAt(float t)const{
         if(t>=duration)return {span,finish};
         if(t>=brakeAt){
@@ -151,7 +152,11 @@ private:
     // the same pieces, so a position and its timetable clock agree.
     Sample walk(float target,bool byDistance)const{
         unsigned j=track->interval(origin);
-        float x=0,v=sqrtf(std::min(start*start,track->squared(j,origin)));
+        float entry=std::min(start*start,(measured?1:usage2)*track->squared(j,origin));
+        float x=0,v=sqrtf(entry);
+        // An observed speed can exceed the typical utilisation. Join the
+        // new profile under service braking, within the actual envelope.
+        float slope=2*Brake;
         Sample result;
         auto piece=[&](float end,float squared){
             if(end<=x)return false;
@@ -176,7 +181,15 @@ private:
                 float next=track->points[j+1].x-origin;
                 if(next<=x && j+2<track->count){++j;continue;}
                 float z=j+2<track->count?std::min(next,end):end;
-                float u=track->squared(j,origin+x),w=track->squared(j,origin+z);
+                float u=usage2*track->squared(j,origin+x),w=usage2*track->squared(j,origin+z);
+                if(measured && usage2<1 && entry>slope*x+u){
+                    float a=entry-slope*x-u,b=entry-slope*z-w;
+                    if(b<0){
+                        float mid=x+(z-x)*a/(a-b);
+                        if(mid>x && mid<z){z=mid;w=entry-slope*z;}
+                    }else w=entry-slope*z;
+                    u=entry-slope*x;
+                }
                 float y=z==end?wanted:motor+(wanted-motor)*((z-x)/(end-x));
                 float a=motor-u,b=y-w;
                 if((a<0 && b>0) || (a>0 && b<0)){
@@ -199,7 +212,9 @@ private:
     }
     void restrictTo(const SpeedStrip* strip,float from){
         track=strip;origin=from;
-        if(!track || !(span>0) || !track->binds(from,from+span,std::max({start,knot,goal,finish})))return;
+        float usage=fastLimit>goal?goal/fastLimit:1;
+        usage2=usage*usage;
+        if(!track || !(span>0) || !track->binds(from,from+span,std::max({start,knot,goal,finish})/usage))return;
         freeDuration=duration;freeBrakeAt=brakeAt;
         auto run=walk(INFINITY,true);
         duration=run.seconds;brakeAt=run.braking;
@@ -219,8 +234,21 @@ public:
     float timeTo(float metres)const{return passage(metres).seconds;}
     static LegSpeed scheduled(float metres,float seconds,float u=0,float w=0,
                               const SpeedStrip* strip=nullptr,float from=0){
+        // A scheduled train tends to use a fraction of the available
+        // line speed. Fit that fraction to the same arrival clock as the
+        // ramps. Bound the reference speed by the running average so
+        // a short fast section or a gap in speed data has limited leverage.
+        float fast=0;
+        if(strip && metres>0 && seconds>0 && u==0 && w==0){
+            float cap=std::min(Top,2*metres/seconds);
+            unsigned k=strip->interval(from);
+            float peak=strip->squared(k,from);
+            for(;k+2<strip->count && strip->points[k+1].x<from+metres;++k)
+                peak=std::max(peak,strip->points[k+1].v2);
+            fast=std::min(cap,sqrtf(std::max(peak,strip->squared(k,from+metres))));
+        }
         auto fit=[&](float t){
-            auto p=unimpeded(metres,t,u,w);p.restrictTo(strip,from);return p;
+            auto p=unimpeded(metres,t,u,w);p.fastLimit=fast;p.restrictTo(strip,from);return p;
         };
         auto best=fit(seconds);
         if(!best.freeDuration || best.duration<=seconds+.05f || seconds<=0)return best;
@@ -260,7 +288,8 @@ public:
     LegSpeed remaining(float distance,float speed,float pace)const{
         auto base=*this;
         if(freeDuration){base.duration=freeDuration;base.brakeAt=freeBrakeAt;base.freeDuration=0;}
-        auto p=base.resume(distance,speed,pace);
+        auto p=base.resume(distance,speed,pace);p.fastLimit=fastLimit;
+        p.measured=std::isfinite(speed) || std::isfinite(pace);
         p.restrictTo(track,origin+span-distance);
         return p;
     }

@@ -125,9 +125,12 @@ static void restrictions(){
         assert(close(leg.duration,630,.1f));
         float low=dir>0?10:15,begin=dir>0?4500:5500,end=begin+2000;
         auto speed=[&](float x){return leg.at(leg.timeTo(x)).mps;};
-        assert(close(speed(begin),low) && close(speed(end),low));
-        assert(close(speed(begin-50),sqrtf(low*low+70)) && close(speed(end+50),sqrtf(low*low+55)));
-        assert(close(leg.timeTo(end)-leg.timeTo(begin),2000/low));
+        // On this schedule there is slack. The calibrated utilisation
+        // applies across both limits and to the transition ramps.
+        float use=leg.goal/(120/3.6f),slow=low*use;
+        assert(use>0 && use<1 && close(speed(begin),slow) && close(speed(end),slow));
+        assert(close(speed(begin-50),use*sqrtf(low*low+70)) && close(speed(end+50),use*sqrtf(low*low+55)));
+        assert(close(leg.timeTo(end)-leg.timeTo(begin),2000/slow));
         auto fast=q.profile(0,3);check(fast);
         assert(fast.duration>400 && close(fast.at(fast.timeTo(begin+500)).mps,low));
         float middle=begin+1000,chain=from+dir*middle;
@@ -146,10 +149,10 @@ static void restrictions(){
         assert(!old.speedKnown && old.chain==motion.predict(1,240100,12000,&sheet).chain);
         assert(close(LegSpeed::coast(4,45,*sheet.direction(dir),dir*from).metres,180));
         auto tail=leg.remaining(leg.span-begin+200,32,28);check(tail);
-        assert(close(tail.at(0).mps,sqrtf(low*low+280)) && close(tail.at(30).mps,low));
+        assert(close(tail.at(0).mps,sqrtf(low*low+280)) && close(tail.at(30).mps,slow));
         TunnelAnchor fix{{20200,from+dir*(begin-200),dir},1234,0,0,32};
         auto f=forecast(q,fix,31234,NAN,28);
-        assert(f.ok && close(f.speed,low) && close(f.chain,fix.fix.chain+dir*tail.at(30).metres,.02f));
+        assert(f.ok && close(f.speed,slow) && close(f.chain,fix.fix.chain+dir*tail.at(30).metres,.02f));
     }
     assert(goals[1]>goals[0]);
     // The global speed cap clips a long leg's free triangle. A tighter
