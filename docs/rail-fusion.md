@@ -72,7 +72,7 @@ The [Giswil replay](../tests/test_boarding.cpp) uses the LIX 2930 timetable and 
 
 Open **Main menu → Position evidence**. Zero is the median distance. Positive distances are ahead in the direction of travel. Each row gives the share of the displayed paths, the service, the platform share within this path, and the distance of its median from zero. Tap the list for more rows. The [Giswil screen](../examples/field-atlas/switzerland/position-giswil.png) shows two departure phases for one service.
 
-Tap **Show probability band on map**. Both views read the [same cumulative distribution](../tools/ridebook/rail_density.hpp) as the marker. Each column of the profile shows the probability in its distance interval. The map uses the probability in one pixel of travel. The width scale uses the cube root of the ratio to the peak. A [one-sided approach](../examples/field-atlas/switzerland/density-stop.png) stays visible beside the short bar at the stop. The marker uses the median along the railway. At a tie it uses the lower supported distance. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg.
+The badge shows the band on first use. Tap **Hide probability band on map** or **Show probability band on map**. The badge saves the choice with the brightness setting. Both views read the [same cumulative distribution](../tools/ridebook/rail_density.hpp) as the marker. Each column of the profile shows the probability in its distance interval. The map uses the probability in one pixel of travel. The width scale uses the cube root of the ratio to the peak. A [one-sided approach](../examples/field-atlas/switzerland/density-stop.png) stays visible beside the short bar at the stop. The marker uses the median along the railway. At a tie it uses the lower supported distance. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg.
 
 A solid service marker requires at least 90% of the probability within 25 m of the median along the railway. Count both interval edges. At a stop, the [platform check](#distinguish-platform-tracks) also requires 90% support for the displayed track. Unknown tracks, an incomplete path set or an expired forecast give an open centre. These checks also run with the band hidden. In the `FUSION` log, `p25` gives the longitudinal probability and `hollow` gives the marker state. A visible marker requires a nonempty distribution, including before the first service match.
 
@@ -84,7 +84,15 @@ A station hint starts the same model with the rider's [delay interval](offline-r
 
 The [European card](route-geometry.md#keep-two-possible-routes) can retain two OSM paths for the same leg. During a GPS gap, each supported path has its own distance axis. The marker uses the median of the most probable path. The ribbon shows the positions and weights on both paths.
 
-Open the page again to hide the band. USB `u` opens the page. USB `U` changes the band setting and returns to the last map.
+USB `u` opens the page. USB `U` changes the band setting and returns to the last map. Check for `BELIEF band=1 saved=1` after you enable the band. Check for `BELIEF band=1 restored` after a restart.
+
+The renderer draws the band in the panel frame. Each marker update saves up to five bytes in each of 33 rows. The next update restores those pixels before it moves the marker. This releases 64,800 bytes of PSRAM for other uses.
+
+### Connect the platform approaches
+
+The [field builder](../tools/ridebook/field_book.py) checks for passenger stop nodes at stations with surface and tunnel tracks. It routes through the stop to the next control point. It keeps the approach edge in the search. A designated reversal lets the train retrace the same edge.
+
+On IC 641 the Giovi and Ponente sections meet at Genova Piazza Principe. The previous field paths placed the departure 35 m from the arrival, on a separate line through a tunnel. The [replay](../tests/test_route_estimate.cpp) checks the published arrival and departure, the open platform and the opposite headings. The two paths agree within 1 m for the first 350 m of the reversal. The platform number remains uncertain.
 
 ### Distinguish platform tracks
 
