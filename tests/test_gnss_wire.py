@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/gnss_wire'))
 import capture as c
+from stage_field_debug import embedded
 
 def cas(g,m,p):
     body=struct.pack('<HBB',len(p),g,m)+p
@@ -17,6 +18,18 @@ def wire(raw,phases,rev=b'1'):
     return c.MAGIC+rev+struct.pack('<'+'I'*(len(phases)+4),len(raw),0,0,0,*phases)+raw+c.END
 
 class Wire(unittest.TestCase):
+    def test_annual_book_identity(self):
+        annual=b'calendar '*500
+        chunk=len(annual).to_bytes(4,'little')+zlib.compress(annual,9)
+        image=b'ZYER'+chunk
+        self.assertTrue(embedded(annual,'year',annual))
+        self.assertTrue(embedded(image,'year',annual))
+        self.assertFalse(embedded(image,'travel',annual))
+        self.assertFalse(embedded(chunk,'year',annual))
+        self.assertFalse(embedded(image,'year',annual+b'!'))
+        self.assertFalse(embedded(image[:-1],'year',annual))
+        self.assertFalse(embedded(image,'year',b''))
+
     def test_read_only_session_export(self):
         boot=0x8f996af5
         row=struct.pack('<II68x',0x31474c52,boot)

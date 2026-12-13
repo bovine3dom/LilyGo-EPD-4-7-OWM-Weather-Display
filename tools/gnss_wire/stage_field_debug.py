@@ -18,6 +18,15 @@ HOST='127.0.0.1'; TABLE='bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e58
 def sha(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
+def embedded(image,name,data):
+    if not data:return False
+    if data in image:return True
+    # The field build can keep the annual timetable as a ZYER book entry.
+    # Require the identical input bytes in either representation.
+    return (name=='year' and b'ZYER' in image and
+            len(data).to_bytes(4,'little')+zlib.compress(data,9) in image)
+
+
 def expand(image,layout):
     start,size,raw=layout[:3]
     if not (8<raw<=1600000 and 8<size<=1600000 and 0<=start<=len(image)-size):
@@ -80,7 +89,7 @@ def local(root,op,previous,project,commit,journey=False,prepare=False):
     for name in ASSETS:
         data=(project/(name+'.bin')).read_bytes()
         changed=journey and name in ('travel','heights','portals','book_flash')
-        if not data or (not changed and data not in a) or data not in b:raise ValueError('embedded field data differs: '+name)
+        if (not changed and not embedded(a,name,data)) or not embedded(b,name,data):raise ValueError('embedded field data differs: '+name)
     if journey:
         rev=prior['firmware_source_commit']
         if not re.fullmatch('[a-f0-9]{40}',rev):raise ValueError('prior source')
