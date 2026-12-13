@@ -55,14 +55,16 @@ struct TrafficPhase {
 };
 struct TrafficLaw {
     float slow=0,held=0,lifetime=0;
-    void fit(const TrafficHistory& history,uint32_t utc,float v,float scheduled){
+    void fit(const TrafficHistory& history,uint32_t utc,float v,float scheduled,float signal=0){
         // Engineering priors in SI units. Compare with the local profile,
         // including its launch, line limits and normal braking at the call.
         float deficit=std::clamp((scheduled-v)/std::max(3.f,.22f*scheduled),0.f,4.f);
         float evidence=history.support(utc,v);
         float odds=(1.4f+.75f*evidence)*deficit-3-v*v/20+4/(1+v*v);
-        slow=1/(1+expf(-odds));
-        held=slow/(1+v*v/6.25f);
+        // A mapped main signal gives a possible stopping site. Its
+        // aspect is unknown. A missing map entry leaves both odds intact.
+        slow=1/(1+expf(-odds)/(1+.5f*signal));
+        held=slow/(1+v*v/(6.25f*(1+signal)));
         lifetime=90+60*evidence;
     }
     TrafficPhase phase(float z)const{

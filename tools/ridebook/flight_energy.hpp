@@ -13,7 +13,7 @@ struct Trial {
     RadioNoise radio;
     Sheet sheet=Sheet::Mapped;
     float gpsScale=1;
-    bool trafficHistory=true;
+    bool trafficHistory=true,signals=false;
 };
 inline constexpr Trial trials[]={
     {"default",{},{}},
@@ -24,7 +24,8 @@ inline constexpr Trial trials[]={
     {"power_050",{},{.5f}},{"power_150",{},{1.5f}},
     {"correlation_8s",{},{1,8}},{"correlation_66s",{},{1,66}},
     {"no_speed_sheet",{},{},Sheet::Absent},{"soft_speed_sheet",{},{},Sheet::Mixture},
-    {"single_speed",{},{},Sheet::Mapped,1,false}
+    {"single_speed",{},{},Sheet::Mapped,1,false},
+    {"mapped_signals",{},{},Sheet::Mapped,1,true,true}
 };
 struct EnergyReturn {
     unsigned ms=0,reports=0;
@@ -90,15 +91,17 @@ class Calibration final:public FlightStream {
             ride.trail.first.spread*=k;ride.trail.last.spread*=k;
             for(unsigned i=0;i<ride.trail.n;++i)ride.trail.points[i].spread*=k;
         }
+        auto motion=trial.motion;
+        if(trial.signals)motion.signals=signals.at(o.line);
         if(natural && trial.radio.power>0){
             RailRadio rf;
             for(auto& c:reception){
                 if(c.ms-a.at>=elapsed || c.ms==a.at)continue;
                 if(rf.sample(c.ms,o.line,c.systems,c.listed,c.seen,c.good,c.quality,c.gl,trial.radio))
-                    RailFusion::condition(tt,ride,a,c.ms,rf,portals,trial.motion);
+                    RailFusion::condition(tt,ride,a,c.ms,rf,portals,motion);
             }
         }
-        RailFusion model(trial.motion);
+        RailFusion model(motion);
         uint32_t now=a.at+elapsed;
         auto e=model.at(tt,ride,a,now);
         auto d=model.current(tt,ride,a,now);
@@ -179,6 +182,7 @@ class Calibration final:public FlightStream {
     }
 public:
     EnergyGroup fixed[Replay::H.size()],gaps,guesses;
+    RailSignals signals;
     unsigned anchors=0;
     Calibration(Maps& m,const RailPortals& p):FlightStream(m),portals(p),
         withoutSpeeds(m.lines,m.book,m.year,m.bytes,false){}

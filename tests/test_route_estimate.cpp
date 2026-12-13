@@ -62,6 +62,20 @@ static void traffic(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
     assert(d && d->n==1 && fabsf(d->median()-one.point.chain)<.01f);
     assert(d->probability(x-50,x+50)>.05f && d->probability(x-320,x+320)<.95f);
     assert(fabsf(one.point.chain-x-180*dir)<1 && one.point.speed==3 && one.point.delay>1200);
+    // Test a mapped head in each direction without changing the train or the fixes.
+    uint16_t code=2*lroundf((x+dir*126)/10)+(dir<0);
+    uint8_t signal[2]={uint8_t(code),uint8_t(code>>8)};
+    MotionNoise experiment;experiment.signals={signal,1};
+    for(int reverse=0;reverse<2;++reverse){
+        RailFusion withSignals(experiment);
+        auto e=withSignals.at(tt,s,a,tick+60000);
+        auto law=withSignals.current(tt,s,a,tick+60000);
+        assert(e.point.ok && law && law->n==1);
+        auto mass=law->probability(x-50,x+50);
+        auto base=d->probability(x-50,x+50);
+        assert(reverse?mass==base:mass>base+.05f);
+        signal[0]^=1;
+    }
     auto five=bank.at(tt,s,a,tick+300000);
     assert(five.point.speed>15 && five.point.delay>=one.point.delay-1 && !s.meter.visit_count);
     // The next measured cruise speed supersedes the earlier crawl.

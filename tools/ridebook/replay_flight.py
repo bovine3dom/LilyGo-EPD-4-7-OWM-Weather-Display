@@ -123,7 +123,7 @@ def train_segments(data, windows):
         yield part
 
 
-def run(capture, firmware, assets, energy=False, windows=()):
+def run(capture, firmware, assets, energy=False, windows=(), signals=None):
     data = capture.read_bytes()
     blobs = verify(firmware.read_bytes(), data, assets, ENERGY_ASSETS if energy else ASSETS)
     with tempfile.TemporaryDirectory() as work:
@@ -139,6 +139,10 @@ def run(capture, firmware, assets, energy=False, windows=()):
             raise ValueError('the exclusions cover the recording')
         for name, blob in blobs.items():
             (work / name).write_bytes(blob)
+        if signals is not None:
+            if not energy:
+                raise ValueError('Use --signals with --energy')
+            (work / 'signals.bin').write_bytes(signals.read_bytes())
         obj, exe = work / 'book.o', work / 'flight-mask'
         subprocess.run(['ld', '-r', '-b', 'binary', 'book_flash.bin', '-o', obj], cwd=work, check=True)
         source = 'tools/ridebook/flight_energy.cpp' if energy else 'tools/ridebook/flight_mask.cpp'
@@ -156,9 +160,10 @@ if __name__ == '__main__':
     p.add_argument('--firmware', required=True, type=Path, help='archived firmware.bin for this ride')
     p.add_argument('--assets', type=Path, default=ROOT / 'firmware/atlas_pro', help='directory of matching map and timetable assets')
     p.add_argument('--energy', action='store_true', help='score 2D forecast distributions on GPS returns and fixed masks')
+    p.add_argument('--signals', type=Path, help='test a directional FSG1 signal sheet against the same returns')
     args = parse_with_windows(p)
     try:
-        result = run(args.capture, args.firmware, args.assets.resolve(), args.energy, args.exclude_utc)
+        result = run(args.capture, args.firmware, args.assets.resolve(), args.energy, args.exclude_utc, args.signals)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         p.exit(2, f'{exc}\n')
     print(json.dumps(result, indent=2, allow_nan=False))

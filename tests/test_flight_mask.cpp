@@ -19,6 +19,24 @@ static Leg choose(const ridebook::Timetable& tt,int dir){
             }}}
     assert(false);return {};
 }
+static void signals(){
+    using namespace ridebook;
+    // A forward heading at 120 m on one line, a backward one on the pilot.
+    uint8_t bytes[]={'F','S','G','1',0,0,0,0,8,0,0,0,9,0,0,0,2,0,0,0,1,0,2,0,24,0,25,0};
+    uint32_t crc=record_crc(bytes+8,sizeof(bytes)-8);memcpy(bytes+4,&crc,4);
+    RailSignals sheet;
+    assert(!sheet.open(bytes,sizeof(bytes),7,9,1));
+    assert(!sheet.open(bytes,sizeof(bytes),8,8,1));
+    assert(sheet.open(bytes,sizeof(bytes),8,9,1));
+    float hit=sheet.at(0).proximity(0,1,2,6);
+    assert(hit>.99f && sheet.at(0).proximity(240,-1,2,6)==0);
+    assert(sheet.at(-1).proximity(240,-1,2,6)==hit && sheet.at(1).count==0);
+    assert(sheet.at(0).proximity(0,1,2,200)<.5f);
+    TrafficLaw plain,near;
+    plain.fit({},123,3,22);near.fit({},123,3,22,hit);
+    assert(near.slow>plain.slow && near.held>plain.held && near.slow<1);
+    bytes[24]^=1;assert(!sheet.open(bytes,sizeof(bytes),8,9,1) && !sheet.at(0).count);
+}
 static void calibration(Maps& m,FlightRow entry,FlightRow exit){
     ridebook::RailPortals map;
     using Bytes=std::vector<uint8_t>;
@@ -133,7 +151,7 @@ static void walensee(Maps& m,const std::vector<uint8_t>& trace,const std::vector
         std::cout<<"Walensee synthetic "<<Replay::H[j]<<" s ("<<s.service.size()<<" paired windows): median GPS error in metres, service "
                  <<med(s.service)<<", fixed rail "<<med(s.railHold)<<", constant last speed "<<med(s.cruise)<<".\n";}
 }
-int main(int argc,char** argv){assert(argc==5);auto travel=bytes(argv[1]),year=bytes(argv[2]);badge::Book book;badge::FieldTrips lines;
+int main(int argc,char** argv){signals();assert(argc==5);auto travel=bytes(argv[1]),year=bytes(argv[2]);badge::Book book;badge::FieldTrips lines;
     assert(book.begin() && lines.begin(travel.data(),travel.size()));Maps m(lines,book,year.data(),year.size());int tested=0;
     for(int i=-1;i<int(lines.count());++i){std::string title=lines.title(i);
         if(i>=0 && title!="Pr\xe4ttigau" && title!="Davos south" && title!="Albula")continue;

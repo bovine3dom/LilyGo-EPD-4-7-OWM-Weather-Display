@@ -9,7 +9,7 @@ static std::vector<uint8_t> bytes(const char* path){
     std::ifstream f(path,std::ios::binary);
     return {std::istreambuf_iterator<char>(f),{}};
 }
-static void group(const EnergyGroup& g){
+static void group(const EnergyGroup& g,bool signals){
     std::cout<<"{\"starts\":"<<g.starts<<",\"missed\":"<<g.missed<<",\"cut\":"<<g.cut
              <<",\"unsupported\":"<<g.unsupported<<",\"pairs\":[";
     bool first=true;
@@ -19,6 +19,7 @@ static void group(const EnergyGroup& g){
         std::cout<<"{\"ms\":"<<p.ms<<",\"manual\":"<<p.manual<<",\"reports\":"<<p.reports
                  <<",\"sharp\":"<<p.sharp<<",\"scores\":{";
         for(unsigned i=0;i<std::size(trials);++i){
+            if(trials[i].signals && !signals)continue;
             if(i)std::cout<<',';
             auto& s=p.score[i];
             std::cout<<'"'<<trials[i].name<<"\":["<<s.observed<<','<<s.raw<<','<<s.spread<<','<<s.predictiveSpread<<']';
@@ -42,6 +43,11 @@ int main(int argc,char** argv){
     Maps maps(lines,book,year.data(),year.size());
     if(!maps.table(-1)){std::cerr<<"Pilot timetable unavailable.\n";return 2;}
     Calibration replay(maps,portals);
+    auto sheet=bytes("signals.bin");auto pilot=book.diagnostic("PATH");
+    bool signals=std::ifstream("signals.bin").good();
+    if(signals && !replay.signals.open(sheet.data(),sheet.size(),crc,ridebook::record_crc(pilot.p,pilot.len),lines.count())){
+        std::cerr<<"Check the signal sheet and both route identities.\n";return 2;
+    }
     for(int i=1;i<argc;++i){
         std::ifstream in(argv[i],std::ios::binary);
         if(!in || !replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}
@@ -49,12 +55,12 @@ int main(int argc,char** argv){
     std::cout.precision(9);
     std::cout<<"{\"dated_raw_fixes\":"<<replay.fixes<<",\"bound_anchors\":"<<replay.anchors
              <<",\"damaged_slots\":"<<replay.damaged<<",\"groups\":{\"first_return\":";
-    group(replay.gaps);
+    group(replay.gaps,signals);
     std::cout<<",\"provisional_return\":";
-    group(replay.guesses);
+    group(replay.guesses,signals);
     for(unsigned j=0;j<Replay::H.size();++j){
         std::cout<<",\"mask_"<<Replay::H[j]<<"s\":";
-        group(replay.fixed[j]);
+        group(replay.fixed[j],signals);
     }
     std::cout<<"}}\n";
 }

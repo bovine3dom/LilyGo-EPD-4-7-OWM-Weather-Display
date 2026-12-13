@@ -3,6 +3,7 @@
 #include "tunnel_forecast.hpp"
 #include "rail_density.hpp"
 #include "portal_factor.hpp"
+#include "rail_signals.hpp"
 namespace ridebook {
 // The picker can outlive a separate speed anchor. Recover a real timed position or station event
 // from the same ride. Reconstruct its original device tick, even if the rider picks the train later.
@@ -40,7 +41,7 @@ inline Innovation innovation(const RailEstimate& prior,float chain,float sigma,i
 }
 // Keep these parameters fixed for the lifetime of a trajectory bank.
 // Apply the same process law during every RF update and projection.
-struct MotionNoise {float fraction=.18f,seconds=RailCovariance::Tau;};
+struct MotionNoise {float fraction=.18f,seconds=RailCovariance::Tau;SignalStrip signals{};};
 // One conditional distribution per dated train and departure phase.
 // The motion coordinate z is shared across observations on a trajectory.
 // An RF update reweights the same cells that a map query projects.
@@ -129,7 +130,7 @@ class RailFusion {
         m.departure={int(h.board),1,1};
         return true;
     }
-    static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
+    static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a,SignalStrip signals){
         Mode m;m.key=key;if(!a.fix.utc)return m;
         if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
         else{
@@ -180,7 +181,10 @@ class RailFusion {
                     open=false;
                 }
             }
-            if(open)m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps);
+            if(open){
+                float site=signals.proximity(a.fix.chain,q.direction(),a.mps,a.sigma);
+                m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps,site);
+            }
             running(m,q,a,ride.running);
             m.cruise=std::min(std::isfinite(m.target)?m.target:m.reference.goal,q.ceiling(a.fix.chain));
         }
@@ -300,7 +304,7 @@ public:
                 break;
             }
             if(j==rf.count())return;
-            auto m=prior(key,q,ride,a);
+            auto m=prior(key,q,ride,a,noise.signals);
             auto x=post.get(key,m.departure.alternative());if(!x)return;
             for(;j<rf.count();++j){
                 auto& e=rf.event(j);
@@ -357,7 +361,7 @@ public:
             if(ref.run<0 && !partial)for(unsigned j=0;j<n;++j)bestRank=std::min(bestRank,ride.ranked(c.keys[j],c.rank[j]));
             for(unsigned j=0;j<n;++j){
                 auto key=ref.run>=0 || partial?display:c.keys[j];
-                auto& m=modes[j];m=prior(key,tt.plan(key),ride,a);
+                auto& m=modes[j];m=prior(key,tt.plan(key),ride,a,noise.signals);
                 float diff=ref.run>=0 || partial?0:float(ride.ranked(key,c.rank[j]))-float(bestRank);
                 m.weight=expf(-diff/600.f);
             }
