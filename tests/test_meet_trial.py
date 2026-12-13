@@ -8,7 +8,7 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools/ridebook'))
-from meet_trial import Clock, candidates, conflict, encode, loads, occupations, sections
+from meet_trial import Clock, audit, candidates, conflict, encode, loads, occupations, sections
 
 
 def line(idx, xy, zero=0, day=20260101, departure=0):
@@ -55,6 +55,14 @@ class MeetTest(unittest.TestCase):
         # Two overlapping occupations, a duplicate, and one at the end of the hour.
         self.assertEqual(conflict(100, 200, [(200, 300), (200, 300), (250, 400), (3700, 3890)]),
                          round(255*400/3600))
+
+    def test_shift_control(self):
+        # The timetable fits as published. An offset of five minutes puts
+        # both trains here. At ten minutes the earlier train has cleared.
+        report = audit({(7, 1): [(0, 300)], (7, -1): [(300, 600)]})
+        self.assertEqual(report['all']['traversals'], 2)
+        shifts = report['all']['overlaps_by_minutes_late']
+        self.assertEqual((shifts[0], shifts[5], shifts[10]), (0, 1, 0))
 
     def test_shared_geometry_across_midnight(self):
         a = line(2, self.xy, departure=86300)

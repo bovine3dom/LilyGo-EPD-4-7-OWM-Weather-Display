@@ -121,28 +121,58 @@ def occupations(clock, spans):
         # Missing passing loops and sparse calls can merge short sections.
         # Limit each side's occupancy estimate to five minutes at the centre.
         h = min(MAX_TRAVERSAL, u-t)/2
+        # The source clocks use whole seconds. A shared path can have
+        # slightly different floating point chainages in two line books.
+        enter, leave = round((t+u)/2-h), round((t+u)/2+h)
+        if leave <= enter:
+            continue
         while i and clock.calls[i][3] & 2:
             i -= 1
         if not clock.calls[i][3] & 3:
-            yield block, step*clock.dir, i, (t+u)/2-h, (t+u)/2+h
+            yield block, step*clock.dir, i, enter, leave
 
 
-def conflict(start, end, opposite):
-    """Fraction of offsets in [0, 1 h) with simultaneous opposing occupation."""
+def windows(start, end, opposite):
+    """Open delay intervals with simultaneous opposing occupation."""
     # For [a,b) against [start+lag,end+lag), lag must lie in (a-end,b-start).
-    # Merge these offset intervals. Duplicate services add zero extra weight.
     j = bisect_left(opposite, (start-MAX_TRAVERSAL,))
-    total = last = 0
     while j < len(opposite):
         a, b = opposite[j]
         if a >= end+HOUR:
             break
-        lo, hi = max(last, a-end), min(HOUR, b-start)
+        if b > start:
+            yield a-end, b-start
+        j += 1
+
+
+def conflict(start, end, opposite):
+    """Fraction of offsets in [0, 1 h) with simultaneous opposing occupation."""
+    # Merge the offset intervals. Duplicate services add zero extra weight.
+    total = last = 0
+    for lo, hi in windows(start, end, opposite):
+        lo, hi = max(last, lo), min(HOUR, hi)
         if hi > lo:
             total += hi-lo
             last = hi
-        j += 1
     return round(255*total/HOUR)
+
+
+def audit(traffic):
+    """Move one traversal in time. Hold the opposing timetable fixed."""
+    offsets = (0, 1, 2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60)
+    counts = defaultdict(Counter)
+    for (block, direction), trips in traffic.items():
+        opposite = traffic.get((block, -direction), ())
+        for start, end in trips:
+            load = conflict(start, end, opposite)
+            group = 'below_10pct' if load < 26 else 'above_25pct' if load >= 64 else 'middle'
+            ranges = list(windows(start, end, opposite))
+            hits = [m for m in offsets if any(a < m*60 < b for a, b in ranges)]
+            for key in ('all', group):
+                counts[key]['n'] += 1
+                counts[key].update(hits)
+    return {key: dict(traversals=c['n'], overlaps_by_minutes_late={m: c[m] for m in offsets})
+            for key, c in counts.items()}
 
 
 def loads(lines, network):
@@ -187,7 +217,8 @@ def loads(lines, network):
     shared = [k for k in lengths if (k, 1) in traffic and (k, -1) in traffic]
     return result, dict(blocks=len(lengths), both_directions=len(shared),
                         bidirectional_km=round(sum(lengths[k] for k in shared)/1000, 1),
-                        lines=len(lines), dated_legs=dict(legs), dated_runs_with_exposure=len(result))
+                        lines=len(lines), dated_legs=dict(legs), dated_runs_with_exposure=len(result),
+                        timetable_shift=audit(traffic))
 
 
 def encode(rows, book_crc, map_crc):
