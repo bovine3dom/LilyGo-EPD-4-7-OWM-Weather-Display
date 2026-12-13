@@ -22,6 +22,25 @@ class SwissGraph {
     struct Link {uint32_t a,bf;};
     Ptr<Tile> tiles;Ptr<Node> nodes;Ptr<Link> links;Ptr<uint32_t> offsets,adj;
     Ptr<uint8_t> names,relief,water;unsigned nt=0,nv=0,ne=0,nn=0;
+    // The full Swiss overview must leave room for the card reader on
+    // every route. Its immutable source stays mapped in application flash.
+    static constexpr unsigned Shade=128,Block=Shade*Shade/4,Slots=8;
+    const uint8_t* shadeIndex=nullptr;
+    const uint8_t* shadeData=nullptr;
+    mutable unsigned cached[Slots]{},next=0,last=0;
+    const uint8_t* shade(unsigned id)const{
+        if(cached[last]==id+1)return relief.get()+last*Block;
+        auto at=val<uint32_t>(shadeIndex+4*id),end=val<uint32_t>(shadeIndex+4*id+4);
+        if(at==end)return nullptr;
+        for(unsigned j=0;j<Slots;++j)if(cached[j]==id+1){
+            last=j;return relief.get()+j*Block;
+        }
+        auto p=relief.get()+next*Block;
+        cached[next]=0;
+        if(tinfl_decompress_mem_to_mem(p,Block,shadeData+at,end-at,TINFL_FLAG_PARSE_ZLIB_HEADER)!=Block)return nullptr;
+        cached[next]=id+1;last=next;next=(next+1)%Slots;
+        return p;
+    }
     static bool delta(const uint8_t*& p,const uint8_t* end,int& value){
         unsigned n=0;for(int shift=0;shift<=14 && p!=end;shift+=7){unsigned b=*p++;n|=(b&127)<<shift;
             if(!(b&128)){value=n&1?-1-int(n/2):int(n/2);return true;}}
@@ -54,7 +73,7 @@ public:
         size_t len=0;auto bytes=inflate(src+32,g,3000000,len);if(!bytes)return false;
         tiles=array<Tile>(nt+1);nodes=array<Node>(nv);links=array<Link>(ne);offsets=array<uint32_t>(nv+1);
         if(!tiles || !nodes || !links || !offsets)return false;
-        auto p=bytes.get(),end=p+len;unsigned i=0,k=0;
+        const uint8_t *p=bytes.get(),*end=p+len;unsigned i=0,k=0;
         for(unsigned t=0;t<nt;++t){
             if(end-p<6)return false;
             Tile tile{val<int16_t>(p),val<int16_t>(p+2),i};unsigned count=val<uint16_t>(p+4);p+=6;
@@ -85,8 +104,20 @@ public:
         p=names.get();end=p+len;
         for(unsigned j=0;j<nn;++j){if(end-p<12 || p[8]>2 || !p[10] || p[10]>38 || end-p<12+p[10])return false;p+=12+p[10];}
         if(p!=end)return false;
-        w=h=step=0;
-        if(s){
+        w=h=step=0;shadeIndex=shadeData=nullptr;
+        if(s>=24 && !memcmp(src+32+g+n,"SHD1",4)){
+            p=src+32+g+n;
+            x0=val<int32_t>(p+4);y0=val<int32_t>(p+8);w=val<uint32_t>(p+12);h=val<uint32_t>(p+16);step=val<uint16_t>(p+20);
+            if(!w || w%4 || !h || w>8192 || h>8192 || step<64 || step>1024 || val<uint16_t>(p+22)!=Shade)return false;
+            unsigned count=((w+Shade-1)/Shade)*((h+Shade-1)/Shade);
+            unsigned head=24+4*(count+1);
+            if(head>s || val<uint32_t>(p+24) || val<uint32_t>(p+head-4)!=s-head)return false;
+            for(unsigned i=0;i<count;++i)
+                if(val<uint32_t>(p+24+4*i)>val<uint32_t>(p+28+4*i))return false;
+            relief=array<uint8_t>(Slots*Block);if(!relief)return false;
+            shadeIndex=p+24;shadeData=p+head;
+            next=last=0;std::fill_n(cached,Slots,0u);
+        }else if(s){
             relief=inflate(src+32+g+n,s,2500000,len);if(!relief || len<20)return false;p=relief.get();
             x0=val<int32_t>(p);y0=val<int32_t>(p+4);w=val<uint32_t>(p+8);h=val<uint32_t>(p+12);step=val<uint16_t>(p+16);
             if(!w || w%4 || !h || w>8192 || h>8192 || step<64 || step>1024 || len!=20+w/4*h)return false;
@@ -146,6 +177,10 @@ public:
     int tone(float x,float y)const{
         if(!step || x<x0 || y<y0)return 0;
         unsigned col=unsigned(x-x0)/step,row=unsigned(y-y0)/step;if(col>=w || row>=h)return 0;
+        if(shadeIndex){
+            auto tile=shade((row/Shade)*((w+Shade-1)/Shade)+col/Shade);
+            return tile?(tile[((row%Shade)*Shade+col%Shade)/4]>>(6-2*(col%4)))&3:0;
+        }
         return (relief.get()[20+(row*w+col)/4]>>(6-2*(col%4)))&3;
     }
 };

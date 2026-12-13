@@ -88,6 +88,18 @@ int main(int argc,char** argv){
     std::ifstream in(argv[1],std::ios::binary);std::vector<uint8_t> data{std::istreambuf_iterator<char>(in),{}};
     SwissGraph g;assert(!g.begin(data.data(),8));assert(!g.begin(data.data(),data.size()-1));assert(g.begin(data.data(),data.size()));
     assert(g.nodeCount()>45000 && g.edgeCount()>50000 && g.cellSize()==192);
+    // Compare each two-bit sample to the checksum of the original
+    // monolithic Swiss/Riviera overview. Exercise cache eviction in both axes.
+    auto start=data.data()+32+val<uint32_t>(data.data()+20)+val<uint32_t>(data.data()+24);
+    if(!memcmp(start,"SHD1",4)){
+        int left=val<int32_t>(start+4),bottom=val<int32_t>(start+8);
+        unsigned w=val<uint32_t>(start+12),h=val<uint32_t>(start+16);
+        std::vector<uint8_t> pixels(w*h/4);
+        for(unsigned j=0;j<h;++j)for(unsigned i=0;i<w;++i)
+            pixels[(j*w+i)/4]|=g.tone(left+int(i)*192,bottom+int(j)*192)<<(6-2*(i%4));
+        assert(mapCrc(pixels.data(),pixels.size())==0x332e8ec7);
+        assert(!g.tone(left-1,bottom) && !g.tone(left+int(w)*192,bottom));
+    }
     bool scenery=argc>3;
     if(scenery){
         std::ifstream f(argv[3],std::ios::binary);std::vector<uint8_t> layer{std::istreambuf_iterator<char>(f),{}};

@@ -35,7 +35,28 @@ def merge_shade(*blocks):
     h=max(y+g.shape[0] for _,y,g in grids)-y0;a=np.zeros((h,w),dtype='u1')
     for x,y,g in grids:a[y-y0:y-y0+g.shape[0],x-x0:x-x0+g.shape[1]]=g
     packed=(a[:,::4]<<6)|(a[:,1::4]<<4)|(a[:,2::4]<<2)|a[:,3::4]
-    return nat.block(struct.pack('<iiIIHxx',x0*step,y0*step,w,h,step)+packed.tobytes())
+    return tile_shade(struct.pack('<iiIIHxx',x0*step,y0*step,w,h,step)+packed.tobytes())
+
+
+def tile_shade(raw):
+    """Keep the original two-bit overview pixels. Decode only visible tiles."""
+    x,y,w,h,step=struct.unpack_from('<iiIIH',raw)
+    if not w or w%4 or not h or len(raw)!=20+w*h//4:
+        raise ValueError('Field shade extent')
+    size=128
+    pixels=np.frombuffer(raw[20:],dtype='u1').reshape(h,w//4)
+    head=struct.pack('<4siiIIHH',b'SHD1',x,y,w,h,step,size)
+    offsets=[0]
+    body=bytearray()
+    for j in range(0,h,size):
+        for i in range(0,w//4,size//4):
+            part=pixels[j:j+size,i:i+size//4]
+            if np.any(part):
+                tile=np.zeros((size,size//4),dtype='u1')
+                tile[:part.shape[0],:part.shape[1]]=part
+                body.extend(zlib.compress(tile.tobytes(),9))
+            offsets.append(len(body))
+    return head+struct.pack(f'<{len(offsets)}I',*offsets)+body
 
 def field_names(cache,stations):
     labels=nat.labels(stations,cache/'CH.zip')

@@ -36,7 +36,17 @@ def visit(directory,add):
         add('Pilot graph',next(sections[k] for k in tags if k in sections)[4:])
     for k in (b'FREF',b'INFO'):add('Pilot cards',sections[k])
     b=(directory/'swiss.bin').read_bytes();header=struct.unpack_from('<4s7I',b);assert header[0]==b'CHM1';off=32
-    for k,n in zip(('Field graph','Field names','Field shade'),header[-3:]):add(k,b[off+4:off+n]);off+=n
+    for k,n in zip(('Field graph','Field names','Field shade'),header[-3:]):
+        if k=='Field shade' and b[off:off+4]==b'SHD1':
+            w,h,_,side=struct.unpack_from('<IIHH',b,off+12)
+            count=((w+side-1)//side)*((h+side-1)//side)
+            starts=struct.unpack_from(f'<{count+1}I',b,off+24)
+            first=off+24+4*len(starts)
+            assert first+starts[-1]==off+n
+            for lo,hi in zip(starts,starts[1:]):
+                if hi>lo:add(k,b[first+lo:first+hi])
+        elif n:add(k,b[off+4:off+n])
+        off+=n
     assert off==len(b)
     add('Clock zones',(directory/'zones.bin').read_bytes()[8:])
     if (directory/'scenic.bin').exists():add('Scenery lines',(directory/'scenic.bin').read_bytes()[4:])
