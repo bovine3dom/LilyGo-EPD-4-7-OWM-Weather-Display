@@ -3,6 +3,7 @@
 // Host only. Freeze predictions at the entrance to each mask; the scorer receives raw fixes.
 #include "../../firmware/atlas_pro/src/field_trips.h"
 #include "../../firmware/atlas_pro/src/ride_flight.h"
+#include "../../firmware/atlas_pro/src/ride_fix.h"
 #include "rail_fusion.hpp"
 #include <array>
 #include <istream>
@@ -53,11 +54,30 @@ private:
     Seed observe(const FlightRow& r){
         sectionAt(r.line);
         traffic.observe(r.utc,r.speed*.1f,r.x,r.y);
-        if(!(r.flags&16) || r.chain<0 || r.sigma==255 || r.line < -1 || r.line>=int(maps.lines.count()) || r.chain>maps.length(r.line)+1){trail.interrupt();return {};}
+        if(r.sigma==255 || r.line < -1 || r.line>=int(maps.lines.count())){trail.interrupt();return {};}
         auto tt=maps.table(r.line);if(!tt){trail.interrupt();return {};}
         int dir=0;float mps=r.speed<0?NAN:r.speed*.1f;
-        if(r.course>=0 && r.course<360 && mps>2){float rad=r.course*.01745329252f;
-            float dot=field::dot(maps.pose(r.line,r.chain).d,{std::sin(rad),std::cos(rad)});
+        field::V course{};
+        if(r.course>=0 && r.course<360){float rad=r.course*.01745329252f;
+            course={std::sin(rad),std::cos(rad)};}
+        if(!(r.flags&16)){
+            // The chosen route can explain a wide fix. Recompute the same
+            // projection and error radius using only this receiver epoch.
+            trail.interrupt();
+            if(r.line<0 || !(r.flags&1) || (r.flags&4) || r.run==65535 || !r.date)return {};
+            RunKey key{r.run,r.date};auto q=tt->plan(key);
+            if(q.n<2 || q.typical)return {};
+            field::V raw{float(r.x),float(r.y)};
+            auto on=maps.lines.on(r.line,raw,course,mps,0,400,q);
+            badge::RideReading reading{r.tod,r.ms,r.utc,r.line,mps*3.6f,float(r.sigma),raw,on.loc,false,course};
+            TunnelAnchor sample;
+            badge::serviceAnchor(sample,{},reading,q,on.loc);
+            if(!sample.fix.utc)return {};
+            return {sample,key,tt,q.direction()};
+        }
+        if(r.chain<0 || r.chain>maps.length(r.line)+1){trail.interrupt();return {};}
+        if(mps>2){
+            float dot=field::dot(maps.pose(r.line,r.chain).d,course);
             if(std::fabs(dot)>.55f)dir=dot<0?-1:1;}
         Position p{r.utc,float(r.chain),dir,0,float(r.sigma),mps};trail.sample(p,std::isfinite(mps)?mps*3.6f:0,tt->anchors,tt->stations);
         if((r.flags&4) || r.run==65535 || !r.date)return {};

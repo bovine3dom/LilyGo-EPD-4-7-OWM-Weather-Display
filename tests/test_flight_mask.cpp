@@ -64,6 +64,17 @@ static void calibration(Maps& m,FlightRow entry,FlightRow exit){
         assert(weak.fixed[0].pairs[0].score[j].observed==base.score[j].observed);
         if(!trials[j].radio.power)assert(sky.score[j].observed==base.score[0].observed);
     }
+    if(entry.line>=0){
+        auto broad=entry;broad.flags=1;broad.chain=-1;
+        auto tangent=m.pose(entry.line,entry.chain).d;
+        broad.x+=std::lround(120*tangent.y);broad.y-=std::lround(120*tangent.x);
+        Calibration pinned(m,map),unbound(m,map),outside(m,map);
+        pinned.row(broad);pinned.row(exit);
+        assert(pinned.gaps.pairs.size()==1 && pinned.gaps.pairs[0].manual);
+        broad.flags=0;unbound.row(broad);unbound.row(exit);assert(unbound.guesses.pairs.empty());
+        broad.flags=1;broad.y+=500000;outside.row(broad);outside.row(exit);
+        assert(outside.gaps.pairs.empty());
+    }
     Calibration unknown(m,map);unknown.row(entry);other.sigma=255;unknown.row(other);
     assert(unknown.gaps.unsupported==1 && unknown.gaps.pairs.empty());
 }

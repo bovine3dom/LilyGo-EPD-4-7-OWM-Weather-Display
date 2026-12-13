@@ -13,6 +13,7 @@ struct Trial {
     RadioNoise radio;
     Sheet sheet=Sheet::Mapped;
     float gpsScale=1;
+    bool trafficHistory=true;
 };
 inline constexpr Trial trials[]={
     {"default",{},{}},
@@ -22,7 +23,8 @@ inline constexpr Trial trials[]={
     {"no_radio",{},{0}},{"power_010",{},{.1f}},{"power_025",{},{.25f}},
     {"power_050",{},{.5f}},{"power_150",{},{1.5f}},
     {"correlation_8s",{},{1,8}},{"correlation_66s",{},{1,66}},
-    {"no_speed_sheet",{},{},Sheet::Absent},{"soft_speed_sheet",{},{},Sheet::Mixture}
+    {"no_speed_sheet",{},{},Sheet::Absent},{"soft_speed_sheet",{},{},Sheet::Mixture},
+    {"single_speed",{},{},Sheet::Mapped,1,false}
 };
 struct EnergyReturn {
     unsigned ms=0,reports=0;
@@ -78,7 +80,8 @@ class Calibration final:public FlightStream {
                  uint32_t elapsed,bool natural)const{
         auto a=o.seed.a;
         RideSession ride;ride.started=true;ride.selected=o.seed.key;
-        ride.trail=o.trail;ride.events=o.events;ride.running=o.running;ride.traffic=o.traffic;
+        ride.trail=o.trail;ride.events=o.events;ride.running=o.running;
+        if(trial.trafficHistory)ride.traffic=o.traffic;
         // Only vary the noise assigned to *past* position measurements.
         // Every model answers to the same receiver error on the return.
         if(trial.gpsScale!=1){
