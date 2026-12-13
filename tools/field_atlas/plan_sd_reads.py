@@ -25,7 +25,7 @@ def measure(path, limit, enc):
     if remainder:
         raise ValueError('Expected complete atlas pages')
     indices = sample_indices(pages, limit)
-    totals = {key: Counter() for key in ('raw', 'lz4hc12', 'libdeflate12')}
+    totals = {key: Counter() for key in ('raw', 'lz4hc12', 'libdeflate12', 'zstd19')}
     wins = ties = 0
     with path.open('rb') as f:
         for i in indices:
@@ -36,7 +36,8 @@ def measure(path, limit, enc):
             if checked != raw:
                 raise ValueError('Page round trip')
             counts = {}
-            for key, size in [('raw', PAGE), ('lz4hc12', len(streams[4])), ('libdeflate12', len(streams[1]))]:
+            for key, size in [('raw', PAGE), ('lz4hc12', len(streams[4])), ('libdeflate12', len(streams[1])),
+                              ('zstd19', len(streams[3]))]:
                 size = min(PAGE, size)  # choose a plain page when the encoding grows
                 n = (size + SECTOR - 1)//SECTOR; counts[key] = n
                 totals[key]['stored_bytes'] += size

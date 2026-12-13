@@ -81,6 +81,9 @@ void run(int command){
         auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;
     }else if(command=='F')directory(true);
     else if(command=='P')motion();
+#ifdef H752_PAGE_CODECS
+    else if(command=='C')badge::codec::trial(sdTerrain,relief);
+#endif
     Serial.printf("PERF end cmd=%c free=%u\n",command,ESP.getFreePsram());
 }
 }

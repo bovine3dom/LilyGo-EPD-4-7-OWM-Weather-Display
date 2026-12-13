@@ -25,11 +25,12 @@ class FieldCodecs(unittest.TestCase):
                 raw=zlib.decompress(stream)
                 # Cover sector boundaries and a compressed page larger than its input.
                 a,b=(512,513) if raw[0]==1 else (513,4100)
-                return raw,[stream,bytes(a),b'',b'',bytes(b)]
+                return raw,[stream,bytes(a),b'',bytes(1024),bytes(b)]
         with TemporaryDirectory() as tmp:
             p=Path(tmp)/'pages';p.write_bytes(bytes([1])*4096+bytes([2])*4096);r=measure(p,128,FixtureEncoder())
             self.assertEqual(r['totals']['raw']['sectors'],16);self.assertEqual(r['totals']['libdeflate12']['sectors'],3)
             self.assertEqual(r['totals']['lz4hc12']['sectors'],10);self.assertEqual(r['lz4_fewer_sectors_than_raw'],1)
+            self.assertEqual(r['totals']['zstd19']['sectors'],4)
             p.write_bytes(b'partial')
             with self.assertRaises(ValueError):measure(p,128,FixtureEncoder())
 

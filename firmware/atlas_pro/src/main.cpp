@@ -55,6 +55,9 @@
 #include "card_network.h"
 #include "trial_map.h"
 #include "trial_schedule.h"
+#ifdef H752_PAGE_CODECS
+#include "page_codecs.h"
+#endif
 #ifdef H752_CODEC_PROBE
 #include "codec_probe.h"
 #endif
@@ -839,6 +842,9 @@ void input(uint32_t now){
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
 #ifdef H752_ATLAS_PROFILE
+#ifdef H752_PAGE_CODECS
+        case 'C':
+#endif
         case 'D':case 'F':case 'P':profile::run(command);break;
 #endif
         case 'Z':

@@ -12,6 +12,12 @@ if env.subst('$PIOENV') != 'h752_europe':
 else:
     # A plain build uses the SD edition for all reads. Select a matching
     # read-only acceleration pack explicitly for the current build.
+    if os.environ.get('LILY_CODEC_TRIAL'):
+        lab=project/'.pio'/'codec-lab'
+        if not (lab/'include/pages.h').is_file():
+            raise RuntimeError('Prepare the decoder lab and run tools/field_atlas/page_codec_trial.py')
+        env.Append(CPPPATH=[str(lab/'include')], CPPDEFINES=['H752_PAGE_CODECS','ZSTD_DISABLE_ASM'])
+        env.BuildSources('$BUILD_DIR/page-lab', str(lab/'src'), src_filter='+<lz4.c> +<zstddecode.c>')
     cache=os.environ.get('LILY_FAST_ATLAS')
     source=Path(cache).read_bytes() if cache else b'QAT1'
     if source[:4]!=b'QAT1' or len(source)>4400000:
