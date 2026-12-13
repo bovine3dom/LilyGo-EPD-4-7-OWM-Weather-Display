@@ -66,6 +66,38 @@ static void ir27Gap(FieldTrips& fields,const boarding::Departure& row){
         printf("IR27 gap t+%us: %.1f m spread, %.3f within 25 m, %s.\n",gap,e.positionSpread,e.nearby,map.hollow()?"hollow":"solid");
     }
 }
+// Decode every dated link using the badge reader. Compare the compact
+// suffix with the actual run fetched at handover, including passing calls.
+static void allContinuations(const FieldTrips& fields){
+    using namespace ridebook;
+    std::vector<FieldTrips::Table> sections(fields.count());
+    assert(through::links.open());
+    for(unsigned i=0;i<sections.size();++i){
+        assert(fields.inspect(i,sections[i],nullptr,0));
+        assert(through::edition(i,sections[i].tt));
+    }
+    unsigned dated=0,renumbered=0;
+    for(unsigned i=0;i<sections.size();++i){
+        auto& tt=sections[i].tt;
+        for(int run=0;*tt.label(run);++run)for(unsigned d=0;d<through::Days;++d){
+            through::links.each(i*2048+run,d,[&](uint16_t dest,unsigned shift,const uint8_t* calls){
+                auto from=tt.plan({run,through::Dates[d]});
+                assert(from.n && unsigned(dest>>11)<sections.size());
+                auto& table=sections[dest>>11].tt;
+                auto to=table.plan({dest&2047,through::Dates[d+shift]});
+                assert(to.n==1u+*calls && to.dep(0)>=from.publishedArr(from.n-1));
+                for(unsigned j=1;j<to.n;++j){
+                    auto c=calls+1+8*(j-1);
+                    assert(val<uint32_t>(c)==((to.flags(j)&2)?0:to.stop(j).id));
+                    assert(from.publishedArr(from.n-1)+val<uint32_t>(c+4)==to.publishedArr(j));
+                }
+                ++dated;renumbered+=strcmp(tt.label(run),table.label(dest&2047))!=0;
+            });
+        }
+    }
+    assert(dated>=through::EdgeBytes/through::Width && renumbered);
+    printf("%u dated continuations including %u changes of train label.\n",dated,renumbered);
+}
 // Drive a synthetic constant-speed departure across the cut between
 // route sections. Each new fix used to snap the marker back to metre zero.
 static void clippedDeparture(FieldTrips& fields,const SwissGraph& rails){
@@ -501,5 +533,6 @@ int main(int argc,char** argv){
     }
     SwissGraph rails;assert(rails.begin(swiss.data(),swiss.size()));
     clippedDeparture(lines,rails);
+    allContinuations(lines);
     std::cout<<n<<" mapped places. Dated boarding, directed stops, walking gap and schedule-only movement passed.\n";
 }
