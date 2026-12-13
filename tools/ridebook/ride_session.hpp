@@ -65,6 +65,14 @@ struct DelayBand {
         float s=left==1 || p<left?lo+(centre-lo)*p/left:centre+(hi-centre)*(p-left)/(1-left);
         return std::clamp(int(lroundf(s)),lo,hi-1);
     }
+    // Probability of a delay strictly below the cut. At 0m, the
+    // left half of the band is an atom at the advertised departure.
+    float before(int cut)const{
+        if(cut<=lo)return 0;
+        if(cut>=hi)return 1;
+        if(cut<=centre)return left*(cut-lo)/(centre-lo);
+        return left+(1-left)*(cut-centre)/(hi-centre);
+    }
     float mean()const{return .5f*(centre+left*lo+(1-left)*hi);}
     float variance()const{
         float l=centre-lo,r=hi-centre;

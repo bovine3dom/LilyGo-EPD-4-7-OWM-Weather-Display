@@ -399,6 +399,36 @@ int main(int argc,char** argv){
         assert(last.ok && first.ok && fabsf(last.chain-law.paths[0].low)<1 && fabsf(first.chain-law.paths[0].high)<1);
         assert(!manual.started && !manual.meter.visit_count && !manual.events.n);
     }
+    // A late train still at the boarding platform. Presence rules out
+    // earlier departures and keeps the remaining tail of the rider's band.
+    {
+        using namespace ridebook;
+        auto h=contextual(luzern,interlaken,express.dep+360,Relation::Here,4);
+        assert(h.lag==3600 && h.delay.before(3600)==.5f);
+        h.utcMs=int64_t(h.observed)*1000;h.at=tick;
+        RideSession s;s.pin(h.key,h);s.started=true;
+        RailFusion model;
+        auto stop=br.stop(h.board);int dir=br.direction();
+        for(int seconds:{480,3000,3600,3900}){
+            auto at=tick+uint32_t(1000*(seconds-360));
+            TunnelAnchor fix{{uint32_t(express.dep+seconds),stop.chain+dir*95,dir},at,0,0,0,8};
+            int median=DelayBand::choose(4,seconds).quantile(.5f);
+            for(unsigned gap:{0u,120000u}){
+                auto e=model.at(tt,s,fix,at+gap);PositionDensity d;
+                model.describe(tt,s,fix,at+gap,d);
+                assert(e.point.platform && e.point.atStation==stop.id && !e.point.speed && !e.scheduleOnly);
+                assert(d.median()==fix.measured() && e.measuredLag==median && e.point.delay==median);
+                if(seconds==480)assert(d.paths[0].low==d.paths[0].high);
+            }
+            auto leave=at+uint32_t(1000*(median-seconds));
+            assert(model.at(tt,s,fix,leave-1).point.platform);
+            assert(model.at(tt,s,fix,leave+30000).point.speed>0);
+        }
+        // A genuine early release relative to the rider's estimate.
+        TunnelAnchor moving{{uint32_t(express.dep+510),stop.chain+dir*130,dir},tick+150000,0,0,8,7};
+        assert(model.at(tt,s,moving,moving.at+30000).point.speed>0);
+        assert(!s.events.n && !s.meter.visit_count);
+    }
     auto turning=projected(br,express,(int64_t(express.dep)+73*60)*1000);
     assert(turning.platform && turning.atStation==8508308 && turning.speed==0);
     assert(projected(br,express,(int64_t(express.dep)+77*60)*1000).speed>0);

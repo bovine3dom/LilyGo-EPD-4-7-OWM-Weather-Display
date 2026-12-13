@@ -105,6 +105,30 @@ class RailFusion {
             m.pace+=(w/precision)*(m.target-m.pace);
         }else if(shift>0)m.target=leg.goal*(1+shift/precision);
     }
+    // A stationary receiver at the boarding call observes that departure
+    // is still ahead. Condition the rider's distribution on this lower
+    // bound. Treating the fix as a departure time erases long delays.
+    static bool boardingClock(Mode& m,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
+        auto& h=ride.hint;
+        if(h.relation!=Relation::Here || h.board>=q.n || h.call!=h.board || !departureRule(q,h.board).utc)return false;
+        auto& stop=q.stop(h.board);
+        if((a.station && a.station!=stop.id) || (a.fix.stationOnly && a.fix.stationOnly!=stop.id) ||
+           !(a.mps<1 || (!std::isfinite(a.mps) && (a.station || a.fix.stationOnly))) ||
+           fabsf(a.measured()-stop.chain)>315)return false;
+        for(unsigned j=ride.events.n;j;--j){
+            auto e=ride.events.items[j-1];if(e.utc<h.observed)break;
+            if(e.utc<=a.fix.utc && e.departure && e.station==stop.id)return false;
+        }
+        float left=h.delay.before(int(a.fix.utc-q.dep(h.board)));
+        if(left>=1)return false;
+        for(int i=0;i<=MotionLaw::Cells;++i)
+            m.clock.lag[i]=h.delay.quantile(1-(1-left)*MotionLaw::normal(i));
+        m.clock.measure();
+        m.lag.at=a.fix.utc;m.lag.seconds=m.clock.median();
+        m.lag.platform.call=int(h.board);
+        m.departure={int(h.board),1,1};
+        return true;
+    }
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a){
         Mode m;m.key=key;if(!a.fix.utc)return m;
         if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
@@ -117,6 +141,7 @@ class RailFusion {
         // earlier delay as one uncertain observation of the service clock.
         const auto& h=ride.hint;
         if(ride.fromCall() && sameRun(key,h.key) && h.delay.valid() && h.observed && h.observed<=a.fix.utc){
+            if(boardingClock(m,q,ride,a))return m;
             m.lag.platform={};
             float v=std::max(1.f,h.delay.variance())+DelayState::Drift*(a.fix.utc-h.observed);
             if(m.lag.at){
