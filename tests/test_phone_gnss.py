@@ -15,6 +15,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from decode_flight import ROW, FIELDS, Reading
 from replay_flight import train_segments
+from phone_forecast import commands, read_fixes, summarize
 from utc_windows import instant
 from phone_gnss import badge_sessions, compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS, forecast_by_age
 
@@ -38,6 +39,75 @@ def slot(t, kind=2, **changes):
     values.update(changes)
     row = ROW.pack(*Reading(**values))[:-4]
     return row + zlib.crc32(row).to_bytes(4, 'little')
+
+
+class PhoneForecast(unittest.TestCase):
+    @staticmethod
+    def ride(*events):
+        return b''.join(slot(t, kind, date=20260314, line=4, run=53, flags=1, **values)
+                        for t, kind, values in events)
+
+    @staticmethod
+    def fixes(*times):
+        return {t: dict(type='fix', utcMs=t, lon=8, lat=47, speedMps=4, bearingDeg=90,
+                        accuracyM=15, mock=False) for t in times}
+
+    def test_select_receiver_epochs(self):
+        fixes = list(self.fixes(1000, 2000, 3000, 4000, 5000).values())
+        fixes[1]['mock'] = True
+        fixes[2]['accuracyM'] = 40
+        del fixes[3]['accuracyM']
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)/'session.gz'
+            p.write_bytes(block(START, *fixes) + block(dict(fixes[0], utcMs=6000))[:-4])
+            self.assertEqual(read_fixes([p], [(5000, 6000)], 25), {1000: fixes[0]})
+
+    def test_separate_epochs(self):
+        # The badge misses the next minute after its second fix. An
+        # overlapping synthetic mask must leave the real gap available.
+        data = self.ride((10, 1, {}), (13, 2, {'ms': 13800}), (13, 1, {}),
+                         (25, 2, {}), (43, 2, {}), (73, 2, {}))
+        fixes = self.fixes(10000, 13000, 40000, 43000, 73000)
+        buf = StringIO()
+        rows = commands(data, fixes, [], buf, (30, 60))
+        result = summarize(rows)
+        self.assertEqual(result['gap'][30]['unavailable'], 1)
+        self.assertEqual(result['masked'][30]['unavailable'], 1)
+        self.assertEqual(result['phone'][30]['unavailable'], 2)
+        self.assertEqual(summarize(rows, 13000, 73000).keys(), {'gap'})
+        commands_by_origin = buf.getvalue().split('B 2\n')[1].split('C\n')[0].splitlines()
+        self.assertEqual([x.split()[:2] for x in commands_by_origin],
+                         [['R', '3'], ['Y', '30000'], ['R', '4'], ['Y', '60000']])
+        # Moving a future label must leave all prefix commands unchanged.
+        fixes[40000]['lon'] += 1
+        other = StringIO()
+        commands(data, fixes, [], other, (30, 60))
+        before = buf.getvalue().rsplit('C\n', 1)[1]
+        after = other.getvalue().rsplit('C\n', 1)[1]
+        self.assertNotEqual(before, after)
+        self.assertEqual(before.split('Y ')[0], after.split('Y ')[0])
+        self.assertIn('P 0 ', before.split('Y ')[0])
+        self.assertNotIn('P 2 ', before.split('Y ')[0])
+
+    def test_paired_blocks(self):
+        def case(start, score):
+            return dict(mode='phone', horizon=30, start=start, end=start+30000, reports=0, anchor_age_ms=0,
+                        trials={'default': [10, 2, 15], 'alternative': [score, 3, 10]})
+        pairs = [case(1000, 9), case(31000, 13), case(601000, 6)]
+        stat = summarize(pairs)['phone'][30]['trials']['alternative']
+        self.assertEqual((stat['blocks'], stat['improved_blocks']), (2, 1))
+        self.assertEqual(stat['energy_m'], 28/3)
+
+    def test_breaks_and_clock(self):
+        a, b = (10, 1, {}), (40, 1, {})
+        fixes = self.fixes(10000, 40000)
+        self.assertEqual(commands(self.ride(a, b), fixes, [(20000, 21000)], StringIO()), [])
+        for mid in [bytes(ROW.size), self.ride((20, 4, {})), slot(20, 2),
+                    self.ride((20, 2, {'ms': 30000})), self.ride((20, 13, {}))]:
+            self.assertEqual(commands(self.ride(a) + mid + self.ride(b), fixes, [], StringIO()), [])
+        data = self.ride((10, 1, {'ms': 2**32-10000}), (40, 1, {'ms': 20000}))
+        pairs = commands(data, fixes, [], StringIO())
+        self.assertEqual([p['badge_fixes'] for p in pairs], [0, 0])
 
 
 class Sidecar(unittest.TestCase):

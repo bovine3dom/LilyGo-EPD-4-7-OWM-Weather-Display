@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // replay_flight.py verifies the recording and all seven assets first.
 #include "flight_energy.hpp"
+#include "phone_energy.hpp"
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -42,7 +43,8 @@ int main(int argc,char** argv){
     }
     Maps maps(lines,book,year.data(),year.size());
     if(!maps.table(-1)){std::cerr<<"Pilot timetable unavailable.\n";return 2;}
-    Calibration replay(maps,portals);
+    bool phone=argc==3 && !strcmp(argv[1],"--phone");
+    Calibration replay(maps,portals,phone);
     auto sheet=bytes("signals.bin");auto pilot=book.diagnostic("PATH");
     bool signals=std::ifstream("signals.bin").good();
     if(signals && !replay.signals.open(sheet.data(),sheet.size(),crc,ridebook::record_crc(pilot.p,pilot.len),lines.count())){
@@ -54,6 +56,10 @@ int main(int argc,char** argv){
         std::cerr<<"Check the opposing traffic sheet, map and timetable.\n";return 2;
     }
     auto meets=!supplied?Meetings::Off:replay.meets.timed?Meetings::Timed:Meetings::Average;
+    if(phone){
+        std::ifstream input(argv[2],std::ios::binary);
+        return phoneStream(input,std::cin,std::cout,maps,replay,signals,meets)?0:2;
+    }
     for(int i=1;i<argc;++i){
         std::ifstream in(argv[i],std::ios::binary);
         if(!in || !replay.read(in)){std::cerr<<"Incomplete capture.\n";return 2;}

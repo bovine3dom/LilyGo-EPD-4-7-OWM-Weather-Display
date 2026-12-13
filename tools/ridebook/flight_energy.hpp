@@ -43,7 +43,7 @@ public:
         return i==rows.end()?nullptr:&i->second;
     }
 };
-// Change one parameter at a time. Every candidate uses the same physical
+// Single-factor trials plus a joint candidate. All use the same physical
 // support, schedule, previous observations and raw verification epochs.
 enum class Sheet {Mapped,Absent,Mixture};
 enum class Meetings {Off,Average,Timed};
@@ -56,6 +56,11 @@ struct Trial {
     bool trafficHistory=true,signals=false;
     Meetings meetings=Meetings::Off;
 };
+constexpr MotionNoise memoryTrial(float speed,float pace,float clearance=1,float noise=.18f){
+    MotionNoise n;
+    n.memory={speed,pace};n.clearanceScale=clearance;n.fraction=noise;
+    return n;
+}
 inline constexpr Trial trials[]={
     {"default",{},{}},
     {"gps_half",{},{},Sheet::Mapped,.5f},{"gps_double",{},{},Sheet::Mapped,2},
@@ -69,12 +74,17 @@ inline constexpr Trial trials[]={
     {"mapped_signals",{},{},Sheet::Mapped,1,true,true},
     {"opposing_traffic",{},{},Sheet::Mapped,1,true,false,Meetings::Average},
     {"opposing_timing",{},{},Sheet::Mapped,1,true,false,Meetings::Timed},
-    {"no_screening",{},{1,22,0}},{"screening_300s",{},{1,22,.12f,300}}
+    {"no_screening",{},{1,22,0}},{"screening_300s",{},{1,22,.12f,300}},
+    {"speed_15s",memoryTrial(15,120),{}},{"speed_60s",memoryTrial(60,120),{}},
+    {"pace_60s",memoryTrial(30,60),{}},{"pace_240s",memoryTrial(30,240),{}},
+    {"clearance_half",memoryTrial(30,120,.5f),{}},{"clearance_double",memoryTrial(30,120,2),{}},
+    {"speed_60s_motion_27",memoryTrial(60,120,1,.27f),{}}
 };
 struct EnergyReturn {
     unsigned ms=0,reports=0;
     bool manual=false,sharp=false;
     EnergyScore score[std::size(trials)];
+    float markerError[std::size(trials)]{};
 };
 struct EnergyGroup {
     unsigned starts=0,missed=0,cut=0,unsupported=0;
@@ -96,6 +106,9 @@ class Calibration final:public FlightStream {
     std::vector<Counts> reception;
     const RailPortals& portals;
     Maps withoutSpeeds;
+    bool external;
+    uint32_t origin=0;
+    bool useEarlier=false;
 
     void boundary(bool)override{
         for(unsigned j=0;j<Replay::H.size();++j)if(masks[j].seed.tt){
@@ -103,12 +116,19 @@ class Calibration final:public FlightStream {
         last={};reception.clear();
     }
     void start(const FlightRow& r,const Seed& s)override{
-        last={};reception.clear();
+        reception.clear();origin=r.ms;
+        // The badge keeps the preceding measurement if a new projection
+        // fails on the selected run. Keep its original age, never the
+        // position or the clock of the rejected sample. A phone-start
+        // test, by contrast, requires that specific phone fix.
+        if(external && useEarlier && !s.tt && last.bound && last.line==r.line &&
+           (r.flags&3) && sameRun(last.seed.key,{r.run,r.date}) && origin-last.seed.a.at<3600000)return;
+        last={};
         // A log saves the displayed service key. Keep provisional guesses
         // in a separate diagnostic group, even after a later confirmation.
         if(!s.tt)return;
         last={s,trail,events,running,traffic,r.line,bool(r.flags&1),bool(r.flags&3)};
-        if(!last.bound)return;
+        if(!last.bound || external)return;
         ++anchors;
         for(unsigned j=0;j<Replay::H.size();++j)if(!masks[j].seed.tt){
             masks[j]=last;++fixed[j].starts;}
@@ -190,14 +210,17 @@ class Calibration final:public FlightStream {
         if(!plain || !predict(mapped,*o.seed.tt,o,trials[0],sample.ms,natural) ||
            !predict(absent,*plain,o,trials[0],sample.ms,natural)){++group.unsupported;return;}
         sample.reports=mapped.reports;
+        auto baseline=[&](unsigned i){
+            sample.score[i]=sample.score[0];sample.markerError[i]=sample.markerError[0];
+        };
         for(unsigned i=0;i<std::size(trials);++i){
             auto& t=trials[i];
             if(t.meetings!=Meetings::Off && ((t.meetings==Meetings::Timed && !meets.timed) ||
-               !meets.at(o.line,o.seed.key))){sample.score[i]=sample.score[0];continue;}
+               !meets.at(o.line,o.seed.key))){baseline(i);continue;}
             // All reception settings give the same forecast with no reports.
             if(!sample.reports && (t.radio.power!=trials[0].radio.power || t.radio.seconds!=trials[0].radio.seconds ||
                     t.radio.screening!=trials[0].radio.screening || t.radio.memory!=trials[0].radio.memory)){
-                sample.score[i]=sample.score[0];continue;}
+                baseline(i);continue;}
             ForecastLaw other;
             const PositionDensity* law=&other.density;
             if(!i)law=&mapped.density;
@@ -208,6 +231,15 @@ class Calibration final:public FlightStream {
             if(!cloud.freeze(*law,[&](unsigned,float s){return maps.pose(o.line,s).p;},96)){
                 ++group.unsupported;return;}
             sample.score[i]=cloud.score(y.raw.x,y.raw.y,y.sigma);
+            if(external){
+                float at=law->median();
+                auto p=maps.pose(o.line,at).p;
+                auto tracks=law->platforms(at);
+                if(law->atom(at)>0 && tracks.tracks.count()){
+                    auto v=tracks.tracks.point(tracks.median());p={v.east,v.north};
+                }
+                sample.markerError[i]=field::norm(p-y.raw);
+            }
             if(!sample.score[i].valid()){++group.unsupported;return;}
         }
         // Compare intrinsic spreads of the prior and the receiver error
@@ -216,6 +248,7 @@ class Calibration final:public FlightStream {
         group.pairs.push_back(sample);
     }
     void target(const Target& y)override{
+        if(external)return;
         if(last.seed.tt){
             unsigned dt=y.ms-last.seed.a.at;
             if(dt>=10000 && dt<=3600000){
@@ -238,7 +271,18 @@ public:
     RailSignals signals;
     MeetIndex meets;
     unsigned anchors=0;
-    Calibration(Maps& m,const RailPortals& p):FlightStream(m),portals(p),
-        withoutSpeeds(m.lines,m.book,m.year,m.bytes,false){}
+    Calibration(Maps& m,const RailPortals& p,bool externalTargets=false):FlightStream(m),portals(p),
+        withoutSpeeds(m.lines,m.book,m.year,m.bytes,false),external(externalTargets){}
+    void recorded(bool badge){useEarlier=badge;}
+    // An external target is a label, never a new fix. The interval
+    // starts at the last attempted observation, including fractions.
+    bool reference(unsigned elapsed,field::V xy,int sigma,EnergyReturn& sample){
+        if(!external || !last.bound || !elapsed || elapsed>3600000 || sigma<1 || sigma>=255)return false;
+        if(origin-last.seed.a.at>3600000-elapsed)return false;
+        EnergyGroup g;
+        evaluate(g,last,{0,origin+elapsed,xy,-1,sigma},true);
+        if(g.pairs.empty())return false;
+        sample=g.pairs[0];return true;
+    }
 };
 }

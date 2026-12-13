@@ -169,6 +169,28 @@ static void calibration(Maps& m,FlightRow entry,FlightRow exit){
         broad.flags=1;broad.y+=500000;outside.row(broad);outside.row(exit);
         assert(outside.gaps.pairs.empty());
     }
+    Calibration phone(m,map,true);
+    EnergyReturn original,changed,repeat;
+    field::V target{float(exit.x),float(exit.y)};
+    assert(!phone.reference(30000,target,6,original));
+    phone.row(entry);
+    assert(phone.reference(30000,target,6,original));
+    assert(phone.reference(30000,{target.x+5000,target.y},6,changed));
+    assert(phone.reference(30000,target,6,repeat));
+    assert(!phone.reference(0,target,6,repeat) && !phone.reference(30000,target,255,repeat));
+    for(unsigned j=0;j<std::size(trials);++j){
+        assert(original.score[j].observed==base.score[j].observed);
+        assert(changed.score[j].predictiveSpread==original.score[j].predictiveSpread);
+        assert(changed.markerError[j]>4000 && changed.score[j].observed>4000);
+        assert(original.score[j].observed==repeat.score[j].observed);
+    }
+    auto rejected=entry;rejected.utc+=3;rejected.ms+=3000;rejected.sigma=255;
+    phone.recorded(true);phone.row(rejected);
+    assert(phone.reference(27000,target,6,repeat) && repeat.ms==30000);
+    assert(original.score[0].observed==repeat.score[0].observed);
+    rejected.utc+=3;rejected.ms+=3000;++rejected.run;phone.row(rejected);
+    assert(!phone.reference(24000,target,6,repeat));
+    phone.finish();assert(!phone.reference(30000,target,6,repeat));
     Calibration unknown(m,map);unknown.row(entry);other.sigma=255;unknown.row(other);
     assert(unknown.gaps.unsupported==1 && unknown.gaps.pairs.empty());
 }
