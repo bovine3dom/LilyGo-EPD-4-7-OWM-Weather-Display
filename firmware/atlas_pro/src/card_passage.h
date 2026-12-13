@@ -4,6 +4,7 @@
 #include "card_chart.h"
 #include "ride_fix.h"
 #include "rail_display.h"
+#include "world_zones.h"
 #include "../../../tools/ridebook/route_profile.hpp"
 
 namespace badge::card {
@@ -66,6 +67,8 @@ private:
     RouteOdds odds;
     unsigned count=0,n=0;
     int64_t last=0;
+    int displayZone=-1;
+    int64_t zoneCheck=0;
     unsigned preferred()const{
         if(count<2)return 0;
         if(bool(paths[0].anchor.fix.utc)!=bool(paths[1].anchor.fix.utc))return paths[1].anchor.fix.utc!=0;
@@ -131,7 +134,34 @@ private:
         return nearest;
     }
 public:
-    void clear(){count=n=0;last=0;route.remove();}
+    void clear(){count=n=0;last=0;route.remove();displayZone=-1;zoneCheck=0;}
+    // During a receiver gap the clock can follow a dated run across a
+    // border. Test the same weighted paths as the ribbon. Keep this
+    // display choice separate from the GPS zone latch and the UTC clock.
+    int localZone(const WorldZones& zones,int confirmed,int64_t utc,const MapEstimate& e,bool gap){
+        if(!gap){displayZone=-1;zoneCheck=0;return confirmed;}
+        if(!count || !e.visible() || !e.train.point.ok || e.axes.graph!=this || !e.axes.trace || e.density()->partial)
+            return confirmed;
+        if(!zoneCheck || utc<zoneCheck || utc-zoneCheck>=15){
+            zoneCheck=utc;
+            auto at=[&](field::V xy){return zones.locate(RailChart::latitude(xy),RailChart::longitude(xy));};
+            int candidate=at(e.pose.p),offset=zones.offset(candidate,utc);
+            if(offset!=WorldZones::Unknown){
+                auto& law=*e.density();float mass=0;
+                for(unsigned j=0;j<law.n;++j){
+                    auto& p=law.paths[j];
+                    for(int i=0;i<law.N;++i){
+                        float w=p.mass*p.law.mass(i);
+                        if(w<=0)continue;
+                        auto xy=e.axes.at(j,.5f*(p.x[i]+p.x[i+1])).p;
+                        if(zones.offset(at(xy),utc)==offset)mass+=w;
+                    }
+                }
+                if(mass>=.975f*law.total)displayZone=candidate;
+            }
+        }
+        return displayZone>=0?displayZone:confirmed;
+    }
     bool ready()const{return count!=0;}
     bool inferred()const{return ready() && paths[0].legs[0].inferred();}
     unsigned branches()const{return count;}

@@ -646,6 +646,19 @@ static void boardingWithoutFix(){
             };
             auto start=at(600),gap=at(1800);
             assert(start.point.chain>0 && gap.point.chain>start.point.chain && gap.positionSpread>start.positionSpread);
+            auto& path=journey.passage;int fr=zones.locate(48.88,2.35);
+            auto london=journey.choice.to.utc;
+            assert(path.position(marker,law,t+1000*(london-utc)) && law.n==1);
+            // Put half the mass at each station. The clock must hold Paris
+            // until the border crossing is clear from the whole law.
+            for(int i=0;i<law.N/2;++i)law.paths[0].x[i]=0;
+            assert(path.localZone(zones,fr,london-20,marker,true)==fr);
+            assert(path.position(marker,law,t+1000*(london-utc)));
+            auto uk=path.localZone(zones,fr,london,marker,true);
+            assert(zones.offset(fr,london)==60 && zones.offset(uk,london)==0);
+            GpsClock clock;clock.known=true;char text[6];clock.format(text,london,zones.offset(uk,london));
+            assert(!strcmp(text,"10:30"));
+            assert(path.localZone(zones,fr,london,marker,false)==fr);
         }
         if(relation==R::Here){
             // Run from boarding to the final call with no SD, receiver or

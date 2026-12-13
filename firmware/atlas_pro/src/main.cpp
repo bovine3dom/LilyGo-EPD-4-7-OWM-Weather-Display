@@ -1100,7 +1100,11 @@ void show(uint32_t now){
         else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
         stripAt=now;stripVersion=trip.revision;
     }
-    if(redraw || now-clockAt>=750){auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);gpsClock.format(clockLine,utc,zones.offset(zone.id,utc));clockAt=now;}
+    if(redraw || now-clockAt>=750){
+        auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);
+        int local=timedPath()?cardRide->passage.localZone(zones,zone.id,utc,solution,!hasFix || gap):zone.id;
+        gpsClock.format(clockLine,utc,zones.offset(local,utc));clockAt=now;
+    }
     bool extra=(trip.selected.run>=0 || solution.scheduleOnly || cardTimes || (!seat.atStation() && (!netTrack || regional || junctionCount>0))) && *tripLine;
     bool terrain=view==View::Terrain || view==View::Endurance,manual=detached && manualView==view;
     bool reframe=!vectorBase;badge::Page camera=displayed;
