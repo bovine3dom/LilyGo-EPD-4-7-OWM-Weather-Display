@@ -235,6 +235,18 @@ static void overnight(){
     p.chain=10000+tt.plan(k).profile(1).at(600).metres;assert(tt.plan(k).at(p).seconds==120); // exact non-passenger point
     RideSession s;s.started=true;s.lastUtc=p.utc;s.lastAt=1000;s.position=p;s.selected=k;badge::TripStrip strip;
     assert(line(strip,s,tt,1000)=="T  > C  24:22  ~2m late");
+    // Selecting a service without GPS used to switch to raw seconds
+    // when the first satellite observations updated the estimate.
+    RideSession manual;manual.selected=k;
+    auto check=[&](int seconds,const char* want){
+        Forecast f{};f.ok=true;f.next=2;f.delay=seconds;
+        char a[66],b[66];badge::TripStrip cold,live;
+        cold.format(a,manual,tt,1000,&f);live.format(b,s,tt,1000,&f);
+        assert(!strcmp(a,b) && std::string(a)=="T  > C  24:22  "+std::string(want));
+        assert(strlen(a)<=63);
+    };
+    check(2057,"~34m late");check(29,"~on time");check(-29,"~on time");check(-30,"~1m early");
+    check(3569,"~59m late");check(3570,"~1h 00m late");check(-3765,"~1h 03m early");
     s.position.chain=5000;assert(line(strip,s,tt,1000).find("T  > C  24:22")==0); // skip the passing point
     s.lastUtc=s.position.utc=uint32_t(plan.arr(2))+60;s.position.chain=20000;s.events.add({13,s.lastUtc,false});
     assert(line(strip,s,tt,1000)=="T  at C  24:22  last 1m late");

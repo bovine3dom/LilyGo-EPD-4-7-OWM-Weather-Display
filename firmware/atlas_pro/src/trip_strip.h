@@ -4,6 +4,15 @@
 #include <cstdio>
 #include "../../../tools/ridebook/tunnel_forecast.hpp"
 namespace badge {
+// Round the magnitude once, before splitting hours and minutes. A
+// forecast has the same units with or without a receiver observation.
+inline void mapDelay(char (&out)[26],int seconds,const char* prefix){
+    unsigned minutes=((seconds<0?0u-unsigned(seconds):unsigned(seconds))+30)/60;
+    const char* side=seconds<0?"early":"late";
+    if(minutes>=60)std::snprintf(out,sizeof(out),"%s%uh %02um %s",prefix,minutes/60,minutes%60,side);
+    else if(minutes)std::snprintf(out,sizeof(out),"%s%um %s",prefix,minutes,side);
+    else std::snprintf(out,sizeof(out),"%son time",prefix);
+}
 // A tunnel forecast can change this row. It leaves the recorder and candidate evidence unchanged.
 class TripStrip {
     ridebook::RunKey key;int next=-1,estimate=0;uint32_t eventAt=0;bool terminal=false,hadEstimate=false;
@@ -11,6 +20,16 @@ public:
     void reset(){*this=TripStrip{};}
     void format(char (&out)[66],const ridebook::RideSession& s,const ridebook::Timetable& tt,uint32_t now,const ridebook::Forecast* model=nullptr,int nearby=-1){
         out[0]=0;auto ref=s.reference();bool provisional=ref.run<0 || (nearby>1 && s.selected.run<0 && !s.service.confirmed);
+        // A rider can select a timed service before the first GPS fix.
+        // Use the same row for the timetable, RF and measured forecasts.
+        if(s.selected.run>=0 && model && model->ok){
+            auto plan=tt.plan(ref);
+            if(unsigned(model->next)<plan.n){
+                if(!ridebook::sameRun(key,ref)){reset();key=ref;}
+                bool end=model->platform && fabsf(model->chain-plan.stop(plan.n-1).chain)<1;
+                return row(out,tt,ref,plan,plan.typical?"Usual: ":"",false,model->next,end,true,model->delay,"~");
+            }
+        }
         if(s.selected.run>=0 && (!s.started || !s.lastUtc || !tt.plan(ref).active(s.lastUtc) || !tt.covers(s.lastUtc))){
             reset();std::snprintf(out,sizeof(out),"Selected: %.31s",tt.label(ref.run));return;
         }
@@ -53,10 +72,13 @@ public:
             shownNext=model->next;shownTerminal=model->platform && fabsf(model->chain-plan.stop(plan.n-1).chain)<1;
             valid=true;seconds=model->delay;prefix="~";
         }
-        char delay[26]="delay --";int m=(std::abs(seconds)+30)/60;
-        if(valid){if(m)std::snprintf(delay,sizeof(delay),"%s%dm %s",prefix,m,seconds<0?"early":"late");
-            else std::snprintf(delay,sizeof(delay),"%son time",prefix);
-            if(plan.typical)std::snprintf(delay,sizeof(delay),"%s%+dm",prefix,seconds<0?-m:m);}
+        row(out,tt,ref,plan,lead,provisional,shownNext,shownTerminal,valid,seconds,prefix);
+    }
+private:
+    static void row(char (&out)[66],const ridebook::Timetable& tt,ridebook::RunKey ref,const ridebook::RunPlan& plan,
+                    const char* lead,bool provisional,int shownNext,bool shownTerminal,bool valid,int seconds,const char* prefix){
+        char delay[26]="delay --";
+        if(valid)mapDelay(delay,seconds,prefix);
         char clock[14]="--:--";const char* stop="Next stop --";
         if(shownNext>=0){auto c=plan.clock(plan.arr(shownNext));std::snprintf(clock,sizeof(clock),"%s%02u:%02u",
             plan.flags(shownNext)&1?"~":"",unsigned(c/3600),unsigned(c/60%60));stop=tt.name(plan.stop(shownNext).id);}

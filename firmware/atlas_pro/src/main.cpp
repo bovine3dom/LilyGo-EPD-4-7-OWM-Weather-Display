@@ -1042,13 +1042,7 @@ void show(uint32_t now){
     bool cardTimes=europeanTimes();unsigned cardRevision=cardTimes?cardRide->revision+1:0;
     if(redraw || cardRevision!=printedRide || trip.revision!=stripVersion || now-stripAt>=1000){
         if(cardTimes)cardRide->footer(tripLine,zones,now);
-        else if(solution.scheduleOnly){
-            auto run=timetable.plan(trip.selected);char clock[12];badge::scheduleClock(clock,run.clock(run.arr(model.next)));
-            char note[14]="Plan";
-            if(solution.train.reports || solution.train.views)std::snprintf(note,sizeof(note),"~%+ds",model.delay);
-            else if(model.delay)std::snprintf(note,sizeof(note),"Plan +%dm",std::min(999,(model.delay+30)/60));
-            std::snprintf(tripLine,sizeof(tripLine),"%.16s  > %.20s  %.5s  %.11s",timetable.label(trip.selected.run),timetable.name(run.stop(model.next).id),clock,note);
-        }else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
+        else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
         stripAt=now;stripVersion=trip.revision;
     }
     if(redraw || now-clockAt>=750){auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);gpsClock.format(clockLine,utc,zones.offset(zone.id,utc));clockAt=now;}

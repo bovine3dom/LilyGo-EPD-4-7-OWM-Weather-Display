@@ -2,6 +2,7 @@
 #pragma once
 #include "card_passage.h"
 #include "trip_screens.h"
+#include "trip_strip.h"
 #include "world_zones.h"
 
 namespace badge::card {
@@ -188,18 +189,16 @@ public:
     void footer(char (&out)[66],const WorldZones& zones,uint32_t now){
         if(manual && page.status!=sd::Status::Ok && !passage.ready()){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
-        char lead[30]={},clock[16]={},delta[18]={};bool utc;
+        char lead[30]={},clock[16]={},delta[26]={};bool utc;
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);
         const auto& t=choice;auto f=passage.forecast(now);
         auto next=f.ok?passage.stop(f.next):nullptr;
         const auto& to=next?*next:t.next.utc?t.next:t.here;
-        auto sec=local(to,zones,utc);int m=t.minutes();bool between=next;
-        if(between)m=(f.delay+(f.delay<0?-30:30))/60;
+        auto sec=local(to,zones,utc);
         std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",t.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
         // Standing on a platform at 08:58 says nothing about a train's delay at 09:00.
-        if(between || !t.presence){
-            if(m)std::snprintf(delta,sizeof(delta),"%s%+d min",between?"~":"",m);else strcpy(delta,between?"~on time":"on time");
-        }
+        if(next)mapDelay(delta,f.delay,"~");
+        else if(!t.presence)mapDelay(delta,t.match.at.delta,"");
         const char* type=t.usual()?"Usual ":"";
         int room=63-int(strlen(lead)+strlen(type)+strlen(clock)+strlen(delta))-7;
         int label=std::min({18,int(strlen(t.label)),room/2});

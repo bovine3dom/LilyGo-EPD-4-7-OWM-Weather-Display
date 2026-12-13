@@ -523,7 +523,7 @@ static void live(const std::string& assets){
     stop(4580900,907230,stamp(10,21,13),true);
     char text[66];journey.footer(text,zones,t);printf("Como: %s\n",text);
     assert(journey.stops.n==2 && journey.stops.visits[1].arrival_seen && journey.stops.visits[1].observed_ms()==8000);
-    assert(journey.visits()==2 && journey.list.total==5 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"+7 min") && strstr(text,"11:"));
+    assert(journey.visits()==2 && journey.list.total==5 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"7m late") && strstr(text,"11:"));
     journey.reset();assert(!journey.visits() && !journey.list.n && !journey.manual);
     stop(5153100,-12600,stamp(12,5),false);auto m=mounts;
     assert(journey.list.total==85);journey.gap();
