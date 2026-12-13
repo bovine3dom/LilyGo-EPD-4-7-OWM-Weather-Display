@@ -55,6 +55,46 @@ static void maps(const char* label,double lat,double lon){
     preview::save(fb.data(),output,label);
     printf("%s: %u cold bytes, 0 warm, %u at +300 m, %u further sessions\n",label,cold,nearby,mounts-starts);
 }
+static void railZoom(){
+    namespace t=field::tiles;
+    // A diagonal crosses the four-way corner of adjacent patches. Its neighbour
+    // bits occupy different words and rows, including bit 31.
+    auto area=t::tile(1140,830,4);
+    RailSketch sketch;assert(sketch.begin({area.w,area.s,area.e-1,area.n-1},0));
+    uint32_t first[32]{},second[32]{};
+    for(int i=0;i<32;++i)first[i]=second[i]=1u<<i;
+    sketch.put(t::tile(2280,1660,2),(const uint8_t*)first);
+    sketch.put(t::tile(2281,1661,2),(const uint8_t*)second);
+    unsigned n=0;field::V last{};
+    sketch.strokes([&](field::V a,field::V b){
+        if(a.x>b.x)std::swap(a,b);
+        if(n)assert(field::norm(a-last)<.1f);
+        assert(a.x<b.x && a.y<b.y);last=b;++n;
+    });
+    assert(n==64);
+
+    CardTracks rails;std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    for(auto up:{field::V{0,1},field::V{.6f,.8f}}){
+        // Dense stations overwhelmed the old 9,000-row cap even on the live map.
+        for(float scale:{1.6f,5.43f,12.f,56.77f,184.f,349.9f,350.f,515.f,850.f}){
+            auto centre=scale<5?book.project(8.54,47.378):book.project(-.12613,51.5314);
+            Page page{int32_t(centre.x),int32_t(centre.y),scale,up.x,up.y,0,0,0,0};
+            atlas.beginFrame();assert(atlas.open(dem));auto track=atlas.trackFile();
+            auto rd=[&](uint32_t pg,uint8_t* out){return track.get(4096*pg,out,4096);};
+            ink.clear();assert(rails.draw(ink,page,track.len,rd));
+            if(scale<=12)assert(rails.level==-1);
+            if(scale>=184)assert(rails.level==(scale<350?0:1));
+            unsigned pixels=0;for(auto b:fb)pixels+=__builtin_popcount(b);
+            assert(pixels>100 && pixels<85000);
+            if(scale==12 || scale==850){
+                std::fill(fb.begin(),fb.end(),0x55);auto before=fb;unsigned fail=rails.pages-1;
+                auto interrupted=[&](uint32_t pg,uint8_t* out){return fail-- && rd(pg,out);};
+                assert(!rails.draw(ink,page,track.len,interrupted) && before==fb);
+            }
+            end();
+        }
+    }
+}
 static void terrain(){
     // Same camera as the original Walensee visual reference. Every layer must come from the SD edition.
     Page page{16786,1325,40,.9991540313f,-.0411237851f,70000,2,0,0};
@@ -1123,7 +1163,7 @@ int main(int argc,char** argv){
     assert(binding::previewAtlas(preview) && mounts==warm);
     if(!strcmp(atlas.rideFiles().refs->times[0].hash,
                "39adfcd75f037db895857dc6eee0b1263a1e56765387c5995831797da5083d9c"))feed=december;
-    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();supplements();platforms();
+    maps("glenfinnan",56.8724,-5.4319);maps("brighton",50.8288,-.1411);local();live(argv[3]);between();stations();supplements();platforms();railZoom();
     absent=true;atlas.beginFrame();assert(atlas.open(dem));
     assert(!lookup.begin(atlas.rideFiles()) || lookup.near({5153100,-12600,stamp(12,5,feed.ukDay)})==sd::Status::Invalid);
     end();assert(!atlas.known && !atlas.timetableId());

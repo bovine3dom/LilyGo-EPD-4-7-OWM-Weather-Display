@@ -1,23 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "map_sheet.h"
-#include "card_chart.h"
+#include "rail_sketch.h"
 #include "../../../tools/field_atlas/rail_tiles.hpp"
 #include <new>
 namespace badge {
 class CardTracks:private card::RailChart {
     using Reader=field::tiles::RailTiles;using Box=field::tiles::Box;
     MapBuf<Reader> reader;MapBuf<uint8_t> mask;
-    // Fill an occupied overview cell with a rotated quadrilateral. Keep subpixel tracks visible.
-    static void quad(SheetInk& ink,field::V a,field::V u,field::V v){
-        auto mid=a+(u+v)*.5f;
-        if(std::max(std::abs(u.x)+std::abs(v.x),std::abs(u.y)+std::abs(v.y))<1.6f){ink.dot(int(lroundf(mid.x)),int(lroundf(mid.y)));return;}
-        field::V q[]={a,a+u,a+u+v,a+v};int lo=std::max(0,int(ceilf(mid.y-(fabsf(u.y)+fabsf(v.y))*.5f))),hi=std::min(MapRows,int(ceilf(mid.y+(fabsf(u.y)+fabsf(v.y))*.5f)));
-        for(int y=lo;y<hi;++y){float left=1e9f,right=-1e9f;for(int j=0;j<4;++j){auto s=q[j],e=q[(j+1)%4];if((s.y>y)==(e.y>y))continue;
-                float x=s.x+(e.x-s.x)*(y-s.y)/(e.y-s.y);left=std::min(left,x);right=std::max(right,x);}
-            for(int x=std::max(0,int(ceilf(left))),end=std::min(540,int(ceilf(right)));x<end;++x)ink.dot(x,y);}
-        ink.dot(int(lroundf(mid.x)),int(lroundf(mid.y)));
-    }
 public:
     int level=-1;unsigned pages=0;
     template<class Read> unsigned draw(CardInk& base,const Page& p,uint32_t bytes,Read rd){
@@ -29,13 +19,22 @@ public:
         Box view{900000+int(floorf((p.x-rx)/dx))-2,4710000+int(floorf((p.y-ry)/dy))-2,
                  900000+int(ceilf((p.x+rx)/dx))+2,4710000+int(ceilf((p.y+ry)/dy))+2};
         CardInk stencil{mask.get(),{}};stencil.clear();SheetInk ink{stencil};unsigned emitted=0;
+        int pen=p.scale<85?3:p.scale<160?2:1;
         auto line=[&](const r::Edge& e){if((e.flags&7)>1 && p.scale>=12)return;
-            ink.segment(p.pixel(point(e.a.x,e.a.y)),p.pixel(point(e.b.x,e.b.y)),(e.flags&7)>1?1:3,(e.flags&8) && p.scale<25);++emitted;};
-        auto patch=[&](Box b,const uint8_t* bits){auto origin=p.pixel(point(b.w,b.s));int cell=(b.e-b.w)/32;
-            field::V u{dx*cell*p.uy/p.scale,-dx*cell*p.ux/p.scale},v{-dy*cell*p.ux/p.scale,-dy*cell*p.uy/p.scale};
-            for(int j=0;j<32;++j){uint32_t row=val<uint32_t>(bits+j*4);for(;row;row&=row-1){int i=__builtin_ctz(row);quad(ink,origin+u*i+v*j,u,v);}}
-            ++emitted;};
-        auto status=reader->viewport(rd,view,540,MapRows,9000,512,level,line,patch);pages=reader->reads;reader->remove();
+            ink.segment(p.pixel(point(e.a.x,e.a.y)),p.pixel(point(e.b.x,e.b.y)),(e.flags&7)>1?1:pen,(e.flags&8) && p.scale<25);++emitted;};
+        // Give dense station views enough room for the original vectors. At country
+        // scales skip the detail directory and choose the grid by metres per pixel.
+        constexpr unsigned MaxEdges=36000; // 864 kB of source records before page rounding.
+        auto status=p.scale<125?reader->detail(rd,view,MaxEdges,line):r::Result::TooWide;
+        if(status==r::Result::TooWide){
+            level=p.scale<card::RailSketch::CoarseScale?0:1;
+            card::RailSketch s;
+            if(s.begin(view,level)){
+                status=reader->overview(rd,view,level,s.Cols*s.Rows,[&](Box b,const uint8_t* bits){s.put(b,bits);++emitted;});
+                if(status==r::Result::Ok)s.strokes([&](field::V a,field::V b){ink.segment(p.pixel(a),p.pixel(b),pen);});
+            }
+        }
+        pages=reader->reads;reader->remove();
         if(status!=r::Result::Ok || !emitted)return 0; // Keep a partial or corrupt page out of the basemap.
         static_assert(MapRows%8==0);constexpr int stride=field::Stride;
         for(int col=0;col<540;++col)for(int j=0;j<MapRows/8;++j){int k=col*stride+j;unsigned b=mask.get()[k],halo=b|(b>>1)|(b<<1);
