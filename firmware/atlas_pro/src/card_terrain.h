@@ -18,7 +18,9 @@ class TerrainCard {
     TerrainRef refs{};MapBuf<FatCache> fat;AtlasCache cache;
     CardTracks rails;CardScenery overlay;RegionalRelief regions;
     uint32_t lastTry=0,ioMs=0,reads=0,bytes=0,sceneryLimit=0,hitStart=0;
-    unsigned slices=0,readHz=4000000;
+    // Only the read-only atlas uses the faster bus. Keep the ride writer at 4 MHz.
+    static constexpr unsigned Slow=4000000;
+    unsigned slices=0,readHz=20000000;
     void close(Cursor& c){if(c.open){f_close(&c.f);c.open=false;}}
     void unmount(){
         for(auto& c:cursors)close(c);
@@ -80,7 +82,7 @@ class TerrainCard {
         return cache.get(c.ref,at,out,n,[&](){
             // Busy departure boards span multiple bounded transactions.
             // Close between reads and require the same edition on remount.
-            if(slices && bus && (bytes>=256*1024 || ioMs>=1600 || ReadWindow::self().reads>=8192)){
+            if(slices && bus && (bytes>=1024*1024 || ioMs>=1600 || ReadWindow::self().reads>=8192)){
                 --slices;release();activeMs+=millis()-lastTry;readBytes+=bytes;
                 ioMs=reads=bytes=0;
                 delay(1);
@@ -105,6 +107,7 @@ class TerrainCard {
     }
 public:
 #ifdef H752_ATLAS_PROFILE
+    const CardTracks& profileTracks()const{return rails;}
     void profileClock(unsigned hz){if(!bus){readHz=hz;tried=false;}}
 #endif
     ChartBounds bounds{};bool known=false,detailed=false;
@@ -183,7 +186,10 @@ public:
                 bus && fat?unsigned(fat->hits):0,cache.hits-hitStart,unsigned(bus));
         }
         if(bus){release();activeMs+=millis()-lastTry;readBytes+=bytes;}
-        if(failed){cache.clear();known=detailed=false;bounds={};lastTry=millis();}
+        if(failed){
+            cache.clear();known=detailed=false;bounds={};lastTry=millis();
+            if(readHz!=Slow){readHz=Slow;tried=false;Serial.println("SDTERRAIN retry_mhz=4");}
+        }
     }
 };
 }

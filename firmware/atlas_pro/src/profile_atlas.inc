@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // USB-only, read-only experiments. The probes use their own station and ride state.
 namespace profile {
-unsigned mhz=4;
+unsigned mhz=20;
 void directory(bool board){
     using namespace badge;
     auto mem=ps_malloc(sizeof(card::BoardDirectory));
@@ -48,16 +48,21 @@ void motion(){
     MapBuf<uint8_t> buf((uint8_t*)ps_malloc(field::Plane));if(!buf)return;
     ScrollSheet capture;capture.capture(base,displayed,MapRows,true);CardInk ink{buf.get(),{}};
     for(unsigned twist=0;twist<2;++twist){
-        unsigned us[15];unsigned completed=0;
+        unsigned us[15],back[15],pens[15],halo[15];unsigned completed=0;
         for(unsigned i=0;i<15;++i){
             auto p=displayed;p.x+=int((i+1)*p.scale*4);
             if(twist){float a=.03f*(i+1);p.scale*=1-.025f*i;
                 p.ux=displayed.ux*cosf(a)-displayed.uy*sinf(a);
                 p.uy=displayed.uy*cosf(a)+displayed.ux*sinf(a);}
             auto a=micros();ink.clear();completed+=sdTerrain.preview(capture,ink,p,MapRows);
-            us[i]=micros()-a;delay(1);
+            us[i]=micros()-a;const auto& layer=sdTerrain.profileTracks();
+            back[i]=layer.groundUs;pens[i]=layer.penUs;halo[i]=layer.haloUs;delay(1);
         }
         std::sort(us,us+15);
+        if(twist){
+            std::sort(back,back+15);std::sort(pens,pens+15);std::sort(halo,halo+15);
+            Serial.printf("PERF layer scale=%.2f ground_us=%u pen_us=%u halo_us=%u\n",displayed.scale,back[7],pens[7],halo[7]);
+        }
         Serial.printf("PERF move scale=%.2f twist=%u samples=%u median_us=%u worst_us=%u crc=%08x\n",
             displayed.scale,twist,completed,us[7],us[14],unsigned(mapCrc(buf.get(),field::Plane)));
     }
@@ -72,7 +77,7 @@ void run(int command){
     if(command=='D'){
         static unsigned seq=0;constexpr unsigned rates[]={4,10,16,20};
         mhz=rates[seq++%4];sdTerrain.profileClock(mhz*1000000);
-        directory(false);
+        auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;
     }else if(command=='F')directory(true);
     else if(command=='P')motion();
     Serial.printf("PERF end cmd=%c free=%u\n",command,ESP.getFreePsram());

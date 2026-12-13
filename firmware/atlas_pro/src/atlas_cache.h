@@ -7,44 +7,68 @@ namespace badge::card {
 // Cache immutable object ranges, never FAT locations. A hit can run with SPI completely off.
 // Keep 512-byte index pages separate so a long contour block cannot evict the directory.
 template<unsigned Bytes,unsigned Limit> class RangeCache {
-    struct Slot {char hash[65];uint32_t at,n,used;uint8_t data[Bytes];};
-    MapBuf<Slot> slots[Limit];uint32_t age=0;
+    struct Slot {char hash[65];uint32_t at,n;Slot *next,*older,*newer;uint8_t data[Bytes];};
+    MapBuf<Slot> slots[Limit];
+    Slot* table[Limit]{};Slot* oldest=nullptr;Slot* newest=nullptr;
+    unsigned used=0;
+    static unsigned bucket(const char* hash,uint32_t at){
+        uint32_t first;memcpy(&first,hash,4);
+        return (first*2654435761u+(at>>9))%Limit;
+    }
+    void detach(Slot* s){
+        if(s->older)s->older->newer=s->newer;else oldest=s->newer;
+        if(s->newer)s->newer->older=s->older;else newest=s->older;
+    }
+    void touch(Slot* s){
+        s->newer=nullptr;s->older=newest;
+        if(newest)newest->newer=s;else oldest=s;
+        newest=s;
+    }
     Slot* find(const ObjectRef& ref,uint32_t at,unsigned n){
-        for(auto& s:slots)if(s && s->used && s->at==at && s->n==n && !memcmp(ref.hash,s->hash,64))return s.get();
+        for(auto s=table[bucket(ref.hash,at)];s;s=s->next)if(s->at==at && s->n==n && !memcmp(ref.hash,s->hash,64)){
+            if(s!=newest){detach(s);touch(s);}
+            return s;
+        }
         return nullptr;
     }
-    Slot* acquire(){
-        Slot* oldest=nullptr;
-        for(auto& s:slots){
-            if(!s){s.reset((Slot*)ps_malloc(sizeof(Slot)));if(s)return s.get();break;}
-            if(!s->used)return s.get();
-            if(!oldest || s->used<oldest->used)oldest=s.get();
+    Slot* acquire(const ObjectRef& ref,uint32_t at,unsigned n){
+        Slot* s=used<Limit?(Slot*)ps_malloc(sizeof(Slot)):nullptr;
+        if(s)slots[used++].reset(s);
+        else{
+            s=oldest;if(!s)return nullptr;
+            detach(s);
+            auto it=&table[bucket(s->hash,s->at)];
+            while(*it!=s)it=&(*it)->next;
+            *it=s->next;
         }
-        return oldest;
+        auto& head=table[bucket(ref.hash,at)];
+        s->next=head;head=s;touch(s);
+        memcpy(s->hash,ref.hash,65);s->at=at;s->n=n;return s;
     }
 public:
-    void clear(){for(auto& s:slots)s.reset();age=0;}
+    void clear(){
+        while(used)slots[--used].reset();
+        memset(table,0,sizeof(table));oldest=newest=nullptr;
+    }
     bool get(const ObjectRef& ref,uint32_t at,uint8_t* out,unsigned n){
-        if(age>UINT32_MAX-2*Limit)clear();
         for(unsigned i=0;i<n;i+=Bytes){unsigned k=std::min(n-i,Bytes);auto s=find(ref,at+i,k);
             if(!s)return false;
-            s->used=++age;memcpy(out+i,s->data,k);
+            memcpy(out+i,s->data,k);
         }
         return true;
     }
     void put(const ObjectRef& ref,uint32_t at,const uint8_t* data,unsigned n){
         for(unsigned i=0;i<n;i+=Bytes){unsigned k=std::min(n-i,Bytes);auto s=find(ref,at+i,k);
-            if(!s)s=acquire();
+            if(!s)s=acquire(ref,at+i,k);
             if(!s)return;
-            memcpy(s->hash,ref.hash,65);s->at=at+i;s->n=k;s->used=++age;memcpy(s->data,data+i,k);
+            memcpy(s->data,data+i,k);
         }
     }
 };
 class AtlasCache {
     RangeCache<512,64> index;
-    // A terrain redraw and a station lookup share this LRU. Allow each
-    // working set about 384 KiB before one starts to evict the other.
-    RangeCache<4096,192> blocks;
+    // Fit a busy terminal search (2,020,352 bytes at London Waterloo) and its index.
+    RangeCache<4096,544> blocks;
 public:
     uint32_t hits=0,bytes=0;
     void clear(){index.clear();blocks.clear();}

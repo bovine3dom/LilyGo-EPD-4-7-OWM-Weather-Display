@@ -44,6 +44,9 @@ class CardTracks:private card::RailChart {
 public:
     int level=-1;unsigned pages=0;
     void forget(){count=0;}
+#ifdef H752_ATLAS_PROFILE
+    mutable uint32_t groundUs=0,penUs=0,haloUs=0;
+#endif
     unsigned strokes()const{return count;}
     uint32_t checksum()const{return mask?mapCrc(mask.get(),field::Plane):0;}
     // Straight drags preserve the captured labels. Pinches and twists use the
@@ -53,13 +56,26 @@ public:
         const auto& from=sheet.page;
         if(!count || from.x!=source.x || from.y!=source.y || from.scale!=source.scale ||
            from.ux!=source.ux || from.uy!=source.uy)return sheet.transform(base.fb,p,rows);
+#ifdef H752_ATLAS_PROFILE
+        uint32_t start=micros();
+#endif
         if(!sheet.transform(base.fb,p,rows,ground.get()))return false;
+#ifdef H752_ATLAS_PROFILE
+        uint32_t projected=micros();groundUs=projected-start;
+#endif
         CardInk stencil{mask.get(),{}};stencil.clear();SheetInk ink{stencil};
         for(unsigned i=0;i<count;++i){
             auto& s=saved[i/Block].get()[i%Block];
             stroke(ink,p,s.a,s.b,s.flags);
         }
-        blend(base);SheetInk{base}.locator();return true;
+#ifdef H752_ATLAS_PROFILE
+        uint32_t painted=micros();penUs=painted-projected;
+#endif
+        blend(base);SheetInk{base}.locator();
+#ifdef H752_ATLAS_PROFILE
+        haloUs=micros()-painted;
+#endif
+        return true;
     }
     template<class Read> unsigned draw(CardInk& base,const Page& p,uint32_t bytes,Read rd,bool capture=false){
         namespace r=field::tiles;
