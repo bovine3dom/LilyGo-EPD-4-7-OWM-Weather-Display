@@ -31,7 +31,7 @@ void boardingInput(badge::Target target,uint32_t now,int64_t (*clock)()=badge::c
         if(!replay.active()){
 #ifdef H752_EUROPE
             ui.load(true);sdTerrain.beginBoard();
-            if(sdTerrain.open(relief) && sdTerrain.timetableId())d.begin(sdTerrain.rideFiles());
+            if((sdTerrain.known || sdTerrain.open(relief)) && sdTerrain.timetableId())d.begin(sdTerrain.rideFiles());
             sdTerrain.finish(relief);
 #endif
             s.relation=badge::boarding::Relation::Here;s.delay=0;open(View::Board);

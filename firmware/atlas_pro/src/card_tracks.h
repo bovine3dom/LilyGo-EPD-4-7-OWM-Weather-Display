@@ -23,23 +23,44 @@ class CardTracks:private card::RailChart {
         if(!chunk)return false;
         new(chunk.get()+count%Block) Stroke{a,b,flags};++count;return true;
     }
-    static bool stroke(SheetInk& ink,const Page& p,field::V a,field::V b,uint8_t flags){
+    // One reciprocal per projection. Keep the world-space endpoints for every pinch.
+    struct Projection {
+        const Page& p;float inverse;
+        explicit Projection(const Page& camera):p(camera),inverse(1.f/camera.scale){}
+        field::V pixel(field::V w)const{
+            float x=w.x-p.x,y=w.y-p.y;
+            return {270+(x*p.uy-y*p.ux)*inverse,MapRows*.5f-(x*p.ux+y*p.uy)*inverse};
+        }
+    };
+    static bool stroke(SheetInk& ink,const Projection& view,field::V a,field::V b,uint8_t flags){
+        auto& p=view.p;
         bool local=(flags&7)>1;
         if(local && p.scale>=12)return false;
-        auto u=p.pixel(a),v=p.pixel(b);
+        auto u=view.pixel(a),v=view.pixel(b);
         if(std::max(u.x,v.x)<-2 || std::min(u.x,v.x)>541 ||
            std::max(u.y,v.y)<-2 || std::min(u.y,v.y)>MapRows+1)return false;
         int pen=local?1:p.scale<85?3:p.scale<160?2:1;
         ink.segment(u,v,pen,(flags&8) && p.scale<25);return true;
     }
     void blend(CardInk& base)const{
+        // Four packed bytes share the same horizontal neighbours. S3 stores
+        // bytes little endian; the panel stores each vertical byte MSB first.
         static_assert(MapRows%8==0);constexpr int stride=field::Stride;
-        for(int col=0;col<540;++col)for(int j=0;j<MapRows/8;++j){int k=col*stride+j;unsigned b=mask.get()[k],halo=b|(b>>1)|(b<<1);
-            if(j)halo|=unsigned(mask.get()[k-1])<<7;
-            if(j+1<MapRows/8)halo|=mask.get()[k+1]>>7;
-            if(col)halo|=mask.get()[k-stride];
-            if(col<539)halo|=mask.get()[k+stride];
-            base.fb[k]=(base.fb[k]&~halo)|b;}
+        auto packed32=[](const uint8_t* p){uint32_t v;memcpy(&v,p,4);return v;};
+        for(int col=0;col<540;++col)for(int j=0;j<MapRows/8;j+=4){
+            int k=col*stride+j;
+            auto p=mask.get()+k;
+            uint32_t b=packed32(p),halo=b;
+            if(col)halo|=packed32(p-stride);
+            if(col<539)halo|=packed32(p+stride);
+            if(!halo && (!j || !(p[-1]&1)) && (j+4>=MapRows/8 || !(p[4]&128)))continue;
+            halo|=((b>>1)&0x7f7f7f7f)|((b<<1)&0xfefefefe);
+            halo|=((b&0x00010101)<<15)|((b&0x80808000)>>15);
+            if(j)halo|=unsigned(p[-1]&1)<<7;
+            if(j+4<MapRows/8)halo|=unsigned(p[4]>>7)<<24;
+            auto d=base.fb+k;uint32_t ink=(packed32(d)&~halo)|b;
+            memcpy(d,&ink,std::min(4,MapRows/8-j));
+        }
     }
 public:
     int level=-1;unsigned pages=0;
@@ -64,9 +85,10 @@ public:
         uint32_t projected=micros();groundUs=projected-start;
 #endif
         CardInk stencil{mask.get(),{}};stencil.clear();SheetInk ink{stencil};
+        Projection transform(p);
         for(unsigned i=0;i<count;++i){
             auto& s=saved[i/Block].get()[i%Block];
-            stroke(ink,p,s.a,s.b,s.flags);
+            stroke(ink,transform,s.a,s.b,s.flags);
         }
 #ifdef H752_ATLAS_PROFILE
         uint32_t painted=micros();penUs=painted-projected;
@@ -87,8 +109,9 @@ public:
         Box view{900000+int(floorf((p.x-rx)/dx))-2,4710000+int(floorf((p.y-ry)/dy))-2,
                  900000+int(ceilf((p.x+rx)/dx))+2,4710000+int(ceilf((p.y+ry)/dy))+2};
         CardInk stencil{mask.get(),{}};stencil.clear();SheetInk ink{stencil};unsigned emitted=0;
+        Projection transform(p);
         auto paint=[&](field::V a,field::V b,uint8_t flags=0){
-            if(stroke(ink,p,a,b,flags) && capture)capture=remember(a,b,flags);
+            if(stroke(ink,transform,a,b,flags) && capture)capture=remember(a,b,flags);
         };
         auto line=[&](const r::Edge& e){
             paint(point(e.a.x,e.a.y),point(e.b.x,e.b.y),e.flags);++emitted;

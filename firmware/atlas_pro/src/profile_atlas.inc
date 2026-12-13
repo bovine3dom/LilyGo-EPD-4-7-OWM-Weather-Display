@@ -10,7 +10,7 @@ void directory(bool board){
     d.reset(new(mem) card::BoardDirectory);
     sdTerrain.invalidate();unsigned before=sdTerrain.starts,bytes=sdTerrain.readBytes;
     auto t=micros();sdTerrain.beginBoard();
-    bool ok=sdTerrain.open(relief) && sdTerrain.timetableId() && d->begin(sdTerrain.rideFiles());
+    bool ok=(sdTerrain.known || sdTerrain.open(relief)) && sdTerrain.timetableId() && d->begin(sdTerrain.rideFiles());
     sdTerrain.finish(relief);
     auto opened=micros()-t;
     Serial.printf("PERF keys mhz=%u ok=%u sites=%u mounts=%u bytes=%u us=%u free=%u largest=%u\n",
@@ -74,6 +74,7 @@ void run(int command){
         Serial.println("PERF busy");return;}
     Serial.printf("PERF start cmd=%c core=%d cores=%u cpu=%u free=%u\n",command,xPortGetCoreID(),
         ESP.getChipCores(),getCpuFrequencyMhz(),ESP.getFreePsram());
+    Serial.printf("PERF internal free=%u largest=%u\n",ESP.getFreeHeap(),ESP.getMaxAllocHeap());
     if(command=='D'){
         static unsigned seq=0;constexpr unsigned rates[]={4,10,16,20};
         mhz=rates[seq++%4];sdTerrain.profileClock(mhz*1000000);

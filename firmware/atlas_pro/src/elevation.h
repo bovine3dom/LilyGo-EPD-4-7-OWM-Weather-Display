@@ -2,6 +2,9 @@
 #pragma once
 #include "book.h"
 #include <memory>
+#ifdef ARDUINO_ARCH_ESP32
+#include <esp_rom_crc.h>
+#endif
 namespace badge {
 struct MapBytes {
     const void* src=nullptr;size_t len=0;bool (*reader)(const void*,size_t,void*,size_t)=nullptr;
@@ -12,9 +15,13 @@ struct MapBytes {
     }
 };
 inline uint32_t mapCrc(const uint8_t* p,size_t n){
+#ifdef ARDUINO_ARCH_ESP32
+    return esp_rom_crc32_le(0,p,n);
+#else
     constexpr uint32_t tab[]={0,0x1db71064,0x3b6e20c8,0x26d930ac,0x76dc4190,0x6b6b51f4,0x4db26158,0x5005713c,
         0xedb88320,0xf00f9344,0xd6d6a3e8,0xcb61b38c,0x9b64c2b0,0x86d3d2d4,0xa00ae278,0xbdbdf21c};
     uint32_t u=~0u;while(n--){u^=*p++;u=(u>>4)^tab[u&15];u=(u>>4)^tab[u&15];}return ~u;
+#endif
 }
 struct MapFree {void operator()(void* p)const{free(p);}};
 template<class T> using MapBuf=std::unique_ptr<T,MapFree>;

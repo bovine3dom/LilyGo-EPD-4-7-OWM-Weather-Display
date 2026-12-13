@@ -22,8 +22,12 @@ struct SheetInk {
             if(v==0)return room>=0;
             float t=room/v;if(v<0)lo=std::max(lo,t);else hi=std::min(hi,t);return lo<=hi;
         };
-        if(!bound(-dx,a.x+2) || !bound(dx,541-a.x) || !bound(-dy,a.y+2) || !bound(dy,MapRows+1-a.y))return;
-        int x=int(lroundf(a.x+lo*dx)),y=int(lroundf(a.y+lo*dy)),x1=int(lroundf(a.x+hi*dx)),y1=int(lroundf(a.y+hi*dy));
+        // Most edges lie entirely on the sheet. Reserve division for clipped edges.
+        auto inside=[](field::V u){return u.x>=-2 && u.x<=541 && u.y>=-2 && u.y<=MapRows+1;};
+        if(!(inside(a) && inside(b)) &&
+           (!bound(-dx,a.x+2) || !bound(dx,541-a.x) || !bound(-dy,a.y+2) || !bound(dy,MapRows+1-a.y)))return;
+        auto round=[](float x){return x<.5f?int(lroundf(x)):int(x+.5f);};
+        int x=round(a.x+lo*dx),y=round(a.y+lo*dy),x1=round(a.x+hi*dx),y1=round(a.y+hi*dy);
         int ax=std::abs(x1-x),sx=x<x1?1:-1,ay=-std::abs(y1-y),sy=y<y1?1:-1,err=ax+ay;
         for(int step=0;;++step){
             if(!dash || (dash==2?step%4<3:step%12<8)){

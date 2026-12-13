@@ -39,7 +39,29 @@ struct ScrollSheet {
             auto col=to+(539-x)*field::Stride;
             int a=int(lroundf(ax*unit))+unit/2+(start-MapRows/2)*dx;
             int b=int(lroundf(ay*unit))+unit/2+(start-MapRows/2)*dy;
-            for(int y=start;y<height;++y,a+=dx,b+=dy){
+            // The clean terrain has no controls to mask. Compute all eight
+            // output bits in registers. Two endpoint tests cover each group.
+            int y=start;
+            if(terrain && !(start&7)){
+                for(;y+8<=height;y+=8,a+=8*dx,b+=8*dy){
+                    auto valid=[&](int i){return unsigned(a+i*dx)<540*unit && unsigned(b+i*dy)<unsigned(rows*unit);};
+                    auto bit=[&](int i){
+                        unsigned ax=unsigned(a+i*dx)/unit,by=unsigned(b+i*dy)/unit;
+                        return unsigned(source[(539-ax)*field::Stride+by/8]>>(7-(by&7)))&1;
+                    };
+                    if(valid(0) && valid(7)){
+                        col[y/8]=(bit(0)<<7)|(bit(1)<<6)|(bit(2)<<5)|(bit(3)<<4)|
+                                 (bit(4)<<3)|(bit(5)<<2)|(bit(6)<<1)|bit(7);
+                    }else if(std::max(a,a+7*dx)>=0 && std::min(a,a+7*dx)<540*unit &&
+                             std::max(b,b+7*dy)>=0 && std::min(b,b+7*dy)<rows*unit){
+                        for(int i=0;i<8;i++)if(valid(i)){
+                            uint8_t mask=uint8_t(128>>i);
+                            col[y/8]=(col[y/8]&~mask)|(bit(i)?mask:0);
+                        }
+                    }
+                }
+            }
+            for(;y<height;++y,a+=dx,b+=dy){
                 if(unsigned(a)>=540*unit || unsigned(b)>=unsigned(rows*unit))continue;
                 int sx=a/unit,sy=b/unit;
                 if(!terrain && ((sx<129 && sy<32) || (locator && sy<bottom && sx>=Locate.x && sx<Locate.x+Locate.w)))continue;

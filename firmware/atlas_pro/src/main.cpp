@@ -1157,7 +1157,7 @@ void show(uint32_t now){
     bool terrain=view==View::Terrain || view==View::Endurance,manual=detached && manualView==view;
     bool reframe=!vectorBase;badge::Page camera=displayed;
     if(manual){
-        reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=100);
+        reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=32);
         if(reframe || redraw)camera=manualPage;
     }else if(sdOnly && view==View::Overview && sdTerrain.known){
         camera=sdTerrain.bounds.overview();
@@ -1216,7 +1216,7 @@ void show(uint32_t now){
             }else scrollSheet.forget();
             if(!manual || !chartGesture.moving())
                 Serial.printf("MAP mode=%s scale=%.2f edges=%u labels=%u summits=%u water=%u contours=%u dem_tiles=%u draw_ms=%lu\n",manual?"browse":"follow",camera.scale,stats.lines,stats.names,stats.summits,stats.water,stats.contours,stats.tiles,(unsigned long)(millis()-started));
-            displayed=camera;vectorAt=millis();manualDirty=false;if(!manual || !vectorBase)vectorTarget=10000+(vectorTarget+1)%10000;
+            displayed=camera;vectorAt=renderStart;manualDirty=false;if(!manual || !vectorBase)vectorTarget=10000+(vectorTarget+1)%10000;
         }
         work.drawMs+=millis()-renderStart;vectorBase=true;
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
@@ -1398,7 +1398,7 @@ void loop(){uint32_t now=millis();if(ready){
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
         if(enduranceCycle(millis())){delay(1);return;}
         now=millis(); // Card and radio work can take more than one frame.
-        if(now-lastTick>=40 && !ui.waiting()){lastTick=now;show(now);
+        if(now-lastTick>=(manualDirty?32u:40u) && !ui.waiting()){lastTick=now;show(now);
             if((refreshDue || manualClear) && !testOwns && ui.clearIdle())clearComplete();}
     }delay(1);}
 #endif
