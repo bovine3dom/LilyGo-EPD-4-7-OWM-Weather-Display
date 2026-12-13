@@ -19,6 +19,29 @@ from gtfs_ends import observe,ends as service_ends
 DATES=[date(2026,12,9)+timedelta(days=i) for i in range(7)]
 
 
+def in_seat_links(z, index, trips, limits, calendars):
+    """Return pairs of retained trip rows, departure-day masks and calendar offsets."""
+    if 'transfers.txt' not in z.namelist():return []
+    allow=defaultdict(int);deny=defaultdict(int)
+    for r in table(z,'transfers'):
+        kind=r.get('transfer_type')
+        if kind not in ('4','5'):continue
+        a,b=r.get('from_trip_id'),r.get('to_trip_id')
+        if a not in index or b not in index or a==b:continue
+        arrival,departure=limits[a][5],limits[b][2]
+        if not arrival or not departure:continue
+        # The successor can use the next service day. GTFS also permits
+        # 24:xx clocks on the same service day.
+        shift=int(seconds(departure)<seconds(arrival))
+        if seconds(departure)+shift*86400<seconds(arrival):continue
+        days=trips[a][1] & (trips[b][1]>>shift)
+        # Some publishers give the transfer its own service calendar.
+        if r.get('service_id'):days&=calendars.get(r['service_id'],0)
+        if days:(allow if kind=='4' else deny)[index[a],index[b],shift]|=days
+    return [[a,b,m,shift] for (a,b,shift),days in sorted(allow.items())
+            if (m:=days & ~deny[a,b,shift])]
+
+
 def collect(feed,label):
     with ZipFile(feed) as z:
         info=next(table(z,'feed_info'),{}) if 'feed_info.txt' in z.namelist() else {}
@@ -67,15 +90,17 @@ def collect(feed,label):
                     aa,dd=seconds(r[ar]),seconds(r[dp])
                     if dd>=aa:call=[sid,aa,dd,call_flags(int(r[pk] or 0) if pk>=0 else 0,int(r[dr] or 0) if dr>=0 else 0,int(tp>=0 and r[tp]=='0'))]
                 by[t].append((seq,call))
-        kept=[];used=set();ends=[]
+        kept=[];used=set();ends=[];index={}
         for t,rows in by.items():
             calls=[v for _,v in sorted(rows,key=lambda a:a[0])]
             if sum(v is not None for v in calls)<2:continue
+            index[t]=len(kept)
             used.update(v[0] for v in calls if v);kept.append((*trips[t],calls))
             ends.append(service_ends(limits[t],names))
+        links=in_seat_links(z,index,trips,limits,mask)
     station={k:places[k] for k in sorted(used)}
     print(label,feed.name,len(kept),'dated runs',len(station),'stations',flush=True)
-    return dict(publisher=label,source=feed.name,sha256=digest(feed),info=info,stations=station,trips=kept,ends=ends)
+    return dict(publisher=label,source=feed.name,sha256=digest(feed),info=info,stations=station,trips=kept,ends=ends,in_seat=links)
 
 
 def main(cache,only=None):
