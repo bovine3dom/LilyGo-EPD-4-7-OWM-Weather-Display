@@ -318,7 +318,7 @@ struct RideSession {
             }
             if(!startUtc && utc>t/1000)startUtc=utc-t/1000;
             lastUtc=utc;datedAt=t;
-            if(measured)traffic.observe(utc,kmh/3.6f);
+            if(measured)traffic.observe(utc,kmh/3.6f,east,north);
         }
         uint32_t dt=now-lastAt;
         if(dt>RideMeter::MaxGap){gate={};position={};trail.interrupt();}

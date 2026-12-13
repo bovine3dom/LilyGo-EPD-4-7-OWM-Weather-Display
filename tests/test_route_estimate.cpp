@@ -69,6 +69,19 @@ static void traffic(Timetable& tt,RunKey key,const RunPlan& q,unsigned to){
     auto clear=bank.at(tt,s,a,a.at+1000);
     assert(fabsf(clear.point.speed-at.mps)<1);
     s.changeLine();assert(s.traffic.support(utc,3)==0);
+    // A noisy receiver two metres past a delayed intermediate stop.
+    s.pin(key);uint32_t t=uint32_t(q.dep(to)+1200);
+    float platform=q.stop(to).chain+2*dir;
+    for(int i=20;i>=0;i-=2)s.traffic.observe(t-i,1.5f,4*(i%3),2);
+    TunnelAnchor near{{t,platform,dir,0,16,1.1f},tick,0,0,1.1f,16};
+    RailFusion late;
+    auto stay=late.at(tt,s,near,tick+30000);
+    auto law=late.current(tt,s,near,tick+30000);
+    assert(stay.point.platform && stay.departure.waiting>.8f && stay.departure.waiting<1);
+    assert(law && law->n==2 && law->atom(platform)>.4f && law->atom(platform)<1);
+    assert(!late.at(tt,s,near,tick+420000).point.platform);
+    near.mps=near.fix.mps=8;near.at+=1000;near.fix.utc++;
+    assert(!late.at(tt,s,near,near.at).point.platform);
     std::printf("Signal replay: 60 s %.0f m, %.1f m/s; 300 s %.1f m/s; ETA +%d s.\n",
         fabsf(one.point.chain-x),one.point.speed,five.point.speed,five.point.delay);
 }

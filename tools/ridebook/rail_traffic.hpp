@@ -5,15 +5,33 @@ namespace ridebook {
 // Doppler survives a poor lateral position. Keep a few separate epochs
 // so an isolated low speed has less weight than a sustained crawl.
 struct TrafficHistory {
-    struct Sample {uint32_t utc;float mps;};
+    struct Sample {uint32_t utc;float mps,x,y;};
     static constexpr unsigned Count=12;
     Sample samples[Count]{};
     unsigned next=0;
-    void observe(uint32_t utc,float v){
+    void observe(uint32_t utc,float v,float x,float y){
         if(!utc || !(v>=0 && v<=TrainRates::Top))return;
         auto last=samples[(next+Count-1)%Count].utc;
         if(last && utc<=last+1)return;
-        samples[next]={utc,v};next=(next+1)%Count;
+        samples[next]={utc,v,x,y};next=(next+1)%Count;
+    }
+    // A low Doppler reading alone can look like a slow departure.
+    // Compare the antenna positions over a continuous series of fixes.
+    float standing(uint32_t utc,float v,float offset,float& span)const{
+        auto a=samples[(next+Count-1)%Count];
+        if(!a.utc || utc-a.utc>1 || !(v>=0 && v<4))return 0;
+        float weight=0;
+        for(unsigned j=1;j<Count;++j){
+            auto b=samples[(next+Count-1-j)%Count];
+            if(!b.utc || b.mps>4 || a.utc-b.utc>span+6)break;
+            float dx=a.x-b.x,dy=a.y-b.y,d2=dx*dx+dy*dy;
+            if(!(d2<30*30))break;
+            span=a.utc-b.utc;
+            weight+=1/(1+d2/225);
+        }
+        // Give sustained observations more weight than a short pause.
+        float speed=v*v/6.25f;
+        return std::min(1.f,weight/5)/(1+speed*speed+offset*offset/8100);
     }
     float support(uint32_t utc,float v)const{
         float weight=0;

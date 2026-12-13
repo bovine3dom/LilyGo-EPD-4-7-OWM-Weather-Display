@@ -49,7 +49,7 @@ class RailFusion {
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
         LegSpeed reference{0,0,0};int leg=-1;
-        float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN;TrafficLaw traffic;
+        float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
             return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
@@ -166,10 +166,21 @@ class RailFusion {
             }
         }
         if(m.leg>=0){
-            if(open){
-                float done=(a.fix.chain-q.stop(m.leg).chain)*q.direction();
-                m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps);
+            float done=(a.fix.chain-q.stop(m.leg).chain)*q.direction();
+            // The first few metres beyond the station reference can
+            // still be on the platform. Keep both phases after the
+            // advertised time when the antenna fixes stay together.
+            if(m.leg>0 && done<=120 && !a.station && !a.fix.stationOnly &&
+               m.departure.call<0 && departureRule(q,m.leg).utc && q.dep(m.leg)<=a.fix.utc){
+                float span=0;
+                float waiting=ride.traffic.standing(a.fix.utc,a.mps,done,span);
+                if(waiting>0){
+                    m.departure={m.leg,waiting,1};m.lag.platform={};
+                    m.stay=std::max(0.f,dwell(q,m.leg)-span);
+                    open=false;
+                }
             }
+            if(open)m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps);
             running(m,q,a,ride.running);
             m.cruise=std::min(std::isfinite(m.target)?m.target:m.reference.goal,q.ceiling(a.fix.chain));
         }
@@ -216,6 +227,12 @@ class RailFusion {
         Forecast f;
         if(stop>=0){
             f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true);
+        }else if(waitHere && m.stay>=0){
+            // The arrival time is uncertain. Draw the remaining dwell
+            // and the clearance time on this same motion quantile.
+            float p=std::max(.00001f,MotionLaw::percentile(z));
+            float release=float(a.fix.utc-q.dep(m.departure.call))+(1-p)*m.stay-90*logf(p);
+            f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true);
         }else{
             bool open=m.traffic.slow>0 && !waitHere;
             auto phase=open?m.traffic.phase(z):TrafficPhase{};
