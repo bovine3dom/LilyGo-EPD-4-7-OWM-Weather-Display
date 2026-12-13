@@ -278,6 +278,17 @@ The host trial on branch `experiment/hold-departure-ramp` (`1aafbcf`) keeps the 
 
 This sampling favours early departures on short legs. The masked Walensee medians below stayed the same in the trial. A field comparison needs independent observations near departure.
 
+**One-second sweep, 13 December 2026.** Both versions produced 66,534,421 estimates. All 6,776,189 departure checks passed in each run. Each row compares the predicted median with the uninterrupted synthetic run on the same leg. Adjacent starts share most of their trajectory.
+
+| Gap | Comparisons | Baseline over 100 m | Trial over 100 m | Largest difference, baseline → trial |
+| --- | ---: | ---: | ---: | ---: |
+| 10 s | 11,957,051 | 0 | 0 | 34.0 → 19.1 m |
+| 60 s | 10,078,413 | 25,341 | 0 | 483.5 → 61.9 m |
+| 300 s | 4,321,607 | 1,924 | 0 | 240.6 → 61.9 m |
+| 1,200 s | 933,313 | 120 | 0 | 121.4 → 61.9 m |
+
+The 60-second comparison gave 515,045 differences over 25 m with the baseline and 53,149 with the trial. The trial uses an ideal last fix. Use real measurements to check the response to speed errors.
+
 ### Compare forecast horizons
 
 The [offline masked replay](offline-flight.md#hide-gps-to-test-a-longer-prediction) freezes the service, timetable, observations and forecasts at the start of each interval. The scored error is the distance from the predicted map point to the returning raw GPS observation. It can expose a wrong branch. A return outside a timetable path still contributes an error.

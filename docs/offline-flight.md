@@ -111,6 +111,19 @@ python3 tools/ridebook/decode_flight.py davos.ride > davos.csv
 
 The output contains precise locations and times. Keep the binary capture and CSV in private storage. The decoder reports the index of a damaged record and continues with subsequent records.
 
+### Read named SD sessions over USB
+
+Use the [RAM reader](../tools/gnss_wire/ride_probe.c) with the H752-01, its powered SDHC card and the live field app. The host tests cover a fragmented file, directory checks, a damaged record and interrupted reads. The hardware test is pending. The reader resets the badge. Schedule the read between trips. Save the pending batch first. The reader needs the card supply on during boot.
+
+Build the reader with one or two eight-digit session IDs from `SDRIDE folder`. The reader expects each ID to match the boot in its records. It reads up to four 1 MiB segments per session. Use a card reader for longer sessions or a recovery folder.
+
+```sh
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 4 -- \
+  sh tools/gnss_wire/build.sh "$OUT" ride 8f996af5 1851eb31
+```
+
+With the rider's approval, run `python3 tools/gnss_wire/stage.py --run-ram "$OUT/probe.bin"`. The laptop checks the partition map and saves the 64 KiB panic partition to `private.core`. The RAM reader then sends the selected files over USB. The laptop checks every 80-byte record against its boot ID and CRC before saving each segment. Use the private session folder as the input to the local summary. Check the serial logger and live app after the read.
+
 ### Check a private export on the laptop
 
 Use the [local summary](../tools/ridebook/ride_brief.py) to check reception on a metered connection. The report contains counts, elapsed times and battery statistics. Coordinates, service numbers, clock readings and receiver packets stay on the laptop. The tool limits output to 8 KiB. It lists the six longest segments and the three most recent endurance sessions and sleeps.
