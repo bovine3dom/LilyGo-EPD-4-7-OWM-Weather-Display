@@ -232,19 +232,21 @@ MapEstimate positionAt(uint32_t now){
     // A previous automatic match can outlive the last rail of the flash map.
     // Once the card covers the fix, use its local graph in place of that old prediction.
     bool onCard=europeanTrack();
+    auto& d=evidence.density;
+    if(timedPath() && !fromCall){
+        cardPosition(e,d,now);
+        return e;
+    }
     if((!onCard || trip.selected.run>=0 || fromCall) &&
        (bound || fromCall || (!seat.atStation() && !seat.independent() && (line>=0 || !netTrack)))){
-        auto estimate=railFusion.at(timetable,trip,anchor,now);
-        auto a=ridebook::measuredAnchor(timetable,trip,anchor,now);
-        auto law=railFusion.current(timetable,trip,a,now);
-        if(e.service(estimate,law,bound,fresh && (bound || (live.s>=0 && live.lateral2<=400*400)),gap,project))return e;
+        auto q=railFusion.query(timetable,trip,anchor,now);
+        if(e.service(q.estimate,q.density,bound,fresh && (bound || (live.s>=0 && live.lateral2<=400*400)),gap,project))return e;
     }
     if(!hasFix || fromCall)return e;
     // The unused service posterior stays in RailFusion. Use the existing
     // profile storage for rail hypotheses without a dated service.
-    auto& d=evidence.density;
     if(onCard){
-        cardPosition(e,d,now,lastFix);
+        cardPosition(e,d,now);
         return e;
     }
     if(awayFromGraph && !replay.active() && !badge::ChartBounds{}.contains(receiverCentre))return e;
@@ -274,6 +276,12 @@ badge::LabelFrames labelFrames;
 uint8_t* densityPixels=nullptr;
 uint32_t densityAt=0;
 void inspectPosition(const MapEstimate& s,uint32_t now){
+    if(s.queried && s.axes.trace && timedPath()){
+        auto& b=cardRide->passage.active();
+        evidence.read(b.tt,b.trip,b.fusion,b.anchor,now,s.train,s.source,s.loc.s,true,s.scheduleOnly,s.density());
+        evidence.centre=s.loc.s;
+        return;
+    }
     evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly,s.density());
     if(s.scheduleOnly && trip.hint.observed){
         using badge::boarding::Relation;
@@ -998,8 +1006,9 @@ void show(uint32_t now){
                 [](ridebook::RunKey k,const char*& name){auto r=picker.ink(k);name=r.title;return r.route;},picker.complete,!replay.active());
         }
         else if(view==View::Evidence){
-            inspectPosition(positionAt(now),now);
-            badge::drawEvidence(ink,evidence,trip,timetable,now,nav.sheet,densityPixels,radioTrack.count(),nmea.used,nmea.view);
+            auto s=positionAt(now);inspectPosition(s,now);
+            auto* b=s.queried && s.axes.trace && timedPath()?&cardRide->passage.active():nullptr;
+            badge::drawEvidence(ink,evidence,b?b->trip:trip,b?b->tt:timetable,now,nav.sheet,densityPixels,b?0:radioTrack.count(),nmea.used,nmea.view);
             if(redraw)Serial.printf("BELIEF page paths=%u source=%s\n",evidence.density.n,evidence.source);
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
@@ -1011,7 +1020,7 @@ void show(uint32_t now){
             if(replay.active())ridebook::readHistory(bookmark->history,nav.sheet,ride);
             else{badge::Store store(false);ridebook::readHistory(store,nav.sheet,ride);}badge::drawSaved(ink,ride,timetable);}
         else if(europeanTimes()){
-            char line[66];cardRide->footer(line,zones);
+            char line[66];cardRide->footer(line,zones,now);
             badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet,line,cardRide->choice.label,cardRide->manual,&cardRide->stops);
         }else badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet);
         if(redraw || memcmp(frame,base,field::Plane)){
@@ -1023,7 +1032,7 @@ void show(uint32_t now){
     auto p=solution.pose;auto loc=solution.loc;auto model=solution.train.point;
     bool cardTimes=europeanTimes();unsigned cardRevision=cardTimes?cardRide->revision+1:0;
     if(redraw || cardRevision!=printedRide || trip.revision!=stripVersion || now-stripAt>=1000){
-        if(cardTimes)cardRide->footer(tripLine,zones);
+        if(cardTimes)cardRide->footer(tripLine,zones,now);
         else if(solution.scheduleOnly){
             auto run=timetable.plan(trip.selected);char clock[12];badge::scheduleClock(clock,run.clock(run.arr(model.next)));
             char note[14]="Plan";
@@ -1040,13 +1049,13 @@ void show(uint32_t now){
     if(manual){
         reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=100);
         if(reframe || redraw)camera=manualPage;
-    }else if(europeanTrack() && hasFix && !lowPower && sawCentre){
+    }else if((europeanTrack() || timedPath()) && hasFix && !lowPower && sawCentre){
         auto at=waiting?receiverCentre:p.p;auto uv=camera.pixel(at);
         if(redraw || reframe || waiting!=printedWaiting || uv.x<82 || uv.x>458 || uv.y<240 || uv.y>814){
             if(view==View::Overview || waiting)camera={int32_t(lroundf(at.x)),int32_t(lroundf(at.y)),
                 view==View::Overview?220.f:terrain?40.f:4.f,0,1,0,0,0,0};
             else{
-                field::Pose ahead;bool ok=cardAhead(ahead,now,lastFix);
+                field::Pose ahead;bool ok=cardAhead(ahead,now);
                 camera=badge::followPage(p,ok?ahead.p:p.p,terrain,vectorBase && camera.scale<100?&displayed:nullptr);
             }
             reframe=true;
@@ -1063,6 +1072,7 @@ void show(uint32_t now){
         }
     }
     auto displayKey=cardTimes?ridebook::RunKey{}:trip.displayTrain();auto plan=timetable.plan(displayKey);
+    if(timedPath())plan=cardRide->passage.active().plan();
     int call=badge::nextMapCall(plan,loc.s,model.ok?model.next:-1);
     bool changed=redraw || reframe || waiting!=printedWaiting || cardRevision!=printedRide || extra!=twoRows || !ridebook::sameRun(inkTrain,displayKey) || inkTable!=timetable.tag || inkCall!=call;
     bool atPlatform=!waiting && (densityPixels || model.platform || solution.train.trackCount);
@@ -1131,7 +1141,7 @@ void show(uint32_t now){
     char height[8]={};
     if(hasFix && !lowPower){
         float h=NAN;
-        if(regional && loc.s>=0 && (!gap?loc.lateral2<=50*50:
+        if(!solution.axes.trace && regional && loc.s>=0 && (!gap?loc.lateral2<=50*50:
             (model.ok && now-anchor.at<=1800000) || (motion.line==regions.active() && now-motion.at<=120000)))
             h=railHeight.at(regions.active(),loc.s);
         nmea.height.format(height,now,h);

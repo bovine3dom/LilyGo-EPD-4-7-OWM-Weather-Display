@@ -54,7 +54,7 @@ struct ShadowTrial {
         row.flags=e.visible()?(row.tod<=3000?1:2):3; // recent fix, estimated pose, receiver reference
         row.x=lroundf(p.x);row.y=lroundf(p.y);
         int line=regions.active();
-        if(e.queried && e.train.point.ok && !e.train.pastEnd && freeze(now,line)){
+        if(e.queried && !e.axes.trace && e.train.point.ok && !e.train.pastEnd && freeze(now,line)){
             frozen=true;row.kind=17;row.line=line;row.prior=lroundf(e.train.point.chain);
             auto train=trip.displayTrain();if(train.run>=0)row.run=train.run;
             row.spread=std::min(65534L,lroundf(e.train.positionSpread));

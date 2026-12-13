@@ -177,7 +177,7 @@ static void exercise(){
     for(int s=-1;s<=8;++s)send(4329620,540659,stamp(20,30,15)+s,s<0?8:0,false);
     assert(cardRide->visits()==2 && cardRide->page.total==1 && !strcmp(cardRide->choice.label,"5772"));
     assert(cardRide->choice.next.utc==stamp(5,55,16) && cardRide->stops.n==2);
-    char desc[66];cardRide->footer(desc,zones);assert(strstr(desc,"06:55"));
+    char desc[66];cardRide->footer(desc,zones,uint32_t(stamp(20,30,15)+8-departure+180)*1000);assert(strstr(desc,"06:55"));
     printf("Flash -> SD with zero SD starts at origin: %s\n",desc);
     cardRide->reset();assert(cardRide->buffering() && !cardRide->visits());
 }
@@ -200,6 +200,7 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     assert(passage.branches()==1+unsigned(leg.paired()));
     sd::CurveLeg other;sd::CurveVertex extra[4097];
     auto& trial=binding::cardRide->passage;
+    if(!strcmp(t.label,"TL2867"))trial.prepare(files,lookup,t,true);
     if(leg.paired()){
         assert(pc.alternative(get,leg,other) && pc.retain(get,other,extra));
         trial.prepare(files,lookup,t,true);assert(trial.branches()==2);
@@ -237,8 +238,9 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                            unsigned(1000*j),float(len*.036/seconds),8});
         }
         ridebook::PositionDensity law;MapEstimate marker;
-        assert(!binding::timedPath(3000,1000) && !binding::timedPath(31000,2000));
-        assert(binding::cardPosition(marker,law,31000,1000) && marker.density()==&law);
+        assert(binding::timedPath() && binding::cardPosition(marker,law,1000));
+        assert(marker.train.point.ok && marker.density()==&law && marker.queried);
+        assert(binding::cardPosition(marker,law,31000) && marker.density()==&law);
         assert(law.n==2 && fabsf(law.paths[0].mass-std::max(prior,1-prior))<.001f);
         assert(field::norm(marker.axes.at(0,law.paths[0].chain).p-marker.pose.p)<.1f);
         printf("Shared %s: %.3f / %.3f at 30 s, card offline\n",t.label,law.paths[0].mass,law.paths[1].mass);
@@ -247,7 +249,7 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
         float widest=0;
         for(int64_t age=60;age<seconds-shared;age+=60){
             MapEstimate gap;
-            assert(binding::cardPosition(gap,law,1000+1000*age,1000) && law.n==2);
+            assert(binding::cardPosition(gap,law,1000+1000*age) && law.n==2);
             auto first=gap.axes.at(0,law.paths[0].chain),second=gap.axes.at(1,law.paths[1].chain);
             widest=std::max(widest,field::norm(first.p-second.p));
             assert(field::norm(first.p-gap.pose.p)<.1f && trial.primaryWeight()==prior);
@@ -269,39 +271,71 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             trial.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),t.departure+dt+300,
                            unsigned(1000*j),float(other.lengthCm()*.036/seconds),8});
         }
-        float weight=trial.primaryWeight();int minutes;
-        assert(weight<.25f && trial.minutes(minutes) && minutes==5);
+        float weight=trial.primaryWeight();auto estimate=trial.forecast(1000);
+        assert(weight<.25f && estimate.ok && estimate.delay>0);
         trial.prepare(files,lookup,t,true);
         assert(trial.primaryWeight()==weight && mounts==starts);
-        assert(trial.follows(1000));
         MapEstimate after;
-        assert(binding::cardPosition(after,law,121000,1000) && law.n==1 && after.axes.origin[0].id==1);
+        assert(binding::cardPosition(after,law,121000) && after.axes.origin[0].id==1);
+        assert(law.n==2 && fabsf(law.paths[1].mass-weight)<.001f);
+        assert(after.train.point.delay==trial.forecast(121000).delay);
         assert(!strcmp(after.source,"card-route") && after.visible());
-        field::Pose ahead;assert(binding::cardAhead(ahead,121000,1000));
+        field::Pose ahead;assert(binding::cardAhead(ahead,121000));
         assert(field::norm(ahead.p-after.pose.p)>100);
         std::vector<uint8_t> base(field::Plane),fb(field::Plane);
         auto camera=followPage(after.pose,ahead.p,false,nullptr);
         auto wrong=[](float){assert(false);return field::Pose{};};
         assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,wrong,&after.axes)>0);
-        printf("Alternate %s: %.3f, %+d min, card offline\n",t.label,1-weight,minutes);
+        printf("Alternate %s: %.3f, %+d s, card offline\n",t.label,1-weight,estimate.delay);
         MapEstimate endOfLeg;
-        assert(binding::cardPosition(endOfLeg,law,1000+2000*seconds,1000));
+        assert(binding::cardPosition(endOfLeg,law,1000+2000*seconds));
         assert(endOfLeg.hollow() && endOfLeg.train.pastEnd && endOfLeg.pose.v==0);
-        binding::cardRide->reset();assert(!trial.follows(1000));
+        binding::cardRide->reset();assert(!trial.ready());
     }
+    auto plan=passage.active().plan();
+    assert(plan.n>=2 && plan.dep(0)==t.departure && plan.arr(1)==t.next.utc);
+    auto profile=plan.profile(0);
     for(int j=0;j<2;++j){
-        auto dt=seconds/2+j;sd::CurvePosition xy;
-        assert(pc.position(offline,leg,uint32_t(len*dt/seconds),xy)==sd::PathStatus::Ok);
+        auto dt=seconds/2+j;auto sim=profile.at(dt);sd::CurvePosition xy;
+        assert(pc.position(offline,leg,uint32_t(sim.metres*100),xy)==sd::PathStatus::Ok);
         passage.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),t.departure+dt+300,
-                         unsigned(1000*j),float(len*.036/seconds),8});
+                         unsigned(1000*j),sim.mps*3.6f,8});
+        // One fix suffices, and the timed path already owns the marker.
+        MapEstimate marker;ridebook::PositionDensity law;
+        assert(passage.position(marker,law,1000*j) && marker.train.point.ok);
+        assert(fabsf(marker.train.point.chain-sim.metres)<25);
+        assert(field::norm(marker.pose.p-RailChart::fine(xy.lonE6,xy.latE6))<5);
     }
-    int m=0;assert(mounts==starts && passage.minutes(m) && m==5);
-    assert(passage.follows(1000));
-    field::Component origin,coast,arrived;
-    assert(passage.component(0,0,origin) && passage.component(120,0,coast) && passage.component(2*seconds,0,arrived));
-    assert(coast.travel>100 && arrived.mean.v==0 && arrived.mean.state==field::Stale);
-    assert(fabsf(arrived.origin.s-len*.01f)<1 && mounts==starts);
-    if(seconds>900)assert(coast.mean.v>0 && coast.travel>1000);
+    auto origin=passage.forecast(1000),coast=passage.forecast(121000),arrived=passage.forecast(1000+2000*seconds);
+    printf("Forecast %s: %u calls, lag %+d s, speed %.1f -> %.1f m/s, next %d\n",t.label,plan.n,origin.delay,origin.speed,coast.speed,arrived.next);
+    assert(origin.ok && abs(origin.delay-300)<=5 && coast.ok && arrived.ok && mounts==starts);
+    assert(coast.chain>origin.chain+100);
+    if(plan.n==2)assert(arrived.speed==0 && fabsf(arrived.chain-len*.01f)<1);
+    else assert(arrived.next>1);
+    if(seconds>900)assert(coast.speed>0 && coast.chain>origin.chain+1000);
+    if(!strcmp(t.label,"TL2867")){
+        // A fix before the published departure, then no receiver for
+        // an entire leg. Check every phase, including the extreme tail.
+        assert(plan.n>2 && plan.dep(1)>plan.arr(1));
+        sd::CurvePosition xy;assert(pc.position(offline,leg,len,xy)==sd::PathStatus::Ok);
+        auto& b=trial.active();
+        sd::CurvePosition start;assert(pc.position(offline,leg,0,start)==sd::PathStatus::Ok);
+        trial.observe({int32_t(lround(start.latE6*.1)),int32_t(lround(start.lonE6*.1)),plan.dep(0)-15,10000,0,6});
+        for(unsigned ms:{10000u,20000u,24999u}){
+            auto u=b.query(ms);assert(u.valid() && u.estimate.point.platform);
+            for(unsigned j=0;j<u.density->n;++j)assert(u.density->paths[j].high==0);
+        }
+        // A predicted stand creates no dwell record. Reacquire during
+        // the second dwell and check the onward call.
+        uint32_t tick=10000+1000*(plan.dep(1)-plan.dep(0));
+        auto predicted=trial.forecast(tick);
+        assert(predicted.ok && predicted.chain<=plan.stop(1).chain);
+        trial.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),plan.dep(1)-15,tick,0,6});
+        auto f=trial.forecast(tick);
+        assert(f.ok && f.platform && f.next==2 && !strcmp(trial.stop(f.next)->name,"City Thameslink"));
+        assert(mounts==starts && !b.trip.meter.visit_count);
+        trial.clear();
+    }
     // Follow 9015 from the last French checkpoint to the first British
     // checkpoint. Exercise the real map estimator for every missing second.
     if(!strcmp(t.label,"9015")){
@@ -315,13 +349,13 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             passage.observe({int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),
                               t.departure+elapsed+300+j,unsigned(4000+1000*j),158.4f,8});
         }
-        assert(passage.follows(5000));
+        assert(passage.forecast(5000).ok);
         ridebook::PositionDensity law;
         float last=entry*.01f;int age=0;
         for(age=4;age<2000;++age){
             MapEstimate marker;
-            assert(marker.network(law,passage,age,"card-route",{},INFINITY));
-            auto at=marker.axes.origin[0].s;
+            assert(passage.position(marker,law,5000+1000*age));
+            auto at=marker.train.point.chain;
             assert(at>last && marker.pose.v>0 && marker.visible() && law.n);
             assert(field::norm(marker.axes.at(0,law.paths[0].chain).p-marker.pose.p)<.1f);
             last=at;
@@ -394,13 +428,19 @@ static void international(){
     while(i<journey.page.n && strcmp(journey.page.trains[i].label,"9015"))++i;
     assert(i<journey.page.n && journey.select(i+1) && journey.manual && journey.page.total==1);
     auto before=mounts;char line[66];const char* title;
-    auto t=journey.route(journey.pinned(),title,zones);journey.footer(line,zones);
+    auto t=journey.route(journey.pinned(),title,zones);journey.footer(line,zones,360000);
     assert(!strcmp(title,"9015") && !t.from.utc && !t.to.utc);
     assert(t.from.seconds==9*3600+120 && t.to.seconds==10*3600+1800);
     assert(strstr(line,"9015") && strstr(line,"St-Pancras-International") && strstr(line,"10:30"));
     assert(!strstr(line,"min") && journey.list.items[0].minutes==INT16_MIN);
     printf("Picker 09:02 -> 10:30 (148 min); footer: %s\n",line);
-    assert(mounts==before && strlen(line)<=63);journey.reset();
+    assert(mounts==before && strlen(line)<=63);
+    atlas.beginFrame();journey.tick(361000,atlas.rideFiles());end();
+    before=mounts;auto replayed=journey.passage.forecast(361000);
+    assert(replayed.ok && journey.passage.active().anchor.at==360000);
+    assert(journey.passage.forecast(960000).chain>replayed.chain && mounts==before);
+    assert(journey.stops.n==1 && journey.stops.visits[0].observed_ms()==360000);
+    journey.reset();
 
     GpsClock clock;ZoneLatch zone;char display[6];int64_t rtc=0;unsigned resets=0;
     auto fix=[&](int lat,int lon,int64_t utc){
@@ -446,18 +486,18 @@ static void live(const std::string& assets){
         assert(mounts==m && sample(lat,lon,utc+8,0));assert(!journey.error && journey.list.n);};
     stop(4583210,903180,stamp(10,13,13),true);t+=470000;
     stop(4580900,907230,stamp(10,21,13),true);
-    char text[66];journey.footer(text,zones);printf("Como: %s\n",text);
+    char text[66];journey.footer(text,zones,t);printf("Como: %s\n",text);
     assert(journey.stops.n==2 && journey.stops.visits[1].arrival_seen && journey.stops.visits[1].observed_ms()==8000);
     assert(journey.visits()==2 && journey.list.total==5 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"+7 min") && strstr(text,"11:"));
     journey.reset();assert(!journey.visits() && !journey.list.n && !journey.manual);
     stop(5153100,-12600,stamp(12,5),false);auto m=mounts;
     assert(journey.list.total==85);journey.gap();
-    for(unsigned i=0;i<200;++i){journey.footer(text,zones);assert(strlen(text)<=63 && !journey.hasWork());}
+    for(unsigned i=0;i<200;++i){journey.footer(text,zones,t);assert(strlen(text)<=63 && !journey.hasWork());}
     assert(journey.select(3) && journey.manual && m==mounts && journey.list.total==1 && journey.page.total==1);
     assert(journey.select(1) && !journey.manual);
     assert(!journey.select(journey.rows()-1) && journey.changingPage());
     atlas.beginFrame();assert(journey.tick(t,atlas.rideFiles()));end();assert(journey.list.skipped==12);
-    assert(journey.select(4) && journey.manual);journey.footer(text,zones);
+    assert(journey.select(4) && journey.manual);journey.footer(text,zones,t);
     printf("London selected from page 2: %s\n",text);
     std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
     const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
@@ -468,7 +508,7 @@ static void live(const std::string& assets){
     preview::save(fb.data(),output,"london-picker");
     journey.bind("0000000000000000000000000000000000000000000000000000000000000000");
     assert(journey.list.n==1 && journey.manual && journey.visits()==1);
-    journey.footer(text,zones);assert(strstr(text,"Selected: "));
+    journey.footer(text,zones,t);assert(strstr(text,"Selected: "));
     assert(journey.select(1) && !journey.manual && !journey.list.n && journey.hasWork());
     journey.reset();international();
 }
@@ -542,17 +582,24 @@ static void between(){
                                  float(length*.036/seconds),9});now+=1000;
             }
             end();auto m=mounts;unsigned supported=0;
+            auto& passage=journey.passage;
+            auto plan=passage.active().plan();
             for(int j=seconds/3;j<2*seconds/3;++j){
                 auto obs=fixes[j];journey.add(obs);atlas.beginFrame();assert(!journey.tick(obs.ms,atlas.rideFiles()));end();
-                int mins;if(journey.passage.minutes(mins)){assert(mins==5);++supported;}
+                MapEstimate marker;ridebook::PositionDensity law;
+                if(passage.position(marker,law,obs.ms)){
+                    assert(marker.train.point.delay==passage.forecast(obs.ms).delay);
+                    assert(field::norm(marker.pose.p-RailChart::point(obs.lon,obs.lat))<5);
+                    ++supported;
+                }
             }
             assert(supported>unsigned(seconds/4) && m==mounts);
-            int mins;journey.gap();assert(journey.passage.minutes(mins) && mins==5);
+            journey.gap();auto last=passage.active().anchor;
             auto far=fixes.back();far.lat+=100000;journey.add(far);
             atlas.beginFrame();journey.tick(far.ms,atlas.rideFiles());end();
-            assert(!journey.passage.minutes(mins) && m==mounts);
-            printf("Onward: %s %s to %s, %u m, %u measured positions +5 min, no further card reads\n",
-                   t.label,t.here.name,t.next.name,length/100,supported);
+            assert(passage.active().anchor.at==last.at && passage.forecast(far.ms).ok && m==mounts);
+            printf("Onward: %s %s to %s, %u m, %u measured positions, %u retained calls, no further card reads\n",
+                   t.label,t.here.name,t.next.name,length/100,supported,plan.n);
             assert(!strcmp(t.label,"ICE 602"));drive(fixes);
             journey.reset();assert(!journey.passage.ready());return;
         }

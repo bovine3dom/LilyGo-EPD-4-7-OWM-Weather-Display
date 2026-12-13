@@ -21,6 +21,7 @@ class CurveLeg {
     bool inferred()const{return routed;}
     bool paired()const{return second!=0;}
     uint32_t lengthCm() const {return hi-lo;}
+    uint32_t startCm()const{return lo;}
     // For retained paths only. The caller owns the vertices and can
     // sample a point and its tangent together, without a card session.
     const CurveVertex* chord(uint32_t progress)const{
@@ -145,16 +146,20 @@ class RouteCard {
     }
     // Copy complete chords, including both boundary chords, while the card is mounted.
     // The caller keeps this buffer alive until the next leg. A short read leaves the leg unchanged.
-    template<class Read,size_t N> bool retain(Read& rd,CurveLeg& l,CurveVertex (&buf)[N]){
-        static_assert(N>=2 && N<=4097);
-        if(!ok || l.owner!=this || l.epoch!=epoch || l.local)return false;
+    template<class Read> bool retain(Read& rd,CurveLeg& l,CurveVertex* buf,unsigned capacity,unsigned& used){
+        if(!ok || l.owner!=this || l.epoch!=epoch || l.local || !buf || capacity<2 || capacity>4097)return false;
         uint32_t a,b;
-        if(!lower(rd,l,l.lo,a) || !lower(rd,l,l.hi,b) || b<a || b-a>N-2)return false;
+        if(!lower(rd,l,l.lo,a) || !lower(rd,l,l.hi,b) || b<a || b-a>capacity-2)return false;
         unsigned n=b-a+2;
         for(unsigned i=0;i<n;++i)
             if(!vertex(rd,l,a-1+i,buf[i]) || (i && buf[i-1].cm>=buf[i].cm))return false;
         if(buf[0].cm>l.lo || buf[n-1].cm<l.hi)return false;
-        l.local=buf;l.count=n;l.cached=false;return true;
+        l.local=buf;l.count=n;l.cached=false;used=n;return true;
+    }
+    template<class Read,size_t N> bool retain(Read& rd,CurveLeg& l,CurveVertex (&buf)[N]){
+        static_assert(N>=2 && N<=4097);
+        unsigned used;
+        return retain(rd,l,buf,N,used);
     }
     // Project one receiver measurement onto a bounded part of an already selected, directed leg.
     // The second pass detects another plausible track occurrence (a loop, crossing, or hairpin).

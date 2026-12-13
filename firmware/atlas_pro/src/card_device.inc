@@ -11,23 +11,16 @@ bool europeanTimes(){
     return trip.selected.run<0 && cardRide && !replay.active() && (cardRide->manual ||
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
-// The last measured position selects the geometry. A gap on a timed
-// path can extend past a fork or the edge of the local rail tile.
-bool timedPath(uint32_t now,uint32_t lastFix){
-    return now-lastFix>3000 && europeanTimes() && cardRide->passage.follows(lastFix);
-}
-bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,uint32_t lastFix){
-    if(timedPath(now,lastFix) && e.network(d,cardRide->passage,(now-lastFix)*.001f,"card-route",{},INFINITY)){
-        e.train.pastEnd=e.pose.state==field::Stale;
-        return true;
+bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
+bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
+    if(timedPath()){
+        if(cardRide->passage.position(e,d,now))return true;
+        if(cardRide->manual){e.source="route-unresolved";return false;}
     }
     return cardNet && e.network(d,*cardNet,now*.001f,"card-track");
 }
-bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lastFix){
-    field::Component c;
-    if(timedPath(now,lastFix) && cardRide->passage.component((now-lastFix)*.001f+25,0,c)){
-        ahead=c.mean;return true;
-    }
+bool cardAhead(field::Pose& ahead,uint32_t now){
+    if(timedPath() && cardRide->passage.ahead(ahead,now))return true;
     return cardNet && cardNet->predict(now*.001f+25,ahead);
 }
 void cardObserve(const badge::RideReading& r,bool onGraph){
@@ -102,6 +95,9 @@ void cardWork(uint32_t now){
 }
 badge::ServiceLabels mapStops(ridebook::RunPlan plan,int call){
     if(!europeanTimes())return {&timetable,plan,call};
+    if(timedPath()){
+        auto& b=cardRide->passage.active();return {&b.tt,b.plan(),call};
+    }
     badge::ServiceLabels labels;auto& t=cardRide->choice;unsigned i=0;
     for(auto stop:{&t.next,&t.here,&t.to,&t.from})if(stop->mapped())
         labels.stops[i++]={book.project(stop->lon*.00001,stop->lat*.00001),stop->name};

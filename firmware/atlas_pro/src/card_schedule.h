@@ -2,6 +2,7 @@
 #pragma once
 #include "card_edition.h"
 #include "elevation.h"
+#include "../../../tools/ridebook/run_plan.hpp"
 #include "../../../tools/ridebook/station_ride.hpp"
 
 namespace badge::card {
@@ -111,7 +112,7 @@ class RideLookup {
             if(!card.call(*this,run,j,c))return false;
             if((c.flags&15)==5)continue;
             out.approximate=c.flags&16;
-            if(j==unsigned(m.at.seq)+1 && !out.approximate)out.departure=departure;
+            if(!out.approximate)out.departure=departure;
             return stop(c,zero+c.arr,out.next);
         }
         return true;
@@ -141,6 +142,19 @@ public:
         if(pages!=sd::le32(directory+8) || uint64_t(pages)*Page!=f.refs->stops.bytes ||
             !f.open(f.ctx,0,f.refs->stops,stops) || stops.len!=f.refs->stops.bytes)return false;
         tables=n;return true;
+    }
+    // Decode the same dated passenger and passing calls used by the flash
+    // service clock. The label storage belongs to the caller, outside SPI.
+    bool readCall(const CardTrain& t,unsigned offset,StopName& name,ridebook::DatedCall& row,uint32_t& station){
+        unsigned i=t.match.at.seq+offset;
+        sd::Call c;
+        if(!tables || i>=t.run.count || !select(0) || !card.call(*this,t.run,i,c) || (c.flags&16))return false;
+        int64_t zero=card.dayZero(t.match.at.key.day);
+        if(zero+c.arr<=0 || zero+c.dep>UINT32_MAX || c.arr>c.dep || !stop(c,zero+c.arr,name) || !name.mapped())return false;
+        uint8_t flags=c.flags==5?2:(c.flags&10)?4:0;
+        station=c.site+1;
+        row={uint32_t(name.utc),uint32_t(zero+c.dep),flags,name.name};
+        return true;
     }
     void planet(uint8_t (&edition)[32],uint8_t (&digest)[32])const{
         memcpy(edition,entry(0)+32,32);memcpy(digest,entry(0),32);

@@ -6,7 +6,7 @@
 
 namespace badge::card {
 // Work only on measured, coalesced receiver epochs. The panel and the picker use the last
-// complete result, including during GPS gaps. Nothing here supplies observations to the filter.
+// complete result, including during GPS gaps. A prediction never becomes a station visit.
 class CardJourney {
     static constexpr unsigned Slots=48;
     sd::ReceiverEpoch pending[Slots];unsigned head=0,count=0;
@@ -16,9 +16,21 @@ class CardJourney {
     CardTrain automatic;
     char edition[65]{};
     bool retry=false,more=false,loadLeg=false,refreshOnClear=false;
-    void prepareLeg(RideFiles files){
+    // A pick can come after the receiver went dark. Replay the original
+    // measurements with their original ticks, including the boarding stop.
+    sd::ReceiverEpoch recent[Slots];
+    unsigned first=0,kept=0;
+    void remember(sd::ReceiverEpoch r){
+        if(!r.utc)return;
+        if(kept==Slots){first=(first+1)%Slots;--kept;}
+        recent[(first+kept++)%Slots]=r;
+        passage.observe(r);
+    }
+    void prepareLeg(RideFiles files,bool opened=false){
         loadLeg=false;
-        passage.prepare(files,search,choice,page.table==0 && page.status==sd::Status::Ok && page.total==1);
+        if(manual && page.status!=sd::Status::Ok)return;
+        passage.prepare(files,search,choice,page.table==0 && page.status==sd::Status::Ok && page.total==1,opened);
+        if(passage.ready())for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots]);
     }
     uint32_t retryAt=0;
     int64_t stretch=0;
@@ -85,7 +97,7 @@ public:
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
-        edition[0]=0;head=count=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
+        edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
@@ -101,6 +113,7 @@ public:
     // observation. Retain the same dwell and departure evidence for the first SD query.
     bool buffering()const{return !*edition && !count;}
     void field(sd::ReceiverEpoch obs,const ridebook::Timetable& timetable,uint32_t place){
+        remember(obs);
         bool changed=ride.measured(obs,[&](const sd::Observation&){return place!=0;});
         NearbyStop station;
         if(changed && place)std::snprintf(station.name,sizeof(station.name),"%.31s",timetable.name(place));
@@ -127,7 +140,7 @@ public:
                 return s==sd::Status::Ok || s==sd::Status::TooDense;
             });
             if(!failed && !changed && (manual || picking || !ride.refreshBoarding())){
-                passage.observe(pending[head]);measure(false,station);head=(head+1)%Slots;--count;return false;
+                remember(pending[head]);measure(false,station);head=(head+1)%Slots;--count;return false;
             }
         }
         auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
@@ -135,9 +148,9 @@ public:
         if(failed || !begin() || !search.find(ride,staging,pick,manual,page.table,after)){
             ride=before;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
         }
-        if(!paging){head=(head+1)%Slots;--count;}
+        if(!paging){remember(pending[head]);head=(head+1)%Slots;--count;}
         retry=more=error=false;choice=pick;publish();
-        if(!after)prepareLeg(files);
+        if(!after)prepareLeg(files,true);
         if(!paging)measure(changed,station);
         return true;
     }
@@ -171,13 +184,16 @@ public:
         if(page.status==sd::Status::OutsideDates)return "Outside timetable dates.";
         return "No train fits these stops yet.";
     }
-    void footer(char (&out)[66],const WorldZones& zones)const{
+    void footer(char (&out)[66],const WorldZones& zones,uint32_t now){
         if(manual && page.status!=sd::Status::Ok){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
         char lead[30]={},clock[16]={},delta[18]={};bool utc;
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);
-        const auto& t=choice;const auto& to=t.next.utc?t.next:t.here;
-        auto sec=local(to,zones,utc);int m=t.minutes();bool between=passage.minutes(m);
+        const auto& t=choice;auto f=passage.forecast(now);
+        auto next=f.ok?passage.stop(f.next):nullptr;
+        const auto& to=next?*next:t.next.utc?t.next:t.here;
+        auto sec=local(to,zones,utc);int m=t.minutes();bool between=next;
+        if(between)m=(f.delay+(f.delay<0?-30:30))/60;
         std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",t.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
         // Standing on a platform at 08:58 says nothing about a train's delay at 09:00.
         if(between || !t.presence){
