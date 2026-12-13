@@ -4,7 +4,8 @@
 #include "../tools/ridebook/rail_fusion.hpp"
 #include "../firmware/atlas_pro/src/trip_strip.h"
 #include "../firmware/atlas_pro/src/ride_fix.h"
-#include "../firmware/atlas_pro/src/rail_display.h"
+#include "../firmware/atlas_pro/src/rail_ribbon.h"
+#include "../firmware/atlas_pro/src/station_lead.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -63,6 +64,46 @@ static void ir27Gap(FieldTrips& fields,const boarding::Departure& row){
         assert(s.choices(tt,now).total==1 && law.median()==map.loc.s);
         assert(e.nearby==law.nearby(map.loc.s) && map.hollow()==(gap>=40 && gap<=120));
         printf("IR27 gap t+%us: %.1f m spread, %.3f within 25 m, %s.\n",gap,e.positionSpread,e.nearby,map.hollow()?"hollow":"solid");
+    }
+}
+// Drive a synthetic constant-speed departure across the cut between
+// route sections. Each new fix used to snap the marker back to metre zero.
+static void clippedDeparture(FieldTrips& fields,const SwissGraph& rails){
+    using namespace ridebook;
+    int line=0;while(unsigned(line)<fields.count() && strcmp(fields.title(line),"Ticino"))++line;
+    Timetable tt;assert(fields.open(line,tt,nullptr,0));
+    int run=0;while(*tt.label(run) && strcmp(tt.label(run),"IC21 667"))++run;
+    RunKey key{run,20261213};auto q=tt.plan(key);
+    assert(q.n>=2 && q.direction()==1 && q.stop(0).chain==0);
+    StationLead lead;RideSession ride;ride.started=true;ride.pin(key);
+    RailFusion bank;TunnelAnchor a{};
+    auto project=[&](float x,int dir,float v,field::State state){return lead.pose(fields,line,x,dir,v,state);};
+    auto origin=project(0,1,0,field::Tracked);
+    std::vector<uint8_t> clean(field::Plane),buf(field::Plane);
+    float previous=-INFINITY;
+    for(int sec=0;sec<=27;++sec){
+        float x=-300+15*sec;
+        auto raw=origin.p+origin.d*x+field::V{origin.d.y,-origin.d.x}*7;
+        RideReading r{0,uint32_t(1000*(sec+1)),uint32_t(q.dep(0)+35+sec),line,54,4,raw,{},false,origin.d};
+        auto on=fields.on(line,raw,r.course,15,0,400,q).loc;
+        auto last=a;serviceAnchor(a,last,r,q,on);
+        lead.observe(rails,fields,line,q,r,on,a);
+        assert(a.at==r.tick && a.sigma<25 && fabsf(a.measured()-x)<8);
+        for(unsigned offset:{0u,200u,800u}){
+            auto now=r.tick+offset;
+            auto e=bank.at(tt,ride,a,now);auto d=bank.current(tt,ride,a,now);
+            MapEstimate m;assert(m.service(e,d,true,true,false,project));
+            float centre=e.point.chain;
+            assert(centre>previous && centre==d->median() && d->probability(centre-2,centre+2)>0);
+            assert(field::norm(m.pose.p-raw)<25);previous=centre;
+            Page page{int32_t(m.pose.p.x),int32_t(m.pose.p.y),1.6f,0,1,0,1,0,0};
+            assert(drawRibbon(buf.data(),clean.data(),page,{},false,MapRows,*d,fields.length(line),
+                              [&](float s){return project(s,1,0,field::Coasting);})>0);
+            auto pt=page.pixel(m.pose.p);bool ink=false;
+            for(int u=lroundf(pt.x)-2;u<=lroundf(pt.x)+2;++u)for(int v=lroundf(pt.y)-2;v<=lroundf(pt.y)+2;++v)
+                ink|=(buf[(539-u)*field::Stride+v/8]&(128>>(v%8)))!=0;
+            assert(ink);
+        }
     }
 }
 int main(int argc,char** argv){
@@ -392,5 +433,7 @@ int main(int argc,char** argv){
         auto good=filter.at(service,bern,back,back.at);
         assert(good.point.ok && !good.scheduleOnly && good.point.chain==back.fix.chain);
     }
+    SwissGraph rails;assert(rails.begin(swiss.data(),swiss.size()));
+    clippedDeparture(lines,rails);
     std::cout<<n<<" mapped places. Dated boarding, directed stops, walking gap and schedule-only movement passed.\n";
 }

@@ -45,7 +45,7 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     auto label=[&](ridebook::RunKey k){return k.run>=0?tt.label(k.run):"GPS";};
     const char* origin=trip.selected.run>=0?"Selected":trip.service.run>=0?"Matched":"Guess";
     int nearest=-1;
-    if(f.ok && s.centre>=0)for(unsigned j=0;j<q.n;++j)if(!(q.flags(j)&2) &&
+    if(f.ok && d.n)for(unsigned j=0;j<q.n;++j)if(!(q.flags(j)&2) &&
         (nearest<0 || fabsf(q.stop(j).chain-s.centre)<fabsf(q.stop(nearest).chain-s.centre)))nearest=j;
     if(nearest>=0){
         ink.line(120,16,"%s: %.20s / %s",origin,label(key),s.source);
@@ -91,8 +91,8 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
     c.box(32,476,476,1);
     ink.line(490,16,"RECEIVER   /   %d used, %d in view   /   samples: %u",used,view,recent);
     if(a.fix.utc){
-        if(s.centre<0)ink.line(518,24,"Last fix %lu s ago",(unsigned long)((now-a.at)/1000));
-        else ink.line(518,24,"%+.0f m at fix   %lu s ago",(a.fix.chain-s.centre)*s.dir,(unsigned long)((now-a.at)/1000));
+        if(!d.n)ink.line(518,24,"Last fix %lu s ago",(unsigned long)((now-a.at)/1000));
+        else ink.line(518,24,"%+.0f m at fix   %lu s ago",(a.measured()-s.centre)*s.dir,(unsigned long)((now-a.at)/1000));
         char speed[20]="unknown";if(std::isfinite(a.mps))std::snprintf(speed,sizeof(speed),"%.0f km/h",a.mps*3.6f);
         ink.line(550,16,"Speed %s   /   fix spread %.0f m   /   %u events",speed,a.sigma,trip.events.n);
     }else{

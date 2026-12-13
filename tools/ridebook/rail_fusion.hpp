@@ -148,6 +148,7 @@ class RailFusion {
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
+            if(first==a.fix.chain)first-=f.dir*a.extent;
             if(!f.platform)f.chain=a.reachable(now,f.dir,waitHere,m.entryLimit).limit(f.chain);
             f.chain=std::clamp(f.chain,std::min(first,last),std::max(first,last));
         }
@@ -312,7 +313,7 @@ public:
                         }
                         if(wasPlatform && sample.platform && x[i]==x[i-1]){
                             platformMass+=law.mass(i-1);
-                            if(a.fix.utc && x[i]==a.fix.chain)heldStation=sample.atStation;
+                            if(a.fix.utc && x[i]==a.measured())heldStation=sample.atStation;
                         }
                         v1+=w*(previous+v)/2;
                         v2+=w*((previous*previous+previous*v+v*v)/3+(sample.blend?move.independent:0));
@@ -334,9 +335,9 @@ public:
         posterior.tracks=tt.tracks;posterior.crossFix=a.crossFix;
         // A measured stand keeps its along-track coordinate. Attach
         // the cross-section for this call, never a nearby passing stop.
-        if(heldStation && !tt.tracks.at(a.fix.chain).count()){
+        if(heldStation && !tt.tracks.at(a.measured()).count()){
             for(unsigned i=0;i<tt.stations;++i)if(tt.anchors[i].id==heldStation){
-                posterior.measuredStop=tt.tracks.at(tt.anchors[i].chain).along(a.fix.chain);
+                posterior.measuredStop=tt.tracks.at(tt.anchors[i].chain).along(a.measured());
                 break;
             }
         }

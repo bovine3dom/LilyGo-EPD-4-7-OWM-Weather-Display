@@ -104,6 +104,12 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     // Visit the union of the supported pixels once. Jump over empty stretches,
     // including the off-screen part of a long approach. Bound the work on winding lines.
     float left=graph || foot?length:0;
+    // A clipped service can start partway along a platform. Include the
+    // mapped approach in either direction, on the same axis as its marker.
+    if(!graph && !foot)for(unsigned i=0;i<d.n;++i){
+        left=std::min(left,d.paths[i].low-.5f*pixel);
+        length=std::max(length,d.paths[i].high+.5f*pixel);
+    }
     while(left<length){
         float a=length,b=left;
         for(unsigned i=0;i<d.n;++i){auto& p=d.paths[i];

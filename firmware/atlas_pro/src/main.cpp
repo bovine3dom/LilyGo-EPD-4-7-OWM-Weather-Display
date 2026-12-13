@@ -38,6 +38,7 @@
 #include "rail_ribbon.h"
 #include "position_evidence.h"
 #include "field_trips.h"
+#include "station_lead.h"
 #include "rail_height.h"
 #include "line_motion.h"
 #include "rail_display.h"
@@ -116,7 +117,8 @@ ridebook::TunnelAnchor anchor{};ridebook::RailFusion railFusion;badge::TripStrip
 bool rail=false;int baud=9600,current=-1,reverseCount=0;char prevStatus[68]={};
 bool resumeCamera=false;badge::LineMotion motion;badge::RailDisplay seat;
 float lineLength(int line){return line>=0?regions.length(line):book.routeLength();}
-field::Pose linePose(int line,float s,int d,float v,field::State state){return line>=0?regions.pose(line,s,d,v,state):book.routePose(s,d,v,state);}
+badge::StationLead stationLead;
+field::Pose linePose(int line,float s,int d,float v,field::State state){return line>=0?stationLead.pose(regions,line,s,d,v,state):book.routePose(s,d,v,state);}
 ridebook::RunKey inkTrain{};uint64_t inkTable=0;int inkCall=-1;badge::FusionLog fusionLog;
 void printInnovation(const badge::FusionLog::Row& r){auto& z=r.residual;
     Serial.printf("INNOV ms=%lu line=%d run=%d platform=%d age_ms=%lu obs_mps=%.1f pred_mps=%.1f plan_mps=%.1f ds_m=%.0f s_z=%.1f dv_mps=%.1f v_z=%.1f pace_z=%.1f\n",
@@ -799,9 +801,10 @@ void recordRide(const badge::RideReading& r){
         auto q=timetable.plan(trip.reference());
         auto sample=regions.on(line,r.raw,r.course,r.kmh/3.6f,0,400,q);
         badge::serviceAnchor(anchor,previous,r,q,sample.loc);
+        stationLead.observe(swiss,regions,line,q,r,sample.loc,anchor);
     }
     if(anchor.at==r.tick && anchor.fix.utc==r.utc && r.kmh>=0 && r.kmh<3.6f)
-        anchor.crossFix={r.raw.x,r.raw.y,anchor.fix.chain,r.sigma};
+        anchor.crossFix={r.raw.x,r.raw.y,anchor.measured(),r.sigma};
 }
 void accept(const badge::NavFix& r,uint32_t now){
     resumeCamera=false;

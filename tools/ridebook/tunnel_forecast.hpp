@@ -7,12 +7,16 @@ namespace ridebook {
 // Only receiver measurements create anchors. Forecasts are for the display.
 struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=NAN,sigma=12;Position paceFrom{};
     float cross=0,speedVar=1;CrossFix crossFix{};
+    // Signed progress can start on mapped station track before a
+    // service section. The timetable fix keeps its first call's chain.
+    float lead=0,extent=0;
+    float measured()const{return fix.chain-fix.dir*lead;}
     RailCovariance covariance(float cruiseSigma)const{
         return {sigma*sigma,cross,std::isfinite(mps)?speedVar:std::max(speedVar,cruiseSigma*cruiseSigma)};
     }
     RailWindow reachable(uint32_t now,int dir,bool waiting,float limit=INFINITY)const{
         if(!fix.utc)return {};
-        return RailWindow::reachable(fix.chain,dir,(now-at)*.001f,waiting?0.f:std::min(mps,limit),
+        return RailWindow::reachable(measured(),dir,(now-at)*.001f,waiting?0.f:std::min(mps,limit),
                                      std::max(sigma,1.f),sqrtf(speedVar));
     }
 };
@@ -65,11 +69,13 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         if(dir*(s-q.stop(j).chain)>=0)i=j;
     }
     if(i<0 || (start<0 && a.mps<1 && !platform) || (a.fix.stationOnly && !platform))return out;
+    bool approach=!hint && i==0 && a.lead>0 && a.fix.chain==q.stop(0).chain;
+    if(approach)s=a.measured();
     if(offset && !platform && unsigned(i)<end){
         // Perturb the actual anchor on its leg. A tail that reaches a call
         // enters that call, including its dwell and departure constraint.
         float along=dir*(s-q.stop(i).chain)+offset;
-        s=q.stop(i).chain+dir*std::clamp(along,0.f,dir*(q.stop(i+1).chain-q.stop(i).chain));
+        s=q.stop(i).chain+dir*std::clamp(along,approach?-a.extent:0.f,dir*(q.stop(i+1).chain-q.stop(i).chain));
     }
     float used=0,through=NAN;
     bool firstLeg=true;
