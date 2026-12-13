@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Use the European atlas on the H752-01
 
-The build host has **edition 12**. Its 103 objects use **2,857,282,675 bytes (2.66 GiB)**. The European window includes Britain and Ireland. The badge uses the files offline. Keep the files on the build host until the rider confirms an unmetered link.
+The build host has **edition 13**. Its 103 objects use **2,910,223,475 bytes (2.71 GiB)**. The European window includes Britain and Ireland. The badge uses the files offline. Keep the files on the build host until the rider confirms an unmetered link.
 
 ## What the badge can use
 
@@ -9,7 +9,7 @@ The build host has **edition 12**. Its 103 objects use **2,857,282,675 bytes (2.
 - Beyond the field routes, the card supplies [railways](europe-rail-map.md), [terrain](europe-terrain.md), [water and names](europe-scenery.md) and [station times](station-card.md). The reader loads a small rail graph around each part of the journey. It can move the marker on this graph during short GPS gaps.
 - The station search uses dated GPS measurements. When a trip starts on the flash map, the badge retains measured stops in RAM. The first card lookup can use the departure from the flash map. After eight seconds of stillness, it looks for stations within 450 m. It distinguishes an observed arrival from a first fix on the platform. Slow departures require [measured displacement](station-card.md#how-a-lookup-works). **Trip details** shows measured dwell. A plus sign identifies a partial observation. Sleep and GPS gaps add zero measured dwell.
 - The matcher keeps the first and the three most recent visits. It checks trains from five minutes early to one hour late. At the first platform, it updates the search every two minutes while the receiver measures a standstill. The list stays steady while the picker is open. The delay appears after a measured arrival, departure or passage. Tap the map footer to review the matches. Use **More matches** for the next group. A GPS gap preserves the results. At a transfer, use **Reset trip**. The saved ride summary can keep the selected or unique train name. The detailed card stop list lasts for the current ride.
-- A single match or a rider selection can load a [directed path](route-geometry.md) from the dated planet table. This table has geometry for 99.25% of its legs. The reader keeps up to eight successive legs and 48 recent receiver measurements. You can select a train during a GPS gap.
+- A single match or a rider selection can load a [directed path](route-geometry.md) from the dated planet table. This table has geometry for 99.26% of its legs. For inferred paths the router checks the approach and the exit at a station. The reader keeps up to eight successive legs and 48 recent receiver measurements. You can select a train during a GPS gap.
 - Flash and SD calls feed the same `RailFusion` estimator. The first usable measurement can locate the train on its route. The marker, probability band, speed, next call and estimated delay use that result. The `~` sign identifies a forecast. Each path includes the running profile, braking and station waits. The marker can pass several stations during a GPS gap.
 - Routed OSM paths include tunnel boundaries and available speed limits. Publisher curves supply geometry. The regional supplements supply station times. Platform tracks and terrain shadow observations use the field indexes in flash.
 
@@ -28,19 +28,19 @@ The badge first checks the planet table. The rank score adds the absolute time d
 ## Install after the unmetered transfer
 
 1. Save the current trip if you want its summary. Put the badge to sleep. Use a reader to copy `FIELDLOG` to private storage. Keep the original FAT32 filesystem. Allow **3 GiB free** for a first install.
-2. Copy the complete `~/.cache/lily-field-atlas/europe-ride/edition12-ready/` directory from the build host to the computer with the reader. A portable drive also works. The directory includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. The source edition digest is `d31a14ed63a88172e8c4c4ce1566c53c7153ea179b67d3fca45e89a540048b65`.
-3. Go to the local `edition12-ready/` directory. Set `CARD` to the actual mount point. Use Python 3.11 or later. Check the files and plan the copy.
+2. Copy the complete `~/.cache/lily-field-atlas/europe-ride/edition13-ready/` directory from the build host to the computer with the reader. A portable drive also works. The directory includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. The source edition digest is `7a4bf431341368ef6df5cd997b3d933ab7bba2399b9eb9cdeb609135c1194134`.
+3. Go to the local `edition13-ready/` directory. Set `CARD` to the actual mount point. Use Python 3.11 or later. Check the files and plan the copy.
 
    ```sh
    CARD=/media/card
    sha256sum -c SHA256SUMS
-   python3 card.py from-edition . "$CARD" --generation 12
+   python3 card.py from-edition . "$CARD" --generation 13
    ```
 
 4. Check the destination and the data size. Then install and verify the edition.
 
    ```sh
-   python3 card.py from-edition . "$CARD" --generation 12 --apply
+   python3 card.py from-edition . "$CARD" --generation 13 --apply
    python3 card.py verify "$CARD"
    ```
 
@@ -80,7 +80,7 @@ The following checks use simulated positions and actual timetables. The host sup
 
 The reader reserves up to 32 KiB of small index blocks and 384 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 396 KiB together on the host. The journey retains up to two paths of 4,097 vertices each. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
 
-To build edition 12, follow [the route bake procedure](route-geometry.md#build-the-railway-fallback). To build the input directory from edition 8, use a fresh destination on the same filesystem. The builder links verified source files and adds the timetable directory and stop names. Use the project Python environment with `uconv` on the path. For the host replay, install the OpenSSL and zlib development files.
+To build edition 13, follow [the route bake procedure](route-geometry.md#build-the-railway-fallback). To build the input directory from edition 8, use a fresh destination on the same filesystem. The builder links verified source files and adds the timetable directory and stop names. Use the project Python environment with `uconv` on the path. For the host replay, install the OpenSSL and zlib development files.
 
 ```sh
 D=$HOME/.cache/lily-field-atlas

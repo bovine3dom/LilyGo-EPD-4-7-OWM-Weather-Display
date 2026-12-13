@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Follow a dated train between stations
 
-[Europe edition 12](europe-badge.md) keeps up to eight legs of a selected or unique planet train in PSRAM. The reader checks file identities, call times and point order. Each path can use up to 4,097 vertices. The window ends at a passenger stop. A second independent fork, missing data or the vertex limit can shorten the window. A later measured station call can load the next window.
+[Europe edition 13](europe-badge.md) keeps up to eight legs of a selected or unique planet train in PSRAM. The reader checks file identities, call times and point order. Each path can use up to 4,097 vertices. The window ends at a passenger stop. A second independent fork, missing data or the vertex limit can shorten the window. A later measured station call can load the next window.
 
 ## Fill gaps with the railway graph
 
 A timetable gives the sequence of calls and their times. A shape gives the path between them. The publisher can supply either part separately. Several trains can also share the same two calls and take different branches.
 
-The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pairs as the local map. It keeps all 7,196,103 qualified publisher legs. It inferred another 10,607,741 legs. This gives geometry for **17,803,844 of 17,938,454 legs (99.25%)** in the dated planet file. The regional timetable supplements have separate identifiers. The route object uses 421,011,456 bytes. The [build record](../examples/field-atlas/europe/route-profiles.json) includes counts and digests. The [route comparison](../examples/field-atlas/europe/route-alternatives.json) gives quality checks.
+The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pairs as the local map. It keeps all 7,196,103 qualified publisher legs. It inferred another 10,609,106 legs. This gives geometry for **17,805,209 of 17,938,454 legs (99.26%)** in the dated planet file. The regional timetable supplements have separate identifiers. The route object uses 473,952,256 bytes. The [build record](../examples/field-atlas/europe/route-waypoints.json) includes counts and digests. The [route comparison](../examples/field-atlas/europe/route-alternatives.json) gives quality checks.
 
-1. For each missing or rejected leg, look for rail nodes within 450 m of each platform. Keep nearby alternatives. Use the same result for a directed station pair and speed class.
+1. For each missing or rejected leg, look for rail nodes within 450 m of each platform. Keep nearby alternatives. Share results for the same incoming track, calls, stop types and speed classes.
 2. Estimate a speed class from the distance between the sites and the scheduled running time. Search from all candidate starts to the candidate ends. Give extra cost to distant platforms, speed deficits, industrial tracks and crossovers. Prefer shorter paths when both lines support the service. Slow services also pay extra cost on high-speed lines.
 3. At a junction, keep the incoming edge in the search state. Check the angle of the turn and the rail type. A connection requires a common OSM node. The same coordinates on two levels of a bridge keep separate node IDs.
 4. Check distance, running time and the search limit. Keep the timetable when a search fails. The badge can use a later measured stop. The input quality flags stay on unresolved publisher legs.
@@ -17,12 +17,31 @@ The [host router](../tools/ridebook/rail_router.hpp) uses the same OSM node pair
 
 The RGP1 header gives the table count at byte 6. The extension begins at byte `84 + 12 × table count`. Its `OSM1` block stores the first inferred shape index and the SHA-256 digests of the source curves, track layer and speed index. The file CRC covers these fields.
 
-Edition 12 has seven tables. The last two tables add 7,954,432 bytes:
+Edition 13 has seven tables. The last two tables add 14,602,240 bytes:
 
 - Table 5 has an eight-byte range for each inferred shape. The two 32-bit values give the first row and row count in table 6.
 - Each eight-byte row in table 6 has a 32-bit end distance in centimetres, a 16-bit speed in km/h, a cover byte and a zero byte. Cover 1 means surface. Cover 2 means tunnel. Speed zero means unknown. The positions come from the original directed OSM edges, before point reduction.
 
-Of 106,118 inferred shapes, 103,162 include posted speed data and 28,150 include a tunnel. The longest list has 636 spans. [RouteProfile](../tools/ridebook/route_profile.hpp) joins consecutive equal limits and consecutive equal cover states. Each path has space for 1,024 spans of each type. The estimator uses each complete layer. Publisher shapes and earlier five-table files supply geometry with unknown track attributes.
+Of 186,764 inferred shapes, 182,960 include posted speed data and 54,698 include a tunnel. The longest list has 363 spans. [RouteProfile](../tools/ridebook/route_profile.hpp) joins consecutive equal limits and consecutive equal cover states. Each path has space for 1,024 spans of each type. The estimator uses each complete layer. Publisher shapes and earlier five-table files supply geometry with unknown track attributes.
+
+### Join the two sides of a station
+
+For calls A, B and C, the router searches backwards from C to B. It uses the cost of each possible exit at B when it selects the path from A. The next search starts at the same node with the actual incoming edge. A passenger stop also permits a reversal on this edge. A second long-distance path must support the same exit.
+
+The check allows up to 900 m of extra track compared with the independent search. This distance covers the two platform search radii. If the join fails, the router can retain both legs with a break at B. The reader ends the current window at B. A later observation can start the next window. The check applies to consecutive inferred legs. Publisher curves keep their original coordinates.
+
+In the full file, 9,082,062 inferred legs use a connected approach. Another 67,263 start a new window at a break. The extension stores `VIA1` at offset 112. In this version bit 31 of the terminal mark's second word identifies a new window. The low 31 bits identify the alternate path.
+
+The [blind test](../examples/field-atlas/europe/route-waypoint-test.json) hid the publisher curves for 61,740 three-call examples. Both methods returned both legs for 59,357 examples. The comparison includes every break in those examples. The platform error uses the larger of the two distances to the publisher's point at B.
+
+| Measure | Independent legs | With the next call |
+| --- | ---: | ---: |
+| Gaps between tracks at B | 23,075 | 414 |
+| Gaps above 50 m | 6,693 | 190 |
+| Median platform error | 12.7 m | 10.5 m |
+| Platform error above 100 m | 3,044 | 1,895 |
+| Both paths within 100 m of publisher curves at all samples | 57,485 | 57,574 |
+| At least one sample over 1 km away | 521 | 517 |
 
 ### Keep two possible routes
 
@@ -32,7 +51,7 @@ For an inferred path of at least 50 km, the router searches again. It adds 40% o
 - The longer path measures at most 1.35 times the shorter path.
 - Both paths fit the running time for this service. The check uses the sum of travel times at the posted speeds. An estimated speed fills each gap in the speed data. The allowance for speed errors and clock rounding is 12% plus 45 seconds. The distance limit is 110 m per second plus 300 m.
 
-The router found distinct paths for 2,649 of 7,701 long search requests. The timing check kept both paths for **61,357 timetable legs**. The second paths add 11,497,472 bytes to the [single-path edition](../examples/field-atlas/europe/route-fill.json).
+The router found distinct paths for 4,379 of 15,254 long search requests. The timing check kept both paths for **56,370 timetable legs**.
 
 The header stores `ALT1` at offset 104 in the extension and the shorter-path probability in units of 0.0001 at offset 108. A two-call inferred section stores the second shape index plus one in the last four bytes of its terminal mark. Zero identifies one path. Equal lengths give equal initial probabilities.
 
@@ -78,14 +97,14 @@ sogotf --wait --cpu shared --threads 1 --memory-mib 600 --approx-execution-time 
   export OSMIUM_POOL_THREADS="$SOGOTF_THREADS"
   "$PY" tools/ridebook/route_speeds.py "$E/spool" "$E/rail.osm.pbf" "$W/rail.rsp"
   g++ -O3 -std=c++17 -Wall -Wextra -Werror tools/ridebook/route_fill.cpp -o "$W/fill"'
-sogotf --wait --cpu shared --threads 1 --memory-mib 1850 --approx-execution-time 210 -- \
+sogotf --wait --cpu shared --threads 1 --memory-mib 2400 --approx-execution-time 600 -- \
   "$PY" tools/ridebook/route_fill.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" \
-  "$W/rebuilt-12" --generation 9 --output-generation 12 --short-prior .8458
-sogotf --wait --cpu shared --threads 1 --memory-mib 1650 --approx-execution-time 170 -- \
-  "$PY" tools/ridebook/route_holdout.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" --every 1
+  "$W/rebuilt-13" --generation 9 --output-generation 13 --short-prior .8458
+sogotf --wait --cpu shared --threads 1 --memory-mib 2400 --approx-execution-time 450 -- \
+  "$PY" tools/ridebook/route_holdout.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" --every 1 --waypoints
 ```
 
-The builder writes the per-pair audit next to the new directory. Keep that file on the build host. The manifest, installer and checksums are inside the directory. Use source generation 12 for the [card installation](europe-badge.md#install-after-the-unmetered-transfer).
+The builder writes the per-pair audit next to the new directory. Keep that file on the build host. The manifest, installer and checksums are inside the directory. Use source generation 13 for the [card installation](europe-badge.md#install-after-the-unmetered-transfer).
 
 ## Publisher geometry in edition 9
 

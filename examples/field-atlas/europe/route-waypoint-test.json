@@ -1,0 +1,54 @@
+{
+  "generation": 9,
+  "every": 1,
+  "held_out": 61740,
+  "totals": {
+    "qualified_source": 0,
+    "requests": 178713,
+    "routed": 240603,
+    "waypoint_requests": 58996,
+    "joined_legs": 58948,
+    "window_breaks": 414,
+    "detour_cuts": 98,
+    "no_snap": 3794,
+    "disconnected": 240,
+    "no_path": 1530,
+    "detour": 143,
+    "budget": 10,
+    "too_long_requests": 0,
+    "implausible": 640,
+    "long_requests": 2937,
+    "max_spans": 264,
+    "with_tunnel": 36653,
+    "with_speed": 167411,
+    "routed_shapes": 175661,
+    "spans": 781699,
+    "distinct_requests": 490,
+    "paired_legs": 570,
+    "sections": 240603,
+    "vertices": 3962309
+  },
+  "corridors": {
+    "independent_complete": 59357,
+    "waypoint_complete": 59362,
+    "connected": 58948,
+    "common": 59357,
+    "changed": 23150,
+    "independent": {
+      "station_gaps": 23075,
+      "gaps_over_50m": 6693,
+      "platform_median_m": 12.7,
+      "platform_over_100m": 3044,
+      "corridor_over_1km": 521,
+      "corridor_within_100m": 57485
+    },
+    "waypoints": {
+      "station_gaps": 414,
+      "gaps_over_50m": 190,
+      "platform_median_m": 10.5,
+      "platform_over_100m": 1895,
+      "corridor_over_1km": 517,
+      "corridor_within_100m": 57574
+    }
+  }
+}
