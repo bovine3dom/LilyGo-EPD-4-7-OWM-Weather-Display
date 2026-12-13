@@ -238,6 +238,9 @@ public:
            !paths[0].tt.covers(uint32_t(fix.utc)) || fix.lat< -9000000 || fix.lat>9000000 ||
            fix.lon< -18000000 || fix.lon>18000000)return;
         last=fix.utc;
+        // The retained epochs stay in the ride history. Replaying a fix
+        // from the previous train cannot move a newer station observation.
+        if(paths[0].trip.fromCall() && paths[0].trip.hint.replacesPosition(fix.utc))return;
         auto d=update(paths[0],fix);
         if(count==2)odds.observe(fix.utc,d,update(paths[1],fix),fix.sigmaM);
     }

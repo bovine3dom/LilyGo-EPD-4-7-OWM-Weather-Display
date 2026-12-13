@@ -630,6 +630,11 @@ static void boardingWithoutFix(){
             assert(row->departureClock==9*3600+120 && row->arrivalClock==10*3600+1800);
         }
         journey.reset();journey.bind(atlas.timetableId());uint32_t t=UINT32_MAX-9000;
+        if(relation==R::Here && !strcmp(train,"9015")){
+            journey.add({4888030,235500,utc-180,t-180000,0,9});
+            atlas.beginFrame();journey.tick(t-180000,atlas.rideFiles());end();
+            assert(journey.radio.sample(t-60000,0,3,15,0,0,0));
+        }
         atlas.beginFrame();assert(journey.fromStation(atlas.rideFiles(),p,utc*1000,t));end();
         assert(journey.manual && journey.page.total==1 && journey.page.n==1 && !journey.visits() && !journey.stops.n);
         assert(!strcmp(journey.choice.label,train) && journey.passage.ready());
@@ -645,6 +650,7 @@ static void boardingWithoutFix(){
                 return q.estimate;
             };
             auto start=at(600),gap=at(1800);
+            assert(!start.reports && !gap.reports);
             assert(start.point.chain>0 && gap.point.chain>start.point.chain && gap.positionSpread>start.positionSpread);
             auto& path=journey.passage;int fr=zones.locate(48.88,2.35);
             auto london=journey.choice.to.utc;
@@ -682,6 +688,14 @@ static void boardingWithoutFix(){
             }
             assert(marker.train.point.platform && marker.train.point.next==int(plan.n)-1);
             assert(!journey.visits() && !journey.stops.n && !b.anchor.fix.utc);
+            if(!strcmp(train,"9015")){
+                auto xy=journey.passage.trace({0,1,0},0).p;
+                auto firstFix=sd::ReceiverEpoch{int32_t(lround(RailChart::latitude(xy)*1e5)),
+                    int32_t(lround(RailChart::longitude(xy)*1e5)),utc-180,t-180000,0,9};
+                journey.passage.observe(firstFix);assert(!b.anchor.fix.utc);
+                firstFix.utc=utc;firstFix.ms=t;journey.passage.observe(firstFix);
+                assert(b.anchor.fix.utc==utc && journey.passage.position(marker,law,t) && !marker.scheduleOnly);
+            }
         }
         assert(mounts==m && journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
     };

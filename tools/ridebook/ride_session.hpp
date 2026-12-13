@@ -92,6 +92,11 @@ struct StationHint {
     uint32_t observed=0;int lag=0;
     int64_t utcMs=0;uint32_t at=0;DelayBand delay;Onward onward;
     int64_t clock(uint32_t now)const{return utcMs+int32_t(now-at);}
+    // A real fix at the time of the report can still locate the platform.
+    // A previous or next call only identifies an interval of the route.
+    bool replacesPosition(uint32_t utc)const{
+        return relation==Relation::Here && utc<observed && observed-utc>3;
+    }
 };
 // P(motion | phase, run), P(other phase | run), and the marginal
 // observation likelihood for the dated run.

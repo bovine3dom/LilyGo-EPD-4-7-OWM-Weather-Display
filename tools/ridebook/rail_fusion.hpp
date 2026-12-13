@@ -352,6 +352,10 @@ public:
             for(;j<rf.count();++j){
                 auto t=rf.event(j).at;
                 if(now-t>300000 || (a.fix.utc && now-t>=now-a.at))continue;
+                // The rider gives a platform at one instant. Backdating
+                // the wait would attribute the previous trip's RF to it.
+                if(!a.fix.utc && ride.hint.relation==Relation::Here &&
+                   ride.hint.clock(t)<1000ll*ride.hint.observed)continue;
                 if(prev && prev->observed && int32_t(t-prev->lastRf)<=0)continue;
                 break;
             }

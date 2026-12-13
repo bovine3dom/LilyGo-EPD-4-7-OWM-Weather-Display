@@ -28,11 +28,13 @@ class CardJourney {
         recent[(first+kept++)%Slots]=r;
         passage.observe(r);
     }
-    void prepareLeg(RideFiles files,bool opened=false){
+    void prepareLeg(RideFiles files,bool opened=false,const ridebook::StationHint* start=nullptr){
         loadLeg=false;
         if(manual && page.status!=sd::Status::Ok)return;
         passage.prepare(files,search,choice,page.table==0 && page.status==sd::Status::Ok && page.total==1,opened);
-        if(passage.ready())for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots]);
+        if(!passage.ready())return;
+        if(start)passage.seed(*start);
+        for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots]);
     }
     uint32_t retryAt=0;
     int64_t stretch=0;
@@ -121,8 +123,8 @@ public:
         h.relation=p.relation;h.call=p.call;h.delay=p.delay;h.observed=p.observed;h.utcMs=utcMs;h.at=now;
         passage.clear();choice=t;manual=refreshOnClear=true;loadLeg=retry=more=error=false;
         staging={};staging.table=p.source;staging.status=sd::Status::Ok;
-        publish();prepareLeg(files,true);
-        if(passage.seed(h))passage.condition(radio,now);
+        publish();prepareLeg(files,true,&h);
+        passage.condition(radio,now);
         return true;
     }
     void gap(){ride.gap();radio.interrupt();}
