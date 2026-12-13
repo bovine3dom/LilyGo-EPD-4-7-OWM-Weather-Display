@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.railbadge.sidecar;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.location.LocationManager;
+import android.net.Uri;
+import android.os.*;
+import android.provider.Settings;
+import android.text.format.Formatter;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+
+public final class MainActivity extends Activity {
+    static final int MINT = 0xff73e4bf;
+    private static final int BG = 0xff0b1920, PANEL = 0xff142b34, WHITE = 0xfff0f7f6,
+            SOFT = 0xffabc3cb, WARM = 0xffffce8c, RED = 0xffffa599;
+    private static final int LOCATION = 1, NOTICE = 2, EXPORT = 3;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private LinearLayout files;
+    private TextView subtitle, duration, signals, epochs, fixes, message, primary, mark;
+    private SkyPlot plot;
+    private boolean wasActive, starting;
+    private String selected;
+    private static volatile boolean exporting;
+    private final Runnable refresh = new Runnable() {
+        @Override public void run() { render(); ui.postDelayed(this, 1000); }
+    };
+
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    private LinearLayout box(int orientation) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(orientation);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+    private void add(LinearLayout parent, View child, int margin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(margin);
+        parent.addView(child, lp);
+    }
+    private void cell(LinearLayout parent, View child, float share, int gap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, share);
+        lp.leftMargin = dp(gap);
+        parent.addView(child, lp);
+    }
+    private TextView text(String content, int size, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(content);
+        v.setTextColor(color);
+        v.setTextSize(size);
+        if (bold) v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return v;
+    }
+    private GradientDrawable fill(int color, int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+    private void tint(TextView v, int bg, int fg) {
+        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x441d8c88),
+                fill(bg, 18), null));
+        v.setTextColor(fg);
+    }
+    private TextView action(String label, View.OnClickListener tap) {
+        TextView v = new Button(this);
+        v.setAllCaps(false);
+        v.setText(label);
+        v.setGravity(Gravity.CENTER);
+        v.setTextSize(15);
+        v.setMinWidth(0);
+        v.setMinHeight(dp(52));
+        v.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tint(v, PANEL, MINT);
+        v.setOnClickListener(tap);
+        return v;
+    }
+    private TextView counter(LinearLayout parent, String label) {
+        LinearLayout col = box(LinearLayout.VERTICAL);
+        TextView n = text("—", 24, WHITE, true);
+        n.setGravity(Gravity.CENTER);
+        n.setFontFeatureSettings("tnum");
+        add(col, n, 0);
+        TextView name = text(label, 13, SOFT, false);
+        name.setGravity(Gravity.CENTER);
+        add(col, name, 1);
+        cell(parent, col, 1, 0);
+        return n;
+    }
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        if (saved != null) selected = saved.getString("selected");
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setClipToPadding(false);
+        scroll.setOnApplyWindowInsetsListener((v, bars) -> {
+            Insets safe = bars.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int side = Math.max(dp(20), (getResources().getDisplayMetrics().widthPixels - dp(500)) / 2);
+            v.setPadding(safe.left + side, safe.top + dp(18), safe.right + side, safe.bottom + dp(28));
+            return bars;
+        });
+        LinearLayout main = box(LinearLayout.VERTICAL);
+        scroll.addView(main, new ScrollView.LayoutParams(-1,-2));
+        LinearLayout top = box(LinearLayout.HORIZONTAL);
+        cell(top, text("Rail Sidecar", 25, WHITE, true), 1, 0);
+        duration = text("", 17, MINT, true);
+        duration.setFontFeatureSettings("tnum");
+        top.addView(duration);
+        add(main, top, 0);
+        subtitle = text("", 15, SOFT, false);
+        add(main, subtitle, 6);
+        plot = new SkyPlot(this);
+        int height = Math.min(dp(256), (int)(getResources().getDisplayMetrics().heightPixels * .29));
+        main.addView(plot, new LinearLayout.LayoutParams(-1, Math.max(height, dp(155))));
+        LinearLayout stats = box(LinearLayout.HORIZONTAL);
+        stats.setBackground(fill(PANEL, 18));
+        stats.setPadding(dp(3), dp(13), dp(3), dp(13));
+        signals = counter(stats, "Raw signals");
+        epochs = counter(stats, "Raw epochs");
+        fixes = counter(stats, "GPS fixes");
+        add(main, stats, 8);
+        message = text("", 14, SOFT, false);
+        message.setGravity(Gravity.CENTER);
+        add(main, message, 14);
+        LinearLayout controls = box(LinearLayout.HORIZONTAL);
+        primary = action("Start recording", v -> {
+            if (Recorder.live == null) requestStart();
+            else send(Recorder.STOP);
+        });
+        tint(primary, MINT, BG);
+        mark = action("Mark", v -> {
+            send(Recorder.MARK);
+            Toast.makeText(this, "Time marked", Toast.LENGTH_SHORT).show();
+        });
+        mark.setContentDescription("Mark this time in the log");
+        cell(controls, primary, 2, 0);
+        cell(controls, mark, 1, 10);
+        add(main, controls, 16);
+        add(main, text("Recordings", 20, WHITE, true), 26);
+        files = box(LinearLayout.VERTICAL);
+        add(main, files, 4);
+        setContentView(scroll);
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        listSessions();
+        ui.post(refresh);
+    }
+    @Override public void onPause() {
+        ui.removeCallbacks(refresh);
+        super.onPause();
+    }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("selected", selected);
+    }
+
+    private boolean allowed(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+    private void requestStart() {
+        if (starting || Recorder.live != null) return;
+        Recorder.problem = null;
+        if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION);
+            return;
+        }
+        if (!allowed(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTICE);
+            return;
+        }
+        NotificationManager n = getSystemService(NotificationManager.class);
+        n.createNotificationChannel(Recorder.channel());
+        if (!n.areNotificationsEnabled() || n.getNotificationChannel(Recorder.CHANNEL).getImportance()
+                == NotificationManager.IMPORTANCE_NONE) {
+            settings("Enable recording notifications to keep the stop control available.");
+            return;
+        }
+        if (!getSystemService(LocationManager.class).isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+            Recorder.problem = "Switch on Location, then tap Start recording.";
+            return;
+        }
+        starting = true;
+        render();
+        send(Recorder.START);
+        ui.postDelayed(() -> { starting = false; if (!isDestroyed()) render(); }, 1800);
+    }
+    private void send(String action) {
+        Intent command = new Intent(this, Recorder.class).setAction(action);
+        try {
+            if (action.equals(Recorder.START)) startForegroundService(command);
+            else startService(command);
+        } catch (RuntimeException e) {
+            Recorder.problem = "Open Rail Sidecar and try again.";
+        }
+    }
+    private void settings(String why) {
+        new AlertDialog.Builder(this).setMessage(why).setNegativeButton("Cancel", null)
+                .setPositiveButton("App settings", (d, i) -> startActivity(new Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))))
+                .show();
+    }
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
+        super.onRequestPermissionsResult(code, names, grants);
+        if (grants.length == 0) return;
+        if (code == LOCATION && !allowed(Manifest.permission.ACCESS_FINE_LOCATION))
+            settings("Choose precise location while using the app to record satellite timing.");
+        else if (code == NOTICE && !allowed(Manifest.permission.POST_NOTIFICATIONS))
+            settings("Allow notifications to keep the stop control available.");
+        else if (code == LOCATION || code == NOTICE) requestStart();
+    }
+
+    private static String hms(long seconds) {
+        return String.format(Locale.ROOT,"%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60);
+    }
+
+    private void render() {
+        Recorder.Live s = Recorder.live;
+        if (wasActive != (s != null)) {
+            wasActive = s != null;
+            starting = false;
+            tint(primary, wasActive ? RED : MINT, BG);
+            listSessions();
+        }
+        mark.setVisibility(s == null ? View.GONE : View.VISIBLE);
+        primary.setEnabled(!starting && (s == null || !s.stopping));
+        mark.setEnabled(s != null && !s.stopping && !s.starting);
+        if (s == null) {
+            duration.setText("");
+            primary.setText(starting ? "Starting…" : "Start recording");
+            subtitle.setText("Satellite timing and GPS fixes");
+            message.setTextColor(Recorder.problem == null ? SOFT : WARM);
+            message.setText(Recorder.problem != null ? Recorder.problem : "Keep recording with the screen locked.\nLogs stay on this phone until you export.");
+            plot.show(null, false);
+            signals.setText("—"); epochs.setText("—"); fixes.setText("—");
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        duration.setText(hms((now - s.since) / 1000));
+        primary.setText(s.stopping ? "Saving…" : "Stop & save");
+        mark.setText(s.marks > 0 ? "Mark  ·  " + s.marks : "Mark");
+        boolean fix = s.fixAt != 0 && now - s.fixAt <= 4000;
+        boolean raw = s.dataAt != 0 && now - s.dataAt <= 4000;
+        signals.setText(s.rawAt != 0 && now - s.rawAt <= 4000 ? String.valueOf(s.signals) : "—");
+        epochs.setText(String.valueOf(s.epochs));
+        fixes.setText(String.valueOf(s.fixes));
+        plot.show(s.skyAt != 0 && now - s.skyAt <= 5000 ? s.sky : null, true);
+        subtitle.setText(!s.enabled ? "Location switched off" : s.starting ? "Starting receiver…"
+                : "Recording  ·  " + (fix ? "GPS fix" : "Waiting for GPS"));
+        message.setTextColor(raw ? MINT : WARM);
+        message.setText(!s.enabled ? "Switch on Location to resume." : s.starting ? "Opening log…"
+                : !s.registered ? "Raw timing unavailable. Saving GPS fixes."
+                : raw ? "Receiving raw satellite data" : s.epochs > 0 ? "Raw data paused. Still recording."
+                : "Waiting for raw satellite data");
+    }
+
+    private void listSessions() {
+        files.removeAllViews();
+        File[] logs = getFilesDir().listFiles((dir, name) -> name.startsWith("rail-")
+                && (name.endsWith(Session.EXT) || name.endsWith(Session.EXT + ".part")));
+        if (logs == null) return;
+        Arrays.sort(logs, Comparator.reverseOrder());
+        Recorder.Live live = Recorder.live;
+        for (File file : logs) {
+            if (live != null && (file.equals(live.file) || live.file == null && file.getName().endsWith(".part"))) continue;
+            String name = file.getName(), title = name;
+            long seconds = 0;
+            try {
+                LocalDateTime stamp = LocalDateTime.parse(name.substring(5,24),
+                        DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss-SSS"));
+                Instant then = stamp.toInstant(ZoneOffset.UTC);
+                title = DateTimeFormatter.ofPattern("d MMM  ·  HH:mm:ss").withZone(ZoneId.systemDefault()).format(then);
+                seconds = Math.max(0, (file.lastModified() - then.toEpochMilli()) / 1000);
+            } catch (RuntimeException ignored) {}
+            LinearLayout row = box(LinearLayout.HORIZONTAL), info = box(LinearLayout.VERTICAL);
+            add(info, text(title, 16, WHITE, true), 0);
+            boolean partial = name.endsWith(".part");
+            add(info, text((partial ? "Interrupted  ·  " : "") + hms(seconds) + "  ·  "
+                    + Formatter.formatShortFileSize(this, file.length()), 13, partial ? WARM : SOFT, false), 3);
+            cell(row, info, 1, 0);
+            TextView export = action("Export", v -> export(file));
+            export.setEnabled(file.length() > 0);
+            row.addView(export);
+            TextView more = action("⋮", v -> remove(file));
+            more.setContentDescription("Delete " + title);
+            more.setTextSize(23);
+            tint(more, BG, SOFT);
+            row.addView(more, new LinearLayout.LayoutParams(dp(48), -2));
+            add(files, row, 12);
+        }
+        if (files.getChildCount() == 0)
+            add(files, text(live == null ? "Saved trips will appear here." : "Stop to export this recording.", 14, SOFT, false), 6);
+    }
+
+    private void remove(File log) {
+        if (exporting) return;
+        new AlertDialog.Builder(this).setTitle("Delete recording?").setMessage(log.getName())
+                .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, i) -> {
+                    if (!exporting && !log.delete()) Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
+                    listSessions();
+                }).show();
+    }
+    private void export(File log) {
+        if (exporting) {
+            Toast.makeText(this, "Export in progress", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        selected = log.getName();
+        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/gzip").putExtra(Intent.EXTRA_TITLE, selected.replace(".part", ""));
+        startActivityForResult(save, EXPORT);
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != EXPORT || result != RESULT_OK || data == null || data.getData() == null || selected == null) return;
+        File src = new File(getFilesDir(), selected);
+        selected = null;
+        Context app = getApplicationContext();
+        Uri target = data.getData();
+        exporting = true;
+        new Thread(() -> {
+            boolean ok = false;
+            try (InputStream in = new FileInputStream(src);
+                 OutputStream out = app.getContentResolver().openOutputStream(target, "w")) {
+                if (out == null) throw new IOException();
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                ok = true;
+            } catch (IOException | RuntimeException e) { ok = false; }
+            exporting = false;
+            String note = ok ? "Recording exported" : "Export failed. Original saved on phone.";
+            ui.post(() -> Toast.makeText(app, note, Toast.LENGTH_LONG).show());
+        }, "Export log").start();
+    }
+}
