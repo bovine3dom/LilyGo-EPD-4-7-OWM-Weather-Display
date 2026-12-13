@@ -54,6 +54,28 @@ class Broadcast(unittest.TestCase):
             self.assertEqual(r['epochs_with_geometry_pair'], 1)
             self.assertEqual(r['clock_removed_rms_at_phone_fix_m']['n'], 0)
 
+    @unittest.skipUnless(find_spec('numpy'), 'numpy is optional')
+    def test_track_trial_reference_filters_and_spacing(self):
+        class Line:
+            d = [0, 500]
+            @staticmethod
+            def point(chain):
+                return chain/111320, 0
+        trial = TrackTrial(Line(), 80)
+        obs = [(30, 1, 20000000, (19000000, 0, 0)), (30, 2, 20000000, (0, 19000000, 0))]
+        rows = [dict(type='fix', utcMs=t, lon=Line.point(s)[0], lat=0, ellipsoidM=80,
+                     accuracyM=accuracy, mock=False)
+                for t, s, accuracy in [(1000, 100, 26), (2000, 850, 5), (3000, 300, 25),
+                                       (12499, 300, 5), (12500, 300, 5)]]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/'fixes.gz'
+            path.write_bytes(gzip.compress(b''.join(json.dumps(r).encode()+b'\n' for r in rows)))
+            with patch('phone_lnav.epochs', return_value=[(r['utcMs'], obs) for r in rows]):
+                r = report(path, trial, max_accuracy_m=25, max_distance_m=120, interval_s=9.5)
+        self.assertEqual(r['epochs_with_geometry_pair'], 5)
+        self.assertEqual(r['clock_removed_rms_at_phone_fix_m']['n'], 4)
+        self.assertEqual(r['known_line']['along_track_disagreement_m']['strongest_2']['n'], 2)
+
     def test_polarity_pad_and_health(self):
         for sub in (1, 2, 3):
             for inv in (False, True):

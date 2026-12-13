@@ -79,6 +79,34 @@ For each eligible epoch the trial searches the whole line on a 5 m grid. It rank
 
 A pair can fit several distant points equally well. The trial reports the single best point to expose large jumps. Keep all supported peaks for a probability update on the badge.
 
+For a long ride, select one line and exclude the periods before and after that leg.
+Use the matching `travel.bin` from the recording build. For example:
+
+```sh
+python3 tools/ridebook/phone_lnav.py /private/rail-trip.jsonl.gz \
+  --book /private/travel.bin --field-line Ponente --height-m 70 \
+  --max-fix-accuracy-m 25 --max-track-distance-m 120 --min-trial-interval-s 9.5 \
+  --exclude-utc 2026-12-13T00:00:00Z 2026-12-13T16:28:00Z \
+  --exclude-utc 2026-12-13T19:04:00Z 2026-12-14T00:00:00Z
+```
+
+The accuracy limit selects reference fixes for the clock and line checks.
+The line check also requires a reference within 120 m of the line in three dimensions.
+Each scored search starts at least 9.5 seconds after the previous scored search.
+Each search uses the full line. The reference filters affect the score sample only.
+
+On 13 December 2026, the trial covered a 139 km line. The recording supplied complete messages from 27 GPS satellites.
+The table shows distances along the line between the range estimate and the phone fix.
+
+| GPS L1 signals | Samples | Median | 95th percentile | At least 1 km apart |
+| --- | ---: | ---: | ---: | ---: |
+| Strongest two | 506 | 25 m | 24,650 m | 98 |
+| Strongest three | 501 | 15 m | 55 m | 1 |
+| All available | 506 | 15 m | 75 m | 3 |
+
+The phone uses some of the same signals for its own fixes. This test measures agreement on the selected samples.
+Use an independent observation to measure position accuracy.
+
 ## File format and privacy
 
 The app requests location and notification access. It operates offline. Each recording stays in private app storage. **Export** saves a copy at the location you select. Use the menu beside **Export** to delete the original. Android removes private files when you uninstall the app.

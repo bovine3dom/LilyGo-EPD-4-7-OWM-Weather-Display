@@ -6,7 +6,7 @@ from base64 import b64decode
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
-from math import atan2, cos, pi, sin, sqrt
+from math import atan2, cos, isfinite, pi, sin, sqrt
 from pathlib import Path
 import struct
 import zlib
@@ -183,10 +183,11 @@ def ecef(lon, lat, height):
     return ((n+height)*cos(b)*cos(a), (n+height)*cos(b)*sin(a), ((1-e2)*n+height)*sin(b))
 
 
-def reference(path):
+def reference(path, max_accuracy_m=None):
     with path.open('rb') as f:
         return {r['utcMs']: ecef(r['lon'], r['lat'], r['ellipsoidM']) for r in checkpoints(f)
-                if r and r['type'] == 'fix' and not r['mock'] and 'ellipsoidM' in r}
+                if r and r['type'] == 'fix' and not r['mock'] and 'ellipsoidM' in r
+                and (max_accuracy_m is None or 0 <= r.get('accuracyM', -1) <= max_accuracy_m)}
 
 
 class TrackTrial:
@@ -227,10 +228,14 @@ class TrackTrial:
                 out[label] = self.chain[np.argmin(residual[:, :n].var(axis=1))]
         return out
 
-    def score(self, estimates, reference_xyz):
-        index = ((self.track - reference_xyz)**2).sum(axis=1).argmin()
+    def score(self, estimates, reference_xyz, max_distance_m=None):
+        distance_sq = ((self.track - reference_xyz)**2).sum(axis=1)
+        index = distance_sq.argmin()
+        if max_distance_m is not None and distance_sq[index] > max_distance_m**2:
+            return False
         for label, chain in estimates.items():
             self.errors[label].append(float(abs(chain - self.chain[index])))
+        return True
 
     def result(self):
         return dict(ellipsoid_height_m=self.height, grid_m=5, length_m=int(self.chain[-1]),
@@ -240,9 +245,10 @@ class TrackTrial:
                         for label, v in self.errors.items()})
 
 
-def report(path, trial=None, windows=()):
+def report(path, trial=None, windows=(), *, max_accuracy_m=None, max_distance_m=None, interval_s=0):
     nav = orbits(path)
-    fixes = reference(path)
+    fixes = reference(path, max_accuracy_m)
+    previous = None
     times = sorted(t for t in fixes if not excluded(windows, t))
     counts, residuals = Counter(), []
     for utc, obs in epochs(path, nav):
@@ -254,8 +260,9 @@ def report(path, trial=None, windows=()):
         t = nearest(times, utc)
         if t is None or abs(t-utc) > 750:
             continue
-        if trial:
-            trial.score(trial.estimate(obs), fixes[t])
+        if trial and (not interval_s or previous is None or utc-previous >= 1000*interval_s):
+            if trial.score(trial.estimate(obs), fixes[t], max_distance_m):
+                previous = utc
         delta = [pr - geometric(fixes[t], xyz, 'transmit-ecef') for _, _, pr, xyz in obs]
         bias = sum(delta)/len(delta)
         residuals.append(sqrt(sum((v-bias)**2 for v in delta)/len(delta)))
@@ -273,13 +280,23 @@ if __name__ == '__main__':
     parser.add_argument('--field-line', help='known field line for a raw range replay (requires numpy)')
     parser.add_argument('--height-m', type=float, help='assumed constant WGS84 ellipsoid height')
     parser.add_argument('--book', type=Path, default=Path(__file__).resolve().parents[2] / 'firmware/atlas_pro/travel.bin')
+    parser.add_argument('--max-fix-accuracy-m', type=float, help='maximum reported error of reference fixes')
+    parser.add_argument('--max-track-distance-m', type=float, help='score only references near the known line (3D)')
+    parser.add_argument('--min-trial-interval-s', type=float, default=0, help='minimum time between scored searches')
     args = parse_with_windows(parser)
+    for value in (args.max_fix_accuracy_m, args.max_track_distance_m, args.min_trial_interval_s):
+        if value is not None and (not isfinite(value) or value < 0):
+            parser.error('specify finite, nonnegative limits')
+    if not args.field_line and (args.max_track_distance_m is not None or args.min_trial_interval_s):
+        parser.error('track distance and trial interval require --field-line')
     if bool(args.field_line) != (args.height_m is not None):
         parser.error('specify --field-line and --height-m together')
     if args.height_m is not None and not -500 <= args.height_m <= 7000:
         parser.error('check --height-m')
     try:
         trial = TrackTrial.load(args.book, args.field_line, args.height_m) if args.field_line else None
-        print(json.dumps(report(args.log, trial, args.exclude_utc), indent=2, allow_nan=False))
+        result = report(args.log, trial, args.exclude_utc, max_accuracy_m=args.max_fix_accuracy_m,
+                        max_distance_m=args.max_track_distance_m, interval_s=args.min_trial_interval_s)
+        print(json.dumps(result, indent=2, allow_nan=False))
     except (ImportError, OSError, ValueError, KeyError, TypeError, zlib.error) as error:
         parser.exit(1, f'{error}\n')
