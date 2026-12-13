@@ -8,6 +8,7 @@
 #include "../firmware/atlas_pro/src/nmea.h"
 #include "../firmware/atlas_pro/src/raw_flight.h"
 #include "../firmware/atlas_pro/src/field_trips.h"
+#include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../tools/ridebook/rail_radio.hpp"
 #include <cassert>
 #include <cstdio>
@@ -30,7 +31,7 @@ ridebook::RailRadio radioTrack;
 ridebook::RideSession trip;
 ridebook::TunnelAnchor anchor;
 struct {bool known=false;} gpsClock;
-struct {bool busy=false;bool occupied(){return busy;}} ui;
+struct {bool busy=false;bool occupied(){return busy;}bool waiting(){return busy;}} ui;
 struct {bool available(){return false;}} Serial1;
 struct {bool active(){return false;}} replay;
 struct {bool full=false;bool room(unsigned n,unsigned reserve)const{return !full && n==132 && reserve==12000;}} rideMedia;
@@ -41,8 +42,21 @@ bool receiverBusy(){return false;}
 uint32_t micros(){static unsigned us=0;return us+=10;}
 struct Estimate {
     field::Pose pose;bool shown;bool visible()const{return shown;}
-    bool queried=false;ridebook::RailEstimate train{};struct {bool trace=false;} axes{};
+    bool queried=false;ridebook::RailEstimate train{};struct {bool trace=false;const void* graph=nullptr;} axes{};
+    badge::Location loc{};
 } position;
+using MapEstimate=Estimate;
+namespace eur=badge::card;
+// This replay uses the flash map. The SD branch must leave the bus idle.
+constexpr bool sdOnly=false;
+bool timedPath(){return false;}
+struct Journey {eur::CardPassage passage;ridebook::RailRadio radio;};
+Journey* cardRide=nullptr;
+struct {
+    eur::RideFiles rideFiles(){assert(false);return {};}
+    void beginFrame(){assert(false);}
+    void finish(badge::Terrain&){assert(false);}
+} sdTerrain;
 Estimate positionAt(uint32_t now){
     if(position.queried)position.train=railFusion.at(timetable,trip,anchor,now);
     return position;
