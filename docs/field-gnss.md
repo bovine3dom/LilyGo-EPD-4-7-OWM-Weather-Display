@@ -199,6 +199,34 @@ Check that `late_frames` is zero after both disable commands.
 The report keeps `alias_candidates` separate from `ranges`. It applies the MEASX length and tracking flag checks to each candidate.
 Keep the original capture for inspection. Confirm the layout, epoch and distances against the independent fix before use.
 
+### Outdoor result, 14 December 2026
+
+The RAM capture at 18:18:59 UTC used UART0 at 115,200 bit/s with mask `ff`.
+All 71 GGA reports had quality 1. The GPS channel control reported 11 satellites and three in use.
+The receiver also supplied the 72-byte navigation solution.
+
+| Request | Receiver response |
+| --- | --- |
+| Direct NAV-STATUS (`01/00`) | Negative acknowledgement |
+| NAV-STATUS each epoch | Seven valid 80-byte payloads at seven distinct ticks |
+| Direct `03/00` | Negative acknowledgement |
+| One `03/00` through CFG-MSG | Negative acknowledgement |
+| `03/00` each epoch through CFG-MSG | Negative acknowledgement. All 20 GGA reports during the window had a fix. |
+
+All 38 rates matched the initial table between the two tests and after the last test.
+The table omitted `03/00` throughout. Both ports returned to their original settings.
+The map resumed with a local 3D fix. The phone orbit cache starts empty after this reset.
+
+The raw scan found 267 CASIC frames and 1,077 NMEA sentences with valid checksums.
+It found zero `03/00` headers in 64,017 UART bytes.
+Each of the 48,170 bytes in the steady fast interval belonged to a valid frame or sentence.
+Overflows, framing errors and dropped bytes each totalled zero in that interval.
+The receiver UART counted 39 framing errors outside that interval, which includes the speed changes.
+
+This firmware rejects the summary ID. It accepts the documented `03/10` and `07/00` rates but supplies zero measurement frames.
+Use the [phone raw measurements](phone-assist.md) for range differences.
+Repeat the receiver test if a different firmware or a new enable command becomes available.
+
 ### Test the satellite residuals
 
 Use `python3 tools/ridebook/ride_brief.py trip.ride --channels` from the project root. This report separates numeric distances, channel status and residuals. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.7.7 and 2.9.1, identifies these fields. A set measurement flag describes the internal receiver state. The channel report supplies a residual in metres. The separate `RXM-MEASX` packet can supply the actual pseudorange.
