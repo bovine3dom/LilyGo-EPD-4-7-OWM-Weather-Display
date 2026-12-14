@@ -56,7 +56,29 @@ The first command reports the following quantities:
   Compare this with a similar screen-off interval with the app stopped. Other apps, the display and the cellular modem also use the battery.
 
 The second command checks the raw data. Expect long gaps between samples.
-Use **Start recording** for the original continuous test.
+The `gps_l1_difference_only_epochs` counter includes usable timing pairs when Android omits
+the full receiver clock bias. The `budget_replay` fields estimate active request time with two early stops.
+See the [first Pixel trial](../../docs/phone-assist.md#pixel-10a-short-requests-14-december-2026).
+
+### Test a local orbit cache
+
+1. Under open sky, tap **Start recording**. Wait for the first fix and record for another 60 seconds.
+2. Tap **Stop & save**. Start **Test short GPS requests** on the same phone.
+3. Lock the screen. Include some areas with poor reception. Stop the test and export both files.
+4. Compare the same trial with and without the first recording:
+
+   ```sh
+   python3 tools/ridebook/phone_assist.py --trial /private/rail-test-trial.jsonl.gz
+   python3 tools/ridebook/phone_assist.py --trial /private/rail-test-trial.jsonl.gz \
+       --seed /private/rail-open-sky.jsonl.gz
+   ```
+
+Use a seed recording from the same phone boot. Start the trial within four hours.
+The replay imports navigation messages only. The receiver can also collect new messages during the trial.
+The reader checks each observation with the messages available at that time.
+Compare `seeded_satellites`, `pair_windows_with_prior_orbits` and `matched_pair_windows_without_100m_fix`.
+The last count measures the extra opportunities when the phone has a poor fix or misses a fix.
+This experiment uses the existing 1.2 app and the host reader.
 
 ## Record the train journey
 

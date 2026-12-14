@@ -6,7 +6,81 @@ The [replay](../tools/ridebook/phone_assist.py) checks earlier recordings.
 The Bluetooth link and the delayed position update below are a design for the next field test.
 The installed badge uses its own receiver.
 
-## What the recordings show
+## Pixel 10a short requests, 14 December 2026
+
+The recording closed normally after 2 h 18 min. The phone completed twelve 15-second requests.
+The median interval between starts was 10 min 30 s. The longest interval was 17 min 19 s.
+Android started the GPS engine for each request. The app used the elapsed clock to check delivery.
+
+| Requests | Result |
+| --- | --- |
+| 1–6, 8 | The raw callbacks contained zero signals. |
+| 7 | Two GPS satellites. Four simultaneous L1 C/A time differences. Zero fixes. |
+| 9–12 | A fresh fix with a reported radius of 25 m or less in each request. |
+
+The median first response was 6.58 s at 100 m and 7.58 s at 25 m.
+All four requests with fixes met the 25 m limit within 8.86 s.
+The badge serial log showed zero fixes in each of those four windows.
+The serial log covers eleven of the twelve requests. Request 8 fell in a gap.
+The phone cache held zero new fixes that met both the ten-minute and 100 m limits.
+
+The phone wall clock ran about 2.27 s ahead of GPS after correction for delivery time.
+Use GPS UTC and the elapsed clock for delivery. The median callback delay was 59 ms.
+The 68 nonempty raw epochs had distinct receiver times.
+
+### Check the energy budget
+
+The test requested 180 s of GPS. Stopping at the first response rated 25 m or better
+would have used 150.74 s. A second rule reduced this to **80.74 s** in replay:
+stop at five seconds if the receiver has sent at least two empty measurement callbacks
+and the app has received zero signals, zero listed satellites and zero fixes rated 1 km or better.
+Keep listening when callbacks have yet to start. This retained all four 25 m successes
+and the request with only two satellites. Test this rule on a moving train before deployment.
+
+The gauge fell by 577.5 mAh in 8,206.71 s between the first and last starts.
+Only two starts had the screen off. The gauge includes all phone activity.
+Measure a matched screen-off interval with the app stopped to estimate the extra cost.
+The replay measures request duration. Receiver startup and shutdown also use energy.
+
+### Check the two-satellite request
+
+The receiver supplied the time of transmission for both signals but omitted its full clock bias.
+For simultaneous observations, subtract the two Android timing equations.
+The common receiver time and bias cancel. Use the same frequency and code type.
+For signals A and B the difference in metres is:
+
+```text
+c × ((transmit_B − transmit_A) + (offset_A − offset_B)) × 1e−9
+```
+
+All times in parentheses are in nanoseconds. Wrap the transmit difference at half a GPS week.
+Add satellite clock correction A and subtract correction B. Compare with the difference of the
+two geometric ranges, including Earth rotation during flight. The approximate 75 ms transit time
+in the reader supplies a UTC label only. See Android
+[transmit time](https://developer.android.com/reference/android/location/GnssMeasurement#getReceivedSvTimeNanos())
+and [measurement offset](https://developer.android.com/reference/android/location/GnssMeasurement#getTimeOffsetNanos()).
+
+The short samples supplied 21 GPS navigation messages. Zero satellites had complete orbit data.
+For a retrospective check, use a local [BKG broadcast file](https://igs.bkg.bund.de/root_ftp/IGS/BRDC/2026/348/)
+in [RINEX 3.05 format, table A6](https://files.igs.org/pub/data/format/rinex305.pdf).
+The reader checks GPS health, issue, week and fit time. It keeps this source separate from phone reception.
+
+```sh
+python3 tools/ridebook/phone_lnav.py /private/rail-test-trial.jsonl.gz \
+    --rinex BRDC00WRD_R_20263480000_01D_MN.rnx.gz --stationary --max-fix-accuracy-m 25
+```
+
+The stationary check assumes the phone stayed in one place. It uses the coordinate-wise
+median of the 32 qualifying later fixes in Earth-centred coordinates.
+Under that assumption, the four absolute range-difference residuals had a median of 25.34 m.
+The second BKG file, with the `_S_` suffix, gave 25.58 m.
+These are residuals along one measurement direction. Several railway positions can give the same value.
+The four observations span three seconds and share the same two satellites.
+
+For the next offline test, [record a short open-sky session](../android/rail-sidecar/README.md#test-a-local-orbit-cache)
+before the short requests. The host can then check which orbits the phone had before each measurement.
+
+## Continuous phone recordings, 13 December 2026
 
 The 13 December check used ten badge boots and the long phone recording.
 The morning window was 09:30:47–12:15 UTC. The afternoon window was 15:04–19:07 UTC.
@@ -23,8 +97,9 @@ The request times depend only on previous badge observations. The recorded forec
 | --- | ---: | ---: |
 | Seconds between adjacent badge reports with quality zero | 6,004 | 11,675 |
 | Of these, seconds with a phone fix rated 100 m or better | 1,227 | 8,264 |
-| Seconds with two GPS L1 code measurements and earlier matching broadcasts | 817 | 7,631 |
-| Of these, seconds after 30 s without a phone fix rated 100 m or better | 35 | 0 |
+| Seconds with two GPS L1 code measurements and earlier matching broadcasts | 1,169 | 7,839 |
+| Of these, seconds with a pair during an unsolved receiver clock | 362 | 225 |
+| Seconds with a usable pair after 30 s without a phone fix rated 100 m or better | 248 | 33 |
 | Requests | 12 | 22 |
 | Requests with a new fix rated 25 m or better | 0 | 12 |
 | Requests with a new fix rated 100 m or better | 4 | 19 |
@@ -38,7 +113,7 @@ A new fix must have both its measurement and its delivery inside the request win
 The cache simulation uses an earlier fix from the current loss interval, after the previous request and at most ten minutes old.
 The real cache depends on other apps and the receiver history.
 
-At the same request times, 45 seconds of listening gave six morning and 19 afternoon windows with a 100 m fix.
+In the initial timing replay, 45 seconds of listening gave six morning and 19 afternoon windows with a 100 m fix.
 The longer requests used three times the receiver budget. Choose a short first request.
 Test a longer one when the expected benefit is high and the sky is open.
 
@@ -68,10 +143,15 @@ Set the next deadline from the train hypotheses and the precision needed for the
 ### Two satellites
 
 The test uses the [GPS L1 code checks](../android/rail-sidecar/README.md#test-the-value-of-two-signals).
-For the 15-second requests with a 25 m limit, four morning and seven afternoon misses had a raw pair.
-With all earlier broadcasts available, two and seven respectively had orbits for both signals.
+For the 15-second requests with a 25 m limit, seven morning and seven afternoon misses had a raw pair.
+With all earlier broadcasts available, four and seven respectively had orbits for both signals.
 With broadcasts from the short requests alone, **zero** of those misses had a complete pair of orbits.
-Every window with a pair also had a fix rated 100 m or better.
+At the 100 m limit, three morning misses had a pair. Earlier broadcasts supplied the orbits for two.
+
+In the original replay, the reader required a solved receiver clock.
+It counted 35 seconds with a matched pair after 30 s without a 100 m fix.
+The revised replay counts **281 seconds** across both windows. Several epochs can fall in one second.
+This measures availability. Check uncertainty and agreement before using a pair to move the marker.
 
 The [GPS navigation message](https://gssc.esa.int/navipedia/index.php/GPS_Navigation_Message) has three relevant six-second subframes.
 The satellite repeats them every 30 seconds. A 15-second window can miss part of the set.
