@@ -96,9 +96,14 @@ The VM measurement file is `~/.cache/lily-field-atlas/page-lab14/lines-perf.log`
 
 For the next app use `tools/field_atlas/stage_app.py` with `europe-lines-prof-20261214-e236794` as `--previous`.
 Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
-For this edition set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/page-lab14/europe-lines.bin"` on the VM.
+For the next build set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/fixlab14/ranked.bin"` on the VM.
+The KEY2 cache uses 4,221,125 bytes.
+SHA-256: `8352505a715a31096b85e51c443c63d457fe199439f10849dfc65c6374a6c0a5`.
+It uses the timetable index on the installed card. Check **From / To** with `nice` and `lyon`.
+The first results should be Nice-Ville and Paris Gare de Lyon.
+Use the Walensee replay to check the band and the parallel rows in **Position evidence**.
 Add `PLATFORMIO_BUILD_FLAGS=-DH752_ATLAS_PROFILE` to the build command for USB measurements.
-The [flash cache](docs/europe-badge.md#build-the-flash-cache) uses 4,223,437 bytes.
+The installed [flash cache](docs/europe-badge.md#build-the-flash-cache) uses 4,223,437 bytes.
 SHA-256: `f93908829e0037d1128f5a878fd68023fa33d06d35c4a41f5bad3f24ee822733`.
 
 **Before the SD comparison:** `europe-smooth-20261214-dc22ab4`, `h752_europe`, source `dc22ab4bcc51fe9b9898b43f7872bf469bdc1b4f` on `pro`.
