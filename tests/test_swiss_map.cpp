@@ -2,7 +2,11 @@
 #include "../firmware/atlas_pro/src/swiss_map.h"
 #include "portrait_preview.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
+// The Arduino core supplies this macro. Exercise the same preprocessor
+// environment for the packed source sampler on the host.
+#define bit(i) (1UL << (i))
 #include "../firmware/atlas_pro/src/map_scroll.h"
+#undef bit
 #include <cassert>
 #include <fstream>
 #include <iostream>

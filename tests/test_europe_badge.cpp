@@ -1277,6 +1277,10 @@ static void zoomPages(){
         ink.clear();assert(atlas.preview(sheet,ink,q,MapRows) && mounts==starts);
         printf("Twist %u: %08x\n",i,mapCrc(fb.data(),fb.size()));
         preview::save(fb.data(),output,"twist-"+std::to_string(i));free(sheet.saved);
+        atlas.beginFrame();auto track=atlas.trackFile();CardTracks pen;ink.clear();
+        auto readPage=[&](uint32_t pg,uint8_t* out){return track.get(4096*pg,out,4096);};
+        assert(pen.draw(ink,p,track.len,readPage));end();
+        printf("Zoom %u: %08x\n",i,pen.checksum());
     }
 }
 int main(int argc,char** argv){

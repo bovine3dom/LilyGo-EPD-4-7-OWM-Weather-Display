@@ -96,6 +96,26 @@ static void gestures(){
     b.hit.testing=true;b.publish();b.down(440,900,1300);b.up(1324);assert(b.ui.take(1424).target.tap==Tap::TestStop);
 }
 static void typing(){
+    {
+        // Departure SD reads are still in progress when the second keyboard
+        // arrives. Fixed keys must stay live while the list has zero rows.
+        Bench b;
+        b.hit.view=View::Board;b.hit.rows=5;b.publish();
+        b.panel.idle=false;b.ui.load(101,true);
+        b.hit.view=View::Alight;b.hit.rows=0;b.publish(102);b.ui.load(102,false);
+        uint32_t t=130;
+        for(unsigned i:{2u,5u,27u,6u}){
+            auto r=keyRect(View::Alight,i);
+            b.down(r.x+15,r.y+15,t);b.up(t+12);t+=35;
+        }
+        b.hit.rows=247;
+        assert(b.ui.waiting() && !b.ui.publish(b.page.data(),b.hit,t));
+        auto batch=b.ui.take(t);
+        assert(batch.from==View::Alight && batch.edits==4 && batch.keys[0]==2 &&
+               batch.keys[1]==5 && batch.keys[2]==27 && batch.keys[3]==6);
+        b.hit.rows=6;b.publish(t+5);
+        assert(!b.ui.waiting());
+    }
     for(auto view:{View::Board,View::Alight,View::SetClock}){
         Bench b;b.hit.view=view;b.hit.rows=5;b.publish();
         uint32_t t=UINT32_MAX-40;
