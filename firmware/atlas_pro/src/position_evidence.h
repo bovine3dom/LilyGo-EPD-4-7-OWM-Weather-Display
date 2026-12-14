@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "trip_screens.h"
+#include "band_profile.h"
 #include "../../../tools/ridebook/rail_fusion.hpp"
 #include <cstdarg>
 
@@ -9,6 +10,12 @@ struct PositionEvidence {
     ridebook::PositionDensity density;
     ridebook::RailEstimate estimate;
     ridebook::TunnelAnchor anchor;
+    BandProfiles profiles;
+    struct Axis {
+        float zero=0;
+        int dir=1;
+        float offset(float chain)const{return (chain-zero)*dir;}
+    } axis[field::BeamSize];
     int dir=1;
     float centre=-1;
     bool clockOnly=false;
@@ -18,15 +25,47 @@ struct PositionEvidence {
     void read(const ridebook::Timetable& tt,const ridebook::RideSession& trip,const ridebook::RailFusion& bank,
               const ridebook::TunnelAnchor& live,uint32_t now,const ridebook::RailEstimate& e,
               const char* origin,float marker,bool queried,bool planOnly,
-              const ridebook::PositionDensity* reported=nullptr){
+              const ridebook::PositionDensity* reported=nullptr,const MapAxes* axes=nullptr){
         estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;centre=marker;anchor={};
         auto& d=density;auto& p=e.point;
         if(queried)anchor=ridebook::measuredAnchor(tt,trip,live,now);
         if(reported){if(reported!=&d)d=*reported;}
         else if(queried && p.ok && p.chain==marker)bank.describe(tt,trip,anchor,now,d);
         else d.clear();
-        if(d.n)centre=d.median();
+        profiles=BandProfiles(d,axes);
         dir=p.dir?p.dir:anchor.fix.dir?anchor.fix.dir:1;
+        if(!d.n)return;
+        if(axes && axes->trace && !p.ok){
+            // Each graph branch measures displacement from its own prediction.
+            // Put zero under the marker. Project the branch's origin onto
+            // the marker heading, then measure travel along that railway.
+            centre=d.paths[0].chain;dir=1;
+            auto main=axes->at(0,centre);
+            axis[0]={centre,1};
+            for(unsigned k=1;k<profiles.count;++k){
+                auto pose=axes->at(profiles.first[k],0);
+                int sign=field::dot(main.d,pose.d)<0?-1:1;
+                axis[k]={-sign*field::dot(pose.p-main.p,main.d),sign};
+            }
+        }else{
+            // The marker is the conditional median on the preferred route.
+            centre=axes && axes->trace?marker:d.median();
+            axis[0]={centre,dir};
+            for(unsigned k=1;k<profiles.count;++k)
+                axis[k]={std::isfinite(axes->otherCentre)?axes->otherCentre:centre,dir};
+        }
+    }
+    float span()const{
+        float extent=10;
+        for(unsigned j=0;j<density.n;++j){
+            auto& p=density.paths[j];float x=axis[profiles.lane(j)].zero;
+            extent=std::max({extent,p.high-x,x-p.low});
+        }
+        return ceilf(extent);
+    }
+    float column(unsigned k,int i,float width)const{
+        auto a=axis[k];int j=a.dir*i;
+        return profiles.mass(density,k,a.zero+(j-.5f)*width,a.zero+(j+.5f)*width);
     }
 };
 template<class C> struct EvidenceInk {
@@ -55,31 +94,46 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         ink.line(146,24,"%s",d.n?"Rail position":"Waiting for a route estimate");
     }
     if(d.n){
-        // Profile on the same axis as the map, with a tick under the current position.
-        float span=50;
-        for(unsigned j=0;j<d.n;++j){auto& p=d.paths[j];span=std::max({span,p.high-s.centre,s.centre-p.low});}
-        span=ceilf(span/50)*50;
-        float width=span/59,peak=0,bins[119];
-        for(int i=-59;i<=59;++i){
-            float a=s.centre+(i-.5f)*width;
-            bins[i+59]=d.probability(a,s.centre+(i+.5f)*width);
-            peak=std::max(peak,bins[i+59]);
+        // One row per distinct railway, in the same order as the path list.
+        // Share the horizontal and vertical scales, including small alternatives.
+        float span=s.span(),width=span/59;
+        unsigned lanes=s.profiles.count;
+        float peaks[field::BeamSize]{},sum=0,bins[119];
+        for(unsigned k=0;k<lanes;++k){
+            float top=0;
+            for(int i=-59;i<=59;++i){
+                bins[i+59]=s.column(k,i,width);
+                top=std::max(top,bins[i+59]);
+            }
+            peaks[k]=bandHeight(top);sum+=peaks[k];
         }
-        for(int i=-59;i<=59;++i){
-            int h=peak>0?int(lroundf(66*bins[59+s.dir*i]/peak)):0;if(h)c.box(268+4*i,252-h,4,h);
+        float scale=sum>0?(66-2*(lanes-1))/sum:0;
+        int y=186;
+        for(unsigned k=0;k<lanes;++k){
+            int height=int(lroundf(scale*peaks[k]));
+            y=std::min(252,y+height);
+            for(int i=-59;i<=59;++i){
+                float mass=lanes==1?bins[59+i]:s.column(k,i,width);
+                int h=int(lroundf(scale*bandHeight(mass)));
+                if(h)c.box(268+4*i,y-h,4,h);
+            }
+            if(k+1<lanes && height)c.box(32,y,476,1);
+            y+=2;
         }
         c.box(32,252,476,2);c.box(269,254,2,7);
-        ink.line(264,16,"-%.0f m",span);c.text(246,264,16,"Median");
+        ink.line(264,16,"-%.0f m",span);c.text(246,264,16,lanes>1?"Marker":"Median");
         char right[20];std::snprintf(right,sizeof(right),"+%.0f m",span);c.text(508-8*int(strlen(right)),264,16,right);
         unsigned first=(sheet%((d.n+3)/4))*4;
-        ink.line(300,16,"%s   /   distance from median%s",d.partial?"Partial set":"Path weights",d.n>4?"   (tap for more)":"");
+        ink.line(300,16,"%s   /   distance from %s%s",d.partial?"Partial set":"Path weights",lanes>1?"marker":"median",d.n>4?"   (tap for more)":"");
         for(unsigned j=first;j<d.n && j<first+4;++j){
             auto& p=d.paths[j];int y=326+36*int(j-first);
-            ink.line(y,24,"%5.1f%%  %.13s",100*p.mass/d.total,label(p.key));
+            unsigned lane=s.profiles.lane(j);
+            if(lanes>1)ink.line(y,24,"%5.1f%%  %u  %.10s",100*p.mass/d.total,lane+1,label(p.key));
+            else ink.line(y,24,"%5.1f%%  %.13s",100*p.mass/d.total,label(p.key));
             char phase[12];int stop=std::clamp(int(lroundf(100*p.atStop)),0,100);
             std::snprintf(phase,sizeof(phase),"%d%% stop",stop);
             c.text(296,y,24,!stop?"run":stop==100?"stop":phase);
-            char dx[20];std::snprintf(dx,sizeof(dx),"%+.0f m",(p.chain-s.centre)*s.dir);
+            char dx[20];std::snprintf(dx,sizeof(dx),"%+.0f m",s.axis[lane].offset(p.chain));
             c.text(508-12*int(strlen(dx)),y,24,dx);
         }
     }else{

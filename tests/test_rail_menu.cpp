@@ -201,6 +201,28 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
         assert(onward.dir.n);onward.open(View::Departures);
         onward.paint(c,View::Departures,0);c.save(folder,"position-arrivals");
         drawEvidence(c,info,trip,line,0,0,false,0,0,0);c.save(folder,"position-wait");
+        // Two phases share one trace. A third hypothesis has its own
+        // origin, 24 m ahead on a parallel track digitised in reverse.
+        {
+            PositionDensity law;
+            law.add({},0,2,.4f,false);law.add({},0,2,.35f,false);law.add({},0,2,.25f,false);
+            MapAxes axes;
+            axes.origin[0]=axes.origin[1]={1,1,0};axes.origin[2]={2,-1,0};
+            axes.trace=[](const void*,field::Axis a,float s,float*){
+                return field::Pose{{(a.id==1?0.f:24.f)+s*a.dir,4.f*a.id},{float(a.dir),0},0,a.id,field::Tracked};};
+            info.read(line,trip,bank,{},0,{},"card-track",-1,false,false,&law,&axes);
+            assert(info.profiles.count==2 && info.profiles.lane(1)==0 && info.profiles.lane(2)==1);
+            assert(fabsf(info.column(0,0,1)-3*info.column(1,24,1))<.00001f);
+            assert(!info.column(1,0,1) && !info.column(0,24,1));
+            float total=0;
+            for(int j=-59;j<=59;++j)for(int k=0;k<2;++k)total+=info.column(k,j,info.span()/59);
+            assert(fabsf(total-1)<.00001f);
+            drawEvidence(c,info,trip,line,0,0,true,0,0,0);
+            assert(c.says("+24 m") && c.says("Marker"));c.save(folder,"position-tracks");
+            // Split the point at the stop once per route, after summing phases.
+            law.clear();law.add({},7,0,.4f,true);law.add({},7,0,.35f,true);law.add({},7,0,.25f,true);
+            assert(info.profiles.mass(law,0,7,7,true)==.75f && info.profiles.mass(law,1,7,7,true)==.25f);
+        }
         trip.started=true;trip.selected=row.key;
         trip.hint=row;trip.hint.utcMs=(q.arr(3)+21)*1000;
         auto clock=bank.at(line,trip,{},1000);

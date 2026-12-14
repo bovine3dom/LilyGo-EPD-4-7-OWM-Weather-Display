@@ -342,11 +342,10 @@ uint32_t densityAt=0;
 void inspectPosition(const MapEstimate& s,uint32_t now){
     if(s.queried && s.axes.trace && timedPath()){
         auto& b=cardRide->passage.active();
-        evidence.read(b.tt,b.trip,b.fusion,b.anchor,now,s.train,s.source,s.loc.s,true,s.scheduleOnly,s.density());
-        evidence.centre=s.loc.s;
+        evidence.read(b.tt,b.trip,b.fusion,b.anchor,now,s.train,s.source,s.loc.s,true,s.scheduleOnly,s.density(),&s.axes);
         return;
     }
-    evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly,s.density());
+    evidence.read(timetable,trip,railFusion,anchor,now,s.train,s.source,s.loc.s,s.queried,s.scheduleOnly,s.density(),&s.axes);
     if(s.scheduleOnly && trip.hint.observed){
         using badge::boarding::Relation;
         auto& b=trip.hint;auto q=timetable.plan(b.key);

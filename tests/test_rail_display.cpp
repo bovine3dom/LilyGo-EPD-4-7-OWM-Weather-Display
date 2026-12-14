@@ -74,6 +74,20 @@ static void unscheduled(){
     std::vector<uint8_t> base(field::Plane),fb(field::Plane);
     Page camera{250,10,.5f,1,0,0,0,0,0};
     auto noTimetable=[](float){assert(false);return field::Pose{};};
+    // Splitting a density into two phases on the same axis changes
+    // neither the displayed widths nor the pixels on the other track.
+    {
+        ridebook::PositionDensity joined,split;
+        joined.add({},0,7,.75f,false);joined.add({},0,7,.25f,false);
+        split.add({},0,7,.4f,false);split.add({},0,7,.35f,false);split.add({},0,7,.25f,false);
+        auto axes=e.axes;
+        axes.origin[0]={0,1,250};axes.origin[1]={2,1,250};
+        auto n=drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,joined,0,noTimetable,&axes);
+        auto before=fb;
+        axes.origin[2]=axes.origin[1];axes.origin[1]=axes.origin[0];
+        assert(n && n==drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,split,0,noTimetable,&axes));
+        assert(fb==before && !ribbonWidth(.000371f));
+    }
     auto count=drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,noTimetable,&e.axes);
     assert(count>40 && fb!=base);
     // A band redraw reuses the panel frame. Exercise every bit alignment,

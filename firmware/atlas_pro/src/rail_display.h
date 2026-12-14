@@ -19,6 +19,7 @@ struct MapAxes {
     ridebook::TrackTable otherTracks;
     ridebook::PlatformTracks otherStop;
     ridebook::CrossFix otherFix;
+    float otherCentre=NAN; // same fraction of the current leg on the second route
     int line=0;
     field::V station{};
     bool onFoot=false;

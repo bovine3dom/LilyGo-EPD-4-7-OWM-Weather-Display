@@ -198,7 +198,7 @@ int main(int argc,char** argv){
             // at a platform. Keep the whole approach on its real side.
             using ridebook::MotionLaw;
             assert(ribbonWidth(0)==0 && ribbonWidth(1)==17 && ribbonWidth(1.f/512)>0);
-            for(int j=0;j<=1000;++j)assert(ribbonWidth(j*.001f)==int(lroundf(17*cbrtf(j*.001f))));
+            for(int j=0;j<=1000;++j)assert(ribbonWidth(j*.001f)==int(lroundf(17*sqrtf(j*.001f))));
             for(int dir:{-1,1}){
                 float x[MotionLaw::Cells+1];
                 for(int j=0;j<=MotionLaw::Cells;++j)

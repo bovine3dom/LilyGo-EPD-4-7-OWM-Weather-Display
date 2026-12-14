@@ -96,9 +96,16 @@ The [Giswil replay](../tests/test_boarding.cpp) uses the LIX 2930 timetable and 
 
 ### Inspect a forecast on the badge
 
-Open **Main menu → Position evidence**. Zero is the median distance. Positive distances are ahead in the direction of travel. Each row gives the share of the displayed paths, the service, the platform share within this path, and the distance of its median from zero. Tap the list for more rows. The [Giswil screen](../examples/field-atlas/switzerland/position-giswil.png) shows two departure phases for one service.
+Open **Main menu → Position evidence**. The centre tick shows the marker. Positive distances are ahead in the direction of travel.
+The chart has one row for each distance axis. The path list gives the probability, row number, service, stop probability and distance of each path median from the tick.
+Tap the list for more paths. The [Giswil screen](../examples/field-atlas/switzerland/position-giswil.png) shows two departure phases for one service.
 
-The badge shows the band on first use. Tap **Hide probability band on map** or **Show probability band on map**. The badge saves the choice with the brightness setting. Both views read the [same cumulative distribution](../tools/ridebook/rail_density.hpp) as the marker. Each column of the profile shows the probability in its distance interval. The map uses the probability in one pixel of travel. The width scale uses the cube root of the ratio to the peak. A [one-sided approach](../examples/field-atlas/switzerland/density-stop.png) stays visible beside the short bar at the stop. The marker uses the median along the railway. At a tie it uses the lower supported distance. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg.
+The badge adds the probabilities of the running and waiting phases on the same axis.
+Parallel tracks have separate rows with a common scale. The badge projects each local track origin onto the marker heading.
+It then measures distance along that track. For two scheduled routes, the centre tick marks the same fraction of the leg between calls.
+At a station, the profile shows the total stop probability along the route. The map divides this probability between the possible platform tracks.
+
+The badge shows the band on first use. Tap **Hide probability band on map** or **Show probability band on map**. The badge saves the choice with the brightness setting. Both views read the [same cumulative distribution](../tools/ridebook/rail_density.hpp) as the marker. Each column of the profile shows the probability in its distance interval. The map uses the probability in one pixel of travel. The profile height and band width use the square root of the probability in each interval. This keeps small alternatives visible. The table gives the original percentages. A [one-sided approach](../examples/field-atlas/switzerland/density-stop.png) stays visible beside the short bar at the stop. The marker uses the median along the railway. At a tie it uses the lower supported distance. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg.
 
 A solid service marker requires at least 90% of the probability within 25 m of the median along the railway. Count both interval edges. At a stop, the [platform check](#distinguish-platform-tracks) also requires 90% support for the displayed track. Unknown tracks, an incomplete path set or an expired forecast give an open centre. These checks also run with the band hidden. In the `FUSION` log, `p25` gives the longitudinal probability and `hollow` gives the marker state. A visible marker requires a nonempty distribution, including before the first service match.
 

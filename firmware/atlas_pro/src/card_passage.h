@@ -336,6 +336,14 @@ public:
             if(other.valid()){
                 auto& alt=*other.density;
                 e.axes.otherTracks=alt.tracks;e.axes.otherStop=alt.measuredStop;e.axes.otherFix=alt.crossFix;
+                // The two routes can have very different lengths. Give the
+                // profile a common reference at the same progress between calls.
+                auto a=b.tt.anchors,c=paths[k^1].tt.anchors;
+                unsigned leg=0;
+                while(leg+2<n && e.loc.s>=a[leg+1].chain)++leg;
+                float length=a[leg+1].chain-a[leg].chain;
+                float fraction=length>0?(e.loc.s-a[leg].chain)/length:0;
+                e.axes.otherCentre=c[leg].chain+fraction*(c[leg+1].chain-c[leg].chain);
                 float w=k?1-primaryWeight():primaryWeight();
                 for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=w/d.total;
                 for(unsigned j=0;j<alt.n;++j){

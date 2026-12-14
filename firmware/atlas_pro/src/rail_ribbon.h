@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "map_sheet.h"
-#include "rail_display.h"
-#include "../../../tools/ridebook/rail_density.hpp"
+#include "band_profile.h"
 
 namespace badge {
 #ifdef H752_ATLAS_PROFILE
@@ -11,22 +10,6 @@ struct RibbonTiming {
 };
 inline RibbonTiming ribbonTiming;
 #endif
-// A single platform pixel can contain more mass than hundreds of
-// approach pixels combined. Use a single cube-root scale for the whole
-// map. Compare with cubed half-pixel thresholds to round on the S3.
-inline int ribbonWidth(float relative){
-    static constexpr auto limits=[](){
-        std::array<float,17> a{};
-        for(int i=0;i<17;++i){float u=(i+.5f)/17;a[i]=u*u*u;}
-        return a;
-    }();
-    int lo=0,hi=17;
-    while(lo<hi){
-        int mid=(lo+hi)/2;
-        if(relative>=limits[mid])lo=mid+1;else hi=mid;
-    }
-    return lo;
-}
 // Work in distance along the railway. At a hairpin, two nearby map pixels
 // can have very different likelihoods. One common scale preserves relative peaks.
 template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,const Page& page,
@@ -41,15 +24,16 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     // Remove it once from the longitudinal ribbon and give its mass
     // to the corresponding physical tracks below.
     struct Stop {ridebook::PlatformTracks tracks;float mass;unsigned path;};
-    // At most two phase laws on each of the two supported alignments.
-    constexpr unsigned Max=4*(ridebook::Timetable::MaxStations+1);
+    BandProfiles profiles(d,axes);
+    // Each stop belongs to one alignment, regardless of the number of phases.
+    constexpr unsigned Max=2*(ridebook::Timetable::MaxStations+1);
     Stop stops[Max];unsigned stopCount=0;
     float pixel=page.scale,peak=0;
     auto other=[&](unsigned i){return graph && axes->origin[i].id!=axes->origin[0].id;};
-    for(unsigned i=0;i<(graph?d.n:1u);++i){
+    for(unsigned k=0;k<profiles.count;++k){
+        unsigned i=profiles.first[k];
         auto add=[&](ridebook::PlatformTracks t){
-            auto& p=d.paths[i];float s=t.chain();
-            float mass=graph?p.mass*(p.below(s,true)-p.below(s))/d.total:d.atom(s);
+            float s=t.chain(),mass=profiles.mass(d,k,s,s,true);
             if(!(mass>0) || stopCount==Max)return;
             stops[stopCount++]={t,mass,i};
             ridebook::TrackLaw law(t,other(i)?axes->otherFix:d.crossFix);
@@ -60,28 +44,16 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             if(axes->otherStop.count())add(axes->otherStop);
         }else d.eachStop(add);
     }
-    auto railMass=[&](float s){
-        float lo=s-.5f*pixel,hi=s+.5f*pixel,m=d.probability(lo,hi);
-        for(unsigned i=0;i<stopCount;++i){
-            float at=stops[i].tracks.chain();
-            if(lo<=at && at<hi)m-=stops[i].mass;
-        }
-        return std::max(0.f,m);
-    };
-    // Each graph branch has its own metre zero. Sum coincident cells on a
-    // service line only; a parallel edge has a separate spatial support.
-    auto branchMass=[&](unsigned i,float s){
-        auto& p=d.paths[i];
-        float lo=s-.5f*pixel,hi=s+.5f*pixel;
-        float m=p.mass*(p.below(hi)-p.below(lo))/d.total;
-        for(unsigned j=0;j<stopCount;++j)if(stops[j].path==i){
+    auto railMass=[&](unsigned k,float s){
+        float lo=s-.5f*pixel,hi=s+.5f*pixel,m=profiles.mass(d,k,lo,hi);
+        for(unsigned j=0;j<stopCount;++j)if(stops[j].path==profiles.first[k]){
             float at=stops[j].tracks.chain();
             if(lo<=at && at<hi)m-=stops[j].mass;
         }
         return std::max(0.f,m);
     };
     for(unsigned i=0;i<d.n;++i)for(float s:d.paths[i].x)
-        peak=std::max(peak,graph?branchMass(i,s):railMass(s));
+        peak=std::max(peak,railMass(profiles.lane(i),s));
     if(!(peak>0))return 0;
     CardInk c{dst,{}};SheetInk ink{c};
     unsigned strokes=0,n=0;
@@ -129,14 +101,28 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         ++strokes;
     };
     if(graph){
-        for(unsigned i=d.n;i--;){
-            auto& p=d.paths[i];float extent=p.high-p.low;
-            int steps=std::clamp(int(ceilf(extent/(pixel*.85f))),1,2048);
+        for(unsigned k=profiles.count;k--;){
+            unsigned i=profiles.first[k];
             field::TraceSpan span;
-            for(int j=0;j<=steps;++j){
-                float s=p.low+extent*(float(j)/steps);
-                auto pose=axes->sweep?axes->sweep(axes->graph,axes->origin[i],s,span):axes->at(i,s);
-                slice(pose,page.pixel(pose.p),branchMass(i,s),i,s);
+            // Visit the union once. Keep disjoint stop and run intervals
+            // separate, even when they are many screen widths apart.
+            float end=-INFINITY;
+            for(;;){
+                float a=INFINITY;
+                for(unsigned j=i;j<d.n;++j)if(profiles.lane(j)==k && d.paths[j].high>end)
+                    a=std::min(a,std::max(end,d.paths[j].low));
+                if(!std::isfinite(a))break;
+                for(unsigned j=i;j<d.n;++j)if(profiles.lane(j)==k && d.paths[j].low<=a)
+                    end=std::max(end,d.paths[j].high);
+                float extent=end-a;
+                int steps=std::clamp(int(ceilf(extent/(pixel*.85f))),1,2048);
+                for(int j=0;j<=steps;++j){
+                    float s=a+extent*(float(j)/steps);
+                    float mass=railMass(k,s);
+                    if(!(mass>0))continue;
+                    auto pose=axes->sweep?axes->sweep(axes->graph,axes->origin[i],s,span):axes->at(i,s);
+                    slice(pose,page.pixel(pose.p),mass,i,s);
+                }
             }
         }
     }else if(foot){
@@ -180,7 +166,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             auto pose=project(s);auto z=page.pixel(pose.p);
             float outside=std::max(fabsf(z.x-270)-270,fabsf(z.y-rows*.5f)-rows*.5f);
             if(outside>30){s+=(outside-26)*page.scale*.85f;continue;}
-            slice(pose,z,railMass(s),0,s);
+            slice(pose,z,railMass(0,s),0,s);
         }
         left=b;
     }
