@@ -27,7 +27,7 @@ class Request:
     end: int
 
 
-def plan(data, start, end, *, spacing_s=600, duration_s=15):
+def plan(data, start, end, *, spacing_s=600, duration_s=15, sky=None):
     """Use only the badge history up to each request. Preserve the budget across reboots."""
     previous = first = None
     gaps, measured, candidates = set(), set(), []
@@ -41,6 +41,8 @@ def plan(data, start, end, *, spacing_s=600, duration_s=15):
             previous = None
             continue
         if r.kind == 1 or r.quality != 0:
+            if sky is not None and r.kind == 1 and r.quality:
+                sky.append((t, r.good_signals))
             measured.add(r.utc)
             previous = None
             continue
@@ -71,7 +73,7 @@ def has_pair(signals, week, nav):
     return False
 
 
-def compare_refresh(events, requests, fixes, start, end):
+def compare_refresh(events, requests, fixes, start, end, sky=()):
     """Mask a continuous phone recording. Hold the original request and fix deadlines fixed."""
     minute = 60000
     base = [(r.at, r.end) for r in requests]
@@ -140,6 +142,31 @@ def compare_refresh(events, requests, fixes, start, end):
                 extra.append((r.at, r.at+minute))
         return extra
 
+    # Take an independent orbit window when the badge has good reception.
+    # Measure sensitivity to discovery latency and GPS broadcast phase.
+    def sunlight(seconds, required, probe):
+        windows = []
+        available = start
+        for t, good in sorted(sky):
+            if t < available or good < required:
+                continue
+            at = t + seconds*1000
+            if at + minute > end:
+                break
+            early = {row['sv'] for arrival, row, _, _, _ in events
+                     if row and at+6000 <= arrival < at+15000 and reception(row)}
+            full = not probe or len(early) >= 2
+            duration = minute if full else 15000
+            windows.append((at, at+duration))
+            available = at+minute*61
+        return evaluate(windows)
+
+    def opportunity(required, probe):
+        if not sky:
+            return {}
+        trials = [sunlight(seconds, required, probe) for seconds in range(30)]
+        return {key: stats([trial[key] for trial in trials]) for key in trials[0]}
+
     # Stagger the second as well as the minute to sample all 30 phases
     # of the GPS frame. Give each offset its own empty cache.
     def periodic(offset, period):
@@ -154,7 +181,8 @@ def compare_refresh(events, requests, fixes, start, end):
                 hourly=hourly[0], hourly_by_phase={k: stats([s[k] for s in hourly]) for k in hourly[0]},
                 every_two_hours=schedules[0],
                 every_two_hours_by_phase={k: stats([s[k] for s in schedules]) for k in schedules[0]},
-                extend_on_nav=evaluate(extend()))
+                local_fix={n: opportunity(n, False) for n in (2, 4, 6)},
+                local_probe=opportunity(4, True), extend_on_nav=evaluate(extend()))
 
 
 RADII = (25, 60, 100, 1000)
@@ -230,7 +258,7 @@ def opportunities(fixes, skies, pairs, start):
                 pair_with_continuous_orbits=sum('continuous_orbits' in pairs[r] for r in missed))
 
 
-def replay(rows, gaps, requests, start, end, *, refresh=False):
+def replay(rows, gaps, requests, start, end, *, refresh=False, sky=()):
     """Use receipt order for orbit availability and the observation epoch for positions."""
     always, sparse = Broadcasts(), Broadcasts()
     events = []
@@ -325,7 +353,7 @@ def replay(rows, gaps, requests, start, end, *, refresh=False):
                                                 [(t, a) for t, a, h in fixes if h <= limit])
                                  for limit in RADII})
     if refresh:
-        result['orbit_refresh'] = compare_refresh(events, requests, fixes, start, end)
+        result['orbit_refresh'] = compare_refresh(events, requests, fixes, start, end, sky)
     return result
 
 
@@ -587,9 +615,11 @@ def main():
                 start, end = args.window_utc
                 if not (start < end and 10 < args.duration_s <= args.spacing_s):
                     parser.error('specify an increasing time window and 10 < duration <= spacing')
+                sky = []
                 gaps, requests = plan(badge_sessions(args.ride), start, end,
-                                      spacing_s=args.spacing_s, duration_s=args.duration_s)
-                result = replay(checkpoints(f), gaps, requests, start, end, refresh=args.compare_refresh)
+                                      spacing_s=args.spacing_s, duration_s=args.duration_s,
+                                      sky=sky if args.compare_refresh else None)
+                result = replay(checkpoints(f), gaps, requests, start, end, refresh=args.compare_refresh, sky=sky)
         print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, KeyError, TypeError, ValueError, ImportError, zlib.error) as error:
         parser.exit(1, f'{error}\n')

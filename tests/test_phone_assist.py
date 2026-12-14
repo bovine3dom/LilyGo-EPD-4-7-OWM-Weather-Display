@@ -200,6 +200,10 @@ class Assist(unittest.TestCase):
         self.assertEqual(outcome['short_only']['pair_windows'], 0)
         self.assertEqual(outcome['first_minute'], outcome['extend_on_nav'])
         self.assertEqual(outcome['hourly'], outcome['first_minute'])
+        sun = replay(rows, set(), requests, T, T+120000, refresh=True,
+                     sky=[(T, 4), (T+60000, 4)])['orbit_refresh']
+        self.assertEqual(sun['local_probe']['extra_sessions']['median'], 1)
+        self.assertEqual(sun['local_fix'][6]['extra_sessions']['median'], 0)
         self.assertEqual(outcome['first_minute'],
                          dict(active_s=75, extra_sessions=1, distinct_orbits=2, pair_windows=1,
                               pairs_without_25m_fix=1, pairs_without_100m_fix=0))
