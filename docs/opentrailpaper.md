@@ -25,21 +25,18 @@ The calculation excludes receiver processing, spaces between messages and firmwa
 Measure actual arrival times and battery discharge on the board.
 
 The [parser](../firmware/atlas_pro/src/nmea.h) releases a pending GGA after 320 ms.
-It can derive speed from the distance between positions and the interval between **publications**.
-The [epoch collector](../firmware/atlas_pro/src/ride_fix.h#L86-L114) commits the first finite speed.
-A later RMC for that second can update the speed display while the [SD train model](../firmware/atlas_pro/src/card_device.inc#L54-L71) keeps the derived speed.
-This requires separate UART drains and sufficient movement. The stationary test measures message sizes only.
-
+Before the change, it derived motion from displacement and the time between publications.
 For example, set the previous RMC at 672 ms. Set the next GGA at 1,078 ms and release it at 1,398 ms.
 A 25 m displacement in one GPS second then uses a 726 ms interval. This gives 124 km/h for a 90 km/h train.
 The corresponding RMC arrives at 1,672 ms.
 
-- Carry speed source and receiver time through the batch. Use receiver time for displacement.
-- Merge matching reports once. Prefer measured speed and course. Keep a position-only fallback if RMC is missing.
-- Replay identical moves at both line rates, with delayed reads, missing sentences and midnight rollover.
-  Check the model, ride log and footer against the same epochs.
-- Add 115,200 to the [startup and recovery search](../firmware/atlas_pro/src/main.cpp#L1148-L1152) before an operating-speed trial.
-  Include the battery test and wake paths. Use a volatile change first.
+The host replay showed 90 km/h in the train model at both line rates.
+The [epoch collector](../firmware/atlas_pro/src/ride_fix.h#L86-L114) waits for measured speed.
+Only an explicit speed sets `hasSpeed`. The erroneous value was in the fallback motion vector.
+
+The parser now uses receiver time for displacement. It keeps the measured course and speed when available.
+The [epoch test](../tests/test_gps_epochs.cpp) includes a 90 km/h displacement and a measured speed of 74 km/h.
+It checks both line rates, split and buffered reads, missing RMC, midnight, the speed display and the model input.
 
 ## 2. Measure the gaps between GPS transmissions
 

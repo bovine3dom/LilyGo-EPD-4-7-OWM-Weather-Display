@@ -82,14 +82,22 @@ class Nmea {
     char buf[192]={};unsigned len=0;NavFix pending{},previous{};bool queued=false,havePrev=false;
     uint32_t due=0,prevAt=0,lastGga=0,viewSince=0;
     bool publish(NavFix f,uint32_t now,bool motion,NavFix& out){
-        if(havePrev && now-prevAt<60000){
-            uint32_t step=(86400000u+f.utc-previous.utc)%86400000u;
-            if(step>43200000u || (!step && !(f.hasSpeed && !previous.hasSpeed) && !(f.unixSeconds && !previous.unixSeconds)))return false;
+        // A UART drain can contain several seconds, or split one second across drains.
+        // Derive motion over receiver time. Keep hasSpeed exclusive to measured speed.
+        uint32_t step=(86400000u+f.utc-previous.utc)%86400000u;
+        bool recent=havePrev && now-prevAt<60000;
+        if(recent && (step>43200000u || (!step && !(f.hasSpeed && !previous.hasSpeed) && !(f.unixSeconds && !previous.unixSeconds))))return false;
+        if(!motion && recent && !step){
+            if(!f.hasSpeed)f.speed=previous.speed;
+            if(!f.hasCourse && previous.hasCourse){f.course=previous.course;f.hasCourse=true;}
         }
-        if(!motion && havePrev && now-prevAt>=250 && now-prevAt<6000){
+        if(!motion && recent && step>=250 && step<6000){
             float dx=(f.lon-previous.lon)*111320*cos(f.lat*.01745329252),dy=(f.lat-previous.lat)*111130;
-            float m=hypotf(dx,dy),v=m*1000/(now-prevAt);
-            if(m>std::max(3.f,f.sigma*.8f) && v<120){if(!f.hasSpeed)f.speed=v;f.course=atan2f(dx,dy)*57.29578f;f.hasCourse=true;}
+            float m=hypotf(dx,dy),v=m*1000/step;
+            if(m>std::max(3.f,f.sigma*.8f) && v<120){
+                if(!f.hasSpeed)f.speed=v;
+                if(!f.hasCourse){f.course=atan2f(dx,dy)*57.29578f;f.hasCourse=true;}
+            }
         }
         previous=out=f;havePrev=true;prevAt=now;++fixes;return true;
     }
@@ -130,7 +138,8 @@ public:
             double hmsl;if(n>=11 && used>=4 && hdop>0 && hdop<=5 && !strcmp(f[10],"M") && number(f[9],hmsl))
                 height.sample(float(hmsl),f0.utc,now);
             if(havePrev && previous.utc==f0.utc)return false;
-            f0.hasPrecision=hdop>0;f0.sigma=hdop?std::max(4*hdop,3.f):8;pending=f0;due=now+320;queued=true;return false;
+            bool release=queued && pending.utc!=f0.utc && publish(pending,now,false,out);
+            f0.hasPrecision=hdop>0;f0.sigma=hdop?std::max(4*hdop,3.f):8;pending=f0;due=now+320;queued=true;return release;
         }
         if(strcmp(type,"RMC") || n<10)return false;
         ++rmc;
