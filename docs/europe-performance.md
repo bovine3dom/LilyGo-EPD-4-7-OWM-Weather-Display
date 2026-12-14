@@ -192,10 +192,10 @@ An extra SD read for the index can use all of the saving.
 | Route curves | 2.58 | 2.37 | 3.02 | 2.16 |
 | British times | 2.58 | 2.04 | 2.95 | 1.79 |
 
-Test LZ4 HC12 on timetable pages first. Keep the decoded pages in RAM.
-The current card keeps its original files. The next comparison needs two complete
-editions on the card and the same sequence of station, route and map requests.
-Measure all index reads, FAT seeks, remounts and cache evictions.
+The [optional SD accelerators](atlas-accelerators.md) now use LZ4 HC12 for
+timetable pages. The badge keeps decoded pages in RAM. The host replay
+counts directory reads and sector padding. The next badge test must also
+measure FAT seeks, remounts, cache evictions and time to the first result.
 
 ## Repeat the page trial
 

@@ -1,0 +1,163 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Optional SD accelerators
+
+Use a local copy of the complete atlas. Set `STAGE` to the directory that contains
+`FIELDATLAS`. Set `OUT` to a separate work directory. Set `GRID` to the
+[flash cache](europe-badge.md#build-the-flash-cache).
+
+The build uses the atlas Python environment, NumPy, Pillow, Python H3 4.x,
+and the LZ4 shared library. Install the C++ development files for LZ4, OpenSSL and zlib.
+Use the project root for these commands. On the shared build host, submit
+each command through `sogotf`. Set the thread count to one for each Python command.
+
+```sh
+python tools/field_atlas/pack_times.py "$STAGE" "$OUT"
+python tools/field_atlas/paint_tiles.py "$STAGE" "$OUT" --bounds 7.5 46.5 10 48
+python tests/check_packed_times.py
+python tests/check_h3_chunks.py
+python tests/check_europe_badge.py "$STAGE" --cache "$GRID" --fast "$OUT"
+python tools/field_atlas/chunk_trial.py "$STAGE" "$OUT/trial"
+```
+
+The bounds specify west, south, east and north in degrees. Omit the bounds for
+the full regional terrain area. Use a separate output directory for each experiment.
+Use `pack_times.py --plain` to compare LZ4 alone with the byte filter.
+
+## Timetable pages
+
+The packer checks the SHA-256 of each input file. It writes one optional
+`FIELDATLAS/fast/<sha256>.lz4` file per timetable object.
+
+* Each group of 32 pages has a four-byte starting sector and 32 three-bit sizes.
+  The reader checks the directory and keeps it in PSRAM.
+* Each block restores exactly one 4,096-byte page. For fixed-width records,
+  the packer also groups equal byte positions across rows. It selects this filter
+  when it saves at least one sector. Each block contains a length, row width,
+  and CRC32 of the original page with the page number as the seed.
+* A zero in the directory selects the original atlas page. This applies when
+  compression would still require seven or eight sectors.
+* The existing cache holds decoded pages. The timetable reader checks the
+  edition, page identity, and original CRC as usual. A failed sidecar read
+  selects the original page and disables that accelerator until cache reset.
+
+## Map chunks
+
+The [H3 cell layout](https://h3geo.org/docs/library/index/cell/) uses seven
+bits for the base cell and three bits per active digit. A directory has one
+resolution. Its keys therefore fit in 31 bits through resolution 8.
+The host accepts the low and high 32-bit words. Shift the compact key
+right three bits to get its parent key at the next lower resolution.
+
+Use [gridDisk](https://h3geo.org/docs/api/traversal/) when building the
+neighbour lists. At a pentagon the first ring has five cells.
+[Parent cells](https://h3geo.org/docs/api/hierarchy/) give a logical grouping.
+A child can extend beyond its parent's boundary. Each square raster block
+has one explicit owner. The renderer uses the raster address to find it.
+
+The host trial groups the same 64 × 64 one-bit blocks by square or H3 cell.
+It charges each layout for its directory, aligned LZ4 payloads and speculative
+reads. It samples the Walensee replay at 30-second intervals. The directed
+policy projects the current course and speed for 30 seconds. It selects
+adjacent chunks that overlap the projected screen. Each policy has a
+384 KiB decoded cache and a 16 KiB prefetch limit per step.
+
+The badge trial uses `<regional-catalogue-sha256>.p96`. The host runs the
+firmware slope and light calculation once per 96 m cell. It packs four
+levels into two bits. It sorts 128 × 128 tiles by their resolution 4 H3 key.
+A checked raster directory gives the file position. The badge applies
+the hatch at the camera angle. It draws fine shade, contours, shorelines,
+railways and labels with the usual code. Outside the trial area, the badge
+loads the original elevation tiles.
+
+## Host replay of European edition 19
+
+The host ran the firmware with a simulated FAT file interface. The counts
+give file bytes, including the accelerator directories and block padding.
+They exclude the filesystem metadata, mount time and CPU time.
+
+The full build added 379,481,600 bytes to the host copy. The five timetable
+files used 256,142,336 bytes. LZ4 alone used 427,338,752 bytes. The byte
+filter saved 40% of that space. The directories for all five files need
+103,424 bytes in PSRAM. Each directory loads on first use.
+
+The H3-ordered terrain file used 123,339,264 bytes for the 451 × 345 tile
+area. It contains 64,776 LZ4 tiles, 10,594 raw tiles and 42,519 blank tiles.
+The other 37,706 tiles have gaps in the regional data. A separate marker
+selects the usual continental fallback there.
+
+A cold From / To lookup gave these results with the flash index.
+The second lookup read zero bytes. The tests compared the departure count
+and each displayed service and time. They also simulated an absent file,
+a damaged directory and a bad block.
+
+| Origin | Departures | Original bytes | LZ4 bytes | Filtered LZ4 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| London Waterloo | 294 | 2,016,256 | 1,023,488 | 697,856 |
+| Paris Nord | 175 | 1,201,152 | 610,816 | 404,992 |
+| Luzern | 59 | 590,848 | 367,616 | 270,336 |
+
+### Chunk placement and prefetch
+
+The one-bit trial used 42 views of the Walensee replay. The first view
+started with an empty cache. A miss in the table means that a later view
+needed at least one new chunk when drawing began.
+
+| m/pixel | Group | Demand misses | Directed misses | Directed total bytes | Whole-ring policy bytes |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 40 | H3 resolution 5 | 7 | 5 | 260,096 | 510,464 |
+| 40 | 6 × 6 blocks | 7 | 6 | 239,104 | 834,560 |
+| 40 | H3 resolution 6 | 19 | 11 | 214,528 | 299,008 |
+| 40 | 2 × 2 blocks | 24 | 12 | 179,712 | 269,312 |
+| 12 | H3 resolution 6 | 11 | 4 | 270,848 | 834,560 |
+| 12 | 8 × 8 blocks | 8 | 4 | 226,304 | 692,224 |
+| 12 | H3 resolution 7 | 30 | 12 | 246,784 | 367,104 |
+| 12 | 3 × 3 blocks | 26 | 15 | 203,264 | 354,304 |
+
+The small H3 groups at 40 m/pixel needed 71 reads for directed prefetch.
+The 2 × 2 groups needed 91. H3 had a larger directory and read more bytes.
+The full-ring policy at resolution 6 reduced the number of views with a
+miss to one. It added 84,480 bytes to the directed result. Keep automatic
+prefetch in the host trial until the badge can measure that trade.
+
+### Ink quality
+
+At 45° and 40 m/pixel, the direct renderer produced 164 isolated black
+pixels. Rotation of a finished one-bit sheet produced 2,118. The left
+image shows direct ink. The right image shows the rotated bitmap.
+
+![Walensee hatch comparison at 45 degrees](../examples/field-atlas/europe/walensee-hatch-rotation.png)
+
+Elevation: [Mapterhorn and its data providers](../examples/field-atlas/europe/mapterhorn-credits.txt).
+
+The four-level trial inside the specified bounds gave identical final
+framebuffers for all 20 views.
+Each row covers four successive rotations with a short pan between views.
+The byte count includes the full map with contours, water, rails and labels.
+
+| m/pixel | Original bytes | H3-ordered ink bytes |
+| ---: | ---: | ---: |
+| 1.6 | 55,345 | 49,803 |
+| 6 | 101,684 | 88,116 |
+| 12 | 139,929 | 113,123 |
+| 40 | 524,761 | 420,495 |
+| 57 | 1,105,319 | 940,926 |
+
+## Firmware trial
+
+Use the [LZ4 1.10.0 archive](https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0).
+The preparation tool checks the source hash and keeps the licence with the source.
+
+```sh
+python tools/field_atlas/prepare_codec_probe.py --lz4-only firmware/atlas_pro lz4-1.10.0.tar.gz
+LILY_SD_FAST=1 LILY_FAST_ATLAS="$GRID" PLATFORMIO_BUILD_FLAGS=-DH752_ATLAS_PROFILE \
+    pio run -d firmware/atlas_pro -e h752_europe -j "$SOGOTF_THREADS"
+python tests/check_battery_image.py --env h752_europe
+```
+
+Keep the original atlas on the card. Copy the completed `FIELDATLAS/fast`
+directory alongside `FIELDATLAS/objects`. Use the
+[profile commands](europe-performance.md) to compare the same card in
+two configurations. First remove the extra directory. Then restore the
+directory. Use the same firmware image for both runs.
+Use USB command `F` for the cold and warm Waterloo departure scans.
+Measure the full scan time, remounts, bytes and free PSRAM.
