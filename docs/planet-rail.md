@@ -52,14 +52,14 @@ Prepare `world-shapes/`, `curves-8m/` and `europe.rns2` under `$DATA`.
 Use the [route build](route-geometry.md) and the [station file](#european-station-file).
 Set `TOOLS` to the directory with the host programs `route_fill`, `geometry`, `platforms`, `traffic` and `motion`.
 Use the map extract, speed table and ground heights for the base atlas.
-Set `WEIGHTS` to the station ranking file. Use `--axes` for the optional surveyed rail heights.
+The builder calculates station ranks from direct journeys in the rail tables. Use `--axes` for the optional surveyed rail heights.
 
 ```sh
-export BASE DATA RAIL SPEEDS TOOLS GROUND TARGET WEIGHTS PY
+export BASE DATA RAIL SPEEDS TOOLS GROUND TARGET PY
 sogotf --cpu shared --threads 1 --memory-mib 10500 --approx-execution-time 1050 -- sh -ec '
   export OSMIUM_POOL_THREADS="$SOGOTF_THREADS" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
   "$PY" tools/ridebook/refresh_rail.py "$BASE" "$DATA" "$RAIL" "$SPEEDS" \
-    "$TOOLS" "$GROUND" "$TARGET" --weights "$WEIGHTS"'
+    "$TOOLS" "$GROUND" "$TARGET"'
 ```
 
 Check the reports under `$DATA/refresh/`. Use a new work directory for the next build.

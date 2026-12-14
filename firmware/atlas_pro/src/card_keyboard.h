@@ -30,7 +30,7 @@ class StationKeys {
     bool decode(RideFiles f){
         auto& ref=f.refs->keyboard;
         if(ref.bytes<12 || ref.bytes>1024*1024)return false;
-        Part baked=index.open(ref);
+        Part baked=index.open(f.refs->index);
         unsigned length=unsigned(baked.len);rows=baked.p;
         if(!rows){
             MapBytes input;
@@ -58,9 +58,9 @@ class StationKeys {
         reach.reset((uint8_t*)ps_calloc((count+7)/8,1));
         if(!seen || !reach)return false;
         // The build checks every row before it emits these immutable offsets.
-        auto info=baked.p?quickLayer("KIX1",ref):Part{};
+        auto info=baked.p?quickLayer("KIX1",f.refs->index):Part{};
         if(info.p && info.len==6*count+2*Strips){
-            grid=info.p;memcpy(bound,ref.hash,65);n=count;return true;
+            grid=info.p;memcpy(bound,f.refs->index.hash,65);n=count;return true;
         }
         offsets.reset((uint32_t*)ps_calloc(count,sizeof(uint32_t)));
         strip.reset((uint16_t*)ps_malloc(Strips*sizeof(uint16_t)));
@@ -80,11 +80,11 @@ class StationKeys {
             offsets.get()[id]=off;off=unsigned(end+1-b);
         }
         if(off!=length)return false;
-        memcpy(bound,ref.hash,65);n=count;return true;
+        memcpy(bound,f.refs->index.hash,65);n=count;return true;
     }
 public:
     static constexpr uint16_t None=UINT16_MAX;
-    bool boundTo(RideFiles f)const{return n && f.refs && !strcmp(bound,f.refs->keyboard.hash);}
+    bool boundTo(RideFiles f)const{return n && f.refs && !strcmp(bound,f.refs->index.hash);}
     unsigned size()const{return n;}
     bool ready()const{return n!=0;}
     bool begin(RideFiles f){
@@ -142,9 +142,9 @@ public:
     template<size_t N> unsigned search(const char* query,bool onward,uint16_t (&out)[N])const{
         return search(query,onward,out,N);
     }
-    unsigned search(const char* query,bool onward,uint16_t* out,unsigned limit)const{
+    unsigned search(const char* query,bool onward,uint16_t* out,unsigned limit,bool indexed=true)const{
         if(!n || !limit)return 0;
-        Part candidates=index.candidates(query);
+        Part candidates=indexed?index.candidates(query):Part{};
         if(candidates.p && (!query[1] || !query[2])){
             // The cached short lists contain the top 512 unfiltered answers.
             if(onward || limit>512)candidates={};
@@ -157,7 +157,7 @@ public:
         if(onward && subset && (!candidates.p || candidates.len>2*reachable))
             candidates={(const uint8_t*)subset.get(),2*reachable};
         memset(seen.get(),0,(n+7)/8);
-        unsigned found=0,exact=0,prefix=0;
+        unsigned found=0;
         auto next=rows+Header;
         unsigned total=candidates.p?unsigned(candidates.len/2):n;
         for(unsigned k=0;k<total;++k){
@@ -171,14 +171,12 @@ public:
             bool mapped=sd::le32(p) || sd::le32(p+4);
             const char* label=(const char*)(p+12);
             if(!mapped || (onward && !test(reach,id)) || test(seen,group))continue;
-            unsigned quality=boarding::matchClass(label,query);if(!quality)continue;
+            // All three sources are in longest-journey order. The position
+            // of the match in the label does not change a station's rank.
+            if(!boarding::matchClass(label,query))continue;
             set(seen,group);
-            unsigned pos=quality==3?exact:quality==2?prefix:found;
-            if(pos>=limit)continue;
-            if(found<limit)++found;
-            memmove(out+pos+1,out+pos,(found-1-pos)*sizeof(*out));out[pos]=id;
-            exact+=quality==3;prefix+=quality>=2;
-            if(exact==limit || (!*query && found==limit))break;
+            out[found++]=id;
+            if(found==limit)break;
         }
         return found;
     }

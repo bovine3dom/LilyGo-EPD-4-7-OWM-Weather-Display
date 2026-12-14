@@ -35,26 +35,21 @@ def folds(name):
 
 
 def grams(name):
-    result = {}
+    result = set()
     for s in folds(name):
         for start in range(len(s)):
             key = 0
             for i in range(start, min(start + 3, len(s))):
                 key = key * RADIX + ALPHABET.index(s[i]) + 1
-                quality = 1 if start else 3 if i+1 == len(s) else 2
-                result[key-1] = max(result.get(key-1, 0), quality)
+                result.add(key-1)
     return result
 
 
-def keys(packed):
-    raw = zlib.decompress(packed[4:])
-    if len(raw) != struct.unpack_from('<I', packed)[0] or raw[:4] != b'RKB1':
-        raise ValueError('Station directory')
+def keys(raw):
     count, = struct.unpack_from('<H', raw, 36)
     # For 1-2 letters, keep the first 512 results in final order. For longer
     # queries the rarest trigram supplies a superset in original rank order.
     seen = defaultdict(set)
-    ranked = defaultdict(list)
     postings = [bytearray() for _ in range(BUCKETS)]
     off = 52
     for _ in range(count):
@@ -65,16 +60,14 @@ def keys(packed):
         if not (x or y):
             continue
         token = struct.pack('<H', site)
-        for k, quality in grams(name).items():
+        for k in grams(name):
             if k >= SHORT:
                 postings[k].extend(token)
-            elif group not in seen[k]:
+            elif len(seen[k]) < 512 and group not in seen[k]:
                 seen[k].add(group)
-                ranked[k].append((-quality, token))
+                postings[k].extend(token)
     if off != len(raw):
         raise ValueError('Trailing station records')
-    for k, rows in ranked.items():
-        postings[k] = b''.join(v for _, v in sorted(rows, key=lambda a: a[0])[:512])
     offsets = [0]
     for ids in postings:
         offsets.append(offsets[-1]+len(ids))
@@ -126,11 +119,13 @@ def check_cache(blob):
     if b'RLS1' in layers:
         import wide_rails
         wide_rails.check(layers[b'RLS1'][1])
-    if b'KIX1' in layers and b'KEY1' not in layers:
+    if b'KEY1' in layers:
+        raise ValueError('Rebuild the station cache with timetable ranks')
+    if b'KIX1' in layers and b'KEY2' not in layers:
         raise ValueError('Missing station directory')
-    if b'KEY1' not in layers:
+    if b'KEY2' not in layers:
         return
-    digest, data = layers[b'KEY1']
+    digest, data = layers[b'KEY2']
     n, = struct.unpack_from('<I', data)
     raw = data[4:4+n]
     expected = station_grid(raw)
@@ -235,8 +230,14 @@ def build(root, rail_pbf=None):
         output.extend(struct.pack('<4s32sI', tag, bytes.fromhex(digest), len(data)))
         output.extend(data)
         print(f'{tag.decode()}: {len(data):,} bytes')
-    include(b'KEY1', 'ride-keyboard', keys)
-    include(b'KIX1', 'ride-keyboard', lambda block: station_grid(zlib.decompress(block[4:])))
+    # The index binds all timetable hashes and the site directory. Rebuild
+    # the rank order even for cards with a legacy keyboard on SD.
+    from station_order import keyboard
+    def layer(key):
+        return card.object_at(root, layers[key]['sha256'])
+    rows, _ = keyboard(layer('ride-index').read_bytes(), layer('ride-stops'), layer)
+    include(b'KEY2', 'ride-index', lambda _: keys(rows))
+    include(b'KIX1', 'ride-index', lambda _: station_grid(rows))
     include(b'SEA1', 'europe-scenery', wide_map)
     if rail_pbf:
         import wide_rails

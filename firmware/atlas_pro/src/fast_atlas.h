@@ -25,7 +25,7 @@ class NameIndex {
     size_t bytes=0;
 public:
     Part open(const ObjectRef& ref){
-        auto file=quickLayer("KEY1",ref);
+        auto file=quickLayer("KEY2",ref);
         if(file.len<4+Directory)return {};
         auto length=sd::le32(file.p);
         if(length<52 || length>file.len-4-Directory)return {};

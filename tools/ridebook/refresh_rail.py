@@ -21,7 +21,6 @@ import ride_directory
 import route_anchors
 import route_fill
 import route_pack
-from station_hint import ranks
 
 
 def credits(source, path):
@@ -38,7 +37,7 @@ def credits(source, path):
                 shutil.copyfileobj(src, out)
 
 
-def refresh(atlas, dataset, rail, speeds, programs, ground, target, weights=None, axes=None):
+def refresh(atlas, dataset, rail, speeds, programs, ground, target, axes=None):
     root = atlas/'FIELDATLAS'
     generation, slot, previous = card.editions(root)[0]
     layers = dict(previous['layers'])
@@ -74,7 +73,7 @@ def refresh(atlas, dataset, rail, speeds, programs, ground, target, weights=None
 
     index, names = work/'index', work/'names'
     record('directory', ride_directory.build(root, dict(layers=layers), index, names, changes))
-    keyboard, stats = boarding_card.build(index.read_bytes(), names, ranks(weights))
+    keyboard, stats = boarding_card.build(index.read_bytes(), names, layer)
     (work/'keyboard').write_bytes(keyboard)
     record('keyboard', stats)
     credits(source, work/'credits.gz')
@@ -108,7 +107,6 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('atlas', 'dataset', 'rail', 'speeds', 'programs', 'ground', 'target'):
         p.add_argument(name, type=Path)
-    p.add_argument('--weights', type=Path)
     p.add_argument('--axes', type=Path)
     result = refresh(**{k: path.resolve() if path else None for k, path in vars(p.parse_args()).items()})
     print(json.dumps(result, indent=2))

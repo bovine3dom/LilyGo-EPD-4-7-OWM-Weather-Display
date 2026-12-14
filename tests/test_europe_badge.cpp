@@ -963,7 +963,8 @@ static void boardingWithoutFix(){
     auto first=mounts;
     atlas.beginBoard();assert(dir.begin(atlas.rideFiles()));end();
     if(quickAtlas.len)assert(mounts==first);else assert(mounts>first);
-    // The fast path must retain the SD keyboard's ordering and group aliases.
+    // The current cache can rerank an older SD keyboard. Preserve site IDs
+    // and check the accelerated searches against the complete ranked table.
     if(quickAtlas.len){
         auto fast=quickAtlas;quickAtlas={};
         StationKeys original;
@@ -971,19 +972,27 @@ static void boardingWithoutFix(){
         quickAtlas=fast;
         for(unsigned id=0;id<dir.size();++id){
             assert(original.lat(id)==dir.lat(id) && original.lon(id)==dir.lon(id) && !strcmp(original.name(id),dir.name(id)));
-            if(id%7==0){original.add(id);dir.add(id);}
+            if(id%7==0)dir.add(id);
         }
-        dir.aliases();original.aliases();
-        for(const auto* q:{"","z","l","a"," ","st","lo","er","4","la"," z","ve","lon","bad","nce","paris nord","sud","zurich","port","st pancras","brux","koeln","genova","basel","nice ville","sch","ss","tgv","biel"," d","ul","waterloo","a fictitious name"}){
+        dir.aliases();
+        for(const auto* q:{"","z","l","a"," ","st","lo","er","4","la"," z","ve","lon","bad","nce","paris nord","sud","zurich","port","st pancras","brux","koeln","genova","basel","nice","lyon","ni","ly","nice ville","sch","ss","tgv","biel"," d","ul","waterloo","a fictitious name"}){
             for(bool onward:{false,true}){
                 uint16_t a[512],b[512];auto n=dir.search(q,onward,a);
-                assert(n==original.search(q,onward,b) && std::equal(a,a+n,b));
+                assert(n==dir.search(q,onward,b,512,false) && std::equal(a,a+n,b));
             }
         }
         dir.clearReach();
-        auto ref=atlas.rideFiles().refs->keyboard;
+        auto ref=atlas.rideFiles().refs->index;
+        assert(quickLayer("KEY2",ref).len);
+        uint16_t hits[325];
+        unsigned count=dir.search("nice",false,hits);
+        assert(count && !strcmp(dir.name(hits[0]),"Nice-Ville"));
+        unsigned augustin=0;
+        for(unsigned j=0;j<count;++j)augustin+=strstr(dir.name(hits[j]),"Augustin")!=nullptr;
+        assert(augustin==1);
+        assert(dir.search("lyon",false,hits) && !strcmp(dir.name(hits[0]),"Paris Gare de Lyon"));
         ref.hash[1]=ref.hash[1]=='0'?'1':'0';
-        assert(!quickLayer("KEY1",ref).len && !quickLayer("KIX1",ref).len);
+        assert(!quickLayer("KEY2",ref).len && !quickLayer("KIX1",ref).len);
     }
 
     printf("Station directory: %u sites\n",dir.size());assert(dir.size()>40000);

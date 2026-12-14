@@ -15,20 +15,38 @@ from compare_log_codecs import compare
 from field_codec_results import report
 from plan_sd_reads import measure, sample_indices
 from fast_atlas import check_cache, station_grid, keys
+from station_order import distances, point, ranked
 
 
 class FieldCodecs(unittest.TestCase):
+    def test_direct_rail_ranks(self):
+        # The train turns back after call 2. Call 1 allows alighting only.
+        # The last call allows boarding only. A change at call 2 is a new run.
+        points = [point(0, x*100000) for x in (1, 2, 4, 3, 10)] + [None]
+        calls = [(0, 0), (1, 1), (2, 0), (3, 0), (4, 4), (5, 0)]
+        result = distances(points, [calls, [(2, 0), (4, 0)]])
+        self.assertEqual(result, [333585, 0, 667170, 0, 0, 0])
+
+    def test_local_alias_ranks(self):
+        rows = [(4500000, 100000, b'St John', 90),
+                (4500000, 100000, b'Saint-John', 70),
+                (4500010, 100000, b'Saint John Hall 1 - 2', 130),
+                (4600000, 100000, b'St John', 120)]
+        # Keep the canonical spelling and all site IDs. A remote namesake
+        # keeps its own rank. The concourse supplies the longest journey.
+        self.assertEqual(ranked(rows), [(0, 2), (1, 2), (2, 2), (3, 3)])
+
     def test_fast_directory(self):
         raw = b'RKB1'+bytes(32)+struct.pack('<HH6H',1,1,1,0,0,0,0,0)+struct.pack('<iiHH',1,2,0,0)+b'Nice\0'
-        names = keys(struct.pack('<I',len(raw))+zlib.compress(raw))
+        names = keys(raw)
         grid = station_grid(raw)
         def entry(tag, data):
             return struct.pack('<4s32sI',tag,b'k'*32,len(data))+data
-        pack = b'QAT1'+entry(b'KEY1', names)+entry(b'KIX1',grid)
+        pack = b'QAT1'+entry(b'KEY2', names)+entry(b'KIX1',grid)
         check_cache(pack)
         check_cache(b'QAT1')
         for bad in (pack[:-1],pack+b'!',pack[:-1]+b'\0',b'QAT1'+entry(b'KIX1',grid),
-                    b'QAT1'+entry(b'KEY1',names[:-2]+b'\xff\xff')):
+                    b'QAT1'+entry(b'KEY2',names[:-2]+b'\xff\xff')):
             with self.assertRaises(ValueError):
                 check_cache(bad)
 

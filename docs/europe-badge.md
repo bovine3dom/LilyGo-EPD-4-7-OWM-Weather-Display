@@ -248,11 +248,17 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 35 -- \
 
 Add the keyboard to edition 13. Check the SD path with the display resources as the only map input in flash.
 
+The builder uses the rail timetables in the edition. For each station, it finds the most distant station where a passenger can leave the same train.
+It measures the great-circle distance between the two stations.
+Local names for the same station share the longest journey. Each name stays available for search.
+The badge keeps this order for all matching names, including partial names and reachable destinations.
+The flash cache builds the same list from the timetable index. This updates search on older cards.
+
 ```sh
 W=$D/europe-ride
-sogotf --wait --cpu shared --threads 1 --approx-execution-time 20 -- \
+sogotf --wait --cpu shared --threads 1 --approx-execution-time 40 -- \
   "$PY" tools/ridebook/boarding_card.py "$W/edition13-ready" "$W/edition14-board" \
-    --generation 13 --ranks "$HOME/projects/departures/make_station_list/friendly_stations_with_distance.json"
+    --generation 13
 sogotf --wait --cpu shared --threads 1 --approx-execution-time 65 -- \
   env PATH=/usr/lib/ccache/bin:$PATH CCACHE_DIR=$HOME/.cache/ccache \
   "$PY" tests/check_europe_badge.py "$W/edition14-board" --preview-dir "$D/europe-previews"
