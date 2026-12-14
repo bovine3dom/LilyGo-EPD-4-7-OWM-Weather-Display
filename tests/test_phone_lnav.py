@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from base64 import b64encode
+from datetime import datetime, timedelta
 import gzip
 from importlib.util import find_spec
 import json
@@ -11,7 +12,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
-from phone_lnav import Orbit, TrackTrial, ecef, orbits, report, unpack, week_delta
+from phone_lnav import Orbit, TrackTrial, ecef, orbits, report, rinex_orbits, unpack, week_delta
+from phone_gnss import GPS_EPOCH_MS
 from range_factor import C, geometric
 
 WEEK = 2400
@@ -97,6 +99,44 @@ class Broadcast(unittest.TestCase):
             self.assertFalse(e.valid(WEEK+1, 1))
             self.assertEqual(week_delta(604798), -2)
             self.assertEqual(week_delta(-604797), 3)
+
+    def test_relative_epoch_with_external_orbits(self):
+        def fields(v):
+            return ''.join(f'{x:19.12E}' for x in v).replace('E', 'D')
+
+        def record(sv, *, health=0):
+            date = datetime(1980, 1, 6)+timedelta(weeks=WEEK)
+            first = f'G{sv:02} {date:%Y %m %d %H %M %S}' + fields([sv*1e-6, 0, 0])
+            rows = [[1, 0, 0, 0], [0, 0, 0, ROOT], [0, 0, 0, 0], [0, 0, 0, 0],
+                    [0, 1, WEEK, 0], [2, health, 0, 257], [0, 4]]
+            return first+'\n'+''.join('    '+fields(v)+'\n' for v in rows)
+
+        with tempfile.TemporaryDirectory() as d:
+            nav = Path(d)/'brdc.rnx.gz'
+            head = '     3.05           NAVIGATION DATA     MIXED\n    END OF HEADER\n'
+            data = head+record(1)+record(2)+record(3, health=1)
+            nav.write_bytes(gzip.compress(data.encode()))
+            orbs = rinex_orbits(nav)
+            self.assertEqual(set(orbs), {1, 2})
+            self.assertFalse(orbs[1][0].valid(WEEK+1024, 1))
+            self.assertTrue(orbs[1][0].valid(WEEK, 1))
+            # Identical orbits, clocks 1 microsecond apart. A correct
+            # transmit-time difference cancels the 300 m satellite clock error.
+            t = GPS_EPOCH_MS+WEEK*604800000-18000+10075
+            signals = [dict(system=1, sv=i, state=16399, code='C', hz=1575420000, offsetNs=-4,
+                            txNs=10**10+1000*i, txSigmaNs=25, cn0=26) for i in (1, 2)]
+            raw = dict(type='raw', signals=signals, clock=dict(timeNs=10, discontinuities=3, leapS=18), wallMs=t)
+            fix = dict(type='fix', ellipsoidM=60, mock=False, lat=0, lon=0, utcMs=t+600000)
+            log = Path(d)/'session.gz'
+            log.write_bytes(gzip.compress(b''.join(json.dumps(r).encode()+b'\n' for r in (raw, raw, fix))))
+            self.assertEqual(report(log)['epochs_with_geometry_pair'], 0)
+            r = report(log, rinex=nav, stationary=True)
+            self.assertEqual(r['epochs_with_geometry_pair'], 1)
+            self.assertEqual(r['clock_removed_rms_at_phone_fix_m']['n'], 0)
+            self.assertEqual(r['stationary_hypothesis']['absolute_range_difference_residual_m']['median'], 0)
+            nav.write_bytes(gzip.compress((head+record(1)[:-60]).encode()))
+            with self.assertRaises(ValueError):
+                rinex_orbits(nav)
 
     def test_circular_equatorial_orbit_and_clock(self):
         e = Orbit.from_words(*(words(i) for i in (1, 2, 3)))

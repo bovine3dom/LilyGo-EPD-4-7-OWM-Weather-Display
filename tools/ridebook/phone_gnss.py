@@ -5,7 +5,7 @@ import argparse
 from bisect import bisect_left
 from collections import Counter, defaultdict
 import json
-from math import hypot
+from math import hypot, isfinite
 import os
 from pathlib import Path
 from statistics import fmean, median
@@ -60,9 +60,11 @@ def gps_l1(raw):
     clock = raw['clock']
     if not clock.get('fullBiasNs'):
         return []
-    # Keep whole nanoseconds as integers through week wrap. Android adds the
-    # measurement offset to TimeNanos. The fractional clock bias has the opposite sign.
-    rx = clock['timeNs'] - clock['fullBiasNs']
+    return _l1_signals(raw, clock['timeNs'] - clock['fullBiasNs'])
+
+
+def _l1_signals(raw, rx):
+    """Select one signal per SV. Keep integer nanoseconds until after subtraction."""
     best = {}
     for m in raw['signals']:
         sv, state = m['sv'], m['state']
@@ -70,13 +72,53 @@ def gps_l1(raw):
                 or not state & CODE_LOCK or not state & TOW or state & MSEC_AMBIGUOUS
                 or not 0 <= m['txNs'] < WEEK_NS or 'offsetNs' not in m or m['txSigmaNs'] < 0):
             continue
-        travel = (rx - m['txNs']) % WEEK_NS + m['offsetNs'] - clock.get('biasNs', 0)
-        if not 40000000 <= travel <= 150000000:
+        if not isfinite(m['offsetNs']) or not isfinite(m['txSigmaNs']):
             continue
+        if rx is None:
+            if m.get('code') != 'C':
+                continue
+        else:
+            travel = (rx - m['txNs']) % WEEK_NS + m['offsetNs'] - raw['clock'].get('biasNs', 0)
+            if not 40000000 <= travel <= 150000000:
+                continue
+            m = dict(m, pseudorange_m=travel * 0.299792458)
         rank = (m['txSigmaNs'], -m.get('cn0', 0))
         if sv not in best or rank < best[sv][0]:
-            best[sv] = rank, dict(m, pseudorange_m=travel * 0.299792458)
+            best[sv] = rank, m
     return [best[sv][1] for sv in sorted(best)]
+
+
+def relative_l1(raw, leap=None):
+    """Recover simultaneous GPS L1 C/A differences when the receiver clock is unsolved.
+
+    Return an approximate UTC label, the GPS week and signals with relative_m.
+    The label is for joining logs only. Ranging uses each satellite's transmit
+    time. No receiver time, assumed position or later fix enters a difference.
+    """
+    clock = raw['clock']
+    seconds = clock.get('leapS') or leap
+    if clock.get('fullBiasNs') or not seconds or not 1 <= seconds <= 64 or 'wallMs' not in raw:
+        return None, None, []
+    signals = _l1_signals(raw, None)
+    if len(signals) < 2:
+        return None, None, []
+    ref = signals[0]
+    # The wall clock identifies the week only. Allow for a few seconds of
+    # phone clock drift. Approximate flight time is used only for the UTC label.
+    wall = (raw['wallMs'] - GPS_EPOCH_MS + seconds*1000)*1000000
+    week = (wall - ref['txNs'] + WEEK_NS//2)//WEEK_NS
+    label = ref['txNs'] + week*WEEK_NS + 75000000 - round(ref['offsetNs'])
+    if abs(wall-label) > 5000000000:
+        return None, None, []
+    result = []
+    for m in signals:
+        dt = (ref['txNs'] - m['txNs'] + WEEK_NS//2) % WEEK_NS - WEEK_NS//2
+        # Android: measurement time = TimeNanos + TimeOffsetNanos.
+        delta = dt + (m['offsetNs'] - ref['offsetNs'])
+        if abs(delta) > 50000000:
+            return None, None, []
+        result.append(dict(m, relative_m=delta * .299792458))
+    return GPS_EPOCH_MS + (label+500000)//1000000 - seconds*1000, week, result
 
 
 def epoch_time(clock, last_fix, leap, receipt_ns=None):
@@ -151,6 +193,10 @@ def read_session(stream, leap=None, epochs=None, windows=()):
         counts['full'] += row.get('full') is True
         utc, source = epoch_time(clock, last_fix, leap, now)
         clocks[source] += 1
+        if not clock.get('fullBiasNs'):
+            label, _, relative = relative_l1(row, leap)
+            if relative and not excluded(windows, label):
+                counts['relative'] += 1
         if excluded(windows, utc):
             counts['omitted'] += 1
             continue
@@ -173,7 +219,8 @@ def read_session(stream, leap=None, epochs=None, windows=()):
                   max_epoch_gap_s=round(max(max_gap, end - last_data) / 1e9, 2),
                   full_tracking_confirmed_epochs=counts['full'], clock_changes=counts['resets'],
                   signals_by_android_constellation=dict(systems), valid_adr_signals=counts['adr_valid'],
-                  epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'])
+                  epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'],
+                  gps_l1_difference_only_epochs=counts['relative'])
     if windows:
         report['omitted_raw_epochs'] = counts['omitted']
     return report, fixes, raw_times, pair_times

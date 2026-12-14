@@ -18,7 +18,7 @@ from replay_flight import train_segments
 from phone_forecast import commands, read_fixes, summarize
 from phone_gnss import agreement, simultaneous
 from utc_windows import instant
-from phone_gnss import badge_sessions, compare, epoch_time, gps_l1, read_session, WEEK_NS, GPS_EPOCH_MS, forecast_by_age
+from phone_gnss import badge_sessions, compare, epoch_time, gps_l1, relative_l1, read_session, WEEK_NS, GPS_EPOCH_MS, forecast_by_age
 
 CLOCK = dict(timeNs=10000007, fullBiasNs=-2400 * WEEK_NS, biasNs=.25,
              discontinuities=0, leapS=18, elapsedNs=4000000000)
@@ -218,6 +218,32 @@ class Sidecar(unittest.TestCase):
         rows = [SIGNAL, dict(SIGNAL, cn0=35), dict(SIGNAL, cn0=41, txSigmaNs=20)] + invalid
         chosen, = gps_l1(dict(RAW, signals=rows))
         self.assertEqual(chosen['cn0'], 35)
+
+    def test_unsolved_clock_differences(self):
+        # Both reception times share one clock. The SV transmit times straddle Sunday.
+        a = dict(SIGNAL, code='C', txNs=WEEK_NS-8000000, offsetNs=-400.75)
+        b = dict(SIGNAL, code='C', sv=2, txNs=1000000, offsetNs=-420.25, state=16399)
+        r = dict(RAW, signals=[b, a, dict(a, txSigmaNs=25, txNs=10)],
+                 wallMs=UTC+2300, clock=dict(timeNs=56789, discontinuities=1, leapS=18))
+        self.assertFalse(gps_l1(r))
+        label, week, signals = relative_l1(r)
+        self.assertEqual((label, week), (UTC+57, 2399))
+        self.assertEqual([m['sv'] for m in signals], [1, 2])
+        self.assertEqual(signals[0]['relative_m'], 0)
+        self.assertAlmostEqual(signals[1]['relative_m'], (-9000000-19.5)*.299792458)
+        self.assertNotIn('pseudorange_m', signals[0])
+        origin = dict(r, clock=dict(r['clock'], timeNs=999999999999), wallMs=UTC-900)
+        self.assertEqual(relative_l1(origin), (label, week, signals))
+        for change in (dict(state=17), dict(state=16399 | 16), dict(system=3), dict(sv=1),
+                       dict(code='X'), dict(txNs=99000000), dict(offsetNs=float('nan'))):
+            self.assertFalse(relative_l1(dict(r, signals=[a, dict(b, **change)]))[2])
+        self.assertFalse(relative_l1(dict(r, wallMs=UTC+9000))[2])
+        self.assertFalse(relative_l1(dict(r, clock=CLOCK))[2])
+        self.assertFalse(relative_l1(dict(r, clock={}))[2])
+        self.assertTrue(relative_l1(dict(r, clock={}), 18)[2])
+        report, _, _, pairs = read_session(BytesIO(block(START, r, r, STOP)))
+        self.assertEqual(report['gps_l1_difference_only_epochs'], 1)
+        self.assertFalse(report['gps_l1_pair_epochs'] or pairs)
 
     def test_timing_without_leap_seconds(self):
         c = CLOCK.copy()

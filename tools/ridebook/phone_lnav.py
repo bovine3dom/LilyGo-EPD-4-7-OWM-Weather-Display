@@ -5,14 +5,17 @@ import argparse
 from base64 import b64decode
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from datetime import datetime
+import gzip
 import json
-from math import atan2, cos, isfinite, pi, sin, sqrt
+from math import atan2, cos, dist, isfinite, pi, sin, sqrt
 from pathlib import Path
+from statistics import median
 import struct
 import zlib
 
 from flight_report import stats
-from phone_gnss import checkpoints, epoch_time, gps_l1, nearest, WEEK_NS
+from phone_gnss import checkpoints, epoch_time, gps_l1, nearest, relative_l1, WEEK_NS
 from utc_windows import excluded, parse_with_windows
 from range_factor import C, OMEGA, geometric
 
@@ -73,6 +76,7 @@ class Orbit:
     omega: float
     node_rate: float
     tilt_rate: float
+    absolute_week: int | None = None  # RINEX provides a full week; LNAV has ten bits.
 
     @classmethod
     def from_words(cls, a, b, c):
@@ -96,7 +100,8 @@ class Orbit:
 
     def valid(self, week, tow):
         # Use the central four-hour fit even if a satellite offers an extended fit.
-        return (week % 1024 == self.week and 0 <= self.eccentricity <= .03
+        return (week % 1024 == self.week and self.absolute_week in (None, week)
+                and 0 <= self.eccentricity <= .03
                 and 5000 < self.root_a < 5300 and self.toc < 604800 and self.toe < 604800
                 and max(abs(week_delta(tow-self.toe)), abs(week_delta(tow-self.toc))) <= 7200)
 
@@ -157,7 +162,51 @@ def orbits(path):
     return nav.orbits
 
 
-def epochs(path, nav):
+def rinex_orbits(path):
+    """Read GPS LNAV records from a local RINEX 3 navigation file (IGS table A6)."""
+    def fields(line, start, count):
+        values = [float(line[i:i+19].replace('D', 'E')) for i in range(start, start+count*19, 19)]
+        if not all(map(isfinite, values)):
+            raise ValueError('Non-finite RINEX field')
+        return values
+
+    nav = defaultdict(list)
+    with (gzip.open if path.suffix == '.gz' else open)(path, 'rt', encoding='ascii') as f:
+        header = f.readline()
+        if not (header.lstrip().startswith('3.') and header[20:21] == 'N'
+                and any('END OF HEADER' in line for line in f)):
+            raise ValueError('Supply a RINEX 3 navigation file')
+        for line in f:
+            if not line.startswith('G'):
+                continue
+            sv = int(line[1:3])
+            toc = datetime.strptime(line[4:23], '%Y %m %d %H %M %S')
+            week, sec = divmod(int((toc-datetime(1980, 1, 6)).total_seconds()), 604800)
+            clock = fields(line, 23, 3)
+            block = [f.readline() for _ in range(7)]
+            if not all(b.startswith('    ') for b in block):
+                raise ValueError('Incomplete GPS navigation record')
+            v = [x for b in block[:6] for x in fields(b, 4, 4)]
+            if (not 1 <= sv <= 32 or v[21] != 0 or v[20] >= 8192 or v[18] != week
+                    or v[0] != int(v[23]) % 256 or not 0 <= v[8] < 604800):
+                continue
+            nav[sv].append(Orbit(week % 1024, sec, *clock, v[22], *v[1:17], week))
+    if not nav:
+        raise ValueError('No healthy GPS orbits in navigation file')
+    return nav
+
+
+def code_epoch(row):
+    """Use one common clock per epoch, even when only differences are available."""
+    clock = row['clock']
+    if not clock.get('fullBiasNs'):
+        return relative_l1(row)
+    utc, _ = epoch_time(clock, None, None)
+    week = (clock['timeNs'] - clock['fullBiasNs']) // WEEK_NS
+    return utc, week, [s for s in gps_l1(row) if s.get('code') == 'C']
+
+
+def epochs(path, nav, *, differences_only=False):
     seen = set()
     with path.open('rb') as f:
         for row in checkpoints(f):
@@ -165,22 +214,24 @@ def epochs(path, nav):
                 continue
             clock = row['clock']
             key = clock['discontinuities'], clock['timeNs']
-            if key in seen or not clock.get('fullBiasNs'):
+            if key in seen or (differences_only and clock.get('fullBiasNs')):
                 continue
             seen.add(key)
-            utc, _ = epoch_time(clock, None, None)
-            week = (clock['timeNs'] - clock['fullBiasNs']) // WEEK_NS
+            utc, week, signals = code_epoch(row)
+            if week is None:
+                continue
             observations = []
-            for m in gps_l1(row):
-                if m.get('code') != 'C':
-                    continue
+            for m in signals:
                 tow = m['txNs'] / 1e9
                 candidates = [e for e in nav.get(m['sv'], ()) if e.valid(week, tow)]
                 if not candidates:
                     continue
                 eph = min(candidates, key=lambda e: abs(week_delta(tow-e.toe)))
                 xyz, correction = eph.transmit(tow)
-                observations.append((m['cn0'], m['sv'], m['pseudorange_m'] + correction, xyz))
+                # All consumers remove one common clock. A shared origin
+                # for the measured ranges cancels with that clock.
+                value = m['relative_m'] if 'relative_m' in m else m['pseudorange_m']
+                observations.append((m['cn0'], m['sv'], value + correction, xyz))
             yield utc, sorted(observations, reverse=True)
 
 
@@ -253,8 +304,26 @@ class TrackTrial:
                         for label, v in self.errors.items()})
 
 
-def report(path, trial=None, windows=(), *, max_accuracy_m=None, max_distance_m=None, interval_s=0):
-    nav = orbits(path)
+def stationary_check(path, nav, fixes, windows):
+    """Compare difference-only epochs with a fixed reference from the same session."""
+    positions = [pos for t, pos in fixes.items() if not excluded(windows, t)]
+    if not positions:
+        raise ValueError('Stationary check needs phone fixes with ellipsoid height')
+    center = tuple(map(median, zip(*positions)))
+    errors = []
+    for utc, obs in epochs(path, nav, differences_only=True):
+        if len(obs) < 2 or excluded(windows, utc):
+            continue
+        # The strongest two signals are selected independently of the residual.
+        a, b = [v-geometric(center, xyz, 'transmit-ecef') for _, _, v, xyz in obs[:2]]
+        errors.append(abs(a-b))
+    return dict(reference_scatter_3d_m=stats([dist(center, p) for p in positions]),
+                absolute_range_difference_residual_m=stats(errors))
+
+
+def report(path, trial=None, windows=(), *, max_accuracy_m=None, max_distance_m=None, interval_s=0,
+           rinex=None, stationary=False):
+    nav = rinex_orbits(rinex) if rinex else orbits(path)
     fixes = reference(path, max_accuracy_m)
     previous = None
     times = sorted(t for t in fixes if not excluded(windows, t))
@@ -277,6 +346,10 @@ def report(path, trial=None, windows=(), *, max_accuracy_m=None, max_distance_m=
     result = dict(satellites_with_complete_messages=len(nav), matched_satellites_per_epoch=dict(counts),
                   epochs_with_geometry_pair=sum(n for k, n in counts.items() if k >= 2),
                   clock_removed_rms_at_phone_fix_m=stats(residuals))
+    if rinex:
+        result['orbit_source'] = 'external_rinex_replay'
+    if stationary:
+        result['stationary_hypothesis'] = stationary_check(path, nav, fixes, windows)
     if trial:
         result['known_line'] = trial.result()
     return result
@@ -285,6 +358,8 @@ def report(path, trial=None, windows=(), *, max_accuracy_m=None, max_distance_m=
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
+    parser.add_argument('--rinex', type=Path, help='local RINEX 3 navigation file for retrospective analysis')
+    parser.add_argument('--stationary', action='store_true', help='check difference-only epochs assuming a fixed phone')
     parser.add_argument('--field-line', help='known field line for a raw range replay (requires numpy)')
     parser.add_argument('--height-m', type=float, help='assumed constant WGS84 ellipsoid height')
     parser.add_argument('--book', type=Path, default=Path(__file__).resolve().parents[2] / 'firmware/atlas_pro/travel.bin')
@@ -304,7 +379,8 @@ if __name__ == '__main__':
     try:
         trial = TrackTrial.load(args.book, args.field_line, args.height_m) if args.field_line else None
         result = report(args.log, trial, args.exclude_utc, max_accuracy_m=args.max_fix_accuracy_m,
-                        max_distance_m=args.max_track_distance_m, interval_s=args.min_trial_interval_s)
+                        max_distance_m=args.max_track_distance_m, interval_s=args.min_trial_interval_s,
+                        rinex=args.rinex, stationary=args.stationary)
         print(json.dumps(result, indent=2, allow_nan=False))
-    except (ImportError, OSError, ValueError, KeyError, TypeError, zlib.error) as error:
+    except (ImportError, OSError, EOFError, ValueError, KeyError, TypeError, zlib.error) as error:
         parser.exit(1, f'{error}\n')
