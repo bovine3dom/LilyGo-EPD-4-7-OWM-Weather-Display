@@ -102,6 +102,7 @@ class Nmea {
         previous=out=f;havePrev=true;prevAt=now;++fixes;return true;
     }
 public:
+    void restartSentence(){len=0;}
     Altimeter height;
     bool measuredGga=false;
     uint32_t bytes=0,good=0,bad=0,rmc=0,gga=0,fixes=0,lastGood=0;

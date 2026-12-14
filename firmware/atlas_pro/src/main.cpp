@@ -20,6 +20,7 @@
 #include "../../../tools/ridebook/rail_radio.hpp"
 #include "gps_replay.h"
 #include "gnss_probe.h"
+#include "receiver_link.h"
 #ifdef H752_GNSS_LAB
 #include <Preferences.h>
 #include "sky_survey.h"
@@ -79,6 +80,16 @@ constexpr bool sdOnly=false;
 #endif
 badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badge::EpochTicks fixTicks;badge::FixBatch batch;
 badge::GnssSky sky;badge::ReceiverProbe rxProbe;badge::SkyLog* skyLog=nullptr;uint32_t lastPoll=0;int lastRxQuality=-1;
+badge::ReceiverLink rxLink;badge::ReceiverWindow rxWindow;
+badge::ReceiverWindow::Counts rxCounts(){
+    return {nmea.gga,nmea.rmc,nmea.bad,sky.lists,sky.completeLists,nmea.ggaUtcMs};
+}
+void rxReport(int rate){
+    auto& w=rxWindow;
+    Serial.printf("RXWIN baud=%d epochs=%u clean=%u gap_ms=%u burst_ms=%u rmc_ms=%u irregular=%u pairs_lost=%u sky_lost=%u errors=%u windows=%u room_ms=%u naps=%u slept_ms=%u late=%u over_ms=%u blocked=%d\n",
+        rate,w.epochs,w.clean,w.gap,w.burst,w.lag,w.missed,w.incomplete,w.skyLost,w.errors,w.opportunities,w.availableMs,
+        w.naps,w.slept,w.late,w.maxOver,w.blocked);
+}
 #ifdef H752_GNSS_LAB
 badge::ReceiverLab rangeLab;uint32_t labRmc=UINT32_MAX,labRmcAt=0;
 void labSend(const uint8_t* d,size_t n){Serial1.write(d,n);}
@@ -211,7 +222,8 @@ bool gpsPower(bool on){
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
-    if(rail!=previous){radioTrack.interrupt();sky={};rxProbe.reset();nmea.height={};lastRxQuality=-1;}
+    if(rail!=previous){radioTrack.interrupt();sky={};rxProbe.reset();nmea.height={};lastRxQuality=-1;
+        rxLink={};rxWindow.reset(rxCounts());baudAt=millis();}
     Serial.printf("GNSS supply requested=%d observed=%d read_ok=%d\n",on,rail,ok && input>=0);
     return ok && input>=0 && rail==on;
 }
@@ -381,6 +393,7 @@ void gnssReport(uint32_t now){
         baud,rail,(unsigned long)nmea.bytes,(unsigned long)nmea.good,(unsigned long)nmea.bad,(unsigned long)nmea.rmc,
         (unsigned long)nmea.gga,(unsigned long)nmea.fixes,nmea.used,nmea.view,nmea.quality,hasFix?long(now-lastFix):-1L);
     if(!ready || replay.active() || lowPower || !rail)return;
+    rxReport(baud);
     auto src=h752::supply(battery);
     badge::SkyLog::Row row{now,uint32_t(screen.framesCompleted()),sky.sample(now),
         int8_t(src==h752::Supply::Usb?1:src==h752::Supply::Battery?0:-1),int8_t(actualLight()),int8_t(view)};
@@ -618,7 +631,7 @@ void clearSource(uint32_t now){
     tracker.reset();netTracker.reset();seat={};anchor={};radioTrack={};railFusion.reset();motion={};live={};trip={};measuredSpeed={};gpsClock={};zone={};
     probe={};picker={};sightings={};contender={};junctionAt=junctionUtc=0;junctionCount=-1;sky={};rxProbe.reset();lastRxQuality=-1;strip.reset();fixTicks={};rideEpochs={};batch={};nmea={};while(Serial1.available())Serial1.read();
     hasFix=netTrack=clockReported=detached=manualDirty=resumeCamera=false;lineVotes=netVotes=reverseCount=0;pendingLine=-3;
-    current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();
+    current=-1;vectorBase=false;redraw=true;baudAt=now;scrollSheet.forget();rxWindow.reset(rxCounts());rxLink.changed();
 }
 bool switchLine(int line){if(sdOnly)return true;if(!regions.open(line,timetable,annual.p,annual.len))return false;timetable.otherName=otherStation;return true;}
 void toggleReplay(uint32_t now){
@@ -878,7 +891,7 @@ void input(uint32_t now){
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
         case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
-        case 'v':if(!testOwns){enduranceReport();storageReport();cadence.report();auto u=ui.timing();
+        case 'v':if(!testOwns){enduranceReport();rxReport(baud);storageReport();cadence.report();auto u=ui.timing();
             Serial.printf("SDUSE atlas=%u atlas_ms=%u bytes=%u hits=%u log=%u log_ms=%u psram_free=%u psram_largest=%u\n",
                 unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
@@ -1091,7 +1104,8 @@ void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
 }
 // Drain the same UART during startup. The normal batch delivers fixes after the map is ready.
 void drainReceiver(uint32_t now){
-    badge::NavFix r;
+    badge::NavFix r;auto bytes=nmea.bytes,good=nmea.good;
+    if(!rxWindow.seen)rxWindow.reset(rxCounts());
     while(Serial1.available()){
         auto c=uint8_t(Serial1.read());if(rxProbe.byte(c,now,[&](auto round,auto part,auto* p,auto n){
             return testOwns?0u:flightRaw(now,round,part,p,n); })){++nmea.bytes;continue;}
@@ -1108,6 +1122,35 @@ void drainReceiver(uint32_t now){
                 nmea.ggaUtcMs==UINT32_MAX?-1L:long(nmea.ggaUtcMs),(unsigned long)nmea.gga,nmea.quality,nmea.used,splash);
         }
     }
+    if(bytes!=nmea.bytes){
+        rxLink.lastByte=now;
+        if(good!=nmea.good && !rxLink.verified){
+            rxLink.verified=true;
+            Serial.printf("RXLINK valid baud=%d ms=%u\n",baud,now);
+        }
+        rxWindow.received(now,rxCounts());
+    }
+}
+void receiverRate(uint32_t now){
+    bool busy=receiverBusy();
+#ifdef H752_GNSS_LAB
+    // A restore cookie can survive reboot with the UART still at the fast rate.
+    // Listen at each rate until we identify the receiver and can restore it.
+    if(!rangeLab.active() && rxProbe.family==badge::ReceiverProbe::Unidentified)busy=false;
+#endif
+    if(busy)return;
+    int target=baud;
+    if(rxLink.search(now,baudAt,nmea.lastGood))target=badge::ReceiverLink::next(baud);
+    else if(sdOnly && bench.phase==badge::Bench::Idle && !Serial1.available() &&
+            rxLink.request(baud,rxProbe.family==badge::ReceiverProbe::Casic,now,nmea.lastGood)){
+        // One volatile CASIC command per supply cycle. Preserve every sentence rate.
+        rxLink.attempted=true;Serial1.print("$PCAS01,5*19\r\n");Serial1.flush(true);
+        target=badge::ReceiverLink::Fast;
+    }
+    if(target==baud)return;
+    rxReport(baud);Serial.printf("RXLINK listen baud=%d ms=%u\n",target,now);
+    Serial1.updateBaudRate(target);baud=target;baudAt=millis();
+    rxProbe.reset();nmea.restartSentence();rxLink.changed();rxWindow.reset(rxCounts());
 }
 void bootRadioStage(const char* stage){
     if(rail && !lowPower)drainReceiver(millis());
@@ -1135,8 +1178,10 @@ void gps(uint32_t now){
     }else{
         if(lowPower || !rail)return;
         drainReceiver(now);
+        receiverRate(now);
+        if(baud==badge::ReceiverLink::Fast && rxLink.verified)rxWindow.room(now);
 #ifdef H752_GNSS_LAB
-        if(!ecoActive)labTick(now);
+        labTick(now);
 #else
         bool enabled=!ecoActive && rideMedia.room() && bench.phase==badge::Bench::Idle &&
             rxProbe.family!=badge::ReceiverProbe::Ublox && nmea.gga && now-nmea.lastGood<(rxProbe.survey.busy()?6500u:3000u) && (!rxProbe.tried || now-lastPoll>=4000);
@@ -1147,8 +1192,6 @@ void gps(uint32_t now){
     }
     if(nmea.pull(now,r))batch.push(r);
     batch.deliver(now,fixTicks,[](const badge::NavFix& f,uint32_t tick){observeFix(f,tick,false);});
-    if(!replay.active() && !receiverBusy() && (!nmea.good || now-nmea.lastGood>7000) && now-baudAt>=3500){
-        baud=baud==9600?38400:9600;Serial1.updateBaudRate(baud);baudAt=now;}
 }
 badge::HitPage hitPage(){
     badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;

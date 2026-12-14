@@ -71,13 +71,13 @@ public:
             if(pairMask==7 && pairTicks[0]==pairTicks[1] && pairTicks[0]==pairTicks[2]){paired=true;if(event)event(*this,"same-tick");}}
     }
     template<class Send> void interrupt(uint32_t now,Send f){if(expected){restore(f);recovery=true;tries=0;}idle(now);streak=0;lastUtc=UINT32_MAX;}
-    template<class Send> void tick(uint32_t now,bool usb,Send f,bool fieldBudget=false){
+    template<class Send> void tick(uint32_t now,bool usb,Send f,bool fieldBudget=false,bool runRangeTrial=true){
         bool allowed=usb || fieldBudget;
         bool stable=streak>=5 && now-lastAt<=1800;
         if(!allowed && expected && !recovery)interrupt(now,f);
         if(phase==Idle){
             if(expected){round=now;restore(f);step(Recovery,now,1400);return;}
-            if(!tested && attempts<3 && allowed && stable && (!attempted || now-lastTry>=120000)){
+            if(runRangeTrial && !tested && attempts<3 && allowed && stable && (!attempted || now-lastTry>=120000)){
                 round=lastTry=now;attempted=true;meas=svpos=ctrl=validPr=tries=0;controlOk=rangeOk=geometryOk=false;
                 for(int i=0;i<3;i++)windowGga[i]=windowFixed[i]=0;
                 step(First,now,2000);packet(f,3,0x10,65535);return;}

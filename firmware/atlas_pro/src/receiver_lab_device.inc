@@ -48,9 +48,11 @@ void startReceiverLab(){
 }
 void labTick(uint32_t now){
     if(bench.phase!=badge::Bench::Idle){if(rangeLab.active())interruptReceiverLab(now);return;}
-    if(rxProbe.family==badge::ReceiverProbe::Unidentified && nmea.good && now-nmea.lastGood<3000 && (!rxProbe.tried || now-lastPoll>=15000)){
+    if(rxProbe.family==badge::ReceiverProbe::Unidentified && rxLink.verified && nmea.good && now-nmea.lastGood<3000 && (!rxProbe.tried || now-lastPoll>=15000)){
         lastPoll=now;rxProbe.poll(labSend);}
+    // Discovery also runs in Endurance. Keep its quiet intervals free of diagnostics.
+    if(ecoActive)return;
     auto source=h752::supply(battery);
     bool field=source==h752::Supply::Battery && battery.valid() && !tripped && battery.soc>=35 && battery.mv>=3600 && badge::RawFlight::room(rideMedia);
-    if(rxProbe.family==badge::ReceiverProbe::Casic)rangeLab.tick(now,source==h752::Supply::Usb,labSend,field);
+    if(rxProbe.family==badge::ReceiverProbe::Casic)rangeLab.tick(now,source==h752::Supply::Usb,labSend,field,!sdOnly);
 }

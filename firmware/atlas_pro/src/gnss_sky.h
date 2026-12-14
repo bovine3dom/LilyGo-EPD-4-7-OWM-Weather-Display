@@ -23,13 +23,14 @@ class GnssSky {
         Seen complete;
         uint32_t first=0;
         uint8_t next=0,pages=0,declared=0,signal=0,received=0;
-        void note(uint32_t now,int page,int total,int count,unsigned sig,unsigned vehicles){
+        bool note(uint32_t now,int page,int total,int count,unsigned sig,unsigned vehicles){
             if(page==1){first=now;next=1;pages=total;declared=count;signal=sig;received=0;}
             if(page!=next || total!=pages || count!=declared || signal!=sig || now-first>2200){
-                next=0;return;
+                next=0;return false;
             }
             received+=vehicles;++next;
-            if(page==total && received==declared && (declared || total==1))complete.mark(now);
+            if(page==total && received==declared && (declared || total==1)){complete.mark(now);return true;}
+            return false;
         }
     } bursts[SkyReading::Systems];
     // One entry per talker, vehicle and signal. Two GSV signals from one satellite count as one vehicle.
@@ -72,6 +73,7 @@ public:
         }
     }
 #endif
+    uint32_t lists=0,completeLists=0;
     enum Ant {Unreported,Init,Unknown,Ok,Short,Open};Ant antenna=Unreported;bool casicText=false,ubloxText=false;
     static const char* antName(Ant a){const char* n[]={"unreported","init","unknown","ok","short","open"};return n[a];}
     void note(char* const* f,unsigned n,uint32_t now){
@@ -100,7 +102,7 @@ public:
                 if(el>0 && az>=0){dest->el=el;dest->az=az;}
 #endif
             }
-            bursts[sys].note(now,page,pages,decl,sig,vehicles);
+            lists+=page==1;completeLists+=bursts[sys].note(now,page,pages,decl,sig,vehicles);
         }
     }
     // A buffered fix can ask about an earlier instant than the latest

@@ -139,7 +139,7 @@ void trialUart(uint32_t now){
     trialStage.gpsFixes=std::min(trialNmea.fixes,65535u);
     if(trialNmea.fixes && trialStage.firstFixSec==UINT16_MAX)trialStage.firstFixSec=(now-trialRun.phaseAt)/1000;
     if((!trialNmea.good || now-trialNmea.lastGood>7000) && now-listenAt>=3500){
-        listenBaud=listenBaud==9600?38400:9600;Serial1.updateBaudRate(listenBaud);listenAt=now;}
+        listenBaud=badge::ReceiverLink::next(listenBaud);Serial1.updateBaudRate(listenBaud);listenAt=now;}
 }
 void trialReading(const h752::Sample& s,uint32_t now){
     if(!testOwns)return;
