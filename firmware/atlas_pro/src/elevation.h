@@ -27,7 +27,7 @@ struct MapFree {void operator()(void* p)const{free(p);}};
 template<class T> using MapBuf=std::unique_ptr<T,MapFree>;
 struct ElevGrid {
     static constexpr int Side=12288,Max=129*129;
-    MapBuf<uint8_t> in,raw,tones;MapBuf<int16_t> z;int n=0,x=0,y=0,cell=0;const void* cached=nullptr;uint32_t edition=0;float eastFactor=1;
+    MapBuf<uint8_t> in,raw,tones;MapBuf<int16_t> z;int n=0,x=0,y=0,cell=0;const void* cached=nullptr;uint32_t edition=0;float eastFactor=1,slope=0;
     bool alloc(){if(!in)in.reset((uint8_t*)ps_malloc(40000));if(!raw)raw.reset((uint8_t*)ps_malloc(2*Max));
         if(!z)z.reset((int16_t*)ps_malloc(2*Max));
         if(!tones)tones.reset((uint8_t*)ps_malloc(Max));
@@ -38,7 +38,7 @@ struct ElevGrid {
     int tone(int i,int j){
         unsigned at=j*n+i;auto& v=tones.get()[at];if(v)return v-1;
         int a=height(i,j),b=height(i+1,j),c=height(i+1,j+1),d=height(i,j+1);int t=0;
-        if(std::min({a,b,c,d})!=INT16_MIN){float e=(b+c-a-d)*(2.f/cell)*eastFactor,s=(a+b-c-d)*(2.f/cell),sl=e*e+s*s;
+        if(std::min({a,b,c,d})!=INT16_MIN){float e=(b+c-a-d)*slope*eastFactor,s=(a+b-c-d)*slope,sl=e*e+s*s;
             float light=(.7071f+.5f*e+.5f*s)/sqrtf(1+sl);t=std::max((light<.64f)+(light<.48f)+(light<.25f),(sl>.27f*.27f)+(sl>.72f*.72f));}
         v=t+1;return t;
     }
@@ -53,7 +53,7 @@ struct ElevGrid {
                 if(h!=INT16_MIN && (h< -3000 || h>2400))return false;
                 z.get()[k]=h;}}
         }else std::fill_n(z.get(),m,int16_t(constant));
-        memset(tones.get(),0,cells*cells);n=cells;cell=Side/n;x=tx*Side;y=ty*Side;eastFactor=east;edition=version;cached=key;return true;
+        memset(tones.get(),0,cells*cells);n=cells;cell=Side/n;slope=2.f/cell;x=tx*Side;y=ty*Side;eastFactor=east;edition=version;cached=key;return true;
     }
 };
 class ElevBank {

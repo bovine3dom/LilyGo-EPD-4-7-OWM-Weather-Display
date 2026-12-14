@@ -189,7 +189,7 @@ public:
             t1=micros();
 #endif
             layer=scenery(p);
-            if(layer)out.water=layer->paint(ink,p);
+            if(layer)out.water=layer->paint(ink,p,p.scale>85);
 #ifdef H752_ATLAS_PROFILE
             t2=micros();
 #endif

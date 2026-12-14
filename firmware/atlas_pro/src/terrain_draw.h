@@ -20,7 +20,7 @@ template<class Ink> unsigned drawGround(Terrain& dem,Ink& ink,const Page& p,floa
         if(left>=right || top>=bottom || !dem.load(tx,ty))continue;
         auto& g=dem.grid;++tiles;float inv=1.f/g.cell;
         for(int y=top;y<bottom;++y){auto w=worldAt(p,left,y);float a=(w.x-x0)*inv,b=(w.y-y0)*inv;
-            auto strokes=[&](int origin,int mod,int threshold){int first=fmodi(origin-left,mod);float i=a+first*dx*inv,j=b+first*dy*inv,di=mod*dx*inv,dj=mod*dy*inv;
+            auto strokes=[&](int origin,int mod,int threshold) __attribute__((optimize("O3"))){int first=fmodi(origin-left,mod);float i=a+first*dx*inv,j=b+first*dy*inv,di=mod*dx*inv,dj=mod*dy*inv;
                 for(int x=left+first;x<right;x+=mod,i+=di,j+=dj)if(i>=0 && j>=0 && i<g.n && j<g.n){
                     int v=close?close->tone(x0+i*g.cell,y0+j*g.cell):-1;
                     if(v<0 && closeRegion)v=regional->tone(x0+i*g.cell,y0+j*g.cell);

@@ -82,7 +82,11 @@ public:
         for(int k=0;k<4;k++){auto src=names.get()+Group*k;if(used[k])memmove(names.get()+count,src,used[k]*sizeof(Name));count+=used[k];}
         std::sort(names.get(),names.get()+count,first);ready=true;return true;
     }
-    template<class Ink> unsigned paint(Ink& ink,const Page& p)const{if(!ready)return 0;WaterPattern water(p);
+    template<class Ink> unsigned paint(Ink& ink,const Page& p,bool blank=false)const{
+        if(!ready)return 0;
+        // A wide, blank sheet needs only the precomposed shore, river and lake strokes.
+        if(blank && p.scale>=160){memcpy(ink.c.fb,stroke.get(),field::Plane);return edges;}
+        WaterPattern water(p);
         for(int y=0;y<MapRows;y++)for(int j=0;j<Stride;j++)for(unsigned v=fill.get()[y*Stride+j];v;v&=v-1){int x=j*8+__builtin_ctz(v);if(x<540)ink.dot(x,y,water.black(x,y));}
         for(unsigned i=0;i<field::Plane;i++)ink.c.fb[i]|=stroke.get()[i];
         return edges;

@@ -86,8 +86,13 @@ public:
         if(!ctx || a<=0 || b<=0 || a>MaxBlocks || b>MaxBlocks/a)return;
         wn=a;wh=b;for(int y=0;y<b;++y)for(int x=0;x<a;++x){int k=y*a+x;flags[k]=shade(wx+x,wy+y,slots[k]);if(flags[k]<4)slots[k].reset();}
     }
-    int tone(float x,float y)const{
-        int i=int(floorf(x/32))-N*wx,j=int(floorf(y/32))-N*wy;
+    __attribute__((always_inline)) int tone(float x,float y)const{
+        // Integer conversion truncates. Correct the lower half of a cell
+        // west or south of the origin before looking up the shade block.
+        auto index=[](float v) __attribute__((always_inline)){
+            v*=1.f/32;int k=int(v);return k-(v<k);
+        };
+        int i=index(x)-N*wx,j=index(y)-N*wy;
         if(unsigned(i)>=unsigned(wn*N) || unsigned(j)>=unsigned(wh*N))return -1;
         int k=(j/N)*wn+i/N,f=flags[k];if(f<4)return f;
         unsigned p=(N-1-j%N)*N+i%N;auto b=slots[k].get();
