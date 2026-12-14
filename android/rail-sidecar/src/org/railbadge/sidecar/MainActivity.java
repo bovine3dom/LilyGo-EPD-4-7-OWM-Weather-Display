@@ -34,7 +34,8 @@ public final class MainActivity extends Activity {
     private TextView assist, badge, forget;
     private boolean choosing, resumed;
     private AssociationInfo pendingBadge;
-    private boolean wasActive, starting, trialRequested;
+    private boolean wasActive, starting;
+    private String recordMode = Recorder.START;
     private String selected;
     private static volatile boolean exporting;
     private final Runnable refresh = new Runnable() {
@@ -107,7 +108,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         if (saved != null) {
             selected = saved.getString("selected");
-            trialRequested = saved.getBoolean("trialRequested");
+            recordMode = saved.getString("recordMode", Recorder.START);
         }
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -144,13 +145,14 @@ public final class MainActivity extends Activity {
         LinearLayout controls = box(LinearLayout.HORIZONTAL);
         primary = action("Start recording", v -> {
             if (Recorder.live != null) { send(Recorder.STOP);return; }
-            trialRequested = false;
+            recordMode = Recorder.START;
             if (!Assist.running) { requestStart();return; }
-            new AlertDialog.Builder(this).setTitle("Assist + record")
-                    .setMessage("Run GPS continuously and save raw signals, fixes and badge exchanges on this phone. "
-                            + "This uses more battery. The badge still gets a reply only when it asks. "
-                            + "Stop & save ends recording and leaves Assist on.")
-                    .setPositiveButton("Record", (d, i) -> requestStart())
+            new AlertDialog.Builder(this).setTitle("Record with Assist")
+                    .setMessage("Save badge exchanges and satellite data on this phone.\n\n"
+                            + "Requests only: record during Assist searches. GPS can rest between requests.\n\n"
+                            + "Continuous: keep GPS on for the whole trip. Uses more battery.")
+                    .setPositiveButton("Requests only", (d, i) -> { recordMode = Recorder.BURSTS; requestStart(); })
+                    .setNeutralButton("Continuous", (d, i) -> requestStart())
                     .setNegativeButton("Cancel", null).show();
         });
         tint(primary, MINT, BG);
@@ -168,7 +170,7 @@ public final class MainActivity extends Activity {
                                 + "Save new fixes, raw signals, the age of the last fix and battery readings "
                                 + "on this phone. The test stops after 72 samples. You can stop it earlier.")
                         .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Start test", (d, i) -> { trialRequested = true; requestStart(); })
+                        .setPositiveButton("Start test", (d, i) -> { recordMode = Recorder.TEST; requestStart(); })
                         .show());
         LinearLayout phone = box(LinearLayout.HORIZONTAL);
         assist = action("Pair badge", v -> {
@@ -225,7 +227,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("selected", selected);
-        out.putBoolean("trialRequested", trialRequested);
+        out.putString("recordMode", recordMode);
     }
 
     private boolean allowed(String permission) {
@@ -305,7 +307,8 @@ public final class MainActivity extends Activity {
 
     private void requestStart() {
         if (starting || Recorder.live != null || choosing || pendingBadge != null ||
-                (Assist.running && (Assist.pairing || trialRequested))) return;
+                (Assist.running && (Assist.pairing || Recorder.TEST.equals(recordMode))) ||
+                (Recorder.BURSTS.equals(recordMode) && !Assist.running)) return;
         Recorder.problem = null;
         if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION)) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
@@ -330,13 +333,13 @@ public final class MainActivity extends Activity {
         }
         starting = true;
         render();
-        send(trialRequested ? Recorder.TEST : Recorder.START);
+        send(recordMode);
         ui.postDelayed(() -> { starting = false; if (!isDestroyed()) render(); }, 1800);
     }
     private void send(String action) {
         Intent command = new Intent(this, Recorder.class).setAction(action);
         try {
-            if (action.equals(Recorder.START) || action.equals(Recorder.TEST)) startForegroundService(command);
+            if (Recorder.isStart(action)) startForegroundService(command);
             else startService(command);
         } catch (RuntimeException e) {
             Recorder.problem = "Open Rail Sidecar and try again.";
@@ -437,6 +440,13 @@ public final class MainActivity extends Activity {
             if (resting) { signals.setText("—"); plot.show(null, false); }
             return;
         }
+        if (s.bursts) {
+            subtitle.setText("Requests only  ·  " + (s.sampling ? "Recording GPS" : "Waiting for badge"));
+            message.setTextColor(SOFT);
+            message.setText(s.attempts + " GPS searches  ·  " + s.freshEpochs + " raw epochs saved");
+            if (!s.sampling) { signals.setText("—"); plot.show(null, false); }
+            return;
+        }
         subtitle.setText(!s.enabled ? "Location switched off" : s.starting ? "Starting receiver…"
                 : (combined ? "Assist + record" : "Recording") + (fix ? "  ·  GPS fix" : "  ·  Waiting for GPS"));
         message.setTextColor(raw && !s.stalled(now) ? MINT : WARM);
@@ -468,6 +478,7 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException ignored) {}
             LinearLayout row = box(LinearLayout.HORIZONTAL), info = box(LinearLayout.VERTICAL);
             if (name.contains("-trial.")) title = "GPS test  ·  " + title;
+            if (name.contains("-requests.")) title = "Assist  ·  " + title;
             add(info, text(title, 16, WHITE, true), 0);
             boolean partial = name.endsWith(".part");
             add(info, text((partial ? "Interrupted  ·  " : "") + hms(seconds) + "  ·  "

@@ -12,11 +12,12 @@ import java.util.concurrent.Executor;
 
 /** Only an explicit start from the visible activity opens a recording. */
 public final class Recorder extends Service {
-    static final String START = "record", TEST = "test", STOP = "stop", MARK = "mark", CHANNEL = "ride";
+    static final String START = "record", TEST = "test", BURSTS = "bursts", STOP = "stop", MARK = "mark", CHANNEL = "ride";
     private static final int NOTICE = 1;
     static final class Live {
-        final boolean trial;
-        Live(boolean trial) { this.trial = trial; }
+        final boolean trial, bursts;
+        Live(String action) { trial = TEST.equals(action); bursts = BURSTS.equals(action); }
+        volatile boolean sampling;
         volatile long nextAt;
         volatile int attempts, useful;
         final long since = SystemClock.elapsedRealtime();
@@ -40,7 +41,69 @@ public final class Recorder extends Service {
         Recorder r = journal;
         if (r == null || r.state.stopping) return;
         String line = row.toString();
-        r.worker.post(() -> r.write(() -> r.session.line(line)));
+        r.worker.post(() -> r.write(() -> {
+            r.session.line(line);
+            if ("assistEnd".equals(row.optString("type"))) r.session.checkpoint();
+        }));
+    }
+
+    static boolean isStart(String action) {
+        return START.equals(action) || TEST.equals(action) || BURSTS.equals(action);
+    }
+
+    // Only Assist opens a location request in this mode. Follow its lifetime,
+    // including an early fix, disconnect or failure. Never schedule a GPS wake.
+    private volatile long burstUntil;
+    private long burstId;
+    static void beginBurst(int id, long until) {
+        Recorder r = journal;
+        if (r == null || !r.state.bursts || r.state.stopping) return;
+        r.burstUntil = until;
+        r.worker.post(() -> r.write(() -> {
+            r.burstId = Integer.toUnsignedLong(id);
+            r.state.attempts++;
+            r.state.sampling = true;
+            r.session.line(r.totals("burstStart").v("id", r.burstId).toString());
+            long remaining = until - SystemClock.elapsedRealtime();
+            if (r.burstUntil == until && remaining > 0) {
+                r.worker.postDelayed(r.expireBurst, remaining);
+                r.listen();
+                r.notices.notify(NOTICE, r.notice());
+            }
+        }));
+    }
+    static void assistFix(Location f) {
+        Recorder r = journal;
+        if (r == null || !r.state.bursts || r.state.stopping || r.burstUntil == 0) return;
+        Events.Row row = Events.fix(f);
+        r.worker.post(() -> r.write(() -> {
+            r.session.line(row.v("id", r.burstId).toString());
+            r.state.fixes++;
+            r.state.fixAt = f.getElapsedRealtimeMillis();
+        }));
+    }
+    static void endBurst() {
+        Recorder r = journal;
+        if (r == null || r.burstUntil == 0) return;
+        r.burstUntil = 0;
+        r.worker.post(() -> r.write(r::finishBurst));
+    }
+    private final Runnable expireBurst = () -> write(this::finishBurst);
+    private void finishBurst() throws IOException {
+        if (!state.sampling) return;
+        worker.removeCallbacks(expireBurst);
+        unlisten();
+        state.sampling = false;
+        session.line(totals("burstEnd").v("id", burstId).toString());
+        notices.notify(NOTICE, notice());
+    }
+    static void assistStopped() {
+        link(Events.at("assistStop"));
+        Recorder r = journal;
+        if (r != null && r.state.bursts) {
+            r.state.stopping = true;
+            r.worker.post(() -> r.close(null));
+        }
     }
     static volatile String problem;
     private Live state;
@@ -72,10 +135,12 @@ public final class Recorder extends Service {
         else if (now - state.dataAt > 15000 && !state.starting)
             raw = state.epochs == 0 ? "Waiting for raw data" : "Raw data paused";
         String content = raw + "  ·  " + state.fixes + " GPS fixes";
+        if (state.bursts) content = (state.sampling ? "Recording GPS" : "Waiting for badge")
+                + "  ·  " + state.attempts + " searches  ·  " + state.freshEpochs + " raw epochs";
         if (state.trial) content = (state.nextAt == 0 ? "Sampling" : "Resting")
                 + "  ·  " + state.useful + " of " + state.attempts + " rated 100 m or better";
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.status)
-                .setContentTitle(state.trial ? "Rail Sidecar GPS test" : "Rail Sidecar is recording").setContentIntent(open)
+                .setContentTitle(state.trial ? "Rail Sidecar GPS test" : state.bursts ? "Rail Sidecar · Requests only" : "Rail Sidecar is recording").setContentIntent(open)
                 .setContentText(content)
                 .setWhen(state.wall).setUsesChronometer(true).setOnlyAlertOnce(true).setOngoing(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -102,12 +167,12 @@ public final class Recorder extends Service {
             }
             return START_NOT_STICKY;
         }
-        if (!START.equals(action) && !TEST.equals(action)) {
+        if (!isStart(action) || (BURSTS.equals(action) && (!Assist.running || Assist.pairing))) {
             stopSelf();
             return START_NOT_STICKY;
         }
         problem = null;
-        state = new Live(TEST.equals(action));
+        state = new Live(action);
         notices = getSystemService(NotificationManager.class);
         gps = getSystemService(LocationManager.class);
         try {
@@ -123,6 +188,7 @@ public final class Recorder extends Service {
         thread.start();
         worker = new Handler(thread.getLooper());
         worker.post(() -> write(this::begin));
+        if (!state.trial && !state.stopping) journal = this;
         return START_NOT_STICKY;
     }
 
@@ -142,18 +208,20 @@ public final class Recorder extends Service {
             close("Switch on Location and try again.");
             return;
         }
-        session = new Session(getFilesDir(), state.wall, state.trial);
+        session = new Session(getFilesDir(), state.wall, state.trial, state.bursts);
         state.file = session.file;
         Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
-                .v("linkSchema", 1);
+                .v("linkSchema", 1).v("requestsOnly", state.bursts);
         if (state.trial) {
             trial = new FixTrial(this, state);
             info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);
         }
         session.line(info.toString());
         if (trial != null) probe();
-        else {
-            journal = this;
+        else if (state.bursts) {
+            state.starting = false;
+            session.checkpoint();
+        } else {
             listen();
             worker.postDelayed(heartbeat, 10000);
         }
@@ -198,10 +266,12 @@ public final class Recorder extends Service {
         Executor receiver = command -> worker.post(() -> {
             if (id == generation && !closed) command.run();
         });
-        LocationRequest.Builder request = new LocationRequest.Builder(1000)
-                .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setMaxUpdateDelayMillis(0);
-        if (trial != null) request.setDurationMillis(FixTrial.WINDOW_MS);
-        gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, request.build(), receiver, location);
+        if (!state.bursts) {
+            LocationRequest.Builder request = new LocationRequest.Builder(1000)
+                    .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setMaxUpdateDelayMillis(0);
+            if (trial != null) request.setDurationMillis(FixTrial.WINDOW_MS);
+            gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, request.build(), receiver, location);
+        }
         boolean skyOk = false, navOk = false;
         try { skyOk = gps.registerGnssStatusCallback(receiver, sky); }
         catch (UnsupportedOperationException ignored) {}
@@ -209,11 +279,11 @@ public final class Recorder extends Service {
         state.registered = false;
         try {
             GnssMeasurementRequest raw = new GnssMeasurementRequest.Builder()
-                    .setFullTracking(trial == null).setIntervalMillis(1000).build();
+                    .setFullTracking(trial == null && !state.bursts).setIntervalMillis(1000).build();
             state.registered = gps.registerGnssMeasurementsCallback(raw, receiver, measurements);
-            full = state.registered && trial == null;
+            full = state.registered && trial == null && !state.bursts;
         } catch (UnsupportedOperationException | IllegalArgumentException ignored) {}
-        if (!state.registered && trial == null) {
+        if (!state.registered && trial == null && !state.bursts) {
             try { state.registered = gps.registerGnssMeasurementsCallback(receiver, measurements); }
             catch (UnsupportedOperationException ignored) {}
         }
@@ -221,7 +291,7 @@ public final class Recorder extends Service {
         catch (UnsupportedOperationException ignored) {}
         session.line(Events.at("listeners").v("raw", state.registered).v("fullRequested", full)
                 .v("sky", skyOk).v("nav", navOk).toString());
-        session.checkpoint();
+        if (!state.bursts) session.checkpoint();
         state.starting = false;
     }
 
@@ -304,6 +374,9 @@ public final class Recorder extends Service {
                 state.skyAt = SystemClock.elapsedRealtime();
             });
         }
+        @Override public void onFirstFix(int ms) {
+            write(() -> session.line(Events.at("firstFix").v("ttffMs", ms).toString()));
+        }
         @Override public void onStarted() { write(() -> session.line(Events.at("engineOn").toString())); }
         @Override public void onStopped() { write(() -> session.line(Events.at("engineOff").toString())); }
     };
@@ -318,7 +391,7 @@ public final class Recorder extends Service {
         try { gps.unregisterGnssMeasurementsCallback(measurements); } catch (RuntimeException ignored) {}
         try { gps.unregisterGnssNavigationMessageCallback(nav); } catch (RuntimeException ignored) {}
         try { gps.unregisterGnssStatusCallback(sky); } catch (RuntimeException ignored) {}
-        try { gps.removeUpdates(location); } catch (RuntimeException ignored) {}
+        if (!state.bursts) try { gps.removeUpdates(location); } catch (RuntimeException ignored) {}
     }
 
     private void close(String error) {
@@ -327,6 +400,8 @@ public final class Recorder extends Service {
         if (journal == this) journal = null;
         worker.removeCallbacks(heartbeat);
         worker.removeCallbacks(endProbe);
+        worker.removeCallbacks(expireBurst);
+        if (state.bursts && state.sampling) unlisten();
         // Publish the file before any binder call that waits for receiver shutdown.
         if (session != null) {
             try {
@@ -341,7 +416,7 @@ public final class Recorder extends Service {
         }
         problem = error;
         state.finalized = true;
-        unlisten();
+        if (!state.bursts) unlisten();
         if (trial != null) trial.stop();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();

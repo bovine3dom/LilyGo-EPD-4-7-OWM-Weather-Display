@@ -19,7 +19,7 @@ The app runs offline on Android 14 or later.
 3. To test reception, tap **Request GPS fix** on the badge. Use a place with a view of the sky.
 4. Return to the map. You can lock the phone. The notification has a **Stop** button.
 
-Assist 1.5 listens for the paired badge until you tap **Stop**. The badge switches Bluetooth off between requests.
+Assist listens for the paired badge until you tap **Stop**. The badge switches Bluetooth off between requests.
 Check the Assist notification after a phone restart, an app update or a Bluetooth interruption.
 If Android stopped the service, open Rail Sidecar and tap **Start Assist** again.
 Each request checks the phone GPS cache. An automatic search can use up to 15 seconds of GPS.
@@ -31,10 +31,29 @@ per rolling hour. The phone keeps this budget across app restarts. Each started 
 The time counter measures GPS request duration. After a search the phone releases GPS.
 If the search limit applies, the screen shows the next available minute in phone time.
 For a first fix, keep the phone in a place with a view of the sky throughout the search.
-Use **Stop Assist** before you start a separate recording or a short GPS test.
+Use **Stop Assist** before you start a short GPS test.
 
 To clear the link, select **Forget** on both devices. In Android Bluetooth settings, forget **Rail S3**.
 Then repeat the pairing steps. See [phone assistance](../../docs/phone-assist.md) for the packet and power checks.
+
+## Record with Assist
+
+Start Assist. Tap **Record with Assist**. Select one of these modes:
+
+- **Requests only** saves satellite measurements during the GPS searches that Assist starts.
+  This mode uses the same search budget, early stop and cache as Assist. It permits receiver duty cycling.
+  The phone releases the listeners between searches. The file name ends in `-requests.jsonl.gz`.
+- **Continuous** requests full tracking once a second. Use this mode for a reference trace along the railway.
+  Allow for higher battery use. The recorder can keep the receiver and its position cache ready for Assist.
+  You can also start a continuous recording before you start Assist.
+
+Lock the screen. Tap **Stop & save** to close the file and keep Assist active.
+**Stop Assist** also saves a requests-only log. A continuous recording uses its own stop control.
+Tap **Export** beside the saved file. Keep the corresponding badge logs.
+
+Both modes save the request ID, phone times, reply bytes and Bluetooth write result.
+Only the normal Assist reply goes to the badge. The raw measurements stay on the phone.
+The [field test](../../docs/phone-assist.md#measure-an-assist-search) explains how to compare the logs.
 
 ## Check the phone before a trip
 
@@ -51,7 +70,7 @@ A rising fix count with zero raw epochs means that the phone supplies positions 
 
 ## Test short GPS requests
 
-Use **Rail Sidecar 1.2** to measure GPS acquisition on a locked phone.
+Use the short GPS test to measure GPS acquisition on a locked phone.
 The app simulates a badge request locally. It leaves Bluetooth and the badge alone.
 The [link design and paired replay](../../docs/phone-assist.md) describe the next test.
 

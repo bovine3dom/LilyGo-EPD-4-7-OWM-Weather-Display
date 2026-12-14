@@ -296,6 +296,7 @@ public final class Assist extends Service {
             listener = new LocationListener() {
                 @Override public void onLocationChanged(Location fix) {
                     if (listener != this || link == null || stopping) return;
+                    Recorder.assistFix(fix);
                     long tick = SystemClock.elapsedRealtime();
                     if (tick - listeningAt >= limit) { respond(best);return; }
                     if (!usable(fix, tick) || fix.getElapsedRealtimeMillis() < listeningAt - 5000) {
@@ -320,6 +321,7 @@ public final class Assist extends Service {
             gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, new LocationRequest.Builder(1000)
                     .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setDurationMillis(limit).build(),
                     getMainExecutor(), listener);
+            Recorder.beginBurst(request.id, listeningAt + limit);
             ++windows;
             reason = AssistPacket.NO_FIX;
             detail = limit / 1000;
@@ -333,6 +335,7 @@ public final class Assist extends Service {
             try { gps.removeUpdates(listener); } catch (RuntimeException ignored) {}
             listener = null;
             searchEnd = SystemClock.elapsedRealtimeNanos();
+            Recorder.endBurst();
             long used = searchEnd / 1000000 - listeningAt;
             gpsMs += used;
             // Keep the original reservation on a crash, error or incomplete write.
@@ -389,9 +392,9 @@ public final class Assist extends Service {
     }
     private void release() {
         main.removeCallbacks(timeout);main.removeCallbacks(checkBond);
+        releaseGPS();stopScan();
         if (!pairing && request != null)
             Recorder.link(event("assistEnd").v("ack", replied));
-        releaseGPS();stopScan();
         BluetoothGatt old = link;link = null;request = null;best = null;second = null;data = null;
         if (old != null) {
             try { old.disconnect(); } catch (RuntimeException ignored) {}
@@ -412,8 +415,9 @@ public final class Assist extends Service {
     @Override public void onDestroy() {
         stopping = true;main.removeCallbacksAndMessages(null);release();
         if (pairing && !prefs(this).contains("address")) remove(this, association);
-        if (!pairing) Recorder.link(Events.at("assistStop"));
+        boolean wasPairing = pairing;
         running = pairing = false;
+        if (!wasPairing) Recorder.assistStopped();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
