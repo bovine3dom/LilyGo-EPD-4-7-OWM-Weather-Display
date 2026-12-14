@@ -12,6 +12,13 @@ if env.subst('$PIOENV') != 'h752_europe':
 else:
     # A plain build uses the SD edition for all reads. Select a matching
     # read-only acceleration pack explicitly for the current build.
+    if os.environ.get('LILY_SD_FAST'):
+        lab=project/'.pio'/'codec-lab'
+        if not (lab/'include/lz4.h').is_file() or not (lab/'src/lz4.c').is_file():
+            raise RuntimeError('Prepare the LZ4 sources. See docs/field-codecs.md')
+        env.Append(CPPPATH=[str(lab/'include')], CPPDEFINES=['H752_SD_FAST'])
+        if not os.environ.get('LILY_CODEC_TRIAL'):
+            env.BuildSources('$BUILD_DIR/page-lab', str(lab/'src'), src_filter='+<lz4.c>')
     if os.environ.get('LILY_CODEC_TRIAL'):
         lab=project/'.pio'/'codec-lab'
         if not (lab/'include/pages.h').is_file():

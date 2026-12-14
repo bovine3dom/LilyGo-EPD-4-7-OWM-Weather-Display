@@ -6,6 +6,9 @@
 #include "regional_relief.h"
 #include "card_tracks.h"
 #include "atlas_cache.h"
+#ifdef H752_SD_FAST
+#include "packed_times.h"
+#endif
 #include <mbedtls/sha256.h>
 namespace badge::card {
 // One task owns SPI. Resolve logical reads from RAM first. Mount at most once per operation,
@@ -31,7 +34,32 @@ class TerrainCard {
     static constexpr unsigned Slow=4000000;
     unsigned slices=0,readHz=20000000;
     void close(Cursor& c){if(c.open){f_close(&c.f);c.open=false;}}
+#ifdef H752_SD_FAST
+    PackedTimes packed;
+    Cursor extra{};
+    static bool fastRead(const void* ptr,size_t at,void* out,size_t n){
+        auto& c=*(Cursor*)ptr;
+        auto& card=*c.card;
+        UINT got=0;
+        bool ok=f_lseek(&c.f,at)==FR_OK && f_tell(&c.f)==at && f_read(&c.f,out,n,&got)==FR_OK && got==n;
+        ++card.reads;card.bytes+=got;
+        return ok;
+    }
+    MapBytes fastFile(const ObjectRef& ref,const char* extension){
+        if(extra.open && strcmp(extra.ref.hash,ref.hash))close(extra);
+        if(!extra.open){
+            char path[110];
+            snprintf(path,sizeof(path),"%sFIELDATLAS/fast/%s.%s",drive,ref.hash,extension);
+            if(f_open(&extra.f,path,FA_READ)!=FR_OK)return {};
+            extra.open=true;extra.ref=ref;extra.card=this;
+        }
+        return {&extra,f_size(&extra.f),fastRead};
+    }
+#endif
     void unmount(){
+#ifdef H752_SD_FAST
+        close(extra);
+#endif
         for(auto& c:cursors)close(c);
         if(proxy!=0xff){f_mount(nullptr,drive,0);ff_diskio_unregister(proxy);proxy=0xff;}
         ReadWindow::self().fat=nullptr;
@@ -98,6 +126,11 @@ class TerrainCard {
             }
             if(!connect() || ioMs>=4500)return false;
             uint32_t t=millis();ReadWindow::self().started=t;UINT got=0;
+#ifdef H752_SD_FAST
+            if(packed.get(refs.ride,c.ref,at,out,n,[&](){return fastFile(c.ref,"lz4");})){
+                ioMs+=millis()-t;return true;
+            }
+#endif
             if(!c.open){char path[110];object(path,c.ref);c.open=f_open(&c.f,path,FA_READ)==FR_OK;}
             bool ok=c.open && f_size(&c.f)==c.ref.bytes && f_lseek(&c.f,at)==FR_OK && f_tell(&c.f)==at &&
                 f_read(&c.f,out,n,&got)==FR_OK && got==n;
@@ -218,7 +251,12 @@ public:
 #endif
         return out;
     }
-    void invalidate(){cache.clear();reusable=false;}
+    void invalidate(){
+        cache.clear();reusable=false;
+#ifdef H752_SD_FAST
+        packed.clear();
+#endif
+    }
     void finish(Terrain& terrain){
         terrain.openEurope=nullptr;terrain.regional=nullptr;terrain.regionHeight=nullptr;
         if(terrain.europe.active()){terrain.europe.remove();regions.remove();}

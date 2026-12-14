@@ -3,6 +3,7 @@
 """Run the badge SD reader with only the UI and zone tree in flash."""
 from pathlib import Path
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ APP = ROOT / 'firmware/atlas_pro'
 sys.path.insert(0, str(APP))
 
 
-def check(edition, tmp, cache=None):
+def check(edition, tmp, cache=None, fast=None):
     from compress_zones import build
     import make_ui
     build(APP)
@@ -26,8 +27,13 @@ def check(edition, tmp, cache=None):
     subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread',
                     '-DH752_EUROPE', '-Itests/atlas_fake', '-Itests/h752_fake', '-Itests/atlas_sd',
                     'tests/test_europe_badge.cpp', tmp / 'ui.o', '-Wl,-z,noexecstack', '-lz', '-lcrypto',
+                    *(['-DH752_SD_FAST', '-llz4'] if fast else []),
                     '-o', exe], cwd=ROOT, check=True)
-    subprocess.run([exe, edition.resolve(), tmp, tmp] + ([cache.resolve()] if cache else []), cwd=tmp, check=True)
+    env = os.environ.copy()
+    if fast:
+        env['LILY_TEST_FAST'] = str(fast.resolve())
+    subprocess.run([exe, edition.resolve(), tmp, tmp] + ([cache.resolve()] if cache else []),
+                   cwd=tmp, env=env, check=True)
 
 
 if __name__ == '__main__':
@@ -35,9 +41,10 @@ if __name__ == '__main__':
     parser.add_argument('edition', type=Path)
     parser.add_argument('--preview-dir', type=Path)
     parser.add_argument('--cache', type=Path)
+    parser.add_argument('--fast', type=Path, help='Root of the optional FIELDATLAS/fast tree')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as d:
-        check(args.edition, Path(d), args.cache)
+        check(args.edition, Path(d), args.cache, args.fast)
         if args.preview_dir:
             from PIL import Image
             args.preview_dir.mkdir(exist_ok=True, parents=True)

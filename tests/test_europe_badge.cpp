@@ -885,6 +885,46 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     assert(diff>0 && m==mounts);
     printf("Traffic control: %.1f m max change to spread\n",diff);
 }
+#ifdef H752_SD_FAST
+static void packedBoards(BoardDirectory& dir){
+    using R=ridebook::Relation;
+    for(const char* from:{"london waterloo","paris nord","luzern"}){
+        uint16_t ids[325];assert(dir.search(from,false,ids));
+        unsigned id=ids[0],departures=0,cold=0;
+        std::string expected;
+        for(auto mode:{Sidecar::Missing,Sidecar::IndexFault,Sidecar::BlockFault,Sidecar::Good}){
+            sidecar=mode;atlas.invalidate();
+            std::fill_n(sidecarReads,9,0);sidecarIndex=sidecarShuffle=0;
+            for(unsigned pass=0;pass<2;++pass){
+                unsigned bytes=atlas.readBytes;
+                atlas.beginBoard();assert(dir.scan(lookup,atlas.rideFiles(),id,1797418680,R::Here,0));end();
+                bytes=atlas.readBytes-bytes;
+                auto dest=!strcmp(from,"london waterloo")?"portsmouth":!strcmp(from,"paris nord")?"pancras":"brienz";
+                if(dir.search(dest,true,ids))dir.filter(ids[0],zones);
+                else dir.filter(BoardDirectory::None,zones);
+                std::string rows;
+                for(unsigned j=0;j<dir.n;++j){
+                    auto& r=dir.rows[j];
+                    rows+=std::string(r.train)+":"+std::to_string(r.dep)+":"+std::to_string(r.arr)+";";
+                }
+                if(mode==Sidecar::Missing && !pass){
+                    departures=dir.departures();expected=rows;cold=bytes;
+                    assert(departures && !rows.empty());
+                }
+                assert(dir.departures()==departures && rows==expected);
+                if(pass && cold<544*4096)assert(!bytes);
+                if(mode==Sidecar::Good && !pass){
+                    printf("PACK %s departures=%u options=%u raw=%u packed=%u index=%u shuffled=%u sectors=",
+                           from,departures,dir.n,cold,bytes,sidecarIndex,sidecarShuffle);
+                    for(unsigned i=1;i<=6;++i)printf(" %u",sidecarReads[i]);
+                    puts("");
+                    assert(sidecarIndex && bytes<cold);
+                }
+            }
+        }
+    }
+}
+#endif
 static void boardingWithoutFix(){
     if(!atlas.rideFiles().refs->keyboard.bytes)return;
     using R=ridebook::Relation;
@@ -916,6 +956,9 @@ static void boardingWithoutFix(){
     }
 
     printf("Station directory: %u sites\n",dir.size());assert(dir.size()>40000);
+#ifdef H752_SD_FAST
+    packedBoards(dir);
+#endif
     auto station=[&](const char* q,bool onward){
         uint16_t hits[325];
         unsigned n=dir.search(q,onward,hits,325);
