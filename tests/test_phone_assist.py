@@ -97,6 +97,8 @@ class Trial(unittest.TestCase):
         result = trial(events)
         self.assertEqual(result['gps_l1_pair_windows'], 2)
         self.assertEqual(result['difference_only_epochs'], 1)
+        self.assertEqual(result['sky_without_60m_fix']['no_status'], 2)
+        self.assertEqual(result['sky_without_60m_fix']['status_without_signal'], 1)
         self.assertEqual(result['pair_windows_without_100m_fix'], 1)
         self.assertEqual(result['wall_minus_gps_ms']['median'], 2300)
         self.assertEqual(result['budget_replay'], dict(full_s=60, stop_on_25m_s=51.1,
@@ -135,6 +137,30 @@ class Trial(unittest.TestCase):
 
 
 class Assist(unittest.TestCase):
+    def test_partial_signals_only_on_a_miss(self):
+        def sky(ms, *satellites):
+            return dict(type='sky', wallMs=T+ms, bootNs=(60000+ms)*10**6, satellites=satellites)
+
+        sv = dict(system=1, sv=7, cn0=19, azDeg=72, elDeg=23)
+        dual = sky(3000, sv, dict(sv, hz=1176450000), dict(sv, sv=2, cn0=0))
+        got = run([fix(-12000), raw(800), dual, fix(4000, 61), sky(15000, sv, dict(sv, sv=8))])['assist_60m']
+        self.assertEqual(got['fresh'], 0)
+        self.assertEqual(got['coarse_radius_m']['median'], 61)
+        self.assertEqual(got['cache_older_s']['median'], 12)
+        self.assertEqual(got['gps_pair'], 1)
+        self.assertEqual(got['sky'], dict(misses=1, no_status=0, status_without_signal=0, with_signal=1,
+                                           with_direction=1, with_two_directions=0, with_beidou_or_galileo=0))
+        self.assertEqual(run([dual, fix(4000, 60)])['assist_60m']['sky']['misses'], 0)
+        self.assertEqual(run([fix(-4999), sky(300)])['assist_60m']['cache_5s'], 1)
+        self.assertEqual(run([fix(-4999), fix(-1200, 100)])['assist_60m']['cache_5s'], 0)
+        self.assertEqual(run([sky(0)])['assist_60m']['sky']['status_without_signal'], 1)
+        self.assertEqual(run([])['assist_60m']['sky']['no_status'], 1)
+        extra = run([sky(300, sv, dict(sv, system=6))])['assist_60m']['sky']
+        self.assertEqual(extra['with_two_directions'], 1)
+        self.assertEqual(extra['with_beidou_or_galileo'], 1)
+        late = run([fix(500, latency=5001)])['assist_60m']
+        self.assertEqual(late['fresh'], 0)
+
     def test_requests_require_history_and_respect_budget_across_boots(self):
         def segment(t, boot=1, **change):
             return b''.join(slot(t+i, 2, boot=boot, **change) for i in range(0, 100, 10))

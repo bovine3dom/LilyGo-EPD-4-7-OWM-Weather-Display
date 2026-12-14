@@ -155,6 +155,79 @@ def compare_refresh(events, requests, fixes, start, end):
                 extend_on_nav=evaluate(extend()))
 
 
+RADII = (25, 60, 100, 1000)
+
+
+@dataclass
+class PhoneSky:
+    """One opportunity per search, even if a signal has several frequencies."""
+    reports: int = 0
+    signals: int = 0
+    directions: int = 0
+    extra_system: bool = False
+
+    def add(self, row):
+        visible, bearings = set(), set()
+        for sv in row['satellites']:
+            key = sv.get('system', 0), sv.get('sv', 0)
+            if min(key) <= 0 or not 0 < sv.get('cn0', 0) <= 99:
+                continue
+            visible.add(key)
+            if 0 < sv.get('elDeg', 0) < 90 and 0 <= sv.get('azDeg', -1) <= 360:
+                bearings.add(key)
+                # The paired ride recorder stores GPS and GLONASS. The phone
+                # also supplies directions for BeiDou and Galileo (GnssStatus).
+                self.extra_system |= key[0] in (5, 6)
+        self.reports += 1
+        self.signals = max(self.signals, len(visible))
+        self.directions = max(self.directions, len(bearings))
+
+
+def missed_sky(skies):
+    return dict(misses=len(skies),
+                no_status=sum(not sky.reports for sky in skies),
+                status_without_signal=sum(bool(sky.reports) and not sky.signals for sky in skies),
+                with_signal=sum(bool(sky.signals) for sky in skies),
+                with_direction=sum(bool(sky.directions) for sky in skies),
+                with_two_directions=sum(sky.directions >= 2 for sky in skies),
+                with_beidou_or_galileo=sum(sky.extra_system for sky in skies))
+
+
+def opportunities(fixes, skies, pairs, start):
+    """Count overlapping options after a fresh 60 m miss. The cache is an upper bound."""
+    stamps = [t for t, _, _ in fixes]
+    previous = start
+    missed, older, coarse = [], [], []
+    cached = current = 0
+    for req in skies:
+        a = bisect_left(stamps, max(previous, req.since, req.at-600000))
+        b = bisect_left(stamps, req.at)
+        c = bisect_left(stamps, req.end)
+        previous = req.end
+        # Use the newest eligible previous position even when an older one
+        # has a smaller radius. This approximates a single provider cache.
+        last = next(((req.at-t, h) for t, arrival, h in reversed(fixes[a:b]) if arrival <= req.at), None)
+        best = min((h for t, arrival, h in fixes[b:c] if arrival < req.end and 0 <= arrival-t <= 5000),
+                   default=None)
+        if best is not None and best <= 60:
+            current += 1
+            continue
+        missed.append(req)
+        if last and last[1] <= 60:
+            if last[0] <= 5000:
+                cached += 1
+            else:
+                older.append(last[0]/1000)
+        if best is not None:
+            coarse.append(best)
+
+    return dict(fresh=current, cache_5s=cached, cache_older_s=stats(older),
+                coarse_radius_m=stats(coarse), sky=missed_sky([skies[r] for r in missed]),
+                gps_pair=sum('timing' in pairs[r] for r in missed),
+                pair_with_burst_orbits=sum('burst_orbits' in pairs[r] for r in missed),
+                pair_with_continuous_orbits=sum('continuous_orbits' in pairs[r] for r in missed))
+
+
 def replay(rows, gaps, requests, start, end, *, refresh=False):
     """Use receipt order for orbit availability and the observation epoch for positions."""
     always, sparse = Broadcasts(), Broadcasts()
@@ -163,11 +236,12 @@ def replay(rows, gaps, requests, start, end, *, refresh=False):
     extra, with_orbits = set(), set()
     anchor = None
     pairs = {r: set() for r in requests}
+    skies = {r: PhoneSky() for r in requests}
     times = [r.at for r in requests]
     last = -1
     clock_errors = 0
     for row in rows:
-        if not row or row['type'] not in ('nav', 'raw', 'fix'):
+        if not row or row['type'] not in ('nav', 'raw', 'sky', 'fix'):
             continue
         # A wall clock several seconds ahead used to discard timely GPS fixes.
         # Timestamp delivery with the elapsed clock and the latest GPS epoch.
@@ -196,6 +270,10 @@ def replay(rows, gaps, requests, start, end, *, refresh=False):
         last = row['bootNs']
         i = bisect_right(times, now)-1
         req = requests[i] if i >= 0 and now < requests[i].end else None
+        if row['type'] == 'sky':
+            if req:
+                skies[req].add(row)
+            continue
         if row['type'] == 'nav':
             if row['messageType'] == 0x101:
                 always.receive(row)
@@ -239,10 +317,11 @@ def replay(rows, gaps, requests, start, end, *, refresh=False):
                   difference_only_s=covered(gaps, extra),
                   difference_only_with_prior_orbits_s=covered(gaps, with_orbits),
                   rejected_clock_fixes=clock_errors, requests=len(requests),
+                  assist_60m=opportunities(fixes, skies, pairs, start),
                   maximum_active_s=sum(r.end-r.at for r in requests)//1000,
                   by_accuracy_m={limit: evaluate(gaps, pairs, geometry, start,
                                                 [(t, a) for t, a, h in fixes if h <= limit])
-                                 for limit in (25, 100, 1000)})
+                                 for limit in RADII})
     if refresh:
         result['orbit_refresh'] = compare_refresh(events, requests, fixes, start, end)
     return result
@@ -338,7 +417,8 @@ def trial(rows, seed=None, *, stationary=False, nearby=None):
                 raise ValueError('overlapping GPS samples')
             current = dict(start=t, charge=row.get('chargeUah'), charging=row['charging'],
                            interactive=row['interactive'], first={}, cache=None, signal=None,
-                           empty=0, pairs=0, differences=0, matched=0, early=[], reference=None)
+                           empty=0, pairs=0, differences=0, matched=0, early=[], reference=None,
+                           sky=PhoneSky(), fresh=False)
             # Omit the previous probe's own fix. Only age and accuracy are needed.
             if cached and not cached['mock'] and 0 < cached.get('accuracyM', 0) <= 100:
                 age = t - cached['elapsedNs']
@@ -352,6 +432,8 @@ def trial(rows, seed=None, *, stationary=False, nearby=None):
             age = row['bootNs']-current['start']
             if not 0 <= age < width:
                 continue
+            if kind == 'sky':
+                current['sky'].add(row)
             if row.get('signals') or row.get('satellites'):
                 if current['signal'] is None:
                     current['signal'] = age/1e9
@@ -385,7 +467,9 @@ def trial(rows, seed=None, *, stationary=False, nearby=None):
                 if (stationary and current['reference'] is None and 0 < row.get('accuracyM', 0) <= 25
                         and 'ellipsoidM' in row):
                     current['reference'] = row
-                for limit in (25, 100, 1000):
+                if 0 < row.get('accuracyM', 0) <= 60 and row['bootNs']-row['elapsedNs'] <= 5*10**9:
+                    current['fresh'] = True
+                for limit in RADII:
                     if 0 < row.get('accuracyM', 0) <= limit:
                         current['first'].setdefault(limit, (row['bootNs']-t)/1e9)
         elif kind == 'windowEnd':
@@ -413,7 +497,8 @@ def trial(rows, seed=None, *, stationary=False, nearby=None):
                   cache_100m_age_s=stats([r['cache'] for r in samples if r['cache'] is not None]),
                   first_delivery_s_by_accuracy_m={
                       n: stats([r['first'][n] for r in samples if n in r['first']])
-                      for n in (25, 100, 1000)})
+                      for n in RADII},
+                  sky_without_60m_fix=missed_sky([r['sky'] for r in samples if not r['fresh']]))
     result.update(wall_minus_gps_ms=stats(wall_skew),
                   first_signal_s=stats([r['signal'] for r in samples if r['signal'] is not None]),
                   seeded_satellites=len(completed), seed_completion_s=completed,

@@ -29,7 +29,9 @@ Use the paired badge near the phone for the first test. The clock comes from the
 - Endurance shares a receiver retry window after a miss. An accurate phone position can end that window
   on a trusted moving service. The phone measurement stays separate from the local receiver startup statistics.
 - A trusted tunnel prediction can defer a request. Automatic requests need at least 18% badge charge.
-  They start at least ten minutes apart. A failed connection increases the interval to 20, 40 and then 80 minutes.
+  After a position request gets a reply, the badge waits ten minutes from the end of the exchange.
+  This accounts for changes in Bluetooth discovery time. A failed connection increases the interval
+  to 20, 40 and then 80 minutes from the start of the attempt.
 - The phone first checks the GPS provider cache. It accepts a position up to five seconds old and a radius up to 60 m.
   A new GPS search needs 15% phone charge. Automatic requests get up to 15 seconds.
   **Request GPS fix** on the Bluetooth page gets up to 45 seconds and skips the ten-minute interval.
@@ -60,6 +62,25 @@ The badge confirmed the bond again after the flash. Check discovery with the scr
 On the live maps, **Finding railway** means the badge has a measured centre for the map.
 A train marker requires a position distribution on the railway. With a first stationary observation
 and a 38 m radius, the [tracker](../tools/field_atlas/tracker.hpp) considers tracks up to 65 m away.
+
+### Follow the live evidence
+
+1. [Assist](../android/rail-sidecar/src/org/railbadge/sidecar/Assist.java) requests a GPS provider position.
+   The recording and short test modes collect satellite measurements separately.
+2. The [badge decoder](../firmware/atlas_pro/src/phone_assist.h) accepts an observation up to eight seconds old at delivery.
+   Its measurement time must be more than three seconds after the last accepted fix.
+   This rule gives the recent local receiver priority, even when the phone reports a smaller radius.
+3. [Receive](../firmware/atlas_pro/src/phone_device.inc) subtracts the age from the clock and the badge tick.
+   [observeFix](../firmware/atlas_pro/src/main.cpp) sends the position to the same rail tracker and ride history as a local fix.
+   The tracker uses the course when available. The [timed route](../firmware/atlas_pro/src/card_passage.h)
+   uses position, speed, radius and time. A fresh rail measurement starts a new motion forecast.
+4. During a gap, [reception reports](../tools/ridebook/rail_radio.hpp) from the badge change the weights
+   of paths through mapped tunnels. The [tunnel model](../tools/ridebook/portal_factor.hpp) also allows for antenna shielding.
+   The [terrain check](../firmware/atlas_pro/src/flash_skyline_device.inc) compares received directions with horizons on exposed track.
+   It uses a timed route at least 12 seconds after a fix. Endurance skips the terrain check.
+   Both checks update the [same motion and departure probabilities](../tools/ridebook/rail_fusion.hpp).
+5. A phone miss supplies a clock reply. The tunnel and terrain checks continue with badge observations alone.
+
 The remaining work includes older observations, orbit refresh and live two-satellite range factors.
 Use [short GPS tests](../android/rail-sidecar/README.md#test-short-gps-requests) to record raw data for the [replay](../tools/ridebook/phone_assist.py).
 
@@ -290,6 +311,61 @@ python3 tools/ridebook/phone_assist.py /private/rail-trip.jsonl.gz \
     --window-utc 2026-12-13T15:04:00Z 2026-12-13T19:07:00Z \
     --spacing-s 600 --duration-s 15
 ```
+
+Read `assist_60m` to check the live 60 m acceptance limit against a continuous recording.
+The reader counts a new fix only if both measurement and delivery occur in the window and its age is at most five seconds.
+For the remaining requests, the counts can overlap. A request can have a coarse position and two satellite signals.
+The cache estimate uses the latest eligible GPS position since both the start of the outage and the previous request.
+A continuous recording gives the receiver more time to acquire signals than a short request.
+
+The `sky` counts use [Android satellite status](https://developer.android.com/reference/android/location/GnssStatus).
+Count each constellation and satellite number once per callback. Keep positive signal levels.
+Use directions with a valid azimuth and an elevation between the horizon and the zenith.
+A missing report and a report with zero received signals have separate counts.
+The short GPS test reports the same check in `sky_without_60m_fix`.
+
+### Evidence in the 13 December train windows
+
+The following counts use the same 34 short requests as the comparison above.
+The receiver ran continuously. Each simulated request covers 15 seconds.
+
+| Evidence | Morning | Afternoon |
+| --- | ---: | ---: |
+| New fix rated 60 m or better | 2 | 19 |
+| Requests that missed this limit | 10 | 3 |
+| Of these, a new fix rated above 60 m and up to 1 km | 3 | 0 |
+| Latest eligible cache position rated 60 m or better, age 5 s to 10 min | 0 | 1 |
+| Satellite directions with positive signal strength | 8 | 1 |
+| Two or more directions in one report | 7 | 1 |
+| A direction for Galileo or BeiDou | 5 | 1 |
+| Two simultaneous GPS L1 code measurements | 5 | 0 |
+| Pair with orbit messages from earlier short requests or the current request | 0 | 0 |
+| Pair with orbit messages from all preceding reception in this interval | 3 | 0 |
+
+The three broad fixes had best reported radii of 60.2, 60.7 and 143.4 m.
+Four misses lacked a satellite status report. Treat missing reports as unknown reception.
+In the real indoor test on 14 December, all five misses had at least two directions.
+Four included Galileo or BeiDou. The earlier outdoor broadcast recording supplied orbits for three requests.
+These counts measure the available inputs. The terrain must also differ between candidate positions.
+
+### Use a partial reply on a timed route
+
+For a field trial, keep one timestamped observation per request. Score each candidate trajectory at that time.
+First calculate the distribution with the badge data alone. Then apply the phone likelihood to the same cells.
+For a delayed observation, project those cells to the display time after the update.
+
+- Give a broad position a likelihood from its horizontal error and the track geometry.
+  Include a small probability of a large error. Keep these replies separate from measured station visits.
+- With precise orbit data, compare simultaneous code ranges after removing the shared clock offset.
+  Use the phone position or its underlying ranges once for that epoch.
+- For a sky report, compare reception with tunnel cover and expected terrain visibility.
+  Allow for a shielded carriage and for receiver startup. Use separate response models for the two antennas.
+  Compare a direction only once per receiver and epoch. Reduce the weight for directions that both receivers see.
+  Leave the weights unchanged when the phone only reports a timeout, a low battery or a budget limit.
+
+Check the update against a later independent receiver position or a timed station observation.
+Compare the position score with that for the same trajectory history and the phone observation held out.
+Check interval coverage as well as marker error. Keep GPS duration fixed for this comparison.
 
 ### Select an orbit refresh opportunity
 
