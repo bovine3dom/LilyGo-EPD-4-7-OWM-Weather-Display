@@ -32,6 +32,9 @@ class AssistLog:
             self.counts['early_positions'] += 1
             if 'utcMs' in row:
                 self.early[row['id']] = row['utcMs']
+        elif kind == 'assistOrbitPause':
+            cause = {3: 'budget', 4: 'battery'}.get(row['reason'], 'unknown')
+            self.counts['orbit_pause_' + cause] += 1
         elif kind == 'assistCollect':
             self.counts['orbit_extensions'] += 1
         elif kind == 'assistReply':

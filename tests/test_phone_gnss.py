@@ -127,6 +127,20 @@ class PhoneForecast(unittest.TestCase):
         _, incomplete, _, _ = read_session(BytesIO(block(*rows[:6])))
         self.assertTrue(incomplete[10005]['shared'])
 
+    def test_orbit_pause_is_separate_from_position_search(self):
+        link = AssistLog()
+        link.observe(dict(type='assistRequest', id=9, kind=2, seed=True, bootNs=1))
+        link.observe(dict(type='assistOrbitPause', id=9, reason=3, retryMs=250, bootNs=2))
+        link.observe(dict(type='assistReply', id=9, kind=2, utcMs=100, bootNs=3))
+        link.observe(dict(type='assistRequest', id=10, kind=2, bootNs=4))
+        link.observe(dict(type='assistOrbitPause', id=10, reason=4, retryMs=0, bootNs=5))
+        link.observe(dict(type='assistReply', id=10, kind=2, utcMs=102, bootNs=9,
+                          startNs=6, endNs=8, fixNs=7))
+        counts = link.summary()['exchanges']
+        for key in ('orbit_pause_budget', 'orbit_pause_battery', 'gps_starts', 'positions', 'without_search'):
+            self.assertEqual(counts[key], 1)
+        self.assertNotIn('orbit_extensions', counts)
+
     def test_signal_delivery_and_early_position_are_one_exchange(self):
         link = AssistLog()
         link.observe(dict(type='assistRequest', kind=2, seed=True, bootNs=0))

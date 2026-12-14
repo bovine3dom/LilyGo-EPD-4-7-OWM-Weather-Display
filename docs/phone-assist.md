@@ -206,6 +206,19 @@ In the earlier Pixel recording, 256 GPS messages arrived 123 to 278 ms after the
 This comparison uses elapsed time anchored to GPS fixes. The phone wall clock ran about 2.39 seconds ahead.
 The alignment suggests a missed opportunity for subframe 3. The installed counters give only totals.
 
+During the [outdoor receiver check](field-gnss.md#outdoor-result-14-december-2026), the badge had a local 3D fix.
+At 18:18, 18:21 and 18:26 UTC the phone sent its clock within three seconds of authentication.
+Each independent request ended before the 15-second reception check.
+At 18:24 the manual request supplied a position with a reported radius of 17.88 m.
+It also supplied one group of satellite times, two sky reports and zero broadcast subframes.
+The badge kept its newer local fix. The phone session ended after 8.65 seconds including Bluetooth discovery.
+These data establish a working measurement link. A live test with two complete orbits remains open.
+
+The clock reply alone gives no reason for the short session. From Rail Sidecar 1.9.2, check the Assist notification.
+Record with Assist to save an `assistOrbitPause` event during a pause.
+The event has a reason and the remaining reservation in milliseconds.
+The reader counts `orbit_pause_budget`, `orbit_pause_battery` and `orbit_pause_unknown` separately from position searches.
+
 The host replay passed 257 GPS subframes from three Pixel recordings through the Java encoder and the badge decoder.
 All 40 bytes of each message matched the original in the new ride records. The replay matched 2,612 signals in 460 epochs.
 

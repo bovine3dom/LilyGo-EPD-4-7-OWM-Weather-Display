@@ -108,7 +108,10 @@ public final class AssistProbe {
         AssistPacket aid = AssistPacket.parse(raw);
         assert aid.orbits && aid.raw && aid.extended && aid.duration == 15000 && aid.target == 25;
         assert aid.supported(500, 65000) && !aid.supported(500, 65001);
-        assert !aid.offer(19, 100, 0) && !aid.offer(32, 99, 100) && aid.offer(32, 100, 100);
+        assert AssistPacket.orbitPause(19, 1, 100, 0) == AssistPacket.LOW_BATTERY;
+        assert AssistPacket.orbitPause(32, 1, 99, 100) == AssistPacket.BUDGET;
+        assert AssistPacket.orbitPause(20, 1, 100, 100) == 0;
+        assert AssistPacket.orbitPause(32, -1, 100, 0) == AssistPacket.FAULT;
         assert !aid.extend(0) && !aid.extend(1) && aid.extend(0x80000001);
         AssistPacket seed = AssistPacket.parse(new byte[]{1,1,60,(byte)249,1,2,3,4});
         assert seed.seed && seed.orbits && seed.raw && seed.duration == 15000 && !seed.manual;
@@ -117,7 +120,7 @@ public final class AssistProbe {
         raw[3] = (byte)(128 | 64 | 25);
         AssistPacket light = AssistPacket.parse(raw);
         assert light.raw && !light.orbits && light.target == 25 && !light.extend(-1);
-        assert !light.offer(100, 1000, 0) && !light.supported(10, 20001);
+        assert !light.supported(10, 20001);
         assert aid.navigation(1, 4, 1, new byte[40]) == null;
         assert aid.navigation(1, 1, 1, new byte[39]) == null;
         assert aid.navigation(1, 1, 0, new byte[40]) == null;

@@ -80,8 +80,10 @@ final class AssistPacket {
     // The badge requests orbit collection separately from the ordinary GPS
     // budget. Reserve one extension per rolling hour, even across app restarts.
     static final int COLLECT = 60000;
-    boolean offer(int charge, long now, long reservedUntil) {
-        return orbits && charge >= 20 && now >= reservedUntil;
+    static int orbitPause(int charge, int boot, long now, long reservedUntil) {
+        if (boot < 0 || charge < 0) return FAULT;
+        if (charge < 20) return LOW_BATTERY;
+        return now < reservedUntil ? BUDGET : 0;
     }
     boolean extend(int heard) { return orbits && Integer.bitCount(heard) >= 2; }
 

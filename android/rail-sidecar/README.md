@@ -32,6 +32,9 @@ It can use a position search or start a separate search in good reception.
 If the phone hears broadcasts from two GPS satellites in 15 seconds, it can listen for 60 seconds in total.
 The phone sends an early good position while it collects the broadcasts.
 The orbit allowance permits one extra minute per rolling hour. The phone keeps both budgets across app restarts.
+The phone needs 20% charge for orbit collection and 15% for a position search.
+Version 1.9.2 shows the orbit charge limit or the next available minute in the Assist notification.
+Check it after a separate orbit request or a manual request that includes orbits.
 Endurance uses the short requests and the orbits already on the badge.
 
 **Replies** includes clock replies. **GPS starts** counts searches. **Fixes** counts positions sent.

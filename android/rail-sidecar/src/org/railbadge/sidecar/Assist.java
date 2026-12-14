@@ -33,7 +33,7 @@ public final class Assist extends Service {
     private Location best;
     private AssistPacket.Budget budget;
     private int boot, reason, detail, bestRadius;
-    private String deliveryStatus;
+    private String deliveryStatus, orbitStatus;
     private boolean stale, cachedBest, replied;
     private long searchStart, searchEnd, firstFixNs;
     private PowerManager.WakeLock wake;
@@ -212,6 +212,7 @@ public final class Assist extends Service {
                 searchStart = searchEnd = 0;
                 cachedBest = replied = false;
                 reason = detail = 0;
+                orbitStatus = null;
                 Recorder.link(event("assistRequest").v("manual", request.manual)
                         .v("windowMs", request.duration).v("targetM", request.target)
                         .v("extended", request.extended).v("rawLink", request.raw).v("orbits", request.orbits).v("seed", request.seed));
@@ -235,7 +236,12 @@ public final class Assist extends Service {
             replied = true;
             ++replies;
             if (best != null) ++fixes;
-            finish(best == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(best.getAccuracy()) + " m");
+            String message = best == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(best.getAccuracy()) + " m";
+            if (orbitStatus != null) {
+                if (request.seed) message = orbitStatus;
+                else if (request.manual) message += " · " + orbitStatus;
+            }
+            finish(message);
         }
     };
 
@@ -243,6 +249,11 @@ public final class Assist extends Service {
         SharedPreferences.Editor e = prefs(this).edit().putInt("boot", boot);
         for (int i = 0; i < starts.length; ++i) e.putLong("gps" + i, starts[i]);
         return e.commit();
+    }
+    private int retryMinute(long waitMs) {
+        // Round up so that a tap at the displayed minute can actually start GPS.
+        long minute = (System.currentTimeMillis() + waitMs + 59999) / 60000;
+        return Instant.ofEpochMilli(minute * 60000).atZone(ZoneId.systemDefault()).toLocalTime().toSecondOfDay() / 60;
     }
     private boolean reserveGPS() {
         SharedPreferences store = prefs(this);
@@ -253,9 +264,7 @@ public final class Assist extends Service {
         for (int i = 0; i < starts.length; ++i) starts[i] = same ? store.getLong("gps" + i, -1) : -1;
         AssistPacket.Budget plan = new AssistPacket.Budget(request, SystemClock.elapsedRealtime(), starts);
         if (plan.retryMs > 0) {
-            // Round up so that a tap at the displayed minute can actually start GPS.
-            long minute = (System.currentTimeMillis() + plan.retryMs + 59999) / 60000;
-            detail = Instant.ofEpochMilli(minute * 60000).atZone(ZoneId.systemDefault()).toLocalTime().toSecondOfDay() / 60;
+            detail = retryMinute(plan.retryMs);
             reason = AssistPacket.BUDGET;
             return false;
         }
@@ -318,7 +327,19 @@ public final class Assist extends Service {
             int currentBoot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
             SharedPreferences store = prefs(this);
             long reserved = currentBoot == store.getInt("orbitBoot", -1) ? store.getLong("orbitUntil", 0) : 0;
-            boolean candidate = currentBoot >= 0 && request.offer(charge, SystemClock.elapsedRealtime(), reserved);
+            long checkedAt = SystemClock.elapsedRealtime();
+            int pause = AssistPacket.orbitPause(charge, currentBoot, checkedAt, reserved);
+            boolean candidate = request.orbits && pause == 0;
+            if (request.orbits && pause != 0) {
+                long wait = Math.max(0, reserved - checkedAt);
+                int minute = pause == AssistPacket.BUDGET ? retryMinute(wait) : 0;
+                orbitStatus = pause == AssistPacket.BUDGET ?
+                        String.format(Locale.ROOT, "Orbits available at %02d:%02d", minute/60, minute%60) :
+                        pause == AssistPacket.LOW_BATTERY ? "Orbits need 20% battery" : "Orbit budget unavailable";
+                Recorder.link(event("assistOrbitPause").v("reason", pause).v("retryMs", wait));
+                // A position search still has its own, independent allowance.
+                if (request.seed) { reason = pause;detail = minute;respond(null);return; }
+            }
             Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             long now = SystemClock.elapsedRealtime();
             if (usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000) {
@@ -327,10 +348,8 @@ public final class Assist extends Service {
             }
             if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
             if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
-            if (request.seed) {
-                if (!candidate) { respond(null);return; }
-                boot = currentBoot;
-            } else if (!reserveGPS()) { respond(best);return; }
+            if (request.seed) boot = currentBoot;
+            else if (!reserveGPS()) { respond(best);return; }
             // Reserve before opening GNSS. A crash consumes the full allowance.
             offered = candidate && store.edit().putInt("orbitBoot", boot)
                     .putLong("orbitUntil", SystemClock.elapsedRealtime()+AssistPacket.COLLECT+3600000L).commit();
