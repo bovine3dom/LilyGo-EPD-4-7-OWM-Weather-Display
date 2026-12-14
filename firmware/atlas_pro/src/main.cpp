@@ -262,7 +262,7 @@ bool radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     };
     if(europeanTimes()){
         if(!observe(cardRide->radio,0))return false;
-        cardRide->passage.condition(cardRide->radio,now);
+        cardRide->condition(now);
         return true;
     }
     int line=regions.active();if(!portals.count(line) || !observe(radioTrack,line))return false;
@@ -1334,11 +1334,12 @@ void show(uint32_t now){
     bool band=densityEnabled && !waiting;
     static int bandX=-1,bandY=-1;static uint32_t bandFix=0,bandRevision=0;
     auto xy=displayed.pixel(p.p);int px=lroundf(xy.x),py=lroundf(xy.y);
+    uint32_t revision=timedPath()?cardRide->passage.revision():trip.revision;
     bool refreshBand=band && (changed || px!=bandX || py!=bandY || bandFix!=lastFix ||
-            bandRevision!=trip.revision || now-densityAt>=(p.v>0?300u:1000u));
+            bandRevision!=revision || now-densityAt>=(p.v>0?300u:1000u));
     if(changed || refreshBand){
         if(refreshBand){
-            densityAt=now;bandX=px;bandY=py;bandFix=lastFix;bandRevision=trip.revision;
+            densityAt=now;bandX=px;bandY=py;bandFix=lastFix;bandRevision=revision;
             int line=regions.active();auto& law=*solution.density();
             uint32_t started=micros();
             unsigned drawn=badge::drawRibbon(frame,base,displayed,labelFrames,manual,rows,

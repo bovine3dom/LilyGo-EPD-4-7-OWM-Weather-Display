@@ -386,11 +386,17 @@ static void replayRide(const std::string& assets){
         MapEstimate e;ridebook::PositionDensity law;
         if(cardPosition(e,law,now)){
             assert(e.visible() && law.n && law.total>0);++poses;
-            if(e.train.point.ok)++timed;
+            if(e.train.point.ok){
+                ++timed;
+                // A short stand cannot turn a few minutes of delay into
+                // hours by projecting near-zero launch speed to the next call.
+                assert(std::abs(e.train.point.delay)<900);
+            }
             if(sec==0 || sec==40){
                 // The first fix sits between two unbranched parallel rails.
                 // Map vertices previously supplied four extra endpoints.
-                assert(!e.queried && e.axes.trace);
+                assert(e.axes.trace && e.queried==(sec==40));
+                if(sec)assert(j.list.total>1 && e.axes.graph==&j.passage && e.train.point.ok);
                 PositionEvidence evidence;ridebook::RailFusion empty;
                 evidence.read(timetable,trip,empty,{},now,e.train,e.source,e.loc.s,false,false,&law,&e.axes);
                 if(!sec)assert(law.n==2 && evidence.profiles.count==2);
@@ -440,7 +446,13 @@ static void singlePhoneFix(){
         cardWork(62202);assert(europeanTrack() && cardNet && !cardNet->due(62202));
         MapEstimate e;ridebook::PositionDensity law;
         assert(cardPosition(e,law,63810)==station && e.visible()==station);
-        if(station)assert(field::norm(e.pose.p-receiverCentre)<65 && e.density()==&law);
+        if(station){
+            assert(field::norm(e.pose.p-receiverCentre)<65 && e.density()==&law);
+            // A selected train with an unreadable route may never acquire
+            // an unrelated marker or a camera prediction from the graph.
+            cardRide->manual=true;field::Pose ahead;
+            assert(!timedPath() && !cardPosition(e,law,63810) && !e.visible() && !cardAhead(ahead,63810));
+        }
         assert(field::norm(receiverCentre-r.raw)==0);
         cardNet.reset();cardRide.reset();awayFromGraph=awayFromTable=false;
     }
@@ -1175,7 +1187,41 @@ static void live(const std::string& assets){
     stop(4580900,907230,stamp(10,21,13),true);
     char text[66];journey.footer(text,zones,t);printf("Como: %s\n",text);
     assert(journey.stops.n==2 && journey.stops.visits[1].arrival_seen && journey.stops.visits[1].observed_ms()==8000);
-    assert(journey.visits()==2 && journey.list.total==5 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"7m late") && strstr(text,"11:"));
+    assert(journey.visits()==2 && journey.list.total==5 && strstr(text,"S10 25117") && strstr(text,"Como Camerlata") && strstr(text,"11:"));
+    // The automatic footer now reports the same forward estimate as
+    // the marker. The picker retains the last observed call delay.
+    char expected[26];auto active=journey.passage.forecast(t);assert(active.ok);
+    mapDelay(expected,active.delay,"~");
+    assert(journey.choice.minutes()==7 && strstr(text,expected));
+    {
+        auto& path=journey.passage;
+        printf("Automatic candidates: %u services, %u resident paths, p(1)=%.3f\n",
+               journey.page.total,path.branches(),path.primaryWeight());
+        assert(!journey.manual && path.competing() && path.branches()==2 && path.incomplete());
+        auto m=mounts;float w=path.primaryWeight();
+        auto first=path.branch(0).trip.selected,second=path.branch(1).trip.selected;
+        assert(!ridebook::sameRun(first,second) && w>=.5f && w<1);
+        assert(path.branch(0).anchor.fix.utc && path.branch(1).anchor.fix.utc);
+        MapEstimate marker;ridebook::PositionDensity law;
+        assert(path.position(marker,law,t) && law.partial && marker.hollow() && marker.queried);
+        float mass[2]={};
+        for(unsigned j=0;j<law.n;++j){
+            int k=marker.axes.origin[j].id;assert(k==0 || k==1);
+            assert(ridebook::sameRun(law.paths[j].key,k?second:first));
+            mass[k]+=law.paths[j].mass;
+        }
+        assert(fabsf(mass[0]-w)<1e-5f && fabsf(mass[1]-(1-w))<1e-5f);
+        // A tunnel likelihood on the runner-up can change the favourite.
+        // Leave the physical picker rows and their explicit meanings alone.
+        path.relativeGain(0,6000);journey.refreshWinner();
+        assert(path.primaryWeight()<.5f && ridebook::sameRun(journey.list.service.guess,second));
+        assert(ridebook::sameRun(journey.choice.key(),second) && ridebook::sameRun(journey.page.trains[0].key(),first));
+        assert(path.position(marker,law,t+10000) && marker.axes.origin[0].id==1);
+        assert(mounts==m && journey.select(1) && journey.manual && journey.list.total==1);
+        atlas.beginFrame();journey.tick(t+11000,atlas.rideFiles());end();
+        assert(path.ready() && !path.competing() && path.position(marker,law,t+11000));
+        for(unsigned j=0;j<law.n;++j)assert(ridebook::sameRun(law.paths[j].key,first));
+    }
     journey.reset();assert(!journey.visits() && !journey.list.n && !journey.manual);
     stop(5153100,-12600,stamp(12,5,feed.ukDay),false);auto m=mounts;
     assert(journey.list.total==feed.london);journey.gap();
@@ -1479,6 +1525,21 @@ static void positionEvidence(){
     assert(narrow>0 && narrow<wide && wide<.5f && fabsf(flat-.5f)<.00001f);
     assert(fabsf(posterior(60.2f)-narrow)<.001f);
     assert(posterior(300,.25f)>wide);
+    // Two phases can have identical position likelihoods. Doppler still
+    // separates them, even with no useful horizontal precision.
+    auto motion=[&](float v,float variance,float weight){
+        CellSpeeds speeds;
+        for(int i=0;i<MotionLaw::Cells;++i)speeds.put(1,i,20,20,variance);
+        PositionNoise noise;noise.speedPower=weight;
+        PositionFactor f(1500,1,noise);
+        RideSession s;s.pin(k);
+        assert(f.evaluate(d,k,[](float){return 90000.f;},&speeds,v));
+        assert(fabsf(f.apply(s,123,5000)-f.marginal)<1.e-5f);
+        return s.joint.find(k)->other;
+    };
+    float fast=motion(20,0,1);
+    assert(fast>.95f && motion(0,0,1)<.05f && motion(NAN,0,1)==.5f);
+    assert(motion(20,0,0)==.5f && motion(20,0,.25f)<fast && motion(20,100,1)<fast);
     // Reverse projected cells map back to their original motion indices.
     d.clear();float x[MotionLaw::Cells+1];
     for(int i=0;i<=MotionLaw::Cells;++i)x[i]=-100*MotionLaw::z(i);

@@ -53,6 +53,7 @@ struct ShadowTrial {
             sdTerrain.finish(relief);
             if(!fresh || card->sites<2)return;
             if(used){
+                cardRide->refreshWinner();
                 auto after=path->forecast(now);
                 if(after.ok)row.chain=lroundf(after.chain);
             }

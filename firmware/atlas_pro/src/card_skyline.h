@@ -69,7 +69,7 @@ public:
             changed=true;
             if(auto q=joint.find(b.trip.selected))gain[i]=q->gain-old;
         }
-        if(changed)path.relativeGain(gain[0],gain[1]);
+        if(changed)path.relativeGain(gain[0],gain[1],true);
         return changed;
     }
     // A recent receiver fix supplies a control, separate from inference.

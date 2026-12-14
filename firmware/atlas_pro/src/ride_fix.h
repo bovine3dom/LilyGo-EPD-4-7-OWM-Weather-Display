@@ -63,7 +63,7 @@ inline void serviceAnchor(ridebook::TunnelAnchor& anchor,const ridebook::TunnelA
     if(current && ridebook::onRun(run,anchor) &&
        (anchor.station || (aligned && std::fabs(on.s-r.loc.s)<1)))return;
     if(current)anchor=ridebook::onRun(run,prior)?prior:ridebook::TunnelAnchor{};
-    if(!aligned || on.lateral2>400*400)return;
+    if(!aligned || !(on.lateral2>=0 && std::isfinite(on.lateral2)))return;
     float sigma=hypotf(r.sigma,sqrtf(on.lateral2));
     float v=r.kmh/3.6f;
     ridebook::TunnelAnchor sample{{r.utc,on.s,on.dir,0,sigma,v},r.tick,0,0,v,sigma};

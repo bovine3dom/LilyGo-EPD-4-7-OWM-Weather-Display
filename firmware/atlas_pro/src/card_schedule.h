@@ -178,8 +178,8 @@ public:
     }
     // Decode the same dated passenger and passing calls used by the flash
     // service clock. The label storage belongs to the caller, outside SPI.
-    bool readCall(const CardTrain& t,unsigned offset,StopName& name,ridebook::DatedCall& row,uint32_t& station){
-        unsigned i=t.match.at.seq+offset;
+    bool readCall(const CardTrain& t,int offset,StopName& name,ridebook::DatedCall& row,uint32_t& station){
+        unsigned i=unsigned(int(t.match.at.seq)+offset);
         sd::Call c;
         if(t.source>=tables || i>=t.run.count || !select(t.source) || !card.call(*this,t.run,i,c))return false;
         int64_t zero=card.dayZero(t.match.at.key.day);

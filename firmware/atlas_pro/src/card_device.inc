@@ -23,9 +23,9 @@ bool europeanTimes(){
 }
 bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
-    if(timedPath()){
-        if(cardRide->passage.position(e,d,now))return true;
-        if(cardRide->manual){e.source="route-unresolved";return false;}
+    if(timedPath() && cardRide->passage.position(e,d,now))return true;
+    if(europeanTimes() && cardRide->manual){
+        e={};e.source="route-unresolved";return false;
     }
     if(!cardNet || !e.network(d,*cardNet,now*.001f,"card-track"))return false;
     e.axes.sweep=[](const void* ctx,field::Axis a,float s,field::TraceSpan& span){
@@ -45,12 +45,12 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
         policy.fixLine=s.line;policy.fixChain=a.measured();
     }
     float w=p.primaryWeight();
-    badge::eco::route(s,now,w>.95f || w<.05f,b.profile.portals(),b.fusion,b.tt,b.trip,a);
+    badge::eco::route(s,now,!p.incomplete() && (w>.95f || w<.05f),b.profile.portals(),b.fusion,b.tt,b.trip,a);
     return true;
 }
 bool cardAhead(field::Pose& ahead,uint32_t now){
     if(timedPath() && cardRide->passage.ahead(ahead,now))return true;
-    return cardNet && cardNet->predict(now*.001f+25,ahead);
+    return !(europeanTimes() && cardRide->manual) && cardNet && cardNet->predict(now*.001f+25,ahead);
 }
 void cardObserve(const badge::RideReading& r,bool onGraph){
     if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;

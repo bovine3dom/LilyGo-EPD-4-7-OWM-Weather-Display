@@ -31,7 +31,7 @@ class CardJourney {
         if(kept<8 || ride.size() || manual || !f.refs || !f.refs->motion[0].bytes)return false;
         auto& b=recent[(first+kept-1)%Slots];
         if(attempted && b.utc-attempted<(page.n?120:60))return false;
-        if(page.n && passage.ready() && passage.active().anchor.fix.utc==b.utc)return false;
+        if(page.total==1 && passage.ready() && passage.active().anchor.fix.utc==b.utc)return false;
         for(unsigned k=8;k<=kept;++k){
             auto& a=recent[(first+kept-k)%Slots];
             if(!MovingSearch::usable(a,b))continue;
@@ -40,7 +40,7 @@ class CardJourney {
                 staging=page;return false;
             }
             choice=staging.trains[0];error=false;publish();
-            prepareLeg(f,true);passage.condition(radio,b.ms);
+            prepareLeg(f,true);condition(b.ms);
             return true;
         }
         return false;
@@ -49,15 +49,20 @@ class CardJourney {
         if(!r.utc)return;
         if(kept==Slots){first=(first+1)%Slots;--kept;}
         recent[(first+kept++)%Slots]=r;
-        passage.observe(r);
+        passage.observe(r);refreshWinner();
     }
     void prepareLeg(RideFiles files,bool opened=false,const ridebook::StationHint* start=nullptr){
         loadLeg=false;
         if(manual && page.status!=sd::Status::Ok)return;
-        passage.prepare(files,search,choice,page.table==choice.source && page.status==sd::Status::Ok && page.total==1,opened);
+        bool bootstrap=false;
+        if(!manual && page.total>1){
+            if(page.skipped)return;
+            bootstrap=passage.prepareCandidates(files,search,page,opened);
+        }else passage.prepare(files,search,choice,page.table==choice.source && page.status==sd::Status::Ok && page.total==1,opened);
         if(!passage.ready())return;
         if(start)passage.seed(*start);
-        for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots]);
+        for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots],bootstrap);
+        refreshWinner();
     }
     uint32_t retryAt=0;
     int64_t stretch=0;
@@ -119,6 +124,15 @@ public:
     ridebook::TrainList list;
     bool manual=false,error=false;
     unsigned revision=0;
+    // Keep the rider's row numbers stable. The displayed favourite can
+    // change on any observation, including a radio-only observation.
+    void refreshWinner(){
+        if(manual || !passage.ready() || page.total<=1)return;
+        auto& winner=passage.leader();
+        if(ridebook::sameRun(key(choice),key(winner)))return;
+        choice=winner;list.service.guess=key(choice);++revision;
+    }
+    void condition(uint32_t now){passage.condition(radio,now);refreshWinner();}
     unsigned visits()const{return ride.size();}
     unsigned rows()const{return list.rows(manual);}
     bool hasWork()const{return count || more || loadLeg;}
@@ -148,7 +162,7 @@ public:
         passage.clear();choice=t;manual=refreshOnClear=true;loadLeg=retry=more=error=false;
         staging={};staging.table=p.source;staging.status=sd::Status::Ok;
         publish();prepareLeg(files,true,&h);
-        passage.condition(radio,now);
+        condition(now);
         return true;
     }
     void gap(){ride.gap();radio.interrupt();}
@@ -171,7 +185,7 @@ public:
     // published page and pending epoch together. Hold the ranking steady while the rider reads it.
     bool tick(uint32_t now,RideFiles files,bool picking=false){
         if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
-        if(loadLeg && !more){prepareLeg(files);passage.condition(radio,now);}
+        if(loadLeg && !more){prepareLeg(files);condition(now);}
         if(!count && !more)return false;
         bool opened=false,failed=false;
         auto begin=[&](){if(!opened)opened=search.begin(files);return opened;};
@@ -199,7 +213,8 @@ public:
         }
         if(!paging){remember(pending[head]);head=(head+1)%Slots;--count;}
         retry=more=error=false;choice=pick;publish();
-        if(!after){prepareLeg(files,true);passage.condition(radio,now);}
+        if(!after){prepareLeg(files,true);condition(now);}
+        else refreshWinner();
         if(!paging)measure(changed,station);
         return true;
     }
@@ -214,7 +229,7 @@ public:
         }else if(manual)return true;
         else if(i-offset<page.n){choice=page.trains[i-offset];manual=true;}
         else{more=true;retry=false;return false;}
-        publish();passage.clear();loadLeg=page.table==choice.source && page.total==1;
+        publish();passage.clear();loadLeg=page.table==choice.source && page.total>0 && !page.skipped;
         return true;
     }
     ridebook::PickerRoute route(ridebook::RunKey k,const char*& name,const WorldZones& zones)const{
