@@ -12,9 +12,13 @@ import java.util.concurrent.Executor;
 
 /** Only an explicit start from the visible activity opens a recording. */
 public final class Recorder extends Service {
-    static final String START = "record", STOP = "stop", MARK = "mark", CHANNEL = "ride";
+    static final String START = "record", TEST = "test", STOP = "stop", MARK = "mark", CHANNEL = "ride";
     private static final int NOTICE = 1;
     static final class Live {
+        final boolean trial;
+        Live(boolean trial) { this.trial = trial; }
+        volatile long nextAt;
+        volatile int attempts, useful;
         final long since = SystemClock.elapsedRealtime();
         final long wall = System.currentTimeMillis();
         volatile long rawAt, fixAt, skyAt, dataAt, clockAt;
@@ -35,6 +39,8 @@ public final class Recorder extends Service {
     private LocationManager gps;
     private NotificationManager notices;
     private Session session;
+    private FixTrial trial;
+    private int generation;
     private boolean closed;
     private int beats, lastDiscontinuity;
     private long lastTimeNs;
@@ -55,9 +61,12 @@ public final class Recorder extends Service {
         else if (state.stalled(now)) raw = "Receiver time stalled";
         else if (now - state.dataAt > 15000 && !state.starting)
             raw = state.epochs == 0 ? "Waiting for raw data" : "Raw data paused";
+        String content = raw + "  ·  " + state.fixes + " GPS fixes";
+        if (state.trial) content = (state.nextAt == 0 ? "Sampling" : "Resting")
+                + "  ·  " + state.useful + " of " + state.attempts + " rated 100 m or better";
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.status)
-                .setContentTitle("Rail Sidecar is recording").setContentIntent(open)
-                .setContentText(raw + "  ·  " + state.fixes + " GPS fixes")
+                .setContentTitle(state.trial ? "Rail Sidecar GPS test" : "Rail Sidecar is recording").setContentIntent(open)
+                .setContentText(content)
                 .setWhen(state.wall).setUsesChronometer(true).setOnlyAlertOnce(true).setOngoing(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -72,6 +81,8 @@ public final class Recorder extends Service {
             if (STOP.equals(action) && !state.stopping) {
                 state.stopping = true;
                 worker.post(() -> close(null));
+            } else if (FixTrial.REQUEST.equals(action) && state.trial && !state.stopping) {
+                worker.post(() -> write(this::probe));
             } else if (MARK.equals(action) && !state.stopping) {
                 Events.Row mark = Events.at("mark"); // button time, before any pending I/O
                 worker.post(() -> write(() -> {
@@ -81,12 +92,12 @@ public final class Recorder extends Service {
             }
             return START_NOT_STICKY;
         }
-        if (!START.equals(action)) {
+        if (!START.equals(action) && !TEST.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
         }
         problem = null;
-        state = new Live();
+        state = new Live(TEST.equals(action));
         notices = getSystemService(NotificationManager.class);
         gps = getSystemService(LocationManager.class);
         try {
@@ -121,23 +132,76 @@ public final class Recorder extends Service {
             close("Switch on Location and try again.");
             return;
         }
-        session = new Session(getFilesDir(), state.wall);
+        session = new Session(getFilesDir(), state.wall, state.trial);
         state.file = session.file;
-        session.line(Events.start(gps).toString());
-        Executor receiver = command -> worker.post(command);
-        LocationRequest request = new LocationRequest.Builder(1000)
-                .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setMaxUpdateDelayMillis(0).build();
-        gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, request, receiver, location);
+        Events.Row info = Events.start(gps);
+        if (state.trial) {
+            trial = new FixTrial(this, state);
+            info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);
+        }
+        session.line(info.toString());
+        if (trial != null) probe();
+        else {
+            listen();
+            worker.postDelayed(heartbeat, 10000);
+        }
+    }
+
+    private boolean notificationsOn() {
+        return notices.areNotificationsEnabled()
+                && notices.getNotificationChannel(CHANNEL).getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    private void probe() throws IOException {
+        if (trial == null || !trial.due()) return;
+        if (!notificationsOn()) {
+            close("Test stopped. Enable recording notifications.");
+            return;
+        }
+        if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            close("Test stopped. Switch on Location.");
+            return;
+        }
+        trial.acquire();
+        // Keep the cache separate. It may be from our own previous window.
+        Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+        if (cached != null) session.line(Events.fixMeta("lastKnown", cached).toString());
+        session.line(trial.start().toString());
+        worker.postDelayed(endProbe, FixTrial.WINDOW_MS);
+        listen();
+        notices.notify(NOTICE, notice());
+    }
+
+    private final Runnable endProbe = () -> write(() -> {
+        unlisten();
+        session.line(trial.finish().toString());
+        session.checkpoint();
+        if (state.attempts >= FixTrial.LIMIT) { close(null); return; }
+        trial.rest();
+        notices.notify(NOTICE, notice());
+    });
+
+    private void listen() throws IOException {
+        int id = ++generation;
+        Executor receiver = command -> worker.post(() -> {
+            if (id == generation && !closed) command.run();
+        });
+        LocationRequest.Builder request = new LocationRequest.Builder(1000)
+                .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setMaxUpdateDelayMillis(0);
+        if (trial != null) request.setDurationMillis(FixTrial.WINDOW_MS);
+        gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, request.build(), receiver, location);
         boolean skyOk = false, navOk = false;
         try { skyOk = gps.registerGnssStatusCallback(receiver, sky); }
         catch (UnsupportedOperationException ignored) {}
         boolean full = false;
+        state.registered = false;
         try {
             GnssMeasurementRequest raw = new GnssMeasurementRequest.Builder()
-                    .setFullTracking(true).setIntervalMillis(1000).build();
-            full = state.registered = gps.registerGnssMeasurementsCallback(raw, receiver, measurements);
+                    .setFullTracking(trial == null).setIntervalMillis(1000).build();
+            state.registered = gps.registerGnssMeasurementsCallback(raw, receiver, measurements);
+            full = state.registered && trial == null;
         } catch (UnsupportedOperationException | IllegalArgumentException ignored) {}
-        if (!state.registered) {
+        if (!state.registered && trial == null) {
             try { state.registered = gps.registerGnssMeasurementsCallback(receiver, measurements); }
             catch (UnsupportedOperationException ignored) {}
         }
@@ -147,7 +211,6 @@ public final class Recorder extends Service {
                 .v("sky", skyOk).v("nav", navOk).toString());
         session.checkpoint();
         state.starting = false;
-        worker.postDelayed(heartbeat, 10000);
     }
 
     private Events.Row totals(String type) {
@@ -159,8 +222,7 @@ public final class Recorder extends Service {
     private final Runnable heartbeat = new Runnable() {
         @Override public void run() {
             write(() -> {
-                if (!notices.areNotificationsEnabled()
-                        || notices.getNotificationChannel(CHANNEL).getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                if (!notificationsOn()) {
                     close("Recording stopped. Enable recording notifications.");
                     return;
                 }
@@ -175,6 +237,10 @@ public final class Recorder extends Service {
     private final LocationListener location = new LocationListener() {
         @Override public void onLocationChanged(Location f) {
             write(() -> {
+                if (trial != null && !trial.fresh(f)) {
+                    session.line(Events.fixMeta("otherFix", f).toString());
+                    return;
+                }
                 session.line(Events.fix(f).toString());
                 state.fixes++;
                 state.fixAt = f.getElapsedRealtimeNanos() / 1000000;
@@ -230,10 +296,19 @@ public final class Recorder extends Service {
         }
     };
 
+    private void unlisten() {
+        ++generation;
+        try { gps.unregisterGnssMeasurementsCallback(measurements); } catch (RuntimeException ignored) {}
+        try { gps.unregisterGnssNavigationMessageCallback(nav); } catch (RuntimeException ignored) {}
+        try { gps.unregisterGnssStatusCallback(sky); } catch (RuntimeException ignored) {}
+        try { gps.removeUpdates(location); } catch (RuntimeException ignored) {}
+    }
+
     private void close(String error) {
         if (closed) return;
         state.stopping = closed = true;
         worker.removeCallbacks(heartbeat);
+        worker.removeCallbacks(endProbe);
         // Publish the file before any binder call that waits for receiver shutdown.
         if (session != null) {
             try {
@@ -248,10 +323,8 @@ public final class Recorder extends Service {
         }
         problem = error;
         state.finalized = true;
-        try { gps.unregisterGnssMeasurementsCallback(measurements); } catch (RuntimeException ignored) {}
-        try { gps.unregisterGnssNavigationMessageCallback(nav); } catch (RuntimeException ignored) {}
-        try { gps.unregisterGnssStatusCallback(sky); } catch (RuntimeException ignored) {}
-        try { gps.removeUpdates(location); } catch (RuntimeException ignored) {}
+        unlisten();
+        if (trial != null) trial.stop();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
         thread.quitSafely();

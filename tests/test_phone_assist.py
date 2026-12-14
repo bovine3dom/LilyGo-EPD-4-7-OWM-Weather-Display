@@ -3,7 +3,7 @@ import unittest
 
 from test_phone_gnss import CLOCK, GPS_EPOCH_MS, SIGNAL, WEEK_NS, slot
 from test_phone_lnav import message
-from phone_assist import Request, plan, replay
+from phone_assist import Request, plan, replay, trial
 
 
 # A synthetic observation one minute into the GPS week used by test_phone_lnav.
@@ -34,6 +34,39 @@ def raw(t):
 def run(rows, duration=15000):
     return replay(rows, set(range(T//1000, T//1000+60)),
                   [Request(T, T-60000, T+duration)], T-60000, T+60000)
+
+
+class Trial(unittest.TestCase):
+    def test_delivery_deadline_cache_age_and_gauge(self):
+        def start(ms, charge):
+            return dict(type='windowStart', requestNs=ms*10**6, interactive=False,
+                        chargeUah=charge, charging=False)
+
+        def stop(ms):
+            return dict(type='windowEnd', bootNs=(ms+15000)*10**6, charging=False)
+
+        header = dict(type='start', windowMs=15000)
+        data = [header, dict(fix(-30000), type='lastKnown'), start(60000, 3001000),
+                fix(-100), fix(1200, error=80), fix(10000), fix(12200, mock=True), stop(60000),
+                dict(fix(10000), type='lastKnown'), start(660000, 2996000),
+                fix(614950), stop(660000), start(1260000, 2990000), dict(type='stop')]
+        result = trial(data)
+        self.assertEqual(result['complete'], 2)
+        self.assertTrue(result['partial'])
+        self.assertTrue(result['closed'])
+        self.assertEqual(result['spacing_s']['median'], 600)
+        self.assertEqual(result['window_s']['median'], 15)
+        self.assertEqual(result['cache_100m_age_s'], dict(n=1, median=30, p95=30))
+        self.assertEqual(result['first_delivery_s_by_accuracy_m'][25], dict(n=1, median=10.1, p95=10.1))
+        self.assertEqual(result['first_delivery_s_by_accuracy_m'][100]['median'], 1.3)
+        self.assertEqual(result['whole_phone_delta_mah'], 5)
+        next(r for r in data if r['type'] == 'windowEnd')['charging'] = True
+        self.assertNotIn('whole_phone_delta_mah', trial(data))
+        self.assertFalse(trial(data[:-1]+[None])['closed'])
+        with self.assertRaises(ValueError):
+            trial([dict(type='start')])
+        with self.assertRaises(ValueError):
+            trial([header, start(1, 0), start(2, 0)])
 
 
 class Assist(unittest.TestCase):

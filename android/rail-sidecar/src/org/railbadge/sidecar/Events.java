@@ -34,11 +34,17 @@ final class Events {
                 .v("adrCapability", c.hasAccumulatedDeltaRange()).v("intervalMs", 1000);
     }
 
-    static Row fix(Location f) {
-        Row r = at("fix").v("utcMs", f.getTime()).v("elapsedNs", f.getElapsedRealtimeNanos())
-                .v("lat", f.getLatitude()).v("lon", f.getLongitude()).v("mock", f.isMock());
+    // A cached result can precede consent for this recording. Keep only timing and quality.
+    static Row fixMeta(String type, Location f) {
+        Row r = at(type).v("utcMs", f.getTime()).v("elapsedNs", f.getElapsedRealtimeNanos())
+                .v("mock", f.isMock());
         if (f.hasElapsedRealtimeUncertaintyNanos()) r.v("elapsedSigmaNs", f.getElapsedRealtimeUncertaintyNanos());
         if (f.hasAccuracy()) r.v("accuracyM", f.getAccuracy());
+        return r;
+    }
+
+    static Row fix(Location f) {
+        Row r = fixMeta("fix", f).v("lat", f.getLatitude()).v("lon", f.getLongitude());
         if (f.hasAltitude()) r.v("ellipsoidM", f.getAltitude());
         if (f.hasVerticalAccuracy()) r.v("verticalSigmaM", f.getVerticalAccuracyMeters());
         if (f.hasMslAltitude()) r.v("mslM", f.getMslAltitudeMeters());

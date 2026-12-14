@@ -20,9 +20,12 @@ final class Session {
     private Writer writer;
     private int chars;
 
-    Session(File dir, long now) throws IOException {
+    Session(File dir, long now) throws IOException { this(dir, now, false); }
+
+    Session(File dir, long now, boolean trial) throws IOException {
         if (dir.getUsableSpace() < FREE) throw new IOException("Storage low");
-        file = new File(dir, "rail-" + DATE.format(Instant.ofEpochMilli(now)) + EXT + ".part");
+        file = new File(dir, "rail-" + DATE.format(Instant.ofEpochMilli(now))
+                + (trial ? "-trial" : "") + EXT + ".part");
         if (!file.createNewFile()) throw new IOException("Session already exists");
         disk = new FileOutputStream(file);
     }

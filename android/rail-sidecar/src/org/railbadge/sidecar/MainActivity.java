@@ -26,9 +26,9 @@ public final class MainActivity extends Activity {
     private static final int LOCATION = 1, NOTICE = 2, EXPORT = 3;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout files;
-    private TextView subtitle, duration, signals, epochs, fixes, message, primary, mark;
+    private TextView subtitle, duration, signals, epochs, fixes, message, primary, mark, trial;
     private SkyPlot plot;
-    private boolean wasActive, starting;
+    private boolean wasActive, starting, trialRequested;
     private String selected;
     private static volatile boolean exporting;
     private final Runnable refresh = new Runnable() {
@@ -99,7 +99,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if (saved != null) selected = saved.getString("selected");
+        if (saved != null) {
+            selected = saved.getString("selected");
+            trialRequested = saved.getBoolean("trialRequested");
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
         scroll.setClipToPadding(false);
@@ -134,7 +137,7 @@ public final class MainActivity extends Activity {
         add(main, message, 14);
         LinearLayout controls = box(LinearLayout.HORIZONTAL);
         primary = action("Start recording", v -> {
-            if (Recorder.live == null) requestStart();
+            if (Recorder.live == null) { trialRequested = false; requestStart(); }
             else send(Recorder.STOP);
         });
         tint(primary, MINT, BG);
@@ -146,6 +149,15 @@ public final class MainActivity extends Activity {
         cell(controls, primary, 2, 0);
         cell(controls, mark, 1, 10);
         add(main, controls, 16);
+        trial = action("Test short GPS requests", v ->
+                new AlertDialog.Builder(this).setTitle("Test short GPS requests")
+                        .setMessage("Sample GPS for 15 seconds at a time, at least 10 minutes apart. "
+                                + "Save new fixes, raw signals, the age of the last fix and battery readings "
+                                + "on this phone. The test stops after 72 samples. You can stop it earlier.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Start test", (d, i) -> { trialRequested = true; requestStart(); })
+                        .show());
+        add(main, trial, 10);
         add(main, text("Recordings", 20, WHITE, true), 26);
         files = box(LinearLayout.VERTICAL);
         add(main, files, 4);
@@ -164,6 +176,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("selected", selected);
+        out.putBoolean("trialRequested", trialRequested);
     }
 
     private boolean allowed(String permission) {
@@ -195,13 +208,13 @@ public final class MainActivity extends Activity {
         }
         starting = true;
         render();
-        send(Recorder.START);
+        send(trialRequested ? Recorder.TEST : Recorder.START);
         ui.postDelayed(() -> { starting = false; if (!isDestroyed()) render(); }, 1800);
     }
     private void send(String action) {
         Intent command = new Intent(this, Recorder.class).setAction(action);
         try {
-            if (action.equals(Recorder.START)) startForegroundService(command);
+            if (action.equals(Recorder.START) || action.equals(Recorder.TEST)) startForegroundService(command);
             else startService(command);
         } catch (RuntimeException e) {
             Recorder.problem = "Open Rail Sidecar and try again.";
@@ -237,6 +250,7 @@ public final class MainActivity extends Activity {
             tint(primary, wasActive ? RED : MINT, BG);
             listSessions();
         }
+        trial.setVisibility(s == null && !closing && !starting ? View.VISIBLE : View.GONE);
         mark.setVisibility(s == null ? View.GONE : View.VISIBLE);
         primary.setEnabled(!starting && !closing && (s == null || !s.stopping));
         mark.setEnabled(s != null && !s.stopping && !s.starting);
@@ -260,6 +274,17 @@ public final class MainActivity extends Activity {
         epochs.setText(String.valueOf(s.freshEpochs));
         fixes.setText(String.valueOf(s.fixes));
         plot.show(s.skyAt != 0 && now - s.skyAt <= 5000 ? s.sky : null, true);
+        if (s.trial) {
+            boolean resting = s.nextAt != 0;
+            subtitle.setText("GPS test  ·  " + (s.starting ? "Starting…" : resting ? "Resting" : "Sampling for 15 s"));
+            message.setTextColor(SOFT);
+            long left = Math.max(0, (s.nextAt - now + 999)/1000);
+            message.setText(s.useful + " of " + s.attempts + " rated 100 m or better"
+                    + (resting ? left == 0 ? "\nWaiting for Android" : "\nNext sample in " + hms(left) + " or later"
+                               : "\nLock the screen to test background reception."));
+            if (resting) { signals.setText("—"); plot.show(null, false); }
+            return;
+        }
         subtitle.setText(!s.enabled ? "Location switched off" : s.starting ? "Starting receiver…"
                 : "Recording  ·  " + (fix ? "GPS fix" : "Waiting for GPS"));
         message.setTextColor(raw && !s.stalled(now) ? MINT : WARM);
@@ -290,6 +315,7 @@ public final class MainActivity extends Activity {
                 seconds = Math.max(0, (file.lastModified() - then.toEpochMilli()) / 1000);
             } catch (RuntimeException ignored) {}
             LinearLayout row = box(LinearLayout.HORIZONTAL), info = box(LinearLayout.VERTICAL);
+            if (name.contains("-trial.")) title = "GPS test  ·  " + title;
             add(info, text(title, 16, WHITE, true), 0);
             boolean partial = name.endsWith(".part");
             add(info, text((partial ? "Interrupted  ·  " : "") + hms(seconds) + "  ·  "

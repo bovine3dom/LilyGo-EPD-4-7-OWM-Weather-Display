@@ -177,22 +177,91 @@ def evaluate(gaps, pairs, geometry, start, fix):
                 pair_windows_without_fix=fallback)
 
 
+def trial(rows):
+    """Measure actual request windows on the phone's elapsed clock, including sleep."""
+    it = iter(rows)
+    header = next(it, None)
+    if not header or header.get('type') != 'start' or not header.get('windowMs'):
+        raise ValueError('supply a short GPS test recording')
+    width = header['windowMs'] * 10**6
+    current = cached = None
+    samples = []
+    closed = False
+    for row in it:
+        if not row:
+            continue
+        kind = row['type']
+        if closed or kind == 'start':
+            raise ValueError('supply one recording')
+        if kind == 'stop':
+            closed = True
+        elif kind == 'lastKnown':
+            cached = row
+        elif kind == 'windowStart':
+            t = row['requestNs']
+            if current or (samples and t <= samples[-1]['end']):
+                raise ValueError('overlapping GPS samples')
+            current = dict(start=t, charge=row.get('chargeUah'), charging=row['charging'],
+                           interactive=row['interactive'], first={}, cache=None)
+            # Omit the previous probe's own fix. Only age and accuracy are needed.
+            if cached and not cached['mock'] and 0 < cached.get('accuracyM', 0) <= 100:
+                age = t - cached['elapsedNs']
+                if 0 <= age <= 600 * 10**9 and (not samples or cached['elapsedNs'] > samples[-1]['end']):
+                    current['cache'] = age / 1e9
+            cached = None
+        elif current and kind == 'fix' and not row['mock']:
+            # Charge for callback latency, including time queued on the phone.
+            t = current['start']
+            if t <= row['elapsedNs'] <= row['bootNs'] < t + width:
+                for limit in (25, 100, 1000):
+                    if 0 < row.get('accuracyM', 0) <= limit:
+                        current['first'].setdefault(limit, (row['bootNs']-t)/1e9)
+        elif kind == 'windowEnd':
+            if not current or row['bootNs'] < current['start']:
+                raise ValueError('unpaired GPS sample')
+            current['end'] = row['bootNs']
+            current['charging'] |= row['charging']
+            samples.append(current)
+            current = None
+    intervals = [(b['start']-a['start'])/1e9 for a, b in zip(samples, samples[1:])]
+    result = dict(closed=closed, complete=len(samples), partial=current is not None,
+                  starts_screen_off=sum(not r['interactive'] for r in samples),
+                  spacing_s=stats(intervals),
+                  window_s=stats([(r['end']-r['start'])/1e9 for r in samples]),
+                  cache_100m_age_s=stats([r['cache'] for r in samples if r['cache'] is not None]),
+                  first_delivery_s_by_accuracy_m={
+                      n: stats([r['first'][n] for r in samples if n in r['first']])
+                      for n in (25, 100, 1000)})
+    if len(samples) >= 2 and all(r['charge'] is not None and not r['charging'] for r in samples):
+        result['whole_phone_delta_mah'] = round((samples[0]['charge']-samples[-1]['charge'])/1000, 3)
+        result['gauge_interval_s'] = round(sum(intervals), 2)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phone', type=Path)
-    parser.add_argument('--ride', type=Path, action='append', required=True)
-    parser.add_argument('--window-utc', nargs=2, type=instant, required=True, metavar=('START', 'END'))
+    parser.add_argument('--trial', action='store_true', help='read an actual short GPS test')
+    parser.add_argument('--ride', type=Path, action='append')
+    parser.add_argument('--window-utc', nargs=2, type=instant, metavar=('START', 'END'))
     parser.add_argument('--spacing-s', type=int, default=600)
     parser.add_argument('--duration-s', type=int, default=15)
     args = parser.parse_args()
-    start, end = args.window_utc
-    if not (start < end and 10 < args.duration_s <= args.spacing_s):
-        parser.error('specify an increasing time window and 10 < duration <= spacing')
+    if args.trial and (args.ride or args.window_utc):
+        parser.error('use --trial with one short GPS test recording')
+    if not args.trial and not (args.ride and args.window_utc):
+        parser.error('supply --trial or both --ride and --window-utc')
     try:
-        gaps, requests = plan(badge_sessions(args.ride), start, end,
-                              spacing_s=args.spacing_s, duration_s=args.duration_s)
         with args.phone.open('rb') as f:
-            result = replay(checkpoints(f), gaps, requests, start, end)
+            if args.trial:
+                result = trial(checkpoints(f))
+            else:
+                start, end = args.window_utc
+                if not (start < end and 10 < args.duration_s <= args.spacing_s):
+                    parser.error('specify an increasing time window and 10 < duration <= spacing')
+                gaps, requests = plan(badge_sessions(args.ride), start, end,
+                                      spacing_s=args.spacing_s, duration_s=args.duration_s)
+                result = replay(checkpoints(f), gaps, requests, start, end)
         print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, KeyError, TypeError, ValueError, zlib.error) as error:
         parser.exit(1, f'{error}\n')
