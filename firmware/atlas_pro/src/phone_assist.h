@@ -8,7 +8,14 @@
 namespace badge::phone {
 // Each transfer fits a default ATT MTU. The request id belongs to one radio window.
 enum Kind : uint8_t {Pair=0, Sync=1, Locate=2};
-enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Located, ClockOnly, Received};
+enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Located, ClockOnly, SearchingGPS, Miss, Coarse, Limited, Reserve, Disabled, Unavailable, Stale, Local, Received};
+// Manual requests announce the longer window and support detailed outcomes.
+// A 1.3 phone clamps the duration to 15 s and returns the original clock frame.
+enum Reason : uint8_t {None, NoFix, Wide, Budget, LowBattery, GPSOff, Fault, TooOld};
+inline Screen outcome(Reason reason){
+    constexpr Screen pages[]={ClockOnly,Miss,Coarse,Limited,Reserve,Disabled,Unavailable,Stale};
+    return pages[reason];
+}
 inline uint32_t zoneKey(const char* label){
     uint32_t key=2166136261u;
     while(*label){key^=uint8_t(*label++);key*=16777619u;}
@@ -17,9 +24,16 @@ inline uint32_t zoneKey(const char* label){
 inline uint16_t u16(const uint8_t* b){return b[0]|uint16_t(b[1])<<8;}
 inline uint32_t u32(const uint8_t* b){return u16(b)|uint32_t(u16(b+2))<<16;}
 struct Request {
-    Kind kind=Pair;uint32_t id=0;
+    Kind kind=Pair;uint32_t id=0;bool manual=false;
+    uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
+        if(kind==Pair)return 100000;
+        if(!manual)return kind==Sync?30000:connected?36000:12000;
+        // Allow for discovery on a locked phone before its GPS starts.
+        if(!readAt || int32_t(now-readAt)<0)return 40000;
+        return std::min(95000u,uint32_t(readAt-start)+55000u);
+    }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind;out[2]=kind==Locate?15:0;out[3]=25;
+        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=25;
         for(int i=0;i<4;i++)out[4+i]=uint8_t(id>>(8*i));
     }
 };
@@ -28,13 +42,19 @@ struct Reply {
     int32_t lat=0,lon=0;
     uint16_t speed=65535,radius=0,age=0;
     uint8_t bearing=255;
+    Reason reason=None;uint16_t detail=0;
     bool complete=false;
     // The clock is sampled just before transmission. An optional fix has its
     // own elapsed age relative to this time. Never date a cached fix as new.
     bool take(Request req,const uint8_t* p,unsigned n,uint32_t now){
         if(complete || n<5 || u32(p+1)!=req.id)return false;
-        if(!utcMs && n==15 && (p[0]==0x10 || (req.kind==Locate && p[0]==0x11))){
+        bool report=req.manual && req.kind==Locate && n==18 && p[0]==0x10;
+        if(!utcMs && (report || (n==15 && (p[0]==0x10 || (req.kind==Locate && p[0]==0x11))))){
             if(!PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
+            if(report){
+                if(!p[15] || p[15]>TooOld || (p[15]==Budget && u16(p+16)>=1440))return false;
+                reason=Reason(p[15]);detail=u16(p+16);
+            }
             utcMs=1000LL*u32(p+5)+u16(p+9);zone=u32(p+11);at=now;
             complete=p[0]==0x10;return true;
         }

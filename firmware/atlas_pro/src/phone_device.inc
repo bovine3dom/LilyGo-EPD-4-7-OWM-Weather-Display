@@ -20,7 +20,7 @@ bool save(unsigned pref){
 }
 void launch(Kind kind){
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
-       !radio::start(kind)){
+       !radio::start(kind,false,kind==Locate && view==View::Phone)){
         if(kind==Locate)planner.result(false);
         state(Error);return;
     }
@@ -72,8 +72,12 @@ void receive(const Reply& r,uint32_t now){
         rtc::update(now);
     }
     bool useful=sdOnly && r.usable(now,hasFix,lastFix);
-    Serial.printf("PHONE reply radius=%u age_ms=%u accepted=%d\n",unsigned(r.radius),r.age+now-r.at,useful);
-    if(radio::request.kind==Locate)state(useful?Located:ClockOnly);
+    Serial.printf("PHONE reply radius=%u age_ms=%u accepted=%d reason=%u detail=%u\n",
+                  unsigned(r.radius),r.age+now-r.at,useful,unsigned(r.reason),unsigned(r.detail));
+    if(radio::request.kind==Locate){
+        if(!r.radius)state(outcome(r.reason),r.detail);
+        else state(useful?Located:r.usable(now,false,0)?Local:Stale);
+    }
     if(!useful)return;
     int64_t stamp=r.utcMs-r.age;
     badge::NavFix f;
@@ -103,7 +107,9 @@ void tick(uint32_t now){
         }
         bool complete=radio::done;
         if(complete && !replyAt)replyAt=now;
-        uint32_t budget=radio::request.kind==Pair?100000:automatic?(radio::connected?36000:12000):30000;
+        uint32_t readAt=radio::requestedAt;
+        if(readAt && radio::request.manual && !complete)state(SearchingGPS);
+        uint32_t budget=radio::request.timeout(now,radio::started,readAt,radio::connected);
         bool expired=now-radio::started>=budget;
         if(!expired && !radio::failed && !radio::gone && (!complete || now-replyAt<800))return;
         auto kind=radio::request.kind;

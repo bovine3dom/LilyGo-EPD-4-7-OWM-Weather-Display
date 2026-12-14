@@ -14,6 +14,18 @@ static void link(){
     assert(!r.take(q,f,19,1100) && !r.take(q,f,20,6001));
     assert(r.take(q,f,20,1180) && r.complete && r.lon==-1 && r.age==257 && !r.take(q,f,20,1181));
     assert(r.usable(1550,false,0) && !r.usable(1550,true,900) && !r.usable(6100,false,0));
+    Request manual{Locate,q.id,true};manual.bytes(b);assert(b[2]==45);
+    assert(manual.timeout(25000,0,0,false)==40000);
+    assert(manual.timeout(39000,0,38900,true)==93900);
+    assert(q.timeout(10000,0,0,false)==12000 && q.timeout(18000,0,11000,true)==36000);
+    uint8_t report[18]{};memcpy(report,c,sizeof c);report[0]=16;report[15]=Budget;
+    report[16]=0xa0;report[17]=5;Reply missed;
+    assert(!missed.take(manual,report,18,100)); // 24:00
+    --report[16];assert(!missed.take(q,report,18,100));
+    assert(missed.take(manual,report,18,100) && missed.complete && missed.detail==1439);
+    assert(outcome(missed.reason)==Limited && !missed.usable(100,false,0));
+    Reply legacy;assert(legacy.take(manual,report,15,100) && legacy.complete && legacy.reason==None);
+    Reply invalid;report[15]=255;assert(!invalid.take(manual,report,18,100));
     Planner p;assert(!p.due(50000,50000,true,false) && p.due(60000,60000,true,false));
     assert(!p.due(70000,70000,false,false) && p.due(70000,70000,false,true));
     p.start(UINT32_MAX-200000);p.result(false);

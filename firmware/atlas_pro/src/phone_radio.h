@@ -23,6 +23,7 @@ static std::atomic<bool> confirmed{false},bonded{false},gone{false},removed{fals
 static std::atomic<int> number{-1},authReport{-1};
 static bool active=false;
 static uint32_t started;
+static std::atomic<uint32_t> requestedAt{0};
 inline void check(esp_err_t err){if(err!=ESP_OK)failed=true;}
 inline void gap(esp_gap_ble_cb_event_t event,esp_ble_gap_cb_param_t* p){
     if(event==ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT){advertising=false;return;}
@@ -105,7 +106,7 @@ inline void gatt(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
         bool ok=connected && r.conn_id==connection && r.handle==handle && !r.offset && !failed &&
                 (request.kind!=Pair || bonded);
         esp_gatt_rsp_t rsp{};rsp.attr_value.handle=r.handle;
-        if(ok){rsp.attr_value.len=8;request.bytes(rsp.attr_value.value);}
+        if(ok){rsp.attr_value.len=8;request.bytes(rsp.attr_value.value);if(!requestedAt)requestedAt=millis();}
         check(esp_ble_gatts_send_response(iface,r.conn_id,r.trans_id,ok?ESP_GATT_OK:ESP_GATT_INSUF_AUTHORIZATION,&rsp));break;
     }
     case ESP_GATTS_WRITE_EVT:{
@@ -137,9 +138,9 @@ inline void stop(){
     active=false;
     Serial.printf("PHONE radio off ms=%u heap=%u controller=%d\n",millis()-started,ESP.getFreeHeap(),int(esp_bt_controller_get_status()));
 }
-inline bool start(Kind kind,bool forget=false){
+inline bool start(Kind kind,bool forget=false,bool manual=false){
     if(active || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
-    active=true;started=millis();request={kind,esp_random()};reply={};number=-1;authReport=-1;
+    active=true;started=millis();request={kind,esp_random(),manual};requestedAt=0;reply={};number=-1;authReport=-1;
     closing=false;connected=false;advertising=false;failed=false;done=false;
     confirmed=false;bonded=false;gone=false;removed=false;
     esp_bt_controller_config_t cfg=BT_CONTROLLER_INIT_CONFIG_DEFAULT();

@@ -475,6 +475,11 @@ int main(int argc,char** argv){
         if(i==phone::Compare)c.save(folder,"pair");
     }
     panel.enabled=panel.linked=true;panel.paint(c);c.save(folder,"linked");
+    for(auto page:{phone::Miss,phone::Limited,phone::Coarse,phone::SearchingGPS}){
+        panel.change(page,page==phone::Miss?45:page==phone::Limited?1439:65535);panel.paint(c);
+        if(page==phone::Limited){assert(c.says("Try again at 23:59 (phone time)."));c.save(folder,"limit");}
+        if(page==phone::Miss)c.save(folder,"gps-miss");
+    }
     assert(hit(View::Phone,451,495,0,panel.edition).tap==Tap::PhoneAuto);
     assert(hit(View::Phone,451,350,0,panel.edition).tap==Tap::PhoneFix);
     drawMenu(c,Choice::Evidence);assert(c.says("Position evidence"));c.save(folder,"position-menu");
