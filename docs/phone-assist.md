@@ -234,19 +234,69 @@ python3 tools/ridebook/phone_assist.py /private/rail-trip.jsonl.gz \
     --spacing-s 600 --duration-s 15
 ```
 
+### Select an orbit refresh opportunity
+
+Add `--compare-refresh` to the command above. Run both train intervals separately.
+The replay keeps the original 34 requests and the 15 s deadline for each position.
+An extra minute can supply broadcasts for later measurements. A later message can only help later observations.
+Each simulated receiver start needs six seconds before it can have a complete subframe.
+
+The 13 December train recording supplied 407 complete one-minute blocks.
+The test started a fresh GPS L1 decoder for each block.
+The first 15 seconds gave this indication of reception:
+
+| Satellites with a parity-checked navigation message | Blocks | Complete orbit data for 2+ satellites by 60 s | Complete orbit data for 4+ satellites by 60 s |
+| --- | ---: | ---: | ---: |
+| 0–1 | 328 | 6 (1.8%) | 0 |
+| 2 or more | 79 | 39 (49%) | 14 |
+
+All five subframe types can indicate reception. Subframes 1–3 supply the orbit and clock.
+The phone was tracking continuously. The test measures opportunities in this recording.
+A real start from sleep can take longer. Nearby blocks share reception conditions.
+
+The replay also added a minute every two hours. It tested 120 start times across the first two hours.
+The starts cover each second of the 30-second broadcast cycle.
+In both train intervals the median number of short requests with a usable pair was zero.
+The simple rule to extend a short request after two early broadcasts triggered once in 34 requests.
+It supplied zero additional pairs. The badge usually needed help when reception was already poor.
+In contrast, 23 of the 34 short requests included an Android position rated 100 m or better.
+A position from Android can help even when the app has an empty orbit cache.
+
+Try an initial collection when the rider starts Assist outdoors. Collect broadcasts during useful requests.
+Extend to one minute when the cache needs coverage and the first 15 seconds show reception from at least two satellites.
+Check the fit interval and satellite identity for each orbit. Stop early when the desired satellites have complete messages.
+Charge the whole collection to the same rolling GPS budget. Test the live trigger with the screen locked.
+[Full tracking](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder) costs extra power.
+Measure how often it improves broadcast collection before using it as the default.
+
 ## Proposed offline link
 
-1. Start **Assist** on the phone while the app is visible. Keep a location and connected-device [foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types) with a stop control.
-2. Pair once with the badge. Check the pairing code on both displays. Store the peer key in protected app storage. Permit a request only on an authenticated, encrypted link. Check the ride session, request number and energy budget before starting GPS.
-3. While armed, let the phone send a short [low-frequency BLE advertisement](https://developer.android.com/reference/android/bluetooth/le/AdvertisingSetParameters#INTERVAL_HIGH) about once per second. Use a random session identifier. Keep the name, position and service details private. Check [advertiser support](https://developer.android.com/reference/android/bluetooth/BluetoothAdapter#isMultipleAdvertisementSupported()) on the Pixel. Request [Nearby devices](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) access when the user selects Assist.
-4. At a useful observation deadline, let the badge scan for up to three seconds. Connect to the [phone's GATT server](https://developer.android.com/reference/android/bluetooth/BluetoothManager) and ask for evidence since the most recent accepted epoch. Give the phone the time budget and desired accuracy. Use the existing [endurance planner](endurance.md) for the sky, stop and uncertainty inputs. Keep each display deadline independent of GPS and Bluetooth.
+1. Pair once. Use the [Android companion device chooser](https://developer.android.com/develop/connectivity/bluetooth/companion-device-pairing)
+   for discovery and a separate [Bluetooth bond](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#createBond()) for security.
+   Compare the digits on both displays and confirm on both devices. Require authenticated encryption and the saved peer.
+   Allow either user interface to forget the pairing.
+2. Start **Assist** on the phone [while the app is visible](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start).
+   Keep a location and connected-device [foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types)
+   with a stop control. Request [Nearby devices](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) access for this feature.
+3. Let the badge advertise its GATT service briefly when it needs an observation.
+   Use [filtered discovery](https://developer.android.com/develop/connectivity/bluetooth/ble/background) on the phone.
+   Keep the position and train private. First test an authenticated request and acknowledgement with both GPS receivers idle.
+   Measure discovery time, missed requests and charge on both devices.
+4. After connection, check the ride session and request number. Ask for evidence since the most recent accepted epoch.
+   Give the phone the time budget and desired accuracy. Keep display work independent of GPS and Bluetooth.
 5. Return useful [cached positions](https://developer.android.com/reference/android/location/LocationManager#getLastKnownLocation(java.lang.String)) first. Use a small history of [passive observations](https://developer.android.com/reference/android/location/LocationManager#PASSIVE_PROVIDER) if the test shows a benefit. Distinguish GPS, network and fused providers. Keep earlier observations out of the measured dwell counter.
 6. If the badge still needs evidence, request GPS for up to 15 seconds. Release early on a useful observation. Apply the limit on the phone even after a disconnect. Stop the radio on the badge after a reply or timeout. Ordinary [ESP32-S3 light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html) can then resume.
 7. On a miss, lengthen the retry interval. Stop automatic requests when the phone is unavailable or either device needs its battery reserve. The badge continues its normal offline estimate.
 
-Treat phone assistance and local reception as alternatives at the same deadline.
-After a weak local search, try the phone cache before another long local search.
-Keep the badge receiver off during that request. If the cache is stale, allow 15 seconds for the phone.
+Use one observation planner for all maps. The phone enforces the same battery budget across mode changes.
+
+- On the ordinary maps, keep live badge GPS and smooth local prediction. Ask for help when the distribution
+  spans an important choice, such as a junction or a departure, or grows too wide for the view.
+  A recent fix can still leave two routes. An old fix can still constrain a train in a long tunnel.
+- On the [Endurance map](endurance.md), use a phone request in place of a local search when recent local reception was poor.
+  Leave the badge receiver off during that request. Use the local planner alone when the phone is unavailable.
+
+If the cache is stale, allow 15 seconds for the phone.
 The [indoor trial](#indoor-test-14-december-2026) found its first usable pairs after 11–14 seconds.
 Send the best available evidence once. Use the resulting position spread to schedule the next search.
 If the phone is absent, apply the local retry policy and increase the delay between Bluetooth searches.
@@ -259,8 +309,18 @@ A weak badge signal alone can occur beside a window with good phone reception.
 The [badge battery test](field-power.md#overnight-results-11-december-2026) measured an extra 292 mW during continuous BLE scanning.
 At that rate six three-second searches add about 1.46 mW averaged over an hour.
 Measure controller startup, the connected interval and the extra time awake separately.
-Compare the phone advertiser with the reverse arrangement: a [filtered low-power phone scan](https://developer.android.com/reference/android/bluetooth/le/BluetoothLeScanner) and a badge advertisement only on demand.
+Compare the badge advertiser with the reverse arrangement: a [low-frequency phone advertisement](https://developer.android.com/reference/android/bluetooth/le/AdvertisingSetParameters#INTERVAL_HIGH) and a short badge scan on demand.
 Measure both devices with the screen locked, the phone absent and the phone in a bag.
+
+### Check the badge flash budget
+
+A link test on source `508210e` retained the ESP32-S3 Bluedroid host, [GAP pairing functions](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/bluetooth/esp_gap_ble.html)
+and the GATT server entry points. The existing profile build with all caches exceeded the 6,553,600-byte slot by 88,877 bytes.
+A second link test omitted only the optional `KIX1` station grid. The image used 6,283,264 bytes and left 270,336 bytes.
+The [keyboard](../firmware/atlas_pro/src/card_keyboard.h) can build the 359,600-byte grid in PSRAM from the ranked names on first use.
+Measure the first keyboard load and free internal RAM with Bluetooth active.
+Both tests measure link size. The installed endurance image keeps the full cache.
+The VM has the link script and both cache choices in `~/.cache/lily-field-atlas/orbit-budget/` and `~/.cache/lily-field-atlas/fixlab14/`.
 
 ### Apply a late observation once
 
