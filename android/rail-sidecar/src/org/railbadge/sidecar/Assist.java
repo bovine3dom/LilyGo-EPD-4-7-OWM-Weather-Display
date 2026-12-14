@@ -35,7 +35,7 @@ public final class Assist extends Service {
     private int boot, reason, detail, bestRadius;
     private String deliveryStatus;
     private boolean stale, cachedBest, replied;
-    private long searchStart, searchEnd;
+    private long searchStart, searchEnd, firstFixNs;
     private PowerManager.WakeLock wake;
     private AssistPacket request;
     private byte[] second;
@@ -214,7 +214,7 @@ public final class Assist extends Service {
                 reason = detail = 0;
                 Recorder.link(event("assistRequest").v("manual", request.manual)
                         .v("windowMs", request.duration).v("targetM", request.target)
-                        .v("extended", request.extended).v("rawLink", request.raw).v("orbits", request.orbits));
+                        .v("extended", request.extended).v("rawLink", request.raw).v("orbits", request.orbits).v("seed", request.seed));
             }
             if (request.kind == AssistPacket.POSITION) locate();
             else respond(null);
@@ -289,7 +289,7 @@ public final class Assist extends Service {
             return;
         }
         // Keep the original manual search if its budget exceeds the probe.
-        window = budget.duration;
+        window = request.seed ? AssistPacket.SLOT : budget.duration;
         main.removeCallbacks(endGPS);
         long left = window - (SystemClock.elapsedRealtime() - listeningAt);
         if (left <= 0 || provisional) respond(best);
@@ -305,7 +305,8 @@ public final class Assist extends Service {
         byte[] clock = request.clock(best.getTime()+age, TimeZone.getDefault().getID(), true);
         clock[0] = 0x27;pos[0] = 0x28;
         provisional = true;
-        Recorder.link(event("assistEarly").v("fixNs", best.getElapsedRealtimeNanos()));
+        firstFixNs = best.getElapsedRealtimeNanos();
+        Recorder.link(event("assistEarly").v("fixNs", best.getElapsedRealtimeNanos()).v("utcMs", best.getTime()+age));
         signals.priority(clock, pos);
     }
     private void locate() {
@@ -326,10 +327,14 @@ public final class Assist extends Service {
             }
             if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
             if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
-            if (!reserveGPS()) { respond(best);return; }
+            if (request.seed) {
+                if (!candidate) { respond(null);return; }
+                boot = currentBoot;
+            } else if (!reserveGPS()) { respond(best);return; }
             // Reserve before opening GNSS. A crash consumes the full allowance.
             offered = candidate && store.edit().putInt("orbitBoot", boot)
                     .putLong("orbitUntil", SystemClock.elapsedRealtime()+AssistPacket.COLLECT+3600000L).commit();
+            if (request.seed && !offered) { respond(null);return; }
             window = offered ? AssistPacket.COLLECT : budget.duration;
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, window + 7000L);
@@ -349,9 +354,10 @@ public final class Assist extends Service {
                         }
                         return;
                     }
-                    // One observation per correlated burst. A weak first callback
-                    // remains a fallback until the search ends, at its own epoch.
-                    if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()) {
+                    // Keep the best fix after a provisional delivery. An earlier
+                    // fix remains available if no further observations arrive.
+                    if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()
+                            || (provisional && best.getElapsedRealtimeNanos() == firstFixNs)) {
                         best = fix;cachedBest = false;
                     }
                     if (best.getAccuracy() <= request.target || !request.extended) early();
@@ -370,8 +376,8 @@ public final class Assist extends Service {
             Recorder.beginBurst(request.id, listeningAt + window);
             ++windows;
             reason = AssistPacket.NO_FIX;
-            detail = budget.duration / 1000;
-            update("Looking for a fix · up to " + detail + " s");
+            detail = request.seed ? AssistPacket.SLOT / 1000 : budget.duration / 1000;
+            update(request.seed ? "Checking satellite reception" : "Looking for a fix · up to " + detail + " s");
             main.postDelayed(endGPS, window);
             if (offered) {
                 main.postDelayed(probe, AssistPacket.SLOT);
@@ -389,7 +395,7 @@ public final class Assist extends Service {
             Recorder.endBurst();
             long used = searchEnd / 1000000 - listeningAt;
             gpsMs += used;
-            if (offered && !collected && used <= budget.duration + 1000L)
+            if (offered && !collected && budget != null && used <= budget.duration + 1000L)
                 prefs(this).edit().remove("orbitUntil").apply();
             if (reason == AssistPacket.NO_FIX) detail = (int)((used+500)/1000);
             // Keep the original reservation on a crash, error or incomplete write.

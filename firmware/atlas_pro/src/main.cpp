@@ -451,7 +451,7 @@ namespace assist {
 badge::phone::Panel panel;
 void restore();
 void open();
-void launch(badge::phone::Kind);
+void launch(badge::phone::Kind,bool seed=false);
 void button(badge::Target);
 }
 void toggleReplay(uint32_t now);

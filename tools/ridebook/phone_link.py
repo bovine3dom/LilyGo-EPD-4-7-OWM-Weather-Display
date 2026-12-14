@@ -10,6 +10,7 @@ class AssistLog:
         self.active = None
         self.sent = set()
         self.replies = {}
+        self.early = {}
         self.requests_only = False
 
     def observe(self, row):
@@ -17,10 +18,15 @@ class AssistLog:
         if kind == 'start':
             self.requests_only = bool(row.get('requestsOnly'))
         elif kind == 'assistRequest':
-            self.counts['position_requests' if row['kind'] == 2 else 'clock_requests'] += 1
+            if row.get('seed'):
+                self.counts['orbit_requests'] += 1
+            else:
+                self.counts['position_requests' if row['kind'] == 2 else 'clock_requests'] += 1
         elif kind == 'assistEarly':
             self.sent.add(row['fixNs'])
             self.counts['early_positions'] += 1
+            if 'utcMs' in row:
+                self.early[row['id']] = row['utcMs']
         elif kind == 'assistCollect':
             self.counts['orbit_extensions'] += 1
         elif kind == 'assistReply':
@@ -83,15 +89,33 @@ class AssistLog:
     def deliveries(self, rows):
         # Type 19 keeps the measurement time. The clock frame, produced
         # at delivery, can refer to an earlier cached observation.
-        delivered, accepted = set(), set()
+        delivered, accepted, signals = set(), set(), {}
         for r in rows:
             if r is None or r.kind != 19 or r.receiver_tod_ms not in self.replies:
                 continue
             ident = r.receiver_tod_ms
-            age = self.replies[ident] - (r.utc * 1000 + r.measured_chain_or_unused_m)
+            # The first fix can precede the end-of-window clock reply.
+            end = self.replies[ident]
+            if r.flags & 128:
+                end = self.early.get(ident, end)
+            age = end - (r.utc * 1000 + r.measured_chain_or_unused_m)
             if not 0 <= age <= r.age_ms:
                 continue
+            if r.flags & 32:
+                signals[ident] = r
             delivered.add(ident)
             if r.flags & 16:
                 accepted.add(ident)
-        return dict(delivered=len(delivered), positions_forwarded=len(accepted))
+        result = dict(delivered=len(delivered), positions_forwarded=len(accepted))
+        if signals:
+            result.update(signal_windows=len(signals),
+                          subframes=sum(r.measured_dmps for r in signals.values()),
+                          orbit_peak=max(r.scheduled_dmps for r in signals.values()),
+                          code_epochs=sum(r.predicted_dmps for r in signals.values()),
+                          matched_epochs=sum(r.course_deg for r in signals.values()),
+                          applied_epochs=sum(r.delay_s for r in signals.values()),
+                          sky_reports=sum(r.spread_m for r in signals.values()),
+                          shadow_updates=sum(r.run for r in signals.values()),
+                          queue_losses=sum(r.date for r in signals.values()),
+                          peak_vote_us=max(r.station for r in signals.values()))
+        return result

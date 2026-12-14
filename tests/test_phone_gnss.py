@@ -110,6 +110,23 @@ class PhoneForecast(unittest.TestCase):
         self.assertTrue(commands(ride, self.fixes(31000), [], StringIO()))
         self.assertFalse(list(simultaneous(slot(31, 1, flags=64, sigma_m=10), 1, fixes, [])))
 
+    def test_signal_delivery_and_early_position_are_one_exchange(self):
+        link = AssistLog()
+        link.observe(dict(type='assistRequest', kind=2, seed=True, bootNs=0))
+        link.observe(dict(type='assistEarly', id=12, utcMs=5000100, fixNs=8000000, bootNs=1))
+        link.observe(dict(type='assistCollect', id=12, bootNs=2))
+        link.observe(dict(type='assistReply', id=12, kind=2, utcMs=5059000, bootNs=3,
+                          writes=310, skipped=2))
+        early = slot(5000, 19, flags=128|64|26, receiver_tod_ms=12, age_ms=200)
+        final = slot(5059, 19, flags=32|64|2, receiver_tod_ms=12, age_ms=100,
+                     measured_dmps=14, scheduled_dmps=3, predicted_dmps=12,
+                     course_deg=7, delay_s=6, spread_m=4, run=2, station=5000)
+        got = link.deliveries(slots(early + final))
+        self.assertEqual((got['positions_forwarded'], got['delivered'], got['signal_windows']), (1, 1, 1))
+        self.assertEqual((got['matched_epochs'], got['applied_epochs'], got['shadow_updates']), (7, 6, 2))
+        self.assertEqual((link.counts['orbit_requests'], link.counts['signal_frames']), (1, 310))
+        self.assertIn(8000000, link.sent)
+
     def test_separate_epochs(self):
         # The badge misses the next minute after its second fix. An
         # overlapping synthetic mask must leave the real gap available.

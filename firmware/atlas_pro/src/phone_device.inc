@@ -80,7 +80,8 @@ struct Assistance {
             if(!final && millis()-s.e.at<1500)return;
             ++cursor;
             auto same=[&](const Reply& r){return r.complete && r.radius &&
-                std::llabs(s.e.utcMs-(r.utcMs-r.age))<750;};
+                (std::llabs(s.e.utcMs-(r.utcMs-r.age))<750 ||
+                 std::abs(int32_t(s.e.at-(r.at-r.age)))<750);};
             if(s.used || same(early) || (final && same(radio::reply)))continue;
             if(!fusion.panel.prepare(s.e,stream.nav))continue;
             s.used=true;++pairs;
@@ -103,7 +104,8 @@ struct Assistance {
     }
 };
 static badge::MapBuf<Assistance> aid;
-static uint32_t lastCheck=0,replyAt=0;
+static uint32_t lastCheck=0,replyAt=0,probeAt=0;
+static bool probed=false;
 static bool advertised=false,automatic=false;
 void state(Screen next,unsigned digits=0){
     auto before=panel.edition;panel.change(next,digits);
@@ -118,7 +120,7 @@ bool save(unsigned pref){
     if(!badge::savePreference("phone",uint8_t(pref))){state(Error);return false;}
     restore();return true;
 }
-void launch(Kind kind){
+void launch(Kind kind,bool seed){
     if(radio::active)return;
     const bool raw=kind==Locate && sdOnly;
     if(raw && !aid){
@@ -127,10 +129,11 @@ void launch(Kind kind){
     auto signals=raw && aid?aid.get():nullptr;
     bool collect=signals && !ecoActive && battery.soc>=25 &&
         signals->stream.due(millis(),int64_t(time(nullptr))*1000);
+    if(seed && !collect)return;
     if(signals)signals->begin();
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
-       !radio::start(kind,false,kind==Locate && view==View::Phone,signals?&signals->queue:nullptr,collect)){
-        if(kind==Locate)planner.result(false,millis());
+       !radio::start(kind,false,kind==Locate && view==View::Phone,signals?&signals->queue:nullptr,collect,seed)){
+        if(kind==Locate && !seed)planner.result(false,millis());
         state(Error);return;
     }
     automatic=view!=View::Phone;advertised=false;replyAt=0;state(Search);
@@ -141,6 +144,7 @@ void open(){
 void button(badge::Target target){
     using badge::Tap;
     if(target.i!=panel.edition)return; // A tap on an older frame cannot accept new digits.
+    if(radio::active && (target.tap==Tap::PhoneFix || target.tap==Tap::PhoneAuto))return;
     if(target.tap==Tap::PhoneFix){
         if(panel.linked && panel.enabled && panel.controls()){planner.start(millis());launch(Locate);}
         return;
@@ -165,6 +169,23 @@ void button(badge::Target target){
     else if(panel.linked)state(Forget);
     else selectView(View::Settings);
 }
+void recordReply(const Reply& r,uint32_t now,bool useful){
+    auto req=radio::request;
+    if(req.kind==Pair || !rideMedia.room(useful?2:1))return;
+    auto row=flightBase(now,19);
+    r.delivery(row,req,useful);
+    if(req.raw){
+        // Flag 32 marks final counters. Flag 128 marks a provisional fix.
+        bool interim=&r==&aid->early;
+        row.flags|=(interim?128:32)|(req.seed?64:0);
+        if(!interim){
+            row.speed=aid->parts;row.planned=aid->stream.nav.ready(r.utcMs);row.predicted=aid->n;
+            row.course=aid->pairs;row.delay=aid->used;row.spread=aid->skies;
+            row.run=aid->shadows;row.station=aid->peakUs;row.date=aid->queue.losses.load();
+        }
+    }
+    flightAdd(row);
+}
 void receive(const Reply& r,uint32_t now){
     if(!r.complete || replay.active() || now-r.at>8000)return;
     const bool localFresh=hasFix && now-lastFix<15000;
@@ -187,11 +208,7 @@ void receive(const Reply& r,uint32_t now){
         if(!r.radius)state(outcome(r.reason),r.detail);
         else state(useful?Located:r.usable(now,false,0)?Local:Stale);
     }
-    if(radio::request.kind!=Pair && rideMedia.room(useful?2:1)){
-        auto row=flightBase(now,19);
-        r.delivery(row,radio::request,useful);
-        flightAdd(row);
-    }
+    recordReply(r,now,useful);
     if(!useful)return;
     int64_t stamp=r.utcMs-r.age;
     badge::NavFix f;
@@ -234,12 +251,13 @@ void tick(uint32_t now){
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
         if(radio::request.raw)aid->finish();
-        if(kind==Locate)planner.result(ok,millis());
-        else if(ok)planner.misses=0;
+        if(kind==Locate){
+            if(!radio::request.seed)planner.result(ok,millis());
+        }else if(ok)planner.misses=0;
         const auto& r=radio::reply;
         bool duplicate=radio::request.raw && aid->early.complete && r.radius &&
             aid->early.utcMs-aid->early.age==r.utcMs-r.age;
-        if(ok && duplicate)state(Located);
+        if(ok && duplicate)recordReply(r,millis(),false);
         else if(ok){state(Received);receive(r,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
@@ -252,6 +270,13 @@ void tick(uint32_t now){
     bool retry=ecoActive && ecoPolicy.attempt && ecoPolicy.misses && !ecoPolicy.got;
     if(ecoActive && !retry)return;
     uint32_t loss=hasFix?now-lastFix:now;
+    // A good badge sky offers a chance to seed the cache before a gap.
+    // The phone reserves this allowance independently of position requests.
+    if(!ecoActive && hasFix && loss<3000 && nmea.measuredGga && battery.soc>=25 &&
+       (!probed || now-probeAt>=3660000) && sky.sample(now).over25>=4 &&
+       (!aid || aid->stream.due(now,int64_t(time(nullptr))*1000))){
+        probed=true;probeAt=now;launch(Locate,true);return;
+    }
     if(!planner.due(now,loss,true,retry))return;
     auto scene=ecoScene(now);
     if(scene.model && scene.trusted && scene.tunnel.bore && !scene.open)return;

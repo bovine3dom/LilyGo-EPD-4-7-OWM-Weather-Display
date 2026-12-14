@@ -15,10 +15,12 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, orbits;
+    final boolean manual, extended, raw, orbits, seed;
 
     private AssistPacket(ByteBuffer input) {
-        kind = input.get(1);
+        // Older phones treat an independent collection as a clock sync.
+        seed = input.get(1) == SYNC && input.get(2) == 60 && (input.get(3) & 224) == 224;
+        kind = seed ? POSITION : input.get(1);
         id = input.getInt(4);
         // Only the explicit 45-second request supports detailed failure replies.
         manual = kind == POSITION && input.get(2) == 45;

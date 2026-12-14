@@ -40,6 +40,8 @@ static bool send(SignalStream& stream,unsigned sv,unsigned sub,unsigned issue,un
 }
 static void test(){
     uint8_t b[8];q.bytes(b);assert(b[2]==15 && b[3]==249);
+    Request seed=q;seed.seed=true;seed.bytes(b);
+    assert(b[1]==Sync && b[2]==60 && b[3]==249);
     assert(q.timeout(11100,0,0,false)==12000 && q.timeout(12000,0,11000,true)==81000);
     auto f=frame(0x20,1);
     assert(SignalFrame::valid(q,f.bytes,20) && !SignalFrame::valid(q,f.bytes,19));

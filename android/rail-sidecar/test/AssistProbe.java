@@ -110,6 +110,9 @@ public final class AssistProbe {
         assert aid.supported(500, 65000) && !aid.supported(500, 65001);
         assert !aid.offer(19, 100, 0) && !aid.offer(32, 99, 100) && aid.offer(32, 100, 100);
         assert !aid.extend(0) && !aid.extend(1) && aid.extend(0x80000001);
+        AssistPacket seed = AssistPacket.parse(new byte[]{1,1,60,(byte)249,1,2,3,4});
+        assert seed.seed && seed.orbits && seed.raw && seed.duration == 15000 && !seed.manual;
+        assert !aid.seed && !AssistPacket.parse(new byte[]{1,1,0,25,1,2,3,4}).seed;
         assert aid.collecting().length == 5 && aid.collecting()[0] == 0x29;
         raw[3] = (byte)(128 | 64 | 25);
         AssistPacket light = AssistPacket.parse(raw);
