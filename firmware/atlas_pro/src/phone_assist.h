@@ -47,7 +47,7 @@ struct Reply {
     int64_t utcMs=0;uint32_t zone=0,at=0;
     int32_t lat=0,lon=0;
     float radius=0;
-    uint16_t speed=65535,age=0,maxAge=5000;
+    uint16_t speed=65535,age=0;
     uint8_t bearing=255;
     Reason reason=None;uint16_t detail=0;
     bool complete=false;
@@ -65,16 +65,15 @@ struct Reply {
             utcMs=1000LL*u32(p+5)+u16(p+9);zone=u32(p+11);at=now;
             complete=p[0]==0x10;return true;
         }
-        if(!utcMs || n!=20 || (p[0]!=0x12 && p[0]!=0x13) || now-at>5000)return false;
+        if(!utcMs || n!=20 || (p[0]!=0x12 && p[0]!=0x13))return false;
         lat=int32_t(u32(p+5));lon=int32_t(u32(p+9));
         if(p[0]==0x13){
             uint32_t bits=uint32_t(u16(p+13))<<16;
             memcpy(&radius,&bits,sizeof radius); // bfloat16 circle radius in metres
-            maxAge=req.orbits?65000:req.manual?50000:20000;
-        }else{radius=u16(p+13);maxAge=5000;}
+        }else radius=u16(p+13);
         speed=u16(p+15);bearing=p[17];age=u16(p+18);
         if(lat< -900000000 || lat>900000000 || lon< -1800000000 || lon>1800000000 ||
-           !(radius>0) || !std::isfinite(radius) || age>maxAge || (speed!=65535 && speed>14000) ||
+           !(radius>0) || !std::isfinite(radius) || (speed!=65535 && speed>14000) ||
            (bearing!=255 && bearing>=180))return false;
         complete=true;return true;
     }
@@ -91,11 +90,19 @@ struct Reply {
             memcpy(&row.prior,&radius,sizeof radius);
         }
     }
-    bool usable(uint32_t now,bool fixed,uint32_t last)const{
-        // A new epoch can follow a local measurement immediately. Never rewind
-        // the live motion or dwell clocks to replay an older provider sample.
-        return complete && radius && now-at<=5000 && age+uint64_t(now-at)<=maxAge+3000u &&
-            (!fixed || int32_t(at-age-last)>0);
+    int64_t stamp()const{return utcMs-age;}
+    uint32_t tick()const{return at-age;}
+    bool position()const{return complete && radius>0;}
+    bool advances(bool fixed,uint32_t last)const{return position() && (!fixed || int32_t(tick()-last)>0);}
+};
+// A provisional fix, the final reply and a later cache hit can all name
+// one Android sample. Its measurement UTC survives each new BLE nonce.
+struct PhoneHistory {
+    int64_t stamps[16]{};unsigned next=0;
+    bool insert(const Reply& r){
+        if(!r.position())return false;
+        for(auto stamp:stamps)if(stamp==r.stamp())return false;
+        stamps[next++%16]=r.stamp();return true;
     }
 };
 struct Planner {

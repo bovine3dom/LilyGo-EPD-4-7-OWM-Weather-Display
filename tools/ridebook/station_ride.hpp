@@ -10,6 +10,8 @@ struct ReceiverEpoch {
     int64_t utc;
     uint32_t ms;
     float kmh, sigmaM;
+    bool phone=false;uint16_t fraction=0;bool deferred=false;
+    int64_t stamp()const{return utc*1000+fraction;}
 };
 class StationRide {
     enum Phase { Idle, Settling, AtStop, Ignored } phase = Idle;

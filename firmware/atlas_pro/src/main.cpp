@@ -1055,8 +1055,12 @@ void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
     receiverCentre=raw;sawCentre=true;
     if(sdOnly){
         auto reading=badge::rideReading(r,now,raw,{},regions.active());reading.course=unit;reading.fromPhone=fromPhone;
-        if(fromPhone)zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);
-        rideEpochs.push(reading,recordRide);
+        if(fromPhone){
+            zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);
+            // Phone solutions are complete. Keep RMC/GGA coalescing local
+            // to the badge, even for an identical UTC time of day.
+            rideEpochs.finish(recordRide);recordRide(reading);
+        }else rideEpochs.push(reading,recordRide);
         lastFix=now;if(!hasFix)redraw=true;hasFix=true;return;
     }
     auto pilot=book.locate({raw,unit,r.speed,-1,field::Free},live.dir,netTrack?180:350);

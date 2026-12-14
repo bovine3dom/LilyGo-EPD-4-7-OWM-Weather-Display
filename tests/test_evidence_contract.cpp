@@ -93,6 +93,16 @@ static void tuning(){
     float weight=position.power(2);position.memoryS*=2;
     assert(position.power(2)<weight && weight<position.power(20));
 
+    // At 300 km/h the expected position ten seconds earlier is 833 m
+    // behind. Older Doppler constrains travel; unknown speed leaves it broad.
+    PositionFactor lag(10);
+    CellSpeeds::Moment train{300/3.6f,1};
+    auto near=lag.previous(train,1,train.mean),far=lag.previous(train,10,train.mean);
+    assert(fabsf(far.mean-833.3333f)<.01f && far.variance>near.variance);
+    assert(far.variance<lag.previous(train,10,NAN).variance);
+    assert(lag.previous(train,10,70).mean<far.mean);
+    lag.noise.lagAcceleration*=2;assert(lag.previous(train,10,train.mean).variance>far.variance);
+
     // An explicit empty sky is weak evidence for a bore. Missing reports
     // are neutral. A second report from the same carriage has less weight.
     RailRadio rf;RadioNoise radio;

@@ -11,7 +11,7 @@ namespace badge::card {
 // Work only on measured, coalesced receiver epochs. The panel and the picker use the last
 // complete result, including during GPS gaps. A prediction never becomes a station visit.
 class CardJourney {
-    static constexpr unsigned Slots=48;
+    static constexpr unsigned Slots=80;
     sd::ReceiverEpoch pending[Slots];unsigned head=0,count=0;
     sd::StationRide ride;
     RideLookup search;
@@ -48,7 +48,13 @@ class CardJourney {
     void remember(sd::ReceiverEpoch r){
         if(!r.utc)return;
         if(kept==Slots){first=(first+1)%Slots;--kept;}
-        recent[(first+kept++)%Slots]=r;
+        // Keep the search endpoints and later route replay in measurement
+        // order. The current passage has its own live posterior to condition.
+        unsigned i=kept++;
+        while(i && recent[(first+i-1)%Slots].stamp()>r.stamp()){
+            recent[(first+i)%Slots]=recent[(first+i-1)%Slots];--i;
+        }
+        recent[(first+i)%Slots]=r;
         passage.observe(r);refreshWinner();
     }
     void prepareLeg(RideFiles files,bool opened=false,const ridebook::StationHint* start=nullptr){
@@ -187,6 +193,12 @@ public:
         if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
         if(loadLeg && !more){prepareLeg(files);condition(now);}
         if(!count && !more)return false;
+        if(!more && pending[head].deferred){
+            // A late sample changes the probability law, never the number
+            // of seconds measured on a platform or in the trip journal.
+            remember(pending[head]);head=(head+1)%Slots;--count;
+            return !picking && midRide(files);
+        }
         bool opened=false,failed=false;
         auto begin=[&](){if(!opened)opened=search.begin(files);return opened;};
         bool paging=more,changed=false;auto before=ride;NearbyStop station;

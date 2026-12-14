@@ -57,7 +57,7 @@ uint64_t cameraRoute(){
     auto k=cardRide->passage.leader().key();
     return (uint64_t(k.date)<<32)|uint32_t(k.run);
 }
-void cardObserve(const badge::RideReading& r,bool onGraph){
+void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false){
     if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
     bool old=awayFromGraph;
     awayFromTable=sdOnly || r.loc.s<0;
@@ -66,11 +66,11 @@ void cardObserve(const badge::RideReading& r,bool onGraph){
     if(awayFromGraph){
         if(!cardNet){auto p=ps_malloc(sizeof(eur::Network));if(p)cardNet.reset(new(p) eur::Network);}
         bool measured=std::isfinite(r.kmh);float v=measured?r.kmh/3.6f:0;
-        if(cardNet)cardNet->observe({r.tick*.001f,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f});
+        if(cardNet)cardNet->observe({r.tick*.001f,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f},r.fromPhone);
     }
     if(!awayFromTable && !cardRide && !trip.place.id)return;
     if(!allocateJourney())return;
-    eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma};
+    eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma,r.fromPhone,uint16_t(r.tod%1000),deferred};
     if(!awayFromTable && cardRide->buffering())cardRide->field(epoch,timetable,trip.place.id);
     else cardRide->add(epoch);
 }

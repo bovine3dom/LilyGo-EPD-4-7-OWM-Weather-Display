@@ -12,14 +12,20 @@ static void link(){
     Reply r;assert(!r.take(q,f,20,99) && !r.take({Pair,q.id},c,15,99));
     assert(!r.take({Locate,5},c,15,99) && !r.take(q,c,14,99));
     assert(r.take(q,c,15,1000) && !r.complete && !r.take(q,c,15,1100));
-    assert(!r.take(q,f,19,1100) && !r.take(q,f,20,6001));
+    assert(!r.take(q,f,19,1100));
+    Reply stalled=r;assert(stalled.take(q,f,20,6001) && stalled.position());
     assert(r.take(q,f,20,1180) && r.complete && r.lon==-1 && r.age==257 && !r.take(q,f,20,1181));
-    assert(r.usable(1550,false,0) && !r.usable(1550,true,900) && !r.usable(6100,false,0));
+    assert(r.position() && r.advances(false,0) && !r.advances(true,900));
+    PhoneHistory h;assert(h.insert(r) && !h.insert(stalled));
     // Same bfloat16 as the phone: 300 m, captured early in a 15 s burst.
     f[0]=0x13;f[13]=0x96;f[14]=0x43;f[18]=0x98;f[19]=0x3a;
     Reply broad;assert(broad.take(q,c,15,20000) && broad.take(q,f,20,20100));
-    assert(broad.radius==300 && broad.age==15000 && broad.usable(22200,true,4999));
-    assert(!broad.usable(22200,true,5000) && !broad.usable(22200,true,5100));
+    assert(broad.radius==300 && broad.age==15000 && broad.advances(true,4999));
+    assert(!broad.advances(true,5000) && !broad.advances(true,5100));
+    assert(h.insert(broad) && !h.insert(broad));
+    auto duplicate=broad;duplicate.utcMs+=3000;duplicate.age+=3000;duplicate.at+=3000;
+    assert(!h.insert(duplicate));
+    auto old=broad;old.age=65535;assert(h.insert(old) && !old.advances(true,20000));
     badge::FlightRow row;row.ms=22200;broad.delivery(row,q,true);
     float radius=0;memcpy(&radius,&row.prior,sizeof radius);
     assert(row.tod==q.id && row.flags==(2|8|16) && row.age==17200 && radius==300 && row.x==-1);
@@ -37,7 +43,7 @@ static void link(){
     assert(!missed.take(manual,report,18,100)); // 24:00
     --report[16];assert(!missed.take(q,report,18,100));
     assert(missed.take(manual,report,18,100) && missed.complete && missed.detail==1439);
-    assert(outcome(missed.reason)==Limited && !missed.usable(100,false,0));
+    assert(outcome(missed.reason)==Limited && !missed.position() && !h.insert(missed));
     row={};row.ms=150;missed.delivery(row,manual,false);
     assert(row.flags==(2|4) && row.quality==Budget && row.candidates==1439 && row.x==INT32_MIN);
     Reply legacy;assert(legacy.take(manual,report,15,100) && legacy.complete && legacy.reason==None);

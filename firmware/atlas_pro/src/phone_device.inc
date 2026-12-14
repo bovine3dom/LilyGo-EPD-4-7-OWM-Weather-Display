@@ -3,6 +3,7 @@
 namespace assist {
 using namespace badge::phone;
 static Planner planner;
+static PhoneHistory history;
 void receive(const Reply&,uint32_t);
 // PSRAM survives controller teardown and light sleep. Raw times live for
 // one exchange. A later subframe can complete an earlier pair in that burst.
@@ -201,13 +202,13 @@ void recordReply(const Reply& r,uint32_t now,bool useful){
     flightAdd(row);
 }
 void receive(const Reply& r,uint32_t now){
-    if(!r.complete || replay.active() || now-r.at>8000)return;
+    if(!r.complete || replay.active())return;
     const bool localFresh=hasFix && now-lastFix<15000;
     auto utc=r.utcMs+uint32_t(now-r.at);
     if(!gpsClock.known || !localFresh){
         if(!gpsClock.known || std::llabs(utc-badge::clockUs()/1000)>3000){
-            if(!badge::setClockUs(utc*1000)){state(Error);return;}
-            gpsClock.known=rtc::pending=true;
+            if(badge::setClockUs(utc*1000))gpsClock.known=rtc::pending=true;
+            else state(Error);
         }
         for(unsigned i=0;i<zones.count();++i)if(zoneKey(zones.name(i))==r.zone){
             if(zones.offset(i,utc/1000)!=badge::WorldZones::Unknown){zone={};zone.fix(i,utc/1000);}
@@ -215,16 +216,17 @@ void receive(const Reply& r,uint32_t now){
         }
         rtc::update(now);
     }
-    bool useful=sdOnly && r.usable(now,hasFix,lastFix);
-    Serial.printf("PHONE reply radius=%.2f age_ms=%u accepted=%d reason=%u detail=%u\n",
-                  r.radius,r.age+now-r.at,useful,unsigned(r.reason),unsigned(r.detail));
+    bool useful=sdOnly && history.insert(r);
+    bool forward=useful && r.advances(hasFix,lastFix);
+    Serial.printf("PHONE reply radius=%.2f age_ms=%u accepted=%d reason=%u detail=%u delayed=%u\n",
+                  r.radius,r.age+now-r.at,useful,unsigned(r.reason),unsigned(r.detail),useful && !forward);
     if(radio::request.kind==Locate){
         if(!r.radius)state(outcome(r.reason),r.detail);
-        else state(useful?Located:r.usable(now,false,0)?Local:Stale);
+        else state(sdOnly?Located:Stale);
     }
     recordReply(r,now,useful);
     if(!useful)return;
-    int64_t stamp=r.utcMs-r.age;
+    int64_t stamp=r.stamp();
     badge::NavFix f;
     f.lat=r.lat*1e-7;f.lon=r.lon*1e-7;f.hasPrecision=true;
     f.sigma=ridebook::PositionNoise::android(r.radius);
@@ -232,8 +234,17 @@ void receive(const Reply& r,uint32_t now){
     f.hasSpeed=r.speed!=65535;f.hasCourse=r.bearing!=255;
     if(f.hasSpeed)f.speed=r.speed*.01f;
     if(f.hasCourse)f.course=r.bearing*2;
-    observeFix(f,r.at-r.age,true);
-    rideEpochs.finish(recordRide);redraw=true;
+    if(forward)observeFix(f,r.tick(),true);
+    else{
+        auto reading=badge::rideReading(f,r.tick(),book.project(f.lon,f.lat),{},regions.active());
+        reading.fromPhone=true;
+        if(f.hasCourse){
+            float angle=f.course*(PI/180);reading.course={sinf(angle),cosf(angle)};
+        }
+        flightFix(reading);
+        cardObserve(reading,false,true);
+    }
+    redraw=true;
 }
 void tick(uint32_t now){
     if(radio::active){

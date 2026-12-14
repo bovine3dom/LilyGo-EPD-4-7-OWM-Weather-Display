@@ -75,7 +75,8 @@ void flightVerifyTick(){
 void flightFix(const badge::RideReading& obs){
     bool checking=trip.meter.checking_departure(obs.kmh);
     if(!rideMedia.room() || replay.active() || (!obs.fromPhone && logGpsAt && obs.tick-logGpsAt<2500 && !checking && !rxProbe.survey.wantReference(obs.tick)))return;
-    logGpsAt=obs.tick;auto r=flightBase(obs.tick,1,obs.tod);if(!europeanTimes())r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
+    if(!obs.fromPhone)logGpsAt=obs.tick;
+    auto r=flightBase(obs.tick,1,obs.tod);if(!europeanTimes())r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
     r.speed=speed10(obs.kmh/3.6f);r.sigma=std::clamp(int(lroundf(obs.sigma)),0,255);if(field::norm(obs.course)>.8f)r.course=(int(lroundf(atan2f(obs.course.x,obs.course.y)*180/PI))+360)%360;
     if(obs.loc.s>=0)r.chain=lroundf(obs.loc.s);if(obs.aligned)r.flags|=16;if(checking)r.flags|=32;if(obs.fromPhone)r.flags|=64;
     // Forecast against the ride evidence BEFORE this receiver epoch enters the recorder.

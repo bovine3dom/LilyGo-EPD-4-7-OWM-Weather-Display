@@ -4,6 +4,7 @@
 #include "card_chart.h"
 #include "../../../tools/field_atlas/rail_tiles.hpp"
 #include <new>
+#include <optional>
 
 namespace badge::card {
 // Rebuild a small topological graph in local metres. Grade-separated tracks keep their OSM
@@ -77,24 +78,61 @@ public:
     }
 };
 class Network {
-    LocalRails rails;field::Tracker<LocalRails,true> tracker{rails};
-    field::Fix evidence[6];unsigned count=0;
+    // Keep a checkpoint before each observation for the entire 16-bit
+    // phone age range at 1 Hz. The leading checkpoint carries older fixes.
+    using Bank=field::Tracker<LocalRails,true>;
+    static constexpr unsigned Slots=80;
+    LocalRails rails;Bank tracker{rails};
+    struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;};
+    Entry history[Slots];unsigned head=0,count=0;
+    Entry& entry(unsigned i){return history[(head+i)%Slots];}
     bool dirty=false,failed=false;uint32_t attempted=0;
+    void replay(unsigned start){
+        for(unsigned i=start;i<count;++i){
+            auto& e=entry(i);e.prior.emplace(tracker);
+            tracker.update(rails.project(e.fix),i && entry(i-1).phone!=e.phone);
+        }
+    }
 public:
-    void reset(){count=0;failed=dirty=false;rails.forget();tracker.reset();}
-    void observe(field::Fix fix){
-        if(count==6){std::move(evidence+1,evidence+6,evidence);--count;}
-        evidence[count++]=fix;
-        dirty=!rails.covers(fix.p);
-        if(!dirty)tracker.update(rails.project(fix));
+    void reset(){head=count=0;failed=dirty=false;rails.forget();tracker.reset();}
+    void observe(field::Fix fix,bool phone=false){
+        unsigned i=count;
+        while(i && entry(i-1).fix.t>fix.t)--i;
+        if(!i && count==Slots){
+            // Overflow outside the lag window: keep the current epoch and
+            // fold the older sample into the first checkpoint on replay.
+            if(!dirty){
+                tracker.reset();tracker.update(rails.project(fix));replay(0);
+            }else{
+                entry(0).fix=fix;entry(0).phone=phone;
+            }
+            return;
+        }
+        if(!dirty && i<count){
+            // The checkpoints all reference these same resident rails.
+            tracker.~Bank();new(&tracker) Bank(*entry(i).prior);
+        }
+        if(count==Slots){
+            if(i){head=(head+1)%Slots;--i;}
+            --count;
+        }
+        for(unsigned j=count;j>i;--j){
+            entry(j).fix=entry(j-1).fix;entry(j).phone=entry(j-1).phone;
+        }
+        entry(i).fix=fix;entry(i).phone=phone;++count;
+        bool reload=dirty;
+        dirty=!rails.covers(entry(count-1).fix.p);
+        if(!dirty){
+            if(reload){tracker.reset();i=0;}
+            replay(i);
+        }
     }
     bool due(uint32_t now)const{return dirty && (!failed || now-attempted>=30000);}
     bool refresh(uint32_t now,MapBytes tracks){
         if(!due(now))return false;
-        auto f=evidence[count-1];tracker.reset();attempted=now;
+        auto f=entry(count-1).fix;tracker.reset();attempted=now;
         failed=!rails.load(tracks,f.p,f.velocity);if(failed)return false;
-        for(unsigned i=0;i<count;++i)tracker.update(rails.project(evidence[i]));
-        dirty=false;return true;
+        replay(0);dirty=false;return true;
     }
     bool component(float t,int i,field::Component& out,field::TravelLimit limit={})const{
         if(!count || dirty || !tracker.component(t,i,out,limit))return false;

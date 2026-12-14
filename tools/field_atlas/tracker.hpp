@@ -137,12 +137,14 @@ public:
     bool wideMatch()const{return WideNetwork && count && old[0].remote && old[0].verified;}
     void reset(){count=misses=visits=0;started=standing=false;last={};lastReceived=lastTrain=-1;
         nearest=-1;nearestMetres=-1;cursor={};before.epoch=retainedAt=-1;retainedCount=0;}
-    void update(Fix fix) {
-        if(before.epoch>=0 && fix.t==lastReceived && fix.t==before.epoch && fix.speedMeasured){
+    void update(Fix fix,bool secondReceiver=false) {
+        // A second receiver can observe the same instant. Only a matching
+        // receiver may replace its provisional position with Doppler.
+        if(!secondReceiver && before.epoch>=0 && fix.t==lastReceived && fix.t==before.epoch && fix.speedMeasured){
             old=before.old;last=before.last;standFix=before.standFix;lastReceived=before.received;
             lastTrain=before.train;count=before.count;misses=before.misses;started=before.started;
             standing=before.standing;cursor={};
-        }else if(fix.t<=lastReceived)return;
+        }else if(started && (fix.t<lastReceived || (fix.t==lastReceived && !secondReceiver)))return;
         if(!fix.speedMeasured)before={old,last,standFix,lastReceived,lastTrain,fix.t,count,misses,started,standing};
         else before.epoch=-1;
         if(count && old[0].verified){retained=old;retainedCount=count;retainedAt=last.t;}
@@ -166,7 +168,7 @@ public:
                      norm(fix.p-predict(last.t).p)<std::clamp(3*fix.sigma,10.f,35.f);
         nearest=-1;nearestMetres=-1;visits=0;
         float sigma=std::max(fix.sigma,3.f);
-        float power=WideNetwork && stopped?-expm1f(-dt/noise.restSeconds):1.f;
+        float power=WideNetwork && stopped && !secondReceiver?-expm1f(-dt/noise.restSeconds):1.f;
         // Keep the receiver's actual covariance. The local card graph bounds
         // the search footprint; it does not bound the position variance.
         float close=std::clamp(4*sigma,25.f,WideNetwork?std::max(65.f,3*sigma):railMode?65.f:120.f);

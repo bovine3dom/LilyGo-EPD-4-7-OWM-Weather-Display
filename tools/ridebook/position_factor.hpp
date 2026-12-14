@@ -12,6 +12,7 @@ struct PositionNoise {
     float lostPrior=.01f;     // prior odds of a missing motion hypothesis
     float recoveryM=1500;     // length scale of that hypothesis
     float speedPower=1,speedMps=2;
+    float phonePower=1,lagAcceleration=.55f;
     // The Doppler error includes prediction uncertainty perpendicular
     // to the position coordinate. A broad cell has a lower peak.
     float speedLikelihood(float v,CellSpeeds::Moment cell)const{
@@ -42,6 +43,20 @@ struct PositionFactor {
     explicit PositionFactor(float sigma,float power=1,PositionNoise model={}):
         noise(model),variance(sigma*sigma+model.mapM*model.mapM),weight(power){}
 
+    // Approximate the path back from a measured anchor to an earlier
+    // observation. Condition displacement and speed jointly: Doppler
+    // narrows the possible travel, with increasing acceleration variance.
+    struct Travel {float mean,variance,weight;};
+    Travel previous(CellSpeeds::Moment cell,float seconds,float speed)const{
+        float dt=seconds,dv=noise.lagAcceleration*dt,q=dv*dv;
+        float xx=dt*dt*(cell.variance+q/3),xv=dt*(cell.variance+q/2);
+        float distance=dt*cell.mean,vv=cell.variance+q;
+        if(!(speed>=0 && std::isfinite(speed)) || noise.speedPower<=0)return {distance,xx,1};
+        float gain=xv/(vv+noise.speedMps*noise.speedMps/noise.speedPower);
+        return {std::max(0.f,distance+gain*(speed-cell.mean)),std::max(0.f,xx-gain*xv),
+                noise.speedLikelihood(speed,{cell.mean,vv})};
+    }
+
     // A Gaussian core and polynomial tails. A discrepancy on the scale
     // of the uncertainty is common. Very distant reflections have finite cost.
     float likelihood(float squared)const{
@@ -50,6 +65,14 @@ struct PositionFactor {
     }
     template<class Residual>
     bool evaluate(const PositionDensity& d,RunKey key,Residual squared,const CellSpeeds* speeds=nullptr,float v=NAN){
+        return integrate(d,key,[&](float chain,unsigned phase,int cell){
+            float l=likelihood(squared(chain));
+            if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[phase][cell]);
+            return l;
+        });
+    }
+    template<class Sample>
+    bool integrate(const PositionDensity& d,RunKey key,Sample sample){
         if(!d.n || d.partial || !(d.total>0))return false;
         evidence=marginal=gridVariance=other=0;
         bool seen[2]={};
@@ -62,14 +85,14 @@ struct PositionFactor {
             for(int i=0;i<MotionLaw::Cells;++i){
                 float a=p.x[i],width=p.x[i+1]-a;
                 float middle=a+.5f*width;
-                float l=likelihood(squared(middle));
+                int cell=p.reverse?MotionLaw::Cells-1-i:i;
+                auto at=[&](float chain){return sample(chain,p.alternate,cell);};
+                float l=at(middle);
                 // Three-point Gauss-Legendre on extended cells.
                 if(width>0){
                     float offset=.387298335f*width;
-                    l=(8*l+5*(likelihood(squared(middle-offset))+likelihood(squared(middle+offset))))/18;
+                    l=(8*l+5*(at(middle-offset)+at(middle+offset)))/18;
                 }
-                int cell=p.reverse?MotionLaw::Cells-1-i:i;
-                if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[p.alternate][cell]);
                 float mass=fraction*p.law.mass(i);
                 evidence+=mass*l;
                 gridVariance+=mass*width*width/12;

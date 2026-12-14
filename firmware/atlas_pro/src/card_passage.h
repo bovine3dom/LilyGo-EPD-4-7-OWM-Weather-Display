@@ -100,6 +100,11 @@ private:
     RouteOdds odds;
     unsigned count=0,version=0;
     int64_t last=0;
+    uint32_t lastAt=0;
+    static constexpr unsigned History=96;
+    // Signed receiver stamps distinguish simultaneous independent fixes.
+    int64_t measured[History]{};
+    unsigned cursor=0;
     int displayZone=-1;
     int64_t zoneCheck=0;
     unsigned preferred()const{
@@ -118,6 +123,35 @@ private:
     }
     ridebook::PositionNoise noise{};
     struct Evidence {float nearest=NAN,logMass=NAN;};
+    // A later anchor already owns the trip clock. Reweight its trajectories
+    // at the observation time instead of submitting another station event.
+    // Inside the current bank we can query that time directly. Before its
+    // anchor, integrate backward displacement along each railway with growing
+    // along-track variance. A lateral discrepancy still tests the route.
+    Evidence delayed(unsigned index,const sd::ReceiverEpoch& fix,float power){
+        auto& b=paths[index];auto& anchor=b.anchor;
+        if(!anchor.fix.utc && !b.trip.fromCall())return update(index,fix,power);
+        auto at=anchor.fix.utc && int32_t(fix.ms-anchor.at)<0?anchor.at:fix.ms;
+        auto q=b.query(at);auto speeds=b.fusion.velocities();
+        if(!q.valid() || !speeds)return {};
+        float lag=(at-fix.ms)*.001f;
+        auto raw=RailChart::point(fix.lon,fix.lat);
+        float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
+        ridebook::PositionFactor factor(fix.sigmaM,power,noise);
+        auto sample=[&](float chain,unsigned phase,int cell){
+            auto travel=factor.previous(speeds->cells[phase][cell],lag,fix.kmh/3.6f);
+            auto pose=trace({int(index),1,0},chain-travel.mean);
+            auto delta=pose.p-raw;delta.x*=east;pose.d.x*=east;
+            float norm=std::max(.01f,field::norm(pose.d));
+            float along=field::dot(delta,pose.d)/norm;
+            float across=(delta.x*pose.d.y-delta.y*pose.d.x)/norm;
+            float scale=factor.variance/(factor.variance+travel.variance);
+            return travel.weight*sqrtf(scale)*factor.likelihood(across*across+along*along*scale);
+        };
+        if(!factor.integrate(*q.density,b.trip.selected,sample))return {};
+        factor.apply(b.trip,anchor.fix.utc,at);
+        return {NAN,logf(factor.marginal)};
+    }
     Evidence update(unsigned index,const sd::ReceiverEpoch& fix,float power){
         auto& b=paths[index];auto n=b.tt.stations;
         // A broad position can leave the old cells in use. Retain the
@@ -239,6 +273,7 @@ public:
     void branchNoise(BranchNoise tuning){model=tuning;}
     void clear(){
         ++version;count=0;last=0;distinct=omitted=false;
+        cursor=0;std::fill_n(measured,History,0);
         for(auto& s:services)s.route.remove();
         displayZone=-1;zoneCheck=0;
     }
@@ -428,16 +463,26 @@ public:
         return true;
     }
     void observe(const sd::ReceiverEpoch& fix,bool bootstrap=false){
-        if(!count || fix.utc<=last || fix.utc>UINT32_MAX || !(fix.sigmaM>=0 && std::isfinite(fix.sigmaM)) ||
+        if(!count || fix.utc<=0 || fix.utc>UINT32_MAX || fix.fraction>=1000 ||
+           !(fix.sigmaM>=0 && std::isfinite(fix.sigmaM)) ||
            fix.lat< -9000000 || fix.lat>9000000 ||
            fix.lon< -18000000 || fix.lon>18000000)return;
-        float power=last?noise.power(float(fix.utc-last)):1;
-        last=fix.utc;
-        // The retained epochs stay in the ride history. Replaying a fix
-        // from the previous train cannot move a newer station observation.
+        // Condition once per receiver and UTC millisecond, including on
+        // shortlist replay. Only samples from the same receiver share noise.
+        int64_t key=fix.phone?-fix.stamp():fix.stamp();
+        float gap=INFINITY;
+        for(auto t:measured){
+            if(t==key)return;
+            if(t && (t<0)==fix.phone)gap=std::min(gap,float(std::abs(t-key))*.001f);
+        }
+        measured[cursor++%History]=key;
         if(paths[0].trip.fromCall() && paths[0].trip.hint.replacesPosition(fix.utc))return;
+        float power=noise.power(gap)*(fix.phone?noise.phonePower:1.f);
+        bool late=last && (fix.utc<=last || int32_t(fix.ms-lastAt)<0);
+        if(!late){last=fix.utc;lastAt=fix.ms;}
         auto apply=[&](unsigned k){
-            return paths[k].tt.covers(uint32_t(fix.utc))?update(k,fix,power):Evidence{};
+            if(!paths[k].tt.covers(uint32_t(fix.utc)))return Evidence{};
+            return late?delayed(k,fix,power):update(k,fix,power);
         };
         auto d=apply(0);
         if(count==2){

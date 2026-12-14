@@ -712,6 +712,29 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     else assert(arrived.next>1);
     if(seconds>900)assert(coast.speed>0 && coast.chain>origin.chain+1000);
     if(!strcmp(t.label,feed.tl)){
+        // The phone saw the train behind our prediction one second ago.
+        // Its UTC matches a badge epoch. The median must be free to move
+        // backwards without replaying dwell or rolling back the trip clock.
+        {
+            auto& b=passage.active();
+            auto at=b.anchor.at;auto measured=b.trip.lastAt;auto elapsed=b.trip.meter.elapsed_ms;
+            auto before=passage.forecast(1000);
+            auto earlier=profile.at(seconds/2);
+            sd::CurvePosition xy;
+            assert(pc.position(offline,leg,uint32_t((earlier.metres-30)*100),xy)==sd::PathStatus::Ok);
+            sd::ReceiverEpoch late{int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),
+                t.departure+seconds/2+300,0,earlier.mps*3.6f,6,true,0,true};
+            passage.observe(late);
+            auto after=passage.forecast(1000);
+            printf("Delayed phone: %.2f -> %.2f m, same trip clock %u ms\n",before.chain,after.chain,measured);
+            assert(after.ok && after.chain<before.chain-.2f && b.anchor.at==at &&
+                   b.trip.lastAt==measured && b.trip.meter.elapsed_ms==elapsed);
+            auto changed=passage.revision();
+            passage.observe(late);assert(changed==passage.revision() && passage.forecast(1000).chain==after.chain);
+            ridebook::PositionDensity updated;MapEstimate e;
+            assert(passage.position(e,updated,1000) && e.train.point.chain==after.chain);
+            assert(fabsf(updated.median()-after.chain)<.01f);
+        }
         // A fix before the published departure, then no receiver for
         // an entire leg. Check every phase, including the extreme tail.
         assert(plan.n>2 && plan.dep(1)>plan.arr(1));
@@ -1478,9 +1501,25 @@ static void local(){
     assert(mounts==m && snap.edge>=0 && field::norm(snap.p-pos)<55);
     printf("Brighton: %.1f m to rail, 1000 predictions with zero SD mounts, graph %zu B, journey %zu B\n",
         field::norm(snap.p-pos),sizeof(net),sizeof(journey));
-    net.observe({80,book.project(-3.1883,55.952),{},9,true,0});assert(net.due(80000) && !net.predict(80,snap));
-    atlas.beginFrame();assert(net.refresh(80000,atlas.trackFile()));end();
-    assert(net.predict(80,snap) && field::norm(snap.p-book.project(-3.1883,55.952))<55);
+    // Cross the circular buffer boundary and compare with delivery in
+    // order, including a coincident timestamp on a different receiver.
+    Network ordered;ordered.observe({1,pos,{},9,true,0});atlas.beginFrame();
+    assert(ordered.refresh(1000,atlas.trackFile()));end();
+    field::Fix phone{90,pos+snap.d*12,{},4,true,0};
+    for(int i=2;i<=91;++i){
+        field::Fix local{float(i),pos,{},9,true,0};
+        ordered.observe(local);if(i==90)ordered.observe(phone,true);
+        if(i>30)net.observe(local);
+    }
+    field::Component before,actual,reference;
+    assert(net.component(91,0,before));
+    net.observe(phone,true);
+    assert(net.component(91,0,actual) && ordered.component(91,0,reference));
+    assert(actual.xx==reference.xx && actual.xx!=before.xx);
+    assert(field::norm(actual.mean.p-reference.mean.p)<.01f && actual.age==0);
+    net.observe({100,book.project(-3.1883,55.952),{},9,true,0});assert(net.due(100000) && !net.predict(100,snap));
+    atlas.beginFrame();assert(net.refresh(100000,atlas.trackFile()));end();
+    assert(net.predict(100,snap) && field::norm(snap.p-book.project(-3.1883,55.952))<55);
 }
 static void cache(){
     FatCache fat;unsigned reads=0;uint8_t b[512];auto get=[&](unsigned at){assert(fat.get(at,1,b,[&](){memset(b,++reads,512);return true;}));return b[0];};
