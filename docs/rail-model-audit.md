@@ -86,6 +86,28 @@ The common model paths start in [tools/ridebook](../tools/ridebook).
 | Marker, evidence and band | `main.cpp::positionAt`, `rail_display.h`, `position_evidence.h`, `band_profile.h` | A visible marker requires positive posterior mass. The timed position must equal the route median. A missing pinned route leaves the marker unresolved. Centre, speed confidence and redraw cadence are display decisions. |
 | Camera and power | `card_device.inc::cardAhead`, `cardEndurance` | Read a future projection for framing and wake planning. A partial set blocks a confident route sleep decision. Camera and wake choices supply zero location observations. |
 
+## Integrate a GPS fix along the railway
+
+Each moving cell contains a uniform density in distance. The badge splits the cell at each stored bend.
+For a straight segment, let `x` be the signed distance from the closest point on its extended line.
+Let `d` be the perpendicular distance. The spatial likelihood is `(A / (A + d² + x²))²`.
+Here `A` is the tail parameter times the observation variance.
+Scale `x` by `1 / sqrt(A + d²)`. The integral then uses the primitive
+`(atan(u) + u / (1 + u²)) / 2`. Weight segment means by their lengths on the route.
+A stationary atom uses the point likelihood. Each cell retains its own speed likelihood.
+
+For a delayed fix, move the interval back by the expected travel distance.
+Scale the along-track residuals with the variance of that displacement.
+Both calculations use the [same integral](../tools/ridebook/position_factor.hpp) on the retained path.
+These operations use RAM only.
+
+In a simulated night train passage, a 12 m fix fell near the edge of a 418 m cell.
+The previous three samples per cell gave the correct service a likelihood of 0.000835.
+A second service with a 1.26 km forecast error got 0.003015.
+A reference calculation at two-metre spacing gave 0.001600 and 0.001497 respectively.
+The [evidence test](../tests/test_evidence_contract.cpp) compares the formula with a numerical integral.
+It also moves a cell boundary across the peak and checks the total evidence.
+
 ## What remains discrete
 
 Keep these distinctions when changing a threshold:
@@ -165,7 +187,8 @@ After each fix, take the next eligible fix at least ten minutes later.
 The test reuses parts of the trip. The 430 searches share observations.
 The first two rows included IC 641 in 229 searches with independent fixes and in 430 searches with history.
 It ranked first in 78 and 290 searches respectively.
-These counts measure the shortlist. The active paths also use receiver, radio and station evidence.
+The active service also matched in 290 of the 430 samples with history.
+This replay supplies phone positions, course and speed. A live ride can also supply radio and station evidence.
 Use separate journeys to test the weights and the full sequence of automatic decisions.
 
 To repeat the check, give the scorer a public service label and the UTC interval of one ride.

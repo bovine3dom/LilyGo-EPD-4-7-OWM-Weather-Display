@@ -122,6 +122,56 @@ private:
     }
     ridebook::PositionNoise noise{};
     struct Evidence {float nearest=NAN,logMass=NAN;};
+    // Split a motion cell at the actual bends in the retained railway.
+    // The cell is uniform in route distance, including on a curved leg.
+    float cellMean(unsigned index,const ridebook::PositionFactor& factor,field::V raw,float east,
+                   float low,float high,float alongScale=1)const{
+        auto& b=paths[index];auto anchors=b.tt.anchors;
+        float lastChain=anchors[b.tt.stations-1].chain;
+        auto point=[&](float at){
+            auto pose=trace({int(index),1,0},at);
+            auto v=pose.p-raw;v.x*=east;pose.d.x*=east;
+            float norm=field::norm(pose.d);
+            if(alongScale==1 || !norm)return factor.likelihood(field::dot(v,v));
+            float along=field::dot(v,pose.d)*alongScale/norm;
+            float across=(v.x*pose.d.y-v.y*pose.d.x)/norm;
+            return factor.likelihood(across*across+along*along);
+        };
+        // Atoms and the parts of a back-projection outside the window
+        // have a single location, as in trace().
+        if(high<=low || high<=0 || low>=lastChain)return point(low);
+        float sum=0,length=0;
+        auto add=[&](float cm,float likelihood){sum+=cm*likelihood;length+=cm;};
+        if(low<0)add(-100*low,point(0));
+        if(high>lastChain)add(100*(high-lastChain),point(lastChain));
+        for(unsigned j=0;j+1<b.tt.stations && anchors[j].chain<high;++j){
+            if(anchors[j+1].chain<=low)continue;
+            auto& leg=b.legs[j];
+            auto cm=[&](float s)->uint32_t{
+                if(s<=anchors[j].chain)return 0u;
+                if(s>=anchors[j+1].chain)return leg.lengthCm();
+                return std::min(leg.lengthCm(),uint32_t(100*(s-anchors[j].chain)+.5f));
+            };
+            auto start=cm(low),end=cm(high);if(end<=start)continue;
+            auto first=leg.chord(start),last=leg.chord(end);
+            if(!first || !last)return NAN;
+            for(auto p=first;p<=last;++p){
+                auto a=std::max(leg.startCm()+start,p[0].cm);
+                auto z=std::min(leg.startCm()+end,p[1].cm);
+                if(z<=a)continue;
+                auto origin=RailChart::fine(p[0].x,p[0].y);
+                auto v=origin-raw,d=RailChart::fine(p[1].x,p[1].y)-origin;
+                v.x*=east;d.x*=east;
+                float norm=field::norm(d);
+                if(!norm){add(z-a,factor.likelihood(field::dot(v,v)));continue;}
+                float along=field::dot(v,d)/norm,across=(v.x*d.y-v.y*d.x)/norm;
+                float scale=norm/(p[1].cm-p[0].cm);
+                auto offset=[&](uint32_t at){return alongScale*(along+scale*(at-p[0].cm));};
+                add(z-a,factor.chord(offset(a),offset(z),across));
+            }
+        }
+        return length?sum/length:point(low);
+    }
     // A later anchor already owns the trip clock. Reweight its trajectories
     // at the observation time instead of submitting another station event.
     // Inside the current bank we can query that time directly. Before its
@@ -137,17 +187,12 @@ private:
         auto raw=RailChart::point(fix.lon,fix.lat);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
-        auto sample=[&](float chain,unsigned phase,int cell){
+        auto average=[&](float low,float high,unsigned phase,int cell){
             auto travel=factor.previous(speeds->cells[phase][cell],lag,fix.kmh/3.6f);
-            auto pose=trace({int(index),1,0},chain-travel.mean);
-            auto delta=pose.p-raw;delta.x*=east;pose.d.x*=east;
-            float norm=std::max(.01f,field::norm(pose.d));
-            float along=field::dot(delta,pose.d)/norm;
-            float across=(delta.x*pose.d.y-delta.y*pose.d.x)/norm;
-            float scale=factor.variance/(factor.variance+travel.variance);
-            return travel.weight*sqrtf(scale)*factor.likelihood(across*across+along*along*scale);
+            float scale=sqrtf(factor.variance/(factor.variance+travel.variance));
+            return travel.weight*scale*cellMean(index,factor,raw,east,low-travel.mean,high-travel.mean,scale);
         };
-        if(!factor.integrate(*q.density,b.trip.selected,sample))return {};
+        if(!factor.cells(*q.density,b.trip.selected,average))return {};
         factor.apply(b.trip,anchor.fix.utc,at);
         return {NAN,logf(factor.marginal)};
     }
@@ -207,12 +252,11 @@ private:
         auto prior=dated?b.query(fix.ms):ridebook::RailQuery{};
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
-        auto residual=[&](float chain){
-            auto delta=trace({int(index),1,0},chain).p-raw;
-            delta.x*=east;return field::dot(delta,delta);
+        auto average=[&](float low,float high,unsigned,int){
+            return cellMean(index,factor,raw,east,low,high);
         };
-        bool scored=prior.valid() && factor.evaluate(*prior.density,b.trip.selected,residual,
-                                                       b.fusion.velocities(),fix.kmh/3.6f);
+        bool scored=prior.valid() && factor.cells(*prior.density,b.trip.selected,average,
+                                                 b.fusion.velocities(),fix.kmh/3.6f);
         float lost=scored?factor.recovery(nearest):0;
         if(scored){
             // Integrate the same tempered cell likelihoods for route odds.

@@ -63,16 +63,46 @@ struct PositionFactor {
         float v=1+squared/(noise.tail*variance);
         return std::max(1e-15f,1/(v*v));
     }
+    // Mean likelihood on a straight rail. Along-track distances are
+    // signed, relative to the foot of the perpendicular from the fix.
+    // After scaling, integrate 1/(1+x²)² exactly. Its primitive is
+    // (atan(x) + x/(1+x²))/2. A narrow peak can lie between samples.
+    float chord(float from,float to,float across)const{
+        if(from==to)return likelihood(from*from+across*across);
+        float core=noise.tail*variance,scale=core+across*across;
+        float unit=1/sqrtf(scale),peak=core/scale;
+        float a=from*unit,b=to*unit,width=fabsf(to-from)*unit;
+        float product=a*b,denom=(1+a*a)*(1+b*b);
+        float theta=atan2f(width,1+product);
+        float mean;
+        if(product>1){
+            // In the far tail the two terms nearly cancel. Use
+            // theta - sin(theta) and a positive remainder instead.
+            float root=sqrtf(denom),z=theta*theta;
+            float diff=theta<.25f?theta*z*(1.f/6-z*(1.f/120-z/5040)):theta-width/root;
+            float sum=a+b;
+            mean=diff/width+sum*sum/(denom*(root+product-1));
+        }else mean=theta/width+(1-product)/denom;
+        return std::max(1e-15f,.5f*peak*peak*mean);
+    }
     template<class Residual>
     bool evaluate(const PositionDensity& d,RunKey key,Residual squared,const CellSpeeds* speeds=nullptr,float v=NAN){
-        return integrate(d,key,[&](float chain,unsigned phase,int cell){
-            float l=likelihood(squared(chain));
-            if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[phase][cell]);
-            return l;
-        });
+        return integrate(d,key,[&](float chain,unsigned,int){return likelihood(squared(chain));},speeds,v);
     }
     template<class Sample>
-    bool integrate(const PositionDensity& d,RunKey key,Sample sample){
+    bool integrate(const PositionDensity& d,RunKey key,Sample sample,const CellSpeeds* speeds=nullptr,float v=NAN){
+        // Three-point Gauss-Legendre for signals with no chord integral.
+        return cells(d,key,[&](float a,float b,unsigned phase,int cell){
+            float middle=a+.5f*(b-a);
+            auto at=[&](float s){return sample(s,phase,cell);};
+            float l=at(middle);
+            if(b<=a)return l;
+            float offset=.387298335f*(b-a);
+            return (8*l+5*(at(middle-offset)+at(middle+offset)))/18;
+        },speeds,v);
+    }
+    template<class Average>
+    bool cells(const PositionDensity& d,RunKey key,Average average,const CellSpeeds* speeds=nullptr,float v=NAN){
         if(!d.n || d.partial || !(d.total>0))return false;
         evidence=marginal=gridVariance=other=0;
         bool seen[2]={};
@@ -84,15 +114,9 @@ struct PositionFactor {
             if(p.alternate)other=fraction;
             for(int i=0;i<MotionLaw::Cells;++i){
                 float a=p.x[i],width=p.x[i+1]-a;
-                float middle=a+.5f*width;
                 int cell=p.reverse?MotionLaw::Cells-1-i:i;
-                auto at=[&](float chain){return sample(chain,p.alternate,cell);};
-                float l=at(middle);
-                // Three-point Gauss-Legendre on extended cells.
-                if(width>0){
-                    float offset=.387298335f*width;
-                    l=(8*l+5*(at(middle-offset)+at(middle+offset)))/18;
-                }
+                float l=average(a,p.x[i+1],p.alternate,cell);
+                if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[p.alternate][cell]);
                 float mass=fraction*p.law.mass(i);
                 evidence+=mass*l;
                 gridVariance+=mass*width*width/12;

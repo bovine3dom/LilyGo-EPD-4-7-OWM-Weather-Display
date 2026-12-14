@@ -120,6 +120,36 @@ static void tuning(){
     assert(ranges.weight(2)<raw && raw<ranges.weight(20));
     ranges.power=0;assert(ranges.weight(-1)==0);
 }
+static void railIntegral(){
+    PositionFactor f(12);
+    auto numeric=[&](double a,double b,double across){
+        constexpr int steps=65536;
+        double total=0;
+        for(int i=0;i<steps;++i){
+            double s=a+(b-a)*(i+.5)/steps;
+            double v=1+(s*s+across*across)/(f.variance*f.noise.tail);
+            total+=1/(v*v);
+        }
+        return total/steps;
+    };
+    for(float side:{0.f,12.f,120.f}){
+        for(float start:{-3000.f,-420.f,-210.f,-.1f,0.f,.1f,30.f,350.f,3000.f}){
+            float end=start+420.f;
+            double expected=numeric(start,end,side);
+            assert(fabs(f.chord(start,end,side)/expected-1)<.0001);
+            assert(fabs(f.chord(end,start,-side)/expected-1)<.0001);
+        }
+        // An internal cell edge can coincide with the peak of a good fix.
+        // Moving it must preserve the evidence for a uniform prior.
+        float whole=f.chord(-420,420,side);
+        for(float split:{-419.f,-80.f,0.f,12.f,210.f,419.f}){
+            float parts=(split+420)*f.chord(-420,split,side)+(420-split)*f.chord(split,420,side);
+            assert(fabsf(parts/(840*whole)-1)<.00001f);
+        }
+        assert(f.chord(71,71,side)==f.likelihood(71*71+side*side));
+        assert(fabsf(f.chord(2000,2000.01f,side)/f.likelihood(2000*2000+side*side)-1)<.0001f);
+    }
+}
 static void passages(){
     PassageNoise timing;
     float shortLeg=timing.radius(300,.5f),longLeg=timing.radius(5400,.5f);
@@ -142,6 +172,6 @@ static void passages(){
     timing.clock.disruption=0;assert(timing.likelihood(3660,30)==0);
 }
 int main(){
-    recovery();weak();product();tuning();passages();
+    recovery();weak();product();tuning();railIntegral();passages();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }

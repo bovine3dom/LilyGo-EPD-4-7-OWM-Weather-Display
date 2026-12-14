@@ -1241,6 +1241,9 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
             ++frames;
         }
         assert(positions>here && (!search || found));
+        // The first observation on a shared track can be ambiguous.
+        // On this on-time fixture the remaining sequence resolves the service.
+        if(feed.parisMinute==december.parisMinute)assert(leader+1>=search);
         coldLeads+=first;trackedLeads+=continued;
         printf("Continuity %s: first service %u, displayed %u of %u\n",row.train,continued,leader,search);
         printf("Transfer %s: %u phone positions, %d min offset, %u offset changes, first/top page/trials %u/%u/%u\n",
@@ -1894,9 +1897,10 @@ static int recordedSearches(const char* label){
     atlas.beginFrame();assert(atlas.open(dem));end();
     static MovingSearch index;
     auto evaluate=[&](const char* name,int step,bool history){
-        unsigned n=0,first=0,pair=0,firstPage=0,listed=0,empty=0;
+        static CardJourney tracked;
+        unsigned n=0,first=0,pair=0,firstPage=0,listed=0,empty=0,displayed=0;
         for(int shift=0;shift<std::max(1,step);shift+=30){
-            index.reset();int64_t next=samples.front().utc+shift;
+            index.reset();tracked.reset();int64_t next=samples.front().utc+shift;
             for(const auto& r:samples){
                 if(r.utc<next)continue;
                 next=r.utc+step;++n;
@@ -1914,10 +1918,16 @@ static int recordedSearches(const char* label){
                     if(rank){++listed;first+=rank==1;pair+=rank<=2;firstPage+=rank<=TrainPage::Limit;}
                 }else ++empty;
                 end();
+                if(history){
+                    // Score the active route choice separately from the index.
+                    tracked.add(r);atlas.beginFrame();tracked.tick(r.ms,atlas.rideFiles());end();
+                    if(tracked.page.n && !strcmp(tracked.choice.label,label))++displayed;
+                }
             }
         }
         printf("%s: %u searches, %u first, %u top two, %u first page, %u listed, %u empty\n",
                name,n,first,pair,firstPage,listed,empty);
+        if(history)printf("Active service: %u of %u\n",displayed,n);
     };
     evaluate("Isolated moving fixes",0,false);
     evaluate("Ten-minute samples, independent",600,false);
