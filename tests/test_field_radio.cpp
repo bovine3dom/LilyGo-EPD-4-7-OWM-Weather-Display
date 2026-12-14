@@ -57,6 +57,16 @@ static void recovery(){
     panels={1000,UINT32_MAX-4000,5};
     float same=panels.weight(25999,1000),moved=panels.weight(25999,1800);
     assert(!panels.weight(panels.at,1000) && same>0 && moved>same && moved<1);
+    ViewNoise sky;
+    assert(sky.resolution(401)>0 && sky.resolution(399)-sky.resolution(401)<.01f);
+    sky.correlationM*=2;sky.correlationS*=2;
+    assert(panels.weight(25999,1800,sky)<moved);
+    RadioNoise radio;
+    float prior=radio.signal(3,2,2,0);
+    radio.glDiscount=0;
+    assert(radio.signal(3,2,2,0)<prior);
+    radio.slope=0;
+    assert(radio.signal(0,0,0,0)==radio.signal(9,5,0,0));
 }
 static void screening(){
     // A weak report is credible under a bore. On open track it can

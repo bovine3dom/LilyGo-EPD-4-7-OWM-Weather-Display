@@ -11,6 +11,15 @@ struct PositionNoise {
     float memoryS=6;          // correlated samples from one receiver
     float lostPrior=.01f;     // prior odds of a missing motion hypothesis
     float recoveryM=1500;     // length scale of that hypothesis
+    float speedPower=1,speedMps=2;
+    // The Doppler error includes prediction uncertainty perpendicular
+    // to the position coordinate. A broad cell has a lower peak.
+    float speedLikelihood(float v,CellSpeeds::Moment cell)const{
+        float v0=speedMps*speedMps,s2=v0+cell.variance,delta=v-cell.mean;
+        float z=1+delta*delta/(tail*s2);
+        float p=sqrtf(v0/s2)/(z*z);
+        return speedPower==1?p:powf(p,speedPower);
+    }
 
     static float android(float r68){
         // Isotropic normal: 68% circle = sqrt(-2 log(.32)) per-axis sigmas.
@@ -40,7 +49,7 @@ struct PositionFactor {
         return std::max(1e-15f,1/(v*v));
     }
     template<class Residual>
-    bool evaluate(const PositionDensity& d,RunKey key,Residual squared){
+    bool evaluate(const PositionDensity& d,RunKey key,Residual squared,const CellSpeeds* speeds=nullptr,float v=NAN){
         if(!d.n || d.partial || !(d.total>0))return false;
         evidence=marginal=gridVariance=other=0;
         bool seen[2]={};
@@ -59,11 +68,13 @@ struct PositionFactor {
                     float offset=.387298335f*width;
                     l=(8*l+5*(likelihood(squared(middle-offset))+likelihood(squared(middle+offset))))/18;
                 }
+                int cell=p.reverse?MotionLaw::Cells-1-i:i;
+                if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[p.alternate][cell]);
                 float mass=fraction*p.law.mass(i);
                 evidence+=mass*l;
                 gridVariance+=mass*width*width/12;
                 float tempered=weight==1?l:powf(l,weight);
-                score[p.alternate][p.reverse?MotionLaw::Cells-1-i:i]=tempered;
+                score[p.alternate][cell]=tempered;
                 marginal+=mass*tempered;
             }
         }

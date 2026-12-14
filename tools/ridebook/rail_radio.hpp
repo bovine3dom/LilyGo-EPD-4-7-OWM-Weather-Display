@@ -58,13 +58,24 @@ struct RadioSample {
     uint32_t at;
     float contrast,weight;
     float screening=.12f,memory=1800;
+    float portalM=45,surveySeconds=5;
     // cover and surface are fractions of the cell. Unmapped parts keep
     // unit likelihood. Both reception channels have nonzero support.
     float likelihood(float cover,float surface)const{
         return powf(1+contrast*(cover-surface),weight);
     }
 };
-struct RadioNoise {float power=1,seconds=22,screening=.12f,memory=1800;};
+struct RadioNoise {
+    float power=1,seconds=22,screening=.12f,memory=1800;
+    float portalM=45,surveySeconds=5;
+    float threshold=2.7f,slope=.88f,goodFraction=.40f,glDiscount=.55f;
+    float estimated=.6f,contrast=.90f;
+    float signal(int seen,int good,int gl,int quality)const{
+        float strength=((1-goodFraction)*seen+goodFraction*good)*(1-glDiscount*gl/std::max(1,seen));
+        float score=threshold-slope*strength-(quality==6?estimated:0.f);
+        return contrast*tanhf(.5f*score);
+    }
+};
 class RailRadio {
     static constexpr unsigned Limit=48;
     RadioSample data[Limit]{};
@@ -90,14 +101,12 @@ public:
         // Provisional log odds of these counts under cover vs on open
         // track. The L76K continues to report a few GL channels in bores.
         // Mix in a common error channel for shielding and reflected signals.
-        float strength=(.60f*seen+.40f*good)*(1-.55f*gl/std::max(1,seen));
-        float score=2.7f-.88f*strength-(quality==6?.6f:0.f);
-        float contrast=.90f*tanhf(.5f*score);
+        float contrast=tuning.signal(seen,good,gl,quality);
         // Power likelihood for correlated reports from the same carriage.
         // A gap supplies time for decorrelation but no invented samples.
         float weight=tuning.power*(n?-expm1f(-float(now-latest().at)/(1000*tuning.seconds)):1);
         if(n==Limit){head=(head+1)%Limit;--n;}
-        data[(head+n++)%Limit]={now,contrast,weight,tuning.screening,tuning.memory};
+        data[(head+n++)%Limit]={now,contrast,weight,tuning.screening,tuning.memory,tuning.portalM,tuning.surveySeconds};
         live=true;return true;
     }
 };

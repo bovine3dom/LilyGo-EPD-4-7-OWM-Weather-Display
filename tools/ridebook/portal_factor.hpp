@@ -52,7 +52,7 @@ struct PortalFactor {
         for(int i=0;i<MotionLaw::Cells;++i){
             auto b=path(MotionLaw::z(i+1));
             if(a.ok && b.ok && (b.chain-a.chain)*a.dir<0)b.chain=a.chain;
-            auto p=a.ok && b.ok?exposure(map,line,a.chain,b.chain,45+2.5f*(a.speed+b.speed)):PortalFactor{};
+            auto p=a.ok && b.ok?exposure(map,line,a.chain,b.chain,e.portalM+.5f*e.surveySeconds*(a.speed+b.speed)):PortalFactor{};
             likelihood[i]=predict(i,e.likelihood(p.cover,p.surface))/reference;
             a=b;
         }

@@ -130,10 +130,10 @@ struct RunTiming:PhasePosterior {
 struct ViewHistory {
     float chain=0;uint32_t at=0;
     unsigned panels=0;
-    float weight(uint32_t now,float s)const{
+    float weight(uint32_t now,float s,const ViewNoise& noise={})const{
         if(!panels)return 1;
         if(int32_t(now-at)<=0)return 0;
-        return -expm1f(-float(now-at)/90000.f-fabsf(s-chain)/1500.f);
+        return -expm1f(-float(now-at)/(1000*noise.correlationS)-fabsf(s-chain)/noise.correlationM);
     }
 };
 struct JointTiming {

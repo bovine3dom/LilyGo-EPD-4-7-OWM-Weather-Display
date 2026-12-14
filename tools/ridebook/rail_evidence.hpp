@@ -57,6 +57,12 @@ struct StandFilter {
     }
 };
 
+struct ViewNoise {
+    // One directional contrast per panel. A site at the middle of
+    // a long cell represents less of that cell than a nearby sample.
+    float power=.22f,correlationS=90,correlationM=1500,portalM=100;
+    Response resolution{1,0,400};
+};
 struct ClockNoise {
     float drift=1;                       // change of delay variance, s²/s
     float outlier=.02f, outlierSeconds=600;
@@ -67,6 +73,9 @@ struct ClockNoise {
 struct MotionResponse {
     // Scale memory and running scatter as a function of measured speed.
     Response speedMemory,scatter;
+    // At a platform the expected distance can be zero. Bound relative
+    // cruise uncertainty with the prior on running speed in that case.
+    float rateSigma=0;
     // An unexpectedly high Doppler reading challenges the speed map on
     // this leg. Keep the physical braking and acceleration law in both cases.
     float mapError=0,mapSigma=2;

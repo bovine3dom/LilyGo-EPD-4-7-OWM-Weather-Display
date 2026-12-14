@@ -4,6 +4,15 @@
 #include "rail_kinematics.hpp"
 
 namespace ridebook {
+// Conditional speed on the very same motion cells, in travel order.
+// Only a one-service bank needs this scratch space during a receiver update.
+struct CellSpeeds {
+    struct Moment {float mean=0,variance=0;};
+    Moment cells[2][MotionLaw::Cells];
+    void put(unsigned phase,int i,float a,float b,float independent){
+        cells[phase][i]={.5f*(a+b),independent+(a-b)*(a-b)/12};
+    }
+};
 // The posterior in metres along one railway. The marker, profile and map
 // integrate these same cells. A stopped train can have a point mass.
 struct PositionDensity {

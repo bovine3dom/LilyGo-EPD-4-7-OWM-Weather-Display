@@ -38,7 +38,8 @@ public:
         at=now;fix=a.fix.utc;tick=a.at;revision=ride.revision;centre=d->median();
         auto& joint=ride.joint;
         auto past=joint.n && joint.fix==fix?joint.views:ViewHistory{};
-        weight=past.weight(now,centre);
+        auto noise=bank.tuning().view;
+        weight=noise.power*past.weight(now,centre,noise);
         if(!(weight>0))return false;
         for(unsigned k=0;k<d->n;++k){
             auto& p=d->paths[k];
@@ -49,8 +50,8 @@ public:
                 float lo=p.x[i],hi=p.x[i+1];
                 // Limit terrain reads to local cells with appreciable mass.
                 // Taper directional evidence with the exposed part of a cell.
-                if(hi-lo>400 || p.mass*p.law.mass(i)<.0005f*d->total)continue;
-                auto sky=PortalFactor::exposure(map,line,lo,hi,100).surface;
+                if(p.mass*p.law.mass(i)<.0005f*d->total)continue;
+                auto sky=PortalFactor::exposure(map,line,lo,hi,noise.portalM).surface*noise.resolution(hi-lo);
                 if(sky>0){
                     auto& place=r.place[p.alternate][p.reverse?MotionLaw::Cells-1-i:i];
                     place={site(.5f*(lo+hi)),uint8_t(lroundf(255*sky))};
@@ -81,7 +82,7 @@ public:
                     auto site=r.place[alt][i];
                     float v=site.id?vote[site.id-1]:0;
                     // Bound the entire panel as one correlated observation.
-                    likelihood[i]=1+(site.surface/255.f)*expm1f(weight*.22f*tanhf(v));
+                    likelihood[i]=1+(site.surface/255.f)*expm1f(weight*tanhf(v));
                     changed|=likelihood[i]!=1;
                 }
                 return state.law[alt].condition(likelihood);

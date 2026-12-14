@@ -64,6 +64,7 @@ struct MotionNoise {
     float observedStand=0;
     MotionResponse response{};
     ClockNoise clock{};
+    ViewNoise view{};
 };
 // Use the very same configuration on the card and in the paired replay.
 // Only a measured anchor gets the wider running process. Keep the prior
@@ -74,6 +75,7 @@ constexpr MotionNoise fieldMotion(){
     n.response.scatter={2,2,10};
     n.response.mapError=.01f;
     n.response.standWeight=1;
+    n.response.rateSigma=.36f;
     return n;
 }
 // One conditional distribution per dated train and departure phase.
@@ -98,6 +100,7 @@ class RailFusion {
     uint64_t tag=0;uint32_t revision=0,anchorAt=0,anchorUtc=0,checked=0;RunKey held{};
     StationHint hint;bool built=false,cached=false,partial=false;unsigned n=0,winner=0;RailEstimate envelope{};
     PositionDensity posterior;
+    CellSpeeds speeds;
     // A speed through a restriction and an open-line cruising speed
     // are different observations. Compare elapsed times over the exact
     // stretch we just measured, including ramps and changes of limit.
@@ -276,6 +279,7 @@ class RailFusion {
     struct Motion {
         float rate=0,correlated=0,independent=0;
         float fraction=0,tau=0;
+        bool relative=false;
         SpeedMemory memory;
         Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise):memory(noise.memory){
             if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
@@ -285,8 +289,21 @@ class RailFusion {
             auto p=a.covariance(cruise).after(age,cruise,noise.seconds);
             float sigma=sqrtf(std::max(.01f,p.xx));
             float travel=LegSpeed(m.cruise,a.mps,m.pace,memory).at(age).metres;
-            rate=std::max(0.f,sigma-a.sigma)/std::max(1.f,travel);
+            float movement=std::max(0.f,sigma-a.sigma);
+            relative=noise.response.rateSigma>0;
+            // Combine the displacement scale and the running prior in
+            // precision space. A stationary fix says little about cruise.
+            rate=movement/(relative?hypotf(std::max(1.f,travel),movement/noise.response.rateSigma):
+                                    std::max(1.f,travel));
             correlated=p.xv/sigma;independent=std::max(0.f,p.vv-correlated*correlated);
+        }
+        float multiplier(float progress)const{
+            float x=progress*rate;
+            if(!relative)return std::clamp(1+x,.02f,3.f);
+            // exp(asinh(x)): positive, unit slope at zero, reciprocal
+            // tails. A slow cell retains a plausible running speed.
+            float ratio=hypotf(1,x)+fabsf(x);
+            return x<0?1/ratio:ratio;
         }
         // In timetable seconds the cruise speed is one. Start the same
         // motion process at the later of observation and release. A rider
@@ -330,7 +347,7 @@ class RailFusion {
         float progress=m.clock.scale>0?(m.clock.median()-lag)/m.clock.scale:z;
         int stop=m.lag.platform.call;
         bool waitHere=stop>=0 || m.departure.held()!=alternate;
-        float rate=std::clamp(1+progress*move.rate,.02f,3.f),offset=waitHere?0:z*a.sigma;
+        float rate=move.multiplier(progress),offset=waitHere?0:z*a.sigma;
         float hold=remainingHold(m.overrun,z,m.stopMass,m.holdScale,m.holdShape);
         // Couple the less restrictive leg to the fast end of the ordered
         // motion law. Portal and terrain updates can then change its mass.
@@ -397,6 +414,7 @@ public:
     void reset(){built=cached=false;n=0;posterior.clear();}
     void reset(MotionNoise tuning){noise=tuning;reset();}
     MotionNoise tuning()const{return noise;}
+    const CellSpeeds* velocities()const{return n==1 && cached && posterior.n?&speeds:nullptr;}
     static void condition(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
                           const RailRadio& rf,const RailPortals& map,MotionNoise noise={}){
         auto a=measuredAnchor(tt,ride,live,now);
@@ -536,6 +554,7 @@ public:
                             platformMass+=law.mass(i-1);
                             if(a.fix.utc && x[i]==a.measured())heldStation=sample.atStation;
                         }
+                        if(n==1)speeds.put(alt,i-1,previous,v,sample.blend?move.independent:0);
                         v1+=w*(previous+v)/2;
                         v2+=w*((previous*previous+previous*v+v*v)/3+(sample.blend?move.independent:0));
                         stopped+=w*.5f*(int(wasStopped)+int(v<.5f));

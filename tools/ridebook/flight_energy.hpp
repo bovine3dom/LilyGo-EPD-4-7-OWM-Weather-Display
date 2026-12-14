@@ -114,7 +114,8 @@ inline constexpr Trial trials[]={
     {"drift_quarter",clockTrial(.25f,1),{}},{"drift_four",clockTrial(4,1),{}},
     {"clock_half",clockTrial(1,.5f),{}},{"clock_double",clockTrial(1,2),{}},
     {"joint_adaptive",responseTrial(90,.36f,.01f,1,1,1,1.f/1.5f,.75f),{}},
-    {"joint_wide_slow",fieldMotion(),{}},
+    {"joint_wide_slow",responseTrial(90,.36f,.01f,1),{}},
+    {"joint_launch",fieldMotion(),{}},
     {"joint_wide_no_hold",responseTrial(90,.36f,.01f,0),{}},
     {"joint_wide_no_map_error",responseTrial(90,.36f,0,1),{}}
 };
