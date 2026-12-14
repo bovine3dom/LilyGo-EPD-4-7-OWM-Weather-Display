@@ -3,6 +3,7 @@
 #include "../firmware/atlas_pro/src/card_terrain.h"
 #include "../firmware/atlas_pro/src/card_network.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
+#include "../firmware/atlas_pro/src/position_evidence.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../firmware/atlas_pro/src/endurance.h"
@@ -386,6 +387,23 @@ static void replayRide(const std::string& assets){
         if(cardPosition(e,law,now)){
             assert(e.visible() && law.n && law.total>0);++poses;
             if(e.train.point.ok)++timed;
+            if(sec==0 || sec==40){
+                // The first fix sits between two unbranched parallel rails.
+                // Map vertices previously supplied four extra endpoints.
+                assert(!e.queried && e.axes.trace);
+                PositionEvidence evidence;ridebook::RailFusion empty;
+                evidence.read(timetable,trip,empty,{},now,e.train,e.source,e.loc.s,false,false,&law,&e.axes);
+                if(!sec)assert(law.n==2 && evidence.profiles.count==2);
+                float sum=0;
+                for(unsigned k=0;k<evidence.profiles.count;++k)for(int col=-59;col<=59;++col)
+                    sum+=evidence.column(k,col,evidence.span()/59);
+                assert(fabsf(sum-1)<.0001f);
+                std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+                const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+                for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+                drawEvidence(ink,evidence,trip,timetable,now,0,true,0,parser.used,parser.view);
+                preview::save(fb.data(),output,sec?"evidence-running":"evidence-parallel");
+            }
             if(sec==112)last=e.pose.p;
             if(sec==132)coast=field::norm(e.pose.p-last);
         }

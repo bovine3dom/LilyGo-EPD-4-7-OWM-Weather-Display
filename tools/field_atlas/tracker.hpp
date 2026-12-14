@@ -162,6 +162,29 @@ public:
             bool remote=d2>network*network && !onPlan;
             if(remote && (!seek || std::abs(projected-s)>std::max(12.f,2*sigma)))return;
             if(wide && (!moving || (speed<6 && !onPlan) || std::abs(cosA)<(d2>network*network?.91f:.85f) || (e.flags&2)))return;
+            // A projection clamped to a geometry vertex is only a local
+            // minimum if walking onto the next link takes us farther away.
+            // Otherwise a straight line acquires one phantom peak per cut.
+            // The wide search checks heading and access per link. Its
+            // neighbour can be ineligible even at the same distance.
+            if(railMode && !wide && (s==0 || s==len)){
+                int node=s==0?e.a:e.b,other=-1,degree=0;
+                g.incident(node,[&](int k){++degree;if(k!=id)other=k;});
+                if(degree==2 && other>=0 && g.onRoute(other)==onPlan){
+                    auto f=g.edge(other);
+                    V step=g.node(f.a==node?f.b:f.a)-g.node(node);
+                    float size=norm(step);
+                    if(size>=.1f){
+                        float past=dot(fix.p-g.node(node),step);
+                        if(past>0)return;
+                        // At a true corner both projections can name this
+                        // same point. Keep the better heading, then lower ID.
+                        float v=speed>2?fabsf(dot(step*(1/size),fix.velocity)):0;
+                        float here=speed>2?fabsf(vel):0;
+                        if(v>here || (v==here && other<id))return;
+                    }
+                }
+            }
             // A heavy-tailed error model tolerates reflected GNSS signals. It keeps graph continuity competitive.
             float score=1.6f*std::log1p(d2/(2*sigma*sigma))+(speed>2?3*(1-cosA*cosA):0)
                 +((e.flags&2)?1.f:0)+(wide?1.f:0)+(onPlan?0.f:.6f)+(remote?3.f:0.f);

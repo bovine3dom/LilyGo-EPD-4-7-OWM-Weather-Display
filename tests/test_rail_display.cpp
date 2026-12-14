@@ -69,6 +69,13 @@ struct Junction: Network {
         Network::incident(n,f);if(n==1 || n==4)f(4);
     }
 };
+struct Bend: Network {
+    field::V node(int i)const{
+        if(i==2)return {400,400};
+        if(i>=3)return {float(i*400),0};
+        return Network::node(i);
+    }
+};
 static void edges(){
     Network g;field::Tracker<Network,true> filter(g);
     field::Axis a{0,1,397},b{1,-1,2};
@@ -82,20 +89,34 @@ static void edges(){
     assert(!filter.relative(a,{2,1,397},offset,sign));
     Junction fork;field::Tracker<Junction,true> branched(fork);
     assert(!branched.relative(a,b,offset,sign));
+    branched.update({1,{397,0},{20,0},3});
+    field::Component choice;
+    assert(branched.component(1,1,choice) && choice.origin.id==1);
 
     filter.update({1,{397,0},{20,0},3});
     MapEstimate e;ridebook::PositionDensity law;
-    assert(e.network(law,filter,1,"track") && law.n==4);
+    // A cut at 400 m adds no peak for a fix at 397 m or on the cut.
+    assert(e.network(law,filter,1,"track") && law.n==2 && e.pose.p.x==397);
+    assert(!e.axes.same(0,1) && e.train.trackProbability>.9f && !e.hollow());
+    filter.reset();filter.update({1,{400,0},{20,0},3});
+    assert(e.network(law,filter,1,"track") && law.n==2 && e.pose.p.x==400);
+    // Inside a right-angle bend, the two distinct projections survive.
+    // The marker lies between them on the continuous track.
+    Bend bend;field::Tracker<Bend,true> curve(bend);
+    curve.update({1,{397,3},{0,0},3});
+    assert(e.network(law,curve,1,"track") && law.n==2);
     BandProfiles profiles(law,&e.axes);
-    assert(profiles.count==2 && profiles.lane(0)==profiles.lane(1) && profiles.lane(2)!=profiles.lane(0));
-    // Both endpoints are now on a common axis. The median is between the
-    // component centres, with the parallel line still present in the law.
-    assert(e.pose.p.x>397 && e.pose.p.x<400 && e.train.trackProbability>.9f && !e.hollow());
+    assert(profiles.count==1 && field::norm(e.pose.p-field::V{400,0})<.01f);
+    assert(e.train.trackProbability==1 && !e.hollow());
     assert(fabsf(profiles.mass(law,0,-100,e.axes.graphCentre)-.5f*e.train.trackProbability)<.00001f);
     for(unsigned i=0;i<law.n;++i){
-        field::Component c;assert(filter.component(1,i,c));
+        field::Component c;assert(curve.component(1,i,c));
         assert(field::norm(e.axes.at(i,law.paths[i].chain).p-c.mean.p)<.001f);
     }
+    curve.reset();curve.update({1,{403,-3},{0,0},3});
+    assert(e.network(law,curve,1,"track") && law.n==1 && e.pose.p.x==400 && e.pose.p.y==0);
+    curve.reset();curve.update({1,{-5,0},{0,0},3});
+    assert(e.network(law,curve,1,"track") && law.n==1 && e.pose.p.x==0);
 }
 static void unscheduled(){
     Network g;field::Tracker<Network,true> filter(g);
