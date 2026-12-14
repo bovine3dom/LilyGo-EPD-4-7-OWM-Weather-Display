@@ -27,7 +27,11 @@ bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t no
         if(cardRide->passage.position(e,d,now))return true;
         if(cardRide->manual){e.source="route-unresolved";return false;}
     }
-    return cardNet && e.network(d,*cardNet,now*.001f,"card-track");
+    if(!cardNet || !e.network(d,*cardNet,now*.001f,"card-track"))return false;
+    e.axes.sweep=[](const void* ctx,field::Axis a,float s,field::TraceSpan& span){
+        return static_cast<const eur::Network*>(ctx)->sweep(a,s,span);
+    };
+    return true;
 }
 bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now){
     if(!timedPath())return false;

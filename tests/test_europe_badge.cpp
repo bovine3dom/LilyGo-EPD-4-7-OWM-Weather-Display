@@ -1072,6 +1072,19 @@ static void drive(const std::vector<sd::ReceiverEpoch>& fixes){
             auto m=mounts;field::Pose p;float t=time+j*.04f;
             bool matched=net.predict(t,p);assert(mounts==m);++frames;
             if(!matched)continue;
+            if(j==0){
+                for(int i=0;i<field::BeamSize;++i){
+                    field::Component c;
+                    if(!net.component(t,i,c))continue;
+                    field::TraceSpan span;
+                    for(int step=-60;step<=60;++step){
+                        float shift=step*1.72f;
+                        auto a=net.trace(c.origin,shift,nullptr),b=net.sweep(c.origin,shift,span);
+                        assert(a.p.x==b.p.x && a.p.y==b.p.y && a.d.x==b.d.x && a.d.y==b.d.y &&
+                               a.edge==b.edge && a.state==b.state);
+                    }
+                }
+            }
             ++matches;auto pix=redraws?page.pixel(p.p):field::V{};
             if(!redraws || pix.x<82 || pix.x>458 || pix.y<240 || pix.y>814){
                 field::Pose future;bool ok=net.predict(t+25,future);

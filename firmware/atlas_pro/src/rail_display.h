@@ -10,6 +10,7 @@ struct MapAxes {
     field::Axis origin[field::BeamSize]{};
     const void* graph=nullptr;
     field::Pose (*trace)(const void*,field::Axis,float,float*)=nullptr;
+    field::Pose (*sweep)(const void*,field::Axis,float,field::TraceSpan&)=nullptr;
     // Each route has its own tunnel boundaries. A local graph can
     // supply a pose without a corresponding dated railway.
     const ridebook::RailPortals* cover[field::BeamSize]{};

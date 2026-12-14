@@ -85,6 +85,14 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     if(!(peak>0))return 0;
     CardInk c{dst,{}};SheetInk ink{c};
     unsigned strokes=0,n=0;
+    // Restore only the part of each label that the ribbon can touch.
+    int west=540,east=0,north=MapRows,south=0;
+    auto include=[&](field::V xy){
+        int x=int(xy.x),y=int(xy.y);
+        // 17 pixels of mass, 5 of margin, plus rounding and the cross pen.
+        west=std::min(west,x-26);east=std::max(east,x+27);
+        north=std::min(north,y-26);south=std::max(south,y+27);
+    };
     struct Slice {field::V xy,v;int16_t width;bool gap;} slices[96];
     // Paint each colour across successive slices. A white margin on one cross
     // section must stay outside the black fill of its neighbours.
@@ -117,21 +125,23 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         // so that a moving posterior cannot slide them along the map.
         bool gap=axes && axes->cover[path] && (int(s/pixel)&15)>=9 &&
             axes->cover[path]->at(axes->line,s).kind==ridebook::RailPortals::Bore;
-        slices[n++]={z,v,int16_t(width),gap};if(n==96)flush();
+        include(z);slices[n++]={z,v,int16_t(width),gap};if(n==96)flush();
         ++strokes;
     };
     if(graph){
         for(unsigned i=d.n;i--;){
             auto& p=d.paths[i];float extent=p.high-p.low;
             int steps=std::clamp(int(ceilf(extent/(pixel*.85f))),1,2048);
+            field::TraceSpan span;
             for(int j=0;j<=steps;++j){
                 float s=p.low+extent*(float(j)/steps);
-                auto pose=axes->at(i,s);
+                auto pose=axes->sweep?axes->sweep(axes->graph,axes->origin[i],s,span):axes->at(i,s);
                 slice(pose,page.pixel(pose.p),branchMass(i,s),i,s);
             }
         }
     }else if(foot){
         // 68% and 95% contours of an isotropic pedestrian fix, in map metres.
+        west=north=0;east=540;south=MapRows;
         auto centre=page.pixel(axes->station);
         for(float quantile:{1.51f,2.448f}){
             float r=d.paths[0].sigma*quantile/pixel;
@@ -184,7 +194,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             auto pt=t.point(k);auto z=page.pixel({pt.east,pt.north});
             if(z.x< -20 || z.x>560 || z.y< -20 || z.y>rows+20)continue;
             int width=ribbonWidth(stops[j].mass*law.probability(k)/peak);if(!width)continue;
-            auto arm=axis*float(width+1-pass);ink.segment(z-arm,z+arm,pass?1:3,0,pass);
+            include(z);auto arm=axis*float(width+1-pass);ink.segment(z-arm,z+arm,pass?1:3,0,pass);
             strokes+=pass;
         }
     }
@@ -194,8 +204,10 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
 #endif
     // Restore exact bits around text, controls and both footer layouts.
     auto restore=[&](int x,int y,int w,int h){
+        if(y/8*8>=south || (y+h+7)/8*8<=north)return;
         int top=y/8,n=(y+h+7)/8-top;
-        for(int i=x;i<x+w;++i){int off=(539-i)*field::Stride+top;std::memcpy(dst+off,clean+off,n);}
+        int limit=std::min(x+w,east);
+        for(int i=std::max(x,west);i<limit;++i){int off=(539-i)*field::Stride+top;std::memcpy(dst+off,clean+off,n);}
     };
     for(unsigned i=0;i<labels.n;++i){auto r=labels.rects[i];restore(r.x,r.y,r.w,r.h);}
     if(detached)restore(Locate.x,Locate.y,Locate.w,Locate.h);

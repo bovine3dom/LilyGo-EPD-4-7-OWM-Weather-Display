@@ -23,6 +23,20 @@ struct Pose { V p,d; float v; int edge; State state; };
 // A conditional Kalman component, in metres along its own directed edge.
 // The axis is anchored at the propagated mean. Costs are relative negative log weights.
 struct Axis {int id=-1,dir=1;float s=0;};
+// Scratch for a sequence of projections on one fixed axis. The first
+// projection records the exact edge parameters from advance(). At either
+// endpoint, trace the graph again to resolve direction and forks.
+struct TraceSpan {
+    double walked=0,room=0,initial=0;
+    int dir=0,sign=0;
+    V a{},u{};Pose pose{};
+    bool position(float offset,V& p)const{
+        if(sign!=(offset<0?-1:1))return false;
+        double delta=fabsf(offset)-walked;
+        if(delta<=0 || delta>=room)return false;
+        p=a+u*float(initial+dir*delta);return true;
+    }
+};
 struct Component {
     Axis origin;Pose mean;float age,speed,cost,xx,xv,vv,travel;
 };
@@ -260,21 +274,26 @@ public:
         out={{c.id,c.dir,float(c.s)},pose,age,h.v,h.cost,h.p00,h.p01,h.p11,float(c.walked)};
         return true;
     }
-    Pose trace(Axis a,float offset,float* reached=nullptr)const{
+    Pose trace(Axis a,float offset,float* reached=nullptr,TraceSpan* span=nullptr)const{
         Cursor c{last.t,a.id,offset<0?-a.dir:a.dir,a.s};
-        auto pose=advance(c,fabsf(offset),{},0);
+        if(span){span->room=0;span->sign=offset<0?-1:1;}
+        auto pose=advance(c,fabsf(offset),{},0,span);
         if(offset<0)pose.d=pose.d*(-1);
         if(reached)*reached=c.fork?(offset<0?-1:1)*float(c.walked):offset;
         return pose;
     }
 private:
-    Pose advance(Cursor& c,double target,const Hyp& h,float age)const{
+    Pose advance(Cursor& c,double target,const Hyp& h,float age,TraceSpan* span=nullptr)const{
         int cycleEdge=-1,cycleDir=0;double cycleAt=0;
         for(;;){
             auto e=g.edge(c.id);V a=g.node(e.a),delta=g.node(e.b)-a;float len=norm(delta);
             if(!(len>0))return {a,{},0,c.id,Stale};
             V u=delta*(1/len);double room=std::max(0.,c.dir>0?len-c.s:c.s),remaining=target-c.walked;
             if(c.fork || remaining<=room){
+                if(span && !c.fork){
+                    span->walked=c.walked;span->room=room;span->initial=c.s;
+                    span->dir=c.dir;span->a=a;span->u=u;
+                }
                 if(!c.fork){c.s+=c.dir*remaining;c.walked=target;}
                 State state=age>UnassistedSeconds?Stale:c.fork?(age>3?Stale:Fork):age>3 && (!railMode || !h.v)?Stale:
                     age>3 || c.provisional || misses || h.remote?Coasting:Tracked;

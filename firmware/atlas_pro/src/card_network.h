@@ -71,8 +71,9 @@ public:
                std::max(a.y,b.y)>=p.y-r && std::min(a.y,b.y)<=p.y+r)f(i);}
     }
     field::Fix project(field::Fix f)const{f.p=metres(f.p);return f;}
+    field::V chartPoint(field::V p)const{p.x/=xScale;return p;}
     field::Pose chart(field::Pose p)const{
-        p.p.x/=xScale;p.d.x/=xScale;float l=field::norm(p.d);if(l>.01f)p.d=p.d*(1.f/l);return p;
+        p.p=chartPoint(p.p);p.d.x/=xScale;float l=field::norm(p.d);if(l>.01f)p.d=p.d*(1.f/l);return p;
     }
 };
 class Network {
@@ -101,6 +102,13 @@ public:
     }
     field::Pose trace(field::Axis a,float s,float* reached)const{
         return rails.chart(tracker.trace(a,s,reached));
+    }
+    field::Pose sweep(field::Axis a,float s,field::TraceSpan& span)const{
+        field::V point;
+        if(span.position(s,point)){
+            auto pose=span.pose;pose.p=rails.chartPoint(point);return pose;
+        }
+        span.pose=rails.chart(tracker.trace(a,s,nullptr,&span));return span.pose;
     }
     bool predict(float t,field::Pose& pose)const{
         if(!count || dirty)return false;
