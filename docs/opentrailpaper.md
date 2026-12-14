@@ -68,6 +68,13 @@ It identified 87 possible naps totalling 58,065 ms. The latest burst took 57 ms.
 Some intervals include display work, card access or extra binary replies.
 These timestamps measure the application drains. Use a logic analyser for wire timing.
 
+At 20:14 UTC the badge acquired a 3D fix outdoors with six satellites.
+Over the next 90 seconds it received 90 GGA reports, 90 RMC reports and 1,260 valid sentences.
+All 90 fixes reached the parser. The error, missing pair and incomplete sky counters stayed constant.
+The guard identified 79 windows totalling 52,011 ms. USB kept the CPU awake.
+The phone authenticated. Its separate orbit request returned the clock alone after 3.54 seconds on Bluetooth.
+Two partial GPS broadcasts from earlier requests remained in the cache.
+
 [Endurance](endurance.md#acquisition-naps) uses the timer for the next burst.
 [UART wake consumes the trigger character](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html#uart-wakeup-light-sleep-only).
 Measure actual sleep, sky group integrity and discharge on battery.
