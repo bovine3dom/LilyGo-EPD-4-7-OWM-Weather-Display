@@ -192,12 +192,35 @@ def evaluate(gaps, pairs, geometry, start, fix):
                 pair_windows_without_fix=fallback)
 
 
-def trial(rows):
+def seed_orbits(nav, seed, header):
+    """Use only previously recorded navigation messages from this phone boot."""
+    it = iter(seed)
+    first = next(it, None)
+    if not first or first['type'] != 'start' or first.get('model') != header.get('model'):
+        raise ValueError('supply an earlier recording from the same phone')
+    last = first
+    for row in it:
+        if not row or row['type'] == 'start' or last['type'] == 'stop' or row['bootNs'] < last['bootNs']:
+            raise ValueError('supply one complete seed recording')
+        if row['type'] == 'nav':
+            nav.receive(row)
+        last = row
+    gap = (header['bootNs'] - last['bootNs'])/1e6
+    if (last['type'] != 'stop' or not 0 <= gap < 4*3600000
+            or abs(header['wallMs']-last['wallMs']-gap) > 5000):
+        raise ValueError('use a completed seed from the same boot before this test')
+
+
+def trial(rows, seed=None):
     """Measure actual request windows on the phone's elapsed clock, including sleep."""
     it = iter(rows)
     header = next(it, None)
     if not header or header.get('type') != 'start' or not header.get('windowMs'):
         raise ValueError('supply a short GPS test recording')
+    nav = Broadcasts()
+    if seed is not None:
+        seed_orbits(nav, seed, header)
+    seeded = len(nav.orbits)
     width = header['windowMs'] * 10**6
     current = cached = None
     samples, seen, wall_skew = [], set(), []
@@ -218,13 +241,16 @@ def trial(rows):
                 raise ValueError('overlapping GPS samples')
             current = dict(start=t, charge=row.get('chargeUah'), charging=row['charging'],
                            interactive=row['interactive'], first={}, cache=None, signal=None,
-                           empty=0, pairs=0, differences=0)
+                           empty=0, pairs=0, differences=0, matched=0)
             # Omit the previous probe's own fix. Only age and accuracy are needed.
             if cached and not cached['mock'] and 0 < cached.get('accuracyM', 0) <= 100:
                 age = t - cached['elapsedNs']
                 if 0 <= age <= 600 * 10**9 and (not samples or cached['elapsedNs'] > samples[-1]['end']):
                     current['cache'] = age / 1e9
             cached = None
+        elif current and kind == 'nav':
+            if 0 <= row['bootNs']-current['start'] < width:
+                nav.receive(row)
         elif current and kind in ('raw', 'sky'):
             age = row['bootNs']-current['start']
             if not 0 <= age < width:
@@ -237,14 +263,17 @@ def trial(rows):
             if not row.get('signals'):
                 continue
             clock = row['clock']
+            if 'elapsedNs' in clock and not current['start'] <= clock['elapsedNs'] <= row['bootNs']:
+                continue
             key = clock['discontinuities'], clock['timeNs']
             if key in seen:
                 continue
             seen.add(key)
-            _, _, signals = code_epoch(row)
+            _, week, signals = code_epoch(row)
             if len(signals) >= 2:
                 current['pairs'] += 1
                 current['differences'] += 'relative_m' in signals[0]
+                current['matched'] += has_pair(signals, week, nav)
         elif current and kind == 'fix' and not row['mock']:
             # Charge for callback latency, including time queued on the phone.
             t = current['start']
@@ -271,7 +300,10 @@ def trial(rows):
                       for n in (25, 100, 1000)})
     result.update(wall_minus_gps_ms=stats(wall_skew),
                   first_signal_s=stats([r['signal'] for r in samples if r['signal'] is not None]),
+                  seeded_satellites=seeded,
                   gps_l1_pair_windows=sum(bool(r['pairs']) for r in samples),
+                  pair_windows_with_prior_orbits=sum(bool(r['matched']) for r in samples),
+                  matched_pair_windows_without_100m_fix=sum(bool(r['matched']) and 100 not in r['first'] for r in samples),
                   difference_only_epochs=sum(r['differences'] for r in samples),
                   pair_windows_without_100m_fix=sum(bool(r['pairs']) and 100 not in r['first'] for r in samples))
     # Counterfactual request budgets. Empty callbacks show that the measurement
@@ -302,11 +334,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phone', type=Path)
     parser.add_argument('--trial', action='store_true', help='read an actual short GPS test')
+    parser.add_argument('--seed', type=Path, help='seed a trial with navigation messages from an earlier phone log')
     parser.add_argument('--ride', type=Path, action='append')
     parser.add_argument('--window-utc', nargs=2, type=instant, metavar=('START', 'END'))
     parser.add_argument('--spacing-s', type=int, default=600)
     parser.add_argument('--duration-s', type=int, default=15)
     args = parser.parse_args()
+    if args.seed and not args.trial:
+        parser.error('use --seed with --trial')
     if args.trial and (args.ride or args.window_utc):
         parser.error('use --trial with one short GPS test recording')
     if not args.trial and not (args.ride and args.window_utc):
@@ -314,7 +349,11 @@ def main():
     try:
         with args.phone.open('rb') as f:
             if args.trial:
-                result = trial(checkpoints(f))
+                if args.seed:
+                    with args.seed.open('rb') as seed:
+                        result = trial(checkpoints(f), checkpoints(seed))
+                else:
+                    result = trial(checkpoints(f))
             else:
                 start, end = args.window_utc
                 if not (start < end and 10 < args.duration_s <= args.spacing_s):

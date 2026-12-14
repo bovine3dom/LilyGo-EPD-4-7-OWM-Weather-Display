@@ -27,7 +27,7 @@ def raw(t):
     stamp = (60000+t)*10**6
     sig = dict(SIGNAL, code='C', txNs=stamp-70000000)
     return dict(type='raw', wallMs=T+t+100, bootNs=stamp+10**8,
-                clock=dict(CLOCK, timeNs=stamp, fullBiasNs=-2400*WEEK_NS),
+                clock=dict(CLOCK, timeNs=stamp, elapsedNs=stamp, fullBiasNs=-2400*WEEK_NS),
                 signals=[sig, dict(sig, sv=2)])
 
 
@@ -37,6 +37,26 @@ def run(rows, duration=15000):
 
 
 class Trial(unittest.TestCase):
+    def test_use_only_earlier_orbit_messages(self):
+        def event(kind, ms, **kwargs):
+            return dict(type=kind, wallMs=T+ms, bootNs=(60000+ms)*10**6, **kwargs)
+
+        seed = [event('start', -20000), *nav(-19000), event('stop', -2000)]
+        pair = raw(1200)
+        del pair['clock']['fullBiasNs']
+        rows = [event('start', 0, windowMs=15000),
+                event('windowStart', 0, requestNs=60000*10**6, interactive=False, charging=False),
+                pair, event('windowEnd', 15000, charging=False), event('stop', 16000)]
+        self.assertEqual(trial(rows)['pair_windows_with_prior_orbits'], 0)
+        result = trial(rows, seed)
+        self.assertEqual(result['seeded_satellites'], 2)
+        self.assertEqual(result['matched_pair_windows_without_100m_fix'], 1)
+        for last in (event('stop', 1), dict(seed[-1], wallMs=T-100000)):
+            with self.assertRaises(ValueError):
+                trial(rows, [*seed[:-1], last])
+        pair['clock']['elapsedNs'] = 1
+        self.assertEqual(trial(rows, seed)['gps_l1_pair_windows'], 0)
+
     def test_request_budget_keeps_a_partial_sky(self):
         events = [dict(type='start', windowMs=15000)]
         for i in range(4):
