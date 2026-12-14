@@ -16,6 +16,8 @@ sys.path.insert(0, str(APP))
 def check(edition, tmp, cache=None, fast=None):
     from compress_zones import build
     import make_ui
+    from test_evidence_contract import check as check_evidence
+    check_evidence(tmp)
     build(APP)
     make_ui.build(tmp / 'ui.bin')
     if (tmp / 'ui.bin').read_bytes() != (APP / 'ui.bin').read_bytes():

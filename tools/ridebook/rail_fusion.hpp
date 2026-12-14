@@ -395,16 +395,18 @@ class RailFusion {
         auto report=e;
         if(a.fix.utc)report.weight*=noise.response.rf(a.mps,(e.at-a.at)*.001f);
         float keep=state.observed && e.memory>0?expf(-.001f*float(e.at-state.lastRf)/e.memory):0;
-        state.condition([&](unsigned other){
-            return PortalFactor::update(state.law[other],state.reception[other],keep,report,map,line,[&](float z){
+        PhaseLikelihood observation;
+        for(unsigned other=0;other<2;++other)if(state.possible(other)){
+            PortalFactor::score(observation.phase[other],state.reception[other],keep,report,map,line,[&](float z){
                 return trajectory(q,m,hint,a,e.at,other,z,move);
             });
-        });
+        }
+        state.condition(observation);
         ++state.reports;
     }
     static const PhasePosterior& conditional(const RideSession& ride,const Mode& m,const TunnelAnchor& a,PhasePosterior& base){
         if(ride.joint.fix==a.fix.utc)if(auto p=ride.joint.find(m.key))return *p;
-        base.other=m.departure.alternative();return base;
+        base.prior(m.departure.alternative());return base;
     }
 public:
     RailFusion()=default;
@@ -489,8 +491,8 @@ public:
         if(!cached || !envelope.point.ok || !n || winner>=n || tt.tag!=tag || ride.revision!=revision)return {};
         auto a=measuredAnchor(tt,ride,live,now);if(a.at!=anchorAt || a.fix.utc!=anchorUtc)return {};
         auto& m=modes[winner];PhasePosterior base;auto& state=conditional(ride,m,a,base);
-        bool other=state.other>.5f;
-        auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law[other].median(),Motion(m,a,now+ms,noise));
+        bool other=state.preferOther();
+        auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law(other).median(),Motion(m,a,now+ms,noise));
         if(ride.displayTrain().run<0)p.next=-1;
         return p;
     }
@@ -528,16 +530,16 @@ public:
             auto& m=modes[j];auto q=tt.plan(m.key);Motion move(m,a,now,noise);
             PhasePosterior base;auto& state=conditional(ride,m,a,base);
             for(unsigned alt=0;alt<2;++alt){
-                float weight=m.weight*(alt?state.other:1-state.other);if(!(weight>0))continue;
-                auto& law=state.law[alt];
+                float weight=m.weight*state.probability(alt);if(!(weight>0))continue;
+                auto& law=state.law(alt);
                 auto path=[&](float z){return trajectory(q,m,hint,a,now,alt,z,move);};
                 float middle=law.median();
                 auto f=path(middle);
                 if(!f.ok){posterior.partial=true;continue;}
-                bool preferred=display.run>=0?sameRun(display,m.key) && (alt==unsigned(state.other>.5f)):weight>best;
+                bool preferred=display.run>=0?sameRun(display,m.key) && (alt==unsigned(state.preferOther())):weight>best;
                 if(preferred){
                     best=weight;winner=j;envelope.point=f;envelope.departure=m.departure;
-                    if(m.departure.call>=0)envelope.departure.waiting=m.departure.held()?1-state.other:state.other;
+                    if(m.departure.call>=0)envelope.departure.waiting=state.probability(!m.departure.held());
                     envelope.reports=state.reports;envelope.views=state.views;
                     envelope.shift=(state.reports || state.views)?float(f.delay-path(0).delay):0;
                     envelope.measuredLag=m.lag.at?m.lag.seconds:NAN;

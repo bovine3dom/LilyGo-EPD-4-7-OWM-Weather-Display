@@ -272,7 +272,7 @@ bool radioObservation(uint32_t now,const badge::SkyReading& skyNow){
     if(p){
         const auto& r=radioTrack.latest();
         Serial.printf("BELIEF RF train=%s reports=%u ratio=%.3f weight=%.3f log_gain=%.3f other=%.3f\n",
-            timetable.label(key.run),p->reports,r.likelihood(1,0)/r.likelihood(0,1),r.weight,p->gain/600.f,p->other);
+            timetable.label(key.run),p->reports,r.likelihood(1,0)/r.likelihood(0,1),r.weight,p->logGain(),p->probability(true));
     }
     return true;
 }

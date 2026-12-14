@@ -37,7 +37,7 @@ struct PositionNoise {
 struct PositionFactor {
     PositionNoise noise;
     float variance,weight;
-    float score[2][MotionLaw::Cells];
+    PhaseLikelihood score;
     float evidence=0,marginal=0,gridVariance=0,other=0;
     explicit PositionFactor(float sigma,float power=1,PositionNoise model={}):
         noise(model),variance(sigma*sigma+model.mapM*model.mapM),weight(power){}
@@ -74,12 +74,12 @@ struct PositionFactor {
                 evidence+=mass*l;
                 gridVariance+=mass*width*width/12;
                 float tempered=weight==1?l:powf(l,weight);
-                score[p.alternate][cell]=tempered;
+                score.phase[p.alternate][cell]=tempered;
                 marginal+=mass*tempered;
             }
         }
         // An alternative can have negligible mass, or be the only phase.
-        for(int i=0;i<2;++i)if(!seen[i])std::fill_n(score[i],MotionLaw::Cells,1.f);
+        for(int i=0;i<2;++i)if(!seen[i])std::fill_n(score.phase[i],MotionLaw::Cells,1.f);
         return std::isfinite(evidence) && evidence>0;
     }
     float apply(RideSession& trip,uint32_t fix,uint32_t at)const{
@@ -88,7 +88,7 @@ struct PositionFactor {
         joint.fix=fix;
         auto state=joint.get(trip.selected,other);
         if(!state)return 1;
-        float gain=state->condition([&](unsigned phase){return state->law[phase].condition(score[phase]);});
+        float gain=state->condition(score);
         if(!joint.at || int32_t(at-joint.at)>0)joint.at=at;
         ++trip.revision;
         return gain;

@@ -76,8 +76,9 @@ public:
             if(!x)continue;
             auto& state=*x;
             bool changed=false;
-            state.condition([&](unsigned alt){
-                float likelihood[MotionLaw::Cells];
+            PhaseLikelihood observation;
+            for(unsigned alt=0;alt<2;++alt)if(state.possible(alt)){
+                auto& likelihood=observation.phase[alt];
                 for(int i=0;i<MotionLaw::Cells;++i){
                     auto site=r.place[alt][i];
                     float v=site.id?vote[site.id-1]:0;
@@ -85,8 +86,8 @@ public:
                     likelihood[i]=1+(site.surface/255.f)*expm1f(weight*tanhf(v));
                     changed|=likelihood[i]!=1;
                 }
-                return state.law[alt].condition(likelihood);
-            });
+            }
+            state.condition(observation);
             if(changed)++state.views;
         }
         auto& past=joint.views;

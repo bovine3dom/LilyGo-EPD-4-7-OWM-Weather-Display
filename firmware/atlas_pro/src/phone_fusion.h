@@ -23,7 +23,6 @@ class PhoneFusion {
             auto speeds=b.fusion.velocities();
             if(!speeds)continue;
             ridebook::PositionFactor factor(0);
-            for(auto& row:factor.score)std::fill_n(row,ridebook::MotionLaw::Cells,1.f);
             auto& d=*q.density;
             bool valid=true;
             for(unsigned j=0;j<d.n;++j){
@@ -35,7 +34,7 @@ class PhoneFusion {
                     auto speed=speeds->cells[p.alternate][cell];
                     float l=likelihood(k,p.x[i],p.x[i+1],speed);
                     valid&=l>0 && std::isfinite(l);
-                    factor.score[p.alternate][cell]=l;
+                    factor.score.phase[p.alternate][cell]=l;
                 }
             }
             if(!valid)continue;

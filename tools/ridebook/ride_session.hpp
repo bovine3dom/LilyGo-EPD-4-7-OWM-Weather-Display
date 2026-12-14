@@ -3,11 +3,13 @@
 #include "device_schedule.hpp"
 #include "station_places.hpp"
 #include "rail_traffic.hpp"
+#include <limits>
 namespace ridebook {
 // Keys from the most recent measured query. A partial candidate list cannot establish agreement.
 struct CoastKeys {
     static constexpr unsigned Limit=TrainList::Limit;
-    RunKey keys[Limit]{};int rank[Limit]{},history[Limit]{};unsigned n=0;
+    RunKey keys[Limit]{};int rank[Limit]{};unsigned n=0;
+    float history[Limit]{}; // Marginal log likelihood from earlier motion grids.
     DelayState fits[Limit]{};uint32_t epoch=0;
     int index(RunKey key)const{
         for(unsigned i=0;i<n;++i)if(sameRun(keys[i],key))return int(i);
@@ -25,15 +27,15 @@ struct CoastKeys {
             rank[i]=fits[i].score();
         }
     }
-    int gain(RunKey key)const{
+    float logGain(RunKey key)const{
         for(unsigned i=0;i<n;++i)if(sameRun(keys[i],key))return history[i];
         return 0;
     }
     void remember(const TrainList& list){
         epoch=0;
         if(list.skipped || list.total!=list.n || list.n>Limit){n=0;return;}
-        int retained[Limit];
-        for(unsigned j=0;j<list.n;++j)retained[j]=gain(list.items[j].key);
+        float retained[Limit];
+        for(unsigned j=0;j<list.n;++j)retained[j]=logGain(list.items[j].key);
         n=list.n;
         for(unsigned j=0;j<n;++j){rank[j]=list.items[j].rank;keys[j]=list.items[j].key;history[j]=retained[j];}
     }
@@ -98,20 +100,51 @@ struct StationHint {
         return relation==Relation::Here && utc<observed && observed-utc>3;
     }
 };
+// A soft observation supplies one likelihood per motion cell. The source
+// applies its power and correlation model before it combines shared errors.
+// Missing observations contribute the identity. Validate the entire panel
+// before changing either phase. Structural zeros belong in the prior.
+struct PhaseLikelihood {
+    using Row=float[MotionLaw::Cells];
+    Row phase[2];
+    PhaseLikelihood(){for(auto& row:phase)std::fill_n(row,MotionLaw::Cells,1.f);}
+    bool valid()const{
+        for(auto& row:phase)for(float p:row)if(!(p>0 && std::isfinite(p)))return false;
+        return true;
+    }
+};
+
 // P(motion | phase, run), P(other phase | run), and the marginal
-// observation likelihood for the dated run.
-struct PhasePosterior {
-    MotionPosterior law[2];
-    float other=0;
-    int gain=0;unsigned reports=0,views=0;
-    // Integrate over motion, then departure phase. Keep the train marginal
-    // in the same log units as the timetable fit.
-    template<class Update> float condition(Update update){
-        float main=(1-other)*update(0);
-        float alt=other>0?other*update(1):0;
-        float evidence=main+alt;
-        other=alt/evidence;
-        gain+=int(lroundf(600.f*logf(evidence)));
+// observation likelihood for the dated run. The same panel updates all three.
+class PhasePosterior {
+    MotionPosterior motion[2];
+    float logOdds=-INFINITY,logEvidence=0;
+public:
+    unsigned reports=0,views=0;
+    void prior(float other){
+        logOdds=other<=0?-INFINITY:other>=1?INFINITY:logf(other)-log1pf(-other);
+    }
+    const MotionLaw& law(unsigned phase)const{return motion[phase];}
+    bool possible(bool other)const{return std::isfinite(logOdds) || other==(logOdds>0);}
+    bool preferOther()const{return logOdds>0;}
+    float probability(bool other)const{
+        // Keep scoring a phase even after its displayed mass rounds away.
+        // This floor applies only to projection. The stored odds stay intact.
+        if(!std::isfinite(logOdds))return other==preferOther();
+        float x=std::max(std::numeric_limits<float>::min(),expf(-fabsf(logOdds)));
+        return (other==preferOther()?1.f:x)/(1+x);
+    }
+    float logGain()const{return logEvidence;}
+    float condition(const PhaseLikelihood& observation){
+        if(!observation.valid())return 1;
+        float main=possible(false)?motion[0].condition(observation.phase[0]):1;
+        float alt=possible(true)?motion[1].condition(observation.phase[1]):1;
+        float evidence=main;
+        if(main!=alt){
+            evidence=probability(false)*main+probability(true)*alt;
+            logOdds+=logf(alt)-logf(main);
+        }
+        logEvidence+=logf(evidence);
         return evidence;
     }
 };
@@ -143,7 +176,7 @@ struct JointTiming {
         for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];
         if(n==CoastKeys::Limit+1)return nullptr;
         if(!n)views={};
-        auto& r=runs[n++];r={};r.key=key;r.other=prior;return &r;
+        auto& r=runs[n++];r={};r.key=key;r.prior(prior);return &r;
     }
     const RunTiming* find(RunKey key)const{
         for(unsigned j=0;j<n;++j)if(sameRun(key,runs[j].key))return &runs[j];
@@ -184,7 +217,7 @@ struct RideSession {
         if(!sameRun(key,running.key))running={};
         selected=key;hint=call;++revision;
         service={};static_cast<RunKey&>(service)=key;service.candidates=1;
-        int gain=coast.gain(key);
+        float gain=coast.logGain(key);
         if(auto fit=coast.fit(key,coast.epoch);fit && !call.observed)coast.fits[0]=*fit;
         else coast.epoch=0;
         coast.n=1;coast.keys[0]=key;coast.rank[0]=0;coast.history[0]=gain;
@@ -196,8 +229,10 @@ struct RideSession {
     int ranked(RunKey key,int raw)const{
         if(selected.run>=0)return sameRun(key,selected)?0:INT32_MAX;
         if(int i=coast.index(key);i>=0 && coast.epoch)raw=coast.rank[i];
+        if(coast.n!=service.candidates || raw==INT32_MAX)return raw;
         auto p=joint.find(key);
-        return coast.n==service.candidates && raw!=INT32_MAX?raw-coast.gain(key)-(p?p->gain:0):raw;
+        // Keep sub-rank evidence across fixes. Round only for the timetable rank.
+        return raw-int(lroundf(600.f*(coast.logGain(key)+(p?p->logGain():0))));
     }
     RunKey suggestion()const{
         if(selected.run>=0)return selected;
@@ -355,7 +390,7 @@ struct RideSession {
         if(position.utc && joint.n){
             // A new rail measurement locates us again. Marginalise the old
             // progress into the identity of each surviving train exactly once.
-            for(unsigned j=0;j<coast.n;++j)if(auto p=joint.find(coast.keys[j]))coast.history[j]+=p->gain;
+            for(unsigned j=0;j<coast.n;++j)if(auto p=joint.find(coast.keys[j]))coast.history[j]+=p->logGain();
             joint.n=0;++revision;
         }
         Visit closed;meter.fix(now,kmh,place.id,&closed,places?&ev:nullptr);lastAt=now;inGap=false;

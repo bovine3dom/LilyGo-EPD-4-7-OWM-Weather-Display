@@ -407,6 +407,16 @@ static void jointPosition(){
     RideSession s;for(int t=0;t<=20;++t)fix(s,p.tt,t);
     assert(s.coast.n==2 && s.displayTrain().run==0);
     RunKey express{1,Date};
+    // Even when every observation is followed by a fresh grid, fractions
+    // of a rank unit survive the fix and periodic timetable search.
+    auto repeated=s;PhaseLikelihood weak;
+    for(auto& row:weak.phase)for(auto& x:row)x=1.0005f;
+    for(int t=21;t<=40;++t){
+        repeated.joint.get(express,0)->condition(weak);
+        fix(repeated,p.tt,t);
+    }
+    auto i=repeated.coast.index(express);assert(i>=0 && !repeated.joint.n);
+    assert(repeated.ranked(express,0)==repeated.coast.rank[i]-6);
     auto raw=s.coast;auto last=s.compared;auto events=s.events.n;
     TunnelAnchor a{s.position,tick(20),0,0,20,7};
     std::vector<uint8_t> b{'R','F','0','1',0,0,0,0,1,0,0,0,2,0,0,0,1,0,0,0,3,0};
@@ -427,10 +437,10 @@ static void jointPosition(){
     // Each distinct summary contributes once. The next fix carries
     // the marginal score and starts a fresh position distribution.
     auto resumed=s;uint32_t backAt=a.at+106000;
-    int completed=resumed.joint.find(express)->gain;
+    float completed=resumed.joint.find(express)->logGain();
     assert(completed>0 && resumed.joint.find(express)->observed);
     resumed.fix(p.tt,backAt,a.fix.utc+106,72,6500,6500,0,6,1);
-    assert(!resumed.joint.n && resumed.coast.gain(express)==completed);
+    assert(!resumed.joint.n && resumed.coast.logGain(express)==completed);
     auto now=feed(110,false);
     assert(s.joint.find(express)->reports==22 && s.displayTrain().run==1);
     auto ranked=s.choices(p.tt,now);
@@ -467,12 +477,12 @@ static void jointPosition(){
     auto next=a;next.at=now+1000;next.fix.utc+=116;next.fix.chain=6800;
     auto back=bank.at(p.tt,s,next,next.at);
     assert(back.point.chain==next.fix.chain && !back.reports);
-    int gain=s.joint.find(express)->gain;assert(gain>0);
+    float gain=s.joint.find(express)->logGain();assert(gain>0);
     s.fix(p.tt,next.at,next.fix.utc,72,6800,6800,0,6,1);
-    assert(!s.joint.n && s.coast.gain(express)==gain);
+    assert(!s.joint.n && s.coast.logGain(express)==gain);
     bank.condition(p.tt,s,next,next.at,rf,map);
-    assert(s.coast.gain(express)==gain && !s.joint.n);
-    s.changeLine();assert(!s.joint.n && !s.coast.gain(express) && s.displayTrain().run<0);
+    assert(s.coast.logGain(express)==gain && !s.joint.n);
+    s.changeLine();assert(!s.joint.n && !s.coast.logGain(express) && s.displayTrain().run<0);
 }
 static void kinematics(){
     // Cross covariance matters. The transition composes across a split

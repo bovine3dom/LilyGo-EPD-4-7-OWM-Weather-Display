@@ -7,4 +7,4 @@ Make unsigned commits as you work.
 
 Keep as much evidence as possible, including weak, partial and conflicting observations. Preserve the source, measurement time and uncertainty. If storage limits require compression, retain the effect on the estimate and document the loss.
 
-Combine observations in [one probability distribution](docs/rail-model-audit.md) over trains, routes and motion. Use tunable likelihoods, weights and decay times. Account for shared errors and count each observation once. Reserve hard exclusions for invalid data, physical constraints and explicit rider choices. Test that weak evidence can change the odds and later evidence can restore an unlikely hypothesis.
+Combine observations in [one probability distribution](docs/rail-model-audit.md) over trains, routes and motion. Use tunable likelihoods, weights and decay times. Account for shared errors and count each observation once. Reserve hard exclusions for invalid data, physical constraints and explicit rider choices. Add [evidence tests](tests/test_evidence_contract.cpp) that show how weak evidence changes the odds and later evidence can restore an unlikely hypothesis.

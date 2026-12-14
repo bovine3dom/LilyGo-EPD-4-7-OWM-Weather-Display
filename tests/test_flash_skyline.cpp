@@ -166,7 +166,7 @@ void combined(uint32_t departure,int line){
     using namespace ridebook;
     auto control=trip;control.joint.n=0;++control.revision;
     RailRadio rf;RailFusion independent;
-    auto skyLaw=trip.joint.find(trip.selected)->law[0];
+    auto skyLaw=trip.joint.find(trip.selected)->law(0);
     MotionLaw prior;
     for(int sec=3040;sec<=3200;sec+=5){
         auto at=departure+1000*sec;
@@ -182,7 +182,7 @@ void combined(uint32_t departure,int line){
         // P(i | sky,fade) is proportional to P(i | sky) P(i | fade) / P(i).
         float product[MotionLaw::Cells],sum=0;
         for(int i=0;i<MotionLaw::Cells;++i){
-            product[i]=skyLaw.mass(i)*only->law[0].mass(i)/prior.mass(i);
+            product[i]=skyLaw.mass(i)*only->law(0).mass(i)/prior.mass(i);
             sum+=product[i];
         }
         auto old=railFusion.at(timetable,trip,{},at);
@@ -195,7 +195,7 @@ void combined(uint32_t departure,int line){
         for(int i=0;i<MotionLaw::Cells;++i){
             float actual=d->paths[0].law.mass(MotionLaw::Cells-1-i);
             error=std::max(error,fabsf(actual-product[i]/sum));
-            difference+=fabsf(actual-only->law[0].mass(i));
+            difference+=fabsf(actual-only->law(0).mass(i));
         }
         assert(error<.00001f && difference>.001f);
         printf("GPS 11 + %s fade: max cell error %.8f; TV distance from tunnel only %.5f.\n",

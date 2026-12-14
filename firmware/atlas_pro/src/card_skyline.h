@@ -59,17 +59,17 @@ public:
         if(found<2 || cancel())return false;
         contrasts=scan.contrast(horizons,n,votes);
         if(!contrasts)return false;
-        uint32_t now=clock();bool changed=false;int gain[2]={};n=0;
+        uint32_t now=clock();bool changed=false;float gain[2]={};n=0;
         for(unsigned i=0;i<path.branches();++i)if(use[i]){
             auto& view=panels[i];auto& b=path.branch(i);auto& joint=b.trip.joint;
             std::copy_n(votes+n,view.count,view.vote);n+=view.count;
             auto p=joint.find(b.trip.selected);
-            int old=p && joint.fix==b.anchor.fix.utc?p->gain:0;
+            float old=p && joint.fix==b.anchor.fix.utc?p->logGain():0;
             if(!view.apply(b.tt,b.trip,b.anchor,now,rf))continue;
             changed=true;
-            if(auto q=joint.find(b.trip.selected))gain[i]=q->gain-old;
+            if(auto q=joint.find(b.trip.selected))gain[i]=q->logGain()-old;
         }
-        if(changed)path.relativeGain(gain[0],gain[1],true);
+        if(changed)path.relativeLogGain(gain[0],gain[1],true);
         return changed;
     }
     // A recent receiver fix supplies a control, separate from inference.

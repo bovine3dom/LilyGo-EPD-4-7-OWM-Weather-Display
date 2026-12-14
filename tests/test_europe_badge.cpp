@@ -1256,7 +1256,7 @@ static void live(const std::string& assets){
         auto at=t+120000;
         pointSignals(link,path,1,path.branch(1).query(at).estimate.point.chain);
         assert(link.ranges(path,at,-1) && path.primaryWeight()<w);
-        path.relativeGain(0,6000);journey.refreshWinner();
+        path.relativeLogGain(0,10);journey.refreshWinner();
         assert(path.primaryWeight()<.5f && ridebook::sameRun(journey.list.service.guess,second));
         assert(ridebook::sameRun(journey.choice.key(),second) && ridebook::sameRun(journey.page.trains[0].key(),first));
         assert(path.position(marker,law,t+10000) && marker.axes.origin[0].id==1);
@@ -1562,7 +1562,7 @@ static void positionEvidence(){
         assert(f.evaluate(d,k,[](float x){return 90000.f+x*x;}));
         auto gain=f.apply(s,123,5000);
         assert(fabsf(gain-f.marginal)<1.e-5f && s.joint.at==5000);
-        return s.joint.find(k)->other;
+        return s.joint.find(k)->probability(true);
     };
     float narrow=posterior(60),wide=posterior(300),flat=posterior(1.e7f);
     assert(narrow>0 && narrow<wide && wide<.5f && fabsf(flat-.5f)<.00001f);
@@ -1578,7 +1578,7 @@ static void positionEvidence(){
         RideSession s;s.pin(k);
         assert(f.evaluate(d,k,[](float){return 90000.f;},&speeds,v));
         assert(fabsf(f.apply(s,123,5000)-f.marginal)<1.e-5f);
-        return s.joint.find(k)->other;
+        return s.joint.find(k)->probability(true);
     };
     float fast=motion(20,0,1);
     assert(fast>.95f && motion(0,0,1)<.05f && motion(NAN,0,1)==.5f);
@@ -1591,7 +1591,7 @@ static void positionEvidence(){
     PositionFactor f(150);
     assert(f.evaluate(d,k,[](float a){return (a+200)*(a+200);}));
     assert(fabsf(f.apply(s,321,8000)-f.marginal)<.00001f);
-    assert(s.joint.find(k)->law[0].median()>0);
+    assert(s.joint.find(k)->law(0).median()>0);
     d.partial=true;
     assert(!f.evaluate(d,k,[](float){return 1.f;}));
 }

@@ -24,6 +24,9 @@ def run(tmp,edition=None):
         import check_europe_badge
         with tempfile.TemporaryDirectory(dir=tmp) as d:
             check_europe_badge.check(edition,Path(d))
+    else:
+        from test_evidence_contract import check as check_evidence
+        check_evidence(tmp)
     test('pilot-index','test_pilot_index.cpp',[APP/'book.bin',APP/'year.bin'])
     subprocess.run([sys.executable,'tests/test_in_seat.py'],cwd=ROOT,check=True)
     test('boarding','test_boarding.cpp',[APP,tmp])

@@ -77,7 +77,9 @@ static void screening(){
     auto observe=[&](float contrast,float keep){
         RadioSample sample{0,contrast,.2f};
         auto path=[](float z){Forecast f;f.ok=true;f.dir=1;f.chain=2000+300*z;return f;};
-        return PortalFactor::update(law,rx,keep,sample,map,0,path);
+        PhaseLikelihood observation;
+        PortalFactor::score(observation.phase[0],rx,keep,sample,map,0,path);
+        return law.condition(observation.phase[0]);
     };
     float keep=expf(-5.f/1800);
     float gain=observe(.7f,0);assert(gain>0 && law.median()>0);
@@ -93,7 +95,9 @@ static void screening(){
     RailPortals absent;MotionPosterior unknown;ReceptionLaw neutral;
     for(int i=0;i<80;++i){
         auto path=[](float){return Forecast{};};
-        assert(PortalFactor::update(unknown,neutral,keep,{0,.7f,.2f},absent,0,path)==1);
+        PhaseLikelihood observation;
+        PortalFactor::score(observation.phase[0],neutral,keep,{0,.7f,.2f},absent,0,path);
+        assert(unknown.condition(observation.phase[0])==1);
     }
     for(int i=0;i<=MotionLaw::Cells;++i)assert(unknown.at(i)==MotionLaw::normal(i));
 }

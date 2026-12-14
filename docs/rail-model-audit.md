@@ -29,6 +29,24 @@ A change of variable moves the cell boundaries with the train. Station waits can
 A precise fix can start a new local grid. That step compresses the old distribution.
 The timetable shortlist and the graph search still limit which hypotheses can enter the sum.
 
+### Check the evidence contract
+
+Run `python3 tests/test_evidence_contract.py` with a C++17 host compiler.
+The Europe card and unified map checks also run these tests. The inputs are synthetic.
+
+For each new source, test the effect of zero weight, weak evidence and strong evidence.
+Test a missing report separately from a report of zero signals. Check recovery after contrary evidence.
+[PhaseLikelihood](../tools/ridebook/ride_session.hpp) supplies positive, finite likelihoods for both motion laws.
+The identity is one. The filter checks the whole observation before it changes the cells.
+Only the prior can exclude a phase. The filter retains the log odds when a projected probability rounds to one.
+It sums the log evidence before rounding the timetable rank.
+
+The regression test gives one phase 90 successive votes of 4:1. It then reverses the votes.
+The original implementation left that phase at 100%. The revised filter recovers the original 25% probability.
+A second test applies 1,000 likelihoods of 1.0005. The cumulative rank change is 300 units.
+Rounding each change separately gave zero. The [train test](../tests/test_rail_identify.cpp) repeats the check across 20 fixes.
+The [phone replay](../tests/check_phone_orbits.py) checks every saved GPS subframe against the original phone bytes.
+
 ## Where the estimates come from
 
 The firmware paths below start in [firmware/atlas_pro/src](../firmware/atlas_pro/src).

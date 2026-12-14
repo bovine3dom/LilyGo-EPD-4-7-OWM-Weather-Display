@@ -230,7 +230,7 @@ class Calibration final:public FlightStream {
         auto d=model.current(tt,ride,a,now);
         if(!e.point.ok || !d || d->partial || !d->n)return false;
         out.density=*d;out.reports=e.reports;
-        if(auto p=ride.joint.find(o.seed.key))out.logRadio=p->gain/600.f;
+        if(auto p=ride.joint.find(o.seed.key))out.logRadio=p->logGain();
         return true;
     }
     // A competing hypothesis: this train follows the dated route and

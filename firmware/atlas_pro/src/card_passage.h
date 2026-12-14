@@ -283,10 +283,10 @@ public:
     float primaryWeight()const{return count==2?odds.primary():count==1?1.f:0.f;}
     Branch& active(){return paths[preferred()];}
     Branch& branch(unsigned i){return paths[i];}
-    void relativeGain(int first,int second,bool sky=false){
+    void relativeLogGain(float first,float second,bool sky=false){
         if(count==2 && ((paths[0].anchor.fix.utc && paths[1].anchor.fix.utc) ||
                         (paths[0].trip.fromCall() && paths[1].trip.fromCall())))
-            odds.updateLogOdds((first-second)*(sky?model.skyPower:model.radioPower)/600.f);
+            odds.updateLogOdds((first-second)*(sky?model.skyPower:model.radioPower));
     }
     const StopName* stop(int i)const{
         unsigned k=preferred();
@@ -453,16 +453,16 @@ public:
     void condition(const ridebook::RailRadio& rf,uint32_t now){
         // The same samples update phase, position and the odds between
         // physical routes. Only add the change in marginal likelihood.
-        int gain[2]={};
+        float gain[2]={};
         for(unsigned i=0;i<count;++i){
             auto& b=paths[i];auto& joint=b.trip.joint;
             if((!b.anchor.fix.utc && !b.trip.fromCall()) || !b.profile.portals().count(0))continue;
             auto before=joint.find(b.trip.selected);
-            int old=before && joint.fix==b.anchor.fix.utc?before->gain:0;
+            float old=before && joint.fix==b.anchor.fix.utc?before->logGain():0;
             ridebook::RailFusion::condition(b.tt,b.trip,b.anchor,now,rf,b.profile.portals(),b.fusion.tuning());
-            if(auto p=joint.find(b.trip.selected))gain[i]=p->gain-old;
+            if(auto p=joint.find(b.trip.selected))gain[i]=p->logGain()-old;
         }
-        relativeGain(gain[0],gain[1]);
+        relativeLogGain(gain[0],gain[1]);
     }
     field::Pose trace(field::Axis axis,float shift,float* reached=nullptr)const{
         if(unsigned(axis.id)>=count)return {{},{},0,-1,field::Free};

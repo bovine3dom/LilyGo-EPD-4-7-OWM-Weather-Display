@@ -30,7 +30,7 @@ struct PortalFactor {
     // Successive observations weight entire paths, including both portal
     // times, short open gaps and any number of consecutive tunnels.
     template<class Path>
-    static float update(MotionPosterior& law,ReceptionLaw& rx,float keep,
+    static void score(PhaseLikelihood::Row& likelihood,ReceptionLaw& rx,float keep,
                         const RadioSample& e,const RailPortals& map,int line,Path path){
         // A shielded antenna can give a tunnel-like report anywhere.
         // Marginalise this two-state Markov chain inside each trajectory:
@@ -47,7 +47,6 @@ struct PortalFactor {
         // Same receiver process for the neutral reference so absent
         // portal coverage contributes a likelihood ratio of one.
         float reference=predict(MotionLaw::Cells,1);
-        float likelihood[MotionLaw::Cells];
         auto a=path(MotionLaw::z(0));
         for(int i=0;i<MotionLaw::Cells;++i){
             auto b=path(MotionLaw::z(i+1));
@@ -56,7 +55,6 @@ struct PortalFactor {
             likelihood[i]=predict(i,e.likelihood(p.cover,p.surface))/reference;
             a=b;
         }
-        return law.condition(likelihood);
     }
 };
 }
