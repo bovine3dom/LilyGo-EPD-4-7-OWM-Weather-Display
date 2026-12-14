@@ -8,7 +8,7 @@ inline field::V worldAt(const Page& p,float x,float y){
     return {p.x+a*p.uy+b*p.ux,p.y-a*p.ux+b*p.uy};
 }
 inline Page rivieraPage(){return {-42400,-268000,365,.60f,.80f,0,0,0,0};}
-inline Page countryPage(){return {-58600,-33200,515,1,0,0,0,0,0};}
+inline Page countryPage(){return {-58600,-33200,515,0,1,0,0,0,0};}
 inline Page followPage(field::Pose p,field::V ahead,bool terrain,const Page* prior){
     auto d=p.d;auto delta=ahead-p.p;float len=field::norm(delta);
     if(p.v>2 && len>100 && field::dot(delta,d)>0)d=delta*(1/len);
@@ -19,17 +19,27 @@ inline Page followPage(field::Pose p,field::V ahead,bool terrain,const Page* pri
     return {int32_t(lroundf(centre.x)),int32_t(lroundf(centre.y)),scale,d.x,d.y,0,0,0,0};
 }
 struct ChartBounds {
+    static constexpr float ScaleLimit=16000.f;
     float west=-340000,south=-445000,east=215000,north=150000;
     bool contains(field::V p)const{return p.x>=west && p.x<=east && p.y>=south && p.y<=north;}
-    // Align the long side of the atlas with the long side of the panel.
-    Page overview()const{
-        float w=east-west,h=north-south;
-        bool wide=w>h;
-        float scale=std::max(std::min(w,h)/512,std::max(w,h)/840);
+    // Fit the projected bounds inside the label and footer margins. Small
+    // changes of track bearing can reuse the last complete overview.
+    Page overview(field::Pose motion={},const Page* previous=nullptr)const{
+        field::V up{0,1};
+        if(motion.v>2 && motion.state!=field::Stale){
+            float len=field::norm(motion.d);
+            if(len>.1f && std::isfinite(len)){
+                up=motion.d*(1/len);
+                if(previous && field::dot(up,{previous->ux,previous->uy})>.966f)
+                    up={previous->ux,previous->uy};
+            }
+        }
+        float w=east-west,h=north-south,x=fabsf(up.x),y=fabsf(up.y);
+        float scale=std::max((w*y+h*x)/512,(w*x+h*y)/840);
         return {int32_t(lroundf((west+east)*.5f)),int32_t(lroundf((south+north)*.5f)),
-            scale,wide?1.f:0.f,wide?0.f:1.f,0,0,0,0};
+            scale,up.x,up.y,0,0,0,0};
     }
-    float maxScale()const{return std::clamp(std::max(east-west,north-south)/512,850.f,12000.f);}
+    float maxScale()const{return std::clamp(hypotf(east-west,north-south)/512,850.f,ScaleLimit);}
 };
 class MapGesture {
     Contacts start{};Page initial{};bool moved=false;

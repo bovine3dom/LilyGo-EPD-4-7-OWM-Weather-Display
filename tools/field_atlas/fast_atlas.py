@@ -123,6 +123,9 @@ def check_cache(blob):
             raise ValueError('Cache layer size or duplicate')
         layers[tag] = digest, blob[offset:offset+size]
         offset += size
+    if b'RLS1' in layers:
+        import wide_rails
+        wide_rails.check(layers[b'RLS1'][1])
     if b'KIX1' in layers and b'KEY1' not in layers:
         raise ValueError('Missing station directory')
     if b'KEY1' not in layers:
@@ -217,7 +220,7 @@ def wide_map(raw):
     return data
 
 
-def build(root):
+def build(root, rail_pbf=None):
     editions = card.editions(root)
     if not editions:
         raise ValueError('Select a verified FIELDATLAS directory')
@@ -235,6 +238,9 @@ def build(root):
     include(b'KEY1', 'ride-keyboard', keys)
     include(b'KIX1', 'ride-keyboard', lambda block: station_grid(zlib.decompress(block[4:])))
     include(b'SEA1', 'europe-scenery', wide_map)
+    if rail_pbf:
+        import wide_rails
+        include(b'RLS1', 'europe-track', lambda track: wide_rails.build(track, rail_pbf))
     check_cache(output)
     return output
 
@@ -243,5 +249,6 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('root', type=Path, help='FIELDATLAS directory')
     p.add_argument('cache', type=Path)
+    p.add_argument('--rail-pbf', type=Path, help='Filtered OSM rail input for the wide vector layer')
     args = p.parse_args()
-    args.cache.write_bytes(build(args.root))
+    args.cache.write_bytes(build(args.root, args.rail_pbf))

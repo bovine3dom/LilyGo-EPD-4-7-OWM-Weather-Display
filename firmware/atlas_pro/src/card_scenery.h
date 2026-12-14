@@ -38,7 +38,7 @@ public:
         alignas(4) uint8_t idx[512];if(file.len>(1u<<30) || !file.get(0,idx,512) || memcmp(idx,"ESC1",4) || val<uint16_t>(idx+4)!=1 || val<uint16_t>(idx+6)!=3 ||
             val<uint32_t>(idx+8)!=file.len || val<uint32_t>(idx+16)!=0x43484731 || mapCrc(idx,508)!=val<uint32_t>(idx+508))return false;
         unsigned tag=val<uint32_t>(idx+508),start=val<uint32_t>(idx+12),next=1,level=p.scale<48?0:p.scale<200?1:2;
-        if(!std::isfinite(p.scale) || !std::isfinite(p.ux) || !std::isfinite(p.uy) || p.scale<=0 || p.scale>(continental?12000:850) || fabsf(p.ux*p.ux+p.uy*p.uy-1)>.001f)return false;
+        if(!std::isfinite(p.scale) || !std::isfinite(p.ux) || !std::isfinite(p.uy) || p.scale<=0 || p.scale>(continental?ChartBounds::ScaleLimit:850) || fabsf(p.ux*p.ux+p.uy*p.uy-1)>.001f)return false;
         for(int i=0;i<3;i++){auto r=idx+20+12*i;int x=val<int16_t>(r),y=val<int16_t>(r+2),nx=val<uint16_t>(r+4),ny=val<uint16_t>(r+6);
             if(!nx || !ny || nx>512 || ny>512 || abs(x)>512 || abs(y)>512 || val<uint32_t>(r+8)!=next)return false;
             next+=(nx*ny+40)/41;}

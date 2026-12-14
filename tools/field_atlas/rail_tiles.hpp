@@ -53,6 +53,7 @@ class RailTiles {
     }
   public:
     uint32_t reads=0,examined=0;bool clipped=false;
+    Box extent()const{return bounds;}
     void remove(){active=false;index.pg=geometry.pg=UINT32_MAX;}
     // A checked card edition identifies the whole object. Standalone callers can additionally pin the source PBF.
     template<class Read> bool open(Read& rd,uint64_t bytes,const uint8_t* source=nullptr){

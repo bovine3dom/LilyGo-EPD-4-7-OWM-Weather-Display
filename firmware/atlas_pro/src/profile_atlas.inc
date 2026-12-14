@@ -169,6 +169,30 @@ void keyboard(){
     d.close();lookup->~RideLookup();free(m);
     selectView(before);show(millis());
 }
+// Compare identical cameras off screen. Keep the application frame intact.
+void shadeTrial(){
+    using namespace badge;
+    if(!mapView(view) || detached || touchMap || !sdTerrain.known)return;
+    MapBuf<uint8_t> buf((uint8_t*)ps_malloc(field::Plane));if(!buf)return;
+    CardInk ink{buf.get(),{faces[0],faces[1],faces[2]}};
+    static unsigned i=0;
+    constexpr float scales[]={40,1.6f,12,57};
+    float scale=scales[i++%4];
+    for(bool fast:{false,true}){
+        sdTerrain.profileExtras=fast;sdTerrain.invalidate();relief.grid.cached=nullptr;
+        unsigned n=0;
+        for(float angle:{0.f,.44f,.78539816f,1.612f}){
+            Page p{16786+int(n)*333,1325,scale,sinf(angle),cosf(angle),0,0,0,0};
+            unsigned before=sdTerrain.readBytes,t=micros();
+            sdTerrain.beginFrame();auto stats=sdTerrain.draw(relief,ink,p,false);sdTerrain.finish(relief);
+            auto elapsed=micros()-t;
+            Serial.printf("PERF shade scale=%.1f fast=%u pass=%u bytes=%u us=%u tiles=%u crc=%08x\n",
+                          scale,unsigned(fast),n++,sdTerrain.readBytes-before,elapsed,stats.tiles,mapCrc(buf.get(),field::Plane));
+            delay(2);
+        }
+    }
+    scrollSheet.forget();redraw=true;
+}
 void run(int command){
     if(!ready || splash || testOwns || tripped || lowPower || !rail || replay.active() || ecoActive ||
        bench.phase!=badge::Bench::Idle || ui.occupied() || receiverBusy() || h752::supply(battery)!=h752::Supply::Usb){
@@ -180,7 +204,10 @@ void run(int command){
         static unsigned seq=0;constexpr unsigned rates[]={4,10,16,20};
         mhz=rates[seq++%4];sdTerrain.profileClock(mhz*1000000);
         auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;
-    }else if(command=='F')directory(true);
+    }else if(command=='R'){
+        sdTerrain.profileExtras=false;directory(true);sdTerrain.profileExtras=true;sdTerrain.invalidate();
+    }else if(command=='H')shadeTrial();
+    else if(command=='F')directory(true);
     else if(command=='T')touchTrial();
     else if(command=='V')keyboard();
     else if(command=='P' || command=='E' || command=='I'){

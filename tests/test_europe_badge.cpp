@@ -1313,17 +1313,40 @@ static void zoomPages(){
     for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
     auto all=atlas.bounds.overview();
     assert(all.scale>8000 && all.scale<atlas.bounds.maxScale());
-    for(float x:{atlas.bounds.west,atlas.bounds.east})for(float y:{atlas.bounds.south,atlas.bounds.north}){
-        auto uv=all.pixel({x,y});
-        assert(uv.x>=12 && uv.x<=528 && uv.y>=34 && uv.y<MapRows-TripRows);
+    assert(all.ux==0 && all.uy==1);
+    auto checkCorners=[&](Page page){
+        assert(page.scale<=atlas.bounds.maxScale()+.01f);
+        for(float x:{atlas.bounds.west,atlas.bounds.east})for(float y:{atlas.bounds.south,atlas.bounds.north}){
+            auto uv=page.pixel({x,y});
+            assert(uv.x>=12 && uv.x<=528 && uv.y>=34 && uv.y<MapRows-TripRows);
+        }
+    };
+    checkCorners(all);
+    field::Pose pose{{},{1,0},24,0,field::Tracked};
+    auto east=atlas.bounds.overview(pose);
+    assert(east.ux==1 && east.uy==0 && east.scale<all.scale);
+    pose.d={.99f,.1f};
+    assert(atlas.bounds.overview(pose,&east).uy==0);
+    pose.v=0;
+    assert(atlas.bounds.overview(pose,&east).uy==1);
+    pose.v=30;pose.state=field::Stale;
+    assert(atlas.bounds.overview(pose,&east).uy==1);
+    pose.state=field::Coasting;
+    for(int i=0;i<360;++i){
+        float a=i*.01745329252f;
+        pose.d={sinf(a),cosf(a)};
+        auto p=atlas.bounds.overview(pose);
+        checkCorners(p);assert(field::dot(pose.d,{p.ux,p.uy})>.999f);
     }
-    for(float scale:{all.scale,atlas.bounds.maxScale(),5600.f,1399.f,851.f}){
+    assert(!quickLayer("RLS1",atlas.rideFiles().refs->times[0]).len);
+    for(float scale:{all.scale,atlas.bounds.maxScale(),east.scale,5600.f,4199.f,2800.f,1400.f,1399.f,851.f}){
         Page page=all;page.scale=scale;
         if(scale!=all.scale){page.ux=.6f;page.uy=.8f;}
         if(scale==atlas.bounds.maxScale()){page.ux=0;page.uy=1;}
+        if(scale==east.scale)page=east;
         atlas.beginFrame();auto stats=atlas.draw(dem,ink,page,false);end();
         assert(stats.lines);
-        if(quickAtlas.len && scale==all.scale)assert(stats.water && stats.names);
+        if(quickAtlas.len && scale>=all.scale)assert(stats.water && stats.names);
         printf("Wide %.1f m/px: %u patches, %u names, %u coast edges\n",scale,stats.lines,stats.names,stats.water);
         preview::save(fb.data(),output,"europe-"+std::to_string(int(scale)));
     }

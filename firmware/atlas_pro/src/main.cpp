@@ -859,6 +859,7 @@ void input(uint32_t now){
 #ifdef H752_PAGE_CODECS
         case 'C':
 #endif
+        case 'R':case 'H':
         case 'D':case 'F':case 'P':case 'I':case 'E':case 'T':case 'V':profile::run(command);break;
 #endif
         case 'Z':
@@ -1180,8 +1181,9 @@ void show(uint32_t now){
         reframe|=manualDirty && (!chartGesture.moving() || now-vectorAt>=32);
         if(reframe || redraw)camera=manualPage;
     }else if(sdOnly && view==View::Overview && sdTerrain.known){
-        camera=sdTerrain.bounds.overview();
-        reframe|=camera.scale!=displayed.scale || camera.x!=displayed.x || camera.y!=displayed.y;
+        camera=sdTerrain.bounds.overview(waiting?field::Pose{}:p,vectorBase && !redraw?&displayed:nullptr);
+        reframe|=camera.scale!=displayed.scale || camera.x!=displayed.x || camera.y!=displayed.y ||
+                 camera.ux!=displayed.ux || camera.uy!=displayed.uy;
     }else if(!lowPower && ((timedPath() && !waiting) || (hasFix && sawCentre && (sdOnly || europeanTrack() || timedPath())))){
         auto at=waiting?receiverCentre:p.p;auto uv=camera.pixel(at);
         if(redraw || reframe || waiting!=printedWaiting || uv.x<82 || uv.x>458 || uv.y<240 || uv.y>814){

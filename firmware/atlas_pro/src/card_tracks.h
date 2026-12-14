@@ -73,7 +73,29 @@ class CardTracks:private card::RailChart {
             memcpy(d,&ink,std::min(4,MapRows/8-j));
         }
     }
+    // The application cache carries two small-scale layers traced from OSM
+    // ways. Each chain starts in signed chart kilometres and has byte deltas.
+    template<class Line> static bool chains(Part data,bool main,Line line){
+        if(data.len<4)return false;
+        size_t local=val<uint32_t>(data.p);
+        if(!local || local>=data.len-4)return false;
+        auto at=data.p+4+(main?local:0);
+        auto end=data.p+(main?data.len:4+local);
+        while(at<end){
+            unsigned count=*at++;
+            if(!count || size_t(end-at)<4+2*count)return false;
+            int x=val<int16_t>(at),y=val<int16_t>(at+2);at+=4;
+            field::V a{x*1000.f,y*1000.f};
+            for(unsigned i=0;i<count;++i){
+                x+=int8_t(*at++);y+=int8_t(*at++);
+                field::V b{x*1000.f,y*1000.f};
+                line(a,b);a=b;
+            }
+        }
+        return true;
+    }
 public:
+    static constexpr float RegionalAt=1400,MainAt=4200;
     int level=-1;unsigned pages=0;
     void forget(){count=0;}
 #ifdef H752_ATLAS_PROFILE
@@ -127,19 +149,23 @@ public:
 #endif
         return true;
     }
-    template<class Read> unsigned draw(CardInk& base,const Page& p,uint32_t bytes,Read rd,bool capture=false){
+    template<class Read> unsigned draw(CardInk& base,const Page& p,uint32_t bytes,Read rd,bool capture=false,Part wide={}){
         namespace r=field::tiles;
         forget();
         if(!reader){void* mem=ps_malloc(sizeof(Reader));if(mem)reader.reset(new(mem) Reader);}
         if(!mask)mask.reset((uint8_t*)ps_malloc(field::Plane));
-        pages=0;level=-1;if(!reader || !mask || !reader->open(rd,bytes))return 0;
+        bool useChains=wide.p && p.scale>=RegionalAt;
+        pages=0;level=-1;if(!mask || (!useChains && (!reader || !reader->open(rd,bytes))))return 0;
         float rx=p.scale*(270*fabsf(p.uy)+MapRows*.5f*fabsf(p.ux)),ry=p.scale*(270*fabsf(p.ux)+MapRows*.5f*fabsf(p.uy));
         Box view{900000+int(floorf((p.x-rx)/dx))-2,4710000+int(floorf((p.y-ry)/dy))-2,
                  900000+int(ceilf((p.x+rx)/dx))+2,4710000+int(ceilf((p.y+ry)/dy))+2};
         CardInk stencil{mask.get(),{}};stencil.clear();SheetInk ink{stencil};unsigned emitted=0;
         Projection transform(p);
         auto paint=[&](field::V a,field::V b,uint8_t flags=0){
-            if(stroke(ink,transform,a,b,flags) && capture)capture=remember(a,b,flags);
+            if(stroke(ink,transform,a,b,flags)){
+                if(useChains)++emitted;
+                if(capture)capture=remember(a,b,flags);
+            }
         };
         auto line=[&](const r::Edge& e){
             paint(point(e.a.x,e.a.y),point(e.b.x,e.b.y),e.flags);++emitted;
@@ -147,18 +173,27 @@ public:
         // Give dense station views enough room for the original vectors. At country
         // scales skip the detail directory and choose the grid by metres per pixel.
         constexpr unsigned MaxEdges=36000; // 864 kB of source records before page rounding.
-        auto status=p.scale<125?reader->detail(rd,view,MaxEdges,line):r::Result::TooWide;
-        if(status==r::Result::TooWide){
-            level=card::RailSketch::gridLevel(p.scale);
-            // A continental camera can extend beyond the chart's latitude domain.
-            view.s=std::max(view.s,-8500000);view.n=std::min(view.n,8500000);
-            card::RailSketch s;
-            if(s.begin(view,level)){
-                status=reader->overview(rd,view,level,s.Cols*s.Rows,[&](Box b,const uint8_t* bits){s.put(b,bits);++emitted;});
-                if(status==r::Result::Ok)s.strokes(paint);
+        auto status=r::Result::Ok;
+        if(useChains){
+            level=p.scale>=MainAt?5:4;
+            if(!chains(wide,level==5,paint))status=r::Result::Invalid;
+        }else{
+            status=p.scale<125?reader->detail(rd,view,MaxEdges,line):r::Result::TooWide;
+            if(status==r::Result::TooWide){
+                // The coarsest mask saturates in dense networks. Clip the
+                // workspace to the source and keep the finer grid when it fits.
+                auto bounds=reader->extent();
+                view={std::max(view.w,bounds.w),std::max(view.s,bounds.s),
+                      std::min(view.e,bounds.e),std::min(view.n,bounds.n)};
+                card::RailSketch s;
+                level=std::min(2,card::RailSketch::gridLevel(p.scale));
+                if(s.begin(view,level) || (level==2 && s.begin(view,++level))){
+                    status=reader->overview(rd,view,level,s.Cols*s.Rows,[&](Box b,const uint8_t* bits){s.put(b,bits);++emitted;});
+                    if(status==r::Result::Ok)s.strokes(paint);
+                }
             }
+            pages=reader->reads;reader->remove();
         }
-        pages=reader->reads;reader->remove();
         if(status!=r::Result::Ok || !emitted){forget();return 0;}
         if(capture && count && !ground)ground.reset((uint8_t*)ps_malloc(field::Plane));
         if(capture && count && ground){

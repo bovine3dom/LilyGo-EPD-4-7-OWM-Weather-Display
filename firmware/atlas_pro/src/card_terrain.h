@@ -48,6 +48,9 @@ class TerrainCard {
         return ok;
     }
     MapBytes fastFile(const ObjectRef& ref,const char* extension){
+#ifdef H752_ATLAS_PROFILE
+        if(!profileExtras)return {};
+#endif
         if(extra.open && strcmp(extra.ref.hash,ref.hash))close(extra);
         if(!extra.open){
             char path[110];
@@ -151,6 +154,7 @@ class TerrainCard {
     }
 public:
 #ifdef H752_ATLAS_PROFILE
+    bool profileExtras=true;
     const CardTracks& profileTracks()const{return rails;}
     void profileClock(unsigned hz){if(!bus){readHz=hz;tried=false;}}
 #endif
@@ -197,7 +201,8 @@ public:
     unsigned paintRails(CardInk& ink,const Page& p,bool capture=false){
         if(!known || !refs.track.bytes || failed || ioMs>=4500)return 0;
         auto f=trackFile();auto rd=[&](uint32_t page,uint8_t* out){return page<f.len/4096 && f.get(page*4096,out,4096);};
-        reusable=false;unsigned n=rails.draw(ink,p,f.len,rd,capture);
+        auto lines=p.scale>=CardTracks::RegionalAt?quickLayer("RLS1",refs.track):Part{};
+        reusable=false;unsigned n=rails.draw(ink,p,f.len,rd,capture,lines);
         Serial.printf("SDTRACK level=%d pages=%u records=%u strokes=%u crc=%08x\n",
             rails.level,rails.pages,n,rails.strokes(),n?unsigned(rails.checksum()):0);return n;
     }
