@@ -109,6 +109,10 @@ The marker uses the median of the combined components on the selected railway.
 Parallel tracks have separate rows with a common scale. The badge projects each local track origin onto the marker heading.
 It then measures distance along that track. The brackets identify the chart row.
 For local tracks, `L` and `R` show the lateral offset to the left or right of the marker heading.
+The [first replay fix](../examples/field-atlas/europe/evidence-parallel.png) gives the two parallel tracks 56.3% and 43.7%.
+[After 40 seconds](../examples/field-atlas/europe/evidence-running.png), the first track has more than 99.9%.
+Run `tests/check_europe_badge.py` with `--preview-dir` to recreate both screens.
+
 For two scheduled routes, the centre tick marks the same fraction of the leg between calls.
 At a station, the profile shows the total stop probability along the route. The map divides this probability between the possible platform tracks.
 

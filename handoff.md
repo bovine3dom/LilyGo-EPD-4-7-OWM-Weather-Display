@@ -85,7 +85,16 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
-**Installed:** `europe-lines-prof-20261214-e236794`, `h752_europe`, source `e23679489292e67d1b1b51db79d2a449c0c0f323` on `pro`.
+**Installed:** `europe-rank-prof-20261214-7101a1c`, `h752_europe`, source `7101a1c7b7f9aae00a9a3a2a6633a31a9026a06d` on `pro`.
+The laptop verified the USB write at 10:07 UTC. The profile image uses 6,194,768 bytes with 358,832 bytes free.
+SHA-256: `f81c396a57900c07deaa3274fbb8fc3fcdba1d9650120176878631f3bd71baca`.
+Boot `9faf16da` opened generation 1. USB `V` submitted the keyboards in 45 ms and 27 ms. The Waterloo scan returned 247 destinations in 2.36 s.
+USB `w` started the Walensee replay. The first map drew 42 strokes for two paths.
+USB `u` opened **Position evidence** with two paths. The panel counter advanced from 171 to 232.
+USB `g` restored live GPS and the rail map. The laptop resumed its normal serial service.
+See `probe.log` in the laptop operation directory.
+
+**Before the search and band update:** `europe-lines-prof-20261214-e236794`, `h752_europe`, source `e23679489292e67d1b1b51db79d2a449c0c0f323` on `pro`.
 The laptop verified the USB write at 08:30 UTC. The profile image uses 6,192,784 bytes with 360,816 bytes free.
 SHA-256: `76978d888f984314f96e6b4c00b8fe422b40e67cecc60d0c44d2a855fbdca4d6`.
 Boot `7f7694f3` opened generation 1. The card has six optional files in `FIELDATLAS/fast`.
@@ -94,7 +103,7 @@ USB `o` opened the [north-up overview](docs/europe-badge.md#check-the-wide-railw
 USB `v` reported 114 frames and 3,191,123 bytes of free PSRAM. The laptop resumed its normal serial service.
 The VM measurement file is `~/.cache/lily-field-atlas/page-lab14/lines-perf.log`.
 
-For the next app use `tools/field_atlas/stage_app.py` with `europe-lines-prof-20261214-e236794` as `--previous`.
+For the next app use `tools/field_atlas/stage_app.py` with `europe-rank-prof-20261214-7101a1c` as `--previous`.
 Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
 For the next build set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/fixlab14/ranked.bin"` on the VM.
 The KEY2 cache uses 4,221,125 bytes.
@@ -103,7 +112,7 @@ It uses the timetable index on the installed card. Check **From / To** with `nic
 The first results should be Nice-Ville and Paris Gare de Lyon.
 Use the Walensee replay to check the band and the parallel rows in **Position evidence**.
 Add `PLATFORMIO_BUILD_FLAGS=-DH752_ATLAS_PROFILE` to the build command for USB measurements.
-The installed [flash cache](docs/europe-badge.md#build-the-flash-cache) uses 4,223,437 bytes.
+The previous [flash cache](docs/europe-badge.md#build-the-flash-cache) used 4,223,437 bytes.
 SHA-256: `f93908829e0037d1128f5a878fd68023fa33d06d35c4a41f5bad3f24ee822733`.
 
 **Before the SD comparison:** `europe-smooth-20261214-dc22ab4`, `h752_europe`, source `dc22ab4bcc51fe9b9898b43f7872bf469bdc1b4f` on `pro`.
