@@ -91,7 +91,9 @@ The VM image is `~/.cache/lily-field-atlas/endurance-1214/orbit-firmware.bin` (6
 SHA-256: `3b6d742512aa29e0fdf7a597c171d8d1b2adbdd93b8271cc347a1c5cc7601e98`.
 The previous operation was `europe-evidence-20261214-2624056`.
 The RTC and SD map started. At 16:31:14 UTC the phone authenticated with the existing bond.
-The first automatic reply gave the clock and zero signal frames. Check `PHONE signals` with Rail Sidecar Assist.
+At 16:31 and 16:41 UTC the automatic replies gave the clock and zero signal frames.
+The second exchange lasted 18.6 seconds. The phone app version on this link is unknown.
+Check `PHONE signals` with Rail Sidecar 1.9 or later and a clear sky.
 See [orbit collection](docs/phone-assist.md#collect-orbits-on-the-badge) and [type 19](docs/offline-flight.md#use-the-observations).
 See the [model audit](docs/rail-model-audit.md) for the calibration, remaining limits and next checks.
 On the previous image the badge restored its RTC, probability band and SD map. USB `w` started the Walensee replay.
