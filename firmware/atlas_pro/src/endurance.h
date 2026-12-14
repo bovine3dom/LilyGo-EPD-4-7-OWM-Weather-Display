@@ -68,7 +68,8 @@ struct Policy {
     Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false,missedBore=false,timedStart=false;int missedLine=-2;
     uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,streak=0,misses=0;
     float fixSigma=60,fixChain=-1;int fixLine=-2;uint32_t firstMs=0,leadMs=0;
-    void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=false;firstMs=attemptFixes=streak=0;}
+    bool weakRetry=false;uint32_t weakSince=0,checkedAt=0;
+    void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=weakRetry=false;firstMs=attemptFixes=streak=0;}
     void observe(uint32_t t,float sigma,int line,float chain,bool surprise){
         if(surprise){shocked=true;shockAt=t;}
         if(!std::isfinite(sigma) || sigma<=0 || sigma>60 || (measured && int32_t(t-fixAt)<=0))return;
@@ -80,12 +81,21 @@ struct Policy {
     }
     bool surprising(uint32_t now)const{return shocked && now-shockAt<90000;}
     enum Outcome {Listening,Useful,Miss};
-    Outcome outcome(uint32_t now,const Scene& s)const{
+    Outcome outcome(uint32_t now,const Scene& s){
         const uint32_t age=now-began;
         uint32_t evidence=s.platform || s.station || surprising(now)?20000u:2000u;
         // The real picker needs a 20 s, 400 m moving trace. Give an unresolved service a chance to establish it.
         if(!s.model || !s.trusted)evidence=std::max(evidence,s.mps>3?ms(std::clamp(420.f/s.mps,22.f,48.f)):20000u);
         if(streak>=3 && now-lastEpoch<=3500 && age>=8000 && lastEpoch-streakAt>=evidence)return Useful;
+        // After a miss, use a short probe only while the live reports stay weak.
+        // A gap, improving reception or a real fix restores the full acquisition window.
+        // In a known tunnel the portal deadline below takes precedence.
+        bool bore=s.model && s.trusted && s.tunnel.bore;
+        if(misses && !bore && !got && s.weakSky && !s.goodSky && !surprising(now)){
+            if(!weakRetry || now-checkedAt>3000)weakSince=now;
+            weakRetry=true;checkedAt=now;
+            if(now-weakSince>=24000)return Miss;
+        }else weakRetry=false;
         // Give a cold receiver and a receiver with useful sky time to finish a solution.
         uint32_t budget=(!measured || now-fixAt>900000)?120000:60000;
         budget=std::max(budget,2*leadMs);

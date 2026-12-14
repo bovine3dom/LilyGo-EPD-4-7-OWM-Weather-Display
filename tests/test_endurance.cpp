@@ -56,6 +56,44 @@ static void windows(){
     for(unsigned t=524000;t<=544000;t+=1000)p.observe(t,10,4,12,false);
     assert(p.outcome(544000,s)==Policy::Useful);p.finish(544000,Policy::Useful,s);assert(!p.misses && p.plan(544000,s).gps>=12000);
 }
+static void weakReception(){
+    Scene weak=track();weak.weakSky=true;weak.trusted=false;
+    Policy p;p.begin(0);
+    for(unsigned t=0;t<120000;t+=1000)assert(p.outcome(t,weak)==Policy::Listening);
+    p.finish(120000,Policy::Miss,weak);
+    p.begin(150000);
+    for(unsigned t=150000;t<174000;t+=1000)assert(p.outcome(t,weak)==Policy::Listening);
+    assert(p.outcome(174000,weak)==Policy::Miss);
+    // A missing report, a promising sky or a long gap breaks the weak sequence.
+    for(unsigned mode=0;mode<3;++mode){
+        p.begin(0);
+        for(unsigned t=0;t<=21000;t+=1000)assert(p.outcome(t,weak)==Policy::Listening);
+        Scene other=weak;other.weakSky=false;other.goodSky=mode==1;
+        if(mode<2)assert(p.outcome(23000,other)==Policy::Listening);
+        assert(p.outcome(25000,weak)==Policy::Listening);
+        assert(p.outcome(48000,weak)==Policy::Listening);
+    }
+    // Keep listening across the imminent exit of a trusted bore.
+    auto exit=weak;exit.trusted=true;exit.chain=5950;exit.tunnel={0,6000,true};
+    p.begin(0);
+    for(unsigned t=0;t<=30000;t+=1000)assert(p.outcome(t,exit)==Policy::Listening);
+    // Constant weak reception. Clock and ink wakes cost zero here. Contrast
+    // missing RF data, for which the normal cold-start allowance still applies.
+    auto radio=[](Scene s){
+        Policy q;unsigned on=0;
+        for(unsigned t=0;t<3600000;t+=1000){
+            if(q.attempt){
+                auto r=q.outcome(t,s);if(r!=Policy::Listening)q.finish(t,r,s);
+            }
+            if(!q.attempt && !q.plan(t,s).gps)q.begin(t);
+            on+=q.attempt;
+        }
+        return on;
+    };
+    unsigned probe=radio(weak);weak.weakSky=false;unsigned full=radio(weak);
+    assert(full>=1200 && probe<500);
+    std::printf("Synthetic hour without fixes: %u receiver seconds with full windows, %u with sustained weak reports.\n",full,probe);
+}
 // Exercise the planner for eight synthetic hours. Advance the CPU straight to the next deadline while the rail is off.
 static void day(){
     Policy p;unsigned windows=0,miss=0,good=0,inks=0,drawOnly=0,inside=0,offSecs=0,clockOnly=0,recovered=0;bool awaiting=false;
@@ -91,4 +129,4 @@ static void day(){
     std::printf("Six pixels: %u crossings, %u from sleep (%u motion alone, %u shared), %u already awake.\n",moved,fromSleep,motionOnly,shared,moved-fromSleep);
     std::printf("Synthetic 8 h: %u GPS windows (%u useful, %u timeout), %u starts inside bores, %u/8 exits reacquired; %u receiver-off seconds, %u ink deadlines (%u radio-off).\n",windows,good,miss,inside,recovered,offSecs,inks,drawOnly);
 }
-int main(){ink();opportunities();bootstrap();windows();day();}
+int main(){ink();opportunities();bootstrap();windows();weakReception();day();}
