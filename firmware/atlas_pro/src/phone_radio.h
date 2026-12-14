@@ -145,7 +145,7 @@ inline void stop(){
 inline bool start(Kind kind,bool forget=false,bool manual=false,SignalQueue* signals=nullptr,bool orbits=false,bool seed=false){
     if(active || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
     queue=signals;if(queue)queue->reset();
-    active=true;started=millis();request={kind,esp_random(),manual,queue!=nullptr,orbits,seed};requestedAt=0;reply={};number=-1;authReport=-1;
+    active=true;started=millis();request={kind,esp_random(),manual,queue!=nullptr,orbits,seed,queue!=nullptr};requestedAt=0;reply={};number=-1;authReport=-1;
     closing=false;connected=false;advertising=false;failed=false;done=false;
     confirmed=false;bonded=false;gone=false;removed=false;
     esp_bt_controller_config_t cfg=BT_CONTROLLER_INIT_CONFIG_DEFAULT();

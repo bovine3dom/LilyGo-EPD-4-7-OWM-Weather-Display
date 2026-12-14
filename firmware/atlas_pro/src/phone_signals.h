@@ -10,9 +10,26 @@ struct SignalFrame {
     uint32_t at;
     uint8_t bytes[20];
     static bool valid(Request req,const uint8_t* p,unsigned n){
-        if(!req.raw || req.kind!=Locate || n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x29)return false;
+        if(!req.raw || req.kind!=Locate || n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x2b)return false;
+        if(*p>=0x2a)return req.history && n==(*p==0x2a?15:18);
         constexpr uint8_t sizes[]={20,20,20,14,20,8,20,15,20,5};
         return n==sizes[*p-0x20] && (*p<0x27 || req.orbits);
+    }
+};
+// A cached GPS sample travels separately from the reply clock, even
+// during an orbit or power pause. Only adjacent, complete parts count.
+struct Historical {
+    Reply fix;
+    bool waiting=false;
+    bool take(const SignalFrame& frame){
+        auto p=frame.bytes;
+        bool second=waiting && *p==0x2b;
+        waiting=false;
+        if(second)return fix.coordinates(p,true);
+        if(*p!=0x2a || !PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
+        fix={};fix.at=frame.at;fix.age=u32(p+11);
+        fix.utcMs=1000LL*u32(p+5)+u16(p+9)+fix.age;
+        waiting=true;return false;
     }
 };
 // One Bluedroid producer, one application consumer. Write replies retain

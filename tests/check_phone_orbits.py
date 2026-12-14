@@ -29,6 +29,8 @@ def compare(paths, directory):
                     java / 'src/org/railbadge/sidecar/AssistPacket.java',
                     java / 'test/AssistProbe.java'], check=True)
     bridge = ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
+    dated = subprocess.run([*bridge[:-1], 'history'], check=True, stdout=subprocess.PIPE)
+    subprocess.run([reader, 'history'], input=dated.stdout, check=True)
     reference = Broadcasts()
     for path in paths:
         inputs, expected, broadcasts = [], {}, []

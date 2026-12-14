@@ -137,6 +137,35 @@ public:
     bool wideMatch()const{return WideNetwork && count && old[0].remote && old[0].verified;}
     void reset(){count=misses=visits=0;started=standing=false;last={};lastReceived=lastTrain=-1;
         nearest=-1;nearestMetres=-1;cursor={};before.epoch=retainedAt=-1;retainedCount=0;}
+    // The sample predates the replay buffer. Condition the oldest
+    // checkpoint instead of discarding its entire measurement history.
+    void earlier(Fix fix){
+        if(!started || fix.t>=lastReceived){update(fix,true);return;}
+        auto adjust=[&](auto& beam,int size,float t){
+            if(!size || t<fix.t)return;
+            float dt=t-fix.t,dv=dt*noise.acceleration;
+            float sigma=std::max(fix.sigma,3.f);
+            for(int i=0;i<size;++i){
+                auto h=beam[i];
+                float speed=fix.speedMeasured && fix.speedOnly>=0?.5f*(h.v+fix.speedOnly):h.v;
+                float travel=speed*dt,reached;
+                auto p=trace({h.id,h.dir,h.s},-travel,&reached);
+                auto delta=p.p-fix.p;
+                // At a fork, the distance beyond the last shared point
+                // is uncertain too. Long gaps give nearly uniform votes.
+                float unknown=travel+reached;
+                float var=sigma*sigma+h.p00+dt*dt*(h.p11+dv*dv/3)+unknown*unknown;
+                h.cost+=noise.tail*log1pf(dot(delta,delta)/(2*var));
+                int j=i;
+                while(j && beam[j-1].cost>h.cost){beam[j]=beam[j-1];--j;}
+                beam[j]=h;
+            }
+            float base=beam[0].cost;
+            for(int i=0;i<size;++i)beam[i].cost-=base;
+        };
+        adjust(old,count,last.t);adjust(retained,retainedCount,retainedAt);
+        cursor={};before.epoch=-1;
+    }
     void update(Fix fix,bool secondReceiver=false) {
         // A second receiver can observe the same instant. Only a matching
         // receiver may replace its provisional position with Doppler.

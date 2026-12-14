@@ -1529,6 +1529,17 @@ static void local(){
     assert(net.component(91,0,actual) && ordered.component(91,0,reference));
     assert(actual.xx==reference.xx && actual.xx!=before.xx);
     assert(field::norm(actual.mean.p-reference.mean.p)<.01f && actual.age==0);
+    // A ten-minute-old cached observation predates boot and the first
+    // checkpoint. Preserve the newer track state and its time base.
+    net.observe({-509,pos,{},300,true,0},true);
+    assert(net.component(91,0,actual) && actual.age==0 && actual.xx==reference.xx);
+    assert(field::norm(actual.mean.p-reference.mean.p)<.01f);
+    Network cold;
+    cold.observe({-590,pos,{},12,true,0},true);
+    atlas.beginFrame();assert(cold.refresh(10000,atlas.trackFile()));end();
+    assert(cold.component(10,0,actual) && actual.age==600);
+    cold.observe({11,pos,{},9,true,0});
+    assert(cold.component(11,0,actual) && actual.age==0);
     net.observe({100,book.project(-3.1883,55.952),{},9,true,0});assert(net.due(100000) && !net.predict(100,snap));
     atlas.beginFrame();assert(net.refresh(100000,atlas.trackFile()));end();
     assert(net.predict(100,snap) && field::norm(snap.p-book.project(-3.1883,55.952))<55);

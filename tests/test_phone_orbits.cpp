@@ -103,6 +103,21 @@ static void test(){
     assert(b[1]==Sync && b[2]==60 && b[3]==249);
     assert(q.timeout(11100,0,0,false)==12000 && q.timeout(12000,0,11000,true)==81000);
     auto f=frame(0x20,1);
+    Request enabled=q;enabled.history=true;enabled.orbits=false;enabled.bytes(b);
+    assert(b[3]==(128|64|24));
+    auto header0=frame(0x2a);put(header0.bytes+5,1700000000);put(header0.bytes+11,600000);
+    auto body=frame(0x2b);body.bytes[13]=0x20;body.bytes[14]=0x41;
+    assert(SignalFrame::valid(enabled,header0.bytes,15) && !SignalFrame::valid(q,header0.bytes,15));
+    assert(!SignalFrame::valid(enabled,header0.bytes,14) && SignalFrame::valid(enabled,body.bytes,18));
+    assert(!SignalFrame::valid(enabled,body.bytes,20) && !SignalFrame::valid(q,body.bytes,18));
+    Historical old;
+    assert(!old.take(body) && !old.take(header0) && !old.take(f) && !old.take(body));
+    assert(!old.take(header0) && old.take(body) && !old.take(body));
+    assert(old.fix.age==600000 && old.fix.stamp()==1700000000000LL && old.fix.radius==10);
+    PhoneHistory log;
+    assert(log.currentTrip(old.fix,2000));
+    log.resetTrip(100);assert(!log.currentTrip(old.fix,2000));
+    old.fix.age=UINT32_MAX-1;assert(old.fix.ageAt(2000)==UINT32_MAX);
     assert(SignalFrame::valid(q,f.bytes,20) && !SignalFrame::valid(q,f.bytes,19));
     assert(!SignalFrame::valid({Sync,q.id,false,true},f.bytes,20));
     assert(!SignalFrame::valid({Locate,q.id+1,false,true},f.bytes,20));
@@ -177,6 +192,22 @@ static void test(){
 int main(int argc,char** argv){
     test();
     if(argc==1)return 0;
+    if(!strcmp(argv[1],"history")){
+        Request live=q;live.history=true;live.orbits=false;
+        Historical old;
+        for(unsigned j=0;j<2;++j){
+            SignalFrame f{10000+j*20,{}};int n=getchar();
+            assert(n>0 && n<=20 && fread(f.bytes,1,n,stdin)==unsigned(n));
+            assert(SignalFrame::valid(live,f.bytes,n) && old.take(f)==bool(j));
+        }
+        auto& r=old.fix;
+        assert(getchar()==EOF && r.position() && r.stamp()==1700000000123LL);
+        assert(r.age==600123 && r.ageAt(10100)==600223 && int32_t(r.tick())==-590123);
+        assert(r.lat==451234567 && r.lon==-47654321 && r.radius==300 && r.speed==8333 && r.bearing==45);
+        PhoneHistory h;assert(h.insert(r) && !h.insert(r));
+        puts("Historical fix: 600123 ms, 300 m, 83.33 m/s; UTC and pre-boot tick preserved");
+        return 0;
+    }
     FILE* out=argc==3?fopen(argv[2],"wb"):nullptr;
     assert(argc!=3 || out);
     SignalStream stream;RangePanel panel;

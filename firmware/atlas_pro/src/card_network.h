@@ -78,23 +78,25 @@ public:
     }
 };
 class Network {
-    // Keep a checkpoint before each observation for the entire 16-bit
-    // phone age range at 1 Hz. The leading checkpoint carries older fixes.
+    // Keep a checkpoint before each observation for the live reply window.
+    // Longer cache ages condition the leading checkpoint.
     using Bank=field::Tracker<LocalRails,true>;
     static constexpr unsigned Slots=80;
     LocalRails rails;Bank tracker{rails};
     struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;};
     Entry history[Slots];unsigned head=0,count=0;
+    std::optional<field::Fix> beforeLoad;
     Entry& entry(unsigned i){return history[(head+i)%Slots];}
     bool dirty=false,failed=false;uint32_t attempted=0;
     void replay(unsigned start){
+        if(!start && beforeLoad){tracker.earlier(rails.project(*beforeLoad));beforeLoad.reset();}
         for(unsigned i=start;i<count;++i){
             auto& e=entry(i);e.prior.emplace(tracker);
             tracker.update(rails.project(e.fix),i && entry(i-1).phone!=e.phone);
         }
     }
 public:
-    void reset(){head=count=0;failed=dirty=false;rails.forget();tracker.reset();}
+    void reset(){head=count=0;failed=dirty=false;beforeLoad.reset();rails.forget();tracker.reset();}
     void observe(field::Fix fix,bool phone=false){
         unsigned i=count;
         while(i && entry(i-1).fix.t>fix.t)--i;
@@ -102,10 +104,9 @@ public:
             // Overflow outside the lag window: keep the current epoch and
             // fold the older sample into the first checkpoint on replay.
             if(!dirty){
-                tracker.reset();tracker.update(rails.project(fix));replay(0);
-            }else{
-                entry(0).fix=fix;entry(0).phone=phone;
-            }
+                tracker.~Bank();new(&tracker) Bank(*entry(0).prior);
+                tracker.earlier(rails.project(fix));replay(0);
+            }else beforeLoad=fix;
             return;
         }
         if(!dirty && i<count){

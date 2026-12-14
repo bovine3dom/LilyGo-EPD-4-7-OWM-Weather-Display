@@ -4,7 +4,8 @@ namespace assist {
 using namespace badge::phone;
 static Planner planner;
 static PhoneHistory history;
-void receive(const Reply&,uint32_t);
+void tripReset(uint32_t now){history.resetTrip(now);}
+void receive(const Reply&,uint32_t,bool historical=false);
 // PSRAM survives controller teardown and light sleep. Raw times live for
 // one exchange. A later subframe can complete an earlier pair in that burst.
 struct Assistance {
@@ -12,6 +13,7 @@ struct Assistance {
     SignalStream stream;
     PhoneFusion fusion;
     Reply early;
+    Historical old;
     bool dirty=false;
     struct Pending {SignalStream::Epoch e;bool used=false;};
     Pending samples[64];
@@ -22,7 +24,7 @@ struct Assistance {
     eur::CardSkyline terrain;
 #endif
     void begin(){
-        stream.begin();early={};n=cursor=parts=pairs=used=skies=shadows=peakUs=0;
+        stream.begin();early={};old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=0;
     }
     void survey(){
         auto& s=stream.sky;++skies;
@@ -54,6 +56,8 @@ struct Assistance {
         SignalFrame f;
         while(queue.pop(f)){
             auto op=f.bytes[0];
+            if(old.take(f))receive(old.fix,millis(),true);
+            if(op==0x2a || op==0x2b)continue;
             if(op==0x27 || op==0x28){
                 f.bytes[0]=op==0x27?0x11:0x13;
                 if(early.take(radio::request,f.bytes,op==0x27?15:20,f.at) && early.complete)
@@ -184,12 +188,13 @@ void button(badge::Target target){
     else if(panel.linked)state(Forget);
     else selectView(View::Settings);
 }
-void recordReply(const Reply& r,uint32_t now,bool useful){
+void recordReply(const Reply& r,uint32_t now,bool useful,bool historical=false){
     auto req=radio::request;
     if(req.kind==Pair || !rideMedia.room(useful?2:1))return;
     auto row=flightBase(now,19);
     r.delivery(row,req,useful);
-    if(req.raw){
+    if(historical)row.flags|=3; // Type 19, low bits 3: separate cached observation.
+    else if(req.raw){
         // Flag 32 marks final counters. Flag 128 marks a provisional fix.
         bool interim=&r==&aid->early;
         row.flags|=(interim?128:32)|(req.seed?64:0);
@@ -201,11 +206,11 @@ void recordReply(const Reply& r,uint32_t now,bool useful){
     }
     flightAdd(row);
 }
-void receive(const Reply& r,uint32_t now){
+void receive(const Reply& r,uint32_t now,bool historical){
     if(!r.complete || replay.active())return;
     const bool localFresh=hasFix && now-lastFix<15000;
     auto utc=r.utcMs+uint32_t(now-r.at);
-    if(!gpsClock.known || !localFresh){
+    if(!historical && (!gpsClock.known || !localFresh)){
         if(!gpsClock.known || std::llabs(utc-badge::clockUs()/1000)>3000){
             if(badge::setClockUs(utc*1000))gpsClock.known=rtc::pending=true;
             else state(Error);
@@ -216,15 +221,17 @@ void receive(const Reply& r,uint32_t now){
         }
         rtc::update(now);
     }
-    bool useful=sdOnly && history.insert(r);
-    bool forward=useful && r.advances(hasFix,lastFix);
-    Serial.printf("PHONE reply radius=%.2f age_ms=%u accepted=%d reason=%u detail=%u delayed=%u\n",
-                  r.radius,r.age+now-r.at,useful,unsigned(r.reason),unsigned(r.detail),useful && !forward);
-    if(radio::request.kind==Locate){
+    bool useful=sdOnly && history.currentTrip(r,now) && history.insert(r);
+    bool newest=useful && r.advances(hasFix,lastFix);
+    bool forward=newest && !historical;
+    Serial.printf("PHONE %s radius=%.2f age_ms=%u accepted=%d reason=%u detail=%u delayed=%u\n",
+                  historical?"history":"reply",r.radius,r.ageAt(now),useful,unsigned(r.reason),
+                  unsigned(r.detail),useful && !forward);
+    if(!historical && radio::request.kind==Locate){
         if(!r.radius)state(outcome(r.reason),r.detail);
         else state(sdOnly?Located:Stale);
     }
-    recordReply(r,now,useful);
+    recordReply(r,now,useful,historical);
     if(!useful)return;
     int64_t stamp=r.stamp();
     badge::NavFix f;
@@ -241,8 +248,11 @@ void receive(const Reply& r,uint32_t now){
         if(f.hasCourse){
             float angle=f.course*(PI/180);reading.course={sinf(angle),cosf(angle)};
         }
+        // A cold badge can acquire a rail prior from a cached position.
+        // Keep its actual age for search, power and motion decisions.
+        if(newest){receiverCentre=reading.raw;sawCentre=hasFix=true;lastFix=reading.tick;}
         flightFix(reading);
-        cardObserve(reading,false,true);
+        cardObserve(reading,false,true,now);
     }
     redraw=true;
 }

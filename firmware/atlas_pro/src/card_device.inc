@@ -57,7 +57,7 @@ uint64_t cameraRoute(){
     auto k=cardRide->passage.leader().key();
     return (uint64_t(k.date)<<32)|uint32_t(k.run);
 }
-void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false){
+void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,uint32_t delivered=0){
     if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
     bool old=awayFromGraph;
     awayFromTable=sdOnly || r.loc.s<0;
@@ -66,7 +66,10 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false){
     if(awayFromGraph){
         if(!cardNet){auto p=ps_malloc(sizeof(eur::Network));if(p)cardNet.reset(new(p) eur::Network);}
         bool measured=std::isfinite(r.kmh);float v=measured?r.kmh/3.6f:0;
-        if(cardNet)cardNet->observe({r.tick*.001f,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f},r.fromPhone);
+        // A cached sample can precede boot. Convert the tick difference
+        // first so it appears before the newest graph epoch at t >= 0.
+        float t=deferred?float(int64_t(delivered)-uint32_t(delivered-r.tick))*.001f:r.tick*.001f;
+        if(cardNet)cardNet->observe({t,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f},r.fromPhone);
     }
     if(!awayFromTable && !cardRide && !trip.place.id)return;
     if(!allocateJourney())return;

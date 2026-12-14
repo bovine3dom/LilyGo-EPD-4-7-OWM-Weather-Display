@@ -25,7 +25,10 @@ inline uint32_t zoneKey(const char* label){
 inline uint16_t u16(const uint8_t* b){return b[0]|uint16_t(b[1])<<8;}
 inline uint32_t u32(const uint8_t* b){return u16(b)|uint32_t(u16(b+2))<<16;}
 struct Request {
-    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,orbits=false,seed=false;
+    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,orbits=false,seed=false,history=false;
+    // Profile 24 advertises a dated cache pair. Older apps interpret it
+    // as a 24 m stop target. The original raw profile uses 25.
+    static constexpr uint8_t HistoryProfile=24;
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
         if(kind==Pair)return 100000;
         if(raw && kind==Locate && readAt && int32_t(now-readAt)>=0)
@@ -36,7 +39,7 @@ struct Request {
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=25;
+        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=raw && history?HistoryProfile:25;
         if(kind==Locate)out[3]|=128|(raw?64:0)|(raw && orbits?32:0);
         // An older companion supplies just its clock for the extra probe.
         if(seed && kind==Locate && raw && orbits){out[1]=Sync;out[2]=60;}
@@ -47,7 +50,7 @@ struct Reply {
     int64_t utcMs=0;uint32_t zone=0,at=0;
     int32_t lat=0,lon=0;
     float radius=0;
-    uint16_t speed=65535,age=0;
+    uint16_t speed=65535;uint32_t age=0;
     uint8_t bearing=255;
     Reason reason=None;uint16_t detail=0;
     bool complete=false;
@@ -66,12 +69,16 @@ struct Reply {
             complete=p[0]==0x10;return true;
         }
         if(!utcMs || n!=20 || (p[0]!=0x12 && p[0]!=0x13))return false;
+        age=u16(p+18);
+        return coordinates(p,p[0]==0x13);
+    }
+    bool coordinates(const uint8_t* p,bool extended){
         lat=int32_t(u32(p+5));lon=int32_t(u32(p+9));
-        if(p[0]==0x13){
+        if(extended){
             uint32_t bits=uint32_t(u16(p+13))<<16;
             memcpy(&radius,&bits,sizeof radius); // bfloat16 circle radius in metres
         }else radius=u16(p+13);
-        speed=u16(p+15);bearing=p[17];age=u16(p+18);
+        speed=u16(p+15);bearing=p[17];
         if(lat< -900000000 || lat>900000000 || lon< -1800000000 || lon>1800000000 ||
            !(radius>0) || !std::isfinite(radius) || (speed!=65535 && speed>14000) ||
            (bearing!=255 && bearing>=180))return false;
@@ -82,7 +89,7 @@ struct Reply {
     template<class Row> void delivery(Row& row,Request req,bool accepted)const{
         row.flags=unsigned(req.kind)|(req.manual?4:0)|(radius?8:0)|(accepted?16:0);
         row.tod=req.id;row.utc=(utcMs-age)/1000;row.chain=(utcMs-age)%1000;
-        row.age=age+uint32_t(row.ms-at);
+        row.age=ageAt(row.ms);
         row.quality=reason;row.candidates=detail;
         if(radius){
             row.x=lon;row.y=lat;
@@ -92,6 +99,9 @@ struct Reply {
     }
     int64_t stamp()const{return utcMs-age;}
     uint32_t tick()const{return at-age;}
+    uint32_t ageAt(uint32_t now)const{
+        return uint32_t(std::min<uint64_t>(UINT32_MAX,uint64_t(age)+uint32_t(now-at)));
+    }
     bool position()const{return complete && radius>0;}
     bool advances(bool fixed,uint32_t last)const{return position() && (!fixed || int32_t(tick()-last)>0);}
 };
@@ -99,6 +109,14 @@ struct Reply {
 // one Android sample. Its measurement UTC survives each new BLE nonce.
 struct PhoneHistory {
     int64_t stamps[16]{};unsigned next=0;
+    bool split=false;uint32_t start=0;
+    void resetTrip(uint32_t now){start=now;split=true;}
+    bool currentTrip(const Reply& r,uint32_t now)const{
+        // Ordered millis differences are defined within half the tick
+        // range. Preserve the full UTC in the journal beyond that range.
+        auto age=r.ageAt(now);
+        return age<=INT32_MAX && (!split || age<=uint32_t(now-start));
+    }
     bool insert(const Reply& r){
         if(!r.position())return false;
         for(auto stamp:stamps)if(stamp==r.stamp())return false;

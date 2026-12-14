@@ -467,6 +467,7 @@ badge::phone::Panel panel;
 void restore();
 void open();
 void launch(badge::phone::Kind,bool seed=false);
+void tripReset(uint32_t);
 void reportOrbits();
 void button(badge::Target);
 }
@@ -688,6 +689,7 @@ void splitTrip(uint32_t now){
     bool had=trip.started;
     bool ok=trip.split(now,archiveRide);
     if(ok){if(cardRide && (sdOnly || !replay.active()))cardRide->reset();
+        if(!replay.active())assist::tripReset(now);
         flightEvent(now,5);rideEpochs={};probe={};anchor={};radioTrack={};railFusion.reset();strip.reset();
         sightings.split(now);picker={};contender={};junctionAt=0;junctionUtc=sightings.last.utc;junctionCount=-1;motion={};seat={};}
     nav.saved(ok,had);Serial.printf("RIDE split=%s had_readings=%d\n",ok?"ok":"failed",had);
