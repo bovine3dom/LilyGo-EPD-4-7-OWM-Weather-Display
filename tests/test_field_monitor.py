@@ -10,7 +10,7 @@ from get_power_trace import get
 from trial_report import parse, deltas, render
 from contextlib import redirect_stdout
 from io import StringIO
-from power_report import Row, last_trace, report
+from power_report import Row, battery_runs, last_trace, report
 
 PID = 223
 def listeners(port=4000, other=False):
@@ -57,6 +57,22 @@ class Power(unittest.TestCase):
         self.assertEqual(report([self.sample(0),self.sample(15000)])[0],{})
         a,b=self.sample(0)._replace(event=1), self.sample(900000)._replace(event=2,remaining=797)
         self.assertEqual(report([a,b])[3],[(900,12)])
+    def test_endurance_returns_to_live_map(self):
+        def point(t, **changes):
+            return self.sample(t & 0xffffffff, 0)._replace(**changes)
+        # Timed naps, wraparound, then a different view running continuously.
+        rows = [point(i*60000, view=11, gps=i%2, remaining=900-i, frames=i*3) for i in range(-5, 6)]
+        rows += [point(305000+i*5000, view=2, remaining=895-i) for i in range(3)]
+        rows += [point(320000, usb=1), point(325000, view=2), point(400000, view=2)]
+        runs = list(battery_runs(rows))
+        self.assertEqual([r['view'] for r in runs], ['endurance', 'terrain', 'terrain', 'terrain'])
+        self.assertEqual((runs[0]['seconds'], runs[0]['gps_samples'], runs[0]['mean_mA'], runs[0]['frames']),
+                         (600, 6, 60, 30))
+        self.assertEqual(runs[1]['seconds'], 10)
+        self.assertIsNone(runs[1]['mean_mA'])
+        self.assertEqual(list(battery_runs([])), [])
+        self.assertEqual(list(battery_runs([point(1, event=1), point(2, remaining=-1)])), [])
+
     def test_data_only_export(self):
         r=self.sample(0);reply=("PWR1 begin boot=12345678 count=1\nPWR1 "+",".join(map(str,r))+"\nPWR1 end\n").encode()
         from unittest.mock import MagicMock

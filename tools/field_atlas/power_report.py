@@ -8,7 +8,39 @@ import re
 import sys
 
 Row = namedtuple("Row", "ms frames paints clears bases draw_ms mv ma avg remaining usb gps fix light panel view event bench")
-VIEWS = ("zoom", "overview", "terrain", "trip", "trains", "history", "reset", "menu", "sources", "power", "battery-test", "walensee-demo")
+# Keep in step with View in firmware/atlas_pro/src/menu_nav.h.
+VIEWS = ("zoom", "overview", "terrain", "trip", "trains", "history", "reset", "menu", "sources", "power",
+         "battery-test", "endurance", "board", "alight", "departures", "set-clock", "evidence")
+
+
+def view_name(view):
+    return VIEWS[view] if 0 <= view < len(VIEWS) else f"view-{view}"
+
+
+def battery_runs(rows):
+    """Keep the chronology and count complete gauge intervals across automatic naps."""
+    start = prev = None
+    samples = powered = 0
+    for row in [*rows, None]:
+        usable = row is not None and row.usb == 0 and not row.event and 0 <= row.remaining < 32767
+        # The endurance battery guard permits gaps up to 60 seconds. A change of GPS state
+        # is normal within that view. Time-weighting the sampled switch would bias duty cycle.
+        gap = (row.ms-prev.ms) & 0xffffffff if usable and start is not None else 0
+        if start is not None and (not usable or row.view != start.view or row.bench != start.bench or
+                                  not 0 < gap <= (65000 if row.view == 11 else 11000)):
+            seconds = ((prev.ms-start.ms) & 0xffffffff)/1000
+            drop = start.remaining-prev.remaining
+            yield dict(view=view_name(start.view), start_s=start.ms/1000, seconds=seconds,
+                       samples=samples, gps_samples=powered, frames=(prev.frames-start.frames) & 0xffffffff,
+                       drop_mAh=drop, mean_mA=3600*drop/seconds if seconds >= 600 and drop >= 2 else None)
+            start = None
+        if usable:
+            if start is None:
+                start = row
+                samples = powered = 0
+            prev = row
+            samples += 1
+            powered += row.gps == 1
 
 
 def last_trace(lines):
@@ -76,7 +108,7 @@ def report(rows):
             continue
         action = ("clear" if b.clears != a.clears else "base" if b.bases != a.bases else
                   "paint" if a.frames != b.frames or a.paints != b.paints else "still")
-        key = (b.gps, b.fix, b.light, VIEWS[b.view] if 0 <= b.view < len(VIEWS) else "?", action)
+        key = (b.gps, b.fix, b.light, view_name(b.view), action)
         mw = -(a.ma * a.mv + b.ma * b.mv) / 2000
         g = groups[key]
         g.add(dt / 1000, mw)
@@ -99,6 +131,12 @@ def main():
     boot, rows = trace
     groups, bench, skipped, sleeps = report(rows)
     print(f"Boot {boot}; {len(rows)} samples. Battery discharge only.")
+    for run in battery_runs(rows):
+        mean = run['mean_mA']
+        current = f" ({mean:.1f} mA)" if mean is not None else ""
+        print(f"At {run['start_s']:.1f} s: {run['view']} for {run['seconds']:.1f} s, "
+              f"GPS on at {run['gps_samples']}/{run['samples']} polls, {run['frames']} frames, "
+              f"gauge drop {run['drop_mAh']} mAh{current}.")
     print("GPS  fix  light  view      activity  seconds  mean_mW  energy_mWh   frames paints clears bases draw_ms")
     for (gps, fix, light, view, action), g in sorted(groups.items()):
         print(f"{gps:3} {fix:4} {light:6}  {view:<8}  {action:<8} {g.seconds:7.1f} {g.mean():8.1f} {g.mws/3600:11.3f}"
