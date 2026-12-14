@@ -3,7 +3,31 @@ package org.railbadge.sidecar;
 import java.util.Arrays;
 
 public final class AssistProbe {
-    public static void main(String[] args) {
+    // Pipe a recording through the actual wire encoder and the C++ receiver.
+    private static void replay(AssistPacket request) throws java.io.IOException {
+        java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
+        java.io.BufferedOutputStream out = new java.io.BufferedOutputStream(System.out);
+        for (String line; (line=in.readLine()) != null;) {
+            String[] a = line.split(" ");
+            int sv = Integer.parseInt(a[1]);
+            byte[][] frames;
+            switch (a[0]) {
+                case "nav":
+                    frames = request.navigation(sv, Integer.parseInt(a[2]), Integer.parseInt(a[3]),
+                            java.util.Base64.getDecoder().decode(a[4]));break;
+                case "epoch":
+                    frames = new byte[][]{request.header(sv, Long.parseLong(a[2]))};break;
+                case "code":
+                    frames = new byte[][]{request.code(sv, Long.parseLong(a[2]), Double.parseDouble(a[3]),
+                            Long.parseLong(a[4]), Double.parseDouble(a[5]), Double.parseDouble(a[6]),
+                            Double.parseDouble(a[7]))};break;
+                default: throw new AssertionError();
+            }
+            for (byte[] p : frames) { out.write(p.length);out.write(p); }
+        }
+        out.flush();
+    }
+    public static void main(String[] args) throws java.io.IOException {
         byte[] raw = {1, 2, 15, 25, 52, 18, (byte)205, (byte)171};
         AssistPacket p = AssistPacket.parse(raw);
         assert p.id == 0xabcd1234 && p.duration == 15000 && p.target == 25;
@@ -80,6 +104,25 @@ public final class AssistProbe {
                 times = plan.book(plan.duration);
             }
         }
-        System.out.println("Request, reply, age, physical bounds and rolling GPS budget passed.");
+        raw[2] = 15;raw[3] = (byte)(128 | 64 | 32 | 25);
+        AssistPacket aid = AssistPacket.parse(raw);
+        assert aid.orbits && aid.raw && aid.extended && aid.duration == 15000 && aid.target == 25;
+        assert aid.supported(500, 65000) && !aid.supported(500, 65001);
+        assert !aid.offer(19, 100, 0) && !aid.offer(32, 99, 100) && aid.offer(32, 100, 100);
+        assert !aid.extend(0) && !aid.extend(1) && aid.extend(0x80000001);
+        assert aid.collecting().length == 5 && aid.collecting()[0] == 0x29;
+        raw[3] = (byte)(128 | 64 | 25);
+        AssistPacket light = AssistPacket.parse(raw);
+        assert light.raw && !light.orbits && light.target == 25 && !light.extend(-1);
+        assert !light.offer(100, 1000, 0) && !light.supported(10, 20001);
+        assert aid.navigation(1, 4, 1, new byte[40]) == null;
+        assert aid.navigation(1, 1, 1, new byte[39]) == null;
+        assert aid.navigation(1, 1, 0, new byte[40]) == null;
+        assert !wide.raw && !wide.orbits && !manual.raw;
+        byte[][] sky = aid.sky(new int[]{0x084510, 0x001d22, 0x8e0352, 0x120f32, 0x200000, 0x872004}, 6);
+        assert sky.length == 3 && sky[0][5] == 6 && sky[1][11] == 0x52 && sky[2][7] == (byte)0x87;
+        assert aid.sky(new int[0], 0).length == 1;
+        if (args.length > 0) replay(aid);
+        else System.out.println("Request, reply, clock, signal frames and separate GPS budgets passed.");
     }
 }

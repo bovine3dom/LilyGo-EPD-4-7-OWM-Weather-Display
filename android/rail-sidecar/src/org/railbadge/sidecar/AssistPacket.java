@@ -15,7 +15,7 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended;
+    final boolean manual, extended, raw, orbits;
 
     private AssistPacket(ByteBuffer input) {
         kind = input.get(1);
@@ -24,7 +24,9 @@ final class AssistPacket {
         manual = kind == POSITION && input.get(2) == 45;
         duration = manual ? 45_000 : Math.min(input.get(2) & 255, 15) * 1000;
         extended = kind == POSITION && (input.get(3) & 128) != 0;
-        target = input.get(3) & 127;
+        raw = extended && (input.get(3) & 64) != 0;
+        orbits = raw && (input.get(3) & 32) != 0;
+        target = input.get(3) & (raw ? 31 : 127);
     }
 
     static AssistPacket parse(byte[] value) {
@@ -56,7 +58,7 @@ final class AssistPacket {
     // earlier sample in a search. The acquisition target is only an early stop.
     boolean supported(float radius, long age) {
         return Float.isFinite(radius) && radius > 0 && age >= 0 &&
-                (extended ? age <= duration + 5000L : age <= 5000 && radius <= 60);
+                (extended ? age <= (orbits ? 65000L : duration + 5000L) : age <= 5000 && radius <= 60);
     }
 
     byte[] location(double lat, double lon, float accuracy, float speed, float bearing, long age) {
@@ -71,6 +73,62 @@ final class AssistPacket {
         return start(20, extended ? 0x13 : 0x12).putInt((int)Math.round(lat * 1e7)).putInt((int)Math.round(lon * 1e7))
                 .putShort((short)radius).putShort((short)cm).put((byte)angle)
                 .putShort((short)age).array();
+    }
+
+    // The badge requests orbit collection separately from the ordinary GPS
+    // budget. Reserve one extension per rolling hour, even across app restarts.
+    static final int COLLECT = 60000;
+    boolean offer(int charge, long now, long reservedUntil) {
+        return orbits && charge >= 20 && now >= reservedUntil;
+    }
+    boolean extend(int heard) { return orbits && Integer.bitCount(heard) >= 2; }
+
+    byte[] collecting() { return start(5, 0x29).array(); }
+    byte[][] navigation(int sv, int sub, int status, byte[] slots) {
+        if (!raw || sv < 1 || sv > 32 || sub < 1 || sub > 3 || status < 1 || status > 2
+                || slots.length != 40) return null;
+        byte[][] pieces = new byte[3][];
+        for (int i = 0; i < 3; ++i) {
+            ByteBuffer b = start(20, 0x20+i).put((byte)sv).put(slots, 14*i, i == 2 ? 12 : 14);
+            if (i == 2) b.put((byte)sub).put((byte)status);
+            pieces[i] = b.array();
+        }
+        return pieces;
+    }
+
+    // One callback per group. The first frame carries its capture time;
+    // bytes 6–7 carry elapsed age, filled when the write starts.
+    byte[] header(int count, long utc) {
+        return start(14, 0x23).put((byte)count).putShort((short)0)
+                .putInt((int)(utc / 1000)).putShort((short)(utc % 1000)).array();
+    }
+    // Logarithmic standard errors. Round up to avoid excess precision.
+    private static byte scale(double x) {
+        return (byte)Math.min(255, Math.ceil(8 * Math.log1p(x) / Math.log(2)));
+    }
+    byte[] code(int sv, long tx, double offset, long sigma, double cn, double rate, double error) {
+        if (!raw || sv < 1 || sv > 32 || tx < 0 || tx >= 604800000000000L
+                || sigma < 0 || !Double.isFinite(offset)) return null;
+        ByteBuffer b = start(20, 0x24).put((byte)sv);
+        for (int j = 0; j < 7; ++j) b.put((byte)(tx >>> (8*j)));
+        boolean velocity = Math.abs(rate) <= 3276.7 && Double.isFinite(error) && error >= 0;
+        return b.putShort((short)(Float.floatToIntBits((float)offset) >>> 16)).put(scale(sigma))
+                .put((byte)Math.min(255, Math.max(0, Math.round(cn))))
+                .putShort((short)Math.round(rate * 10)).put(velocity ? scale(Math.max(1, error*100)) : 0).array();
+    }
+
+    byte[][] sky(int[] rays, int n) {
+        // Each ray is three bytes: azimuth / 2, elevation and C/N0.
+        // Bit 7 of the last byte marks GLONASS for the reception model.
+        byte[][] packets = new byte[1+(n+4)/5][];
+        packets[0] = start(8, 0x25).put((byte)n).putShort((short)0).array();
+        for (int i = 0; i < n; i += 5) {
+            ByteBuffer b = start(20, 0x26);
+            for (int j = i; j < n && j < i+5; ++j)
+                b.put((byte)rays[j]).put((byte)(rays[j]>>>8)).put((byte)(rays[j]>>>16));
+            packets[1+i/5] = b.array();
+        }
+        return packets;
     }
 
     // Six 15 s reservations, oldest first. Count a slice until its END is

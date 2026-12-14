@@ -18,8 +18,16 @@ class AssistLog:
             self.requests_only = bool(row.get('requestsOnly'))
         elif kind == 'assistRequest':
             self.counts['position_requests' if row['kind'] == 2 else 'clock_requests'] += 1
+        elif kind == 'assistEarly':
+            self.sent.add(row['fixNs'])
+            self.counts['early_positions'] += 1
+        elif kind == 'assistCollect':
+            self.counts['orbit_extensions'] += 1
         elif kind == 'assistReply':
             self.counts['replies'] += 1
+            if 'writes' in row:
+                self.counts['signal_frames'] += row['writes']
+                self.counts['skipped_groups'] += row['skipped']
             self.replies[row['id']] = row['utcMs']
             if 'fixNs' in row:
                 self.sent.add(row['fixNs'])
