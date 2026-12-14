@@ -10,6 +10,12 @@ bool read(badge::PcfClock& clock){
     size_t n=0;uint8_t start=0;
     return i2cWriteReadNonStop(0,Address,&start,1,clock.reg,9,40,&n)==ESP_OK && n==9;
 }
+void report(){
+    badge::PcfClock p;
+    bool ok=read(p);
+    Serial.printf("CLOCK check system=%lld rtc=%lld valid=%d heap=%u largest=%u\n",
+                  (long long)time(nullptr),(long long)p.utc(),ok && bool(p.utc()),ESP.getFreeHeap(),ESP.getMaxAllocHeap());
+}
 void restore(){
     Preferences prefs;badge::PcfClock p;
     if(prefs.begin("atlas_prefs",true)){
@@ -18,7 +24,7 @@ void restore(){
     }
     bool present=read(p);
     auto t=time(nullptr);
-    if(!badge::PcfClock::valid(t) && present && configured && p.utc())
+    if(present && configured && p.utc() && (!badge::PcfClock::valid(t) || std::llabs(p.utc()-t)>2))
         badge::setClockUs(p.utc()*1000000);
     gpsClock.known=badge::PcfClock::valid(time(nullptr));
     pending=gpsClock.known;
