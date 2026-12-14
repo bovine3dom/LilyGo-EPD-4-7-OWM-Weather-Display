@@ -22,7 +22,11 @@ The app runs offline on Android 14 or later.
 Assist listens for the paired badge until you tap **Stop**. The badge switches Bluetooth off between requests.
 Check the Assist notification after a phone restart, an app update or a Bluetooth interruption.
 If Android stopped the service, open Rail Sidecar and tap **Start Assist** again.
-Each position request checks the phone GPS cache. An automatic position search can use up to 15 seconds of GPS.
+Each position request checks the phone GPS cache.
+Version 1.10 sends older cached positions with their measurement times to a compatible badge.
+This includes the last GPS position from before you started Assist.
+A cached observation can help the badge during a GPS pause. The notification counts these transfers as **historical**.
+The badge uses each observation once. An automatic position search can use up to 15 seconds of GPS.
 Automatic position searches start at least ten minutes apart.
 **Request GPS fix** can start immediately. It uses up to 45 seconds.
 Both modes share a limit of 90 seconds per rolling hour. Each started 15-second block counts once.

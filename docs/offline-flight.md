@@ -50,7 +50,10 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 
 Type 19 stores the measurement UTC in seconds plus the milliseconds in `chain`. On a clock reply this is the phone clock.
 The tick gives delivery time. The age includes the time to process the reply.
-The low two flag bits give clock (1) or position request (2). Flags 4, 8 and 16 indicate a manual search, a position and forwarding to the estimator.
+The low two flag bits give clock (1), position request (2) or a cached historical observation (3).
+Flags 4, 8 and 16 indicate a manual search, a position and forwarding to the estimator.
+For history, match the request ID and measurement UTC to `assistHistory` in the phone log.
+The age field saturates at 4,294,967,295 ms. The original measurement UTC stays intact.
 The fields `x` and `y` give longitude and latitude in units of 0.0000001 degree.
 Read the bits of `prior` as a binary32 radius in metres. The fields `quality` and `candidates` give the optional miss reason and detail.
 Use type 19 for the exchange and type 1 for the estimator input. Count the measurement once.

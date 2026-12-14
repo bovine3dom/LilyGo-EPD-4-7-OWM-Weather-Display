@@ -70,7 +70,8 @@ Use the paired badge near the phone for the first test. The clock comes from the
   After a position request gets a reply, the badge waits ten minutes from the end of the exchange.
   This accounts for changes in Bluetooth discovery time. A failed connection increases the interval
   to 20, 40 and then 80 minutes from the start of the attempt.
-- The phone first checks the GPS provider cache for positions up to five seconds old.
+- The phone first checks the GPS provider cache. A good fix up to five seconds old can answer a position request immediately.
+  Version 1.10 also sends older cached positions as separate [historical observations](#use-a-cached-position).
   A new GPS search needs 15% phone charge. Automatic requests get up to 15 seconds.
   **Request GPS fix** on the Bluetooth page gets up to 45 seconds and skips the ten-minute interval.
   At 25 m or better the phone replies immediately. With the extended link it keeps the best radius until the deadline.
@@ -105,19 +106,38 @@ On the live maps, **Finding railway** means the badge has a measured centre for 
 A train marker requires a position distribution on the railway. With a first stationary observation
 and a 38 m radius, the [tracker](../tools/field_atlas/tracker.hpp) considers tracks up to 65 m away.
 
+### Use a cached position
+
+Install Rail Sidecar 1.10 over the previous version and start Assist again.
+On a position request, the phone checks the [last known GPS position](https://developer.android.com/reference/android/location/LocationManager#getLastKnownLocation(java.lang.String)).
+This check reads the provider cache. It uses zero extra seconds of GPS.
+An older sample can arrive during a GPS budget pause. A fresh search keeps its usual allowance.
+The app sends the observation in two encrypted writes on the existing connection.
+The position can predate the start of Assist. The phone sends it only to the paired badge.
+A clock sync sends only the clock and time zone.
+
+The phone calculates age from [elapsed time since boot](https://developer.android.com/reference/android/location/Location#getElapsedRealtimeMillis()).
+The badge uses the original measurement UTC and subtracts age from the receive tick.
+The sample can predate badge startup. A trip reset separates earlier observations from the new trip.
+The last trip tick, measured dwell, current time and time zone retain their values.
+The notification counts acknowledged history pairs as **historical**. **Fixes** counts the ordinary position replies.
+With recording active, match `assistHistory` to a type 19 row by request ID and measurement UTC.
+The offline scorer excludes these phone positions from independent reference data.
+
 ### Follow the live evidence
 
 1. [Assist](../android/rail-sidecar/src/org/railbadge/sidecar/Assist.java) requests a GPS provider position.
    During a GPS search, the phone also sends the [live signal frames](#collect-orbits-on-the-badge).
    A recording retains the full receiver data for offline analysis.
 2. The [badge decoder](../firmware/atlas_pro/src/phone_assist.h) checks packet identity, UTC, coordinates and reported accuracy.
-   The age field holds 0–65,535 ms. The badge counts one observation per receiver and UTC millisecond.
+   A live reply holds 0–65,535 ms of age. A historical observation has a separate 32-bit age.
+   The badge counts one observation per receiver and UTC millisecond.
    A repeat of the same Android position can have a different request ID and age.
    The [type 19 record](offline-flight.md#use-the-observations) retains the delivery result and full radius.
 3. [Receive](../firmware/atlas_pro/src/phone_device.inc) subtracts the age from the clock and the badge tick.
    [observeFix](../firmware/atlas_pro/src/main.cpp) sends a new epoch to the rail tracker and ride history.
    For a late position, the [local tracker](../firmware/atlas_pro/src/card_network.h) restores a checkpoint and replays the following fixes.
-   It keeps 80 epochs, sufficient for a full age field at one observation per second.
+   It keeps 80 epochs. Earlier samples update the odds in the first checkpoint.
    The trip and platform timers keep their current values.
    The tracker uses the course when available. The [timed route](../firmware/atlas_pro/src/card_passage.h)
    uses position, speed, radius and time. The [position factor](../tools/ridebook/position_factor.hpp)
@@ -158,7 +178,10 @@ The maximum GPS reservation is 90 seconds for positions plus 60 seconds for orbi
 
 The [phone](../android/rail-sidecar/src/org/railbadge/sidecar/AssistSignals.java) sends groups of encrypted writes.
 Every write carries the request ID. Each write fits 20 bytes.
-The target byte uses bit 6 for signal frames and bit 5 for collection. The low five bits hold the position target.
+The target byte uses bit 6 for signal frames and bit 5 for collection.
+The low five bits select the raw profile. Profile 25 uses the original position reply.
+Profile 24 adds historical observations. Both use a 25 m target on version 1.10.
+Version 1.9 reads profile 24 as a 24 m target.
 A sync request with both bits, bit 7 and duration 60 starts an independent probe.
 An older phone answers that probe with its clock.
 
@@ -169,9 +192,10 @@ An older phone answers that probe with its clock.
 | `25–26` | A sky report from all constellations. Count each satellite once. Keep an explicit empty report separate from a missing report. |
 | `27–28` | An early position and clock while collection continues. The final reply can supply a later observation. |
 | `29` | The phone started the longer collection. |
+| `2A–2B` | Cached GPS sample. Header: UTC seconds, milliseconds, 32-bit age in ms. Body: latitude, longitude, radius, speed and bearing. |
 
 The [badge decoder](../firmware/atlas_pro/src/phone_signals.h) retains matching subframes and complete orbits in PSRAM.
-A controller shutdown or light sleep preserves them. A reset clears them.
+A controller shutdown or light sleep preserves them. After a reset, the badge restores valid data from device preferences.
 The badge can retry a buffered measurement when the last subframe arrives in the same request.
 The [orbit calculation](../tools/ridebook/phone_orbits.hpp) uses satellite time and Earth rotation.
 It removes one receiver clock error and one drift for each simultaneous group.
@@ -184,7 +208,7 @@ The receiver uses GPS L1 C/A for ranges. Signals from all systems contribute to 
 An explicitly listed satellite with zero strength gives weak evidence of a shadow when other satellites have reception.
 The code reduces the weight of correlated samples. It skips a code epoch near a known phone position.
 A later position can still share errors with earlier updates. Check this dependence with independent observations.
-A time before the active anchor needs a replay of the earlier trajectory.
+For a time before the active anchor, the estimator uses the earlier position and speed range of each motion cell.
 
 Run this check on consecutive recordings from a single phone boot:
 
