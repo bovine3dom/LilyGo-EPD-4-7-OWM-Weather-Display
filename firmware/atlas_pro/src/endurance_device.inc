@@ -82,12 +82,16 @@ void ecoNap(uint32_t deadline){
     if(ext){rtc_gpio_pullup_en(GPIO_NUM_0);rtc_gpio_pulldown_dis(GPIO_NUM_0);}
     uint32_t before=millis();int32_t left=int32_t(deadline-before);
     int cause=-1;
-    if(ext && left>=250 && !pressed){
+    // The timer is the primary wake source. UART wake would consume
+    // the first bytes of a sentence. Check the line again at entry.
+    if(ext && left>=250 && !pressed && (!rail || (!Serial1.available() && digitalRead(44)==HIGH))){
         err=esp_sleep_enable_timer_wakeup(uint64_t(left)*1000);timer=err==ESP_OK;
         if(timer)err=esp_light_sleep_start();
         if(err==ESP_OK){
             cause=esp_sleep_get_wakeup_cause();e.lastWake=cause;
-            ecoSlept+=millis()-before;++ecoNaps;
+            uint32_t elapsed=millis()-before;
+            ecoSlept+=elapsed;++ecoNaps;
+            if(rail)rxWindow.woke(elapsed,elapsed>uint32_t(left)?elapsed-left:0);
             if(!(ecoNaps%8))rtc::wake();
         }
     }
@@ -136,10 +140,16 @@ bool enduranceCycle(uint32_t now){
         if(ui.tryNap()){screen.setIdleTimeout(0);screen.powerOff();ecoParked=true;}
     }
     now=millis();int32_t wait=int32_t(ecoCheck-now);
-    if(ecoParked && !ecoPolicy.attempt && !rail && !badge::phone::radio::active && wait>=350){
+    if(ecoParked && !badge::phone::radio::active && wait>=250){
         // Bound charger and cable detection latency. Service an enabled charger watchdog in good time.
-        uint32_t guard=(battery.timer&0x30)?20000:60000;uint32_t budget=eco::left(guard,now-lastPower);
-        if(budget>=350)ecoNap(now+std::min(uint32_t(wait),budget));
+        uint32_t guard=(battery.timer&0x30)?20000:60000;
+        uint32_t budget=std::min(uint32_t(wait),eco::left(guard,now-lastPower));
+        if(!rail && !ecoPolicy.attempt && budget>=350)ecoNap(now+budget);
+        if(rail && ecoPolicy.attempt && baud==badge::ReceiverLink::Fast && rxLink.verified &&
+           rxProbe.family==badge::ReceiverProbe::Casic && !receiverBusy() && !Serial1.available()){
+            auto span=std::min(budget,rxWindow.room(now));
+            if(span>=250)ecoNap(now+span);
+        }
     }
     return true;
 }

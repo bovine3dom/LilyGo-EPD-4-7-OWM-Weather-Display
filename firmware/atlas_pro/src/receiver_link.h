@@ -25,23 +25,29 @@ struct ReceiverWindow {
     };
     static constexpr uint32_t Guard=220,Quiet=55;
     Counts prev{},latest{};
-    uint32_t start=0,first=0,last=0,rmcAt=0;
+    uint32_t start=0,first=0,last=0,priorEnd=0,rmcAt=0,lists=0;
     uint32_t epochs=0,clean=0,missed=0,incomplete=0,skyLost=0,errors=0,late=0;
     uint32_t gap=0,burst=0,lag=0,streak=0,opportunities=0,availableMs=0;
     uint32_t naps=0,slept=0,maxOver=0;
-    bool seen=false,tracking=false,offered=false,used=false,blocked=false;
+    bool seen=false,tracking=false,offered=false,used=false,audit=false,blocked=false;
     void reset(Counts c){
-        prev=latest=c;seen=tracking=offered=used=false;streak=0;
+        prev=latest=c;seen=tracking=offered=used=audit=false;streak=lists=0;
     }
     bool paired()const{return latest.rmc-prev.rmc==1 && latest.gga-prev.gga==1;}
-    bool sky()const{return latest.started!=prev.started && latest.started-prev.started==latest.complete-prev.complete;}
+    bool sky()const{return latest.started!=prev.started && latest.started-prev.started==latest.complete-prev.complete &&
+                            latest.complete-prev.complete>=lists;}
     bool intact()const{return paired() && sky() && latest.bad==prev.bad;}
-    void fault(){streak=0;if(used)blocked=true;}
+    void fault(){streak=0;if(used || audit)blocked=true;}
     void received(uint32_t now,Counts c){
-        if(!seen || now-last>250)first=now;
+        // A GGA can span several drains. The first bytes of the new burst
+        // belong to the new second even before its checksum arrives.
+        if(!seen || now-last>250){first=now;priorEnd=last;}
+        if(c.bad!=latest.bad){errors+=c.bad-latest.bad;fault();}
         if(c.gga!=latest.gga){
+            bool fresh=now-first<=125 && (!tracking || first!=start);
+            uint32_t edge=fresh?first:now;
             if(tracking){
-                ++epochs;gap=first-start;burst=last-start;lag=rmcAt-start;
+                ++epochs;gap=edge-start;burst=(fresh?priorEnd:last)-start;lag=paired()?rmcAt-start:0;
                 bool timed=c.tod!=UINT32_MAX && latest.tod!=UINT32_MAX;
                 bool regular=c.gga-latest.gga==1 && gap>=900 && gap<=1100 &&
                     (!timed || (86400000u+c.tod-latest.tod)%86400000u==1000);
@@ -49,11 +55,11 @@ struct ReceiverWindow {
                 if(!paired())++incomplete;
                 if(!sky())++skyLost;
                 if(regular && intact() && burst<=400){++streak;++clean;}else fault();
+                lists=latest.complete-prev.complete;
             }
-            tracking=true;prev=latest;start=now-first<=125?first:now;rmcAt=start;offered=used=false;
+            tracking=true;prev=latest;start=edge;rmcAt=start;audit=used;offered=used=false;
         }
         if(c.rmc!=latest.rmc)rmcAt=now;
-        if(c.bad!=latest.bad){errors+=c.bad-latest.bad;fault();}
         last=now;latest=c;seen=true;
     }
     // Return the safe remaining interval. Limit the application to one nap per burst.

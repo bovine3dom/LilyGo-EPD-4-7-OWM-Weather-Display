@@ -20,9 +20,9 @@ static void link(){
 }
 struct Session {
     ReceiverWindow w;ReceiverWindow::Counts c;uint32_t t=0xfffff500;
-    void epoch(bool gsv=true,bool rmc=true){
-        t+=1000;++c.gga;c.tod=(c.tod+1000)%86400000;
-        w.received(t,c);
+    void epoch(bool gsv=true,bool rmc=true,uint32_t step=1000){
+        t+=1000;w.received(t,c);w.received(t+2,c);++c.gga;c.tod=(c.tod+step)%86400000;
+        w.received(t+5,c);
         c.started+=2;c.complete+=gsv?2:1;
         w.received(t+40,c);
         if(rmc)++c.rmc;
@@ -31,7 +31,7 @@ struct Session {
     Session(){
         c.tod=86397000;w.reset(c);
         for(int i=0;i<3;i++){epoch();assert(!w.room(t+150));}
-        epoch();assert(w.clean==3 && !w.room(t+100) && w.room(t+125)==655);
+        epoch();assert(w.clean==3 && w.burst==70 && !w.room(t+100) && w.room(t+125)==655);
         assert(w.room(t+180)==600 && w.opportunities==1 && w.lag==70 && !w.room(t+790));
     }
 };
@@ -45,6 +45,7 @@ int main(){
     Session c;c.epoch(true,false);assert(!c.w.room(c.t+140));c.epoch();assert(c.w.incomplete==1);
     Session d;d.w.woke(720,120);assert(d.w.blocked && d.w.late==1);
     Session e;e.w.woke(640,0);++e.c.bad;e.w.received(e.t+990,e.c);assert(e.w.blocked);
-    Session f;f.c.tod+=1000;f.epoch();assert(!f.w.room(f.t+130) && f.w.missed==1);
+    Session f;f.epoch(true,true,2000);assert(!f.w.room(f.t+130) && f.w.missed==1);
+    Session lost;lost.w.woke(645,0);lost.epoch(false);lost.epoch();assert(lost.w.blocked);
     Session g;g.w.reset(g.c);g.epoch();assert(!g.w.room(g.t+150));
 }
