@@ -3,12 +3,48 @@
 
 ## Assist on long journeys
 
-Rail Sidecar 1.5 keeps the filtered scan active until the rider stops Assist.
+Rail Sidecar 1.5 and later keep the filtered scan active until the rider stops Assist.
 GPS and Bluetooth connections still have separate deadlines for each request.
 The phone keeps the rolling GPS budget across midnight. The separate recording test still ends after 72 samples.
 Android can stop the service. Check the notification after a restart or an update.
 The [Android service time limits](https://developer.android.com/develop/background-work/services/fgs/timeout)
 apply to other service types. Assist uses [location and connected device](https://developer.android.com/develop/background-work/services/fgs/service-types).
+
+## Measure an Assist search
+
+Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist) in Rail Sidecar 1.8.
+Select **Requests only** for acquisition tests. Select **Continuous** for a trip reference.
+The badge gets the same packets in both modes. Continuous tracking can refresh the receiver state and the cache.
+The requests-only recorder registers for raw signals, satellite status and navigation messages inside a real search.
+It uses the Assist location listener and permits [receiver duty cycling](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder#setFullTracking(boolean)).
+It has no timer for the next search. Logging and the extra callbacks still cost energy.
+
+A [cold start](https://gssc.esa.int/navipedia/index.php/TTFF) depends on the information available at startup.
+The [GPS orbit fit interval](https://gssc.esa.int/navipedia/index.php/GPS_and_Galileo_Satellite_Coordinates_Computation) is typically about four hours.
+An Android engine restart records a new search. The receiver can retain orbit data or get assistance.
+Other apps can also use the receiver between searches.
+
+On 14 December the last four samples in the twelve-window Pixel trial supplied fixes.
+The first nonempty satellite reports arrived 1.17 to 1.25 seconds after the request.
+Android set [hasEphemerisData](https://developer.android.com/reference/android/location/GnssStatus#hasEphemerisData(int)) for all 6, 4, 5 and 5 satellites in those reports.
+The first of these searches followed a 1,023.7-second gap. Its first fix arrived at 7.16 seconds.
+All five later indoor searches also showed orbit data in their first nonempty reports. They gave zero fixes.
+The flag gives the receiver's reported availability. It leaves the age and source of the orbits open.
+
+```sh
+python3 tools/ridebook/phone_gnss.py /private/rail-test-requests.jsonl.gz --ride /private/badge.ride
+```
+
+- In `acquisition.searches`, compare `gap_s` with `sky_s`, `signal_s`, `fix_s` and `end_s`.
+  These times use elapsed time since boot. The gap runs from one search end to the next start.
+  A missing field means the recorder lacks that observation. The short GPS test has the same summary.
+- Compare `first_with_ephemeris` with `first_listed`. The counters refer to the first nonempty satellite report.
+  Android can report a separate time to first fix in `android_ttff_ms`.
+- Check `acquisition.exchanges` for GPS starts, cache use, replies and Bluetooth acknowledgements.
+  A search can end before a reply. Use the individual window records to check interruptions.
+  With a matching ride, `badge_link` counts deliveries and positions forwarded to the badge estimator.
+- Keep the original trace for replay. The reader marks shared measurements by the phone's elapsed timestamp.
+  The forecast checks reserve other phone observations as targets. Adjacent fixes can still have correlated errors.
 
 ## Rail Sidecar 1.4 field test
 
@@ -32,10 +68,11 @@ Use the paired badge near the phone for the first test. The clock comes from the
   After a position request gets a reply, the badge waits ten minutes from the end of the exchange.
   This accounts for changes in Bluetooth discovery time. A failed connection increases the interval
   to 20, 40 and then 80 minutes from the start of the attempt.
-- The phone first checks the GPS provider cache. It accepts a position up to five seconds old and a radius up to 60 m.
+- The phone first checks the GPS provider cache for positions up to five seconds old.
   A new GPS search needs 15% phone charge. Automatic requests get up to 15 seconds.
   **Request GPS fix** on the Bluetooth page gets up to 45 seconds and skips the ten-minute interval.
-  At 25 m or better the phone replies immediately. For 26–60 m it waits up to two seconds for an improvement.
+  At 25 m or better the phone replies immediately. With the extended link it keeps the best radius until the deadline.
+  Legacy links use a 60 m maximum radius.
   The phone reserves six 15-second blocks per rolling hour. It returns unused whole blocks after an early stop.
 - The phone sends UTC, the time zone key and an optional position with age, accuracy, speed and bearing.
   Each exchange has a random request ID. The badge checks the observation age again at delivery.
@@ -49,6 +86,9 @@ A manual request sets the duration byte to 45. This also signals support for an 
 Byte 15 gives the reason. Bytes 16–17 give the search duration in seconds, best radius in metres,
 or next available minute of the phone day. The badge starts the GPS timeout at the authenticated read.
 The 1.3 app limits a manual request to 15 seconds and sends the original 15-byte clock reply.
+Badge build `7846735` sets bit 7 of the target byte for position requests.
+Rail Sidecar 1.6 and later answer with frame `0x13`. The radius at bytes 13–14 uses the top 16 bits of a positive IEEE binary32 value, rounded up.
+The badge also reads the earlier `0x12` whole-metre format.
 These frames fit the default ATT payload. Check the console for `PHONE advertising`, `PHONE reply` and `PHONE radio off`.
 
 On 14 December the Pixel and badge completed numeric pairing and five subsequent authenticated exchanges.
@@ -66,14 +106,18 @@ and a 38 m radius, the [tracker](../tools/field_atlas/tracker.hpp) considers tra
 ### Follow the live evidence
 
 1. [Assist](../android/rail-sidecar/src/org/railbadge/sidecar/Assist.java) requests a GPS provider position.
-   The recording and short test modes collect satellite measurements separately.
-2. The [badge decoder](../firmware/atlas_pro/src/phone_assist.h) accepts an observation up to eight seconds old at delivery.
-   Its measurement time must be more than three seconds after the last accepted fix.
-   This rule gives the recent local receiver priority, even when the phone reports a smaller radius.
+   The phone retains satellite measurements for offline analysis during a recording.
+2. The [badge decoder](../firmware/atlas_pro/src/phone_assist.h) checks the measurement age at transmission.
+   The extended allowance includes the search duration plus five seconds for the initial cache.
+   Delivery adds up to three seconds to this age limit. The live estimator takes observations in increasing time order.
+   The [type 19 record](offline-flight.md#use-the-observations) retains the delivery result and full radius.
 3. [Receive](../firmware/atlas_pro/src/phone_device.inc) subtracts the age from the clock and the badge tick.
    [observeFix](../firmware/atlas_pro/src/main.cpp) sends the position to the same rail tracker and ride history as a local fix.
    The tracker uses the course when available. The [timed route](../firmware/atlas_pro/src/card_passage.h)
-   uses position, speed, radius and time. A fresh rail measurement starts a new motion forecast.
+   uses position, speed, radius and time. The [position factor](../tools/ridebook/position_factor.hpp)
+   converts the Android 68% circle to an axis uncertainty. It integrates a likelihood with long tails over each motion cell.
+   A broad observation can change the relative weights of departure phases and of alternative tracks.
+   A unique fine observation can start a new motion forecast. Station events need separate evidence.
 4. During a gap, [reception reports](../tools/ridebook/rail_radio.hpp) from the badge change the weights
    of paths through mapped tunnels. The [tunnel model](../tools/ridebook/portal_factor.hpp) also allows for antenna shielding.
    The [terrain check](../firmware/atlas_pro/src/flash_skyline_device.inc) compares received directions with horizons on exposed track.
@@ -312,7 +356,7 @@ python3 tools/ridebook/phone_assist.py /private/rail-trip.jsonl.gz \
     --spacing-s 600 --duration-s 15
 ```
 
-Read `assist_60m` to check the live 60 m acceptance limit against a continuous recording.
+Read `assist_60m` to check the former 60 m acceptance limit against a continuous recording.
 The reader counts a new fix only if both measurement and delivery occur in the window and its age is at most five seconds.
 For the remaining requests, the counts can overlap. A request can have a coarse position and two satellite signals.
 The cache estimate uses the latest eligible GPS position since both the start of the outage and the previous request.
