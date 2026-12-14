@@ -72,12 +72,18 @@ struct Reply {
     }
 };
 struct Planner {
-    bool tried=false;uint32_t sent=0,misses=0;
+    bool restricted=false;uint32_t since=0,misses=0;
     bool due(uint32_t now,uint32_t loss,bool useful,bool retry)const{
-        if(tried && now-sent<(600000u<<std::min(misses,3u)))return false;
+        if(restricted && now-since<(600000u<<std::min(misses,3u)))return false;
         return retry || loss>=600000 || (useful && loss>=60000);
     }
-    void start(uint32_t now){tried=true;sent=now;}
-    void result(bool heard){misses=heard?0:std::min(3u,misses+1);}
+    void start(uint32_t now){restricted=true;since=now;}
+    void result(bool heard,uint32_t now){
+        // The phone starts its cooldown after discovery, when GPS starts.
+        // Anchor ours after a reply so a faster next connection still qualifies.
+        // Without a reply keep the backoff relative to the original attempt.
+        if(heard)since=now;
+        misses=heard?0:std::min(3u,misses+1);
+    }
 };
 }

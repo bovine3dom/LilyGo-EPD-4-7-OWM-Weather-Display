@@ -28,9 +28,15 @@ static void link(){
     Reply invalid;report[15]=255;assert(!invalid.take(manual,report,18,100));
     Planner p;assert(!p.due(50000,50000,true,false) && p.due(60000,60000,true,false));
     assert(!p.due(70000,70000,false,false) && p.due(70000,70000,false,true));
-    p.start(UINT32_MAX-200000);p.result(false);
+    p.start(UINT32_MAX-200000);p.result(false,UINT32_MAX-188000);
     assert(!p.due(999998,1200000,true,true) && p.due(1000000,1200000,true,false));
-    p.result(true);assert(p.due(400000,600000,false,false));
+    // Discovery took 11 s. The next connection could take less than one.
+    // Wait ten minutes from the reply, even for an Endurance retry.
+    p.start(1000000);p.result(true,1028000);
+    assert(!p.due(1600000,600000,true,true) && !p.due(1627999,620000,true,false));
+    assert(p.due(1628000,620000,false,false));
+    p.start(UINT32_MAX-30000);p.result(true,UINT32_MAX-1000);
+    assert(!p.due(598998,600000,true,true) && p.due(598999,600000,true,false));
 }
 int main(){
     link();

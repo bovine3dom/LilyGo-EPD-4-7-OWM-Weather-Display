@@ -21,7 +21,7 @@ bool save(unsigned pref){
 void launch(Kind kind){
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
        !radio::start(kind,false,kind==Locate && view==View::Phone)){
-        if(kind==Locate)planner.result(false);
+        if(kind==Locate)planner.result(false,millis());
         state(Error);return;
     }
     automatic=view!=View::Phone;advertised=false;replyAt=0;state(Search);
@@ -115,7 +115,7 @@ void tick(uint32_t now){
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
-        if(kind==Locate)planner.result(ok);
+        if(kind==Locate)planner.result(ok,millis());
         else if(ok)planner.misses=0;
         if(ok){state(Received);receive(radio::reply,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
