@@ -31,8 +31,9 @@ struct HitPage {
         case Tap::Menu:return mapView(view) || view==View::Sources?HitRect{}:Back;
         case Tap::Page:return {20,838,500,110};
         case Tap::Picker:return {0,extra?896:920,540,extra?56:32};
-        case Tap::Keep:case Tap::TestAwake:return Keep;
-        case Tap::Save:case Tap::PowerOff:case Tap::TestSleep:return SaveButton;
+        case Tap::PhoneAuto:return AutoPhone;
+        case Tap::PhoneLeft:case Tap::Keep:case Tap::TestAwake:return Keep;
+        case Tap::PhoneRight:case Tap::Save:case Tap::PowerOff:case Tap::TestSleep:return SaveButton;
         case Tap::Follow:return Locate;case Tap::TestStop:return TestStop;default:return {};
         }
     }

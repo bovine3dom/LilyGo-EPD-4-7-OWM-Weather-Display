@@ -48,6 +48,8 @@
 #include "power_trace.h"
 #include "../../common/h752_charge.h"
 #include "pcf_clock.h"
+#include "phone_screen.h"
+#include "phone_radio.h"
 #include "trial_store.h"
 #include "trial_radios.h"
 #include "card_terrain.h"
@@ -63,7 +65,7 @@
 #include "codec_probe.h"
 #endif
 
-extern "C" bool btInUse(){return true;} // retain controller memory for the opt-in BLE test
+extern "C" bool btInUse(){return true;} // controller shared by the intermittent phone link and radio test
 
 SET_LOOP_TASK_STACK_SIZE(32768);
 namespace {
@@ -444,9 +446,21 @@ void powerCheck(){
     if(was!=lowPower){gpsPower(!lowPower);hasFix=false;motion={};tracker.reset();netTracker.reset();netTrack=false;netVotes=0;anchor={};live={};measuredSpeed={};redraw=true;}
 }
 #include "rtc_device.inc"
+namespace assist {
+badge::phone::Panel panel;
+void restore();
+void open();
+void launch(badge::phone::Kind);
+void button(badge::Target);
+}
 void toggleReplay(uint32_t now);
 void changedView(){
     cadence.restart();
+    if(view==View::Phone){
+        if(replay.active())toggleReplay(millis());
+        assist::open();
+    }else if(!badge::mapView(view) || badge::phone::radio::request.kind!=badge::phone::Locate)
+        badge::phone::radio::stop();
     if(view!=View::Endurance)enduranceStop();
     if(view==View::Endurance)detached=false;
     ui.load(true);
@@ -469,7 +483,7 @@ void peripheralsOn(){
 }
 void sleepNow(bool timerTest,bool testNap,bool resultRest){
     if(!ready || esp_sleep_enable_ext0_wakeup(GPIO_NUM_0,0)!=ESP_OK)return;
-    rtc::update(millis());ui.load(true);leaveTrial("Test paused for sleep.");stopBench();
+    badge::phone::radio::stop();rtc::update(millis());ui.load(true);leaveTrial("Test paused for sleep.");stopBench();
     btst::Nap nap;bool full=testNap && trialHead.valid() && !trialHead.closed && trialNext==btst::Steps;
     if(testNap && !trialSafe(h752::sample())){esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);trialFault("Check battery power before sleep.");redraw=true;return;}
     rtc_gpio_pullup_en(GPIO_NUM_0);rtc_gpio_pulldown_dis(GPIO_NUM_0);
@@ -812,6 +826,7 @@ bool touchInput(uint32_t now){
     auto t=a.target;
     Serial.printf("TOUCH tap=%u item=%u\n",unsigned(t.tap),t.i);
     using badge::Tap;switch(t.tap){
+        case Tap::PhoneLeft:case Tap::PhoneRight:case Tap::PhoneAuto:assist::button(t);break;
         case Tap::Density:apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Paths:++nav.sheet;changedView();break;
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
@@ -874,12 +889,30 @@ void input(uint32_t now){
         case 'e':if(!testOwns)selectView(view==View::Endurance?View::Terrain:View::Endurance);break;
         case 'z':if(view==View::Endurance)selectView(View::Terrain);sleepNow(true);return; // three-second timer test; BOOT can also wake it
         case 'a':if(!testOwns)selectView(View::Settings);break;
+        case 'h':if(!testOwns)selectView(View::Phone);break;
         case 'm':nav.focus=badge::Choice::Rail;selectView(View::Menu);break;
         case 'j':badge::exportRides();break;
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
 #ifdef H752_ATLAS_PROFILE
 #ifdef H752_PAGE_CODECS
+        case 'J':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&
+                     h752::supply(battery)==h752::Supply::Usb)
+            assist::launch(assist::panel.linked?badge::phone::Sync:badge::phone::Pair);
+            break;
+        case '@':if(!testOwns && view==View::Settings && !replay.active() && h752::supply(battery)==h752::Supply::Usb){
+            // Calibration fixture: ten digits of Unix UTC in the settings menu.
+            uint32_t t=0;uint32_t start=millis();int i=0;
+            while(i<10 && millis()-start<500){
+                if(!Serial.available()){delay(1);continue;}
+                int c=Serial.read();if(c<'0' || c>'9' || (i==0 && c!='1' && c!='2'))break;
+                t=t*10+unsigned(c-'0');++i;
+            }
+            if(i==10 && badge::PcfClock::valid(t) && badge::setClockUs(int64_t(t)*1000000)){
+                gpsClock.known=rtc::pending=true;rtc::update(millis());
+                Serial.println("CLOCK USB calibration");
+            }
+        }break;
         case 'C':
 #endif
         case 'R':case 'H':
@@ -965,14 +998,14 @@ void recordRide(const badge::RideReading& r){
     if(anchor.at==r.tick && anchor.fix.utc==r.utc && r.kmh>=0 && r.kmh<3.6f)
         anchor.crossFix={r.raw.x,r.raw.y,anchor.measured(),r.sigma};
 }
-void accept(const badge::NavFix& r,uint32_t now){
+void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
     auto raw=book.project(r.lon,r.lat);
-    flightVerify(r,now,raw);
+    if(!fromPhone)flightVerify(r,now,raw);
     resumeCamera=false;
     float angle=r.course*(PI/180);field::V unit=r.hasCourse?field::V{sinf(angle),cosf(angle)}:field::V{};
     auto dir=unit*r.speed;
     if(replay.active() && r.unixSeconds){gpsClock.known=true;zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);}
-    else if(r.unixSeconds && gpsClock.observe(r.unixSeconds,r.utc,now,millis(),badge::clockUs,badge::setClockUs)){
+    else if(!fromPhone && r.unixSeconds && gpsClock.observe(r.unixSeconds,r.utc,now,millis(),badge::clockUs,badge::setClockUs)){
         bool changed=zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);
         if(!clockReported || changed){rtc::pending=true;rtc::update(millis());clockReported=true;auto utc=time(nullptr);char local[6];
             gpsClock.format(local,utc,zones.offset(zone.id,utc));Serial.printf("CLOCK GPS local=%s zone=%s\n",local,zones.name(zone.id));}
@@ -980,7 +1013,8 @@ void accept(const badge::NavFix& r,uint32_t now){
     measuredSpeed.observe(r,now);
     receiverCentre=raw;sawCentre=true;
     if(sdOnly){
-        auto reading=badge::rideReading(r,now,raw,{},regions.active());reading.course=unit;
+        auto reading=badge::rideReading(r,now,raw,{},regions.active());reading.course=unit;reading.fromPhone=fromPhone;
+        if(fromPhone)zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);
         rideEpochs.push(reading,recordRide);
         lastFix=now;if(!hasFix)redraw=true;hasFix=true;return;
     }
@@ -1099,7 +1133,7 @@ void gps(uint32_t now){
 #endif
     }
     if(nmea.pull(now,r))batch.push(r);
-    batch.deliver(now,fixTicks,accept);
+    batch.deliver(now,fixTicks,[](const badge::NavFix& f,uint32_t tick){observeFix(f,tick,false);});
     if(!replay.active() && !receiverBusy() && (!nmea.good || now-nmea.lastGood>7000) && now-baudAt>=3500){
         baud=baud==9600?38400:9600;Serial1.updateBaudRate(baud);baudAt=now;}
 }
@@ -1107,6 +1141,7 @@ badge::HitPage hitPage(){
     badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;
     p.allowSearch=!replay.active() && (sdOnly || !cardPicker);
     if(badge::searchView(view))p.rows=stationSearch.count(view);
+    if(view==View::Phone)p.rows=assist::panel.edition;
     if(view==View::Evidence)p.rows=evidence.density.n;
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
     p.extra=twoRows;p.canDrag=badge::mapView(p.view) && (sdOnly?sdTerrain.known:swiss.ready()) && current>=0;p.manual=detached && manualView==view;
@@ -1149,6 +1184,7 @@ void show(uint32_t now){
         if(!redraw && ((view!=View::Trip && view!=View::Evidence) || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(badge::searchView(view))stationSearch.paint(ink,view,nav.sheet);
+        else if(view==View::Phone)assist::panel.paint(ink);
         else if(badge::menuView(view))badge::drawMenu(ink,nav.focus,light.level,replay.active());
         else if(view==View::Trains && cardPicker)drawCardPicker(ink);
         else if(view==View::Trains){
@@ -1339,6 +1375,7 @@ void show(uint32_t now){
     cadence.end=micros();
 }
 #include "endurance_device.inc"
+#include "phone_device.inc"
 #ifdef H752_GNSS_LAB
 #include "flash_skyline_device.inc"
 #endif
@@ -1350,7 +1387,7 @@ void setup(){
             return tinfl_decompress_mem_to_mem(dst,n,src,len,TINFL_FLAG_PARSE_ZLIB_HEADER)==n;})){
         zones={};free(zoneData);Serial.println("CLOCK zone index unavailable");}
     rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);boot.begin(digitalRead(0)==LOW,millis());pinMode(11,OUTPUT);digitalWrite(11,LOW);
-    Wire.begin(39,40,100000);Wire.setTimeOut(40);rtc::restore();
+    Wire.begin(39,40,100000);Wire.setTimeOut(40);rtc::restore();assist::restore();
     powerCheck();if(battery.valid())h752::updateReg(h752::Charger,2,0x40,0x40);
     if(!battery.valid() || battery.battery<0 || h752::readReg(h752::Expander,0)<0 || !psramFound()){Serial.println("ATLAS Pro hardware check failed");return;}
     if(auto memory=ps_malloc(sizeof(badge::SkyLog)))skyLog=new(memory) badge::SkyLog{};
@@ -1444,6 +1481,7 @@ void loop(){uint32_t now=millis();if(ready){
         if(testNapNext && view==View::BatteryTest){testNapNext=false;sleepNow(false,true);return;}
         if(restLater && view==View::BatteryTest && now-restAt>=60000){
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
+        assist::tick(millis());
         if(enduranceCycle(millis())){delay(1);return;}
         now=millis(); // Card and radio work can take more than one frame.
         if(now-lastTick>=(manualDirty?32u:40u) && !ui.waiting()){lastTick=now;show(now);

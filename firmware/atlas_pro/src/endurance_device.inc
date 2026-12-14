@@ -135,7 +135,7 @@ bool enduranceCycle(uint32_t now){
         if(ui.tryNap()){screen.setIdleTimeout(0);screen.powerOff();ecoParked=true;}
     }
     now=millis();int32_t wait=int32_t(ecoCheck-now);
-    if(ecoParked && !ecoPolicy.attempt && !rail && wait>=350){
+    if(ecoParked && !ecoPolicy.attempt && !rail && !badge::phone::radio::active && wait>=350){
         // Bound charger and cable detection latency. Service an enabled charger watchdog in good time.
         uint32_t guard=(battery.timer&0x30)?20000:60000;uint32_t budget=eco::left(guard,now-lastPower);
         if(budget>=350)ecoNap(now+std::min(uint32_t(wait),budget));

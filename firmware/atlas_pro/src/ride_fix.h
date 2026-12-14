@@ -9,7 +9,7 @@ struct RideReading {
     uint32_t tod,tick,utc; int line;
     float kmh,sigma; field::V raw; Location loc; bool aligned;field::V course{};
     int32_t latE5=0,lonE5=0;float coarse=0;
-    float shift=0,velocity=NAN;ridebook::RailCovariance filter{};
+    float shift=0,velocity=NAN;ridebook::RailCovariance filter{};bool fromPhone=false;
     // Carry the single Kalman update for this receiver epoch across a gap.
     // The raw point still supplies the trip journal and timetable comparison.
     template<class Tracker> void filtered(const Tracker& t,const field::Pose& pose){

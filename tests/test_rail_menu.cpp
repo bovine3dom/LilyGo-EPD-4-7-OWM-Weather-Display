@@ -12,6 +12,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "../firmware/atlas_pro/src/phone_screen.h"
 using namespace ridebook;
 using namespace badge;
 using Bytes=std::vector<uint8_t>;
@@ -465,6 +466,15 @@ int main(int argc,char** argv){
     if(argc>=5)pickerRoutes(c,folder,argv[3],argv[4],parts.at("SCHD"));
 #endif
     for(unsigned n=0;n<unsigned(Choice::Count);++n)for(unsigned light=0;light<4;++light)drawMenu(c,Choice(n),light);
+    phone::Panel panel;
+    for(unsigned i=phone::Idle;i<=phone::Received;++i){
+        panel.change(phone::Screen(i),12345);panel.paint(c);
+        auto confirm=hit(View::Phone,414,705,0,panel.edition);
+        assert(confirm.tap==Tap::PhoneRight && confirm.i==panel.edition);
+        if(i==phone::Compare)c.save(folder,"pair");
+    }
+    panel.enabled=panel.linked=true;panel.paint(c);c.save(folder,"linked");
+    assert(hit(View::Phone,451,495,0,panel.edition).tap==Tap::PhoneAuto);
     drawMenu(c,Choice::Evidence);assert(c.says("Position evidence"));c.save(folder,"position-menu");
     drawMenu(c,Choice::Replay,1,true);assert(c.says("Walensee replay"));c.save(folder,"gps-replay-menu");
     drawMenu(c,Choice::Endurance);assert(c.says("Endurance map"));c.save(folder,"endurance-menu");

@@ -86,6 +86,7 @@ public:
         if(unsigned(id)>=zones.n/4)return "";
         unsigned off=word(zones.p+4*id+2);return off<names.n?(const char*)(names.p+off):"";
     }
+    unsigned count()const{return zones.n/4;}
     int find(const char* label)const{
         if(label && *label)for(unsigned i=0;i<zones.n/4;++i)if(!std::strcmp(label,name(i)))return int(i);
         return -1;
