@@ -762,7 +762,7 @@ void apply(badge::Act action,uint32_t now){
     changedView();
     if(view==View::SetClock){
         if(replay.active())toggleReplay(now);
-        stationSearch.settingsClock(zones,zone.id,time(nullptr));return;
+        stationSearch.settingsClock(zones,zone.display(),time(nullptr));return;
     }
     if(action==badge::Act::ToggleReplay){toggleReplay(now);return;}
     if(action==badge::Act::ToggleDensity){toggleDensity();return;}
@@ -1307,7 +1307,7 @@ void show(uint32_t now){
     }
     if(redraw || now-clockAt>=750){
         auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);
-        int local=timedPath()?cardRide->passage.localZone(zones,zone.id,utc,solution,!hasFix || gap):zone.id;
+        int local=timedPath()?cardRide->passage.localZone(zones,zone,utc,solution,!hasFix || gap):zone.display();
         gpsClock.format(clockLine,utc,local<0?0:zones.offset(local,utc));clockAt=now;
     }
     bool extra=(trip.selected.run>=0 || solution.scheduleOnly || cardTimes || (!seat.atStation() && (!netTrack || regional || junctionCount>0))) && *tripLine;

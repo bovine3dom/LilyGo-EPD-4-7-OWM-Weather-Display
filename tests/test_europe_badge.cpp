@@ -1221,13 +1221,18 @@ static void boardingWithoutFix(){
             // Put half the mass at each station. The clock must hold Paris
             // until the border crossing is clear from the whole law.
             for(int i=0;i<law.N/2;++i)law.paths[0].x[i]=0;
-            assert(path.localZone(zones,fr,london-20,marker,true)==fr);
+            ZoneLatch latch;assert(latch.fix(fr,utc));
+            assert(path.localZone(zones,latch,london-20,marker,true)==fr);
             assert(path.position(marker,law,t+1000*(london-utc)));
-            auto uk=path.localZone(zones,fr,london,marker,true);
+            auto uk=path.localZone(zones,latch,london,marker,true);
             assert(zones.offset(fr,london)==60 && zones.offset(uk,london)==0);
             GpsClock clock;clock.known=true;char text[6];clock.format(text,london,zones.offset(uk,london));
             assert(!strcmp(text,"10:30"));
-            assert(path.localZone(zones,fr,london,marker,false)==fr);
+            // One isolated fix agrees with the displayed zone. The
+            // confirmed GPS latch still needs a second distinct second.
+            assert(!latch.fix(uk,london) && latch.id==fr);
+            assert(path.localZone(zones,latch,london,marker,false)==uk);
+            assert(latch.fix(uk,london+1) && latch.id==uk && latch.projected<0);
         }
         if(relation==R::Here){
             // Run from boarding to the final call with no SD, receiver or

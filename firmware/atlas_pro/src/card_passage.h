@@ -105,7 +105,6 @@ private:
     // Signed receiver stamps distinguish simultaneous independent fixes.
     int64_t measured[History]{};
     unsigned cursor=0;
-    int displayZone=-1;
     int64_t zoneCheck=0;
     unsigned preferred()const{
         if(count<2)return 0;
@@ -276,7 +275,7 @@ public:
         ++version;count=0;last=0;distinct=omitted=false;
         cursor=0;std::fill_n(measured,History,0);
         for(auto& s:services)s.route.remove();
-        displayZone=-1;zoneCheck=0;
+        zoneCheck=0;
     }
     bool competing()const{return distinct;}
     bool incomplete()const{return omitted || (count==2 && bool(paths[0].anchor.fix.utc)!=bool(paths[1].anchor.fix.utc));}
@@ -289,10 +288,10 @@ public:
     // During a receiver gap the clock can follow a dated run across a
     // border. Test the same weighted paths as the ribbon. Keep this
     // display choice separate from the GPS zone latch and the UTC clock.
-    int localZone(const WorldZones& zones,int confirmed,int64_t utc,const MapEstimate& e,bool gap){
-        if(!gap){displayZone=-1;zoneCheck=0;return confirmed;}
+    int localZone(const WorldZones& zones,ZoneLatch& zone,int64_t utc,const MapEstimate& e,bool gap){
+        if(!gap){zoneCheck=0;return zone.display();}
         if(!count || !e.visible() || !e.train.point.ok || e.axes.graph!=this || !e.axes.trace || e.density()->partial)
-            return confirmed;
+            return zone.display();
         if(!zoneCheck || utc<zoneCheck || utc-zoneCheck>=15){
             zoneCheck=utc;
             auto at=[&](field::V xy){return zones.locate(RailChart::latitude(xy),RailChart::longitude(xy));};
@@ -308,10 +307,10 @@ public:
                         if(zones.offset(at(xy),utc)==offset)mass+=w;
                     }
                 }
-                if(mass>=.975f*law.total)displayZone=candidate;
+                if(mass>=.975f*law.total)zone.projected=candidate;
             }
         }
-        return displayZone>=0?displayZone:confirmed;
+        return zone.display();
     }
     bool ready()const{return count!=0;}
     bool inferred()const{return ready() && paths[preferred()].legs[0].inferred();}

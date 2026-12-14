@@ -216,7 +216,8 @@ void receive(const Reply& r,uint32_t now,bool historical){
             else state(Error);
         }
         for(unsigned i=0;i<zones.count();++i)if(zoneKey(zones.name(i))==r.zone){
-            if(zones.offset(i,utc/1000)!=badge::WorldZones::Unknown){zone={};zone.fix(i,utc/1000);}
+            if(zones.offset(i,utc/1000)!=badge::WorldZones::Unknown)
+                zone.handset(i,radio::request.kind!=Locate);
             break;
         }
         rtc::update(now);

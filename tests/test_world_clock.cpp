@@ -21,6 +21,16 @@ int main(int argc,char** argv){
     auto ch=z.locate(47.37,8.55),uk=z.locate(51.50,-.13);assert(ch!=uk && latch.fix(ch,1) && latch.id==ch);
     assert(!latch.fix(uk,2) && !latch.fix(uk,2) && !latch.fix(ch,3) && latch.id==ch);
     assert(!latch.fix(uk,4) && latch.fix(uk,5) && latch.id==uk && !latch.fix(-1,5000));
+    // An automatic connection can arrive between two good positions.
+    // Keep both the pending vote and the separate map-only zone.
+    ZoneLatch trip;trip.handset(ch,false);assert(trip.display()==ch);
+    assert(!trip.fix(ch,1));trip.projected=uk;
+    assert(!trip.fix(uk,100));
+    trip.handset(ch,false);
+    assert(trip.id==ch && trip.display()==uk && trip.fix(uk,102));
+    trip.handset(ch,false);assert(trip.display()==uk && trip.projected<0);
+    trip.projected=ch;assert(!trip.fix(uk,103) && trip.display()==uk);
+    trip.handset(ch,true);assert(trip.display()==ch && trip.id==ch);
     assert(z.offset(ch,1774745940)==60 && z.offset(ch,1774746000)==120 && z.offset(ch,1792889940)==120 && z.offset(ch,1792890000)==60);
     assert(z.offset(ch,0)==WorldZones::Unknown && z.locate(NAN,0)<0 && z.locate(0,200)<0);
     int ma=z.locate(33.59,-7.6);assert(z.offset(ma,1772323200)==0 && z.offset(ma,1782864000)==60);

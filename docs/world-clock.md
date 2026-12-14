@@ -16,7 +16,18 @@ Open **Settings → Date & time**. The first digit replaces the hours and minute
 Use **<** on the keypad to change the date. Tap **OK** to save. The header arrow cancels the edit.
 Use UTC when the screen shows **UTC**. A boarding search can also ask for local time at the chosen station.
 
-The [offline index](../firmware/atlas_pro/zones.bin) covers the world, independently of the rail map. For each dated GPS position the badge looks up the civil time zone. Two distinct dated positions in the new zone, up to ten seconds apart, change the active zone. A repeated message from the same receiver epoch counts once. During a GPS outage the active zone stays in use. The badge looks up its UTC offset at the current time, including daylight-saving changes. The timetable keeps its own service-day clock for arrivals.
+The [offline index](../firmware/atlas_pro/zones.bin) covers the world, independently of the rail map. For each dated GPS position the badge looks up the civil time zone. Two distinct dated positions in the new zone, up to ten seconds apart, change the active zone. A repeated message from the same receiver epoch counts once. The badge looks up the UTC offset at the current time, including daylight-saving changes. The timetable keeps its own service-day clock for arrivals.
+
+### Travel across a time zone boundary
+
+During a GPS gap, the map checks the position distribution every 15 seconds.
+When at least 97.5% of the mass agrees with the marker's UTC offset, the map uses that zone.
+The display keeps this estimate through an isolated fix and **Reset trip**.
+A confirmed GPS zone takes priority. The estimate stays in RAM, separate from the saved zone and the UTC calendar.
+
+An automatic Assist reply can supply the initial zone after startup.
+The phone can keep its departure zone for part of a trip. A clock reply preserves the badge's position evidence and any pending zone change.
+Use **Sync clock** to supply the phone zone explicitly during a GPS gap.
 
 ## Data
 

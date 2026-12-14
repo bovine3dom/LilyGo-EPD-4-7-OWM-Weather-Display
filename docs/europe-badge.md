@@ -93,7 +93,7 @@ The keyboard covers 53,933 station IDs from five tables. The fast build reads it
 
 ### Read cross-border times
 
-The clock runs in UTC. Two distinct GPS epochs in a new zone within ten seconds confirm a change. In a GPS gap, the clock can follow the selected route. Every 15 seconds it samples the map probability cells. It changes the display offset when at least 97.5% of the weight agrees with the marker offset. The GPS zone and UTC clock keep their measured values. The picker uses each station's local time, including the date of the call. A selected service keeps its original day across midnight. A later stop on that service can restore the next call after an unrelated observation.
+The clock runs in UTC. Two distinct GPS epochs in a new zone within ten seconds confirm a change. In a GPS gap, the clock can follow the selected route. Every 15 seconds it samples the map probability cells. It changes the display offset when at least 97.5% of the weight agrees with the marker offset. The [display zone](world-clock.md#travel-across-a-time-zone-boundary) survives isolated fixes and trip changes. The GPS zone and UTC clock keep their measured values. The picker uses each station's local time, including the date of the call. A selected service keeps its original day across midnight. A later stop on that service can restore the next call after an unrelated observation.
 
 ### Check operator coverage
 

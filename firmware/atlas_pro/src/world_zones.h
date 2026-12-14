@@ -102,12 +102,22 @@ public:
 };
 struct ZoneLatch {
     int id=-1,pending=-1;uint32_t seen=0;
+    // The map's last well-supported civil clock can span several rides.
+    // Only the confirmed zone goes to flash. A forecast is never a GPS vote.
+    int projected=-1;
+    int display()const{return projected>=0?projected:id;}
+    void handset(int zone,bool requested){
+        // The phone's OS can still be set to the country of departure.
+        // Automatic requests seed an unlocated clock. Explicit sync can replace it.
+        if(zone<0 || (!requested && (seen || projected>=0)))return;
+        *this={};id=zone;
+    }
     bool fix(int zone,uint32_t epoch){
         if(zone<0 || !epoch)return false;
-        if(zone==id){pending=-1;return false;}
-        if(id>=0 && (zone!=pending || seen==epoch || epoch<seen || epoch-seen>10)){
+        if(zone!=id && id>=0 && (zone!=pending || seen==epoch || epoch<seen || epoch-seen>10)){
             pending=zone;seen=epoch;return false;}
-        id=zone;pending=-1;return true;
+        bool changed=zone!=id;
+        id=zone;pending=projected=-1;seen=epoch;return changed;
     }
 };
 }
