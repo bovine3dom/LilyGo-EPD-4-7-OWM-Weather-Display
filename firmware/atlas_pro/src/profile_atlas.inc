@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // USB-only, read-only experiments. The probes use their own station and ride state.
+void show(uint32_t now);
+void mapInput(const badge::Contacts& contacts);
 namespace profile {
 unsigned mhz=20;
 void directory(bool board){
@@ -100,6 +102,39 @@ void motion(){
     }
     checkGround(capture,buf.get());free(capture.saved);
 }
+// Drive the ordinary gesture interpreter, overlay, UI queue and panel.
+void touchTrial(){
+    using namespace badge;
+    if(!detached || manualDirty || !mapView(view) || !vectorBase || touchMap)return;
+    const auto original=manualPage;
+    for(int twist=0;twist<2;++twist){
+        Contacts touch{};touch.n=twist?2:1;touch.id[1]=1;
+        auto move=[&](int i){
+            touch.p[0]={170-3*i,460-i};
+            touch.p[1]={370+i,460+2*i};
+            mapInput(touch);
+        };
+        move(0);
+        uint32_t first=micros(),last=0,times[30],count=0;
+        auto paints=work.paints;
+        for(int i=1;i<=30;++i){
+            while(millis()-last<32)delay(1);
+            if(ui.occupied() || receiverBusy() || h752::supply(battery)!=h752::Supply::Usb)break;
+            last=millis();move(i+2);
+            uint32_t t=micros();show(last);times[count++]=micros()-t;
+        }
+        unsigned duration=micros()-first;
+        auto submits=work.paints-paints;mapInput({});manualPage=original;manualDirty=true;
+        if(count){
+            std::sort(times,times+count);
+            Serial.printf("PERF panel scale=%.2f twist=%d samples=%u frames=%u elapsed_us=%u median_us=%u worst_us=%u\n",
+                original.scale,twist,count,unsigned(submits),duration,times[count/2],times[count-1]);
+        }
+        show(millis());
+        if(count!=30)break;
+        delay(100);
+    }
+}
 void run(int command){
     if(!ready || splash || testOwns || tripped || lowPower || !rail || replay.active() || ecoActive ||
        bench.phase!=badge::Bench::Idle || ui.occupied() || receiverBusy() || h752::supply(battery)!=h752::Supply::Usb){
@@ -112,6 +147,7 @@ void run(int command){
         mhz=rates[seq++%4];sdTerrain.profileClock(mhz*1000000);
         auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;
     }else if(command=='F')directory(true);
+    else if(command=='T')touchTrial();
     else if(command=='P' || command=='E'){
         auto& layer=sdTerrain.profileTracks();
         layer.dual=command=='P';motion();layer.dual=true;

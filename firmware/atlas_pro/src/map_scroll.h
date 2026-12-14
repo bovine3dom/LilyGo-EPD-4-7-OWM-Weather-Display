@@ -16,7 +16,7 @@ struct ScrollSheet {
     // Pinch and rotate the captured map without starting an SD session.
     // Inverse mapping keeps the target pixel grid full. The release redraw
     // replaces the preview with upright labels and the correct tile level.
-    __attribute__((optimize("O3"))) bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
+    bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
         if(!saved || !rows || height<=0 || height>MapRows || !(page.scale>0))return false;
         if(!terrain && translate(to,camera,height))return true;
         auto source=terrain?terrain:saved;

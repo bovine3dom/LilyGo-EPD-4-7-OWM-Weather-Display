@@ -122,14 +122,14 @@ h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 // Microsecond subtraction also works over a timer wrap.
 struct MapCadence {
     uint32_t samples=0,late=0,longGap=0,worst=0,between=0,model=0,sheet=0,ribbon=0,submit=0,stale=0;
-    uint32_t start=0,end=0,publishes=0,markerMoves=0,interval[12]{};
+    uint32_t start=0,end=0,publishes=0,markerMoves=0,interval[48]{};
     void restart(){start=0;}
     void begin(){
         uint32_t now=micros();
         if(start){
             uint32_t dt=now-start;late+=dt>=60000;longGap+=dt>=100000;
             worst=std::max(worst,dt);between=std::max(between,now-end);
-            ++interval[std::min(dt/5000,11u)];
+            ++interval[std::min(dt/5000,47u)];
         }
         ++samples;start=now;
     }
@@ -145,7 +145,7 @@ struct MapCadence {
             unsigned n=0;for(unsigned i:interval)n+=i;
             if(!n)return 0u;
             unsigned sum=0;
-            for(unsigned i=0;i<11;++i){sum+=interval[i];if(sum*100>=q*n)return (i+1)*5;}
+            for(unsigned i=0;i<47;++i){sum+=interval[i];if(sum*100>=q*n)return (i+1)*5;}
             return (worst+999)/1000;
         };
         Serial.printf("MAPTIME core=%u ticks=%u ge60ms=%u ge100ms=%u max_us=%u between_us=%u model_us=%u base_us=%u ribbon_us=%u submit_us=%u resampled=%u submitted=%u moves=%u p50_bound_ms=%u p95_bound_ms=%u\n",
@@ -859,7 +859,7 @@ void input(uint32_t now){
 #ifdef H752_PAGE_CODECS
         case 'C':
 #endif
-        case 'D':case 'F':case 'P':case 'E':profile::run(command);break;
+        case 'D':case 'F':case 'P':case 'E':case 'T':profile::run(command);break;
 #endif
         case 'Z':
         case 'A':{
@@ -1242,7 +1242,7 @@ void show(uint32_t now){
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
         if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(view==View::Endurance)book.flag(base,ecoActive?"BOOT: live map":h752::supply(battery)==h752::Supply::Usb?"Unplug to nap":"Endurance map");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
         current=0;redraw=false;
-        Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
+        if(!chartGesture.moving())Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
             displayed.scale,(unsigned long)screen.framesCompleted());
         cadence.span(cadence.sheet,baseStart);
         // A slow redraw can leave the marker seconds behind its clock.
@@ -1270,7 +1270,7 @@ void show(uint32_t now){
             unsigned drawn=badge::drawRibbon(frame,base,displayed,labelFrames,manual,rows,
                 law,lineLength(line),[&](float s){return linePose(line,s,1,0,field::Coasting);},&solution.axes);
             cadence.span(cadence.ribbon,started);
-            if(changed)Serial.printf("BELIEF map paths=%u strokes=%u source=%s\n",law.n,drawn,solution.source);
+            if(changed && !chartGesture.moving())Serial.printf("BELIEF map paths=%u strokes=%u source=%s\n",law.n,drawn,solution.source);
         }
         marker=new(markerMem) field::Marker(refreshBand?frame:base,frame,rows,540);
         prevStatus[0]=paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
