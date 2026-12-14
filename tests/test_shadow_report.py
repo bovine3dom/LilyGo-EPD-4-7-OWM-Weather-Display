@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from pathlib import Path
 import os
+from statistics import median
 import unittest
 import zlib
+from decode_flight import slots
 from test_flight_report import row
 from shadow_report import report
 
@@ -52,11 +54,16 @@ class ShadowReport(unittest.TestCase):
 
     @unittest.skipUnless('SHADOW_FIXTURE' in os.environ, 'set SHADOW_FIXTURE to the device test output')
     def test_firmware_fixture(self):
-        a = report(Path(os.environ['SHADOW_FIXTURE']).read_bytes())
+        data = Path(os.environ['SHADOW_FIXTURE']).read_bytes()
+        a = report(data)
         self.assertEqual((a['epochs'], a['invalid_shadow_rows']), (1, 0))
         v = a['live']
         self.assertEqual((v['panels'], v['applied'], v['opposite_bearings'], v['angular_contrasts']), (2, 2, 0, 2))
-        self.assertTrue(5 < v['median_shift_abs_m']['median'] < 25)
+        shifts = [abs(r.measured_chain_or_unused_m - r.prior_chain_m)
+                  for r in slots(data) if r and r.kind == 17 and r.flags & 1]
+        self.assertEqual(len(shifts), 2)
+        self.assertLess(shifts[0], shifts[1])
+        self.assertEqual(v['median_shift_abs_m']['median'], median(shifts))
         b = a['groups']['recent_fix/surface/includes_forecast']
         self.assertEqual((b['bearings'], b['forecasts']), (4, 1))
         self.assertEqual(b['centre']['clear']['at_least_25'], 2)

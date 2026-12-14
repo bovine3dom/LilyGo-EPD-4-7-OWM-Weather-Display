@@ -50,7 +50,10 @@ namespace eur=badge::card;
 // This replay uses the flash map. The SD branch must leave the bus idle.
 constexpr bool sdOnly=false;
 bool timedPath(){return false;}
-struct Journey {eur::CardPassage passage;ridebook::RailRadio radio;};
+struct Journey {
+    eur::CardPassage passage;ridebook::RailRadio radio;
+    void refreshWinner(){assert(false);}
+};
 Journey* cardRide=nullptr;
 struct {
     eur::RideFiles rideFiles(){assert(false);return {};}
@@ -223,6 +226,9 @@ void moving(const char* out){
         h.delay=ridebook::DelayBand::choose(mode?2:0);
         trip.pin(key,h);
         auto before=railFusion.at(timetable,trip,anchor,t);
+        auto prior=railFusion.current(timetable,trip,anchor,t);
+        assert(prior && prior->n==1);
+        auto original=prior->paths[0].law;
         position={regions.pose(line,before.point.chain,-1,0,field::Coasting),true,true};
         for(int i=10;i>=0;i-=5)radioTrack.sample(t-1000*i,line,1,6,1,1,0);
         receive("GPGGA,142730,,,,,0,00,99.9,,,,,,",t);
@@ -244,10 +250,25 @@ void moving(const char* out){
         assert(after.views==unsigned(applied) && trip.joint.n==unsigned(applied));
         assert(!trip.started && !trip.position.utc && !trip.events.n && !trip.meter.visit_count);
         if(applied){
-            // Almost identical horizons have negligible effect. The steep
-            // angular contrast in the delayed sample shifts the median.
+            // Test the change in odds at the two strongest contrasts.
+            // A shadow can redistribute both tails with a stationary median.
+            auto d=railFusion.current(timetable,trip,anchor,t);
+            assert(d && d->n==1 && d->median()==after.point.chain);
             if(!mode)assert(fabsf(after.point.chain-before.point.chain)<1);
-            else assert(after.point.chain-before.point.chain>10 && after.point.chain-before.point.chain<50);
+            else{
+                auto& panel=trial.panel;
+                auto bounds=std::minmax_element(panel.vote,panel.vote+panel.count);
+                assert(*bounds.first<0 && *bounds.second>0);
+                auto likelihood=[&](const float* vote){
+                    auto& path=d->paths[0];
+                    float site=panel.chain[vote-panel.vote];
+                    for(int i=0;i<d->N;++i)if(.5f*(path.x[i]+path.x[i+1])==site){
+                        return expf(trip.joint.find(key)->logGain())*path.law.mass(i)/original.mass(i);
+                    }
+                    assert(false);return 0.f;
+                };
+                assert(likelihood(bounds.first)<1 && likelihood(bounds.second)>1);
+            }
             if(mode==1)reference=after.point.chain;
             if(mode==2)assert(reference==after.point.chain);
         }else assert(before.point.chain==after.point.chain);
@@ -260,7 +281,8 @@ void moving(const char* out){
         if(mode<=1 || mode==5){
             printf("GPS 11, %s: %u positions, %u angular contrasts, %.1f -> %.1f m, %d tiles.\n",
                    shifted?"+15 min, clock +20 s":mode?"+15 min":"on time",r.view,r.listed,before.point.chain,after.point.chain,r.quality);
-            if(out && mode<=1){
+            // Export the two observations at the recorded time.
+            if(out && !shifted){
                 r.crc=ridebook::record_crc((uint8_t*)&r,76);
                 std::ofstream f(out,std::ios::binary|std::ios::app);
                 assert(f.write((char*)&r,sizeof(r)));
