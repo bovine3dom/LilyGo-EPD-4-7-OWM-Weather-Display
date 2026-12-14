@@ -142,14 +142,16 @@ def compare_refresh(events, requests, fixes, start, end):
 
     # Stagger the second as well as the minute to sample all 30 phases
     # of the GPS frame. Give each offset its own empty cache.
-    def periodic(offset):
+    def periodic(offset, period):
         first = start+offset*minute+(offset%30)*1000
-        return [(t, t+minute) for t in range(first, end-minute+1, 120*minute)]
-    schedules = [evaluate(periodic(offset)) for offset in range(120)]
+        return [(t, t+minute) for t in range(first, end-minute+1, period*minute)]
+    schedules = [evaluate(periodic(offset, 120)) for offset in range(120)]
+    hourly = [evaluate(periodic(offset, 60)) for offset in range(60)]
     return dict(minutes_by_early_nav={
                     label: outcome([b for b, sv in zip(blocks, early) if min(len(sv), 2) == i])
                     for i, label in enumerate(('none', 'one', 'two_or_more'))},
                 short_only=evaluate([]), first_minute=evaluate([(start, start+minute)] if end-start >= minute else []),
+                hourly=hourly[0], hourly_by_phase={k: stats([s[k] for s in hourly]) for k in hourly[0]},
                 every_two_hours=schedules[0],
                 every_two_hours_by_phase={k: stats([s[k] for s in schedules]) for k in schedules[0]},
                 extend_on_nav=evaluate(extend()))
