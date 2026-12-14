@@ -83,9 +83,10 @@ def keys(packed):
     return struct.pack('<I', len(raw)) + raw + directory + b''.join(postings)
 
 
-def station_grid(packed):
+def station_grid(raw):
     """Build the same 0.01-degree search strips and record offsets as StationKeys."""
-    raw = zlib.decompress(packed[4:])
+    if len(raw)<52 or raw[:4]!=b'RKB1':
+        raise ValueError('Station directory')
     count, = struct.unpack_from('<H', raw, 36)
     strips = [65535]*18001
     links = [65535]*count
@@ -106,6 +107,39 @@ def station_grid(packed):
     if pos != len(raw):
         raise ValueError('Trailing records in station directory')
     return struct.pack(f'<{count}I{count}H18001H', *offsets, *links, *strips)
+
+
+def check_cache(blob):
+    """Validate all flash pointers against their station records before linking."""
+    if blob[:4] != b'QAT1' or len(blob) > 4400000:
+        raise ValueError('Check LILY_FAST_ATLAS or regenerate the cache')
+    offset, layers = 4, {}
+    while offset < len(blob):
+        if len(blob)-offset < 40:
+            raise ValueError('Short cache directory')
+        tag, digest, size = struct.unpack_from('<4s32sI', blob, offset)
+        offset += 40
+        if tag in layers or not size or size > len(blob)-offset:
+            raise ValueError('Cache layer size or duplicate')
+        layers[tag] = digest, blob[offset:offset+size]
+        offset += size
+    if b'KIX1' in layers and b'KEY1' not in layers:
+        raise ValueError('Missing station directory')
+    if b'KEY1' not in layers:
+        return
+    digest, data = layers[b'KEY1']
+    n, = struct.unpack_from('<I', data)
+    raw = data[4:4+n]
+    expected = station_grid(raw)
+    if layers.get(b'KIX1', (digest, expected)) != (digest, expected):
+        raise ValueError('Station grid differs from the name table')
+    count, = struct.unpack_from('<H', raw, 36)
+    posts = data[4+n+4*(BUCKETS+1):]
+    offsets = struct.unpack_from(f'<{BUCKETS+1}I', data, 4+n)
+    if offsets[0] or offsets[-1] != len(posts) or any(b<a or b%2 for a,b in zip(offsets, offsets[1:])):
+        raise ValueError('Station posting offsets')
+    if any(i >= count for i, in struct.iter_unpack('<H', posts)):
+        raise ValueError('Station posting ID')
 
 
 def wide_map(raw):
@@ -199,8 +233,9 @@ def build(root):
         output.extend(data)
         print(f'{tag.decode()}: {len(data):,} bytes')
     include(b'KEY1', 'ride-keyboard', keys)
-    include(b'KIX1', 'ride-keyboard', station_grid)
+    include(b'KIX1', 'ride-keyboard', lambda block: station_grid(zlib.decompress(block[4:])))
     include(b'SEA1', 'europe-scenery', wide_map)
+    check_cache(output)
     return output
 
 

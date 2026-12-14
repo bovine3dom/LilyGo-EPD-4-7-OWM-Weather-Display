@@ -20,8 +20,9 @@ else:
         env.BuildSources('$BUILD_DIR/page-lab', str(lab/'src'), src_filter='+<lz4.c> +<zstddecode.c>')
     cache=os.environ.get('LILY_FAST_ATLAS')
     source=Path(cache).read_bytes() if cache else b'QAT1'
-    if source[:4]!=b'QAT1' or len(source)>4400000:
-        raise ValueError('Check LILY_FAST_ATLAS or regenerate the cache')
+    sys.path.insert(0,str(project.parents[1]/'tools'/'field_atlas'))
+    from fast_atlas import check_cache
+    check_cache(source)
     target=project/'quick.bin'
     if not target.is_file() or source!=target.read_bytes():
         target.write_bytes(source)

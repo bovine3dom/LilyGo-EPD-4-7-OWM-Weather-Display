@@ -14,9 +14,24 @@ sys.path[:0]=[str(ROOT/'tools/field_atlas'),str(ROOT/'tools/ridebook')]
 from compare_log_codecs import compare
 from field_codec_results import report
 from plan_sd_reads import measure, sample_indices
+from fast_atlas import check_cache, station_grid, keys
 
 
 class FieldCodecs(unittest.TestCase):
+    def test_fast_directory(self):
+        raw = b'RKB1'+bytes(32)+struct.pack('<HH6H',1,1,1,0,0,0,0,0)+struct.pack('<iiHH',1,2,0,0)+b'Nice\0'
+        names = keys(struct.pack('<I',len(raw))+zlib.compress(raw))
+        grid = station_grid(raw)
+        def entry(tag, data):
+            return struct.pack('<4s32sI',tag,b'k'*32,len(data))+data
+        pack = b'QAT1'+entry(b'KEY1', names)+entry(b'KIX1',grid)
+        check_cache(pack)
+        check_cache(b'QAT1')
+        for bad in (pack[:-1],pack+b'!',pack[:-1]+b'\0',b'QAT1'+entry(b'KIX1',grid),
+                    b'QAT1'+entry(b'KEY1',names[:-2]+b'\xff\xff')):
+            with self.assertRaises(ValueError):
+                check_cache(bad)
+
     def test_page_read_plan(self):
         self.assertEqual(sample_indices(100,4),[12,37,62,87]);self.assertEqual(sample_indices(2,128),[0,1])
         with self.assertRaises(ValueError):sample_indices(0,128)
