@@ -85,13 +85,16 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
-**Installed:** `europe-wide-20261214-7846735`, `h752_europe`, source `78467351d1b569af37b1d5daa29ce88338a95697`.
-The laptop completed the verified app write on 14 December at about 14:52 UTC.
-The VM image is `~/.cache/lily-field-atlas/endurance-1214/wide-firmware.bin` (6,301,504 bytes).
-SHA-256: `bf1489745db3cd4cbb41ad0a642f848b99486efd09cf83e776b9c87bdeea841e`.
-The badge restored the RTC, SD map and phone bond. It wrote the SD log.
-At 14:53:36 UTC it received an authenticated clock reply to a position request.
-USB `h`, `v` and `g` checked the Bluetooth page, RTC and return to the live map.
+**Installed:** `europe-evidence-20261214-2624056`, `h752_europe`, source `262405638458ae7308ddaaa3a34f7fd548e35835`.
+The laptop completed the verified app write on 14 December at about 15:50 UTC.
+The VM image is `~/.cache/lily-field-atlas/endurance-1214/evidence-firmware.bin` (6,311,264 bytes).
+SHA-256: `2692fc88b474196a52289a2297ec00221ee5d0731d7240c6b94f3a487325d2d6`.
+The previous operation was `europe-wide-20261214-7846735`.
+See the [model audit](docs/rail-model-audit.md) for the calibration, remaining limits and next checks.
+The badge restored its RTC, probability band and SD map. USB `w` started the Walensee replay.
+Seven possible services gave two resident route paths. At the first station, the list fell to two services.
+USB `u` showed the same two paths as the map. USB `g` restored the receiver at 15:52:21 UTC.
+The phone authenticated with the existing bond and sent a clock reply at 15:52:27 UTC.
 The badge uses the extended position frame. Check the first broad position on the physical link.
 Type 19 links badge delivery to the phone request ID. The live estimator applies positions in time order.
 

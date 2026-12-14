@@ -341,6 +341,8 @@ Each block groups starts in the same ten minutes of UTC. Reserve another journey
 
 ### Return journey on 13 December 2026
 
+This section gives the first comparison. See the [subsequent model audit](rail-model-audit.md#check-the-changes-against-the-13-december-recordings) for the field settings and the results for badge starts.
+
 Ten verified badge boots supplied the service history. The primary check covers 15:04–19:07 UTC.
 The train had already accumulated about 30 minutes of delay. At Voghera the live badge showed a delay of 29 min 54 s.
 The timetable gives 14:50 UTC for arrival. The phone showed a stationary train at 15:19:53 UTC.

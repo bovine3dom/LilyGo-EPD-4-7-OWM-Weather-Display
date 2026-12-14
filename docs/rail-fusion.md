@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Estimate where the train is now
 
+Start with the [European model audit](rail-model-audit.md) for the active paths, limits and paired reference scores.
+
 In the Gotthard capture through 13:24 CET, the earlier image logged 642 route-only predictions at 22.5 m/s (81 km/h). The oldest used a measurement from 3,211 seconds earlier. The receiver speed expired after three seconds. The old `COAST` diagnostic always printed the route-only prediction. It could also print while the screen used a timetable. That capture cannot identify the cause of an individual slow exit. The train picker could already show IR26 2319 while the map followed a different rule. The touch log shows a tap on the first train at 12:36:18. The old automatic-matcher diagnostic omitted the manual selection. The new `RIDE display` diagnostic identifies the rider's choice, the automatic match, or the guess.
 
 ## Use the same estimate with flash and SD data

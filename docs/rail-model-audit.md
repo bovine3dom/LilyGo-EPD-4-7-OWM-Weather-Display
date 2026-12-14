@@ -1,0 +1,133 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Audit the train position model
+
+14 December 2026. Target: `h752_europe` with the SD timetable and map.
+
+## Follow one observation
+
+1. Read the measurement time. The badge uses the receiver epoch. The phone sends its clock and the age of its position.
+2. Form a set of dated trains and routes. A rider selection fixes the train and date. It can leave several tracks possible.
+3. On each route, propagate the last measurement or rider observation to the new time. Include running, braking, calls, dwell, and possible holds.
+4. Calculate the likelihood of the observation on each motion cell. Use the integral over the cells to update the odds of that route.
+5. Update the conditional distribution inside each route. Project it to the display time. Keep the receiver history separate from the drawing.
+6. Draw the median on the most probable retained route. Project the other paths using their own rails. Use the same cells for the width of the band and the evidence screen.
+
+For a hypothesis `i` (train, route, departure phase and motion cell), the intended update is:
+
+```text
+prior[i] = sum_j P(i now | j before, elapsed time) * posterior[j]
+log mass[i] = log prior[i] + sum_g power[g] * log P(observation group g | i)
+posterior[i] = mass[i] / sum_k mass[k]
+```
+
+A group can contain correlated observations. For example, a sky report describes one reception environment.
+A low satellite count and a low count of strong signals share one likelihood.
+A second report from the same carriage gets less weight. A repaint has zero observation weight.
+
+This is a finite approximation. Each conditional path has 24 motion cells.
+A change of variable moves the cell boundaries with the train. Station waits can map several cells to the same point.
+A precise fix can start a new local grid. That step compresses the old distribution.
+The timetable shortlist and the graph search still limit which hypotheses can enter the sum.
+
+## Where the estimates come from
+
+The firmware paths below start in [firmware/atlas_pro/src](../firmware/atlas_pro/src).
+The common model paths start in [tools/ridebook](../tools/ridebook).
+
+| Input or output | Code | Treatment and controls |
+| --- | --- | --- |
+| Badge position and speed | `main.cpp::observeFix`, `ride_fix.h`, `card_device.inc::cardObserve` | Keep measurement time, position, uncertainty, velocity and course. A missing speed stays unknown. Coalesce parts of one receiver epoch. |
+| Bluetooth position | `phone_assist.h::Reply`, `phone_device.inc::receive`, `position_factor.hpp::PositionNoise` | Use the phone's 68% radius, converted to per-axis error, plus a 5 m floor in quadrature. Apply at acquisition time. The extended frame admits large radii. Type 19 records delivery. |
+| Dated train search | `card_motion.h`, `card_schedule.h`, `station_search.hpp`, `card_journey.h` | The moving index scores direction, lateral offset and timetable overlap. Station search scores delay and change of delay. Treat station costs as a Laplace approximation. `BranchNoise` sets the scale. |
+| Train and route odds | `card_passage.h::RouteOdds` | Use the shortlist scores once. Replay the starting fixes inside each train. Later positions, tunnel reports and terrain contrasts change the odds by their marginal likelihoods. A route can recover after its displayed weight rounds to zero. |
+| Horizontal fix | `card_passage.h::update`, `position_factor.hpp` | Integrate a heavy-tailed likelihood over the actual cells. Tune map error, tail, correlation time and the recovery prior. A loop or broad fix can change cell weights without selecting a single nearest crossing. |
+| Speed during a broad fix | `rail_fusion.hpp`, `rail_density.hpp::CellSpeeds`, `position_factor.hpp` | Retain speed moments on the same cells. Include within-cell variation and independent velocity variance. Tune speed error and power. Missing Doppler gives a factor of one. |
+| Clock and delay | `run_plan.hpp::SchedulePrior`, `rail_clock.hpp`, `rail_belief.hpp` | Five minutes early and one hour late bound the central prior. Each side has half the probability. Fit a separate delay process. `ClockNoise` sets drift, event, platform and running variance, outlier mass and disruption floor. |
+| Rider input | `card_journey.h::fromStation`, `rail_fusion.hpp::boardingClock` | Treat a station and its relation as a dated observation. Propagate its delay interval. A later real fix can move the train. The rider owns the identity until clear or reset. |
+| Motion and line limits | `rail_fusion.hpp::fieldMotion`, `rail_kinematics.hpp`, `leg_speed.hpp` | Integrate velocity covariance. A Doppler conflict changes the probability that the speed sheet applies to this leg. Keep acceleration, braking and scheduled calls in both cases. The fast quantiles carry the alternative. |
+| Station and traffic | `rail_evidence.hpp::StandFilter`, `rail_traffic.hpp`, `rail_fusion.hpp::prior` | Compare continued stand, new stand and motion. Use position error, displacement, speed, report spacing and persistence. Weight planned dwell and open-line explanations by platform overlap. Actual visit logging has its own confirmation rule. |
+| Tunnels and screening | `rail_radio.hpp`, `portal_factor.hpp` | Use a smooth count likelihood. Integrate portal uncertainty with each cell. Tune count weights, survey duration, portal error, screening probability, memory and correlation time. Missing reports supply zero evidence. |
+| Terrain shadows | `flash_skyline_device.inc`, `card_skyline.h`, `rail_view.hpp` | Freeze the live cells while reading horizons. One panel supplies a bounded directional contrast. Tune strength, spatial and temporal correlation, portal blur and loss of resolution with cell width. |
+| Graph before train acquisition | `card_network.h`, [tracker.hpp](../tools/field_atlas/tracker.hpp), `rail_display.h::network` | Use `TrackNoise` to tune heading, velocity error, acceleration and continuity. Add the predecessor probabilities on each directed edge. Include the variance between histories. During a gap use the rail motion covariance. Each component has its own axis. |
+| Marker, evidence and band | `main.cpp::positionAt`, `rail_display.h`, `position_evidence.h`, `band_profile.h` | A visible marker requires positive posterior mass. The timed position must equal the route median. A missing pinned route leaves the marker unresolved. Centre, speed confidence and redraw cadence are display decisions. |
+| Camera and power | `card_device.inc::cardAhead`, `cardEndurance` | Read a future projection for framing and wake planning. A partial set blocks a confident route sleep decision. Camera and wake choices supply zero location observations. |
+
+## What remains discrete
+
+Keep these distinctions when changing a threshold:
+
+* **Data integrity and rider intent.** Check packet identity, clock order, coordinates, file identity, track connectivity and service day. Preserve rider selection. Keep the scheduled release of a compulsory call as a physical constraint. A passing point has a different rule.
+* **Acquisition.** The current assist protocol budgets one location per request. Extended replies cover the 15 s or 45 s request plus 5 s. The receiver checks the two-frame timeout. A reply older than the latest applied fix stays outside the live update. A lagged smoother would let the badge insert it at its original time. Phone raw ranges and satellite records support offline research.
+* **Candidate generation.** The moving search needs eight retained epochs and a usable pair 8–35 s apart. Its speed, distance, direction and time windows can miss a credible service. Station search uses a 450 m area, a limited time window, a publisher preference and confirmed visits. A missing proposal gets zero posterior mass. Measure proposal recall separately from the score conditional on a correct train.
+* **Resident space.** Keep two geometries: either two trains or two routes for one train. Keep all the picker rows available from the index. Mark omitted routes or trains as a partial set. The weights on that set are conditional. Each window holds up to 48 calls and 4,097 vertices per branch. Reloading a window can lose older evidence.
+* **Resolution.** The curve search expands to 750 m. It coalesces nearby crossings and uses a 90% dominance test for re-gridding. The service projection previously had another 400 m rejection. A broad observation can still score existing cells outside the search radius. A new grid can lose a competing mode. The motion prior uses finite quantiles and a reachable rail envelope.
+* **Graph acquisition.** The graph has six candidates, a 64-visit exploration budget and a six-fix history on a card tile change. Remote tracks use heading, distance and confirmation gates. A graph-only coast has a 70 s horizon. The graph supplies a separate fallback distribution until a usable timetable path exists.
+* **Observation history.** The journey retains 48 measurements. A new branch can replay up to 48 sky reports from five minutes. Active paths carry their accumulated likelihoods. The skyline task samples at most 32 sites per branch. It skips very small cell masses, coalesces sites within 60 m and needs a usable contrast. Charging, sleep, timeouts and the SD read budget affect the sampling process.
+* **Model approximations.** The call classifier, stop journal, pace history and geometry search retain decision rules. Traffic restrictions and speed-sheet errors share ordered motion quantiles. The model approximates their correlation. The graph and the service search still have separate proposal rules. Treat the full system as a bounded filter with a partial hypothesis set.
+
+## Check the changes against the 13 December recordings
+
+Use the [paired replay procedure](offline-flight.md#check-a-forecast-against-the-phone).
+Compare `default` with `field_motion` in the same run. Use `--pairs` for individual comparisons.
+Repeat with `--max-accuracy-m 10`. Keep raw files and per-pair results private.
+
+Ten verified badge boots supplied the service history. Exclude the walk in Milan from 12:15 to 14:22 UTC.
+Score complete pairs from 15:04 to 19:07 UTC, after the initial disruption.
+The replay keeps earlier observations available at the start of each forecast.
+It hides future fixes, uses the badge's recorded reception counts and compares with the raw phone position.
+The principal group starts from phone measurements. The target radius limit is 25 m.
+Each score uses the two-dimensional energy score in map metres. Lower is better.
+The last column counts ten-minute UTC blocks with a lower mean score.
+
+| Horizon | Pairs | Previous | Field | Mean marker error, previous → field | Better blocks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 30 s | 200 | 73.0 | 49.4 | 96.4 → 64.6 | 17/23 |
+| 2 min | 59 | 458.9 | 384.6 | 616.3 → 532.0 | 16/21 |
+| 5 min | 28 | 1,440.7 | 1,288.1 | 1,899.2 → 1,818.2 | 14/19 |
+| 10 min | 14 | 3,748.2 | 3,249.2 | 4,377.0 → 3,728.7 | 10/14 |
+| 20 min | 7 | 5,799.8 | 5,585.4 | 6,313.1 → 6,258.1 | 5/7 |
+
+* At 10 m target accuracy, 114 pairs at 30 s gave 82.1 → 51.2. At two minutes, 32 pairs gave 468.4 → 384.1.
+* The morning section gave 154.3 → 125.4 on 20 pairs at 30 s.
+* For starts from the badge with later fixes hidden, 11 pairs at 30 s gave 68.4 → 57.7. Four pairs at two minutes gave 511.3 → 422.5.
+* At five minutes, both masked badge intervals got worse: 198.7 → 270.2. Mean marker error improved from 191.2 to 99.6 m. The wider distribution cost more than the improvement in the point. One masked 20-minute case also got worse: 521.7 → 681.7.
+* Actual badge gaps gave 98.5 → 93.0 at 30 s and 436.7 → 331.9 at two minutes. Each comparison has only two pairs.
+
+These are development scores on one trip. The comparison uses the archived flash geometry, the service at the origin and the common motion code.
+The replay omits live terrain panels and uses the logged cadence of the sky counts.
+Use a new trip with the European card to test service search, receipt of phone replies, terrain and full-system calibration.
+
+## Which changes the evidence supports
+
+* Retire measured speed over 90 s instead of 30 s. Keep the pace interval at 120 s. Double the running scatter after a measured anchor from 18% to 36%. Keep the station-only prior at 18%. The nominal velocity correlation time stays at 45 s.
+* Start with 1% probability of a mismatched speed sheet on the measured leg. Increase it when Doppler conflicts with the limit. The `local_sheet` trial alone changed the 30 s score from 73 to 68.
+* Carry the probability and duration of a measured stand. The `stand_filter` trial alone changed the five-minute score from 1,441 to 1,301. Starting from a platform gives little evidence about later cruise speed. Combine displacement and cruise uncertainty before calculating the relative running rate.
+* Keep the radio strength and delay drift at their earlier values. Removing radio changed the two-minute score from 459 to 447, but the ten-minute score rose from 3,748 to 3,870. Multiplying delay drift by four or one quarter had little effect.
+* Use `joint_launch` to check the platform overlap choice. Its score was 53.9 at 30 s and 1,221.7 at five minutes. The field setting improved the first and worsened the second. Collect more long stops and more long gaps.
+
+## Check the active SD path
+
+[The Europe fixture](../tests/test_europe_badge.cpp) uses the real station index and route files.
+In the Walensee replay, 1,271 of 1,279 marker updates used a timetable distribution. The previous count was 993.
+The fixture has 46 missing receiver epochs and six measured stops.
+An intermediate version reported 149 minutes of delay during a short stand. It divided the position uncertainty by almost zero launch distance.
+The test now checks the delay on every dated frame. The same stand gives about four minutes.
+
+The Como test keeps an arriving terminal service and a through service together. The picker has five rows.
+A relative likelihood change moves the favourite while the rows stay in place. A manual selection leaves only that identity.
+The Brighton test checks that a missing pinned route blocks the unrelated graph marker.
+On the host, the journey object grew from 484,832 to 498,968 bytes. In the 16-service moving-start test, the first read grew from 692,736 to 885,248 bytes. Both versions found the candidates after eight seconds of observations. These figures describe the test input and object layout. Measure SPI time separately on the badge.
+
+On the badge, image `2624056` ran the first 85 seconds of the Walensee replay.
+The first lookup took 1,129 ms. The SD reader reported seven matches. The map used two timed route paths.
+At the first visit the lookup took 1,057 ms. The list fell to two matches. A later update used the cache and took 723 ms.
+The map and evidence page both reported two paths. The badge reported 3,830,115 bytes of free PSRAM.
+Returning to the live map restored the receiver and the phone bond.
+
+## Next data to collect
+
+1. Save all candidates proposed at each search, their scores, the omitted count and the two retained keys. Record the reason when a route fails to load.
+2. Log each branch's prior odds and each change from position, speed, sky count and terrain. Keep the receiver time and the phone request ID.
+3. Freeze the forecast before the next observation. Score it against the independent phone trace. Group by time since fix, speed, platform distance and reception quality.
+4. Reserve whole journeys for validation. Measure correct-train recall and the score on the resulting map separately. Compare the energy score, the marker error and the proportion of time that has a forecast.
+Use the [motion tests](../tests/test_station_process.cpp), [radio tests](../tests/test_field_radio.cpp) and [graph tests](../tests/test_wide_network.cpp) for the corresponding observation laws.
