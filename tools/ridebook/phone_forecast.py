@@ -109,7 +109,7 @@ def badge_prefix(part):
             yield stamp(r), f'B {i}'
 
 
-def commands(data, fixes, windows, stream, horizons=HORIZONS):
+def commands(data, fixes, windows, stream, horizons=HORIZONS, *, single=False):
     """Prepare disjoint pairs per horizon. Only earlier sky reports can enter the prediction."""
     times = sorted(fixes)
     cases = []
@@ -119,10 +119,17 @@ def commands(data, fixes, windows, stream, horizons=HORIZONS):
         radio = sorted((stamp(r)+499, i) for i, r in part if r.kind == 2)
         badge = sorted(stamp(r) for _, r in part if r.kind == 1)
         end = max(stamp(r) for _, r in part if r.kind != 6)
-        for mode, prefix in [('badge', badge_prefix(part)), ('phone', phone_prefix(part, fixes, times))]:
+        groups = [('badge', badge_prefix(part)), ('phone', phone_prefix(part, fixes, times))]
+        if single:
+            groups.append(('single', phone_prefix(part, fixes, times)))
+        for mode, prefix in groups:
             print('C', file=stream)
             free = {}
             for origin, command in prefix:
+                if mode == 'single':
+                    # Use the same train, origin and targets. Clear the motion,
+                    # stop and traffic history from before this phone reading.
+                    print('C', file=stream)
                 print(command, file=stream)
                 if origin is None:
                     continue
@@ -151,10 +158,10 @@ def commands(data, fixes, windows, stream, horizons=HORIZONS):
     return cases
 
 
-def score(exe, work, capture, data, fixes, windows):
+def score(exe, work, capture, data, fixes, windows, *, single=False):
     """The executable reads original badge slots by index. Never write phone fixes into a ride."""
     with tempfile.TemporaryFile(mode='w+') as stream:
-        cases = commands(data, fixes, windows, stream)
+        cases = commands(data, fixes, windows, stream, single=single)
         if not cases:
             return []
         stream.seek(0)
@@ -203,7 +210,7 @@ def summarize(cases, start=None, end=None):
     return result
 
 
-def run(rides, fixes, windows, work):
+def run(rides, fixes, windows, work, *, single=False):
     cases, raw, boots = [], [], set()
     scorer = work/'flight-energy'
     obj = work/'book.o'
@@ -227,7 +234,7 @@ def run(rides, fixes, windows, work):
             previous = blobs['book_flash.bin']
         checked = work/'checked.ride'
         checked.write_bytes(data)
-        for row in score(scorer, work, checked, data, fixes, windows):
+        for row in score(scorer, work, checked, data, fixes, windows, single=single):
             cases.append(dict(ride=idx, **row))
     return cases, raw
 
@@ -237,6 +244,8 @@ def main():
     parser.add_argument('manifest', type=Path, help='JSON array of capture, firmware, assets paths')
     parser.add_argument('--phone', type=Path, action='append', required=True)
     parser.add_argument('--max-accuracy-m', type=float, default=25)
+    parser.add_argument('--single-phone-fix', action='store_true',
+                        help='also score each phone start in isolation on the same dated train')
     parser.add_argument('--pairs', type=Path, help='create private per-window JSON with UTC times')
     parser.add_argument('--score-utc', nargs=2, type=instant, metavar=('START', 'END'), action='append',
                         help='score complete pairs within a block; keep earlier observations as history')
@@ -248,7 +257,8 @@ def main():
     os.umask(0o077)
     fixes = read_fixes(args.phone, args.exclude_utc, args.max_accuracy_m)
     with tempfile.TemporaryDirectory() as work:
-        cases, raw = run(json.loads(args.manifest.read_text()), fixes, args.exclude_utc, Path(work))
+        cases, raw = run(json.loads(args.manifest.read_text()), fixes, args.exclude_utc, Path(work),
+                         single=args.single_phone_fix)
     if args.pairs:
         with args.pairs.open('x') as out:
             json.dump(cases, out, allow_nan=False)

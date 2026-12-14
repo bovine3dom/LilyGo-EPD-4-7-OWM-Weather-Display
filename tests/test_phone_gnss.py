@@ -106,6 +106,20 @@ class PhoneForecast(unittest.TestCase):
         self.assertIn('P 0 ', before.split('Y ')[0])
         self.assertNotIn('P 2 ', before.split('Y ')[0])
 
+    def test_single_fix_uses_identical_origins_and_targets(self):
+        data = self.ride((10, 1, {}), (13, 2, {}), (25, 2, {}), (73, 2, {}))
+        fixes = self.fixes(10000, 13000, 40000, 43000, 70000, 73000)
+        buf = StringIO()
+        rows = commands(data, fixes, [], buf, (30, 60), single=True)
+        def pairs(mode):
+            return [(r['start'], r['end'], r['horizon']) for r in rows if r['mode'] == mode]
+        self.assertTrue(pairs('single'))
+        self.assertEqual(pairs('single'), pairs('phone'))
+        chunks = [c for c in buf.getvalue().split('C\n') if c.startswith('P ')]
+        self.assertGreater(chunks[0].count('P '), 1)
+        self.assertTrue(all(c.count('P ') == 1 for c in chunks[1:]))
+        self.assertEqual(''.join(chunks[1:]), chunks[0])
+
     def test_paired_blocks(self):
         def case(start, score):
             return dict(mode='phone', horizon=30, start=start, end=start+30000, reports=0, anchor_age_ms=0,

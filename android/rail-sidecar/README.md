@@ -16,6 +16,48 @@ You can export as soon as the **Export** button appears. Wait for **Start record
 
 A rising fix count with zero raw epochs means that the phone supplies positions only during that interval. **Receiver time stalled** means that the phone repeats an earlier timestamp. Keep the file for diagnosis. A measurement can have weak or ambiguous timing. The offline reader checks the timing fields.
 
+## Test short GPS requests
+
+Use **Rail Sidecar 1.2** to measure GPS acquisition on a locked phone.
+The app simulates a badge request locally. It leaves Bluetooth and the badge alone.
+The [link design and paired replay](../../docs/phone-assist.md) describe the next test.
+
+1. Install the update over the existing app. Unplug the phone. Check its charge.
+2. Tap **Test short GPS requests** and **Start test**. Allow precise location and notifications.
+3. Lock the screen. Keep the phone beside the badge for an hour or more. Leave the badge on its ordinary live map.
+4. To check the result, open the app. **Resting** means the app has released the receiver.
+   The counter shows how many samples supplied a new fix rated 100 m or better.
+5. Tap **Stop & save**. Export the **GPS test** file. The file name ends in `-trial.jsonl.gz`.
+   Keep the corresponding badge recordings. Note any charging, phone navigation or other heavy use.
+6. Read the file on the host:
+
+   ```sh
+   python3 tools/ridebook/phone_assist.py --trial /private/rail-test-trial.jsonl.gz
+   python3 tools/ridebook/phone_gnss.py /private/rail-test-trial.jsonl.gz
+   ```
+
+The test requests GPS for 15 seconds per sample. Starts are at least ten minutes apart.
+The [inexact alarm](https://developer.android.com/develop/background-work/services/alarms) can arrive later during sleep.
+The app stops automatically after 72 completed samples. Each sampling period has a separate
+[location expiry](https://developer.android.com/reference/android/location/LocationRequest.Builder#setDurationMillis(long))
+and a [CPU wake lock](https://developer.android.com/reference/android/os/PowerManager.WakeLock#acquire(long)) with a 20-second limit.
+The app releases the lock after each sample. It removes its GPS, measurement, sky and navigation listeners.
+The test permits normal receiver duty cycling. Another app can request full tracking.
+
+The first command reports the following quantities:
+
+- `complete` counts finished samples. An early stop can leave a `partial` sample. `spacing_s` and `window_s` use the elapsed clock.
+- `first_delivery_s_by_accuracy_m` gives the number, median and 95th percentile of first responses at each accuracy limit.
+  Both the measurement and delivery must occur in the sample. The limits use the reported horizontal radius.
+- `cache_100m_age_s` counts previously available GPS fixes rated 100 m or better and at most ten minutes old.
+  Each must be newer than the end of the previous sample. The app reads the cache before it requests GPS.
+- `whole_phone_delta_mah` is the change in the [phone charge counter](https://developer.android.com/reference/android/os/BatteryManager#BATTERY_PROPERTY_CHARGE_COUNTER)
+  between the first and last complete sample starts. The report needs at least two samples with gauge data and a discharge indication.
+  Compare this with a similar screen-off interval with the app stopped. Other apps, the display and the cellular modem also use the battery.
+
+The second command checks the raw data. Expect long gaps between samples.
+Use **Start recording** for the original continuous test.
+
 ## Record the train journey
 
 - Start outside before boarding. Give both receivers a few minutes of open sky to set their clocks. Use the normal live map on the badge.
@@ -111,7 +153,7 @@ Use an independent observation to measure position accuracy.
 
 ## File format and privacy
 
-The app requests location and notification access. It operates offline. Each recording stays in private app storage. **Export** saves a copy at the location you select. Use the menu beside **Export** to delete the original. Android removes private files when you uninstall the app.
+The app requests location and notification access. The short GPS test also uses the CPU wake permission. It operates offline. Each recording stays in private app storage. **Export** saves a copy at the location you select. Use the menu beside **Export** to delete the original. Android removes private files when you uninstall the app.
 
 Each file contains concatenated gzip members with UTF-8 JSON Lines. The app normally closes and syncs a member every ten seconds and at each mark. It reserves 64 MiB of free space. Each event includes `type`, `bootNs` (elapsed time at receipt) and `wallMs` (phone wall time). Keep the nanosecond integers at full precision.
 
@@ -123,6 +165,8 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `fix` | GPS provider time, elapsed time, coordinates, accuracy and available motion fields |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
+| `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
+| `lastKnown`, `otherFix` | Timing and quality only, for the cache and fixes outside the accepted sample |
 
 See [Android raw GNSS](https://developer.android.com/develop/sensors-and-location/sensors/gnss), [GnssClock](https://developer.android.com/reference/android/location/GnssClock), [measurement time offsets](https://developer.android.com/reference/android/location/GnssMeasurement#getTimeOffsetNanos()) and [full tracking](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder#setFullTracking(boolean)).
 
@@ -133,11 +177,21 @@ Install a JDK, OpenSSL, Android SDK Platform 36 and Build Tools 36.0.0. Set `AND
 ```sh
 android/rail-sidecar/build.sh
 python3 tests/test_phone_gnss.py
+python3 tests/test_phone_lnav.py
+python3 tests/test_phone_assist.py
 ```
 
 The build produces `android/rail-sidecar/build/rail-sidecar.apk` and verifies the signature. The first build creates a signing key and password under `${XDG_DATA_HOME:-$HOME/.local/share}/rail-sidecar`. Keep both files private. Use the same key for each update. Export recordings before changing signing keys.
 
 ### Android 16 emulator check
+
+On 14 December 2026, version 1.2 completed a 15.01 s sample with the screen locked during reception.
+Android reported duty cycling and released the GPS request, measurement callback and CPU wake lock.
+The saved file contained 11 simulated GPS fixes. The test stopped during rest and cancelled the next alarm.
+The continuous mode then recorded, marked, stopped and exported a separate file.
+A second emulator build used a 30-second test interval. The inexact alarm started the second sample after 41.26 seconds.
+The screen was off at that start. The exported log had zero raw, sky, fix or navigation events between samples.
+Use the Pixel to measure real acquisition time and power.
 
 On 13 December 2026, version 1.1 recorded with the screen locked. The test added a mark, stopped the service and exported the file. The reader counted 19 simulated GPS fixes and 27 raw callbacks. All 27 callbacks had the same receiver time. The app showed **Receiver time stalled**. The reader counted one distinct epoch.
 

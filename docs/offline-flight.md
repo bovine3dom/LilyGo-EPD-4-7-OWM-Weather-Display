@@ -323,6 +323,7 @@ Compare the groups separately:
 - **gap:** Start from the badge. The log has zero further position samples before the target.
 - **masked:** Start from the badge and hide the later position samples. If the last measurement fails the rail check, keep the age of the previous valid measurement. The field `earlier_anchor` counts these cases in both badge groups.
 - **phone:** Supply earlier phone positions and speeds at intervals of at least 2.5 seconds. Hide the phone until the target. This checks motion after a good fix, including on sections where the badge had poor reception.
+- **single:** Add `--single-phone-fix` to test one observation on the same train. It clears earlier phone history for each forecast. See the [request timing experiment](phone-assist.md#age-the-measurement-on-its-train).
 - **receiver:** Compare raw measurements within 100 ms. Use a phone speed uncertainty of at most 1 m/s. The `moving` group requires a phone speed above 5 m/s. The `still` group requires a speed below 0.5 m/s.
 
 At each horizon, the forecast intervals in each group and section have separate interiors.
