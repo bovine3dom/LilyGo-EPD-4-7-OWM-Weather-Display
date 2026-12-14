@@ -16,6 +16,29 @@ struct SheetInk {
     void white(int x,int y,int w,int h){
         for(int i=x;i<x+w;++i)for(int j=y;j<y+h;++j)dot(i,j,false);
     }
+    // Identical Bresenham path for solid, interior rails and ribbon spans.
+    // The thin pen and the two crosses need one address calculation per step.
+    template<bool Black> __attribute__((optimize("O3")))
+    void solid(int x,int y,int x1,int y1,int width){
+        int ax=std::abs(x1-x),sx=x<x1?1:-1,ay=-std::abs(y1-y),sy=y<y1?1:-1,err=ax+ay;
+        auto mark=[](uint8_t* d,unsigned mask){if(Black)*d|=mask;else *d&=~mask;};
+        constexpr int stride=field::Stride;
+        for(;;){
+            uint8_t* d=c.fb+(539-x)*stride+y/8;
+            unsigned bit=128u>>(y%8),centre=bit;
+            if(width>=2){
+                mark(d-stride,bit);
+                if(bit==1)mark(d+1,128);else centre|=bit>>1;
+                if(width==3){
+                    mark(d+stride,bit);
+                    if(bit==128)mark(d-1,1);else centre|=bit<<1;
+                }
+            }
+            mark(d,centre);
+            if(x==x1 && y==y1)break;
+            int e=2*err;if(e>=ay){err+=ay;x+=sx;}if(e<=ax){err+=ax;y+=sy;}
+        }
+    }
     void segment(field::V a,field::V b,int width=1,int dash=0,bool black=true){
         float dx=b.x-a.x,dy=b.y-a.y,lo=0,hi=1;
         auto bound=[&](float v,float room){
@@ -28,6 +51,11 @@ struct SheetInk {
            (!bound(-dx,a.x+2) || !bound(dx,541-a.x) || !bound(-dy,a.y+2) || !bound(dy,MapRows+1-a.y)))return;
         auto round=[](float x){return x<.5f?int(lroundf(x)):int(x+.5f);};
         int x=round(a.x+lo*dx),y=round(a.y+lo*dy),x1=round(a.x+hi*dx),y1=round(a.y+hi*dy);
+        if(!dash && width<=3 && unsigned(x-1)<538 && unsigned(x1-1)<538 &&
+           unsigned(y-1)<MapRows-2 && unsigned(y1-1)<MapRows-2){
+            if(black)solid<true>(x,y,x1,y1,width);else solid<false>(x,y,x1,y1,width);
+            return;
+        }
         int ax=std::abs(x1-x),sx=x<x1?1:-1,ay=-std::abs(y1-y),sy=y<y1?1:-1,err=ax+ay;
         for(int step=0;;++step){
             if(!dash || (dash==2?step%4<3:step%12<8)){

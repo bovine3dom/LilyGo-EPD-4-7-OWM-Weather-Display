@@ -18,6 +18,14 @@ class TerrainCard {
     Cursor cursors[7]; // four region files, continental relief, scenery, railway
     TerrainRef refs{};MapBuf<FatCache> fat;AtlasCache cache;
     CardTracks rails;CardScenery overlay;RegionalRelief regions;
+    // The marker and train labels change even when the camera stays put.
+    // Cache the undecorated sheet together with its prepared label candidates.
+    MapBuf<uint8_t> underlay;Page saved{};SheetStats savedStats{};
+    bool reusable=false;
+    bool sameCamera(const Page& p)const{
+        return known && reusable && saved.x==p.x && saved.y==p.y && saved.scale==p.scale &&
+               saved.ux==p.ux && saved.uy==p.uy;
+    }
     uint32_t lastTry=0,ioMs=0,reads=0,bytes=0,sceneryLimit=0,hitStart=0;
     // Only the read-only atlas uses the faster bus. Keep the ride writer at 4 MHz.
     static constexpr unsigned Slow=4000000;
@@ -135,6 +143,7 @@ public:
         },verify};
     }
     CardScenery* scenery(const Page& p){
+        reusable=false;
         if(!known || !refs.scenery.bytes || failed || ioMs>=3500)return nullptr;
         if(p.scale>850){
             auto part=quickLayer("SEA1",refs.scenery);
@@ -153,35 +162,63 @@ public:
     unsigned paintRails(CardInk& ink,const Page& p,bool capture=false){
         if(!known || !refs.track.bytes || failed || ioMs>=4500)return 0;
         auto f=trackFile();auto rd=[&](uint32_t page,uint8_t* out){return page<f.len/4096 && f.get(page*4096,out,4096);};
-        unsigned n=rails.draw(ink,p,f.len,rd,capture);
+        reusable=false;unsigned n=rails.draw(ink,p,f.len,rd,capture);
         Serial.printf("SDTRACK level=%d pages=%u records=%u strokes=%u crc=%08x\n",
             rails.level,rails.pages,n,rails.strokes(),n?unsigned(rails.checksum()):0);return n;
     }
     // All layers belong to one card edition, including at a former field site.
     SheetStats draw(Terrain& dem,CardInk& c,const Page& p,bool detached,const ServiceLabels& service={},bool fast=false){
-        c.clear();SheetInk ink{c};SheetStats out{};
-        CardScenery* overlay=nullptr;
-        if(!fast)rails.forget();
-        if(!fast && !dem.core.count() && !dem.detail.count() && open(dem)){
+        SheetInk ink{c};SheetStats out{};CardScenery* layer=nullptr;
+        bool chart=!fast && !dem.core.count() && !dem.detail.count();
+#ifdef H752_ATLAS_PROFILE
+        uint32_t t0=micros(),t1=t0,t2=t0;bool reused=chart && sameCamera(p);
+#endif
+        if(chart && sameCamera(p)){
+            memcpy(c.fb,underlay.get(),field::Plane);out=savedStats;layer=&overlay;
+        }else{
+            c.clear();
+            if(!fast){rails.forget();reusable=false;}
+        }
+        if(chart && !layer && open(dem)){
             if(p.scale<=85){
                 float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux));
                 float ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
                 out.contours=drawGround(dem,ink,p,rx,ry,out.tiles);
             }
-            overlay=scenery(p);
-            if(overlay)out.water=overlay->paint(ink,p);
+#ifdef H752_ATLAS_PROFILE
+            t1=micros();
+#endif
+            layer=scenery(p);
+            if(layer)out.water=layer->paint(ink,p);
+#ifdef H752_ATLAS_PROFILE
+            t2=micros();
+#endif
             out.lines=paintRails(c,p,true);
+            if(!failed && out.lines && layer && (p.scale>85 || out.tiles)){
+                if(!underlay)underlay.reset((uint8_t*)ps_malloc(field::Plane));
+                if(underlay){
+                    memcpy(underlay.get(),c.fb,field::Plane);saved=p;savedStats=out;reusable=true;
+                }
+            }
         }
+#ifdef H752_ATLAS_PROFILE
+        uint32_t t3=micros();
+#endif
         sheetLabels([&](auto label){
             service.visit(label);
-            if(overlay)overlay->labels(p,label);
+            if(layer)layer->labels(p,label);
         },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){
             if(service.protect)service.protect->add(r);
         },true,service.marker);
         if(detached)ink.locator();
-        scaleNorth(c,p);return out;
+        scaleNorth(c,p);
+#ifdef H752_ATLAS_PROFILE
+        if(!fast)Serial.printf("PERF chart cached=%u relief=%u scenery=%u rails=%u labels=%u\n",
+            reused,t1-t0,t2-t1,t3-t2,unsigned(micros()-t3));
+#endif
+        return out;
     }
-    void invalidate(){cache.clear();}
+    void invalidate(){cache.clear();reusable=false;}
     void finish(Terrain& terrain){
         terrain.openEurope=nullptr;terrain.regional=nullptr;terrain.regionHeight=nullptr;
         if(terrain.europe.active()){terrain.europe.remove();regions.remove();}
@@ -192,7 +229,7 @@ public:
         }
         if(bus){release();activeMs+=millis()-lastTry;readBytes+=bytes;}
         if(failed){
-            cache.clear();known=detailed=false;bounds={};lastTry=millis();
+            invalidate();known=detailed=false;bounds={};lastTry=millis();
             if(readHz!=Slow){readHz=Slow;tried=false;Serial.println("SDTERRAIN retry_mhz=4");}
         }
     }

@@ -5,15 +5,25 @@
 #include "../../../tools/ridebook/rail_density.hpp"
 
 namespace badge {
+#ifdef H752_ATLAS_PROFILE
+struct RibbonTiming {
+    uint32_t frames=0,worst=0,setup=0,paint=0,project=0,restore=0,paths=0,strokes=0;
+};
+inline RibbonTiming ribbonTiming;
+#endif
 // A single platform pixel can contain more mass than hundreds of
 // approach pixels combined. Use a single cube-root scale for the whole
 // map. Compare with cubed half-pixel thresholds to round on the S3.
 inline int ribbonWidth(float relative){
+    static constexpr auto limits=[](){
+        std::array<float,17> a{};
+        for(int i=0;i<17;++i){float u=(i+.5f)/17;a[i]=u*u*u;}
+        return a;
+    }();
     int lo=0,hi=17;
     while(lo<hi){
         int mid=(lo+hi)/2;
-        float limit=(mid+.5f)/17;
-        if(relative>=limit*limit*limit)lo=mid+1;else hi=mid;
+        if(relative>=limits[mid])lo=mid+1;else hi=mid;
     }
     return lo;
 }
@@ -21,6 +31,9 @@ inline int ribbonWidth(float relative){
 // can have very different likelihoods. One common scale preserves relative peaks.
 template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,const Page& page,
         const LabelFrames& labels,bool detached,int rows,const ridebook::PositionDensity& d,float length,Project project,const MapAxes* axes=nullptr){
+#ifdef H752_ATLAS_PROFILE
+    uint32_t start=micros(),paint=0;
+#endif
     std::memcpy(dst,clean,field::Plane);
     bool graph=axes && axes->trace,foot=axes && axes->onFoot;
     if(!d.n || (!graph && !foot && !(length>0)) || !(page.scale>0))return 0;
@@ -75,7 +88,13 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     struct Slice {field::V xy,v;int16_t width;bool gap;} slices[96];
     // Paint each colour across successive slices. A white margin on one cross
     // section must stay outside the black fill of its neighbours.
+#ifdef H752_ATLAS_PROFILE
+    uint32_t prepared=micros();
+#endif
     auto flush=[&](){
+#ifdef H752_ATLAS_PROFILE
+        uint32_t from=micros();
+#endif
         for(unsigned pass=0;pass<4;++pass)for(unsigned j=0;j<n;++j){
             auto& x=slices[j];
             if(pass==3 && x.gap)continue;
@@ -84,10 +103,14 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             ink.segment(x.xy-arm,x.xy+arm,3,0,pass&1);
         }
         n=0;
+#ifdef H752_ATLAS_PROFILE
+        paint+=micros()-from;
+#endif
     };
     auto slice=[&](field::Pose pose,field::V z,float mass,unsigned path,float s){
+        if(z.x< -30 || z.x>570 || z.y< -30 || z.y>rows+30)return;
         int width=ribbonWidth(mass/peak);
-        if(width<=0 || z.x< -30 || z.x>570 || z.y< -30 || z.y>rows+30)return;
+        if(!width)return;
         field::V v{pose.d.x*page.ux+pose.d.y*page.uy,pose.d.x*page.uy-pose.d.y*page.ux};
         // Keep both probability flanks continuous. Break only the
         // centre rail under cover. Anchor the dashes to track distance
@@ -166,6 +189,9 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
         }
     }
     if(!strokes)return 0;
+#ifdef H752_ATLAS_PROFILE
+    uint32_t finished=micros();
+#endif
     // Restore exact bits around text, controls and both footer layouts.
     auto restore=[&](int x,int y,int w,int h){
         int top=y/8,n=(y+h+7)/8-top;
@@ -174,6 +200,12 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     for(unsigned i=0;i<labels.n;++i){auto r=labels.rects[i];restore(r.x,r.y,r.w,r.h);}
     if(detached)restore(Locate.x,Locate.y,Locate.w,Locate.h);
     restore(0,0,130,32);restore(0,rows,540,960-rows);
+#ifdef H752_ATLAS_PROFILE
+    uint32_t duration=micros()-start;
+    if(duration>ribbonTiming.worst)ribbonTiming={ribbonTiming.frames,duration,prepared-start,paint,
+        finished-prepared-paint,duration-(finished-start),d.n,strokes};
+    ++ribbonTiming.frames;
+#endif
     return strokes;
 }
 }

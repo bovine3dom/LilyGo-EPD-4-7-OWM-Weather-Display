@@ -16,7 +16,7 @@ struct ScrollSheet {
     // Pinch and rotate the captured map without starting an SD session.
     // Inverse mapping keeps the target pixel grid full. The release redraw
     // replaces the preview with upright labels and the correct tile level.
-    bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
+    __attribute__((optimize("O3"))) bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
         if(!saved || !rows || height<=0 || height>MapRows || !(page.scale>0))return false;
         if(!terrain && translate(to,camera,height))return true;
         auto source=terrain?terrain:saved;
@@ -42,7 +42,14 @@ struct ScrollSheet {
             // The clean terrain has no controls to mask. Compute all eight
             // output bits in registers. Two endpoint tests cover each group.
             int y=start;
-            if(terrain && !(start&7)){
+            if(terrain){
+                for(;y<height && (y&7);++y,a+=dx,b+=dy){
+                    if(unsigned(a)>=540*unit || unsigned(b)>=unsigned(rows*unit))continue;
+                    unsigned sx=unsigned(a)/unit,sy=unsigned(b)/unit;
+                    uint8_t mask=uint8_t(128>>(y&7));
+                    bool set=source[(539-sx)*field::Stride+sy/8]&(128>>(sy&7));
+                    col[y/8]=(col[y/8]&~mask)|(set?mask:0);
+                }
                 for(;y+8<=height;y+=8,a+=8*dx,b+=8*dy){
                     auto valid=[&](int i){return unsigned(a+i*dx)<540*unit && unsigned(b+i*dy)<unsigned(rows*unit);};
                     auto bit=[&](int i){
@@ -90,6 +97,50 @@ struct ScrollSheet {
             else for(;b<limit;++b,++s)*d++=uint8_t(unsigned(s[0])<<shift | unsigned(s[1])>>(8-shift));
         }
         return true;
+    }
+};
+
+// The application owns the job until finish(). Only the terrain pass runs on
+// core 0. Panel transfers can preempt this worker at any time. All SD access,
+// touch state, stroke projection and the final composite stay on the loop core.
+class GroundPass {
+#ifdef ARDUINO_ARCH_ESP32
+    TaskHandle_t task=nullptr;
+    SemaphoreHandle_t done=nullptr;
+    const ScrollSheet* src=nullptr;const uint8_t* ground=nullptr;
+    uint8_t* out=nullptr;Page page{};int rows=0;
+    void run(){
+        for(;;){
+            ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+            ok=src->transform(out,page,rows,ground);
+            xSemaphoreGive(done);
+        }
+    }
+#endif
+    bool ok=false,parallel=false;
+public:
+    void start(const ScrollSheet& sheet,uint8_t* dst,const Page& camera,int height,const uint8_t* terrain,bool split){
+        parallel=false;
+#ifdef ARDUINO_ARCH_ESP32
+        if(split && xPortGetCoreID()==1){
+            if(!done)done=xSemaphoreCreateBinary();
+            if(done && !task)xTaskCreatePinnedToCore([](void* p){static_cast<GroundPass*>(p)->run();},
+                    "map_ground",4096,this,2,&task,0);
+            if(task){
+                src=&sheet;ground=terrain;out=dst;page=camera;rows=height;parallel=true;
+                xTaskNotifyGive(task);return;
+            }
+        }
+#else
+        (void)split;
+#endif
+        ok=sheet.transform(dst,camera,height,terrain);
+    }
+    bool finish(){
+#ifdef ARDUINO_ARCH_ESP32
+        if(parallel)xSemaphoreTake(done,portMAX_DELAY);
+#endif
+        return ok;
     }
 };
 }

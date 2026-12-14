@@ -67,6 +67,7 @@ public:
     void forget(){count=0;}
 #ifdef H752_ATLAS_PROFILE
     mutable uint32_t groundUs=0,penUs=0,haloUs=0;
+    mutable bool dual=true;
 #endif
     unsigned strokes()const{return count;}
     uint32_t checksum()const{return mask?mapCrc(mask.get(),field::Plane):0;}
@@ -80,7 +81,13 @@ public:
 #ifdef H752_ATLAS_PROFILE
         uint32_t start=micros();
 #endif
-        if(!sheet.transform(base.fb,p,rows,ground.get()))return false;
+        static GroundPass background;
+#ifdef H752_ATLAS_PROFILE
+        bool split=dual;
+#else
+        bool split=true;
+#endif
+        background.start(sheet,base.fb,p,rows,ground.get(),split);
 #ifdef H752_ATLAS_PROFILE
         uint32_t projected=micros();groundUs=projected-start;
 #endif
@@ -93,9 +100,13 @@ public:
 #ifdef H752_ATLAS_PROFILE
         uint32_t painted=micros();penUs=painted-projected;
 #endif
+        if(!background.finish())return false;
+#ifdef H752_ATLAS_PROFILE
+        uint32_t complete=micros();groundUs+=complete-painted;
+#endif
         blend(base);SheetInk{base}.locator();
 #ifdef H752_ATLAS_PROFILE
-        haloUs=micros()-painted;
+        haloUs=micros()-complete;
 #endif
         return true;
     }

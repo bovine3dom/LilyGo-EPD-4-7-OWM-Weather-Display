@@ -50,6 +50,14 @@ static void maps(const char* label,double lat,double lon){
     auto bytes=atlas.readBytes;paint();auto cold=atlas.readBytes-bytes;auto first=fb;
     auto starts=mounts;bytes=atlas.readBytes;
     paint();assert(first==fb && mounts==starts && bytes==atlas.readBytes);
+    // Keep the clean terrain, but replace every label and the return control
+    // when the journey or touch mode changes under a fixed camera.
+    ServiceLabels labels{};labels.stops[0]={worldAt(p,230,450),"Platform"};
+    auto hits=atlas.hits();atlas.beginFrame();
+    auto labelled=atlas.draw(dem,ink,p,true,labels);end();
+    assert(labelled.calls && first!=fb && atlas.hits()==hits && mounts==starts);
+    atlas.beginFrame();atlas.draw(dem,ink,p,false);end();
+    assert(first==fb && atlas.hits()==hits && mounts==starts);
     p.y+=300;paint();unsigned nearby=atlas.readBytes-bytes;
     p.y-=300;paint();assert(first==fb);
     preview::save(fb.data(),output,label);
@@ -57,6 +65,27 @@ static void maps(const char* label,double lat,double lon){
 }
 static void railZoom(){
     namespace t=field::tiles;
+    // Compare the solid-line shortcut to the original dot pattern in all
+    // octants, across packed byte boundaries, for both ink colours.
+    for(bool black:{false,true})for(int width:{1,2,3}){
+        std::vector<uint8_t> fast(field::Plane,black?0:255),reference=fast;
+        CardInk a{fast.data(),{}},b{reference.data(),{}};SheetInk test{a},old{b};
+        for(int i=0;i<320;++i){
+            int x=1+(i*53)%538,y=1+(i*137)%918,u=1+(i*89)%538,v=1+(i*211)%918;
+            test.segment({float(x),float(y)},{float(u),float(v)},width,0,black);
+            int dx=abs(u-x),dy=-abs(v-y),sx=u>x?1:-1,sy=v>y?1:-1,err=dx+dy;
+            for(;;){
+                old.dot(x,y,black);
+                if(width>=2){old.dot(x+1,y,black);old.dot(x,y+1,black);}
+                if(width==3){old.dot(x-1,y,black);old.dot(x,y-1,black);}
+                if(x==u && y==v)break;
+                int twice=2*err;
+                if(twice>=dy){err+=dy;x+=sx;}
+                if(twice<=dx){err+=dx;y+=sy;}
+            }
+        }
+        assert(fast==reference);
+    }
     // A diagonal crosses the four-way corner of adjacent patches. Its neighbour
     // bits occupy different words and rows, including bit 31.
     auto area=t::tile(1140,830,4);
@@ -856,7 +885,11 @@ static void boardingWithoutFix(){
         StationKeys original;
         atlas.beginBoard();assert(original.begin(atlas.rideFiles()));end();
         quickAtlas=fast;
-        for(unsigned id=0;id<dir.size();id+=7){original.add(id);dir.add(id);}
+        for(unsigned id=0;id<dir.size();++id){
+            assert(original.lat(id)==dir.lat(id) && original.lon(id)==dir.lon(id) && !strcmp(original.name(id),dir.name(id)));
+            if(id%7==0){original.add(id);dir.add(id);}
+        }
+        dir.aliases();original.aliases();
         for(const auto* q:{"","z","l","a"," ","st","lo","er","4","la"," z","ve","lon","bad","nce","paris nord","sud","zurich","port","st pancras","brux","koeln","genova","basel","nice ville","sch","ss","tgv","biel"," d","ul","waterloo","a fictitious name"}){
             for(bool onward:{false,true}){
                 uint16_t a[512],b[512];auto n=dir.search(q,onward,a);
@@ -866,7 +899,7 @@ static void boardingWithoutFix(){
         dir.clearReach();
         auto ref=atlas.rideFiles().refs->keyboard;
         ref.hash[1]=ref.hash[1]=='0'?'1':'0';
-        assert(!quickLayer("KEY1",ref).len);
+        assert(!quickLayer("KEY1",ref).len && !quickLayer("KIX1",ref).len);
     }
 
     printf("Station directory: %u sites\n",dir.size());assert(dir.size()>40000);

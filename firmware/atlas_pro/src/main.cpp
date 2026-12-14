@@ -122,20 +122,34 @@ h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 // Microsecond subtraction also works over a timer wrap.
 struct MapCadence {
     uint32_t samples=0,late=0,longGap=0,worst=0,between=0,model=0,sheet=0,ribbon=0,submit=0,stale=0;
-    uint32_t start=0,end=0;
+    uint32_t start=0,end=0,publishes=0,markerMoves=0,interval[12]{};
     void restart(){start=0;}
     void begin(){
         uint32_t now=micros();
         if(start){
             uint32_t dt=now-start;late+=dt>=60000;longGap+=dt>=100000;
             worst=std::max(worst,dt);between=std::max(between,now-end);
+            ++interval[std::min(dt/5000,11u)];
         }
         ++samples;start=now;
     }
     void span(uint32_t& peak,uint32_t from){peak=std::max(peak,uint32_t(micros()-from));}
     void report(){
-        Serial.printf("MAPTIME core=%u ticks=%u ge60ms=%u ge100ms=%u max_us=%u between_us=%u model_us=%u base_us=%u ribbon_us=%u submit_us=%u resampled=%u\n",
-            unsigned(xPortGetCoreID()),samples,late,longGap,worst,between,model,sheet,ribbon,submit,stale);
+#ifdef H752_ATLAS_PROFILE
+        auto& b=badge::ribbonTiming;
+        Serial.printf("PERF ribbon frames=%u worst=%u setup=%u paint=%u project=%u restore=%u paths=%u strokes=%u\n",
+            b.frames,b.worst,b.setup,b.paint,b.project,b.restore,b.paths,b.strokes);
+        b={};
+#endif
+        auto percentile=[&](unsigned q){
+            unsigned n=0;for(unsigned i:interval)n+=i;
+            if(!n)return 0u;
+            unsigned sum=0;
+            for(unsigned i=0;i<11;++i){sum+=interval[i];if(sum*100>=q*n)return (i+1)*5;}
+            return (worst+999)/1000;
+        };
+        Serial.printf("MAPTIME core=%u ticks=%u ge60ms=%u ge100ms=%u max_us=%u between_us=%u model_us=%u base_us=%u ribbon_us=%u submit_us=%u resampled=%u submitted=%u moves=%u p50_bound_ms=%u p95_bound_ms=%u\n",
+            unsigned(xPortGetCoreID()),samples,late,longGap,worst,between,model,sheet,ribbon,submit,stale,publishes,markerMoves,percentile(50),percentile(95));
         *this={};
     }
 } cadence;
@@ -845,7 +859,7 @@ void input(uint32_t now){
 #ifdef H752_PAGE_CODECS
         case 'C':
 #endif
-        case 'D':case 'F':case 'P':profile::run(command);break;
+        case 'D':case 'F':case 'P':case 'E':profile::run(command);break;
 #endif
         case 'Z':
         case 'A':{
@@ -1293,6 +1307,7 @@ void show(uint32_t now){
         badge::paintTripLine(ink,tripLine);strcpy(paintedTrip,tripLine);}
     if(changed || refreshBand || moved || status || clockChanged || heightChanged || serviceChanged){
         uint32_t submit=micros();present(now);cadence.span(cadence.submit,submit);
+        if(!retryPage){++cadence.publishes;cadence.markerMoves+=moved;}
     }
     cadence.end=micros();
 }

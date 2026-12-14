@@ -35,6 +35,10 @@ void directory(bool board){
                     Serial.printf("PERF board mhz=%u pass=%d ok=%u departures=%u options=%u mounts=%u bytes=%u scan_us=%u total_us=%u\n",
                         mhz,pass,ok,d->departures(),d->n,sdTerrain.starts-before,sdTerrain.readBytes-bytes,unsigned(scan),unsigned(micros()-t));
                     if(!ok)break;
+                    for(auto q:{"","p","po","portsmouth"}){
+                        auto tt=micros();auto c=d->search(q,true,ids);
+                        Serial.printf("PERF onward letters=%u count=%u us=%u\n",strlen(q),c,unsigned(micros()-tt));
+                    }
                 }
                 lookup->~RideLookup();free(m);
             }
@@ -61,7 +65,7 @@ void motion(){
         std::sort(us,us+15);
         if(twist){
             std::sort(back,back+15);std::sort(pens,pens+15);std::sort(halo,halo+15);
-            Serial.printf("PERF layer scale=%.2f ground_us=%u pen_us=%u halo_us=%u\n",displayed.scale,back[7],pens[7],halo[7]);
+            Serial.printf("PERF layer scale=%.2f wait_us=%u pen_us=%u halo_us=%u dual=%u\n",displayed.scale,back[7],pens[7],halo[7],sdTerrain.profileTracks().dual);
         }
         Serial.printf("PERF move scale=%.2f twist=%u samples=%u median_us=%u worst_us=%u crc=%08x\n",
             displayed.scale,twist,completed,us[7],us[14],unsigned(mapCrc(buf.get(),field::Plane)));
@@ -80,7 +84,10 @@ void run(int command){
         mhz=rates[seq++%4];sdTerrain.profileClock(mhz*1000000);
         auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;
     }else if(command=='F')directory(true);
-    else if(command=='P')motion();
+    else if(command=='P' || command=='E'){
+        auto& layer=sdTerrain.profileTracks();
+        layer.dual=command=='P';motion();layer.dual=true;
+    }
 #ifdef H752_PAGE_CODECS
     else if(command=='C')badge::codec::trial(sdTerrain,relief);
 #endif
