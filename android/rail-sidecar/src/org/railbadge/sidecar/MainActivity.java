@@ -3,6 +3,9 @@ package org.railbadge.sidecar;
 
 import android.Manifest;
 import android.app.*;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.le.ScanFilter;
+import android.companion.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
@@ -23,11 +26,14 @@ public final class MainActivity extends Activity {
     static final int MINT = 0xff73e4bf;
     private static final int BG = 0xff0b1920, PANEL = 0xff142b34, WHITE = 0xfff0f7f6,
             SOFT = 0xffabc3cb, WARM = 0xffffce8c, RED = 0xffffa599;
-    private static final int LOCATION = 1, NOTICE = 2, EXPORT = 3;
+    private static final int LOCATION = 1, NOTICE = 2, EXPORT = 3, NEARBY = 4, CHOOSE = 5;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private LinearLayout files;
+    private LinearLayout files, stats;
     private TextView subtitle, duration, signals, epochs, fixes, message, primary, mark, trial;
     private SkyPlot plot;
+    private TextView assist, badge, forget;
+    private boolean choosing, resumed;
+    private AssociationInfo pendingBadge;
     private boolean wasActive, starting, trialRequested;
     private String selected;
     private static volatile boolean exporting;
@@ -125,7 +131,7 @@ public final class MainActivity extends Activity {
         plot = new SkyPlot(this);
         int height = Math.min(dp(256), (int)(getResources().getDisplayMetrics().heightPixels * .29));
         main.addView(plot, new LinearLayout.LayoutParams(-1, Math.max(height, dp(155))));
-        LinearLayout stats = box(LinearLayout.HORIZONTAL);
+        stats = box(LinearLayout.HORIZONTAL);
         stats.setBackground(fill(PANEL, 18));
         stats.setPadding(dp(3), dp(13), dp(3), dp(13));
         signals = counter(stats, "Raw signals");
@@ -157,6 +163,37 @@ public final class MainActivity extends Activity {
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Start test", (d, i) -> { trialRequested = true; requestStart(); })
                         .show());
+        LinearLayout phone = box(LinearLayout.HORIZONTAL);
+        assist = action("Pair badge", v -> {
+            if (Assist.running) {
+                startService(new Intent(this, Assist.class).setAction(Assist.STOP));
+            } else if (Assist.saved(this) != null) {
+                new AlertDialog.Builder(this).setTitle("Start Assist?")
+                        .setMessage("Share time and recent GPS fixes with your paired badge for up to 12 hours. "
+                                + "When the badge asks, Assist can run GPS for up to 15 seconds. "
+                                + "The limit is 90 seconds per hour. Use the notification to stop.")
+                        .setPositiveButton("Start Assist", (d, i) -> requestAssist())
+                        .setNegativeButton("Cancel", null).show();
+            } else {
+                new AlertDialog.Builder(this).setTitle("Pair Rail S3")
+                        .setMessage("On the badge, open Settings → Bluetooth → Pair. "
+                                + "Select Rail S3 here. Confirm only if the six digits match on both screens.")
+                        .setPositiveButton("Find badge", (d, i) -> requestAssist())
+                        .setNegativeButton("Cancel", null).show();
+            }
+        });
+        forget = action("Forget", v -> new AlertDialog.Builder(this).setTitle("Forget Rail S3?")
+                .setMessage("Remove this badge from Rail Sidecar. Then forget Rail S3 in Android Bluetooth settings "
+                        + "and forget the phone on the badge.")
+                .setPositiveButton("Forget", (d, i) -> {
+                    Assist.forget(this);
+                    startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+                }).setNegativeButton("Cancel", null).show());
+        cell(phone, assist, 2, 0);cell(phone, forget, 1, 10);
+        add(main, phone, 10);
+        badge = text("", 14, SOFT, false);
+        badge.setGravity(Gravity.CENTER);
+        add(main, badge, 8);
         add(main, trial, 10);
         add(main, text("Recordings", 20, WHITE, true), 26);
         files = box(LinearLayout.VERTICAL);
@@ -167,9 +204,12 @@ public final class MainActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         listSessions();
+        resumed = true;
+        startPendingPair();
         ui.post(refresh);
     }
     @Override public void onPause() {
+        resumed = false;
         ui.removeCallbacks(refresh);
         super.onPause();
     }
@@ -182,8 +222,78 @@ public final class MainActivity extends Activity {
     private boolean allowed(String permission) {
         return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
+    private String[] assistPermissions() {
+        if (Assist.saved(this) == null)
+            return new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.POST_NOTIFICATIONS};
+        return new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION};
+    }
+
+    private void requestAssist() {
+        if (choosing || Assist.running || starting || Recorder.live != null) return;
+        String[] permissions = assistPermissions();
+        for (String p : permissions) if (!allowed(p)) {
+            requestPermissions(permissions, NEARBY);
+            return;
+        }
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        if (manager == null || manager.getAdapter() == null || !manager.getAdapter().isEnabled()) {
+            Assist.status = "Switch on Bluetooth and try again.";return;
+        }
+        if (!getSystemService(LocationManager.class).isLocationEnabled()) {
+            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));return;
+        }
+        if (Assist.saved(this) != null) {
+            startLink(new Intent(this, Assist.class).setAction(Assist.START));return;
+        }
+        CompanionDeviceManager cdm = getSystemService(CompanionDeviceManager.class);
+        if (cdm == null) { Assist.status = "Android companion setup unavailable.";return; }
+        ScanFilter match = new ScanFilter.Builder().setServiceUuid(new ParcelUuid(AssistPacket.SERVICE)).build();
+        AssociationRequest request = new AssociationRequest.Builder().addDeviceFilter(
+                new BluetoothLeDeviceFilter.Builder().setScanFilter(match).build()).build();
+        choosing = true;
+        Assist.status = "Looking for Rail S3…";
+        try {
+            cdm.associate(request, getMainExecutor(), new CompanionDeviceManager.Callback() {
+                @Override public void onAssociationPending(IntentSender chooser) {
+                    try { startIntentSenderForResult(chooser, CHOOSE, null, 0, 0, 0); }
+                    catch (IntentSender.SendIntentException e) { onFailure("Check Bluetooth and try again."); }
+                }
+                @Override public void onAssociationCreated(AssociationInfo info) {
+                    choosing = false;
+                    if (isDestroyed() || info.getDeviceMacAddress() == null) {
+                        Assist.remove(MainActivity.this, info.getId());return;
+                    }
+                    pendingBadge = info;
+                    startPendingPair();
+                }
+                @Override public void onFailure(CharSequence error) {
+                    choosing = false;
+                    Assist.status = "Pairing stopped. Check Bluetooth and Location, then try again.";
+                }
+            });
+        } catch (RuntimeException e) { choosing = false;Assist.status = "Check Nearby devices access."; }
+    }
+    private void startPendingPair() {
+        if (!resumed || pendingBadge == null) return;
+        AssociationInfo info = pendingBadge;
+        pendingBadge = null;
+        startLink(new Intent(this, Assist.class).setAction(Assist.PAIR)
+                .putExtra("address", info.getDeviceMacAddress().toString().toUpperCase(Locale.ROOT))
+                .putExtra("association", info.getId()));
+    }
+    private void startLink(Intent command) {
+        try { startForegroundService(command); }
+        catch (RuntimeException e) {
+            Assist.remove(this, command.getIntExtra("association", -1));
+            Assist.status = "Keep Rail Sidecar open and try again.";
+        }
+    }
+
     private void requestStart() {
-        if (starting || Recorder.live != null) return;
+        if (starting || Recorder.live != null || Assist.running || choosing) return;
         Recorder.problem = null;
         if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION)) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
@@ -229,6 +339,12 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
         super.onRequestPermissionsResult(code, names, grants);
         if (grants.length == 0) return;
+        if (code == NEARBY) {
+            for (String p : assistPermissions()) if (!allowed(p)) {
+                settings("Allow Nearby devices and notifications for pairing. Assist also needs precise location.");return;
+            }
+            requestAssist();return;
+        }
         if (code == LOCATION && !allowed(Manifest.permission.ACCESS_FINE_LOCATION))
             settings("Choose precise location while using the app to record satellite timing.");
         else if (code == NOTICE && !allowed(Manifest.permission.POST_NOTIFICATIONS))
@@ -250,12 +366,31 @@ public final class MainActivity extends Activity {
             tint(primary, wasActive ? RED : MINT, BG);
             listSessions();
         }
-        trial.setVisibility(s == null && !closing && !starting ? View.VISIBLE : View.GONE);
+        boolean linked = Assist.saved(this) != null, active = Assist.running;
+        boolean idle = s == null && !closing && !starting;
+        assist.setVisibility(idle ? View.VISIBLE : View.GONE);
+        assist.setEnabled(!choosing && pendingBadge == null);
+        assist.setText(active ? (Assist.pairing ? "Cancel pairing" : "Stop Assist") : linked ? "Start Assist" : "Pair badge");
+        forget.setVisibility(idle && linked && !active ? View.VISIBLE : View.GONE);
+        badge.setText(Assist.status);
+        badge.setVisibility(idle && !Assist.status.isEmpty() ? View.VISIBLE : View.GONE);
+        trial.setVisibility(idle && !active && !choosing ? View.VISIBLE : View.GONE);
         mark.setVisibility(s == null ? View.GONE : View.VISIBLE);
-        primary.setEnabled(!starting && !closing && (s == null || !s.stopping));
+        primary.setVisibility(active ? View.GONE : View.VISIBLE);
+        stats.setVisibility(active ? View.GONE : View.VISIBLE);
+        tint(assist, active ? RED : linked ? MINT : PANEL, active ? BG : linked ? BG : MINT);
+        primary.setEnabled(!active && !choosing && !starting && !closing && (s == null || !s.stopping));
         mark.setEnabled(s != null && !s.stopping && !s.starting);
         if (s == null) {
             duration.setText("");
+            if (active) {
+                subtitle.setText(Assist.pairing ? "Pairing with Rail S3" : "Assisting Rail S3");
+                message.setTextColor(SOFT);
+                message.setText(Assist.pairing ? "Check both screens before you confirm."
+                        : "Lock the screen. The badge asks for a fix when it needs one.");
+                plot.show(null, false);
+                return;
+            }
             primary.setText(closing ? "Closing receiver…" : starting ? "Starting…" : "Start recording");
             subtitle.setText("Satellite timing and GPS fixes");
             message.setTextColor(Recorder.problem == null ? SOFT : WARM);
@@ -355,6 +490,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == CHOOSE && result != RESULT_OK) {
+            choosing = false;Assist.status = "Pairing cancelled.";return;
+        }
         if (request != EXPORT || result != RESULT_OK || data == null || data.getData() == null || selected == null) return;
         File src = new File(getFilesDir(), selected);
         selected = null;
