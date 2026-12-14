@@ -17,8 +17,8 @@ inline constexpr HitRect DensityButton{32,852,476,70},PathList{32,314,476,164};
 inline constexpr HitRect Locate{474,6,60,60},Spinner{6,36,20,20};
 inline HitRect trainRow(unsigned i){return {30,180+int(i%5)*120,480,88};}
 inline constexpr HitRect TestStop{374,864,134,64};
-enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths,Relation,Delay,PhoneLeft,PhoneRight,PhoneAuto};
-inline constexpr HitRect AutoPhone{32,474,476,76};
+enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths,Relation,Delay,PhoneLeft,PhoneRight,PhoneAuto,PhoneFix};
+inline constexpr HitRect AutoPhone{32,474,476,76},FixPhone{32,322,476,76};
 inline constexpr HitRect Find{302,32,132,60},Prev{30,114,64,60},Next{446,114,64,60};
 inline constexpr unsigned Results=7;
 inline unsigned resultCount(View v){return v==View::Board?5:Results;}
@@ -55,6 +55,7 @@ inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoR
         if(Keep.hit(x,y))return {Tap::PhoneLeft,trainRows};
         if(SaveButton.hit(x,y))return {Tap::PhoneRight,trainRows};
         if(AutoPhone.hit(x,y))return {Tap::PhoneAuto,trainRows};
+        if(FixPhone.hit(x,y))return {Tap::PhoneFix,trainRows};
         return {};
     }
     if(v==View::Evidence){

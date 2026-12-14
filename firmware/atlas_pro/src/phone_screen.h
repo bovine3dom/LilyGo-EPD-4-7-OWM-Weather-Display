@@ -30,6 +30,8 @@ struct Panel {
             left="Cancel";right="Forget";break;
         case Error:heading="Link failed";help=linked?"Check Bluetooth on your phone.":"Check Bluetooth and try again.";break;
         case Timeout:heading="Timed out";break;
+        case Located:heading="GPS fix received";help="The map has the new observation.";break;
+        case ClockOnly:heading="Clock only";help="Waiting for a recent GPS fix.";break;
         case Received:heading="Clock synced";break;
         case Forgotten:heading="Phone removed";help="Forget Rail S3 on the phone too.";break;
         default:break;
@@ -39,6 +41,7 @@ struct Panel {
             char code[8];snprintf(code,sizeof code,"%06u",digits%1000000);
             outline(c,{106,305,328,112});for(int i=0;i<6;++i){char digit[]={code[i],0};c.text(151+i*44,345,32,digit);}
         }else if(linked && controls()){
+            if(enabled){outline(c,FixPhone);c.text(180,348,24,"Request GPS fix");}
             outline(c,AutoPhone);c.text(56,500,24,"GPS assistance");
             c.text(419,500,24,enabled?"On":"Off");
             c.text(32,574,16,enabled?"The badge asks for help when a fix is useful.":"The badge uses its own receiver.");

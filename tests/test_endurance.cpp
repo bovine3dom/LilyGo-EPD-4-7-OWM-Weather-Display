@@ -36,6 +36,9 @@ static void bootstrap(){
     for(unsigned t=21000;t<=54000;t+=1000){
         p.observe(t,12,4,float(t)*.013f,false);if(t<53000)assert(p.outcome(t,s)==Policy::Listening);}
     assert(p.outcome(54000,s)==Policy::Useful && p.leadMs==20000);
+    Policy phone;phone.begin(2000);phone.observe(9000,10,4,50,false,false);
+    assert(phone.measured && !phone.got && !phone.leadMs && !phone.attemptFixes);
+    assert(phone.outcome(10000,s)==Policy::Listening && phone.outcome(10000,track())==Policy::Useful);
     Policy warm;warm.begin(1000,false);warm.observe(21000,12,4,50,false);
     assert(!warm.leadMs);auto a=track();warm.observe(54000,12,4,60,false);
     assert(p.plan(84000,a).gps+20000==warm.plan(84000,a).gps);

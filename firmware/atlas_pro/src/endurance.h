@@ -68,12 +68,15 @@ struct Policy {
     Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false,missedBore=false,timedStart=false;int missedLine=-2;
     uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,streak=0,misses=0;
     float fixSigma=60,fixChain=-1;int fixLine=-2;uint32_t firstMs=0,leadMs=0;
-    bool weakRetry=false;uint32_t weakSince=0,checkedAt=0;
-    void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=weakRetry=false;firstMs=attemptFixes=streak=0;}
-    void observe(uint32_t t,float sigma,int line,float chain,bool surprise){
+    bool weakRetry=false,assisted=false;uint32_t weakSince=0,checkedAt=0;
+    void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=weakRetry=assisted=false;firstMs=attemptFixes=streak=0;}
+    void observe(uint32_t t,float sigma,int line,float chain,bool surprise,bool local=true){
         if(surprise){shocked=true;shockAt=t;}
         if(!std::isfinite(sigma) || sigma<=0 || sigma>60 || (measured && int32_t(t-fixAt)<=0))return;
         measured=true;fixAt=t;fixSigma=sigma;fixLine=line;fixChain=chain;
+        // A phone position updates the estimate, but says nothing about
+        // the acquisition time or successive fixes of the local receiver.
+        if(!local){assisted=attempt && sigma<=25;return;}
         if(attempt && int32_t(t-began)>=0){
             if(!got){firstMs=t-began;if(timedStart){auto v=std::clamp(firstMs,2000u,90000u);leadMs=leadMs?(3*leadMs+v)/4:v;}}
             if(!got || t-lastEpoch>3500){streakAt=t;streak=0;}
@@ -83,6 +86,7 @@ struct Policy {
     enum Outcome {Listening,Useful,Miss};
     Outcome outcome(uint32_t now,const Scene& s){
         const uint32_t age=now-began;
+        if(assisted && s.model && s.trusted && !s.station && !s.platform && !surprising(now))return Useful;
         uint32_t evidence=s.platform || s.station || surprising(now)?20000u:2000u;
         // The real picker needs a 20 s, 400 m moving trace. Give an unresolved service a chance to establish it.
         if(!s.model || !s.trusted)evidence=std::max(evidence,s.mps>3?ms(std::clamp(420.f/s.mps,22.f,48.f)):20000u);

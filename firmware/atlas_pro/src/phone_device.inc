@@ -4,7 +4,7 @@ namespace assist {
 using namespace badge::phone;
 static Planner planner;
 static uint32_t lastCheck=0,replyAt=0;
-static bool advertised=false;
+static bool advertised=false,automatic=false;
 void state(Screen next,unsigned digits=0){
     auto before=panel.edition;panel.change(next,digits);
     if(view==View::Phone && before!=panel.edition)redraw=true;
@@ -24,7 +24,7 @@ void launch(Kind kind){
         if(kind==Locate)planner.result(false);
         state(Error);return;
     }
-    advertised=false;replyAt=0;state(Search);
+    automatic=view!=View::Phone;advertised=false;replyAt=0;state(Search);
 }
 void open(){
     radio::stop();restore();
@@ -32,6 +32,10 @@ void open(){
 void button(badge::Target target){
     using badge::Tap;
     if(target.i!=panel.edition)return; // A tap on an older frame cannot accept new digits.
+    if(target.tap==Tap::PhoneFix){
+        if(panel.linked && panel.enabled && panel.controls()){planner.start(millis());launch(Locate);}
+        return;
+    }
     if(target.tap==Tap::PhoneAuto){
         if(panel.linked && panel.controls()){save(panel.enabled?2:1);redraw=true;}
         return;
@@ -69,6 +73,7 @@ void receive(const Reply& r,uint32_t now){
     }
     bool useful=sdOnly && r.usable(now,hasFix,lastFix);
     Serial.printf("PHONE reply radius=%u age_ms=%u accepted=%d\n",unsigned(r.radius),r.age+now-r.at,useful);
+    if(radio::request.kind==Locate)state(useful?Located:ClockOnly);
     if(!useful)return;
     int64_t stamp=r.utcMs-r.age;
     badge::NavFix f;
@@ -82,9 +87,12 @@ void receive(const Reply& r,uint32_t now){
 }
 void tick(uint32_t now){
     if(radio::active){
-        bool automatic=radio::request.kind==Locate;
         if(lowPower || tripped || testOwns || replay.active() || (automatic?!badge::mapView(view):view!=View::Phone)){
             radio::stop();state(Error);return;
+        }
+        if(radio::authReport.load()>=0){
+            int event=radio::authReport.exchange(-1);
+            Serial.printf("PHONE authentication status=%d\n",event);
         }
         if(!advertised && radio::advertising){advertised=true;Serial.println("PHONE advertising");}
         auto code=radio::number.load();
@@ -101,7 +109,8 @@ void tick(uint32_t now){
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
-        if(automatic)planner.result(ok);
+        if(kind==Locate)planner.result(ok);
+        else if(ok)planner.misses=0;
         if(ok){state(Received);receive(radio::reply,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;

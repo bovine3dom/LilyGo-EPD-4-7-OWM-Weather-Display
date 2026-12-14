@@ -15,7 +15,7 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
     Index dir;
     unsigned start=Count,end=Count,found=0;uint16_t hits[Capacity]{};
     char text[24]{};bool error=false,pending=false;
-    bool standalone=false;
+    bool standalone=false,prefilled=false;
     int clockZone=-1;const char* zoneLabel="UTC";
     Relation relation=Relation::Here;unsigned delay=0;
     void chooseDelay(unsigned i){if(i<ridebook::DelayBand::Count)delay=i;}
@@ -29,7 +29,7 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
         text[0]=0;error=false;end=Count;found=0;pending=true;
     }
     void open(View v){
-        text[0]=0;error=pending=standalone=false;
+        text[0]=0;error=pending=standalone=prefilled=false;
         if(v==View::Board){start=Count;observed=0;}
         if(v==View::Alight || v==View::Board){end=Count;filter(v);}
         if(v==View::SetClock){
@@ -44,12 +44,17 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
         clockZone=zones.offset(id,utc)==WorldZones::Unknown?-1:id;
         zoneLabel=clockZone<0?"UTC":zones.name(id);
         if(utc<1577836800 || utc>INT32_MAX)return;
+        prefilled=true;
         auto t=utc+60*(clockZone<0?0:zones.offset(id,utc));auto date=ridebook::civil(t/86400);
         std::snprintf(text,sizeof(text),"%02u%02u%04u%02u%02u",unsigned(date.d)%32,unsigned(date.m)%13,
             unsigned(date.y)%10000,unsigned(t/3600%24),unsigned(t/60%60));
     }
     void edit(View v,const uint8_t* keys,unsigned count){
         bool clock=v==View::SetClock;size_t n=std::strlen(text);error=false;
+        if(prefilled && count){
+            if(keys[0]!=9)n=8; // Start a replacement time. Backspace still edits one digit.
+            prefilled=false;
+        }
         for(unsigned j=0;j<count;++j){
             unsigned index=keys[j];
             if(index==(clock?9u:27u)){if(n)--n;}

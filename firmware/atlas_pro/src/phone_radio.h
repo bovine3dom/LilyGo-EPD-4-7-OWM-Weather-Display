@@ -20,7 +20,7 @@ static esp_gatt_if_t server;
 static uint16_t connection,handle;
 static std::atomic<bool> closing{false},connected{false},advertising{false},failed{false},done{false};
 static std::atomic<bool> confirmed{false},bonded{false},gone{false},removed{false};
-static std::atomic<int> number{-1};
+static std::atomic<int> number{-1},authReport{-1};
 static bool active=false;
 static uint32_t started;
 inline void check(esp_err_t err){if(err!=ESP_OK)failed=true;}
@@ -51,6 +51,7 @@ inline void gap(esp_gap_ble_cb_event_t event,esp_ble_gap_cb_param_t* p){
         }else number=int(sec.key_notif.passkey);
         break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT:
+        authReport=sec.auth_cmpl.success?0:int(sec.auth_cmpl.fail_reason)+1;
         if(!sec.auth_cmpl.success)failed=true;
         else if(request.kind==Pair){
             if(!confirmed || (sec.auth_cmpl.auth_mode&Auth)!=Auth)failed=true;
@@ -138,7 +139,7 @@ inline void stop(){
 }
 inline bool start(Kind kind,bool forget=false){
     if(active || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
-    active=true;started=millis();request={kind,esp_random()};reply={};number=-1;
+    active=true;started=millis();request={kind,esp_random()};reply={};number=-1;authReport=-1;
     closing=false;connected=false;advertising=false;failed=false;done=false;
     confirmed=false;bonded=false;gone=false;removed=false;
     esp_bt_controller_config_t cfg=BT_CONTROLLER_INIT_CONFIG_DEFAULT();

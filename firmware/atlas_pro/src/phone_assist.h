@@ -8,7 +8,7 @@
 namespace badge::phone {
 // Each transfer fits a default ATT MTU. The request id belongs to one radio window.
 enum Kind : uint8_t {Pair=0, Sync=1, Locate=2};
-enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Received};
+enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Located, ClockOnly, Received};
 inline uint32_t zoneKey(const char* label){
     uint32_t key=2166136261u;
     while(*label){key^=uint8_t(*label++);key*=16777619u;}

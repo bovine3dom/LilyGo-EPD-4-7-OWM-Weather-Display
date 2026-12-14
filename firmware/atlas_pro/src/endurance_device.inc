@@ -88,6 +88,7 @@ void ecoNap(uint32_t deadline){
         if(err==ESP_OK){
             cause=esp_sleep_get_wakeup_cause();e.lastWake=cause;
             ecoSlept+=millis()-before;++ecoNaps;
+            if(!(ecoNaps%8))rtc::wake();
         }
     }
     if(timer)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);

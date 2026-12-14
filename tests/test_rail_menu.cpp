@@ -194,6 +194,7 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
     WorldZones empty;s.settingsClock(empty,-1,1797251400);
     assert(s.standalone && s.clockUTC(empty)==1797251400);
     s.paint(c,View::SetClock,0);assert(c.says("UTC"));c.save(folder,"date-time");
+    s.key(View::SetClock,0);assert(!s.prefilled && strlen(s.text)==9 && s.text[8]=='1');
     constexpr uint32_t dep=1797084360;
     s.dir.scan(annual.data(),annual.size(),s.start,boarding::Count,dep);
     s.open(View::Alight);type(View::Alight,"int");s.paint(c,View::Alight,0);c.save(folder,"alight");
@@ -475,6 +476,7 @@ int main(int argc,char** argv){
     }
     panel.enabled=panel.linked=true;panel.paint(c);c.save(folder,"linked");
     assert(hit(View::Phone,451,495,0,panel.edition).tap==Tap::PhoneAuto);
+    assert(hit(View::Phone,451,350,0,panel.edition).tap==Tap::PhoneFix);
     drawMenu(c,Choice::Evidence);assert(c.says("Position evidence"));c.save(folder,"position-menu");
     drawMenu(c,Choice::Replay,1,true);assert(c.says("Walensee replay"));c.save(folder,"gps-replay-menu");
     drawMenu(c,Choice::Endurance);assert(c.says("Endurance map"));c.save(folder,"endurance-menu");

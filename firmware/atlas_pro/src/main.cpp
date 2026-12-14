@@ -459,8 +459,7 @@ void changedView(){
     if(view==View::Phone){
         if(replay.active())toggleReplay(millis());
         assist::open();
-    }else if(!badge::mapView(view) || badge::phone::radio::request.kind!=badge::phone::Locate)
-        badge::phone::radio::stop();
+    }else badge::phone::radio::stop();
     if(view!=View::Endurance)enduranceStop();
     if(view==View::Endurance)detached=false;
     ui.load(true);
@@ -806,6 +805,7 @@ bool touchInput(uint32_t now){
     if(view==View::SetClock && stationSearch.standalone){
         if(a.target.tap==badge::Tap::Menu)selectView(View::Settings);
         else if(a.target.tap==badge::Tap::Key && a.target.i==11){
+            if(stationSearch.prefilled){selectView(View::Settings);return true;}
             auto utc=stationSearch.clockUTC(zones);
             if(!utc || !badge::setClockUs(int64_t(utc)*1000000)){stationSearch.error=true;return true;}
             gpsClock.known=rtc::pending=true;rtc::update(now);selectView(View::Settings);
@@ -813,7 +813,10 @@ bool touchInput(uint32_t now){
         return true;
     }
     if(badge::searchView(view) || a.target.tap==badge::Tap::Find){
-        boardingInput(a.target,now);if(!replay.active())rtc::update(now);return true;
+        bool setting=view==View::SetClock;
+        boardingInput(a.target,now);
+        if(setting && gpsClock.known && view!=View::SetClock)rtc::pending=true;
+        if(!replay.active())rtc::update(now);return true;
     }
     if(a.kind==badge::UiAction::S3){
         if(view==View::Trains && a.duration<badge::Navigation::Hold){nav.sheet=a.target.i;changedView();}
@@ -826,7 +829,7 @@ bool touchInput(uint32_t now){
     auto t=a.target;
     Serial.printf("TOUCH tap=%u item=%u\n",unsigned(t.tap),t.i);
     using badge::Tap;switch(t.tap){
-        case Tap::PhoneLeft:case Tap::PhoneRight:case Tap::PhoneAuto:assist::button(t);break;
+        case Tap::PhoneLeft:case Tap::PhoneRight:case Tap::PhoneAuto:case Tap::PhoneFix:assist::button(t);break;
         case Tap::Density:apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Paths:++nav.sheet;changedView();break;
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
@@ -955,7 +958,7 @@ void recordRide(const badge::RideReading& r){
     if(sdOnly){
         r.record(timetable,trip,line,nullptr);
         cardObserve(r,false);
-        if(!replay.active())ecoPolicy.observe(r.tick,r.sigma,line,-1,false);
+        if(!replay.active())ecoPolicy.observe(r.tick,r.sigma,line,-1,false,!r.fromPhone);
         return;
     }
     // Score the incoming measurement against the forecast made WITHOUT it. The recorder, anchor
@@ -1010,7 +1013,10 @@ void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
     float angle=r.course*(PI/180);field::V unit=r.hasCourse?field::V{sinf(angle),cosf(angle)}:field::V{};
     auto dir=unit*r.speed;
     if(replay.active() && r.unixSeconds){gpsClock.known=true;zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);}
-    else if(!fromPhone && r.unixSeconds && gpsClock.observe(r.unixSeconds,r.utc,now,millis(),badge::clockUs,badge::setClockUs)){
+    else if(!fromPhone && r.unixSeconds && gpsClock.observe(r.unixSeconds,r.utc,now,millis(),badge::clockUs,[](int64_t us){
+        if(!badge::setClockUs(us))return false;
+        rtc::pending=true;return true;
+    })){
         bool changed=zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);
         if(!clockReported || changed){rtc::pending=true;rtc::update(millis());clockReported=true;auto utc=time(nullptr);char local[6];
             gpsClock.format(local,utc,zones.offset(zone.id,utc));Serial.printf("CLOCK GPS local=%s zone=%s\n",local,zones.name(zone.id));}
