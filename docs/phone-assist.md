@@ -194,7 +194,20 @@ Check `PHONE signals` and the [type 19 counters](offline-flight.md#use-the-obser
 At 17:25 UTC on 14 December the badge received two GPS subframes, six code epochs and three sky reports.
 It accepted a position with a reported radius of 43.5 m. The orbit cache had zero complete sets.
 The badge reported zero lost queue frames. This test confirms transport of partial data.
-At 17:42 UTC an automatic request returned the phone clock alone. The count of complete orbits stayed at zero.
+At 17:42 UTC an automatic request returned the phone clock alone. At 17:52 a second automatic request supplied one subframe,
+seven code epochs and three sky reports. At 18:03 the badge accepted a fix with a reported radius of 49.5 m.
+That exchange supplied one subframe, seven code epochs and three sky reports. The count of complete orbits stayed at zero.
+
+The first two exchanges with broadcasts completed Bluetooth authentication near second 42 of a UTC minute.
+With GPS 18 seconds ahead of UTC, this aligns with the start of the 30-second broadcast cycle.
+Subframe 3 ends at second 00 or 30 of each minute. Both exchanges closed before second 00.
+The third exchange with broadcasts also fell between these boundaries, from 18:03:07 to 18:03:24 UTC.
+In the earlier Pixel recording, 256 GPS messages arrived 123 to 278 ms after their broadcast end.
+This comparison uses elapsed time anchored to GPS fixes. The phone wall clock ran about 2.39 seconds ahead.
+The alignment suggests a missed opportunity for subframe 3. The installed counters give only totals.
+
+The host replay passed 257 GPS subframes from three Pixel recordings through the Java encoder and the badge decoder.
+All 40 bytes of each message matched the original in the new ride records. The replay matched 2,612 signals in 460 epochs.
 
 With the orbit diagnostics update, use USB `v` to read the current cache. For example,
 `PHONE orbit G07 issue=32 parts=1-3 active_issue=31` means GPS satellite 7 supplied subframes 1 and 3 of issue 32.
