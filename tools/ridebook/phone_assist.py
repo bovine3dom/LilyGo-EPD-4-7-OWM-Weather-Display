@@ -10,12 +10,13 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import json
 from pathlib import Path
+from statistics import median
 import zlib
 
 from decode_flight import slots
 from flight_report import adjacent, stats
 from phone_gnss import badge_sessions, checkpoints
-from phone_lnav import Broadcasts, code_epoch, observations_at, stationary_error
+from phone_lnav import Broadcasts, code_epoch, observations_at, pair_check, reference, stationary_error
 from utc_windows import instant
 
 
@@ -216,7 +217,7 @@ def seed_orbits(nav, seed, header):
     return completed
 
 
-def trial(rows, seed=None, *, stationary=False):
+def trial(rows, seed=None, *, stationary=False, nearby=None):
     """Measure actual request windows on the phone's elapsed clock, including sleep."""
     it = iter(rows)
     header = next(it, None)
@@ -224,7 +225,7 @@ def trial(rows, seed=None, *, stationary=False):
         raise ValueError('supply a short GPS test recording')
     nav = Broadcasts()
     completed = seed_orbits(nav, seed, header) if seed is not None else []
-    checks = []
+    checks, nearby_checks = [], []
     width = header['windowMs'] * 10**6
     current = cached = None
     samples, seen, wall_skew = [], set(), []
@@ -302,10 +303,12 @@ def trial(rows, seed=None, *, stationary=False):
             current['charging'] |= row['charging']
             early = current.pop('early')
             reference = current.pop('reference')
-            if reference is not None:
-                for age, obs in early:
-                    checks.append(dict(window=len(samples)+1, received_s=round(age, 3),
-                                       satellites=len(obs), **stationary_error(obs, reference)))
+            for age, obs in early:
+                label = dict(window=len(samples)+1, received_s=round(age, 3), satellites=len(obs))
+                if reference is not None:
+                    checks.append(dict(label, **stationary_error(obs, reference)))
+                if nearby is not None:
+                    nearby_checks.append(dict(label, **pair_check(obs, nearby)))
             current['early_count'] = len(early)
             current['first_pair'] = early[0][0] if early else None
             samples.append(current)
@@ -333,6 +336,8 @@ def trial(rows, seed=None, *, stationary=False):
                   pair_windows_without_100m_fix=sum(bool(r['pairs']) and 100 not in r['first'] for r in samples))
     if stationary:
         result['stationary_pre_fix'] = checks
+    if nearby is not None:
+        result['near_seed_pre_fix'] = nearby_checks
     # Counterfactual request budgets. Empty callbacks show that the measurement
     # listener is running. Silence alone is insufficient to cut a request short.
     seconds = width / 1e9
@@ -364,6 +369,8 @@ def main():
     parser.add_argument('--seed', type=Path, help='seed a trial with navigation messages from an earlier phone log')
     parser.add_argument('--stationary', action='store_true',
                         help='compare early raw ranges with a later fix in each stationary request (NumPy)')
+    parser.add_argument('--near-seed', action='store_true',
+                        help='check early pairs near the earlier recording site against its median position')
     parser.add_argument('--ride', type=Path, action='append')
     parser.add_argument('--window-utc', nargs=2, type=instant, metavar=('START', 'END'))
     parser.add_argument('--spacing-s', type=int, default=600)
@@ -371,6 +378,8 @@ def main():
     args = parser.parse_args()
     if args.stationary and not args.trial:
         parser.error('use --stationary with --trial')
+    if args.near_seed and not args.seed:
+        parser.error('use --near-seed with --trial and --seed')
     if args.seed and not args.trial:
         parser.error('use --seed with --trial')
     if args.trial and (args.ride or args.window_utc):
@@ -381,8 +390,14 @@ def main():
         with args.phone.open('rb') as f:
             if args.trial:
                 if args.seed:
+                    nearby = None
+                    if args.near_seed:
+                        points = reference(args.seed, 25)
+                        if not points:
+                            raise ValueError('supply seed fixes with height and a radius of 25 m or less')
+                        nearby = tuple(map(median, zip(*points.values())))
                     with args.seed.open('rb') as seed:
-                        result = trial(checkpoints(f), checkpoints(seed), stationary=args.stationary)
+                        result = trial(checkpoints(f), checkpoints(seed), stationary=args.stationary, nearby=nearby)
                 else:
                     result = trial(checkpoints(f), stationary=args.stationary)
             else:

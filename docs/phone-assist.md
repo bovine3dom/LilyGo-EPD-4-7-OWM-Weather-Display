@@ -98,7 +98,38 @@ It calculated each position from one set of signals, independently of the railwa
 
 The first raw position preceded the fresh fix by 3.59 s. The comparison assumes the phone stayed still during the request.
 The same receiver supplied both results. The table measures agreement. A pair constrains one difference in distance.
-Use a longer screen-off test in poor reception to check how often a pair is available when Android misses a fix.
+### Indoor test, 14 December 2026
+
+The next recording lasted 61 min 22 s. Four of the five requests started with the display off.
+Android supplied zero fixes. The 53 distinct measurement epochs included 11 sets of simultaneous GPS L1 times.
+Four requests had a pair of times. The short recording supplied only two navigation messages.
+
+The host used the six earlier orbits for the same phone boot. Three requests had at least one pair with valid orbits.
+All six sets below arrived before the 15 s deadline. A 10 s limit would have lost all six.
+The fifth request met the five-second stop rule for empty callbacks. This reduced the replay budget from 75 to 65 s.
+
+| Request | First pair with orbits | Sets of measurements | Largest satellite count with orbits | Absolute range-difference residuals, m |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 11.17 s | 3 | 4 | 14.67, 0.55, 0.46 |
+| 2 | 12.73 s | 2 | 2 | 14.31, 3.64 |
+| 3 | 14.02 s | 1 | 2 | 22.30 |
+
+For a trial near the earlier recording site, run:
+
+```sh
+python3 tools/ridebook/phone_assist.py --trial /private/rail-test-trial.jsonl.gz \
+    --seed /private/rail-open-sky.jsonl.gz --near-seed
+```
+
+The check uses the coordinate-wise median of earlier fixes with ellipsoid height and a reported radius of 25 m or less.
+It scores the strongest available pair after the orbit match. The comparison includes any movement between recordings.
+The local slope in the most sensitive horizontal direction was 378–461 m of range difference per kilometre.
+Travel at right angles to that direction gives almost zero change. Compare all candidate track positions with the same observation.
+Adjacent measurements often share both satellites. Count each request separately when you assess the benefit.
+
+The median interval between starts was 14 min 51 s. The longest interval was 17 min 19 s.
+The charge counter fell by 137.5 mAh in 57 min 30 s. This includes all activity on the phone.
+A matched idle run and a test with the Bluetooth link are necessary to measure the cost of assistance.
 
 ## Continuous phone recordings, 13 December 2026
 

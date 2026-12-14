@@ -53,6 +53,13 @@ class Trial(unittest.TestCase):
         self.assertEqual(result['seed_completion_s'], [13, 13])
         self.assertEqual(result['matched_epochs_before_100m_fix'], 1)
         self.assertEqual(result['lead_to_100m_fix_s']['n'], 0)
+        self.assertNotIn('near_seed_pre_fix', result)
+        # Both artificial satellites have the same orbit. The pair gives zero information.
+        nearby = trial(rows, seed, nearby=(6378137, 0, 0))
+        self.assertEqual(nearby.pop('near_seed_pre_fix'),
+                         [dict(window=1, received_s=1.3, satellites=2, pair_residual_m=0,
+                               max_horizontal_change_m_per_km=0)])
+        self.assertEqual(nearby, result)
         ref = fix(4000, lon=0, lat=0, ellipsoidM=0)
         mixed = trial([*rows[:3], ref, raw(6000), *rows[3:]], seed, stationary=True)
         self.assertEqual(mixed['first_pair_before_100m_fix_s']['median'], 1.3)

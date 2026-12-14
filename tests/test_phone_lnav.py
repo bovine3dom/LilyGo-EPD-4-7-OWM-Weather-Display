@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
-from phone_lnav import (Orbit, TrackTrial, ecef, free_position, orbits, report, rinex_orbits,
+from phone_lnav import (Orbit, TrackTrial, ecef, free_position, orbits, pair_check, report, rinex_orbits,
                         stationary_error, unpack, week_delta)
 from phone_gnss import GPS_EPOCH_MS
 from range_factor import C, geometric
@@ -78,6 +78,13 @@ class Broadcast(unittest.TestCase):
         self.assertEqual(r['epochs_with_geometry_pair'], 5)
         self.assertEqual(r['clock_removed_rms_at_phone_fix_m']['n'], 4)
         self.assertEqual(r['known_line']['along_track_disagreement_m']['strongest_2']['n'], 2)
+
+    def test_pair_sensitivity(self):
+        ref = ecef(0, 0, 0)
+        # Opposite horizons on the local north axis give 2 m of range
+        # difference per metre of northward motion, 0 for eastward motion.
+        obs = [(30, 1, 20000017, (ref[0], 0, 20000000)), (29, 2, 20000000, (ref[0], 0, -20000000))]
+        self.assertEqual(pair_check(obs, ref), dict(pair_residual_m=17, max_horizontal_change_m_per_km=2000))
 
     @unittest.skipUnless(find_spec('numpy'), 'numpy is optional')
     def test_free_position_uses_only_range_differences(self):

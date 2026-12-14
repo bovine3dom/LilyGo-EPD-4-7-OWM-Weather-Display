@@ -273,11 +273,30 @@ def free_position(observations):
     return None
 
 
+def pair_error(obs, ref):
+    """Signed range difference error for the two strongest simultaneous signals."""
+    a, b = [v-geometric(ref, xyz, 'transmit-ecef') for _, _, v, xyz in obs[:2]]
+    return a-b
+
+
+def pair_check(obs, ref):
+    """Compare a pair with a nearby site. The track direction determines the useful gradient."""
+    x, y, z = ref
+    lon = atan2(y, x)
+    lat = atan2(z, (1-.0066943799901413165)*sqrt(x*x+y*y))
+    east = (-sin(lon), cos(lon), 0)
+    north = (-sin(lat)*cos(lon), -sin(lat)*sin(lon), cos(lat))
+    error = pair_error(obs, ref)
+    def slope(axis):
+        return pair_error(obs, tuple(p+d for p, d in zip(ref, axis)))-error
+    return dict(pair_residual_m=round(abs(error), 2),
+                max_horizontal_change_m_per_km=round(1000*sqrt(slope(east)**2+slope(north)**2), 1))
+
+
 def stationary_error(obs, fix):
     """Check early ranges against a later fix, assuming a stationary phone."""
     ref = ecef(fix['lon'], fix['lat'], fix['ellipsoidM'])
-    a, b = [v-geometric(ref, xyz, 'transmit-ecef') for _, _, v, xyz in obs[:2]]
-    result = dict(pair_residual_m=round(abs(a-b), 2))
+    result = dict(pair_residual_m=round(abs(pair_error(obs, ref)), 2))
     fit = free_position(obs)
     if fit is not None:
         p, pdop = fit
@@ -364,8 +383,7 @@ def stationary_check(path, nav, fixes, windows):
         if len(obs) < 2 or excluded(windows, utc):
             continue
         # The strongest two signals are selected independently of the residual.
-        a, b = [v-geometric(center, xyz, 'transmit-ecef') for _, _, v, xyz in obs[:2]]
-        errors.append(abs(a-b))
+        errors.append(abs(pair_error(obs, center)))
     return dict(reference_scatter_3d_m=stats([dist(center, p) for p in positions]),
                 absolute_range_difference_residual_m=stats(errors))
 
