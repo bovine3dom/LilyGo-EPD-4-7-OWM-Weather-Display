@@ -561,11 +561,11 @@ public:
         if(d.partial){e.stationUnresolved=true;e.speedKnown=e.train.speedKnown=false;}
         return true;
     }
-    bool ahead(field::Pose& pose,uint32_t now){
+    bool ahead(field::Pose& pose,uint32_t now,uint32_t lookMs=25000){
         if(!ready())return false;
         auto& b=active();
         if(!b.query(now).valid())return false;
-        auto p=b.fusion.ahead(b.tt,b.trip,b.anchor,now,25000);
+        auto p=b.fusion.ahead(b.tt,b.trip,b.anchor,now,lookMs);
         if(!p.ok)return false;
         pose=trace({int(preferred()),1,0},p.chain);pose.v=p.speed;return true;
     }

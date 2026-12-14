@@ -428,6 +428,7 @@ void benchTransition(badge::Bench::Phase old){
 }
 void stopBench(){auto old=bench.phase;bench.phase=badge::Bench::Idle;benchTransition(old);}
 #include "trial_device.inc"
+#include "next_camera_device.inc"
 int trialTraceTag(){return testOwns?32+int(trialRun.step):int(bench.phase);}
 badge::CardPower cardPower;
 void measureCardPower(int remaining){
@@ -470,7 +471,7 @@ void button(badge::Target);
 }
 void toggleReplay(uint32_t now);
 void changedView(){
-    cadence.restart();
+    aheadMap::forget();cadence.restart();
     if(view==View::Phone){
         if(replay.active())toggleReplay(millis());
         assist::open();
@@ -625,6 +626,7 @@ bool archiveRide(const ridebook::RideMeter& end){
     badge::Store store(true);return writeRide(store,end);
 }
 void clearSource(uint32_t now){
+    aheadMap::forget();
 #ifdef H752_GNSS_LAB
     if(rail)interruptReceiverLab(now);
 #endif
@@ -891,7 +893,7 @@ void input(uint32_t now){
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
         case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
-        case 'v':if(!testOwns){enduranceReport();rxReport(baud);storageReport();cadence.report();auto u=ui.timing();
+        case 'v':if(!testOwns){enduranceReport();rxReport(baud);storageReport();cadence.report();aheadMap::report();auto u=ui.timing();
             Serial.printf("SDUSE atlas=%u atlas_ms=%u bytes=%u hits=%u log=%u log_ms=%u psram_free=%u psram_largest=%u\n",
                 unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
@@ -1301,12 +1303,15 @@ void show(uint32_t now){
                  camera.ux!=displayed.ux || camera.uy!=displayed.uy;
     }else if(!lowPower && ((timedPath() && !waiting) || (hasFix && sawCentre && (sdOnly || europeanTrack() || timedPath())))){
         auto at=waiting?receiverCentre:p.p;auto uv=camera.pixel(at);
-        if(redraw || reframe || waiting!=printedWaiting || uv.x<82 || uv.x>458 || uv.y<240 || uv.y>814){
+        bool crossing=badge::followMargin(uv)<0;
+        if(redraw || reframe || waiting!=printedWaiting || crossing){
             if(view==View::Overview || waiting)camera={int32_t(lroundf(at.x)),int32_t(lroundf(at.y)),
                 view==View::Overview?220.f:terrain?40.f:4.f,0,1,0,0,0,0};
             else{
                 field::Pose ahead;bool ok=cardAhead(ahead,now);
                 camera=badge::followPage(p,ok?ahead.p:p.p,terrain,vectorBase && camera.scale<100?&displayed:nullptr);
+                if(sdOnly && crossing && !reframe && !printedWaiting && view!=View::Endurance)
+                    aheadMap::turn(now,p.p,camera);
             }
             reframe=true;
         }
@@ -1315,7 +1320,7 @@ void show(uint32_t now){
         reframe|=next.scale!=camera.scale || next.x!=camera.x;camera=next;
     }else{
         auto uv=camera.pixel(p.p);
-        if((redraw && !resumeCamera) || reframe || (!touchMap && (uv.x<82 || uv.x>458 || uv.y<240 || uv.y>814))){
+        if((redraw && !resumeCamera) || reframe || (!touchMap && badge::followMargin(uv)<0)){
             auto ahead=regional && loc.s>=0 && loc.dir?regions.pose(regions.active(),loc.s+loc.dir*p.v*25,loc.dir,p.v,field::Coasting).p:
                 !netTrack && loc.s>=0?book.routePose(loc.s+loc.dir*p.v*25,loc.dir,p.v,field::Coasting).p:netTracker.predict(now*.001f+25).p;
             camera=badge::followPage(p,ahead,terrain,vectorBase && camera.scale<100?&displayed:nullptr);reframe=true;
@@ -1328,6 +1333,7 @@ void show(uint32_t now){
     bool atPlatform=!waiting && (densityEnabled || model.platform || solution.train.trackCount);
     if(!changed && atPlatform && !chartGesture.moving())changed=labelFrames.touches(badge::markerBox(camera,p.p,10));
     if(changed){
+        if(aheadMap::pending && (manual || waiting || !badge::sameTransform(displayed,camera)))aheadMap::forget();
         if(!chartGesture.moving())ui.load(false);
         uint32_t baseStart=micros(),renderStart=millis();++work.bases;
         {
@@ -1369,10 +1375,16 @@ void show(uint32_t now){
         uint32_t painted=millis();
         if(!waiting && !manual && painted-now>=40){
             ++cadence.stale;now=painted;solution=sample(now);waiting=!solution.visible();
-            p=solution.pose;loc=solution.loc;model=solution.train.point;gap=now-lastFix>3000;
+            p=solution.pose;
             if(waiting)redraw=true;
         }
     }
+    markerLayer(now,solution,changed,manual);
+    if(!changed && !manual && !waiting)aheadMap::consider(now,p);
+}
+void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manual){
+    auto& p=solution.pose;auto& loc=solution.loc;auto& model=solution.train.point;
+    bool waiting=!solution.visible(),regional=regions.active()>=0,gap=now-lastFix>3000;
     // The marker restores the most recent probability layer, even between density updates.
     // Keep the cartography intact for browsing and for the next update.
     int rows=badge::MapRows-(twoRows?badge::TripRows:0);

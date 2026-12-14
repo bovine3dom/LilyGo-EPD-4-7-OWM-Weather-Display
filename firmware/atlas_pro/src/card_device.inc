@@ -48,9 +48,14 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
     badge::eco::route(s,now,!p.incomplete() && (w>.95f || w<.05f),b.profile.portals(),b.fusion,b.tt,b.trip,a);
     return true;
 }
-bool cardAhead(field::Pose& ahead,uint32_t now){
-    if(timedPath() && cardRide->passage.ahead(ahead,now))return true;
-    return !(europeanTimes() && cardRide->manual) && cardNet && cardNet->predict(now*.001f+25,ahead);
+bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){
+    if(timedPath() && cardRide->passage.ahead(ahead,now,lookMs))return true;
+    return !(europeanTimes() && cardRide->manual) && cardNet && cardNet->predict(now*.001f+lookMs*.001f,ahead);
+}
+uint64_t cameraRoute(){
+    if(!timedPath())return UINT64_MAX;
+    auto k=cardRide->passage.leader().key();
+    return (uint64_t(k.date)<<32)|uint32_t(k.run);
 }
 void cardObserve(const badge::RideReading& r,bool onGraph){
     if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;

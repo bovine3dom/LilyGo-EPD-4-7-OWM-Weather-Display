@@ -39,6 +39,24 @@ static int64_t stamp(int hour,int minute,int day=10,int month=12,int year=2026){
 }
 static void end(){atlas.finish(dem);assert(!SPI.active && !opens && mounts==atlas.starts);}
 static std::vector<uint8_t> data(const std::string& path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
+static void forecastCamera(){
+    Page page{200,500,2,0,1,0,0,0,0};
+    for(bool terrain:{false,true}){
+        page.scale=terrain?40:2;
+        field::Pose pose{worldAt(page,270,240+100/page.scale),{0,1},25,0,field::Tracked};
+        auto along=[&](uint32_t t,field::Pose& next){next=pose;next.p.y+=t*.025f;return true;};
+        NextCamera n;
+        assert(n.plan(page,pose,terrain,UINT32_MAX-2000,44,along));
+        assert(n.current(2000,page,44) && !n.current(2000,page,45) && !n.current(10000,page,44));
+        auto other=page;other.ux=.02f;assert(!n.current(2000,other,44));
+        field::Pose turn,later;along(4020,turn);along(29020,later);
+        auto ideal=followPage(turn,later.p,terrain,&page);
+        assert(n.fits(ideal,turn.p));
+        ideal.ux=1;ideal.uy=0;assert(!n.fits(ideal,turn.p));
+        assert(!n.plan(page,pose,terrain,0,0,[](uint32_t,field::Pose&){return false;}));
+        pose.v=0;assert(!n.plan(page,pose,terrain,0,0,along));
+    }
+}
 static void maps(const char* label,double lat,double lon){
     auto centre=book.project(lon,lat);Page p{int32_t(centre.x),int32_t(centre.y),3,0,1,0,0,0,0};
     std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
@@ -60,7 +78,23 @@ static void maps(const char* label,double lat,double lon){
     assert(labelled.calls && first!=fb && atlas.hits()==hits && mounts==starts);
     atlas.beginFrame();atlas.draw(dem,ink,p,false);end();
     assert(first==fb && atlas.hits()==hits && mounts==starts);
-    p.y+=300;paint();unsigned nearby=atlas.readBytes-bytes;
+    auto next=p;next.y+=300;next.ux=.28f;next.uy=.96f;
+    // A cancelled or unfinished frame must leave the visible cache intact.
+    assert(atlas.beginNext(dem,p));atlas.cancelNext();atlas.prepare(dem,next);end();
+    assert(!atlas.promote(next));
+    assert(atlas.beginNext(dem,p));atlas.prepare(dem,next);end();
+    assert(atlas.prepared(next) && !atlas.promote(p));
+    auto stagedHits=atlas.hits();starts=mounts;
+    atlas.beginFrame();atlas.draw(dem,ink,p,false);end();
+    assert(first==fb && atlas.hits()==stagedHits && mounts==starts);
+    assert(atlas.promote(next) && !atlas.promote(next));
+    labels.stops[0]={worldAt(next,230,450),"Platform"};
+    atlas.beginFrame();auto stage=atlas.draw(dem,ink,next,false,labels);end();
+    auto complete=fb;assert(stage.calls && stage.lines && atlas.hits()==stagedHits && mounts==starts);
+    atlas.discardNext();atlas.beginFrame();atlas.draw(dem,ink,p,false);end();
+    assert(first==fb);atlas.beginFrame();atlas.draw(dem,ink,next,false,labels);end();
+    assert(complete==fb);
+    bytes=atlas.readBytes;p.y+=300;paint();unsigned nearby=atlas.readBytes-bytes;
     p.y-=300;paint();assert(first==fb);
     preview::save(fb.data(),output,label);
     printf("%s: %u cold bytes, 0 warm, %u at +300 m, %u further sessions\n",label,cold,nearby,mounts-starts);
@@ -1596,7 +1630,7 @@ static void positionEvidence(){
     assert(!f.evaluate(d,k,[](float){return 1.f;}));
 }
 int main(int argc,char** argv){
-    positionEvidence();
+    positionEvidence();forecastCamera();
     RouteOdds odds;odds.start(.6f);
     odds.updateLogOdds(-60);
     assert(odds.primary()>0 && odds.primary()<1e-20f);

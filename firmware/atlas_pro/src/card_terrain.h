@@ -5,6 +5,8 @@
 #include "fast_atlas.h"
 #include "regional_relief.h"
 #include "card_tracks.h"
+#include "next_camera.h"
+#include <atomic>
 #include "atlas_cache.h"
 #ifdef H752_SD_FAST
 #include "packed_times.h"
@@ -21,14 +23,19 @@ class TerrainCard {
     struct Cursor {FIL f{};TerrainCard* card=nullptr;bool open=false;ObjectRef ref{};};
     Cursor cursors[7]; // four region files, continental relief, scenery, railway
     TerrainRef refs{};MapBuf<FatCache> fat;AtlasCache cache;
-    CardTracks rails;CardScenery overlay;RegionalRelief regions;
-    // The marker and train labels change even when the camera stays put.
-    // Cache the undecorated sheet together with its prepared label candidates.
-    MapBuf<uint8_t> underlay;Page saved{};SheetStats savedStats{};
-    bool reusable=false;
+    RegionalRelief regions;
+    // Keep the manual zoom vectors, shoreline masks and label candidates
+    // with the exact transform that produced each unlabelled ink plane.
+    struct Sheet {
+        CardTracks rails;CardScenery overlay;MapBuf<uint8_t> underlay;
+        Page saved{};SheetStats stats{};bool reusable=false;
+    } current,next;
+    bool preparing=false;
+    std::atomic<bool> cancel{false};
+    Sheet& target(){return preparing?next:current;}
+    bool cancelled()const{return preparing && cancel.load();}
     bool sameCamera(const Page& p)const{
-        return known && reusable && saved.x==p.x && saved.y==p.y && saved.scale==p.scale &&
-               saved.ux==p.ux && saved.uy==p.uy;
+        return known && !preparing && current.reusable && sameTransform(current.saved,p);
     }
     uint32_t lastTry=0,ioMs=0,reads=0,bytes=0,sceneryLimit=0,hitStart=0;
     // Only the read-only atlas uses the faster bus. Keep the ride writer at 4 MHz.
@@ -120,7 +127,7 @@ class TerrainCard {
         ioMs=millis()-now;failed=true;Serial.println("SDTERRAIN state=flash");return false;
     }
     bool read(Cursor& c,size_t at,void* out,size_t n){
-        if(failed || ioMs>=4500)return false;
+        if(failed || ioMs>=4500 || cancelled())return false;
         return cache.get(c.ref,at,out,n,[&](){
             // Busy departure boards span multiple bounded transactions.
             // Close between reads and require the same edition on remount.
@@ -155,7 +162,7 @@ class TerrainCard {
 public:
 #ifdef H752_ATLAS_PROFILE
     bool profileExtras=true;
-    const CardTracks& profileTracks()const{return rails;}
+    const CardTracks& profileTracks()const{return current.rails;}
     void profileClock(unsigned hz){if(!bus){readHz=hz;tried=false;}}
 #endif
     ChartBounds bounds{};bool known=false,detailed=false;
@@ -182,8 +189,8 @@ public:
         },verify};
     }
     CardScenery* scenery(const Page& p){
-        reusable=false;
-        if(!known || !refs.scenery.bytes || failed || ioMs>=3500)return nullptr;
+        target().reusable=false;auto& overlay=target().overlay;
+        if(!known || !refs.scenery.bytes || failed || ioMs>=3500 || cancelled())return nullptr;
         if(p.scale>850){
             auto part=quickLayer("SEA1",refs.scenery);
             return part.p && overlay.prepare<SheetInk>({part.p,part.len},p,true)?&overlay:nullptr;
@@ -196,28 +203,29 @@ public:
     }
     MapBytes trackFile(){return known && refs.track.bytes?file(6,refs.track):MapBytes{};}
     bool preview(const ScrollSheet& sheet,CardInk& ink,const Page& p,int rows,bool spare=true)const{
-        return rails.preview(sheet,ink,p,rows,spare);
+        return current.rails.preview(sheet,ink,p,rows,spare);
     }
     unsigned paintRails(CardInk& ink,const Page& p,bool capture=false){
-        if(!known || !refs.track.bytes || failed || ioMs>=4500)return 0;
+        if(!known || !refs.track.bytes || failed || ioMs>=4500 || cancelled())return 0;
         auto f=trackFile();auto rd=[&](uint32_t page,uint8_t* out){return page<f.len/4096 && f.get(page*4096,out,4096);};
         auto lines=p.scale>=CardTracks::RegionalAt?quickLayer("RLS1",refs.track):Part{};
-        reusable=false;unsigned n=rails.draw(ink,p,f.len,rd,capture,lines);
+        target().reusable=false;auto& rails=target().rails;unsigned n=rails.draw(ink,p,f.len,rd,capture,lines);
         Serial.printf("SDTRACK level=%d pages=%u records=%u strokes=%u crc=%08x\n",
             rails.level,rails.pages,n,rails.strokes(),n?unsigned(rails.checksum()):0);return n;
     }
     // All layers belong to one card edition, including at a former field site.
     SheetStats draw(Terrain& dem,CardInk& c,const Page& p,bool detached,const ServiceLabels& service={},bool fast=false){
         SheetInk ink{c};SheetStats out{};CardScenery* layer=nullptr;
+        auto& dst=target();auto& underlay=dst.underlay;
         bool chart=!fast && !dem.core.count() && !dem.detail.count();
 #ifdef H752_ATLAS_PROFILE
         uint32_t t0=micros(),t1=t0,t2=t0;bool reused=chart && sameCamera(p);
 #endif
         if(chart && sameCamera(p)){
-            memcpy(c.fb,underlay.get(),field::Plane);out=savedStats;layer=&overlay;
+            memcpy(c.fb,underlay.get(),field::Plane);out=dst.stats;layer=&dst.overlay;
         }else{
             c.clear();
-            if(!fast){rails.forget();reusable=false;}
+            if(!fast){dst.rails.forget();dst.reusable=false;}
         }
         if(chart && !layer && open(dem)){
             if(p.scale<=85){
@@ -225,7 +233,7 @@ public:
                 float ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
 #ifdef H752_SD_FAST
                 auto shade=[&](int x,int y)->const uint8_t*{
-                    if(!detailed || failed || ioMs>=4500)return nullptr;
+                    if(!detailed || failed || ioMs>=4500 || cancelled())return nullptr;
                     uint32_t start=0;bool used=false;
                     auto tile=paint.get(cache,refs,x,y,[&](){
                         if(!connect() || ioMs>=4500)return MapBytes{};
@@ -252,13 +260,15 @@ public:
             if(!failed && out.lines && layer && (p.scale>85 || out.tiles)){
                 if(!underlay)underlay.reset((uint8_t*)ps_malloc(field::Plane));
                 if(underlay){
-                    memcpy(underlay.get(),c.fb,field::Plane);saved=p;savedStats=out;reusable=true;
+                    if(c.fb!=underlay.get())memcpy(underlay.get(),c.fb,field::Plane);
+                    dst.saved=p;dst.stats=out;dst.reusable=!cancelled();
                 }
             }
         }
 #ifdef H752_ATLAS_PROFILE
         uint32_t t3=micros();
 #endif
+        if(preparing)return out;
         sheetLabels([&](auto label){
             service.visit(label);
             if(layer)layer->labels(p,label);
@@ -273,8 +283,33 @@ public:
 #endif
         return out;
     }
+    bool beginNext(Terrain& dem,const Page& displayed){
+        if(!sameCamera(displayed))return false;
+        next.reusable=false;cancel.store(false);
+        if(!next.underlay)next.underlay.reset((uint8_t*)ps_malloc(field::Plane));
+        if(!next.underlay)return false;
+        beginFrame();
+        if(open(dem))return true;
+        finish(dem);return false;
+    }
+    // Called with exclusive card ownership, between beginNext and finish.
+    void prepare(Terrain& dem,const Page& p){
+        preparing=true;
+        CardInk ink{next.underlay.get(),{}};
+        draw(dem,ink,p,false);
+        preparing=false;
+    }
+    void cancelNext(){cancel.store(true);}
+    bool prepared(const Page& p)const{
+        return known && next.reusable && !cancel.load() && sameTransform(next.saved,p);
+    }
+    bool promote(const Page& p){
+        if(!prepared(p))return false;
+        std::swap(current,next);next.reusable=false;return true;
+    }
+    void discardNext(){next=Sheet{};}
     void invalidate(){
-        cache.clear();reusable=false;
+        cache.clear();current.reusable=false;discardNext();
 #ifdef H752_SD_FAST
         packed.clear();paint.clear();
 #endif
