@@ -161,9 +161,39 @@ python tests/check_battery_image.py --env h752_europe
 ```
 
 Keep the original atlas on the card. Copy the completed `FIELDATLAS/fast`
-directory alongside `FIELDATLAS/objects`. Use the
-[profile commands](europe-performance.md) to compare the same card in
-two configurations. First remove the extra directory. Then restore the
-directory. Use the same firmware image for both runs.
-Use USB command `F` for the cold and warm Waterloo departure scans.
-Measure the full scan time, remounts, bytes and free PSRAM.
+directory alongside `FIELDATLAS/objects`. Connect USB power and select the live Rail map.
+Wait for `PERF end` and the map redraw between [profile commands](europe-performance.md).
+If the badge reports `PERF busy`, wait for the next idle period and repeat the command.
+
+* Send `F` to scan London Waterloo departures with packed pages. Send `R` to read the original pages.
+  Each command clears the cache and does a cold scan and a repeat scan.
+* Send `V` to open the two station keyboards and load the destination list.
+* Send `H` four times. Each command draws four Walensee views in memory, first with
+  elevation data and then with prepared shade. Each group starts with an empty cache.
+  The four commands use 40, 1.6, 12 and 57 m/pixel, in that order.
+  Compare the `crc` values for the same scale and pass.
+
+### Badge results on 14 December 2026
+
+The H752-01 used edition 19 at 20 MHz. The sequence was `F R F R F`.
+Each scan found 294 departures and six Portsmouth options. These times include the destination filter.
+
+| Page source | Cold runs | Cold time | File bytes | Mounts | Repeat time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 2 | 3,039–3,040 ms | 2,016,256 | 2 | 598–600 ms |
+| Filtered LZ4 | 3 | 1,828–1,831 ms | 697,856 | 1 | 597–600 ms |
+
+Each repeat used zero card reads. In the separate keyboard test, the badge submitted
+the first page in 44 ms and the second in 27 ms. The destination list was ready
+2,352 ms after the origin selection. The rider can type during that interval.
+
+Each terrain row gives the total for four full map draws. The timers include card access,
+decompression and rendering. The badge drew the maps in memory.
+All 16 pairs had the same framebuffer CRC32.
+
+| m/pixel | Original | Prepared shade | Time saved |
+| ---: | ---: | ---: | ---: |
+| 1.6 | 699 ms | 691 ms | 1% |
+| 12 | 1,111 ms | 959 ms | 14% |
+| 40 | 2,218 ms | 1,455 ms | 34% |
+| 57 | 3,434 ms | 2,198 ms | 36% |

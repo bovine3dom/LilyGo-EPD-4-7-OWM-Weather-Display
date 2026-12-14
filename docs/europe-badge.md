@@ -7,9 +7,11 @@ The European window includes Britain and Ireland. The badge uses the files offli
 
 ## Overview and faster station lookup
 
-Select **Overview** to see the full atlas. The long side of the display runs west to east.
-The north arrow points left. Drag the map with one finger. Use two fingers to turn or scale it.
-Tap the crosshair to return to the original view.
+Select **Overview** to see the full atlas. At rest, north is at the top.
+Above 2 m/s, the badge uses the direction of travel if the estimate is current.
+The map keeps its angle through small changes of direction (up to 15°).
+Drag with one finger. Use two fingers to turn or scale the map.
+Tap the crosshair to resume automatic control.
 
 The [optional flash cache](../tools/field_atlas/fast_atlas.py) adds coastlines and cities
 above 850 m/pixel. It also supplies name searches for **From / To**.
@@ -19,25 +21,42 @@ The list then shows the destinations you can reach from this station on one trai
 
 ### Build the flash cache
 
-Use the local atlas copy and a Python environment with Shapely.
+Use the local atlas copy and a Python environment with Shapely and osmium.
 Set `STAGE` to the directory that contains `FIELDATLAS`. Start in the project root.
-Keep the same cache for subsequent firmware builds that use this card edition.
+Set `RAIL_PBF` to the filtered `rail.osm.pbf` from the [rail build](../tools/field_atlas/build_rail_region.sh).
+The tool checks its SHA-256 against the track object. Keep the cache for this card edition.
 
 ```sh
 export LILY_FAST_ATLAS="$PWD/firmware/atlas_pro/.pio/europe-fast.bin"
 mkdir -p firmware/atlas_pro/.pio
-python tools/field_atlas/fast_atlas.py "$STAGE/FIELDATLAS" "$LILY_FAST_ATLAS"
+python tests/check_wide_rails.py
+python tools/field_atlas/fast_atlas.py "$STAGE/FIELDATLAS" "$LILY_FAST_ATLAS" --rail-pbf "$RAIL_PBF"
 python tests/check_europe_badge.py "$STAGE" --cache "$LILY_FAST_ATLAS"
 (cd firmware/atlas_pro && pio run -e h752_europe)
 python tests/check_battery_image.py --env h752_europe
 ```
 
-The cache for edition 19 uses 3,832,357 bytes in the application slot.
-The build checks the station records, offsets, search lists and latitude grid.
+The edition 19 cache uses 4,223,437 bytes in the application slot.
+The build checks the station records, offsets, search lists, latitude grid and rail chains.
 The badge compares each source digest with the mounted card manifest.
 If the name table changes, the badge reads the new directory from the SD card.
-The full railway overview also works with a plain build.
-Regenerate the cache for the new coastal and station data.
+See [SD accelerators](atlas-accelerators.md) to enable compressed reads with the same cache.
+
+### Check the wide railway map
+
+The left image shows the old grid at 5,600 m/pixel. In dense areas, almost every cell contained track.
+The renderer joined adjacent cells along diagonals. The right image shows the same area with the new rail layer.
+
+![Central Europe at the same angle and scale, grid and rail chains](../examples/field-atlas/europe/overview-rail-comparison.png)
+
+Railways: [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+Names and water: [GeoNames and Natural Earth](europe-scenery.md#what-the-sources-contribute).
+
+The [builder](../tools/field_atlas/wide_rails.py) joins consecutive points on each mapped railway.
+It keeps junctions when it simplifies the paths. The two layers use 391,040 bytes together.
+At 1,400 m/pixel the display uses regional railways. At 4,200 m/pixel it switches to main and high-speed lines.
+These layers affect drawing only. The estimator uses the detailed railway graph.
+Omit `--rail-pbf` for the grid version. This version uses the finer card grid when it fits.
 See the [speed checks](europe-performance.md) for measurements and test commands.
 
 ## What the badge can use
@@ -135,9 +154,11 @@ The 13 December build used 4 MHz reads. The 14 December build used 20 MHz reads 
 The checksums apply to the current renderer. The original 850 m/pixel checksum was `aa22b12e`.
 The current renderer calculates one reciprocal per camera.
 
-On 14 December, USB `o` opened Overview before the six tests.
-The first draw took 400 ms and read 12,288 bytes from the atlas.
-The scale was 8,280 m/pixel. The renderer drew 67 rail patches, 24,243 water segments and 39 labels.
+The original east-up Overview used 8,280 m/pixel. The first draw took 400 ms and read 12,288 bytes.
+With the rail chains, USB `o` opened the north-up Overview at 10,824 m/pixel.
+The badge drew 29,292 rail segments, 24,243 water segments and 32 names in 273 ms.
+It read 4,096 bytes from the atlas. The rail layer used zero card reads.
+The rail CRC32 was `f056d2fb` on both the host and the badge.
 The badge reported 2,922,147 bytes of free PSRAM after the Frankfurt draw.
 
 During a pinch, the badge projects the saved rail strokes onto the new view.
@@ -146,7 +167,7 @@ Release the screen to load the new area and place the names.
 
 ### Badge checks on 14 December 2026
 
-On the installed image, USB `A` found five trains and selected S10 25117 as the first choice.
+On the earlier grid image, USB `A` found five trains and selected S10 25117 as the first choice.
 The first Chiasso–Como query took 414 ms. The repeat took 51 ms.
 The Glenfinnan map took 315 ms and then 8 ms.
 The repeat used zero card reads. USB `g` restored the live map.

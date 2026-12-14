@@ -85,7 +85,23 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
-**Installed:** `europe-smooth-20261214-dc22ab4`, `h752_europe`, source `dc22ab4bcc51fe9b9898b43f7872bf469bdc1b4f` on `pro`.
+**Installed:** `europe-lines-prof-20261214-e236794`, `h752_europe`, source `e23679489292e67d1b1b51db79d2a449c0c0f323` on `pro`.
+The laptop verified the USB write at 08:30 UTC. The profile image uses 6,192,784 bytes with 360,816 bytes free.
+SHA-256: `76978d888f984314f96e6b4c00b8fe422b40e67cecc60d0c44d2a855fbdca4d6`.
+Boot `7f7694f3` opened generation 1. The card has six optional files in `FIELDATLAS/fast`.
+The [SD comparison](docs/atlas-accelerators.md#badge-results-on-14-december-2026) used USB `F`, `R`, `H` and `V`.
+USB `o` opened the [north-up overview](docs/europe-badge.md#check-the-wide-railway-map).
+USB `v` reported 114 frames and 3,191,123 bytes of free PSRAM. The laptop resumed its normal serial service.
+The VM measurement file is `~/.cache/lily-field-atlas/page-lab14/lines-perf.log`.
+
+For the next app use `tools/field_atlas/stage_app.py` with `europe-lines-prof-20261214-e236794` as `--previous`.
+Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
+For this edition set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/page-lab14/europe-lines.bin"` on the VM.
+Add `PLATFORMIO_BUILD_FLAGS=-DH752_ATLAS_PROFILE` to the build command for USB measurements.
+The [flash cache](docs/europe-badge.md#build-the-flash-cache) uses 4,223,437 bytes.
+SHA-256: `f93908829e0037d1128f5a878fd68023fa33d06d35c4a41f5bad3f24ee822733`.
+
+**Before the SD comparison:** `europe-smooth-20261214-dc22ab4`, `h752_europe`, source `dc22ab4bcc51fe9b9898b43f7872bf469bdc1b4f` on `pro`.
 The laptop verified the USB write at 00:40 UTC. The normal app uses 5,784,752 bytes with 768,848 bytes free.
 SHA-256: `c44bd83afb019a260f2e83b60a3fd3e1380e7577fca48a16c7af57341c36aadc`.
 The badge verified its SD log write and opened generation 1.
@@ -95,10 +111,7 @@ The installed image passed the Walensee replay and the [two read checks](docs/eu
 USB `g` restored the live map at 00:44 UTC. The panel counter reached 2,399.
 Check the panel contrast and the feel of a pinch by hand.
 
-For the next app use `tools/field_atlas/stage_app.py` with `europe-smooth-20261214-dc22ab4` as `--previous`.
-Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
-For this edition set `export LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/night14/grid.bin"` on the VM before the build.
-This [flash cache](docs/europe-badge.md#build-the-flash-cache) uses 3,832,357 bytes for station searches and continental scenery.
+The earlier cache `~/.cache/lily-field-atlas/night14/grid.bin` uses 3,832,357 bytes for station searches and continental scenery.
 SHA-256: `4df2da7512c13e9bbfb61c5856c377d7e2d5880ee67d66815e898ba3144f5c42`.
 The private measurement logs are in `~/.cache/lily-field-atlas/night14/`.
 
