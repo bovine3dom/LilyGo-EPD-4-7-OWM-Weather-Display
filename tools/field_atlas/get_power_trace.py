@@ -27,7 +27,7 @@ def get(port, timeout=20):
             if b"PWR1 end" in data:
                 start = data.find(b"PWR1 begin")
                 if start >= 0:
-                    markers = (b"BT2 begin id=", b"BT2 nap_checkpoint id=", b"BT2 sleep id=")
+                    markers = (b"BT2 begin id=", b"BT2 nap_checkpoint id=", b"BT2 sleep id=", b"ECO1 state=")
                     start = min([start]+[i for key in markers if (i:=data.find(key,0,start))>=0])
                     out = data[start:data.index(b"PWR1 end")+8].decode("ascii","replace")+"\n"
                     lines=out.splitlines()

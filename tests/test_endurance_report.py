@@ -20,6 +20,15 @@ class EnduranceReport(unittest.TestCase):
         self.assertEqual((r['windows'], r['useful'], r['median_first_fix_s'], r['gauge_drop_mAh']), (1, 1, 5, 2))
         self.assertEqual((r['asleep_pct'], r['receiver_off_pct']), (40, 50))
 
+    def test_wake_diagnostics(self):
+        old = report(event(1000, 1, 0, 0))['sessions'][0]
+        self.assertIsNone(old['nap_failures'])
+        self.assertIsNone(old['other_wakes'])
+        data = (row(12, 1000, flags=1, predicted_dmps=0, delay_s=0, x_m=0, y_m=0) +
+                row(12, 6000, flags=5, predicted_dmps=2, delay_s=1, x_m=1700, y_m=0))
+        result, = report(data)['sessions']
+        self.assertEqual((result['nap_failures'], result['other_wakes']), (2, 1))
+
     def test_pre_restore_gauge_and_pin_state(self):
         data = row(13, 100000, flags=2, x_m=-4, y_m=0, measured_dmps=1491, age_ms=98765)
         data += row(13, 120000, x_m=-122, y_m=0x4001)

@@ -10,12 +10,11 @@ namespace {
 uint32_t ticks=1000,lastPower=1000,timerMs=0;uint32_t millis(){return ticks;}
 constexpr int ESP_OK=0,ESP_FAIL=-1,GPIO_NUM_0=0,ESP_PD_DOMAIN_VDDSDIO=1,ESP_PD_OPTION_ON=1,ESP_SLEEP_WAKEUP_TIMER=4,ESP_SLEEP_WAKEUP_EXT0=2;
 constexpr int INPUT=1,INPUT_PULLUP=2,OUTPUT=3,LOW=0,FALLING=2,SERIAL_8N1=0;
-using esp_err_t=int;bool ext=false,wakePressed=false,down=false,hit=false,reject=false;int cause=0,pwm=50;unsigned naps=0;
+using esp_err_t=int;bool ext=false,down=false,hit=false,reject=false,failStart=false,stray=false;int cause=0,pwm=50;unsigned naps=0;
 int esp_sleep_pd_config(int,int){return ESP_OK;}int esp_sleep_enable_ext0_wakeup(int,int){ext=true;return ESP_OK;}
 int esp_sleep_enable_timer_wakeup(uint64_t us){if(reject)return ESP_FAIL;timerMs=us/1000;return ESP_OK;}
 void esp_sleep_disable_wakeup_source(int s){if(s==ESP_SLEEP_WAKEUP_TIMER)timerMs=0;else ext=false;}
 int esp_sleep_get_wakeup_cause(){return cause;}void rtc_gpio_pullup_en(int){}void rtc_gpio_pulldown_dis(int){}void rtc_gpio_deinit(int){}
-void catchWake(){wakePressed=true;}void attachInterrupt(int,void(*)(),int){}void detachInterrupt(int){}int digitalPinToInterrupt(int v){return v;}
 int digitalRead(int){return !down;}void digitalWrite(int,int){}void pinMode(int,int){}void analogWrite(int,int duty){pwm=duty;}void ledcDetachPin(int){}
 enum class View {Terrain,Endurance};View view=View::Endurance;
 bool ecoActive=false,hasFix=true,rail=true,tripped=false,lowPower=false,testOwns=false,redraw=false,retryPage=false,manualClear=false,refreshDue=false,splash=false,busy=false;
@@ -56,9 +55,11 @@ void flightCardTick(uint32_t,bool safe,bool force){assert(safe && force && rail)
 std::vector<::badge::FlightRow> logRows;::badge::FlightRow flightBase(uint32_t t,unsigned k){::badge::FlightRow r;r.ms=t;r.kind=k;return r;}
 void flightAdd(::badge::FlightRow r){logRows.push_back(r);}
 void clearComplete(){}void show(uint32_t){assert(!ui.parked && screen.on);++shows;redraw=false;}
-void enduranceStop();void selectView(View v){view=v;enduranceStop();}
+void enduranceStop(const char* reason="view");void selectView(View v){view=v;enduranceStop();}
 int esp_light_sleep_start(){assert(ext && timerMs && ui.parked && !screen.on && touch.asleep && !rail && !Serial1.on && !pwm);
-    ++naps;ticks+=hit?std::min(300u,timerMs):timerMs;cause=hit?ESP_SLEEP_WAKEUP_EXT0:ESP_SLEEP_WAKEUP_TIMER;if(hit)catchWake();return ESP_OK;}
+    if(failStart)return ESP_FAIL;
+    ++naps;ticks+=hit || stray?std::min(300u,timerMs):timerMs;
+    cause=hit?ESP_SLEEP_WAKEUP_EXT0:stray?0:ESP_SLEEP_WAKEUP_TIMER;return ESP_OK;}
 #define badge badge_eco
 #define ridebook ridebook_eco
 #include "../firmware/atlas_pro/src/endurance_device.inc"
@@ -76,14 +77,26 @@ int main(){
     hit=true;lastPower=ticks;assert(enduranceCycle(ticks));
     assert(view==View::Terrain && !ecoActive && rail && Serial1.on && ui.touch && !touch.asleep && !ui.parked && pwm==50 && !ext && !timerMs && boot.count==1);
     assert(logRows.front().flags==1 && logRows.back().flags==5 && logRows.back().station==3 && logRows.back().x>0);
-    // Failed timer setup restores the live map instead of stranding the operator.
+    // A previous button wake is stale after a setup error or a rejected sleep.
     view=View::Endurance;hit=false;reject=true;lastPower=ticks;ecoPolicy.observe(ticks,10,4,0,false);
-    enduranceCycle(ticks);assert(view==View::Terrain && !ecoActive && rail && Serial1.on && !ext && !timerMs && !ui.parked);
+    enduranceCycle(ticks);assert(view==View::Endurance && ecoActive && !rail && !Serial1.on && !ext && !timerMs && ui.parked);
+    assert(ecoSession.failures==1 && ecoSession.lastWake==-1);
+    reject=false;failStart=true;ticks+=500;enduranceCycle(ticks);assert(ecoSession.failures==1); // backoff
+    ticks+=500;enduranceCycle(ticks);assert(ecoSession.failures==2 && !ext && !timerMs && !rail);
+    failStart=false;stray=true;ticks+=2000;enduranceCycle(ticks);
+    assert(ecoSession.otherWakes==1 && ecoActive && !rail && ecoSession.lastWake==0);
+    stray=false;ticks+=4000;lastPower=ticks;enduranceCycle(ticks);
+    assert(ecoActive && !rail && ecoNaps==2 && !ecoSession.streak && ecoSession.lastWake==ESP_SLEEP_WAKEUP_TIMER);
+    down=true;enduranceCycle(ticks);down=false;
+    assert(view==View::Terrain && rail && !ecoActive && ecoSession.elapsed>0);
+    assert(logRows.back().predicted==2 && logRows.back().delay==1);
+    enduranceReport();
     // A cold start owns an awake receiver window. Several real epochs close it. USB resumes ordinary sampling.
     ecoPolicy={};view=View::Endurance;reject=false;trip.inGap=false;unsigned before=naps;lastPower=ticks;
     enduranceCycle(ticks);assert(ecoActive && ecoPolicy.attempt && rail && naps==before);
     for(int i=0;i<8;i++){ticks+=1000;lastPower=ticks;ecoPolicy.observe(ticks,12,4,20,false);enduranceCycle(ticks);}
     assert(!ecoPolicy.attempt && naps>before && !rail && logRows.back().flags==3);
     h752::src=h752::Supply::Usb;assert(!enduranceCycle(ticks) && !ecoActive && rail && Serial1.on && screen.on && !ui.parked && !touch.asleep);
-    puts("Binding: independent ink wake, measured receiver burst, SD flush, BOOT escape, USB handover and failed wake setup passed with simulated peripherals.");
+    assert(ecoSession.elapsed && ecoSession.radio>0 && !ecoSession.failures);
+    puts("Binding: ink wake, receiver burst, SD flush, BOOT, USB and recovery from nap faults passed.");
 }

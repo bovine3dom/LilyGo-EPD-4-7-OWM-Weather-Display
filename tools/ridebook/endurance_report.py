@@ -26,6 +26,10 @@ def report(data):
                              asleep_pct=round(100 * sleep / elapsed, 2) if measured and elapsed >= sleep and elapsed else None,
                              receiver_off_pct=round(100 * (elapsed - gps) / elapsed, 2) if measured and elapsed >= gps and elapsed else None,
                              naps=end.station - start.station, windows=windows, useful=useful, timeouts=misses,
+                             nap_failures=end.predicted_dmps-start.predicted_dmps
+                             if 0 <= start.predicted_dmps <= end.predicted_dmps else None,
+                             other_wakes=end.delay_s-start.delay_s
+                             if 0 <= start.delay_s <= end.delay_s and start.predicted_dmps >= 0 else None,
                              median_first_fix_s=median(first) if first else None,
                              gauge_drop_mAh=capacity[0] - capacity[1] if start.systems == end.systems == 0 and all(0 <= n < 32767 for n in capacity) else None))
         start = end = None

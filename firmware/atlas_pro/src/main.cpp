@@ -116,7 +116,7 @@ ridebook::PickerEnds ends;bool triedEnds=false;uint32_t junctionAt=0,junctionUtc
 bool splash=true,cardVisible=false,manualClear=false,refreshDue=false,retryPage=false;uint32_t cardAt=0,tripDrawAt=0;float fixCorrection=-1;badge::SpeedReading measuredSpeed;
 badge::RefreshBudget refresh;h752::BatteryClock batteryClock;h752::BatteryTime batteryTime;
 bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
-badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop();
+badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop(const char* reason="view");void enduranceReport();
 h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 // Sample map work on the loop core. Keep serial I/O out of the paint path.
 // Microsecond subtraction also works over a timer wrap.
@@ -824,7 +824,10 @@ void checkCard(uint32_t now){
     sdChecked=true;sdAt=now;badge::card::probe();
 }
 void input(uint32_t now){
-    if(boot.sample(digitalRead(0)==LOW,now)){if(view==View::Endurance)selectView(View::Terrain);else sleepNow();return;}
+    if(boot.sample(digitalRead(0)==LOW,now)){
+        if(view==View::Endurance){enduranceStop("boot");selectView(View::Terrain);}else sleepNow();
+        return;
+    }
     if(touchInput(now) || ui.waiting())return;
     if(nav.timeout(now))changedView();
     int command;
@@ -835,7 +838,7 @@ void input(uint32_t now){
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
         case 't':selectView(view==View::Terrain?View::Rail:View::Terrain);break;
         case 'w':if(!testOwns){selectView(nav.lastMap);toggleReplay(now);}break;
-        case 'v':if(!testOwns){storageReport();cadence.report();auto u=ui.timing();
+        case 'v':if(!testOwns){enduranceReport();storageReport();cadence.report();auto u=ui.timing();
             Serial.printf("SDUSE atlas=%u atlas_ms=%u bytes=%u hits=%u log=%u log_ms=%u psram_free=%u psram_largest=%u\n",
                 unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
@@ -843,7 +846,7 @@ void input(uint32_t now){
                 unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;
         case 'c':if(testOwns)break;manualClear=true;cardVisible=false;redraw=true;break;
-        case 'b':trialExport();printNap();exportPower();break;
+        case 'b':trialExport();printNap();enduranceReport();exportPower();break;
         case 'B':if(!testOwns && trace && ready && battery.valid() && !tripped && battery.soc>=30 && bench.phase==badge::Bench::Idle){
             selectView(View::Menu);bench.arm(now);Serial.println("BENCH armed: unplug USB within two minutes; leave menu open");}break;
         case 'x':stopBench();leaveTrial("Test paused. Resume when ready.");break;
