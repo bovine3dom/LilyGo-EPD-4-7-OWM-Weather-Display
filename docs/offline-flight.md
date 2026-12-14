@@ -53,6 +53,16 @@ The low two flag bits give clock (1) or position request (2). Flags 4, 8 and 16 
 The fields `x` and `y` give longitude and latitude in units of 0.0000001 degree.
 Read the bits of `prior` as a binary32 radius in metres. The fields `quality` and `candidates` give the optional miss reason and detail.
 Use type 19 for the exchange and type 1 for the estimator input. Count the measurement once.
+With satellite assistance, flag 128 marks an early fix. Flag 64 marks an independent orbit request.
+Flag 32 marks a final summary. Join both records by request ID.
+For this summary, read the fields in this order:
+
+| Stored fields | Counts or units |
+| --- | --- |
+| `measured_dmps`, `scheduled_dmps` | Broadcast subframes, satellites with valid orbits at reply time |
+| `predicted_dmps`, `course_deg`, `delay_s` | Epochs with two code times, epochs with matching orbits, applied range updates |
+| `spread_m`, `run` | Sky reports, applied terrain updates |
+| `station`, `date` | Longest range vote in µs, lost queue frames |
 
 From field build `7cd9830`, bytes 16–19 of type 2 hold four counts: GP positive, GL positive, GP at least 25 dB-Hz and GL at least 25 dB-Hz. Check bits 0 and 1 of `systems` for current GP and GL reports. Earlier builds store `0xffffffff` in this word. Use [sky_trace.py](../tools/ridebook/sky_trace.py) for the comparison.
 
@@ -324,6 +334,8 @@ The replay uses the dated service available at the start of each interval. A sel
 The model receives the earlier observations and the logged signal counts before the target.
 It uses the portal map for the signal test. The original badge can also use terrain observations and more frequent receiver reports.
 The target stays at the raw phone position, including when it lies off the railway.
+Use target fixes outside the intervals that supplied phone measurements to the badge.
+The reader excludes shared position times and signal windows from the target set.
 Use the reported 68% radius divided by 1.5096 as the horizontal error per axis. The energy score includes this error in both terms.
 
 Compare the groups separately:

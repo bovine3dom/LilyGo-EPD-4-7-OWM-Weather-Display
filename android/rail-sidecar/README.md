@@ -22,10 +22,17 @@ The app runs offline on Android 14 or later.
 Assist listens for the paired badge until you tap **Stop**. The badge switches Bluetooth off between requests.
 Check the Assist notification after a phone restart, an app update or a Bluetooth interruption.
 If Android stopped the service, open Rail Sidecar and tap **Start Assist** again.
-Each request checks the phone GPS cache. An automatic search can use up to 15 seconds of GPS.
-Automatic searches start at least ten minutes apart. On a paired badge with the manual search update,
-**Request GPS fix** can start immediately. It uses up to 45 seconds. Both modes share a limit of 90 seconds
-per rolling hour. The phone keeps this budget across app restarts. Each started 15-second block counts once.
+Each position request checks the phone GPS cache. An automatic position search can use up to 15 seconds of GPS.
+Automatic position searches start at least ten minutes apart.
+**Request GPS fix** can start immediately. It uses up to 45 seconds.
+Both modes share a limit of 90 seconds per rolling hour. Each started 15-second block counts once.
+
+Version 1.9 adds a separate orbit allowance. On an ordinary map, the badge can ask for satellite broadcasts.
+It can use a position search or start a separate search in good reception.
+If the phone hears broadcasts from two GPS satellites in 15 seconds, it can listen for 60 seconds in total.
+The phone sends an early good position while it collects the broadcasts.
+The orbit allowance permits one extra minute per rolling hour. The phone keeps both budgets across app restarts.
+Endurance uses the short requests and the orbits already on the badge.
 
 **Replies** includes clock replies. **GPS starts** counts searches. **Fixes** counts positions sent.
 The time counter measures GPS request duration. After a search the phone releases GPS.
@@ -52,7 +59,9 @@ Lock the screen. Tap **Stop & save** to close the file and keep Assist active.
 Tap **Export** beside the saved file. Keep the corresponding badge logs.
 
 Both modes save the request ID, phone times, reply bytes and Bluetooth write result.
-Only the normal Assist reply goes to the badge. The raw measurements stay on the phone.
+During a search the phone sends GPS L1 code times, range rates, broadcast words and satellite directions to a compatible badge.
+The badge calculates the orbits and tests the measurements on the railway.
+The complete recording stays on the phone until export.
 The [field test](../../docs/phone-assist.md#measure-an-assist-search) explains how to compare the logs.
 
 ## Check the phone before a trip

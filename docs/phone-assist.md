@@ -12,7 +12,7 @@ apply to other service types. Assist uses [location and connected device](https:
 
 ## Measure an Assist search
 
-Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist) in Rail Sidecar 1.8.
+Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist) in Rail Sidecar 1.9.
 Select **Requests only** for acquisition tests. Select **Continuous** for a trip reference.
 The badge gets the same packets in both modes. Continuous tracking can refresh the receiver state and the cache.
 The requests-only recorder registers for raw signals, satellite status and navigation messages inside a real search.
@@ -44,6 +44,8 @@ python3 tools/ridebook/phone_gnss.py /private/rail-test-requests.jsonl.gz --ride
   A search can end before a reply. Use the individual window records to check interruptions.
   With a matching ride, `badge_link` counts deliveries and positions forwarded to the badge estimator.
 - Keep the original trace for replay. The reader marks shared measurements by the phone's elapsed timestamp.
+  With signal frames, the reader marks all phone fixes in the search as shared.
+  A position and a range from one callback can share errors even if the badge received only the range.
   The forecast checks reserve other phone observations as targets. Adjacent fixes can still have correlated errors.
 
 ## Rail Sidecar 1.4 field test
@@ -106,7 +108,8 @@ and a 38 m radius, the [tracker](../tools/field_atlas/tracker.hpp) considers tra
 ### Follow the live evidence
 
 1. [Assist](../android/rail-sidecar/src/org/railbadge/sidecar/Assist.java) requests a GPS provider position.
-   The phone retains satellite measurements for offline analysis during a recording.
+   During a GPS search, the phone also sends the [live signal frames](#collect-orbits-on-the-badge).
+   A recording retains the full receiver data for offline analysis.
 2. The [badge decoder](../firmware/atlas_pro/src/phone_assist.h) checks the measurement age at transmission.
    The extended allowance includes the search duration plus five seconds for the initial cache.
    Delivery adds up to three seconds to this age limit. The live estimator takes observations in increasing time order.
@@ -123,9 +126,71 @@ and a 38 m radius, the [tracker](../tools/field_atlas/tracker.hpp) considers tra
    The [terrain check](../firmware/atlas_pro/src/flash_skyline_device.inc) compares received directions with horizons on exposed track.
    It uses a timed route at least 12 seconds after a fix. Endurance skips the terrain check.
    Both checks update the [same motion and departure probabilities](../tools/ridebook/rail_fusion.hpp).
-5. A phone miss supplies a clock reply. The tunnel and terrain checks continue with badge observations alone.
+5. A phone miss supplies a clock reply. The badge can use received ranges and sky reports during a miss.
 
-The remaining work includes older observations, orbit refresh and live two-satellite range factors.
+### Collect orbits on the badge
+
+The position search and orbit collection have independent budgets.
+The badge requests GPS for a position as before. It also checks for orbit coverage one hour ahead.
+Each [GPS satellite](https://gssc.esa.int/navipedia/index.php/GPS_Navigation_Message) sends its own precise orbit and clock.
+The phone can listen to several satellites at once.
+The badge checks the two hours on each side of the broadcast orbit and clock reference times.
+
+The badge requests collection when fewer than four orbits cover the next hour.
+A missing orbit for a satellite in the previous search also qualifies.
+On an ordinary map, the badge can attach that request to a position search.
+It can also ask separately during a local fix with four signals at 25 dB-Hz or higher.
+The separate probe has a 61-minute interval. Endurance uses the cache and collects any broadcasts during its usual short requests.
+
+Reserve at least 25% badge charge and 20% phone charge for a longer collection.
+The phone checks reception for 15 seconds. Two distinct GPS satellites with parity-checked messages qualify for a longer session.
+The total session limit is 60 seconds. A separate probe uses the orbit allowance even if it ends at 15 seconds.
+An ordinary search keeps its own deadline if the probe fails.
+The phone stores the allowance before it starts GPS. The next collection can start one hour after the reserved minute ends.
+The maximum GPS reservation is 90 seconds for positions plus 60 seconds for orbits per rolling hour.
+
+The [phone](../android/rail-sidecar/src/org/railbadge/sidecar/AssistSignals.java) sends groups of encrypted writes.
+Every write carries the request ID. Each write fits 20 bytes.
+The target byte uses bit 6 for signal frames and bit 5 for collection. The low five bits hold the position target.
+A sync request with both bits, bit 7 and duration 60 starts an independent probe.
+An older phone answers that probe with its clock.
+
+| Frame | Content |
+| --- | --- |
+| `20–22` hex | A [GPS L1 C/A message](https://developer.android.com/reference/android/location/GnssNavigationMessage) in three parts. The badge checks subframe, issue, health and age. |
+| `23–24` | Measurement age, approximate UTC and one row per satellite. Each row has [transmit time](https://developer.android.com/reference/android/location/GnssMeasurement#getReceivedSvTimeNanos()), time offset, uncertainty, C/N₀, range rate and rate uncertainty. |
+| `25–26` | A sky report from all constellations. Count each satellite once. Keep an explicit empty report separate from a missing report. |
+| `27–28` | An early position and clock while collection continues. The final reply can supply a later observation. |
+| `29` | The phone started the longer collection. |
+
+The [badge decoder](../firmware/atlas_pro/src/phone_signals.h) retains matching subframes and complete orbits in PSRAM.
+A controller shutdown or light sleep preserves them. A reset clears them.
+The badge can retry a buffered measurement when the last subframe arrives in the same request.
+The [orbit calculation](../tools/ridebook/phone_orbits.hpp) uses satellite time and Earth rotation.
+It removes one receiver clock error and one drift for each simultaneous group.
+One GPS signal alone gives zero range contrast. Two give one difference. Three give two.
+The calculation also integrates a common height error and the error in the train velocity along the track.
+
+The [rail update](../firmware/atlas_pro/src/phone_fusion.h) uses the current timed route cells, including dwell phases and alternative routes.
+It integrates each range likelihood over each cell. The branch odds receive the same marginal likelihood.
+The receiver uses GPS L1 C/A for ranges. Signals from all systems contribute to tunnel reception and terrain contrasts.
+An explicitly listed satellite with zero strength gives weak evidence of a shadow when other satellites have reception.
+The code reduces the weight of correlated samples. It skips a code epoch near a known phone position.
+A later position can still share errors with earlier updates. Check this dependence with independent observations.
+A time before the active anchor needs a replay of the earlier trajectory.
+
+Run this check on consecutive recordings from a single phone boot:
+
+```sh
+python3 tests/check_phone_orbits.py /private/open.jsonl.gz /private/short.jsonl.gz /private/indoor.jsonl.gz
+```
+
+On 14 December the Java encoder and C++ decoder matched the Python reference on 460 epochs and 2,612 signals.
+The largest difference in computed satellite coordinates and clock correction was below 0.001 m.
+This checks the numerical implementation. It measures satellite coordinates, separate from train position accuracy.
+The European SD replay used simulated codes for a point 10,607 m along a real route.
+The median moved from 7,283 m to 10,409 m. A second check changed the odds between two resident services.
+Check `PHONE signals` and the [type 19 counters](offline-flight.md#use-the-observations) on the physical link.
 Use [short GPS tests](../android/rail-sidecar/README.md#test-short-gps-requests) to record raw data for the [replay](../tools/ridebook/phone_assist.py).
 
 ## Pixel 10a short requests, 14 December 2026
@@ -332,12 +397,11 @@ The replay admits a subframe after six seconds in a window. It combines matching
 The satellite health, orbit age, clock age and week checks apply at the measurement epoch.
 The reader checks the callbacks in receipt order. The [full-line experiment](../android/rail-sidecar/README.md#replay-gps-ranges-from-the-phone-alone) also permits later broadcasts for retrospective analysis.
 
-For live use, collect broadcast data when the phone already has a suitable receiver session.
-Test an occasional longer collection in good sky against the same hourly energy budget.
-Keep the recent orbit and clock data on the phone. The offline terrain horizon and long-range sky forecast serve a different purpose.
+For live use, [keep the recent orbit and clock data on the badge](#collect-orbits-on-the-badge).
+The offline terrain horizon and long-range sky forecast give direction information for the shadow model.
 
 When a full fix is poor or missing, use the [range factor](rail-fusion.md#use-partial-satellite-ranges-as-evidence-for-track-positions).
-The phone can send corrected range differences, satellite coordinates and their uncertainties for one epoch.
+The phone sends measurement times and uncertainties. The badge computes corrected range differences and satellite coordinates.
 For two signals, compare the measured difference with the difference in geometric distances from **each** candidate railway position.
 The common phone clock error cancels. A track almost perpendicular to the difference of the sight lines gives little information.
 Keep all supported peaks. For more signals, fit one receiver clock term to all ranges together.
@@ -439,10 +503,13 @@ It supplied zero additional pairs. The badge usually needed help when reception 
 In contrast, 23 of the 34 short requests included an Android position rated 100 m or better.
 A position from Android can help even when the app has an empty orbit cache.
 
-Try an initial collection when the rider starts Assist outdoors. Collect broadcasts during useful requests.
-Extend to one minute when the cache needs coverage and the first 15 seconds show reception from at least two satellites.
-Check the fit interval and satellite identity for each orbit. Stop early when the desired satellites have complete messages.
-Charge the whole collection to the same rolling GPS budget. Test the live trigger with the screen locked.
+A second test added a minute each hour. It used 60 start phases and kept all ordinary requests.
+The median number of short windows with a usable pair rose from 0 to 3 of 22 in the afternoon.
+It stayed at 0 of 12 in the morning. The 95th percentiles across start phases were 12 and 3.
+The median number of extra pairs during a miss at the 25 m target stayed at zero in both intervals.
+A separate simulation started a probe at a local fix with four strong signals.
+It varied the discovery delay from 0 to 29 seconds. Both intervals gave a median of zero usable pairs.
+An open-sky start remains the most useful field test. Compare the real counters with the indoor trials.
 [Full tracking](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder) costs extra power.
 Measure how often it improves broadcast collection before using it as the default.
 

@@ -85,21 +85,24 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
-**Installed:** `europe-evidence-20261214-2624056`, `h752_europe`, source `262405638458ae7308ddaaa3a34f7fd548e35835`.
-The laptop completed the verified app write on 14 December at about 15:50 UTC.
-The VM image is `~/.cache/lily-field-atlas/endurance-1214/evidence-firmware.bin` (6,311,264 bytes).
-SHA-256: `2692fc88b474196a52289a2297ec00221ee5d0731d7240c6b94f3a487325d2d6`.
-The previous operation was `europe-wide-20261214-7846735`.
+**Installed:** `europe-orbits-20261214-9b8552f`, `h752_europe`, source `9b8552fd5986c0fd1f1724fa22cf86c1d24ec7ba`.
+The laptop completed the verified app write on 14 December at 16:30 UTC.
+The VM image is `~/.cache/lily-field-atlas/endurance-1214/orbit-firmware.bin` (6,330,736 bytes).
+SHA-256: `3b6d742512aa29e0fdf7a597c171d8d1b2adbdd93b8271cc347a1c5cc7601e98`.
+The previous operation was `europe-evidence-20261214-2624056`.
+The RTC and SD map started. At 16:31:14 UTC the phone authenticated with the existing bond.
+The first automatic reply gave the clock and zero signal frames. Check `PHONE signals` with Satellite Assist.
+See [orbit collection](docs/phone-assist.md#collect-orbits-on-the-badge) and [type 19](docs/offline-flight.md#use-the-observations).
 See the [model audit](docs/rail-model-audit.md) for the calibration, remaining limits and next checks.
-The badge restored its RTC, probability band and SD map. USB `w` started the Walensee replay.
+On the previous image the badge restored its RTC, probability band and SD map. USB `w` started the Walensee replay.
 Seven possible services gave two resident route paths. At the first station, the list fell to two services.
 USB `u` showed the same two paths as the map. USB `g` restored the receiver at 15:52:21 UTC.
 The phone authenticated with the existing bond and sent a clock reply at 15:52:27 UTC.
 The badge uses the extended position frame. Check the first broad position on the physical link.
 Type 19 links badge delivery to the phone request ID. The live estimator applies positions in time order.
 
-Use [Rail Sidecar 1.8](android/rail-sidecar/README.md#record-with-assist), source `2d72f15`.
-APK SHA-256: `37f1985d7c7743082dea0a577452850ea0135dc26a2e762dc422b64214a9be8a`.
+Use [Rail Sidecar 1.9](android/rail-sidecar/README.md#record-with-assist), source `9b8552f`.
+APK SHA-256: `8c454c63109bc11ed59d0f1688ccfbbfa0056d57d8edb099efd0f12713e1ad03`.
 The Android 16 emulator used a simulated Bluetooth peer. Both modes recorded and exported with the screen locked during sampling.
 Choose **Requests only** for acquisition timing and **Continuous** for a trip reference.
 See [Assist recording checks](docs/phone-assist.md#measure-an-assist-search).
