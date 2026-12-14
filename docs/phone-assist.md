@@ -222,7 +222,12 @@ The reader counts `orbit_pause_budget`, `orbit_pause_battery` and `orbit_pause_u
 The host replay passed 257 GPS subframes from three Pixel recordings through the Java encoder and the badge decoder.
 All 40 bytes of each message matched the original in the new ride records. The replay matched 2,612 signals in 460 epochs.
 
-With the orbit diagnostics update, use USB `v` to read the current cache. For example,
+In the USB profile build, send `h` to open the Phone screen.
+Send `Y` once to operate **Request GPS fix**. The phone must be paired and Assist must be enabled.
+The request uses the standard phone position and orbit allowances.
+Wait for `PHONE radio off` before changing screens. Send `g` to return to the live rail map.
+
+Use USB `v` to read the current cache. For example,
 `PHONE orbit G07 issue=32 parts=1-3 active_issue=31` means GPS satellite 7 supplied subframes 1 and 3 of issue 32.
 Subframe 2 can complete this set in a later request. Issue 31 still supplies usable orbital parameters.
 An active issue of `-1` means the badge needs a complete, valid orbit for this satellite.

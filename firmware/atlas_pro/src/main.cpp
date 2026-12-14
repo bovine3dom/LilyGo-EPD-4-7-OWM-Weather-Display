@@ -916,6 +916,12 @@ void input(uint32_t now){
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
 #ifdef H752_ATLAS_PROFILE
+        // Exercise the real on-screen request from a connected test bench.
+        // Keep the pairing, consent, charge and rolling phone budgets intact.
+        case 'Y':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&
+                     h752::supply(battery)==h752::Supply::Usb)
+            assist::button({badge::Tap::PhoneFix,assist::panel.edition});
+            break;
         case 'J':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&
                      h752::supply(battery)==h752::Supply::Usb)
             assist::launch(assist::panel.linked?badge::phone::Sync:badge::phone::Pair);
