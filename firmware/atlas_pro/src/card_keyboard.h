@@ -15,11 +15,16 @@ class StationKeys {
     // One degree / 100 per strip. The three adjacent strips cover 350 m
     // even at the edge of a cell. Avoid a full scan for every onward call.
     static constexpr unsigned Strips=18001;
-    MapBuf<uint16_t> strip,link;
+    MapBuf<uint16_t> strip,link,subset;
     MapBuf<uint32_t> offsets;
+    const uint8_t* grid=nullptr;
+    unsigned reachable=0;
     unsigned n=0,base[RideRefs::Tables+1]{};
     char bound[65]{};
-    const uint8_t* row(unsigned k)const{return rows+offsets.get()[k];}
+    unsigned offset(unsigned k)const{return grid?sd::le32(grid+4*k):offsets.get()[k];}
+    unsigned head(unsigned i)const{return grid?sd::le16(grid+6*n+2*i):strip.get()[i];}
+    unsigned nextSite(unsigned j)const{return grid?sd::le16(grid+4*n+2*j):link.get()[j];}
+    const uint8_t* row(unsigned k)const{return rows+offset(k);}
     static bool test(const MapBuf<uint8_t>& b,unsigned k){return b.get()[k/8]&(1<<(k%8));}
     static void set(const MapBuf<uint8_t>& b,unsigned k){b.get()[k/8]|=1<<(k%8);}
     bool decode(RideFiles f){
@@ -49,12 +54,18 @@ class StationKeys {
             base[k+1]=base[k]+len;
         }
         if(base[RideRefs::Tables]!=count)return false;
-        offsets.reset((uint32_t*)ps_calloc(count,sizeof(uint32_t)));
         seen.reset((uint8_t*)ps_malloc((count+7)/8));
         reach.reset((uint8_t*)ps_calloc((count+7)/8,1));
+        if(!seen || !reach)return false;
+        // The build checks every row before it emits these immutable offsets.
+        auto info=baked.p?quickLayer("KIX1",ref):Part{};
+        if(info.p && info.len==6*count+2*Strips){
+            grid=info.p;memcpy(bound,ref.hash,65);n=count;return true;
+        }
+        offsets.reset((uint32_t*)ps_calloc(count,sizeof(uint32_t)));
         strip.reset((uint16_t*)ps_malloc(Strips*sizeof(uint16_t)));
         link.reset((uint16_t*)ps_malloc(count*sizeof(uint16_t)));
-        if(!offsets || !seen || !reach || !strip || !link)return false;
+        if(!offsets || !strip || !link)return false;
         std::fill_n(strip.get(),Strips,None);
         unsigned off=Header;
         for(unsigned k=0;k<count;++k){
@@ -104,8 +115,8 @@ public:
         float dx=(lon(id)-lon(other))*1.1132f*cosf(lat(id)*1.74532925e-7f);
         return dx*dx+dy*dy<=350*350;
     }
-    void clearReach(){if(n)memset(reach.get(),0,(n+7)/8);}
-    void add(unsigned id){if(id<n)set(reach,id);}
+    void clearReach(){subset.reset();reachable=0;if(n)memset(reach.get(),0,(n+7)/8);}
+    void add(unsigned id){if(id<n && !test(reach,id)){subset.reset();set(reach,id);++reachable;}}
     // The operator of the selected train may omit the city, or spell it
     // differently from another operator at the same station. Expand just
     // the directly reachable sites. An alias cannot seed another alias.
@@ -115,8 +126,17 @@ public:
         for(unsigned id=0;id<n;++id)if(test(seen,id) && (lat(id) || lon(id))){
             unsigned y=(lat(id)+9000000)/1000;
             for(unsigned k=y?y-1:0;k<=y+1 && k<Strips;++k)
-                for(unsigned j=strip.get()[k];j!=None;j=link.get()[j])
+                for(unsigned j=head(k);j!=None;j=nextSite(j))
                     if(!test(reach,j) && near(id,j))add(j);
+        }
+        // Keep the full set of possible destinations in directory order.
+        // A one-letter query can then skip all unreachable stations.
+        if(!reachable)return;
+        subset.reset((uint16_t*)ps_malloc(reachable*sizeof(uint16_t)));
+        if(subset){
+            unsigned count=0;
+            for(unsigned id=0;id<n;++id)if(test(reach,id))subset.get()[count++]=id;
+            std::sort(subset.get(),subset.get()+count,[&](unsigned a,unsigned b){return offset(a)<offset(b);});
         }
     }
     template<size_t N> unsigned search(const char* query,bool onward,uint16_t (&out)[N])const{
@@ -134,6 +154,8 @@ public:
                 return count;
             }
         }
+        if(onward && subset && (!candidates.p || candidates.len>2*reachable))
+            candidates={(const uint8_t*)subset.get(),2*reachable};
         memset(seen.get(),0,(n+7)/8);
         unsigned found=0,exact=0,prefix=0;
         auto next=rows+Header;

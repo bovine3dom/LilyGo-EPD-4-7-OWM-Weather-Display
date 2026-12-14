@@ -83,6 +83,31 @@ def keys(packed):
     return struct.pack('<I', len(raw)) + raw + directory + b''.join(postings)
 
 
+def station_grid(packed):
+    """Build the same 0.01-degree search strips and record offsets as StationKeys."""
+    raw = zlib.decompress(packed[4:])
+    count, = struct.unpack_from('<H', raw, 36)
+    strips = [65535]*18001
+    links = [65535]*count
+    offsets = [0]*count
+    pos = 52
+    for _ in range(count):
+        y, x, site, group = struct.unpack_from('<iiHH', raw, pos)
+        if not (-9000000 <= y <= 9000000 and -18000000 <= x <= 18000000 and
+                site < count and group < count and not offsets[site]):
+            raise ValueError('Station record')
+        end = raw.index(0, pos+12, pos+52)
+        if end == pos+12:
+            raise ValueError('Station name')
+        band = (y+9000000)//1000
+        links[site], strips[band] = strips[band], site
+        offsets[site] = pos
+        pos = end+1
+    if pos != len(raw):
+        raise ValueError('Trailing records in station directory')
+    return struct.pack(f'<{count}I{count}H18001H', *offsets, *links, *strips)
+
+
 def wide_map(raw):
     """Reuse the checked ESC1 reader for a small-scale coastline and city layer."""
     from shapely.geometry import LineString
@@ -174,6 +199,7 @@ def build(root):
         output.extend(data)
         print(f'{tag.decode()}: {len(data):,} bytes')
     include(b'KEY1', 'ride-keyboard', keys)
+    include(b'KIX1', 'ride-keyboard', station_grid)
     include(b'SEA1', 'europe-scenery', wide_map)
     return output
 
