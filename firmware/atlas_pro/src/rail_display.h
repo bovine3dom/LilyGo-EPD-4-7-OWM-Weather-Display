@@ -19,11 +19,15 @@ struct MapAxes {
     ridebook::TrackTable otherTracks;
     ridebook::PlatformTracks otherStop;
     ridebook::CrossFix otherFix;
+    float graphCentre=NAN;
     float otherCentre=NAN; // same fraction of the current leg on the second route
     int line=0;
     field::V station{};
     bool onFoot=false;
     field::Pose at(unsigned i,float s,float* reached=nullptr)const{return trace(graph,origin[i],s,reached);}
+    bool same(unsigned i,unsigned j)const{
+        auto a=origin[i],b=origin[j];return a.id==b.id && a.s==b.s && a.dir==b.dir;
+    }
 };
 struct MapEstimate {
 private:
@@ -102,17 +106,48 @@ public:
             unsigned k=d.n;
             axes.origin[k]=c.origin;
             axes.at(k,lo,&lo);axes.at(k,hi,&hi);
-            ridebook::RailFusion::unassisted(d,0,c.speed,c.age,{c.xx,c.xv,c.vv},weight,lo,hi);
+            // Graph edges are storage cuts, not different railways. Translate
+            // the symmetric law and its two physical limits together. Reuse
+            // an earlier origin only with a unique continuation both ways.
+            float centre=0;
+            for(unsigned j=0;j<k;++j){
+                if(j && axes.same(0,j))continue;
+                int sign;
+                if(!g.relative(axes.origin[j],c.origin,centre,sign))continue;
+                axes.origin[k]=axes.origin[j];
+                if(sign<0){float old=lo;lo=-hi;hi=-old;}
+                lo+=centre;hi+=centre;
+                break;
+            }
+            ridebook::RailFusion::unassisted(d,centre,c.speed,c.age,{c.xx,c.xv,c.vv},weight,lo,hi);
             if(!k && d.n)pose=c.mean;
         }
         if(!d.n){axes={};return false;}
-        // Use the conditional median on the most probable edge. A Euclidean
-        // average of two railway positions can land between the tracks.
+        // Use the conditional median on the winning railway. Keep the
+        // alternatives in the distribution, with their own distance axes.
         posterior=&d;
-        auto& path=d.paths[0];auto median=axes.at(0,path.chain);
+        auto primary=[&](unsigned j){return axes.same(0,j);};
+        float weight=0;
+        for(unsigned j=0;j<d.n;++j)if(primary(j))weight+=d.paths[j].mass;
+        float centre=axes.graphCentre=d.medianOf(primary,weight);
+        auto median=axes.at(0,centre);
         pose.p=median.p;pose.d=median.d;pose.edge=median.edge;
-        train.nearby=d.nearby(path.chain);train.positionSpread=d.spread(path.chain);
-        train.trackProbability=path.mass/d.total;
+        float nearby=0,variance=0;
+        for(unsigned j=0;j<d.n;++j){
+            auto& p=d.paths[j];
+            if(primary(j)){
+                nearby+=p.mass*(p.below(centre+25,true)-p.below(centre-25));
+                variance+=p.mass*p.secondMoment(centre);
+            }else{
+                auto branch=axes.at(j,0);
+                auto delta=median.p-branch.p;
+                float along=field::dot(delta,branch.d);
+                float across=delta.x*branch.d.y-delta.y*branch.d.x;
+                variance+=p.mass*(p.secondMoment(along)+across*across);
+            }
+        }
+        train.nearby=nearby/d.total;train.positionSpread=sqrtf(variance/d.total);
+        train.trackProbability=weight/d.total;
         // GGA can continue to locate a moving train after Doppler drops out.
         speedKnown=pose.state==field::Coasting || (pose.state==field::Tracked && pose.v>0);
         source=pose.state==field::Stale?"held":name;

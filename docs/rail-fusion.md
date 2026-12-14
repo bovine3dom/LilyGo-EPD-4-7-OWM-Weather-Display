@@ -101,6 +101,8 @@ The chart has one row for each distance axis. The path list gives the probabilit
 Tap the list for more paths. The [Giswil screen](../examples/field-atlas/switzerland/position-giswil.png) shows two departure phases for one service.
 
 The badge adds the probabilities of the running and waiting phases on the same axis.
+It also adds local graph components on the same continuous railway. It traces up to eight links from each origin and stops at switches.
+The marker uses the median of the combined components on the selected railway.
 Parallel tracks have separate rows with a common scale. The badge projects each local track origin onto the marker heading.
 It then measures distance along that track. For two scheduled routes, the centre tick marks the same fraction of the leg between calls.
 At a station, the profile shows the total stop probability along the route. The map divides this probability between the possible platform tracks.

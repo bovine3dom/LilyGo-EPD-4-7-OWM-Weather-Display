@@ -274,6 +274,32 @@ public:
         out={{c.id,c.dir,float(c.s)},pose,age,h.v,h.cost,h.p00,h.p01,h.p11,float(c.walked)};
         return true;
     }
+    // Express b on a's distance axis. Walk only across degree-two nodes:
+    // nearby parallel rails and the far side of a switch have their own axes.
+    bool relative(Axis a,Axis b,float& zero,int& sign)const{
+        if(a.id==b.id){
+            zero=(b.s-a.s)*a.dir;sign=b.dir*a.dir;return true;
+        }
+        auto start=g.edge(a.id);
+        for(int side:{1,-1}){
+            int dir=a.dir*side,edge=a.id,node=dir>0?start.b:start.a;
+            float distance=dir>0?length(start)-a.s:a.s;
+            // Keep the search local even on long, unbranched curves.
+            for(int hop=0;hop<8 && distance<=250;++hop){
+                int next=-1,count=0;
+                g.incident(node,[&](int i){if(i!=edge){next=i;++count;}});
+                if(count!=1 || next==a.id || (railMode && g.onRoute(edge)!=g.onRoute(next)))break;
+                auto segment=g.edge(next);
+                dir=segment.a==node?1:-1;
+                if(next==b.id){
+                    zero=side*(distance+(dir>0?b.s:length(segment)-b.s));
+                    sign=side*dir*b.dir;return true;
+                }
+                edge=next;node=dir>0?segment.b:segment.a;distance+=length(segment);
+            }
+        }
+        return false;
+    }
     Pose trace(Axis a,float offset,float* reached=nullptr,TraceSpan* span=nullptr)const{
         Cursor c{last.t,a.id,offset<0?-a.dir:a.dir,a.s};
         if(span){span->room=0;span->sign=offset<0?-1:1;}

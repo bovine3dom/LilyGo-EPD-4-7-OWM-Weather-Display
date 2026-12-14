@@ -100,6 +100,9 @@ public:
         if(!count || dirty || !tracker.component(t,i,out,limit))return false;
         out.mean=rails.chart(out.mean);return true;
     }
+    bool relative(field::Axis a,field::Axis b,float& zero,int& sign)const{
+        return tracker.relative(a,b,zero,sign);
+    }
     field::Pose trace(field::Axis a,float s,float* reached)const{
         return rails.chart(tracker.trace(a,s,reached));
     }

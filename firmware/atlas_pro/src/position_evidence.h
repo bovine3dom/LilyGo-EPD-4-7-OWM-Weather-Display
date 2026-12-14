@@ -39,7 +39,7 @@ struct PositionEvidence {
             // Each graph branch measures displacement from its own prediction.
             // Put zero under the marker. Project the branch's origin onto
             // the marker heading, then measure travel along that railway.
-            centre=d.paths[0].chain;dir=1;
+            centre=std::isfinite(axes->graphCentre)?axes->graphCentre:d.paths[0].chain;dir=1;
             auto main=axes->at(0,centre);
             axis[0]={centre,1};
             for(unsigned k=1;k<profiles.count;++k){

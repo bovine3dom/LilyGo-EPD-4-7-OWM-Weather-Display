@@ -98,20 +98,31 @@ struct PositionDensity {
         for(unsigned i=0;i<n;++i)for(float s:paths[i].x)top=std::max(top,density(s,width));
         return top;
     }
-    float median()const{
-        if(!n)return NAN;
-        if(n==1)return paths[0].chain;
-        float a=paths[0].low,b=paths[0].high;
-        for(unsigned j=1;j<n;++j){a=std::min(a,paths[j].low);b=std::max(b,paths[j].high);}
+    template<class Include> float medianOf(Include include,float weight)const{
+        if(!(weight>0))return NAN;
+        float a=INFINITY,b=-INFINITY;
+        unsigned count=0,last=0;
+        for(unsigned j=0;j<n;++j)if(include(j)){
+            a=std::min(a,paths[j].low);b=std::max(b,paths[j].high);
+            last=j;++count;
+        }
+        if(!count)return NAN;
+        if(count==1)return paths[last].chain;
+        auto left=[&](float s){
+            float sum=0;
+            for(unsigned j=0;j<n;++j)if(include(j))sum+=paths[j].mass*paths[j].below(s,true);
+            return sum/weight;
+        };
         // Lower median: on an exact tie choose a supported endpoint, never
         // the midpoint of an empty stretch of track.
         for(int k=0;k<32;++k){
             float s=.5f*(a+b);
             if(s==a || s==b)break;
-            if(below(s,true)<.5f)a=s;else b=s;
+            if(left(s)<.5f)a=s;else b=s;
         }
-        return below(a,true)>=.5f?a:b;
+        return left(a)>=.5f?a:b;
     }
+    float median()const{return medianOf([](unsigned){return true;},total);}
     // Include both edges: a train at a platform can have a point mass.
     float nearby(float centre)const{
         if(partial || !(total>0) || !std::isfinite(centre))return NAN;

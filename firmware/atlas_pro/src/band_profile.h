@@ -13,12 +13,8 @@ struct BandProfiles {
     BandProfiles(const ridebook::PositionDensity& d,const MapAxes* axes){
         if(!axes || !axes->trace)return;
         for(unsigned j=1;j<d.n;++j){
-            auto a=axes->origin[j];
             unsigned k=0;
-            for(;k<count;++k){
-                auto b=axes->origin[first[k]];
-                if(a.id==b.id && a.s==b.s && a.dir==b.dir)break;
-            }
+            while(k<count && !axes->same(j,first[k]))++k;
             if(k==count)first[count++]=j;
             group[j]=k;
         }

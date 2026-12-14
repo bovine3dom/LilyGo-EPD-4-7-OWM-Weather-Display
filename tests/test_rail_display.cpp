@@ -63,6 +63,40 @@ struct Network {
         for(int i=0;i<4;++i)if(edge(i).a==n || edge(i).b==n)f(i);
     }
 };
+struct Junction: Network {
+    field::Edge edge(int i)const{return i==4?field::Edge{1,4,0}:Network::edge(i);}
+    template<class F> void incident(int n,F f)const{
+        Network::incident(n,f);if(n==1 || n==4)f(4);
+    }
+};
+static void edges(){
+    Network g;field::Tracker<Network,true> filter(g);
+    field::Axis a{0,1,397},b{1,-1,2};
+    float offset;int sign;
+    assert(filter.relative(a,b,offset,sign) && offset==5 && sign==-1);
+    for(float delta:{-8.f,-2.f,0.f,7.f}){
+        auto one=filter.trace(a,offset+delta*sign),two=filter.trace(b,delta);
+        assert(field::norm(one.p-two.p)<.001f);
+    }
+    assert(filter.relative(b,a,offset,sign) && offset==5 && sign==-1);
+    assert(!filter.relative(a,{2,1,397},offset,sign));
+    Junction fork;field::Tracker<Junction,true> branched(fork);
+    assert(!branched.relative(a,b,offset,sign));
+
+    filter.update({1,{397,0},{20,0},3});
+    MapEstimate e;ridebook::PositionDensity law;
+    assert(e.network(law,filter,1,"track") && law.n==4);
+    BandProfiles profiles(law,&e.axes);
+    assert(profiles.count==2 && profiles.lane(0)==profiles.lane(1) && profiles.lane(2)!=profiles.lane(0));
+    // Both endpoints are now on a common axis. The median is between the
+    // component centres, with the parallel line still present in the law.
+    assert(e.pose.p.x>397 && e.pose.p.x<400 && e.train.trackProbability>.9f && !e.hollow());
+    assert(fabsf(profiles.mass(law,0,-100,e.axes.graphCentre)-.5f*e.train.trackProbability)<.00001f);
+    for(unsigned i=0;i<law.n;++i){
+        field::Component c;assert(filter.component(1,i,c));
+        assert(field::norm(e.axes.at(i,law.paths[i].chain).p-c.mean.p)<.001f);
+    }
+}
 static void unscheduled(){
     Network g;field::Tracker<Network,true> filter(g);
     MapEstimate e;ridebook::PositionDensity law;
@@ -145,7 +179,7 @@ static void unscheduled(){
     assert(job.step() && !(job.row.flags&16));
     assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,noTimetable,&foot.axes)==2);
 }
-int main(){unscheduled();confidenceInk();World w;w.fix(1000,2500,10000,18);assert(!w.ink(1000).visible());
+int main(){edges();unscheduled();confidenceInk();World w;w.fix(1000,2500,10000,18);assert(!w.ink(1000).visible());
     w.fix(2000,2500,2,18,true);float last=2500;
     for(int i=1;i<=5;++i){w.fix(2000+i*1000,2500+i*19,70+i*7,18);auto r=w.ink(w.t);assert(r.visible() && r.pose.p.y==0 && r.pose.p.x>last+10);last=r.pose.p.x;}
     auto t=w.t;w.fix(t+1000,last+68,300,18);auto lake=w.ink(w.t);assert(lake.visible() && lake.pose.p.y==0 && lake.pose.p.x>last+20 && lake.pose.p.x<last+68);
