@@ -15,6 +15,8 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
     Index dir;
     unsigned start=Count,end=Count,found=0;uint16_t hits[Capacity]{};
     char text[24]{};bool error=false,pending=false;
+    bool standalone=false;
+    int clockZone=-1;const char* zoneLabel="UTC";
     Relation relation=Relation::Here;unsigned delay=0;
     void chooseDelay(unsigned i){if(i<ridebook::DelayBand::Count)delay=i;}
     uint32_t observed=0;
@@ -27,7 +29,7 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
         text[0]=0;error=false;end=Count;found=0;pending=true;
     }
     void open(View v){
-        text[0]=0;error=pending=false;
+        text[0]=0;error=pending=standalone=false;
         if(v==View::Board){start=Count;observed=0;}
         if(v==View::Alight || v==View::Board){end=Count;filter(v);}
         if(v==View::SetClock){
@@ -36,6 +38,15 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
             while(month<12 && std::strncmp(date,"JanFebMarAprMayJunJulAugSepOctNovDec"+3*(month-1),3))++month;
             std::snprintf(text,sizeof(text),"%c%c%02u%.4s",date[4]==' '?'0':date[4],date[5],month,date+7);
         }
+    }
+    void settingsClock(const WorldZones& zones,int id,int64_t utc){
+        open(View::SetClock);standalone=true;
+        clockZone=zones.offset(id,utc)==WorldZones::Unknown?-1:id;
+        zoneLabel=clockZone<0?"UTC":zones.name(id);
+        if(utc<1577836800 || utc>INT32_MAX)return;
+        auto t=utc+60*(clockZone<0?0:zones.offset(id,utc));auto date=ridebook::civil(t/86400);
+        std::snprintf(text,sizeof(text),"%02u%02u%04u%02u%02u",unsigned(date.d)%32,unsigned(date.m)%13,
+            unsigned(date.y)%10000,unsigned(t/3600%24),unsigned(t/60%60));
     }
     void edit(View v,const uint8_t* keys,unsigned count){
         bool clock=v==View::SetClock;size_t n=std::strlen(text);error=false;
@@ -53,19 +64,20 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
         return dir.zoneId(start,zones);
     }
     uint32_t clockUTC(const WorldZones& zones)const{
-        if(std::strlen(text)!=12 || start>=Count)return 0;
+        if(std::strlen(text)!=12 || (!standalone && start>=Count))return 0;
         auto pair=[&](unsigned i){return (text[i]-'0')*10+text[i+1]-'0';};
         int y=100*pair(4)+pair(6),m=pair(2),d=pair(0),h=pair(8),minute=pair(10);
         if(y<2020 || y>2037 || m<1 || m>12 || d<1 || d>31 || h>=24 || minute>=60)return 0;
         int days=ridebook::ordinal(y,m,d);if(ridebook::civil(days).d!=d)return 0;
-        int id=zoneId(zones);int64_t wall=int64_t(days)*86400+h*3600+minute*60;
+        int id=standalone?clockZone:zoneId(zones);int64_t wall=int64_t(days)*86400+h*3600+minute*60;
+        if(standalone && id<0)return uint32_t(wall);
         int offset=zones.offset(id,wall);if(offset==WorldZones::Unknown)return 0;
         int64_t utc=wall-60*offset;
         return zones.offset(id,utc)==offset?uint32_t(utc):0;
     }
     template<class Ink> void paint(Ink& c,View view,unsigned first)const{
         bool clock=view==View::SetClock,runs=view==View::Departures,to=view==View::Alight;
-        header(c,clock?"Set local time":runs?(relation==Relation::Next?"Arrivals":"Departures"):to?"Get off at":"Which station?");
+        header(c,clock?(standalone?"Date & time":"Set local time"):runs?(relation==Relation::Next?"Arrivals":"Departures"):to?"Get off at":"Which station?");
         if(view==View::Board)for(unsigned j=0;j<3;++j){
             auto r=relationRect(j);outline(c,r,unsigned(relation)==j?5:1);
             // Direction of travel runs from left to right. The dot is the named station.
@@ -89,7 +101,7 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
             }
         }
         if(clock){
-            c.text(32,140,24,dir.name(start));c.text(32,204,16,"DAY / MONTH / YEAR        TIME NOW");
+            c.text(32,140,24,standalone?zoneLabel:dir.name(start));c.text(32,204,16,"DAY / MONTH / YEAR        TIME NOW");
             char mask[]="__/__/____  __:__";unsigned k=0;
             for(char& ch:mask)if(ch=='_' && text[k])ch=text[k++];
             c.text(32,243,32,mask);

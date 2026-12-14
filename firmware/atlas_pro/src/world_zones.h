@@ -86,6 +86,10 @@ public:
         if(unsigned(id)>=zones.n/4)return "";
         unsigned off=word(zones.p+4*id+2);return off<names.n?(const char*)(names.p+off):"";
     }
+    int find(const char* label)const{
+        if(label && *label)for(unsigned i=0;i<zones.n/4;++i)if(!std::strcmp(label,name(i)))return int(i);
+        return -1;
+    }
     static constexpr int Unknown=2000;
     int offset(int id,int64_t utc)const{
         if(unsigned(id)>=zones.n/4 || !limit.p || utc<dword(limit.p) || utc>=dword(limit.p+4))return Unknown;

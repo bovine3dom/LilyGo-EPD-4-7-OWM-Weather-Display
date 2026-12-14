@@ -45,16 +45,20 @@ template<class C> void foot(C& c,const char* first,const char* second){
     c.box(32,846,476,2);c.text(32,866,24,first);c.text(32,912,16,second);
 }
 template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=false){
+    bool settings=focus>=Choice::Phone;
+    if(settings)header(c,"Settings");else{
     header(c,"Main menu",false);outline(c,Less,focus==Choice::Dim?5:2);outline(c,More,focus==Choice::Bright?5:2);
     c.text(337,46,32,"-");c.text(471,46,32,"+");
     // A small sun and three level bars. Controls stay in the header across changes.
     c.box(405,45,12,12);c.box(409,37,4,5);c.box(409,60,4,5);c.box(397,49,5,4);c.box(420,49,5,4);
     for(unsigned i=0;i<3;++i){HitRect r{390+int(i)*15,72,11,7};if(i<light)c.box(r.x,r.y,r.w,r.h);else outline(c,r,1);}
     c.text(32,122,16,"MAPS");c.text(32,379,16,"RIDE");c.text(32,638,16,"TOOLS");
+    }
     const char* names[]={"Zoom map","Overview map","Terrain map","Endurance map","Trip details","Matching trains","Saved rides","Reset trip",
-                         "GPS replay","Battery test","Sources","Power off","Position evidence"};
-    static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Dim));
-    for(unsigned i=0;i<unsigned(Choice::Dim);++i){
+                         "Position evidence","Settings","Power off","","","Bluetooth","Date & time","Walensee replay","Battery test","Sources"};
+    static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Count));
+    unsigned end=unsigned(settings?Choice::Count:Choice::Dim);
+    for(unsigned i=settings?unsigned(Choice::Phone):0;i<end;++i){
         auto r=menuRow(i);int cy=r.y+r.h/2;if(i==unsigned(focus)){
             outline(c,r);
             for(int j=0;j<9;++j)c.box(48+j,cy-9+j,1,18-2*j);
@@ -62,7 +66,7 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
         c.text(82,cy-12,24,names[i]);
         if(i==unsigned(Choice::Replay)){outline(c,{438,cy-12,46,24});c.box(replay?463:442,cy-8,17,16);}
     }
-    for(int i=-24;i<=24;++i){int w=1+int(10*expf(-.009f*i*i));c.box(459+i,884-w,1,2*w+1);}
+    if(!settings)for(int i=-24;i<=24;++i){int w=1+int(10*expf(-.009f*i*i));c.box(459+i,700-w,1,2*w+1);}
     c.text(32,924,16,"Tap S3: next    Hold S3: open    BOOT: sleep");
 }
 enum class OffPage {Battery,Usb,Unknown,SaveError,SwitchError};

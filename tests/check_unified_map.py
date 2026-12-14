@@ -70,6 +70,7 @@ def run(tmp,edition=None):
     test('choice','test_rail_identify.cpp',[])
     test('heights','test_rail_height.cpp',[APP/'heights.bin',APP/'travel.bin'])
     test('replay','test_gps_replay.cpp',[APP/'replay.bin',APP/'year.bin',APP/'places.bin',APP/'travel.bin',APP/'speeds.bin'])
+    test('pcf-clock','test_pcf_clock.cpp',[])
     test('feedback','test_page_feedback.cpp',[tmp])
     test('menu','test_rail_menu.cpp',[APP/'book.bin',tmp,APP/'travel.bin',APP/'year.bin'])
 

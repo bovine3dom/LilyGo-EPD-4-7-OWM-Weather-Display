@@ -18,7 +18,7 @@ struct HitPage {
     }
     HitRect border(Target t)const{
         switch(t.tap){
-        case Tap::Row: return t.i<unsigned(Choice::Dim)?menuRow(t.i):HitRect{};
+        case Tap::Row: return menuRow(t.i);
         case Tap::Train:return trainRow(t.i);
         case Tap::Density:return DensityButton;case Tap::Paths:return PathList;
         case Tap::Find:case Tap::Any:return Find;
@@ -38,7 +38,7 @@ struct HitPage {
     }
     Target button(bool hold)const{
         if(testing)return {Tap::TestStop};
-        if(view==View::Menu){auto i=hold?unsigned(focus):(unsigned(focus)+1)%unsigned(Choice::Count);
+        if(menuView(view)){auto i=unsigned(hold?focus:nextChoice(view,focus));
             return i==unsigned(Choice::Dim)?Target{Tap::Dim}:i==unsigned(Choice::Bright)?Target{Tap::Bright}:Target{Tap::Row,i};}
         if(view==View::Evidence && hold)return {Tap::Density};
         if(view==View::Trains && rows){auto i=(sheet+!hold)%rows;return i/5==(sheet%rows)/5?Target{Tap::Train,i}:Target{Tap::Page,i};}

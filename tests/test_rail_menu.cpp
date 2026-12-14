@@ -37,10 +37,14 @@ static void touchAndLight(){
     Navigation nav;
     for(View map:{View::Overview,View::Rail,View::Terrain,View::Endurance}){
         nav.enter(map);nav.home();assert(nav.view==View::Menu);nav.home();assert(nav.view==map);
-        nav.enter(View::Confirm);nav.home();assert(nav.view==View::Menu);nav.home();assert(nav.view==map);
+        for(auto page:{View::Confirm,View::Settings,View::Evidence,View::Phone,View::SetClock,View::Board,View::Trains,View::Trip}){
+            nav.enter(page);nav.home();assert(nav.view==map);
+        }
     }
     for(unsigned i=0;i<unsigned(Choice::Dim);++i){auto r=menuRow(i);auto t=hit(View::Menu,86,r.y+28,0,0);
         assert(t.tap==Tap::Row && t.i==i);}
+    for(unsigned i=unsigned(Choice::Phone);i<unsigned(Choice::Count);++i){auto r=menuRow(i);
+        auto t=hit(View::Settings,86,r.y+28,0,0);assert(t.tap==Tap::Row && t.i==i);}
     assert(hit(View::Menu,344,60,0,0).tap==Tap::Dim && hit(View::Menu,480,60,0,0).tap==Tap::Bright);
     assert(hit(View::Menu,400,60,0,0).tap==Tap::None && hit(View::Menu,400,955,0,0).tap==Tap::None);
     assert(hit(View::Confirm,500,700,0,0).tap==Tap::Save && hit(View::Confirm,40,695,0,0).tap==Tap::Keep);
@@ -66,12 +70,14 @@ static void touchAndLight(){
 }
 static void buttons(){touchAndLight();
     Navigation n;
-    for(View v:{View::Rail,View::Overview,View::Terrain,View::Trip,View::Sources,View::Power}){
+    for(View v:{View::Rail,View::Overview,View::Terrain,View::Trip,View::Power}){
         n.enter(v);assert(n.release(120,100)==Act::None && n.view==View::Menu);
     }
     n.enter(View::Menu);n.focus=Choice::Rail;
     for(unsigned i=0;i<unsigned(Choice::Count);++i){
-        Choice choice=Choice(i);assert(n.focus==choice);
+        Choice choice=Choice(i);
+        if(choice==Choice::Phone){assert(n.focus==Choice::Rail);n.enter(View::Settings);}
+        assert(n.focus==choice);
         auto select=n;auto a=select.release(700,3000);
         if(choice==Choice::Endurance){assert(a==Act::None && select.view==View::Endurance && mapView(select.view));select.home();assert(select.focus==Choice::Endurance);select.home();assert(select.view==View::Endurance);}
         if(choice==Choice::Replay){assert(a==Act::ToggleReplay && select.view==select.lastMap);
@@ -106,7 +112,7 @@ static void buttons(){touchAndLight();
         }
         n.release(100,3000);
     }
-    assert(n.focus==Choice::Rail);
+    assert(n.focus==Choice::Phone);
     n.enter(View::History);n.release(100,10);assert(n.sheet==1 && n.view==View::History);
     n.release(800,1000);assert(n.view==View::Menu && n.focus==Choice::History);
     n.enter(View::Trip);n.release(800,3000);assert(n.sheet==1 && n.view==View::Trip);
@@ -184,6 +190,9 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
     type(View::Board,"luzern");assert(s.found);s.start=s.hits[0];assert(!strcmp(s.dir.name(s.start),"Luzern"));
     s.open(View::SetClock);s.text[0]=0;type(View::SetClock,"121220261506");s.paint(c,View::SetClock,0);c.save(folder,"local-time");
     s.error=true;s.paint(c,View::SetClock,0);
+    WorldZones empty;s.settingsClock(empty,-1,1797251400);
+    assert(s.standalone && s.clockUTC(empty)==1797251400);
+    s.paint(c,View::SetClock,0);assert(c.says("UTC"));c.save(folder,"date-time");
     constexpr uint32_t dep=1797084360;
     s.dir.scan(annual.data(),annual.size(),s.start,boarding::Count,dep);
     s.open(View::Alight);type(View::Alight,"int");s.paint(c,View::Alight,0);c.save(folder,"alight");
@@ -457,9 +466,10 @@ int main(int argc,char** argv){
 #endif
     for(unsigned n=0;n<unsigned(Choice::Count);++n)for(unsigned light=0;light<4;++light)drawMenu(c,Choice(n),light);
     drawMenu(c,Choice::Evidence);assert(c.says("Position evidence"));c.save(folder,"position-menu");
-    drawMenu(c,Choice::Replay,1,true);assert(c.says("GPS replay"));c.save(folder,"gps-replay-menu");
+    drawMenu(c,Choice::Replay,1,true);assert(c.says("Walensee replay"));c.save(folder,"gps-replay-menu");
     drawMenu(c,Choice::Endurance);assert(c.says("Endurance map"));c.save(folder,"endurance-menu");
-    drawMenu(c,Choice::BatteryTest);assert(c.says("Battery test"));c.save(folder,"main-menu");
+    drawMenu(c,Choice::BatteryTest);assert(c.says("Battery test"));c.save(folder,"settings");
+    drawMenu(c,Choice::Settings);assert(c.says("Settings"));c.save(folder,"main-menu");
     trial::Result result;trial::SleepResult sleep;
     drawTrial(c,result,sleep,0,true,"Ready on battery.");c.save(folder,"battery-test");
     drawTrial(c,result,sleep,1,false,"Unplug USB to start a battery test.");assert(!c.says("Full: ~2 h 10"));

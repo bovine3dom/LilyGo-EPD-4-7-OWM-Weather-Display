@@ -6,9 +6,13 @@
 namespace badge {
 struct HitRect {int x,y,w,h;bool hit(int a,int b)const{return a>=x && a<x+w && b>=y && b<y+h;}};
 inline constexpr HitRect Less{316,32,58,60},More{450,32,58,60},Back{446,32,62,60},Keep{32,673,216,70},SaveButton{268,673,240,70};
-inline constexpr int RowY[]={145,201,257,313,404,460,516,572,658,704,750,796,854};
-static_assert(sizeof(RowY)/sizeof(*RowY)==unsigned(Choice::Dim));
-inline HitRect menuRow(unsigned i){return {30,RowY[i],480,i==unsigned(Choice::Evidence)?60:i<unsigned(Choice::Replay)?56:46};}
+inline HitRect menuRow(unsigned i){
+    constexpr int y[]={145,201,257,313,404,460,516,572,664,744,824};
+    static_assert(sizeof(y)/sizeof(*y)==unsigned(Choice::Dim));
+    if(i<unsigned(Choice::Dim))return {30,y[i],480,i<unsigned(Choice::Evidence)?56:72};
+    if(i>=unsigned(Choice::Phone) && i<unsigned(Choice::Count))return {30,152+int(i-unsigned(Choice::Phone))*104,480,88};
+    return {};
+}
 inline constexpr HitRect DensityButton{32,852,476,70},PathList{32,314,476,164};
 inline constexpr HitRect Locate{474,6,60,60},Spinner{6,36,20,20};
 inline HitRect trainRow(unsigned i){return {30,180+int(i%5)*120,480,88};}
@@ -39,6 +43,8 @@ inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoR
         for(unsigned i=0;i<unsigned(Choice::Dim);++i)if(menuRow(i).hit(x,y))return {Tap::Row,i};
         return {};
     }
+    if(v==View::Settings)for(unsigned i=unsigned(Choice::Phone);i<unsigned(Choice::Count);++i)
+        if(menuRow(i).hit(x,y))return {Tap::Row,i};
     if(v==View::BatteryTest){
         if(Keep.hit(x,y))return {Tap::TestAwake};
         if(SaveButton.hit(x,y))return {Tap::TestSleep};
