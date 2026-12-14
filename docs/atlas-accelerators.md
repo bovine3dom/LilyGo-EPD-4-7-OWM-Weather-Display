@@ -129,20 +129,26 @@ image shows direct ink. The right image shows the rotated bitmap.
 
 Elevation: [Mapterhorn and its data providers](../examples/field-atlas/europe/mapterhorn-credits.txt).
 
-The four-level trial inside the specified bounds gave identical final
-framebuffers for all 20 views.
-Each row covers four successive rotations with a short pan between views.
-The byte count includes the full map with contours, water, rails and labels.
+The regional trial and the complete European file gave identical final
+framebuffers to the original for all 20 views. Each row covers four
+successive rotations with a short pan between views. The byte count
+includes the full map with contours, water, rails and labels. The larger
+directory needs up to three additional sectors in these views.
 
-| m/pixel | Original bytes | H3-ordered ink bytes |
-| ---: | ---: | ---: |
-| 1.6 | 55,345 | 49,803 |
-| 6 | 101,684 | 88,116 |
-| 12 | 139,929 | 113,123 |
-| 40 | 524,761 | 420,495 |
-| 57 | 1,105,319 | 940,926 |
+| m/pixel | Original bytes | Regional trial bytes | Europe trial bytes |
+| ---: | ---: | ---: | ---: |
+| 1.6 | 55,345 | 49,803 | 49,803 |
+| 6 | 101,684 | 88,116 | 88,628 |
+| 12 | 139,929 | 113,123 | 113,635 |
+| 40 | 524,761 | 420,495 | 421,519 |
+| 57 | 1,105,319 | 940,926 | 942,462 |
 
 ## Firmware trial
+
+With the edition 19 flash index, the release image used 5,793,824 bytes.
+The profile image used 5,800,176 bytes. Both passed the partition checks.
+The complete European replay also passed. All saved screen previews
+matched the original build.
 
 Use the [LZ4 1.10.0 archive](https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0).
 The preparation tool checks the source hash and keeps the licence with the source.
