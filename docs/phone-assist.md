@@ -1,6 +1,15 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Short GPS requests from the badge
 
+## Assist on long journeys
+
+Rail Sidecar 1.5 keeps the filtered scan active until the rider stops Assist.
+GPS and Bluetooth connections still have separate deadlines for each request.
+The phone keeps the rolling GPS budget across midnight. The separate recording test still ends after 72 samples.
+Android can stop the service. Check the notification after a restart or an update.
+The [Android service time limits](https://developer.android.com/develop/background-work/services/fgs/timeout)
+apply to other service types. Assist uses [location and connected device](https://developer.android.com/develop/background-work/services/fgs/service-types).
+
 ## Rail Sidecar 1.4 field test
 
 [Pair the badge and start Assist](../android/rail-sidecar/README.md#pair-a-badge).

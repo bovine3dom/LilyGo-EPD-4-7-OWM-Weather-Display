@@ -51,6 +51,21 @@ public final class AssistProbe {
         assert new AssistPacket.Budget(manual, 3615999, full).duration == 0;
         assert new AssistPacket.Budget(manual, 3616000, full).duration == 15000;
         assert new AssistPacket.Budget(manual, 3660000, full).duration == 45000;
+        // One session across midnight, starting after 30 days of phone uptime.
+        // Keep the hourly budget at both former expiry and the end of a long trip.
+        long begin = 30L * 24 * 3600000;
+        Arrays.fill(times, -1);
+        for (int i = 0; i <= 30 * 6; ++i) {
+            long t = begin + i * 600000L;
+            AssistPacket.Budget plan = new AssistPacket.Budget(p, t, times);
+            // At exactly one hour the first reservation has 15 s left.
+            if (i % 7 == 6) {
+                assert plan.duration == 0 && plan.retryMs == 15000;
+            } else {
+                assert plan.duration == 15000 && plan.retryMs == 0;
+                times = plan.book(plan.duration);
+            }
+        }
         System.out.println("Request, reply, age, physical bounds and rolling GPS budget passed.");
     }
 }

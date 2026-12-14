@@ -12,14 +12,16 @@ The app runs offline on Android 14 or later.
 4. Choose **Rail S3**. Compare the six digits. If they match, tap **Match** on the badge and confirm on the phone.
 5. Check for **Clock synced** on the badge. The first exchange sends the time and time zone.
 
-## Start a travel day
+## Start Assist
 
 1. Tap **Start Assist** on the phone. Allow precise location while you use the app.
 2. To check the link, tap **Sync clock** on the badge. Check the reply count on the phone.
 3. To test reception, tap **Request GPS fix** on the badge. Use a place with a view of the sky.
 4. Return to the map. You can lock the phone. The notification has a **Stop** button.
 
-Assist listens for the paired badge for up to 12 hours. The badge switches Bluetooth off between requests.
+Assist 1.5 listens for the paired badge until you tap **Stop**. The badge switches Bluetooth off between requests.
+Check the Assist notification after a phone restart, an app update or a Bluetooth interruption.
+If Android stopped the service, open Rail Sidecar and tap **Start Assist** again.
 Each request checks the phone GPS cache. An automatic search can use up to 15 seconds of GPS.
 Automatic searches start at least ten minutes apart. On a paired badge with the manual search update,
 **Request GPS fix** can start immediately. It uses up to 45 seconds. Both modes share a limit of 90 seconds

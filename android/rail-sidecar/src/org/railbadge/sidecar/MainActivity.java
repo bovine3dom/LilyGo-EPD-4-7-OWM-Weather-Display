@@ -169,7 +169,7 @@ public final class MainActivity extends Activity {
                 startService(new Intent(this, Assist.class).setAction(Assist.STOP));
             } else if (Assist.saved(this) != null) {
                 new AlertDialog.Builder(this).setTitle("Start Assist?")
-                        .setMessage("Share time and recent GPS fixes with your paired badge for up to 12 hours. "
+                        .setMessage("Share time and recent GPS fixes with your paired badge until you stop Assist. "
                                 + "Automatic GPS searches last up to 15 seconds. Tapping Request GPS fix "
                                 + "on the badge allows up to 45 seconds. Both share 90 seconds per hour. "
                                 + "Use the notification to stop.")

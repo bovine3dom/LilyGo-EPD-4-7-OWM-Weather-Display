@@ -93,7 +93,8 @@ The badge restored the calendar and time zone. USB `h` and `v` confirmed the Blu
 The rider paired the phone with the preceding build. Keep the existing bond.
 At 13:32:31 UTC this build accepted a 38 m phone fix from Rail Sidecar 1.3 after the flash.
 The first observation gave a map centre. The rail estimate stayed empty.
-Use [Rail Sidecar 1.4](android/rail-sidecar/README.md#start-a-travel-day) for manual GPS searches of up to 45 seconds.
+Use [Rail Sidecar 1.5](android/rail-sidecar/README.md#start-assist) for long journeys. Assist stays active until stopped.
+A manual GPS search can use up to 45 seconds.
 See [request timing and reply codes](docs/phone-assist.md#rail-sidecar-14-field-test).
 
 **Before the manual search update:** `europe-assist-20261214-255bd3b`, `h752_europe`, source `255bd3b4422f386cb95e6bc7366dc9efd697d9bd`.

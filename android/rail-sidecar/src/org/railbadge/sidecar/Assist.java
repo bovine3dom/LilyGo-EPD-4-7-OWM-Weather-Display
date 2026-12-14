@@ -22,7 +22,6 @@ public final class Assist extends Service {
     static final int NOTICE = 27;
     static volatile boolean running, pairing;
     static volatile String status = "";
-    private static final long DAY = 12 * 3600_000L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private BluetoothLeScanner scanner;
     private BluetoothDevice device;
@@ -41,12 +40,10 @@ public final class Assist extends Service {
     private byte[] second;
     private boolean scanning, stopping, askedBond;
     private int association, replies, fixes, windows;
-    private long started, connectedAt, listeningAt, gpsMs;
+    private long connectedAt, listeningAt, gpsMs;
     private String address;
     private final Runnable timeout = () -> finish("Badge timed out");
     private final Runnable endGPS = () -> respond(best);
-    private final Runnable endDay = () -> stop("Assist finished");
-    private final AlarmManager.OnAlarmListener dayAlarm = endDay::run;
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("badge", MODE_PRIVATE);
@@ -89,7 +86,6 @@ public final class Assist extends Service {
         if (running || stopping) return START_NOT_STICKY;
         pairing = PAIR.equals(intent.getAction());
         running = true;
-        started = SystemClock.elapsedRealtime();
         address = pairing ? intent.getStringExtra("address") : saved(this);
         association = pairing ? intent.getIntExtra("association", -1) : prefs(this).getInt("association", -1);
         try {
@@ -112,13 +108,7 @@ public final class Assist extends Service {
             wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RailSidecar:badge");
             wake.setReferenceCounted(false);
             if (pairing) connect();
-            else {
-                // Expire on the elapsed clock across deep sleep, without waking the phone.
-                getSystemService(AlarmManager.class).set(AlarmManager.ELAPSED_REALTIME, started + DAY,
-                        "RailSidecar:end", dayAlarm, main);
-                main.postDelayed(endDay, DAY);
-                scan();
-            }
+            else scan();
         } catch (RuntimeException e) { stop("Check Bluetooth, Nearby devices and notifications."); }
         return START_NOT_STICKY;
     }
@@ -133,7 +123,6 @@ public final class Assist extends Service {
     };
     private void scan() {
         if (stopping || scanning || link != null) return;
-        if (SystemClock.elapsedRealtime() - started >= DAY) { endDay.run();return; }
         try {
             ScanFilter filter = new ScanFilter.Builder().setDeviceAddress(address)
                     .setServiceUuid(new ParcelUuid(AssistPacket.SERVICE)).build();
@@ -151,7 +140,6 @@ public final class Assist extends Service {
     private void connect() {
         stopScan();
         if (stopping || link != null) return;
-        if (SystemClock.elapsedRealtime() - started >= DAY) { endDay.run();return; }
         try {
             if (!pairing && device.getBondState() != BluetoothDevice.BOND_BONDED) {
                 stop("Bluetooth bond missing. Forget and pair again.");return;
@@ -387,7 +375,6 @@ public final class Assist extends Service {
     }
     @Override public void onDestroy() {
         stopping = true;main.removeCallbacksAndMessages(null);release();
-        getSystemService(AlarmManager.class).cancel(dayAlarm);
         if (pairing && !prefs(this).contains("address")) remove(this, association);
         running = pairing = false;
         stopForeground(STOP_FOREGROUND_REMOVE);
