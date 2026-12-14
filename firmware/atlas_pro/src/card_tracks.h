@@ -15,6 +15,7 @@ class CardTracks:private card::RailChart {
     struct Stroke {field::V a,b;uint8_t flags;};
     static constexpr unsigned Block=2048,Blocks=32;
     MapBuf<Stroke> saved[Blocks];MapBuf<uint8_t> ground;
+    MapBuf<GroundIndex> blanks;
     Page source{};unsigned count=0;
     bool remember(field::V a,field::V b,uint8_t flags){
         if(count==Block*Blocks)return false;
@@ -52,14 +53,14 @@ class CardTracks:private card::RailChart {
             for(;next<stop;++next)stroke(ink,transform,next->a,next->b,next->flags);
         }
     }
-    __attribute__((optimize("O3"))) void blend(CardInk& base)const{
+    __attribute__((optimize("O3"))) void blend(CardInk& base,const uint8_t* bits)const{
         // Four packed bytes share the same horizontal neighbours. S3 stores
         // bytes little endian; the panel stores each vertical byte MSB first.
         static_assert(MapRows%8==0);constexpr int stride=field::Stride;
         auto packed32=[](const uint8_t* p){uint32_t v;memcpy(&v,p,4);return v;};
         for(int col=0;col<540;++col)for(int j=0;j<MapRows/8;j+=4){
             int k=col*stride+j;
-            auto p=mask.get()+k;
+            auto p=bits+k;
             uint32_t b=packed32(p),halo=b;
             if(col)halo|=packed32(p-stride);
             if(col<539)halo|=packed32(p+stride);
@@ -77,7 +78,8 @@ public:
     void forget(){count=0;}
 #ifdef H752_ATLAS_PROFILE
     mutable uint32_t groundUs=0,penUs=0,haloUs=0;
-    mutable bool dual=true;
+    mutable bool dual=true,internal=true;
+    unsigned coverage()const{return blanks?blanks->filled:0;}
 #endif
     unsigned strokes()const{return count;}
     uint32_t checksum()const{return mask?mapCrc(mask.get(),field::Plane):0;}
@@ -97,11 +99,20 @@ public:
 #else
         bool split=spare;
 #endif
-        background.start(sheet,base.fb,p,rows,ground.get(),split);
+        background.start(sheet,base.fb,p,rows,ground.get(),blanks.get(),split);
 #ifdef H752_ATLAS_PROFILE
         uint32_t projected=micros();groundUs=projected-start;
 #endif
-        CardInk stencil{mask.get(),{}};stencil.clear();SheetInk ink{stencil};
+        MapBuf<uint8_t> temporary;
+#ifdef ARDUINO_ARCH_ESP32
+        constexpr unsigned ram=MALLOC_CAP_8BIT|MALLOC_CAP_INTERNAL;
+#ifdef H752_ATLAS_PROFILE
+        if(internal)
+#endif
+        if(heap_caps_get_free_size(ram)>=field::Plane+56*1024)
+            temporary.reset((uint8_t*)heap_caps_malloc(field::Plane,ram));
+#endif
+        CardInk stencil{temporary?temporary.get():mask.get(),{}};stencil.clear();SheetInk ink{stencil};
         project(ink,p);
 #ifdef H752_ATLAS_PROFILE
         uint32_t painted=micros();penUs=painted-projected;
@@ -110,7 +121,7 @@ public:
 #ifdef H752_ATLAS_PROFILE
         uint32_t complete=micros();groundUs+=complete-painted;
 #endif
-        blend(base);SheetInk{base}.locator();
+        blend(base,stencil.fb);SheetInk{base}.locator();
 #ifdef H752_ATLAS_PROFILE
         haloUs=micros()-complete;
 #endif
@@ -150,9 +161,12 @@ public:
         pages=reader->reads;reader->remove();
         if(status!=r::Result::Ok || !emitted){forget();return 0;}
         if(capture && count && !ground)ground.reset((uint8_t*)ps_malloc(field::Plane));
-        if(capture && count && ground){source=p;memcpy(ground.get(),base.fb,field::Plane);}
-        else forget();
-        blend(base);return emitted;
+        if(capture && count && ground){
+            source=p;memcpy(ground.get(),base.fb,field::Plane);
+            if(!blanks){auto mem=ps_malloc(sizeof(GroundIndex));if(mem)blanks.reset(new(mem) GroundIndex);}
+            if(blanks)blanks->build(ground.get());
+        }else forget();
+        blend(base,mask.get());return emitted;
     }
 };
 }

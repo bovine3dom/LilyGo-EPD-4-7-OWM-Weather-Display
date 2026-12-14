@@ -1245,10 +1245,22 @@ static void zoomPages(){
         assert(stats.lines && stats.names);preview::save(fb.data(),output,"zoom-"+std::to_string(i));
         ScrollSheet sheet;sheet.capture(fb.data(),p,MapRows,true);Page q=p;q.scale*=.5f;
         auto starts=mounts;ink.clear();assert(atlas.preview(sheet,ink,q,MapRows) && mounts==starts);
+        // Expand each occupied source cell by one cell. The skip must be
+        // bit-exact for both rotations and crops, including partial columns.
+        std::vector<uint8_t> sparse(field::Plane,0),a(field::Plane),b(field::Plane);
+        for(unsigned j=0;j<sparse.size();j+=37+i*7)sparse[j]=1<<(j%8);
+        GroundIndex grid;grid.build(sparse.data());assert(grid.sparse());
+        for(float ratio:{.35f,.7f,1.f,1.14f,1.75f})for(float angle:{-1.6f,-.41f,.75f,2.7f}){
+            auto r=p;r.scale*=ratio;r.x+=int(24*p.scale);r.ux=cosf(angle);r.uy=sinf(angle);
+            std::fill(a.begin(),a.end(),0xa5);b=a;
+            assert(sheet.transform(a.data(),r,MapRows-TripRows,sparse.data()));
+            assert(sheet.transform(b.data(),r,MapRows-TripRows,sparse.data(),&grid));
+            assert(a==b);
+        }
         preview::save(fb.data(),output,"pinch-"+std::to_string(i));
         // Last sample in the USB motion trial. Check the same composition on the S3.
         q=p;q.x+=int(15*p.scale*4);q.scale*=1-.025f*14;
-        float a=.03f*15;q.ux=p.ux*cosf(a)-p.uy*sinf(a);q.uy=p.uy*cosf(a)+p.ux*sinf(a);
+        float turn=.03f*15;q.ux=p.ux*cosf(turn)-p.uy*sinf(turn);q.uy=p.uy*cosf(turn)+p.ux*sinf(turn);
         ink.clear();assert(atlas.preview(sheet,ink,q,MapRows) && mounts==starts);
         printf("Twist %u: %08x\n",i,mapCrc(fb.data(),fb.size()));
         preview::save(fb.data(),output,"twist-"+std::to_string(i));free(sheet.saved);

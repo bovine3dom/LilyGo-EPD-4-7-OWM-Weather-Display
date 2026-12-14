@@ -50,14 +50,14 @@ void directory(bool board){
 }
 // Compare the packed target with independent single-pixel writes. The
 // nonuniform source exercises every bit, including sparse sea and land views.
-void checkGround(const badge::ScrollSheet& sheet,uint8_t* dst){
+void checkGround(badge::ScrollSheet sheet,uint8_t* dst){
     using namespace badge;
     MapBuf<uint8_t> pattern((uint8_t*)ps_malloc(field::Plane));if(!pattern)return;
     for(unsigned i=0;i<field::Plane;++i)pattern.get()[i]=uint8_t(i*97u^(i>>3));
-    Page p=sheet.page;std::memset(dst,0,field::Plane);
-    float angle=.45f;p.scale*=.65f;
-    p.ux=sheet.page.ux*cosf(angle)-sheet.page.uy*sinf(angle);
-    p.uy=sheet.page.uy*cosf(angle)+sheet.page.ux*sinf(angle);
+    // Pick exactly representable horizontal and vertical steps (3/8, 1/2).
+    // The full-map CRC also checks an arbitrary 0.45-radian rotation.
+    sheet.page={0,0,8,0,1,0,0,0,0};
+    Page p{0,0,5,.6f,.8f,0,0,0,0};std::memset(dst,0,field::Plane);
     if(!sheet.transform(dst,p,MapRows,pattern.get()))return;
     auto c=sheet.page.pixel({float(p.x),float(p.y)});
     auto z=p.scale/sheet.page.scale;
@@ -95,7 +95,9 @@ void motion(){
         std::sort(us,us+15);
         if(twist){
             std::sort(back,back+15);std::sort(pens,pens+15);std::sort(halo,halo+15);
-            Serial.printf("PERF layer scale=%.2f wait_us=%u pen_us=%u halo_us=%u dual=%u\n",displayed.scale,back[7],pens[7],halo[7],sdTerrain.profileTracks().dual);
+            auto& layer=sdTerrain.profileTracks();
+            Serial.printf("PERF layer scale=%.2f wait_us=%u pen_us=%u halo_us=%u dual=%u ram=%u occupied=%u\n",
+                displayed.scale,back[7],pens[7],halo[7],layer.dual,layer.internal,layer.coverage());
         }
         Serial.printf("PERF move scale=%.2f twist=%u samples=%u median_us=%u worst_us=%u crc=%08x\n",
             displayed.scale,twist,completed,us[7],us[14],unsigned(mapCrc(buf.get(),field::Plane)));
@@ -153,9 +155,10 @@ void run(int command){
         auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;
     }else if(command=='F')directory(true);
     else if(command=='T')touchTrial();
-    else if(command=='P' || command=='E'){
+    else if(command=='P' || command=='E' || command=='I'){
         auto& layer=sdTerrain.profileTracks();
-        layer.dual=command=='P';motion();layer.dual=true;
+        layer.dual=command=='P';layer.internal=command!='E';
+        motion();layer.dual=true;layer.internal=true;
     }
 #ifdef H752_PAGE_CODECS
     else if(command=='C')badge::codec::trial(sdTerrain,relief);

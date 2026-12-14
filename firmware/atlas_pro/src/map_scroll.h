@@ -3,6 +3,37 @@
 #include "map_camera.h"
 
 namespace badge {
+// Each cell covers 4 by 4 source pixels. The two spare rows and columns
+// allow a neighbourhood check at either edge. A byte is empty when every
+// reachable source cell is white.
+struct GroundIndex {
+    static constexpr int Stride=MapRows/4+2,Width=540/4+2;
+    uint8_t marks[Stride*Width];
+    unsigned filled=0;
+    __attribute__((optimize("O3"))) void build(const uint8_t* src){
+        memset(marks,0,sizeof(marks));filled=0;
+        for(int i=1;i<Width-1;++i){
+            auto col=src+(i-1)*4*field::Stride;
+            auto at=marks+i*Stride+1;
+            for(int j=0;j<MapRows/8;++j){
+                unsigned bits=col[j]|col[j+field::Stride]|col[j+2*field::Stride]|col[j+3*field::Stride];
+                if(bits&240)at[2*j]=1;
+                if(bits&15)at[2*j+1]=1;
+            }
+        }
+        // Keep the source flags in bit 0 and the expanded flags in bit 1.
+        for(int i=1;i<Width-1;++i){
+            auto at=marks+i*Stride+1;
+            for(int j=0;j<MapRows/4;++j)if(at[j]&1){
+                for(int d=-Stride;d<=Stride;d+=Stride){
+                    at[j+d-1]|=2;at[j+d]|=2;at[j+d+1]|=2;
+                }
+            }
+        }
+        for(auto v:marks)filled+=v!=0;
+    }
+    bool sparse()const{return filled<sizeof(marks)*3/4;}
+};
 // Keep the sheet that was under the finger. Translate it by packed bytes. The field
 // renderer supplies newly exposed ground. Labels stay upright on a rotated final sheet.
 struct ScrollSheet {
@@ -16,7 +47,8 @@ struct ScrollSheet {
     // Pinch and rotate the captured map without starting an SD session.
     // Inverse mapping keeps the target pixel grid full. The release redraw
     // replaces the preview with upright labels and the correct tile level.
-    __attribute__((optimize("O3"))) bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
+    __attribute__((optimize("O3"))) bool transform(uint8_t* to,const Page& camera,int height,
+            const uint8_t* terrain=nullptr,const GroundIndex* index=nullptr)const{
         if(!saved || !rows || height<=0 || height>MapRows || !(page.scale>0))return false;
         if(!terrain && translate(to,camera,height))return true;
         auto source=terrain?terrain:saved;
@@ -30,6 +62,10 @@ struct ScrollSheet {
         constexpr int unit=2048;
         int dx=int(lroundf(-si*unit)),dy=int(lroundf(co*unit));
         int bottom=Locate.y+Locate.h;
+        // The middle of eight consecutive samples is at most 3.5 steps
+        // from either end. Restrict the skip to a radius of four pixels.
+        bool sparse=index && index->sparse() && std::max(std::abs(dx),std::abs(dy))*7<=8*unit;
+        int mx=(7*dx)>>1,my=(7*dy)>>1;
         for(int x=0;x<540;++x){
             int start=x>=Locate.x && x<Locate.x+Locate.w?bottom:0;
             float ax=at.x+(x-270)*co,ay=at.y+(x-270)*si;
@@ -58,6 +94,10 @@ struct ScrollSheet {
                         return unsigned(source[(539-ax)*field::Stride+by/8]>>(7-(by&7)))&1;
                     };
                     if(valid(0) && valid(7)){
+                        if(sparse){
+                            unsigned i=135-unsigned(a+mx)/(4*unit),j=1+unsigned(b+my)/(4*unit);
+                            if(!index->marks[i*GroundIndex::Stride+j]){col[y/8]=0;continue;}
+                        }
                         col[y/8]=(sourceBit(0)<<7)|(sourceBit(1)<<6)|(sourceBit(2)<<5)|(sourceBit(3)<<4)|
                                  (sourceBit(4)<<3)|(sourceBit(5)<<2)|(sourceBit(6)<<1)|sourceBit(7);
                     }else if(std::max(a,a+7*dx)>=0 && std::min(a,a+7*dx)<540*unit &&
@@ -108,19 +148,19 @@ class GroundPass {
 #ifdef ARDUINO_ARCH_ESP32
     TaskHandle_t task=nullptr;
     SemaphoreHandle_t done=nullptr;
-    const ScrollSheet* src=nullptr;const uint8_t* ground=nullptr;
+    const ScrollSheet* src=nullptr;const uint8_t* ground=nullptr;const GroundIndex* index=nullptr;
     uint8_t* out=nullptr;Page page{};int rows=0;
     void run(){
         for(;;){
             ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
-            ok=src->transform(out,page,rows,ground);
+            ok=src->transform(out,page,rows,ground,index);
             xSemaphoreGive(done);
         }
     }
 #endif
     bool ok=false,parallel=false;
 public:
-    void start(const ScrollSheet& sheet,uint8_t* dst,const Page& camera,int height,const uint8_t* terrain,bool split){
+    void start(const ScrollSheet& sheet,uint8_t* dst,const Page& camera,int height,const uint8_t* terrain,const GroundIndex* mask,bool split){
         parallel=false;
 #ifdef ARDUINO_ARCH_ESP32
         if(split && xPortGetCoreID()==1){
@@ -128,14 +168,14 @@ public:
             if(done && !task)xTaskCreatePinnedToCore([](void* p){static_cast<GroundPass*>(p)->run();},
                     "map_ground",4096,this,2,&task,0);
             if(task){
-                src=&sheet;ground=terrain;out=dst;page=camera;rows=height;parallel=true;
+                src=&sheet;ground=terrain;index=mask;out=dst;page=camera;rows=height;parallel=true;
                 xTaskNotifyGive(task);return;
             }
         }
 #else
         (void)split;
 #endif
-        ok=sheet.transform(dst,camera,height,terrain);
+        ok=sheet.transform(dst,camera,height,terrain,mask);
     }
     bool finish(){
 #ifdef ARDUINO_ARCH_ESP32
