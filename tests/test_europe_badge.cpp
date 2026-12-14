@@ -1232,7 +1232,13 @@ static void zoomPages(){
         assert(stats.lines && stats.names);preview::save(fb.data(),output,"zoom-"+std::to_string(i));
         ScrollSheet sheet;sheet.capture(fb.data(),p,MapRows,true);Page q=p;q.scale*=.5f;
         auto starts=mounts;ink.clear();assert(atlas.preview(sheet,ink,q,MapRows) && mounts==starts);
-        preview::save(fb.data(),output,"pinch-"+std::to_string(i));free(sheet.saved);
+        preview::save(fb.data(),output,"pinch-"+std::to_string(i));
+        // Last sample in the USB motion trial. Check the same composition on the S3.
+        q=p;q.x+=int(15*p.scale*4);q.scale*=1-.025f*14;
+        float a=.03f*15;q.ux=p.ux*cosf(a)-p.uy*sinf(a);q.uy=p.uy*cosf(a)+p.ux*sinf(a);
+        ink.clear();assert(atlas.preview(sheet,ink,q,MapRows) && mounts==starts);
+        printf("Twist %u: %08x\n",i,mapCrc(fb.data(),fb.size()));
+        preview::save(fb.data(),output,"twist-"+std::to_string(i));free(sheet.saved);
     }
 }
 int main(int argc,char** argv){

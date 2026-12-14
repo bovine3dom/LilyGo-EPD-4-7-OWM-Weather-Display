@@ -39,7 +39,20 @@ struct SheetInk {
             int e=2*err;if(e>=ay){err+=ay;x+=sx;}if(e<=ax){err+=ax;y+=sy;}
         }
     }
+    // The clipped endpoints below use a + t*(b-a). Preserve this rounding
+    // order at t=1 so a preview and a complete map cover the same pixels.
+    __attribute__((always_inline)) bool interior(field::V a,field::V b,int width,bool black){
+        int x=int(a.x+.5f),y=int(a.y+.5f);
+        int u=int(a.x+(b.x-a.x)+.5f),v=int(a.y+(b.y-a.y)+.5f);
+        if(unsigned(x-1)>=538 || unsigned(u-1)>=538 || unsigned(y-1)>=MapRows-2 || unsigned(v-1)>=MapRows-2)return false;
+        if(black)solid<true>(x,y,u,v,width);else solid<false>(x,y,u,v,width);
+        return true;
+    }
     void segment(field::V a,field::V b,int width=1,int dash=0,bool black=true){
+        if(!dash && width<=3 && interior(a,b,width,black))return;
+        clipped(a,b,width,dash,black);
+    }
+    void clipped(field::V a,field::V b,int width,int dash,bool black){
         float dx=b.x-a.x,dy=b.y-a.y,lo=0,hi=1;
         auto bound=[&](float v,float room){
             if(v==0)return room>=0;
@@ -51,11 +64,6 @@ struct SheetInk {
            (!bound(-dx,a.x+2) || !bound(dx,541-a.x) || !bound(-dy,a.y+2) || !bound(dy,MapRows+1-a.y)))return;
         auto round=[](float x){return x<.5f?int(lroundf(x)):int(x+.5f);};
         int x=round(a.x+lo*dx),y=round(a.y+lo*dy),x1=round(a.x+hi*dx),y1=round(a.y+hi*dy);
-        if(!dash && width<=3 && unsigned(x-1)<538 && unsigned(x1-1)<538 &&
-           unsigned(y-1)<MapRows-2 && unsigned(y1-1)<MapRows-2){
-            if(black)solid<true>(x,y,x1,y1,width);else solid<false>(x,y,x1,y1,width);
-            return;
-        }
         int ax=std::abs(x1-x),sx=x<x1?1:-1,ay=-std::abs(y1-y),sy=y<y1?1:-1,err=ax+ay;
         for(int step=0;;++step){
             if(!dash || (dash==2?step%4<3:step%12<8)){

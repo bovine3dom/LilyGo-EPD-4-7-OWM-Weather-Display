@@ -46,6 +46,34 @@ void directory(bool board){
     }
     d->close();d->~BoardDirectory();
 }
+// Compare the packed target with independent single-pixel writes. The
+// nonuniform source exercises every bit, including sparse sea and land views.
+void checkGround(const badge::ScrollSheet& sheet,uint8_t* dst){
+    using namespace badge;
+    MapBuf<uint8_t> pattern((uint8_t*)ps_malloc(field::Plane));if(!pattern)return;
+    for(unsigned i=0;i<field::Plane;++i)pattern.get()[i]=uint8_t(i*97u^(i>>3));
+    Page p=sheet.page;std::memset(dst,0,field::Plane);
+    float angle=.45f;p.scale*=.65f;
+    p.ux=sheet.page.ux*cosf(angle)-sheet.page.uy*sinf(angle);
+    p.uy=sheet.page.uy*cosf(angle)+sheet.page.ux*sinf(angle);
+    if(!sheet.transform(dst,p,MapRows,pattern.get()))return;
+    auto c=sheet.page.pixel({float(p.x),float(p.y)});
+    auto z=p.scale/sheet.page.scale;
+    float co=z*(p.ux*sheet.page.ux+p.uy*sheet.page.uy),si=z*(p.ux*sheet.page.uy-p.uy*sheet.page.ux);
+    int dx=lroundf(-si*2048),dy=lroundf(co*2048);unsigned diff=0;
+    for(int x=0;x<540;++x){
+        int u=lroundf((c.x+(x-270)*co)*2048)+1024;
+        int v=lroundf((c.y+(x-270)*si)*2048)+1024;
+        auto at=[](const uint8_t* data,int i,int j){return bool(data[(539-i)*field::Stride+j/8]&(128>>(j%8)));};
+        for(int y=0;y<MapRows;++y){
+            int a=(u+(y-MapRows/2)*dx)>>11,b=(v+(y-MapRows/2)*dy)>>11;
+            bool mask=x>=Locate.x && x<Locate.x+Locate.w && y<Locate.y+Locate.h;
+            bool expected=!mask && unsigned(a)<540 && unsigned(b)<unsigned(sheet.rows) && at(pattern.get(),a,b);
+            diff+=at(dst,x,y)!=expected;
+        }
+    }
+    Serial.printf("PERF ground check pixels=%u errors=%u\n",540*MapRows,diff);
+}
 void motion(){
     using namespace badge;
     if(!detached || manualDirty || !mapView(view) || !vectorBase)return;
@@ -70,7 +98,7 @@ void motion(){
         Serial.printf("PERF move scale=%.2f twist=%u samples=%u median_us=%u worst_us=%u crc=%08x\n",
             displayed.scale,twist,completed,us[7],us[14],unsigned(mapCrc(buf.get(),field::Plane)));
     }
-    free(capture.saved);
+    checkGround(capture,buf.get());free(capture.saved);
 }
 void run(int command){
     if(!ready || splash || testOwns || tripped || lowPower || !rail || replay.active() || ecoActive ||

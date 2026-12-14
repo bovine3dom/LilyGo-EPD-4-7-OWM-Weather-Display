@@ -27,22 +27,32 @@ class CardTracks:private card::RailChart {
     struct Projection {
         const Page& p;float inverse;
         explicit Projection(const Page& camera):p(camera),inverse(1.f/camera.scale){}
-        field::V pixel(field::V w)const{
+        __attribute__((always_inline)) field::V pixel(field::V w)const{
             float x=w.x-p.x,y=w.y-p.y;
             return {270+(x*p.uy-y*p.ux)*inverse,MapRows*.5f-(x*p.ux+y*p.uy)*inverse};
         }
     };
-    static bool stroke(SheetInk& ink,const Projection& view,field::V a,field::V b,uint8_t flags){
+    __attribute__((always_inline)) static bool stroke(SheetInk& ink,const Projection& view,field::V a,field::V b,uint8_t flags){
         auto& p=view.p;
         bool local=(flags&7)>1;
         if(local && p.scale>=12)return false;
         auto u=view.pixel(a),v=view.pixel(b);
-        if(std::max(u.x,v.x)<-2 || std::min(u.x,v.x)>541 ||
-           std::max(u.y,v.y)<-2 || std::min(u.y,v.y)>MapRows+1)return false;
         int pen=local?1:p.scale<85?3:p.scale<160?2:1;
-        ink.segment(u,v,pen,(flags&8) && p.scale<25);return true;
+        bool dash=(flags&8) && p.scale<25;
+        if(!dash && ink.interior(u,v,pen,true))return true;
+        if((u.x<-2 && v.x<-2) || (u.x>541 && v.x>541) ||
+           (u.y<-2 && v.y<-2) || (u.y>MapRows+1 && v.y>MapRows+1))return false;
+        ink.clipped(u,v,pen,dash,true);return true;
     }
-    void blend(CardInk& base)const{
+    __attribute__((optimize("O3"))) void project(SheetInk& ink,const Page& p)const{
+        Projection transform(p);
+        for(unsigned j=0;j<count;j+=Block){
+            auto next=saved[j/Block].get();
+            auto stop=next+std::min(Block,count-j);
+            for(;next<stop;++next)stroke(ink,transform,next->a,next->b,next->flags);
+        }
+    }
+    __attribute__((optimize("O3"))) void blend(CardInk& base)const{
         // Four packed bytes share the same horizontal neighbours. S3 stores
         // bytes little endian; the panel stores each vertical byte MSB first.
         static_assert(MapRows%8==0);constexpr int stride=field::Stride;
@@ -92,11 +102,7 @@ public:
         uint32_t projected=micros();groundUs=projected-start;
 #endif
         CardInk stencil{mask.get(),{}};stencil.clear();SheetInk ink{stencil};
-        Projection transform(p);
-        for(unsigned i=0;i<count;++i){
-            auto& s=saved[i/Block].get()[i%Block];
-            stroke(ink,transform,s.a,s.b,s.flags);
-        }
+        project(ink,p);
 #ifdef H752_ATLAS_PROFILE
         uint32_t painted=micros();penUs=painted-projected;
 #endif
