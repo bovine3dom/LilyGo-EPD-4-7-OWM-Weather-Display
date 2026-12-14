@@ -3,6 +3,106 @@
 namespace assist {
 using namespace badge::phone;
 static Planner planner;
+void receive(const Reply&,uint32_t);
+// PSRAM survives controller teardown and light sleep. Raw times live for
+// one exchange. A later subframe can complete an earlier pair in that burst.
+struct Assistance {
+    SignalQueue queue;
+    SignalStream stream;
+    PhoneFusion fusion;
+    Reply early;
+    struct Pending {SignalStream::Epoch e;bool used=false;};
+    Pending samples[64];
+    unsigned n=0,cursor=0,parts=0,pairs=0,used=0,skies=0,shadows=0;
+    uint32_t peakUs=0;
+#ifdef H752_GNSS_LAB
+    badge::FlashSkyline scan;
+    eur::CardSkyline terrain;
+#endif
+    void begin(){
+        stream.begin();early={};n=cursor=parts=pairs=used=skies=shadows=peakUs=0;
+    }
+    void survey(){
+        auto& s=stream.sky;++skies;
+        if(!timedPath())return;
+        auto& path=cardRide->passage;
+        bool changed=fusion.survey(path,s);
+#ifdef H752_GNSS_LAB
+        // Explicitly listed but untracked directions provide weak negative
+        // evidence only when the phone also reports tracked satellites.
+        auto now=millis();
+        auto files=sdTerrain.rideFiles();
+        if(s.seen && fusion.rf.available(s.at) && !ecoActive && now-s.at<3500 &&
+           !ui.waiting() && !receiverBusy() && files.refs && files.refs->sky.bytes){
+            scan.reset();scan.missingPower=fusion.missingPower;
+            for(unsigned j=0;j<s.n;++j){
+                auto r=s.rays[j];scan.add(r.az*2,r.el,r.cn);
+            }
+            sdTerrain.beginFrame();
+            if(terrain.condition(path,fusion.rf,scan,s.at,files,[]{return millis();},
+                                 [&](){return ui.waiting() || millis()-now>=900;})){
+                changed=true;++shadows;
+            }
+            sdTerrain.finish(relief);
+        }
+#endif
+        if(changed)cardRide->refreshWinner();
+    }
+    void drain(){
+        SignalFrame f;
+        while(queue.pop(f)){
+            auto op=f.bytes[0];
+            if(op==0x27 || op==0x28){
+                f.bytes[0]=op==0x27?0x11:0x13;
+                if(early.take(radio::request,f.bytes,op==0x27?15:20,f.at) && early.complete)
+                    receive(early,millis());
+                continue;
+            }
+            if(op==0x22)++parts;
+            switch(stream.take(f)){
+            case SignalStream::Codes:
+                if(n<64 && stream.epoch.n>=2){
+                    auto& s=samples[n++];s.e=stream.epoch;s.used=false;
+                }
+                break;
+            case SignalStream::Orbit:cursor=0;break;
+            case SignalStream::Survey:survey();break;
+            case SignalStream::Extended:Serial.println("PHONE collecting orbits");break;
+            default:break;
+            }
+        }
+    }
+    void range(bool final){
+        // Temper adjacent raw callbacks. A co-delivered Android solution
+        // already includes its own satellite measurements.
+        while(cursor<n){
+            auto& s=samples[cursor];
+            if(!final && millis()-s.e.at<1500)return;
+            ++cursor;
+            auto same=[&](const Reply& r){return r.complete && r.radius &&
+                std::llabs(s.e.utcMs-(r.utcMs-r.age))<750;};
+            if(s.used || same(early) || (final && same(radio::reply)))continue;
+            if(!fusion.panel.prepare(s.e,stream.nav))continue;
+            s.used=true;++pairs;
+            if(!timedPath())continue;
+            float gap=-1;
+            for(unsigned i=0;i<n;++i)if(samples[i].used && &samples[i]!=&s){
+                float dt=std::llabs(samples[i].e.utcMs-s.e.utcMs)*.001f;
+                gap=gap<0?dt:std::min(dt,gap);
+            }
+            auto start=micros();
+            if(fusion.ranges(cardRide->passage,s.e.at,gap)){cardRide->refreshWinner();++used;}
+            peakUs=std::max(peakUs,uint32_t(micros()-start));
+            if(!final)return; // At most one geometry pass per display tick.
+        }
+    }
+    void finish(){
+        drain();range(true);
+        Serial.printf("PHONE signals nav=%u ready=%u epochs=%u pairs=%u used=%u sky=%u shadows=%u lost=%u peak_us=%u\n",
+            parts,stream.nav.ready(int64_t(time(nullptr))*1000),n,pairs,used,skies,shadows,queue.losses.load(),peakUs);
+    }
+};
+static badge::MapBuf<Assistance> aid;
 static uint32_t lastCheck=0,replyAt=0;
 static bool advertised=false,automatic=false;
 void state(Screen next,unsigned digits=0){
@@ -19,8 +119,17 @@ bool save(unsigned pref){
     restore();return true;
 }
 void launch(Kind kind){
+    if(radio::active)return;
+    const bool raw=kind==Locate && sdOnly;
+    if(raw && !aid){
+        auto mem=ps_malloc(sizeof(Assistance));if(mem)aid.reset(new(mem) Assistance);
+    }
+    auto signals=raw && aid?aid.get():nullptr;
+    bool collect=signals && !ecoActive && battery.soc>=25 &&
+        signals->stream.due(millis(),int64_t(time(nullptr))*1000);
+    if(signals)signals->begin();
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
-       !radio::start(kind,false,kind==Locate && view==View::Phone)){
+       !radio::start(kind,false,kind==Locate && view==View::Phone,signals?&signals->queue:nullptr,collect)){
         if(kind==Locate)planner.result(false,millis());
         state(Error);return;
     }
@@ -111,19 +220,27 @@ void tick(uint32_t now){
             if(!save(1)){radio::stop();return;}
             state(Bonding);
         }
+        if(radio::request.raw){
+            aid->drain();aid->range(false);now=millis();
+        }
         bool complete=radio::done;
         if(complete && !replyAt)replyAt=now;
         uint32_t readAt=radio::requestedAt;
-        if(readAt && radio::request.manual && !complete)state(SearchingGPS);
+        if(readAt && radio::request.manual && !complete && !(radio::request.raw && aid->early.complete))state(SearchingGPS);
         uint32_t budget=radio::request.timeout(now,radio::started,readAt,radio::connected);
         bool expired=now-radio::started>=budget;
         if(!expired && !radio::failed && !radio::gone && (!complete || now-replyAt<800))return;
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
+        if(radio::request.raw)aid->finish();
         if(kind==Locate)planner.result(ok,millis());
         else if(ok)planner.misses=0;
-        if(ok){state(Received);receive(radio::reply,millis());}
+        const auto& r=radio::reply;
+        bool duplicate=radio::request.raw && aid->early.complete && r.radius &&
+            aid->early.utcMs-aid->early.age==r.utcMs-r.age;
+        if(ok && duplicate)state(Located);
+        else if(ok){state(Received);receive(r,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
     }

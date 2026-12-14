@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "phone_assist.h"
+#include "phone_signals.h"
 #include <atomic>
 #include <esp_bt.h>
 #include <esp_bt_main.h>
@@ -13,6 +13,7 @@
 namespace badge::phone::radio {
 static constexpr uint8_t uuid[]={0x31,0xc6,0x13,0x19,0xa0,0x66,0xa6,0x98,0x6e,0x47,0xb9,0xbc,0x00,0xf1,0xa1,0x78};
 static constexpr uint8_t Auth=ESP_LE_AUTH_REQ_SC_MITM_BOND;
+static SignalQueue* queue=nullptr;
 static Request request;
 static Reply reply;
 static esp_bd_addr_t peer;
@@ -112,7 +113,10 @@ inline void gatt(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
     case ESP_GATTS_WRITE_EVT:{
         auto& w=p->write;
         bool ok=w.need_rsp && !w.is_prep && !w.offset && w.conn_id==connection && w.handle==handle &&
-            connected && !failed && (request.kind!=Pair || bonded) && reply.take(request,w.value,w.len,millis());
+            connected && !failed && (request.kind!=Pair || bonded);
+        if(ok && queue && requestedAt && !reply.utcMs && SignalFrame::valid(request,w.value,w.len))
+            queue->push(w.value,w.len,millis());
+        else if(ok)ok=reply.take(request,w.value,w.len,millis());
         if(w.need_rsp)check(esp_ble_gatts_send_response(iface,w.conn_id,w.trans_id,ok?ESP_GATT_OK:ESP_GATT_INVALID_PDU,nullptr));
         if(ok && reply.complete)done=true;
         break;
@@ -138,9 +142,10 @@ inline void stop(){
     active=false;
     Serial.printf("PHONE radio off ms=%u heap=%u controller=%d\n",millis()-started,ESP.getFreeHeap(),int(esp_bt_controller_get_status()));
 }
-inline bool start(Kind kind,bool forget=false,bool manual=false){
+inline bool start(Kind kind,bool forget=false,bool manual=false,SignalQueue* signals=nullptr,bool orbits=false){
     if(active || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
-    active=true;started=millis();request={kind,esp_random(),manual};requestedAt=0;reply={};number=-1;authReport=-1;
+    queue=signals;if(queue)queue->reset();
+    active=true;started=millis();request={kind,esp_random(),manual,queue!=nullptr,orbits};requestedAt=0;reply={};number=-1;authReport=-1;
     closing=false;connected=false;advertising=false;failed=false;done=false;
     confirmed=false;bonded=false;gone=false;removed=false;
     esp_bt_controller_config_t cfg=BT_CONTROLLER_INIT_CONFIG_DEFAULT();

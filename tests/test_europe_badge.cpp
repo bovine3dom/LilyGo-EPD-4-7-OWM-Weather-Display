@@ -6,6 +6,7 @@
 #include "../firmware/atlas_pro/src/position_evidence.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
+#include "../firmware/atlas_pro/src/phone_fusion.h"
 #include "../firmware/atlas_pro/src/endurance.h"
 #include "../firmware/atlas_pro/src/badge_clock.h"
 #include "../firmware/atlas_pro/src/boarding_screen.h"
@@ -906,6 +907,27 @@ static void international(){
     assert(sd::same(sw.match.at.key,south.match.at.key) && !strcmp(south.here.name,"Portsmouth & Southsea"));
     assert(south.next.utc==stamp(12,48,16) && !strcmp(south.next.name,"Portsmouth Harbour"));
 }
+// Simulate a single synchronous measurement, including an unknown common
+// receiver clock, on the real baked geometry. The phone gives no position.
+static void pointSignals(phone::PhoneFusion& link,CardPassage& path,unsigned k,float chain){
+    using namespace ridebook::pixel;
+    Orbits nav;Epoch e;
+    constexpr int week=2300,tow=32000;
+    e.utcMs=EpochMs+(week*604800LL+tow-18)*1000;
+    auto p=path.trace({int(k),1,0},chain).p;float h=path.height(k,chain);
+    XYZ truth=ecef(RailChart::latitude(p),RailChart::longitude(p),std::isfinite(h)?h+link.geoidM:link.unknownM);
+    for(unsigned i=0;i<4;++i){
+        auto& o=nav.channels[i].active;
+        o.week=week%1024;o.toc=o.toe=tow;o.root=5154;o.node=i*.9;o.tilt=.94;o.m0=.7*i;
+        double tx=tow-.075,clock;
+        for(int j=0;j<4;++j){
+            auto sv=o.transmit(tx,clock);
+            tx=tow-(geometric(truth,sv)-clock)/C;
+        }
+        e.rows[e.n++]={llround(tx*1e9),12000,8,35,0,0,i+1};
+    }
+    assert(link.panel.prepare(e,nav));
+}
 static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     auto files=atlas.rideFiles();
     if(!files.refs->context[service.source].bytes)return;
@@ -979,6 +1001,21 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     }
     assert(diff>0 && m==mounts);
     printf("Traffic control: %.1f m max change to spread\n",diff);
+    phone::PhoneFusion link;
+    uint32_t when=t+1400000;
+    auto before=b.query(when);assert(before.valid());
+    float centre=before.estimate.point.chain;
+    auto& cells=before.density->paths[0];
+    float target=cells.x[16];
+    pointSignals(link,path,0,target);
+    assert(link.ranges(path,when,-1));
+    float after=b.query(when).estimate.point.chain;
+    printf("Phone codes: %.1f -> %.1f m towards %.1f m on the schedule cells\n",centre,after,target);
+    assert(fabsf(after-target)<fabsf(centre-target) && !b.anchor.fix.utc);
+    auto revision=b.trip.revision;
+    phone::Sky empty;empty.at=when+4000;
+    assert(link.survey(path,empty) && !link.survey(path,empty) && b.trip.revision==revision+1);
+    assert(mounts==m && !b.anchor.fix.utc);
 }
 #ifdef H752_SD_FAST
 static void packedBoards(BoardDirectory& dir){
@@ -1215,6 +1252,10 @@ static void live(const std::string& assets){
         assert(fabsf(mass[0]-w)<1e-5f && fabsf(mass[1]-(1-w))<1e-5f);
         // A tunnel likelihood on the runner-up can change the favourite.
         // Leave the physical picker rows and their explicit meanings alone.
+        phone::PhoneFusion link;
+        auto at=t+120000;
+        pointSignals(link,path,1,path.branch(1).query(at).estimate.point.chain);
+        assert(link.ranges(path,at,-1) && path.primaryWeight()<w);
         path.relativeGain(0,6000);journey.refreshWinner();
         assert(path.primaryWeight()<.5f && ridebook::sameRun(journey.list.service.guess,second));
         assert(ridebook::sameRun(journey.choice.key(),second) && ridebook::sameRun(journey.page.trains[0].key(),first));

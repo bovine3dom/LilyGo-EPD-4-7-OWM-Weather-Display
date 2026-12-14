@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "card_passage.h"
+#include "phone_signals.h"
+
+namespace badge::phone {
+// Each observation is a likelihood over the existing journey, including
+// station atoms, both departure phases and the two resident route choices.
+// No alternative phone position, clock anchor or simulated receiver fix.
+class PhoneFusion {
+    using Path=card::CardPassage;
+    using Moment=ridebook::CellSpeeds::Moment;
+    template<class Likelihood>
+    static bool condition(Path& path,uint32_t at,Likelihood likelihood){
+        float gain[2]={};bool applied=false;
+        for(unsigned k=0;k<path.branches();++k){
+            auto& b=path.branch(k);
+            auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
+            if(a.fix.utc?int32_t(at-a.at)<0:!b.trip.fromCall() ||
+                b.trip.hint.clock(at)<1000ll*b.trip.hint.observed)continue;
+            auto q=b.query(at);
+            if(!q.valid() || q.density->partial)continue;
+            auto speeds=b.fusion.velocities();
+            if(!speeds)continue;
+            ridebook::PositionFactor factor(0);
+            for(auto& row:factor.score)std::fill_n(row,ridebook::MotionLaw::Cells,1.f);
+            auto& d=*q.density;
+            bool valid=true;
+            for(unsigned j=0;j<d.n;++j){
+                auto& p=d.paths[j];
+                if(!ridebook::sameRun(p.key,b.trip.selected)){valid=false;break;}
+                if(p.alternate)factor.other=p.mass/d.total;
+                for(int i=0;i<d.N;++i){
+                    int cell=p.reverse?d.N-1-i:i;
+                    auto speed=speeds->cells[p.alternate][cell];
+                    float l=likelihood(k,p.x[i],p.x[i+1],speed);
+                    valid&=l>0 && std::isfinite(l);
+                    factor.score[p.alternate][cell]=l;
+                }
+            }
+            if(!valid)continue;
+            gain[k]=factor.apply(b.trip,a.fix.utc,at);
+            applied=true;
+        }
+        path.signalGain(gain[0],gain[1]);
+        return applied;
+    }
+    static ridebook::pixel::XYZ site(field::V p,float h){
+        return ridebook::pixel::ecef(card::RailChart::latitude(p),card::RailChart::longitude(p),h);
+    }
+public:
+    ridebook::pixel::RangePanel panel;
+    ridebook::RailRadio rf;
+    ridebook::RadioNoise reception{.28f,25,.25f};
+    float geoidM=45,heightSigma=25,unknownM=300,unknownSigma=400,missingPower=.08f;
+    bool ranges(Path& path,uint32_t at,float gap){
+        if(panel.n<2)return false;
+        float weight=panel.noise.weight(gap);
+        if(!(weight>0))return false;
+        return condition(path,at,[&](unsigned k,float left,float right,Moment speed){
+            auto vote=[&](float chain){
+                auto pose=path.trace({int(k),1,0},chain);
+                float h=path.height(k,chain);bool known=std::isfinite(h);
+                h=known?h+geoidM:unknownM;
+                auto xy=site(pose.p,h);
+                // Convert a chart direction to an ECEF tangent before projecting
+                // the trajectory's velocity onto each line of sight.
+                auto delta=site(pose.p+pose.d*32.f,h)-xy;
+                auto unit=delta*(1/std::max(.1,delta.norm()));
+                double cost=panel.cost(xy,unit*speed.mean,known?heightSigma:unknownSigma,
+                                       unit*sqrtf(std::max(0.f,speed.variance)));
+                return expf(-weight*float(cost));
+            };
+            float mid=(left+right)*.5f,x=(right-left)*.387298335f;
+            float centre=vote(mid);
+            return x>0?(8*centre+5*(vote(mid-x)+vote(mid+x)))/18:centre;
+        });
+    }
+    bool survey(Path& path,const Sky& s){
+        // A complete, empty report differs from an absent callback.
+        if(!rf.sample(s.at,0,1,s.n,s.seen,s.good,0,s.gl,reception))return false;
+        auto& e=rf.latest();
+        return condition(path,s.at,[&](unsigned k,float left,float right,Moment speed){
+            auto& map=path.branch(k).profile.portals();
+            auto p=ridebook::PortalFactor::exposure(map,0,left,right,e.portalM+e.surveySeconds*speed.mean);
+            // The phone may be in a pocket. Mix in an uninformative screen
+            // channel and temper successive reports from the same carriage.
+            return e.screening+(1-e.screening)*e.likelihood(p.cover,p.surface);
+        });
+    }
+};
+}

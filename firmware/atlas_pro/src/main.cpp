@@ -50,6 +50,7 @@
 #include "pcf_clock.h"
 #include "phone_screen.h"
 #include "phone_radio.h"
+#include "phone_fusion.h"
 #include "trial_store.h"
 #include "trial_radios.h"
 #include "card_terrain.h"

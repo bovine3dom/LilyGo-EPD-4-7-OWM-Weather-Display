@@ -295,9 +295,14 @@ public:
     ridebook::Forecast forecast(uint32_t now){
         return ready()?active().query(now).estimate.point:ridebook::Forecast{};
     }
-    float height(float chain)const{
-        if(!count || !(chain>=0))return NAN;
-        auto& b=paths[preferred()];auto anchors=b.tt.anchors;auto n=b.tt.stations;
+    // Each gain is already integrated over that branch's phases and motion.
+    void signalGain(float first,float second){
+        if(count==2 && first>0 && second>0)odds.updateLogOdds(logf(first)-logf(second));
+    }
+    float height(float chain)const{return height(preferred(),chain);}
+    float height(unsigned index,float chain)const{
+        if(index>=count || !(chain>=0))return NAN;
+        auto& b=paths[index];auto anchors=b.tt.anchors;auto n=b.tt.stations;
         if(chain>anchors[n-1].chain)return NAN;
         unsigned i=0;
         while(i+2<n && chain>=anchors[i+1].chain)++i;

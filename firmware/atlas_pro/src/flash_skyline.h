@@ -113,7 +113,7 @@ static_assert(sizeof(ShadowCounts)==6);
 class FlashSkyline {
     struct Direction {
         uint16_t az;uint8_t el,guard,cn;
-        bool useful()const{return cn>0 && el<90;} // zenith has no azimuth
+        bool useful(float missing)const{return (cn>0 || missing>0) && el<90;} // zenith has no azimuth
     };
     Direction directions[64];
     ElevGrid grid; // independent of the renderer's working tile
@@ -122,6 +122,9 @@ public:
     // All usable directions at the centre, then only opposite calls vs -2 km, +2 km and rotated sky.
     ShadowCounts result[4];
     uint8_t n=0,forecasts=0,tiles=0;
+    // Some receivers explicitly list untracked directions. A missing
+    // direction in a partial serial scan has no such meaning.
+    float missingPower=0;
     void reset(){
         n=forecasts=tiles=0;
         for(auto& s:sites)s.reset();
@@ -142,12 +145,11 @@ public:
         }
         return true;
     }
-    // Trace only the cones around received signals. A missing vehicle, a
-    // blank strength and a direction by itself all have zero weight.
+    // Trace only the cones around reported signals.
     bool rays(bool (&needed)[72])const{
         bool any=false;
         for(unsigned i=0;i<n;++i){
-            auto& d=directions[i];if(!d.useful())continue;
+            auto& d=directions[i];if(!d.useful(missingPower))continue;
             ridebook::sky::Bearing b{float(d.az),float(d.el),float(d.guard)};
             int width=b.radius(),k=lroundf(b.az/5);
             for(int j=-width;j<=width;++j)needed[(k+j+72)%72]=true;
@@ -165,7 +167,7 @@ public:
         if(count>2*ridebook::RailView::Sites)return 0;
         unsigned signals=0;
         for(unsigned i=0;i<n && count;++i){
-            auto& d=directions[i];if(!d.useful())continue;
+            auto& d=directions[i];if(!d.useful(missingPower))continue;
             Bearing b{float(d.az),float(d.el),float(d.guard)};
             float visible[2*ridebook::RailView::Sites]{},sum=0;
             unsigned known=0;int width=b.radius(),k=lroundf(b.az/5);
@@ -187,7 +189,7 @@ public:
             bool contrast=false;
             for(unsigned j=0;j<count;++j)if(std::isfinite(visible[j])){
                 float delta=visible[j]-mean;
-                votes[j]+=delta*power/(power+20*20);
+                votes[j]+=delta*(d.cn?power/(power+20*20):-missingPower);
                 contrast|=fabsf(delta)>.00001f;
             }
             signals+=contrast;
