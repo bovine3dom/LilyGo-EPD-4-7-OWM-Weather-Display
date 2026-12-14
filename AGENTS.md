@@ -2,3 +2,9 @@
 Before asking the user to press RST, start a foreground USB watcher that checks the port every 0.1 seconds, then tell them when it is waiting. After screen-layout changes, check text bounds and nearby items, flash the device, and verify the result on its display.
 
 Make unsigned commits as you work.
+
+## Position evidence
+
+Keep as much evidence as possible, including weak, partial and conflicting observations. Preserve the source, measurement time and uncertainty. If storage limits require compression, retain the effect on the estimate and document the loss.
+
+Combine observations in [one probability distribution](docs/rail-model-audit.md) over trains, routes and motion. Use tunable likelihoods, weights and decay times. Account for shared errors and count each observation once. Reserve hard exclusions for invalid data, physical constraints and explicit rider choices. Test that weak evidence can change the odds and later evidence can restore an unlikely hypothesis.
