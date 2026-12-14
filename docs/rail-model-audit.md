@@ -114,7 +114,10 @@ The search integrates the timetable prior over this interval.
 For a disruption, `ClockNoise` supplies a small likelihood floor. After one hour of delay, this floor decreases by a factor of e every ten minutes.
 The search covers 99% of this extra exponential tail after scheduled arrival.
 It reads each departure list once across the applicable service dates.
-The index budget is 320 pages of 4 KiB and 256 dated keys. An incomplete read preserves the previous list.
+The motion index can read up to 544 pages of 4 KiB. This equals the payload cache capacity.
+The search keeps the best 256 dated keys across all tables.
+A later curve can return a key to this set with a better score.
+The list count refers to retained keys. An incomplete read preserves the previous list.
 
 The first two services can supply the two resident paths. The first search score supplies their initial odds.
 Each path then uses the original observations to calculate position.

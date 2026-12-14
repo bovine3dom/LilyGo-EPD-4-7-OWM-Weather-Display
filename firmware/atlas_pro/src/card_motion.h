@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_context.h"
+#include "atlas_cache.h"
 #include "../../../tools/field_atlas/tracker.hpp"
 
 namespace badge::card {
@@ -30,16 +31,20 @@ class MovingSearch {
         return sd::ranksBefore(a.match,b.match) ||
             (!sd::ranksBefore(b.match,a.match) && a.source<b.source);
     }
-    bool offer(unsigned source,sd::Hit h,float likelihood){
+    void offer(unsigned source,sd::Hit h,float likelihood){
         Candidate c{{h,int32_t(lroundf(-600*logf(std::max(1e-12f,likelihood)))),false},source};
         // Alternate curves, loops and a cell boundary can name the same
         // run more than once. Keep the best explanation of this passage.
         for(unsigned j=0;j<n;++j)if(source==list[j].source && sd::same(list[j].match.at.key,h.key)){
             if(before(c,list[j]))list[j]=c;
-            return true;
+            return;
         }
-        if(n==Capacity)return false;
-        list[n++]=c;return true;
+        if(n<Capacity){list[n++]=c;return;}
+        // Keep the best distinct keys across every table. The worst
+        // retained rank can only improve, so a dropped key can enter
+        // again if another curve gives it a better likelihood.
+        auto worst=std::max_element(list,list+n,before);
+        if(before(c,*worst))*worst=c;
     }
     using Prior=ridebook::SchedulePrior;
     // StationCard validates a service span below 14 days. Include the
@@ -77,7 +82,7 @@ class MovingSearch {
                 float support=timing.likelihood(delta,span,fraction);
                 if(!(support>0))continue;
                 bool yes;if(!card.scheduled(lookup,day,e.mask,yes))return false;
-                if(yes && !offer(source,{{e.run,d},delta,e.seq,card.basis(d)},quality*support))return false;
+                if(yes)offer(source,{{e.run,d},delta,e.seq,card.basis(d)},quality*support);
             }
         }
         return true;
@@ -179,10 +184,9 @@ public:
                              :field::V{b.courseEast,b.courseNorth};
         motion=motion*(1/field::norm(motion));
         float concentration=noise.bearing(b.kmh/3.6f);
-        // The card task has one bounded read session. A busy cell that
-        // exceeds the budget must never present a truncated shortlist.
+        // Publish the top keys only after a complete scan of all tables.
         late=timing.latest();
-        unsigned budget=320;
+        unsigned budget=AtlasCache::PayloadBlocks;
         for(unsigned k=0;k<RideRefs::Tables;++k)if(f.refs->motion[k].bytes){
             data.limit=budget;
             if(!scan(f,k,lookup,motion,b,concentration)){n=0;return false;}

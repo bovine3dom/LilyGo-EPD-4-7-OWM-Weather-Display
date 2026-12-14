@@ -66,9 +66,12 @@ public:
     }
 };
 class AtlasCache {
-    RangeCache<512,64> index;
+public:
     // Fit a busy terminal search (2,020,352 bytes at London Waterloo) and its index.
-    RangeCache<4096,544> blocks;
+    static constexpr unsigned PayloadBlocks=544;
+private:
+    RangeCache<512,64> index;
+    RangeCache<4096,PayloadBlocks> blocks;
 public:
     uint32_t hits=0,bytes=0;
     void clear(){index.clear();blocks.clear();}

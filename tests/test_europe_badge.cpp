@@ -1168,6 +1168,26 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
             return sd::ReceiverEpoch{int32_t(lround(lat*1e5)),int32_t(lround(RailChart::longitude(point.p)*1e5)),
                 at,tick(at),speed*3.6f,12,true,0,cached,east,point.d.y};
         };
+        // A ten-minute sampling interval alone can miss the busiest cells
+        // near a terminus. Also try booting at each moving minute in isolation.
+        static MovingSearch index;
+        unsigned checked=0,listed=0,empty=0;
+        for(int64_t at=start+60;at<row.arr;at+=60){
+            auto fix=geo(at,false);if(!MovingSearch::directed(fix))continue;
+            ++checked;
+            atlas.beginFrame();auto files=atlas.rideFiles();
+            assert(lookup.begin(files));
+            TrainPage page;
+            if(index.find(lookup,files,fix,nullptr)){
+                assert(index.page(lookup,0,page,true));
+                for(unsigned j=0;j<page.n;++j)
+                    if(ridebook::sameRun(page.trains[j].key(),key)){++listed;break;}
+            }else ++empty;
+            end();
+        }
+        printf("Minute sweep %s: %u moving, %u first page, %u empty\n",row.train,checked,listed,empty);
+        assert(!empty && (!checked || listed));
+        if(feed.parisMinute==december.parisMinute)assert(checked && listed==checked);
         auto deliver=[&](int64_t utc,int age){
             auto fix=geo(utc-age,age>0);
             phone::Reply r;r.utcMs=1000*utc;r.at=tick(utc);r.radius=18;r.age=age*1000;r.complete=true;
