@@ -18,7 +18,21 @@ public final class AssistProbe {
         assert Arrays.equals(f, new byte[]{18,52,18,(byte)205,(byte)171,0,0,0,0,-1,-1,-1,-1,40,0,25,0,-1,1,1});
         assert p.location(0,0,5,0,0,5001) == null && p.location(0,0,61,0,0,2) == null;
         assert p.location(0,0,5,Float.NaN,359,0)[17] == 0;
+        raw[3] = (byte)(128 | 25);
+        AssistPacket wide = AssistPacket.parse(raw);
+        assert wide.extended && wide.target == 25 && wide.duration == 15000;
+        for (float r : new float[]{.5f, 59.9f, 60f, 60.2f, 60.7f, 143.4f, 300f, 120000f, 1e7f}) {
+            byte[] broad = wide.location(0,0,r,Float.NaN,Float.NaN,14900);
+            assert broad.length == 20 && broad[0] == 19;
+            int bits = ((broad[13] & 255) << 16) | ((broad[14] & 255) << 24);
+            float received = Float.intBitsToFloat(bits);
+            assert received >= r && received < r * 1.008f;
+        }
+        assert !wide.supported(0, 0) && !wide.supported(Float.NaN, 0) && !wide.supported(Float.POSITIVE_INFINITY, 0);
+        assert !wide.supported(123, 20001) && wide.supported(123, 20000);
         raw[2] = 45;
+        assert AssistPacket.parse(raw).supported(300, 49000);
+        raw[3] = 25;
         AssistPacket manual = AssistPacket.parse(raw);
         assert manual.manual && manual.duration == 45_000 && !p.manual;
         byte[] miss = manual.miss(0x67748580L * 1000 + 128, "Europe/Paris", AssistPacket.BUDGET, 1439);

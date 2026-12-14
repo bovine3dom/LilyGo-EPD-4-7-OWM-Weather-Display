@@ -15,7 +15,7 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual;
+    final boolean manual, extended;
 
     private AssistPacket(ByteBuffer input) {
         kind = input.get(1);
@@ -23,7 +23,8 @@ final class AssistPacket {
         // Only the explicit 45-second request supports detailed failure replies.
         manual = kind == POSITION && input.get(2) == 45;
         duration = manual ? 45_000 : Math.min(input.get(2) & 255, 15) * 1000;
-        target = Math.min(60, input.get(3) & 255);
+        extended = kind == POSITION && (input.get(3) & 128) != 0;
+        target = input.get(3) & 127;
     }
 
     static AssistPacket parse(byte[] value) {
@@ -50,13 +51,25 @@ final class AssistPacket {
                 .put(15, (byte)reason).putShort(16, (short)detail).array();
     }
 
+    // Older badges validate a whole-metre radius and a five-second cache age.
+    // The new receiver accepts every positive finite radius, including the best
+    // earlier sample in a search. The acquisition target is only an early stop.
+    boolean supported(float radius, long age) {
+        return Float.isFinite(radius) && radius > 0 && age >= 0 &&
+                (extended ? age <= duration + 5000L : age <= 5000 && radius <= 60);
+    }
+
     byte[] location(double lat, double lon, float accuracy, float speed, float bearing, long age) {
-        if (kind != POSITION || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && accuracy > 0
-                && accuracy <= 60 && age >= 0 && age <= 5000)) return null;
+        if (kind != POSITION || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)
+                || !supported(accuracy, age)) return null;
+        // Upper half of IEEE binary32 (bfloat16). Round a radius up, retaining
+        // sub-metre detail without a range/saturation boundary at town scale.
+        int radius = extended ? Math.max(1, Math.min(0x7f7f,
+                (Float.floatToIntBits(accuracy) + 65535) >>> 16)) : (int)Math.ceil(accuracy);
         int cm = speed >= 0 && speed <= 140 ? Math.round(speed * 100) : 65535;
         int angle = bearing >= 0 && bearing < 360 ? Math.round(bearing / 2) % 180 : 255;
-        return start(20, 0x12).putInt((int)Math.round(lat * 1e7)).putInt((int)Math.round(lon * 1e7))
-                .putShort((short)Math.ceil(accuracy)).putShort((short)cm).put((byte)angle)
+        return start(20, extended ? 0x13 : 0x12).putInt((int)Math.round(lat * 1e7)).putInt((int)Math.round(lon * 1e7))
+                .putShort((short)radius).putShort((short)cm).put((byte)angle)
                 .putShort((short)age).array();
     }
 

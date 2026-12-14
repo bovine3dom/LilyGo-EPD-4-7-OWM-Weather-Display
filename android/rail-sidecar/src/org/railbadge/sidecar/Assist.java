@@ -34,7 +34,6 @@ public final class Assist extends Service {
     private int boot, reason, detail, bestRadius;
     private String deliveryStatus;
     private boolean stale;
-    private final Runnable sendGoodFix = () -> respond(best);
     private PowerManager.WakeLock wake;
     private AssistPacket request;
     private byte[] second;
@@ -217,7 +216,7 @@ public final class Assist extends Service {
             }
             ++replies;
             if (best != null) ++fixes;
-            finish(best == null ? deliveryStatus : "Fix sent · " + (int)Math.ceil(best.getAccuracy()) + " m");
+            finish(best == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(best.getAccuracy()) + " m");
         }
     };
 
@@ -251,14 +250,14 @@ public final class Assist extends Service {
             case AssistPacket.LOW_BATTERY: return "GPS paused below 15% battery";
             case AssistPacket.GPS_OFF: return "Turn on Location";
             case AssistPacket.STALE: return "Only old fixes received";
-            case AssistPacket.WIDE: return "Best radius " + detail + " m · need 60 m or less";
+            case AssistPacket.WIDE: return "Best radius " + detail + " m · update badge firmware";
             case AssistPacket.NO_FIX: return "No GPS fix in " + detail + " s";
             default: return "Check GPS access and precise location";
         }
     }
-    private static boolean usable(Location fix, long now) {
-        return fix != null && !fix.isMock() && fix.hasAccuracy() && fix.getAccuracy() > 0 && fix.getAccuracy() <= 60
-                && fix.getElapsedRealtimeMillis() <= now && now - fix.getElapsedRealtimeMillis() <= 5000
+    private boolean usable(Location fix, long now) {
+        return fix != null && !fix.isMock() && fix.hasAccuracy()
+                && request.supported(fix.getAccuracy(), now - fix.getElapsedRealtimeMillis())
                 && fix.getTime() >= 1577836800000L && fix.getTime() < 2147483647000L;
     }
     private void locate() {
@@ -267,11 +266,15 @@ public final class Assist extends Service {
         stale = false;
         try {
             Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-            if (usable(cached, SystemClock.elapsedRealtime())) { respond(cached);return; }
+            long now = SystemClock.elapsedRealtime();
+            if (usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000) {
+                best = cached;
+                if (best.getAccuracy() <= request.target) { respond(best);return; }
+            }
             int charge = getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(null);return; }
-            if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(null);return; }
-            if (!reserveGPS()) { respond(null);return; }
+            if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
+            if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
+            if (!reserveGPS()) { respond(best);return; }
             int limit = budget.duration;
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, limit + 4000L);
@@ -281,20 +284,19 @@ public final class Assist extends Service {
                     if (listener != this || link == null || stopping) return;
                     long tick = SystemClock.elapsedRealtime();
                     if (tick - listeningAt >= limit) { respond(best);return; }
-                    if (!usable(fix, tick)) {
+                    if (!usable(fix, tick) || fix.getElapsedRealtimeMillis() < listeningAt - 5000) {
                         long age = tick - fix.getElapsedRealtimeMillis();
                         if (age > 5000) stale = true;
-                        else if (age >= 0 && !fix.isMock() && fix.hasAccuracy() && fix.getAccuracy() > 60) {
+                        else if (age >= 0 && !fix.isMock() && fix.hasAccuracy() && !request.extended) {
                             int radius = Math.min(65535, (int)Math.ceil(fix.getAccuracy()));
                             if (bestRadius == 0 || radius < bestRadius) bestRadius = radius;
                         }
                         return;
                     }
-                    // Give a usable fix a moment to improve. Return it before it ages out.
-                    if (best == null) main.postDelayed(sendGoodFix, Math.min(2000L,
-                            Math.max(0L, 4000 - (tick - fix.getElapsedRealtimeMillis()))));
+                    // One observation per correlated burst. A weak first callback
+                    // remains a fallback until the search ends, at its own epoch.
                     if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()) best = fix;
-                    if (fix.getAccuracy() <= request.target) respond(fix);
+                    if (best.getAccuracy() <= request.target || !request.extended) respond(best);
                 }
             };
             listeningAt = SystemClock.elapsedRealtime();
@@ -306,10 +308,10 @@ public final class Assist extends Service {
             detail = limit / 1000;
             update("Looking for a fix · up to " + detail + " s");
             main.postDelayed(endGPS, limit);
-        } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(null); }
+        } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(best); }
     }
     private void releaseGPS() {
-        main.removeCallbacks(endGPS);main.removeCallbacks(sendGoodFix);
+        main.removeCallbacks(endGPS);
         if (listener != null) {
             try { gps.removeUpdates(listener); } catch (RuntimeException ignored) {}
             listener = null;
@@ -324,7 +326,7 @@ public final class Assist extends Service {
     private void respond(Location fix) {
         releaseGPS();
         long now = SystemClock.elapsedRealtime();
-        best = usable(fix, now) ? fix : null;
+        best = request.kind == AssistPacket.POSITION && usable(fix, now) ? fix : null;
         long utc = System.currentTimeMillis();
         if (best != null) {
             long age = now - best.getElapsedRealtimeMillis();
