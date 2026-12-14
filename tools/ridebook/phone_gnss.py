@@ -228,7 +228,7 @@ def read_session(stream, leap=None, epochs=None, windows=(), link=None):
     if link.windows or link.counts or link.requests_only:
         report['acquisition'] = link.summary()
         for f in fixes.values():
-            if f.get('elapsedNs') in link.sent:
+            if link.shared(f):
                 f['shared'] = True
     if windows:
         report['omitted_raw_epochs'] = counts['omitted']
@@ -465,7 +465,7 @@ def main():
                 report, fixes, times, pairs = read_session(f, a.leap_seconds, windows=a.exclude_utc, link=link)
         if a.ride:
             data = badge_sessions(a.ride)
-            if link.replies:
+            if link.replies or link.early:
                 report['badge_link'] = link.deliveries(slots(data))
             report['comparison'] = compare(data, fixes, times, pairs, a.exclude_utc)
         print(json.dumps(report, allow_nan=False, indent=2))

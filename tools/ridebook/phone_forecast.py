@@ -14,6 +14,7 @@ import tempfile
 
 from decode_flight import slots
 from phone_gnss import agreement, badge_time_ms as stamp, checkpoints, nearest, project, simultaneous
+from phone_link import AssistLog
 from replay_flight import ENERGY_ASSETS, ROOT, verify
 from utc_windows import excluded, instant, parse_with_windows
 
@@ -23,11 +24,11 @@ HORIZONS = (30, 120, 300, 600, 1200)
 def read_fixes(paths, windows, limit):
     fixes = {}
     for path in paths:
-        session, sent = {}, set()
+        session, link = {}, AssistLog()
         with path.open('rb') as stream:
             for f in checkpoints(stream):
-                if f and f['type'] == 'assistReply' and 'fixNs' in f:
-                    sent.add(f['fixNs'])
+                if f and f['type'].startswith('assist'):
+                    link.observe(f)
                 if not f or f['type'] != 'fix' or f['mock']:
                     continue
                 t = f['utcMs']
@@ -36,7 +37,7 @@ def read_fixes(paths, windows, limit):
         # A reply can follow the fix by many callbacks. Keep the epoch as
         # input, but never score the badge against a position it received.
         for t, f in session.items():
-            if f.get('elapsedNs') in sent:
+            if link.shared(f):
                 f['shared'] = True
             if t not in fixes or not fixes[t].get('shared'):
                 fixes[t] = f

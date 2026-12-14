@@ -11,6 +11,7 @@ class AssistLog:
         self.sent = set()
         self.replies = {}
         self.early = {}
+        self.exposed = {}
         self.requests_only = False
 
     def observe(self, row):
@@ -18,6 +19,10 @@ class AssistLog:
         if kind == 'start':
             self.requests_only = bool(row.get('requestsOnly'))
         elif kind == 'assistRequest':
+            if row.get('rawLink'):
+                # Keep an interrupted burst out of independent labels even
+                # if its final receipt is missing. Tighten this at the reply.
+                self.exposed[row['id']] = (t, t + 70_000_000_000)
             if row.get('seed'):
                 self.counts['orbit_requests'] += 1
             else:
@@ -34,6 +39,10 @@ class AssistLog:
             if 'writes' in row:
                 self.counts['signal_frames'] += row['writes']
                 self.counts['skipped_groups'] += row['skipped']
+            if row.get('writes') and 'startNs' in row:
+                self.exposed[row['id']] = row['startNs'], row['endNs']
+            else:
+                self.exposed.pop(row['id'], None)
             self.replies[row['id']] = row['utcMs']
             if 'fixNs' in row:
                 self.sent.add(row['fixNs'])
@@ -49,6 +58,9 @@ class AssistLog:
             elif row['kind'] == 2:
                 self.counts['without_search'] += 1
         elif kind == 'assistEnd':
+            if row['id'] in self.exposed:
+                start, end = self.exposed[row['id']]
+                self.exposed[row['id']] = start, min(t, end)
             self.counts['acknowledged' if row['ack'] else 'interrupted'] += 1
         elif kind in ('windowStart', 'burstStart'):
             self.active = dict(start=row.get('requestNs', t), id=row.get('id'))
@@ -67,6 +79,11 @@ class AssistLog:
                 w.setdefault('signal', t)
             elif kind == 'firstFix':
                 w.setdefault('ttff_ms', row['ttffMs'])
+
+    def shared(self, fix):
+        # Even an unsent Android fix can use the codes behind a badge vote.
+        t = fix.get('elapsedNs', fix.get('bootNs'))
+        return t is not None and (t in self.sent or any(a <= t <= b for a, b in self.exposed.values()))
 
     def summary(self):
         previous = None
@@ -91,13 +108,13 @@ class AssistLog:
         # at delivery, can refer to an earlier cached observation.
         delivered, accepted, signals = set(), set(), {}
         for r in rows:
-            if r is None or r.kind != 19 or r.receiver_tod_ms not in self.replies:
+            if r is None or r.kind != 19:
                 continue
             ident = r.receiver_tod_ms
             # The first fix can precede the end-of-window clock reply.
-            end = self.replies[ident]
-            if r.flags & 128:
-                end = self.early.get(ident, end)
+            end = (self.early if r.flags & 128 else self.replies).get(ident)
+            if end is None:
+                continue
             age = end - (r.utc * 1000 + r.measured_chain_or_unused_m)
             if not 0 <= age <= r.age_ms:
                 continue

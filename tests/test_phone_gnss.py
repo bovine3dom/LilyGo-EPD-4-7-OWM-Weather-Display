@@ -110,6 +110,23 @@ class PhoneForecast(unittest.TestCase):
         self.assertTrue(commands(ride, self.fixes(31000), [], StringIO()))
         self.assertFalse(list(simultaneous(slot(31, 1, flags=64, sigma_m=10), 1, fixes, [])))
 
+    def test_range_overlap_is_excluded_from_forecast_labels(self):
+        fixes = [dict(type='fix', bootNs=i, elapsedNs=i, utcMs=10000+i, mock=False,
+                      lon=1, lat=42, accuracyM=10) for i in [3, 5, 7, 9]]
+        rows = [START, dict(type='assistRequest', id=12, kind=2, bootNs=1, rawLink=True),
+                fixes[0], dict(type='assistEarly', id=12, bootNs=4, fixNs=3, utcMs=10004),
+                fixes[1], fixes[2], dict(type='assistReply', id=12, kind=2, bootNs=8, utcMs=10008,
+                                       writes=10, skipped=0, startNs=4, endNs=6), fixes[3], STOP]
+        data = block(*rows)
+        _, received, _, _ = read_session(BytesIO(data))
+        self.assertEqual([t for t, f in received.items() if f.get('shared')], [10003, 10005])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)/'assist.gz'
+            p.write_bytes(data)
+            self.assertEqual(read_fixes([p], [], 25), received)
+        _, incomplete, _, _ = read_session(BytesIO(block(*rows[:6])))
+        self.assertTrue(incomplete[10005]['shared'])
+
     def test_signal_delivery_and_early_position_are_one_exchange(self):
         link = AssistLog()
         link.observe(dict(type='assistRequest', kind=2, seed=True, bootNs=0))
