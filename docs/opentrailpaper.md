@@ -93,15 +93,18 @@ Their [selector](https://github.com/RaemondBW/OpenTrailPaper/blob/52feb4ffbd7a90
 The [renderer](https://github.com/RaemondBW/OpenTrailPaper/blob/52feb4ffbd7a90bddfe79275c614b2dde2afe464/src/ui_dashboard.cpp#L1666-L1753) can abandon a frame on touch.
 It keeps complete layers and prepares adjacent zoom levels while idle.
 
-Use our [H3-ordered square blocks](atlas-accelerators.md#chunk-placement-and-prefetch) and [existing underlay](../firmware/atlas_pro/src/card_terrain.h#L211-L270).
-Try one extra 64,800-byte ink plane plus label candidates for the next likely camera.
+The badge uses [H3-ordered square blocks](atlas-accelerators.md#chunk-placement-and-prefetch) and a [second underlay](../firmware/atlas_pro/src/card_terrain.h).
+Each sheet includes a 64,800-byte ink plane, label candidates, shoreline masks and a railway sketch.
 Their [cache](https://github.com/RaemondBW/OpenTrailPaper/blob/52feb4ffbd7a90bddfe79275c614b2dde2afe464/src/map_base_cache.h#L25-L41) allows 1.5 degrees of rotation.
 That angle moves a point 480 pixels from the centre by 12.6 pixels.
-Project rail overlays and the base layer through the same camera.
-Rank missing blocks by the probability of a visible track crossing and time to the page change.
-Give priority to the current view. Cancel work on touch or a change of route.
-Check the exact transform and edition before use. Add the current stops, probability band and marker at display time.
-Compare cold reads, wasted bytes, energy and the longest marker gap against the [six-minute replay](europe-performance.md#live-marker-and-probability-band).
+The [planner](../firmware/atlas_pro/src/next_camera.h) looks 6.5 seconds ahead on the current railway.
+It bisects the predicted time of the page crossing. It then uses the usual 25-second look ahead to choose the rotation.
+The [renderer](../firmware/atlas_pro/src/next_camera_device.inc) prepares the new page while the current marker and band move.
+Touch, BOOT or a time limit can cancel the job. The card stays with one owner.
+At the boundary the badge checks the service, age, parent page, framing, bearing, zoom and sheet.
+It uses one exact transform for all layers. It adds current labels, the probability band and marker at display time.
+A miss uses the ordinary redraw. Endurance skips speculative work.
+See the [on-device comparison](europe-performance.md#next-camera-replay).
 
 The [parked test](https://github.com/RaemondBW/OpenTrailPaper/blob/52feb4ffbd7a90bddfe79275c614b2dde2afe464/investigations/modos-hybrid-update.md#map-speed) also shows the cost of evicting current tiles during prefetch.
 Check two details before adapting the cache:

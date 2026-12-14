@@ -86,6 +86,39 @@ The badge restored the base map and drew the labels in 8 ms.
 Both the marker and the band then used the timetable route.
 The main loop still waits during a cold SD lookup or a change of camera.
 
+### Next camera replay
+
+On 14 December, use USB power and the same Walensee trace for each build.
+Send `v` and `w` on the live rail map. Send `v` at about 118, 202 and 216 seconds.
+Send `g` to restore live GPS. Read `MAPNEXT`, `MAPTIME`, `SDUSE` and `MAP mode` in the USB log.
+The four crossings occur near 91, 128, 166 and 204 seconds.
+
+| Close-map crossing | On demand, f78a2a6 | Prepared, 1739e65 | Time to prepare | Map ticks during preparation |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 181 ms | 5 ms | 518 ms | 13 |
+| 2 | 182 ms | 7 ms | 824 ms | 20 |
+| 3 | 167 ms | 6 ms | 701 ms | 17 |
+| 4 | 172 ms | 8 ms | 632 ms | 16 |
+
+The first two columns measure the foreground map draw. Panel waveforms follow that draw.
+All four [predictions](opentrailpaper.md#3-prepare-the-next-map-along-the-railway) passed the framing checks.
+The new page can differ slightly in scale, position and bearing.
+The [host test](../tests/test_europe_badge.cpp) compares every output byte at an identical transform and with current labels.
+It also cancels a render and checks the previous image.
+
+During the interval with crossings 2 and 3, the longest tick fell from 243 to 77 ms.
+The number of intervals of at least 100 ms fell from two to zero.
+Both runs had a 45 ms upper bound for the 95th percentile.
+The initial train search still took about 1.1 s in each run.
+Each run used five atlas mounts and read 1,251,179 bytes by the fourth crossing.
+The second sheet used 461,236 additional bytes of PSRAM on this trace.
+All four preparations used cached data. Measure cold reads and power on a longer trip.
+
+An earlier trial (352f3a8) placed the worker on core 0 at priority 1.
+The panel task on that core runs at priority 10. The worker missed both crossings in the test.
+The installed build uses idle priority on core 1. The application services the UART, marker and probability band during preparation.
+The panel and touch tasks keep their original priorities.
+
 ## From / To
 
 Make a profile build with the [flash cache](europe-badge.md#build-the-flash-cache).
