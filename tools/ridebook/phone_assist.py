@@ -14,8 +14,8 @@ import zlib
 
 from decode_flight import slots
 from flight_report import adjacent, stats
-from phone_gnss import WEEK_NS, badge_sessions, checkpoints, epoch_time, gps_l1
-from phone_lnav import Broadcasts
+from phone_gnss import badge_sessions, checkpoints
+from phone_lnav import Broadcasts, code_epoch
 from utc_windows import instant
 
 
@@ -74,6 +74,8 @@ def replay(rows, gaps, requests, start, end):
     """Use receipt order for orbit availability and the observation epoch for positions."""
     always, sparse = Broadcasts(), Broadcasts()
     fixes, candidates, geometry, seen = [], set(), set(), set()
+    extra, with_orbits = set(), set()
+    anchor = None
     pairs = {r: set() for r in requests}
     times = [r.at for r in requests]
     last = -1
@@ -81,7 +83,26 @@ def replay(rows, gaps, requests, start, end):
     for row in rows:
         if not row or row['type'] not in ('nav', 'raw', 'fix'):
             continue
+        # A wall clock several seconds ahead used to discard timely GPS fixes.
+        # Timestamp delivery with the elapsed clock and the latest GPS epoch.
         now = row['wallMs']
+        if row['type'] == 'fix':
+            if row['mock'] or not 0 < row.get('accuracyM', 0) <= 1000:
+                continue
+            t = row['utcMs']
+            delay = (row['bootNs']-row['elapsedNs'])/1e6
+            if delay < 0 or abs(now-t-delay) > 5000:
+                clock_errors += 1
+                continue
+            if not start <= t < end:
+                continue
+            anchor = t, row['elapsedNs']
+        if anchor:
+            arrival = anchor[0] + (row['bootNs']-anchor[1])/1e6
+            if abs(arrival-now) <= 5000:
+                now = arrival
+            else:
+                anchor = None
         if not start <= now < end:
             continue
         if row['bootNs'] < last:
@@ -97,30 +118,22 @@ def replay(rows, gaps, requests, start, end):
                     sparse.receive(row)
             continue
         if row['type'] == 'fix':
-            if row['mock'] or not 0 < row.get('accuracyM', 0) <= 1000:
-                continue
-            t = row['utcMs']
-            if not start <= t < end:
-                continue
-            if abs(now-t-(row['bootNs']-row['elapsedNs'])/1e6) > 2000:
-                clock_errors += 1
-                continue
-            fixes.append((t, max(now, t), row['accuracyM']))
+            fixes.append((row['utcMs'], now, row['accuracyM']))
             continue
         clock = row['clock']
         key = clock['discontinuities'], clock['timeNs']
         if key in seen or not row['signals']:
             continue
         seen.add(key)
-        t, _ = epoch_time(clock, None, None)
-        if t is None or not start <= t < end or abs(now-t) > 5000:
-            continue
-        signals = [s for s in gps_l1(row) if s.get('code') == 'C']
-        if len(signals) < 2:
+        t, week, signals = code_epoch(row)
+        if t is None or not start <= t < end or abs(now-t) > 5000 or len(signals) < 2:
             continue
         candidates.add(t)
-        week = (clock['timeNs'] - clock['fullBiasNs']) // WEEK_NS
         live = has_pair(signals, week, always)
+        if 'relative_m' in signals[0]:
+            extra.add(t)
+            if live:
+                with_orbits.add(t)
         if live:
             geometry.add(t)
         if req and req.at <= t < req.end:
@@ -133,6 +146,8 @@ def replay(rows, gaps, requests, start, end):
     fixes.sort()
     return dict(badge_outage_s=len(gaps), l1_pair_s=covered(gaps, candidates),
                 pair_with_prior_orbits_s=covered(gaps, geometry),
+                difference_only_s=covered(gaps, extra),
+                difference_only_with_prior_orbits_s=covered(gaps, with_orbits),
                 rejected_clock_fixes=clock_errors, requests=len(requests),
                 maximum_active_s=sum(r.end-r.at for r in requests)//1000,
                 by_accuracy_m={limit: evaluate(gaps, pairs, geometry, start,
@@ -185,7 +200,7 @@ def trial(rows):
         raise ValueError('supply a short GPS test recording')
     width = header['windowMs'] * 10**6
     current = cached = None
-    samples = []
+    samples, seen, wall_skew = [], set(), []
     closed = False
     for row in it:
         if not row:
@@ -202,17 +217,39 @@ def trial(rows):
             if current or (samples and t <= samples[-1]['end']):
                 raise ValueError('overlapping GPS samples')
             current = dict(start=t, charge=row.get('chargeUah'), charging=row['charging'],
-                           interactive=row['interactive'], first={}, cache=None)
+                           interactive=row['interactive'], first={}, cache=None, signal=None,
+                           empty=0, pairs=0, differences=0)
             # Omit the previous probe's own fix. Only age and accuracy are needed.
             if cached and not cached['mock'] and 0 < cached.get('accuracyM', 0) <= 100:
                 age = t - cached['elapsedNs']
                 if 0 <= age <= 600 * 10**9 and (not samples or cached['elapsedNs'] > samples[-1]['end']):
                     current['cache'] = age / 1e9
             cached = None
+        elif current and kind in ('raw', 'sky'):
+            age = row['bootNs']-current['start']
+            if not 0 <= age < width:
+                continue
+            if row.get('signals') or row.get('satellites'):
+                if current['signal'] is None:
+                    current['signal'] = age/1e9
+            elif kind == 'raw' and age < 5*10**9:
+                current['empty'] += 1
+            if not row.get('signals'):
+                continue
+            clock = row['clock']
+            key = clock['discontinuities'], clock['timeNs']
+            if key in seen:
+                continue
+            seen.add(key)
+            _, _, signals = code_epoch(row)
+            if len(signals) >= 2:
+                current['pairs'] += 1
+                current['differences'] += 'relative_m' in signals[0]
         elif current and kind == 'fix' and not row['mock']:
             # Charge for callback latency, including time queued on the phone.
             t = current['start']
             if t <= row['elapsedNs'] <= row['bootNs'] < t + width:
+                wall_skew.append(row['wallMs']-row['utcMs']-(row['bootNs']-row['elapsedNs'])/1e6)
                 for limit in (25, 100, 1000):
                     if 0 < row.get('accuracyM', 0) <= limit:
                         current['first'].setdefault(limit, (row['bootNs']-t)/1e9)
@@ -232,6 +269,29 @@ def trial(rows):
                   first_delivery_s_by_accuracy_m={
                       n: stats([r['first'][n] for r in samples if n in r['first']])
                       for n in (25, 100, 1000)})
+    result.update(wall_minus_gps_ms=stats(wall_skew),
+                  first_signal_s=stats([r['signal'] for r in samples if r['signal'] is not None]),
+                  gps_l1_pair_windows=sum(bool(r['pairs']) for r in samples),
+                  difference_only_epochs=sum(r['differences'] for r in samples),
+                  pair_windows_without_100m_fix=sum(bool(r['pairs']) and 100 not in r['first'] for r in samples))
+    # Counterfactual request budgets. Empty callbacks show that the measurement
+    # listener is running. Silence alone is insufficient to cut a request short.
+    seconds = width / 1e9
+    costs = []
+    hits = lost_pairs = 0
+    for r in samples:
+        deadline = seconds
+        if (r['empty'] >= 2 and (r['signal'] is None or r['signal'] >= 5)
+                and r['first'].get(1000, seconds) >= 5):
+            deadline = min(deadline, 5)
+        first = r['first'].get(25, seconds)
+        hits += first < deadline
+        lost_pairs += deadline < seconds and bool(r['pairs'])
+        costs.append(min(deadline, first))
+    result['budget_replay'] = dict(full_s=seconds*len(samples),
+                                   stop_on_25m_s=round(sum(r['first'].get(25, seconds) for r in samples), 2),
+                                   also_stop_empty_at_5s_s=round(sum(costs), 2),
+                                   retained_25m_windows=hits, empty_cut_pair_windows=lost_pairs)
     if len(samples) >= 2 and all(r['charge'] is not None and not r['charging'] for r in samples):
         result['whole_phone_delta_mah'] = round((samples[0]['charge']-samples[-1]['charge'])/1000, 3)
         result['gauge_interval_s'] = round(sum(intervals), 2)

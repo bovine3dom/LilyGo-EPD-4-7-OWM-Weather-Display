@@ -37,6 +37,31 @@ def run(rows, duration=15000):
 
 
 class Trial(unittest.TestCase):
+    def test_request_budget_keeps_a_partial_sky(self):
+        events = [dict(type='start', windowMs=15000)]
+        for i in range(4):
+            t = i*600000
+            start = (60000+t)*10**6
+            events.append(dict(type='windowStart', requestNs=start, interactive=False, charging=False))
+            if i != 3:  # no callbacks: continue to wait for the receiver
+                for ms in (1200, 2300):
+                    events.append(dict(raw(t+ms), signals=[]))
+            if i == 1:  # no fix, two satellites and an unsolved clock
+                events.append(dict(type='sky', bootNs=start+4*10**9, satellites=[{}]))
+                pair = raw(t+8500)
+                del pair['clock']['fullBiasNs']
+                events.extend([pair, pair])
+            if i == 2:
+                events.extend([raw(t+3000), fix(t+6000, wallMs=T+t+8400)])
+            events.append(dict(type='windowEnd', bootNs=start+15*10**9, charging=False))
+        result = trial(events)
+        self.assertEqual(result['gps_l1_pair_windows'], 2)
+        self.assertEqual(result['difference_only_epochs'], 1)
+        self.assertEqual(result['pair_windows_without_100m_fix'], 1)
+        self.assertEqual(result['wall_minus_gps_ms']['median'], 2300)
+        self.assertEqual(result['budget_replay'], dict(full_s=60, stop_on_25m_s=51.1,
+                         also_stop_empty_at_5s_s=41.1, retained_25m_windows=1, empty_cut_pair_windows=0))
+
     def test_delivery_deadline_cache_age_and_gauge(self):
         def start(ms, charge):
             return dict(type='windowStart', requestNs=ms*10**6, interactive=False,
@@ -111,6 +136,22 @@ class Assist(unittest.TestCase):
         self.assertEqual(m[25]['pair_windows_without_fix']['timing'], 1)
         self.assertEqual(m[100]['pair_windows_without_fix']['timing'], 0)
         self.assertEqual(run([fix(-2000, elapsedNs=0)])['rejected_clock_fixes'], 1)
+
+    def test_missing_bias_can_use_prior_broadcasts(self):
+        pair = raw(1200)
+        del pair['clock']['fullBiasNs']
+        r = run([*nav(-18000), pair, pair])
+        self.assertEqual((r['difference_only_s'], r['difference_only_with_prior_orbits_s']), (1, 1))
+        self.assertEqual(r['by_accuracy_m'][100]['pair_windows_without_fix'],
+                         dict(timing=1, continuous_orbits=1, burst_orbits=0))
+        self.assertEqual(run([pair, *nav(2000)])['difference_only_with_prior_orbits_s'], 0)
+
+    def test_elapsed_delivery_with_phone_clock_drift(self):
+        row = fix(14000, wallMs=T+16400)
+        self.assertEqual(run([row])['by_accuracy_m'][25]['fresh_windows_by_startup_s'][0], 1)
+        late = fix(14000, latency=1100, wallMs=T+12800)
+        self.assertEqual(run([late])['by_accuracy_m'][25]['fresh_windows_by_startup_s'][0], 0)
+        self.assertEqual(run([fix(14000, wallMs=T+30000)])['rejected_clock_fixes'], 1)
 
     def test_previous_request_and_late_delivery(self):
         req = [Request(T, T-60000, T+15000), Request(T+600000, T-60000, T+615000)]
