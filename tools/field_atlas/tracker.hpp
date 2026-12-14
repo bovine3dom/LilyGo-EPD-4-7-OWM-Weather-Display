@@ -43,12 +43,42 @@ struct Component {
 struct TravelLimit {float epoch=-1,metres=INFINITY,speed=INFINITY;};
 constexpr int BeamSize=6;
 
+// Local graph proposal before a dated service is available. The filter
+// competes with a fresh start on every fix. Let continuity fade across
+// gaps, including the boundary of the receiver's three-second cadence.
+struct TrackNoise {
+    float gapSeconds=5,resetCost=14,lockedCost=24;
+    float tail=1.6f,headingCost=3,headingSpeed=2,restSeconds=6;
+    float acceleration=2,doppler=1;
+    float survival(float seconds)const{
+        float x=seconds/gapSeconds;return expf(-x*x*x*x);
+    }
+    float bearing(float speed)const{
+        return headingCost*speed*speed/(speed*speed+headingSpeed*headingSpeed);
+    }
+};
+
 // G supplies node(id), edge(id), onRoute(id), nearby(position,radius,callback), incident(node,callback).
 // Work on each real fix is independent of the display rate. Costs are negative log scores.
 template<class G, bool WideNetwork=false> class Tracker {
-    const G& g;bool railMode;
+    const G& g;bool railMode;TrackNoise noise;
     struct Hyp { int id=-1, dir=1; float s=0,v=0,cost=0, p00=64,p01=0,p11=4; bool verified=false,remote=false;
         uint8_t fixes=1; float travel=0; };
+    // Add all predecessors of one directed edge, including the reset
+    // proposal. Moment matching retains variance between those histories.
+    static void combine(Hyp& a,const Hyp& b){
+        if(!std::isfinite(b.cost))return;
+        if(!std::isfinite(a.cost)){a=b;return;}
+        float ratio=expf(-fabsf(a.cost-b.cost));
+        float w=(a.cost<b.cost?ratio:1)/(1+ratio);
+        float ds=b.s-a.s,dv=b.v-a.v;
+        if(b.cost<a.cost){a.verified=b.verified;a.fixes=b.fixes;a.travel=b.travel;}
+        a.cost=std::min(a.cost,b.cost)-log1pf(ratio);
+        a.s+=w*ds;a.v+=w*dv;
+        a.p00=(1-w)*a.p00+w*b.p00+w*(1-w)*ds*ds;
+        a.p01=(1-w)*a.p01+w*b.p01+w*(1-w)*ds*dv;
+        a.p11=(1-w)*a.p11+w*b.p11+w*(1-w)*dv*dv;
+    }
     static constexpr int K=BeamSize, Limit=64;
     std::array<Hyp,K> old{};
     int count=0,misses=0;
@@ -97,7 +127,7 @@ template<class G, bool WideNetwork=false> class Tracker {
 public:
     int nearest=-1,visits=0;
     float nearestMetres=-1;
-    explicit Tracker(const G& graph,bool train=true):g(graph),railMode(train) {}
+    explicit Tracker(const G& graph,bool train=true,TrackNoise model={}):g(graph),railMode(train),noise(model) {}
     bool acceptedRail(float t)const{return count && !misses && old[0].verified && last.t==t;}
     bool covarianceAt(float t,float& xx,float& xv,float& vv)const{
         if(!acceptedRail(t))return false;
@@ -129,14 +159,14 @@ public:
             float v=fix.speedMeasured?fix.speedOnly:prior.v>0?prior.v:useful?d/dt:0;
             fix.velocity=dir*v;speed=norm(fix.velocity);
         }
-        // Re-seed from the returning GPS position, even when the train slowed or took a different line.
-        // Allow clock rounding and UART jitter at a three-second sampling interval.
-        if(dt>(WideNetwork?3.25f:3.f)){count=0;misses=0;standing=false;lastTrain=-1;}
+        float keep=WideNetwork?noise.survival(dt):float(dt<=3.f);
+        if(!keep){count=0;misses=0;standing=false;lastTrain=-1;}
         bool locked=count && old[0].verified;
         bool stopped=started && dt<=3 && fix.speedMeasured && last.speedMeasured && speed<.5f && norm(last.velocity)<.5f && locked &&
                      norm(fix.p-predict(last.t).p)<std::clamp(3*fix.sigma,10.f,35.f);
         nearest=-1;nearestMetres=-1;visits=0;
         float sigma=std::max(fix.sigma,3.f);
+        float power=WideNetwork && stopped?-expm1f(-dt/noise.restSeconds):1.f;
         // Keep the receiver's actual covariance. The local card graph bounds
         // the search footprint; it does not bound the position variance.
         float close=std::clamp(4*sigma,25.f,WideNetwork?std::max(65.f,3*sigma):railMode?65.f:120.f);
@@ -168,16 +198,19 @@ public:
             // A projection clamped to a geometry vertex is only a local
             // minimum if walking onto the next link takes us farther away.
             // Otherwise a straight line acquires one phantom peak per cut.
-            // The wide search checks heading and access per link. Its
-            // neighbour can be ineligible even at the same distance.
-            if(railMode && !wide && (s==0 || s==len)){
+            // A card cut can produce an extra clamped endpoint for a
+            // remote fix too. Check the neighbouring link's eligibility
+            // before counting this projection as a separate path.
+            if(railMode && (!wide || WideNetwork) && (s==0 || s==len)){
                 int node=s==0?e.a:e.b,other=-1,degree=0;
                 g.incident(node,[&](int k){++degree;if(k!=id)other=k;});
                 if(degree==2 && other>=0 && g.onRoute(other)==onPlan){
                     auto f=g.edge(other);
                     V step=g.node(f.a==node?f.b:f.a)-g.node(node);
                     float size=norm(step);
-                    if(size>=.1f){
+                    bool eligible=!wide || (size>=.1f && !(f.flags&2) && speed>0 &&
+                        std::abs(dot(step,fix.velocity))/(size*speed)>=(remote?.91f:.85f));
+                    if(size>=.1f && eligible){
                         float past=dot(fix.p-g.node(node),step);
                         if(past>0)return;
                         // At a true corner both projections can name this
@@ -189,7 +222,8 @@ public:
                 }
             }
             // A heavy-tailed error model tolerates reflected GNSS signals. It keeps graph continuity competitive.
-            float score=1.6f*std::log1p(d2/(2*sigma*sigma))+(speed>2?3*(1-cosA*cosA):0)
+            float heading=WideNetwork?noise.bearing(speed):speed>2?3.f:0.f;
+            float score=power*(noise.tail*std::log1p(d2/(2*sigma*sigma))+heading*(1-cosA*cosA))
                 +((e.flags&2)?1.f:0)+(wide?1.f:0)+(onPlan?0.f:.6f)+(remote?3.f:0.f);
             for(int i=0;i<n;++i) if(samples[i].id==id) return;
             int at=0; while(at<n && (samples[at].score<score || (samples[at].score==score && samples[at].id<id))) ++at;
@@ -208,11 +242,21 @@ public:
             }
         }
         if(standing){standing=false;lastTrain=-1;}
-        if(stopped && n){old[0].v=0;last=fix;misses=0;return;}
+        if(!WideNetwork && stopped && n){old[0].v=0;last=fix;misses=0;return;}
         std::array<Hyp,K> next{};
+        float reset=locked && railMode && speed>=6?noise.lockedCost:noise.resetCost,transition=0;
+        if constexpr(WideNetwork){
+            if(count){
+                float prior=0;
+                for(int j=0;j<count;++j)prior+=expf(-old[j].cost);
+                float spontaneous=expf(-reset);
+                reset=-logf((1-keep)+keep*spontaneous);
+                transition=logf(prior)-logf(keep)-log1pf(-spontaneous);
+            }
+        }
         for(int i=0;i<n;++i) {
             const auto& m=samples[i];
-            float resetCost=m.wide && locked?std::numeric_limits<float>::infinity():m.score+(count?(locked && railMode && speed>=6?24.f:14.f):0.f);
+            float resetCost=!WideNetwork && m.wide && locked?std::numeric_limits<float>::infinity():m.score+(count?reset:0.f);
             next[i]={m.id,m.dir,m.s,speed,resetCost,sigma*sigma,0,4,!m.wide,m.remote};
         }
         for(int j=0;n && j<count;++j) {
@@ -224,7 +268,7 @@ public:
                 if(m.wide && (std::abs(d-expected)>std::max(18.f,2*sigma+.35f*expected) ||
                               (m.id==h.id && (m.s-h.s)*h.dir < -8.f)))continue;
                 float z=(d-expected)/(sigma+2);
-                float cost=h.cost+m.score+.5f*z*z;
+                float cost=h.cost+m.score+.5f*z*z+transition;
                 if constexpr(WideNetwork){if(m.remote){
                     // A steady cross-track bias can survive several fixes. A jump across rails is a new proposal.
                     auto shift=(fix.p-last.p)-(point(m.id,m.s)-point(h.id,h.s));
@@ -232,23 +276,25 @@ public:
                     if(error>2)continue;
                     cost+=.5f*error*error;
                 }}
-                if(cost>=next[i].cost) continue;
+                if(!std::isfinite(cost) || (!WideNetwork && cost>=next[i].cost))continue;
                 // Constant-velocity covariance, with acceleration process noise. The
                 // local coordinate has its origin at this candidate's measured s.
-                float dt2=dt*dt, A=h.p00+2*dt*h.p01+dt2*h.p11+dt2*dt2;
-                float B=h.p01+dt*h.p11+2*dt2*dt, C=h.p11+4*dt2;
-                float err=h.v*dt-d, var=A+sigma*sigma;
+                float dt2=dt*dt,q=noise.acceleration*noise.acceleration*dt2;
+                float A=h.p00+2*dt*h.p01+dt2*h.p11+.25f*q*dt2;
+                float B=h.p01+dt*h.p11+.5f*q*dt, C=h.p11+q;
+                float err=h.v*dt-d, var=A+sigma*sigma/power;
                 float pos=err*(1-A/var), v=h.v-B*err/var;
                 C-=B*B/var; B*=1-A/var; A*=1-A/var;
                 if(fix.speedMeasured){
-                    float sv=C+1,dv=speed-v;pos+=B/sv*dv;v+=C/sv*dv;
-                    A-=B*B/sv;B/=sv;C/=sv;
+                    float r=noise.doppler*noise.doppler,sv=C+r,dv=speed-v;pos+=B/sv*dv;v+=C/sv*dv;
+                    A-=B*B/sv;B*=r/sv;C*=r/sv;
                     if(speed<.5f)v=0;
                 }
-                auto& k=next[i];k={m.id,m.dir,std::clamp(m.s+m.dir*pos,0.f,m.len),std::max(0.f,v),cost,A,B,C,true,m.remote};
+                Hyp k{m.id,m.dir,std::clamp(m.s+m.dir*pos,0.f,m.len),std::max(0.f,v),cost,A,B,C,true,m.remote};
                 if constexpr(WideNetwork){if(m.remote){k.fixes=uint8_t(std::min(255,int(h.fixes)+1));k.travel=h.travel+d;
                     k.verified=k.fixes>=4 && k.travel>=80;
                 }}
+                if constexpr(WideNetwork)combine(next[i],k);else next[i]=k;
             }
         }
         int viable=0;for(int i=0;i<n;++i)if(std::isfinite(next[i].cost))next[viable++]=next[i];n=viable;

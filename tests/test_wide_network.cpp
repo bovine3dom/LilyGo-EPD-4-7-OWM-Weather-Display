@@ -23,6 +23,18 @@ int main(){
     assert(std::abs(train.predict(23).p.x-obs(23).p.x)<1); // in a gap, stay on connected rail
     train.update(obs(24,2));assert(train.predict(24).state==Tracked); // a new close fix takes priority
     train.reset();auto first=obs(0);train.update(first);for(int i=0;i<20;++i){train.update(first);assert(train.predict(0).edge<0);}
+    TrackNoise noise;
+    assert(noise.survival(3.24f)>noise.survival(3.26f) && noise.survival(3.26f)>.7f);
+    assert(noise.survival(3.24f)-noise.survival(3.26f)<.01f);
+    assert(noise.survival(7)<.05f && noise.bearing(1)<noise.bearing(10));
+    auto bridge=[&](float seconds){
+        Tracker<Tracks,true> t(main);
+        t.update(obs(0,0));auto z=obs(0,0);z.t=seconds;z.p.x+=seconds*25+8;t.update(z);
+        float xx,xv,vv;assert(t.covarianceAt(seconds,xx,xv,vv));
+        return t.predict(seconds).p.x-z.p.x;
+    };
+    float left=bridge(3.24f),right=bridge(3.26f);
+    assert(left<0 && right<0 && std::abs(left-right)<.1f && std::abs(bridge(30))<.01f);
     // UART timing at the edge of a three-second cadence preserves evidence. A longer gap reseeds.
     train.reset();for(int i=0;i<5;++i){auto z=obs(i*3);z.t=1000+i*3.01f;train.update(z);}
     assert(train.wideMatch());auto resume=obs(19);resume.t=1019;train.update(resume);assert(!train.wideMatch());
