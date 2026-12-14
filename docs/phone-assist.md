@@ -77,8 +77,8 @@ Use the paired badge near the phone for the first test. The clock comes from the
   Legacy links use a 60 m maximum radius.
   The phone reserves six 15-second blocks per rolling hour. It returns unused whole blocks after an early stop.
 - The phone sends UTC, the time zone key and an optional position with age, accuracy, speed and bearing.
-  Each exchange has a random request ID. The badge checks the observation age again at delivery.
-  A newer local measurement keeps priority. The accepted observation goes through the normal train estimator.
+  Each exchange has a random request ID. The badge calculates measurement UTC from the phone clock and age.
+  A late position updates the rail estimate. Only a new epoch advances the measured trip clock.
   Bit 6 in a type 1 ride record identifies a phone observation. The position stays out of the badge receiver survey.
 
 The [Java codec](../android/rail-sidecar/src/org/railbadge/sidecar/AssistPacket.java) and the
@@ -110,17 +110,24 @@ and a 38 m radius, the [tracker](../tools/field_atlas/tracker.hpp) considers tra
 1. [Assist](../android/rail-sidecar/src/org/railbadge/sidecar/Assist.java) requests a GPS provider position.
    During a GPS search, the phone also sends the [live signal frames](#collect-orbits-on-the-badge).
    A recording retains the full receiver data for offline analysis.
-2. The [badge decoder](../firmware/atlas_pro/src/phone_assist.h) checks the measurement age at transmission.
-   The extended allowance includes the search duration plus five seconds for the initial cache.
-   Delivery adds up to three seconds to this age limit. The live estimator takes observations in increasing time order.
+2. The [badge decoder](../firmware/atlas_pro/src/phone_assist.h) checks packet identity, UTC, coordinates and reported accuracy.
+   The age field holds 0–65,535 ms. The badge counts one observation per receiver and UTC millisecond.
+   A repeat of the same Android position can have a different request ID and age.
    The [type 19 record](offline-flight.md#use-the-observations) retains the delivery result and full radius.
 3. [Receive](../firmware/atlas_pro/src/phone_device.inc) subtracts the age from the clock and the badge tick.
-   [observeFix](../firmware/atlas_pro/src/main.cpp) sends the position to the same rail tracker and ride history as a local fix.
+   [observeFix](../firmware/atlas_pro/src/main.cpp) sends a new epoch to the rail tracker and ride history.
+   For a late position, the [local tracker](../firmware/atlas_pro/src/card_network.h) restores a checkpoint and replays the following fixes.
+   It keeps 80 epochs, sufficient for a full age field at one observation per second.
+   The trip and platform timers keep their current values.
    The tracker uses the course when available. The [timed route](../firmware/atlas_pro/src/card_passage.h)
    uses position, speed, radius and time. The [position factor](../tools/ridebook/position_factor.hpp)
    converts the Android 68% circle to an axis uncertainty. It integrates a likelihood with long tails over each motion cell.
    A broad observation can change the relative weights of departure phases and of alternative tracks.
    A unique fine observation can start a new motion forecast. Station events need separate evidence.
+   For a late sample, the route estimator queries each trajectory at the measurement time.
+   For times before the current anchor, it estimates the earlier distance along each track.
+   Speed uncertainty and acceleration increase the range of possible distances.
+   This approximation keeps the current tunnel and sky evidence. The revised median can move in either direction.
 4. During a gap, [reception reports](../tools/ridebook/rail_radio.hpp) from the badge change the weights
    of paths through mapped tunnels. The [tunnel model](../tools/ridebook/portal_factor.hpp) also allows for antenna shielding.
    The [terrain check](../firmware/atlas_pro/src/flash_skyline_device.inc) compares received directions with horizons on exposed track.
@@ -250,7 +257,25 @@ It recorded both phone positions, with reported radii of 23.00 m and 0.51 m.
 Newer local measurements prevented both from entering the live motion update.
 The recorder verified the next SD batch at 20:27 UTC.
 
-The clock reply alone gives no reason for the short session. From Rail Sidecar 1.9.2, check the Assist notification.
+### Cache and late position checks, 14 December 2026
+
+At 20:44 UTC the upgrade read 18 broadcast records from the SD journal.
+It saved three complete orbits and the first G32 subframe in 344 bytes.
+At 20:51 UTC the second boot reported `PHONE cache restore=1 ready=3`.
+All four satellites had the same issues and parts as before the upgrade.
+The next request supplied one usable range pair and zero new broadcasts.
+The badge had a newer local fix. It reported `radius=15.88 age_ms=1159 accepted=1` and `delayed=1`.
+The stationary test had zero active train paths.
+
+The [Europe replay](../tests/test_europe_badge.cpp) supplied a phone fix one second behind the latest badge fix.
+The median moved from 1,117.66 m to 1,114.15 m. The trip clock stayed at 1,000 ms.
+A second delivery of the same observation left the median unchanged.
+A delayed set of satellite measurements then moved it to 1,113.95 m.
+The same test applied a late satellite count once across two deliveries.
+
+### Check a short session
+
+From Rail Sidecar 1.9.2, check the Assist notification for the reason for a short session.
 Record with Assist to save an `assistOrbitPause` event during a pause.
 The event has a reason and the remaining reservation in milliseconds.
 The reader counts `orbit_pause_budget`, `orbit_pause_battery` and `orbit_pause_unknown` separately from position searches.
@@ -262,6 +287,13 @@ In the USB profile build, send `h` to open the Phone screen.
 Send `Y` once to operate **Request GPS fix**. The phone must be paired and Assist must be enabled.
 The request uses the standard phone position and orbit allowances.
 Wait for `PHONE radio off` before changing screens. Send `g` to return to the live rail map.
+
+After a change, the badge saves the [checked orbit cache](../firmware/atlas_pro/src/phone_cache.h) in device preferences.
+It saves the active issue, incoming parts and remaining collection interval.
+At boot, the badge uses UTC to restore the age of each part. It checks the issue, orbit time and clock time again.
+With an empty preference store, the upgrade checks up to three recent SD sessions.
+It reads the last 2,048 rows of the last segment in each session.
+Broadcast recovery needs a valid phone clock record with the same boot ID and request ID.
 
 Use USB `v` to read the current cache. For example,
 `PHONE orbit G07 issue=32 parts=1-3 active_issue=31` means GPS satellite 7 supplied subframes 1 and 3 of issue 32.

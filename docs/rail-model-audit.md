@@ -12,6 +12,20 @@
 5. Update the conditional distribution inside each route. Project it to the display time. Keep the receiver history separate from the drawing.
 6. Draw the median on the most probable retained route. Project the other paths using their own rails. Use the same cells for the width of the band and the evidence screen.
 
+### Apply a late observation
+
+Use the receiver and UTC millisecond as the observation key. Distinguish the last trip tick from the last position estimate.
+The trip clock advances with new epochs. A new measurement can move the median in either direction.
+Before identification, replay the local graph from the checkpoint before the observation.
+On a timed route, query the existing trajectories at the measurement time.
+Before the current anchor, approximate the earlier position on each trajectory from its speed and speed variance.
+For lag `t`, speed variance `V` and acceleration scale `a`, the displacement variance is `t² (V + a² t² / 3)`.
+Doppler constrains displacement through the covariance `t (V + a² t² / 2)`.
+Tune `PositionNoise::lagAcceleration` and `phonePower` with held-out journeys.
+The approximation loses details of earlier braking and station holds. Check the errors close to stops.
+
+### Combine observations
+
 For a hypothesis `i` (train, route, departure phase and motion cell), the intended update is:
 
 ```text
@@ -77,7 +91,7 @@ The common model paths start in [tools/ridebook](../tools/ridebook).
 Keep these distinctions when changing a threshold:
 
 * **Data integrity and rider intent.** Check packet identity, clock order, coordinates, file identity, track connectivity and service day. Preserve rider selection. Keep the scheduled release of a compulsory call as a physical constraint. A passing point has a different rule.
-* **Acquisition.** [Satellite assistance](phone-assist.md#collect-orbits-on-the-badge) can send an early fix and a final observation. The maximum position age includes the search duration plus 5 s. The receiver checks the two-frame timeout. A reply older than the latest applied fix stays outside the live update. A lagged smoother would let the badge insert it at its original time. GPS L1 range updates need two matching orbits and an active timed path.
+* **Acquisition.** [Satellite assistance](phone-assist.md#collect-orbits-on-the-badge) can send an early fix and a final observation. The phone checks the provider cache over five seconds. The badge accepts the full 16-bit age field. GPS L1 range updates need two matching orbits and an active timed path.
 * **Candidate generation.** The moving search needs eight retained epochs and a usable pair 8–35 s apart. Its speed, distance, direction and time windows can miss a credible service. Station search uses a 450 m area, a limited time window, a publisher preference and confirmed visits. A missing proposal gets zero posterior mass. Measure proposal recall separately from the score conditional on a correct train.
 * **Resident space.** Keep two geometries: either two trains or two routes for one train. Keep all the picker rows available from the index. Mark omitted routes or trains as a partial set. The weights on that set are conditional. Each window holds up to 48 calls and 4,097 vertices per branch. Reloading a window can lose older evidence.
 * **Resolution.** The curve search expands to 750 m. It coalesces nearby crossings and uses a 90% dominance test for re-gridding. The service projection previously had another 400 m rejection. A broad observation can still score existing cells outside the search radius. A new grid can lose a competing mode. The motion prior uses finite quantiles and a reachable rail envelope.

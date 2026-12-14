@@ -15,7 +15,7 @@ The flash log holds **52,377 records of 80 bytes**. Each record has a CRC. A pow
 
 The field build `4667f93` introduced FAT32 recording for the ride and the receiver survey. The [European build](europe-badge.md) uses the batch sizes below. The flash header above gives permission for both. Leave the badge awake on the live map. It records on battery or USB. Sleep pauses the receiver. An orderly sleep or power-off saves the pending batch first. Wake resumes recording.
 
-The badge creates `/FIELDLOG/<session>/00000001.RID` on the existing filesystem. Each segment holds up to 1 MiB. A restart or recovery from a card error starts a new folder. Each batch contains the same 80-byte records as the flash log. The badge closes the file, opens it again and compares the new bytes with the original records. The writer checks the card after three seconds. It then groups up to 192 records per batch. With a flash copy, the timer is two minutes. With records in RAM only, the timer is one minute. A busy bus or map can delay the write. BOOT sleep requests an immediate save. A sudden loss of power can lose the last RAM-only batch.
+The badge creates `/FIELDLOG/<session>/00000001.RID` on the existing filesystem. Each segment holds up to 1 MiB. A restart or recovery from a card error starts a new folder. Each batch contains the same 80-byte records as the flash log. The badge closes the file, opens it again and compares the new bytes with the original records. The writer checks the card after three seconds. In the USB profile, send `l` to request a flush and read the status. Check that `pending=0` before a reset. It then groups up to 192 records per batch. With a flash copy, the timer is two minutes. With records in RAM only, the timer is one minute. A busy bus or map can delay the write. BOOT sleep requests an immediate save. A sudden loss of power can lose the last RAM-only batch.
 
 The badge also copies records to internal flash until **24,000 slots remain**. It keeps those slots for a card failure. With a missing or full card, ordinary ride recording continues in flash; satellite packets can use all but the last 12,000 slots. The badge checks the card again after two minutes. It leaves about 16 MiB free on the card. Sudden power loss can cost the latest batch once flash mirroring ends.
 
@@ -54,6 +54,8 @@ The low two flag bits give clock (1) or position request (2). Flags 4, 8 and 16 
 The fields `x` and `y` give longitude and latitude in units of 0.0000001 degree.
 Read the bits of `prior` as a binary32 radius in metres. The fields `quality` and `candidates` give the optional miss reason and detail.
 Use type 19 for the exchange and type 1 for the estimator input. Count the measurement once.
+A delayed type 1 row can have an earlier tick than the preceding type 19 row.
+Keep the original file order to replay delivery. Use the observation tick to calculate motion.
 With satellite assistance, flag 128 marks an early fix. Flag 64 marks an independent orbit request.
 Flag 32 marks a final summary. Join both records by request ID.
 For this summary, read the fields in this order:
