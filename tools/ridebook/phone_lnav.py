@@ -127,26 +127,34 @@ class Orbit:
         return xyz, clock*C
 
 
+class Broadcasts:
+    """Collect GPS orbit messages in order of receipt, one recording per instance."""
+    def __init__(self):
+        self.parts = defaultdict(dict)
+        self.orbits = defaultdict(list)
+
+    def receive(self, row):
+        decoded = unpack(row)
+        if not decoded:
+            return
+        sub, issue, w = decoded
+        bundle = self.parts[row['sv'], issue]
+        bundle[sub] = row['bootNs'], w
+        if len(bundle) < 3 or max(abs(t-row['bootNs']) for t, _ in bundle.values()) > 7200*10**9:
+            return
+        ephemeris = Orbit.from_words(*(bundle[i][1] for i in (1, 2, 3)))
+        if ephemeris not in self.orbits[row['sv']]:
+            self.orbits[row['sv']].append(ephemeris)
+
+
 def orbits(path):
     # This is an offline replay. A later broadcast can describe an earlier measurement.
-    parts = defaultdict(dict)
-    out = defaultdict(list)
+    nav = Broadcasts()
     with path.open('rb') as f:
         for row in checkpoints(f):
-            if not row or row['type'] != 'nav':
-                continue
-            decoded = unpack(row)
-            if not decoded:
-                continue
-            sub, issue, w = decoded
-            bundle = parts[row['sv'], issue]
-            bundle[sub] = row['bootNs'], w
-            if len(bundle) < 3 or max(abs(t-row['bootNs']) for t, _ in bundle.values()) > 7200*10**9:
-                continue
-            ephemeris = Orbit.from_words(*(bundle[i][1] for i in (1, 2, 3)))
-            if ephemeris not in out[row['sv']]:
-                out[row['sv']].append(ephemeris)
-    return out
+            if row and row['type'] == 'nav':
+                nav.receive(row)
+    return nav.orbits
 
 
 def epochs(path, nav):

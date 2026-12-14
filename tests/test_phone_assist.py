@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import unittest
+
+from test_phone_gnss import CLOCK, GPS_EPOCH_MS, SIGNAL, WEEK_NS, slot
+from test_phone_lnav import message
+from phone_assist import Request, plan, replay
+
+
+# A synthetic observation one minute into the GPS week used by test_phone_lnav.
+T = GPS_EPOCH_MS + 2400*604800000 - 18000 + 60000
+
+
+def fix(t, error=15, latency=100, **extra):
+    row = dict(type='fix', wallMs=T+t+latency, bootNs=(60000+t+latency)*10**6,
+               utcMs=T+t, elapsedNs=(60000+t)*10**6, accuracyM=error, mock=False)
+    return dict(row, **extra)
+
+
+def nav(start):
+    for i in range(3):
+        t = start+i*6000
+        for sv in (1, 2):
+            yield dict(message(i+1), sv=sv, wallMs=T+t, bootNs=(60000+t)*10**6)
+
+
+def raw(t):
+    stamp = (60000+t)*10**6
+    sig = dict(SIGNAL, code='C', txNs=stamp-70000000)
+    return dict(type='raw', wallMs=T+t+100, bootNs=stamp+10**8,
+                clock=dict(CLOCK, timeNs=stamp, fullBiasNs=-2400*WEEK_NS),
+                signals=[sig, dict(sig, sv=2)])
+
+
+def run(rows, duration=15000):
+    return replay(rows, set(range(T//1000, T//1000+60)),
+                  [Request(T, T-60000, T+duration)], T-60000, T+60000)
+
+
+class Assist(unittest.TestCase):
+    def test_requests_require_history_and_respect_budget_across_boots(self):
+        def segment(t, boot=1, **change):
+            return b''.join(slot(t+i, 2, boot=boot, **change) for i in range(0, 100, 10))
+        data = (segment(100) + segment(200, 2) + segment(300, 2, quality=1)
+                + segment(700, 3) + segment(1300, 4, flags=32, spread_m=6))
+        gaps, asks = plan(data, 99000, 1400000)
+        self.assertEqual([r.at for r in asks], [160500, 760500])
+        self.assertIn(101, gaps)
+        self.assertNotIn(100, gaps)
+        self.assertNotIn(195, gaps)
+        self.assertNotIn(301, gaps)
+        for boundary in (slot(126, 1), slot(126, 3), slot(126, 5), slot(126, 12), bytes(80)):
+            broken = segment(100)[:3*80] + boundary + segment(100)[3*80:9*80]
+            self.assertFalse(plan(broken, 99000, 230000)[1])
+
+    def test_causal_only_and_sparse_orbits(self):
+        later = run([raw(200), *nav(1000)])
+        self.assertEqual(later['l1_pair_s'], 1)
+        self.assertEqual(later['pair_with_prior_orbits_s'], 0)
+        earlier = run([*nav(-18000), raw(200), raw(200)])
+        self.assertEqual(earlier['pair_with_prior_orbits_s'], 1)
+        counts = earlier['by_accuracy_m'][25]
+        self.assertEqual(counts['pair_after_30s_without_fix_s'], 1)
+        self.assertEqual(counts['pair_windows_without_fix'],
+                         dict(timing=1, continuous_orbits=1, burst_orbits=0))
+        full = run([*nav(6000), raw(18800)], duration=30000)
+        self.assertEqual(full['by_accuracy_m'][100]['pair_windows_without_fix']['burst_orbits'], 1)
+        incomplete = run([*nav(5900), raw(18800)], duration=30000)
+        self.assertEqual(incomplete['by_accuracy_m'][100]['pair_windows_without_fix']['burst_orbits'], 0)
+
+    def test_fix_must_be_measured_and_received_in_time(self):
+        rows = [fix(-61000), fix(-30000), fix(-100), fix(1200, mock=True),
+                fix(2000, error=70), raw(2300), fix(8500, error=500), fix(14900), fix(15000)]
+        m = run(rows)['by_accuracy_m']
+        self.assertEqual(m[25]['continuous_cache_age_s']['median'], .1)
+        self.assertEqual(m[25]['fresh_windows_by_startup_s'], {0: 0, 5: 0, 10: 0})
+        self.assertEqual(m[100]['fresh_windows_by_startup_s'], {0: 1, 5: 0, 10: 0})
+        self.assertEqual(m[1000]['fresh_windows_by_startup_s'], {0: 1, 5: 1, 10: 0})
+        self.assertEqual(m[25]['pair_windows_without_fix']['timing'], 1)
+        self.assertEqual(m[100]['pair_windows_without_fix']['timing'], 0)
+        self.assertEqual(run([fix(-2000, elapsedNs=0)])['rejected_clock_fixes'], 1)
+
+    def test_previous_request_and_late_delivery(self):
+        req = [Request(T, T-60000, T+15000), Request(T+600000, T-60000, T+615000)]
+        m = replay([fix(5000), fix(599950)], set(), req, T-60000, T+640000)
+        self.assertEqual(m['by_accuracy_m'][25]['continuous_cache_age_s']['n'], 0)
+        self.assertEqual(m['by_accuracy_m'][25]['fresh_windows_by_startup_s'][0], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
