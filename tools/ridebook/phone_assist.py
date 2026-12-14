@@ -71,9 +71,94 @@ def has_pair(signals, week, nav):
     return False
 
 
-def replay(rows, gaps, requests, start, end):
+def compare_refresh(events, requests, fixes, start, end):
+    """Mask a continuous phone recording. Hold the original request and fix deadlines fixed."""
+    minute = 60000
+    base = [(r.at, r.end) for r in requests]
+    # Each tuple is (delivery ms, nav message, request, GPS week, raw signals).
+    # All raw epochs already passed the measurement AND arrival window tests.
+    fixed = {limit: {r for r in requests
+                     if any(h <= limit and r.at <= t < r.end and a < r.end for t, a, h in fixes)}
+             for limit in (25, 100)}
+
+    def reception(row):
+        # Subframes 4 and 5 show that the phone can decode a broadcast, too.
+        # Only the LNAV decoder can decide whether to accept orbit data.
+        return row['status'] in (1, 2) and 1 <= row['sv'] <= 32 and 1 <= row['subId'] <= 5
+
+    def evaluate(extra):
+        windows = []
+        for lo, hi in sorted(base + extra):
+            if windows and windows[-1][1] >= lo:
+                windows[-1] = windows[-1][0], max(windows[-1][1], hi)
+            else:
+                windows.append((lo, hi))
+        starts = [lo for lo, hi in windows]
+        bank, pairs = Broadcasts(), set()
+        for arrival, row, r, week, signals in events:
+            if row:
+                i = bisect_right(starts, arrival)-1
+                if i >= 0 and starts[i]+6000 <= arrival < windows[i][1]:
+                    bank.receive(row)
+            elif r not in pairs and has_pair(signals, week, bank):
+                pairs.add(r)
+        return dict(extra_sessions=len(extra), active_s=sum(hi-lo for lo, hi in windows)/1000,
+                    distinct_orbits=len(bank.orbits), pair_windows=len(pairs),
+                    pairs_without_25m_fix=len(pairs-fixed[25]), pairs_without_100m_fix=len(pairs-fixed[100]))
+
+    # Compare one-minute starts across the day. The first 15 s of navigation
+    # reception is observable on a probe. Use a fresh decoder for each block.
+    blocks = [Broadcasts() for _ in range((end-start)//minute)]
+    early = [set() for _ in blocks]
+    for arrival, row, _, _, _ in events:
+        if not row:
+            continue
+        i, age = divmod(int(arrival-start), minute)
+        if not 0 <= i < len(blocks) or age < 6000:
+            continue
+        blocks[i].receive(row)
+        if age < 15000 and reception(row):
+            early[i].add(row['sv'])
+    def outcome(banks):
+        return dict(minutes=len(banks), empty=sum(not b.orbits for b in banks),
+                    two_or_more=sum(len(b.orbits) >= 2 for b in banks),
+                    four_or_more=sum(len(b.orbits) >= 4 for b in banks))
+
+    def extend():
+        # Only extend a request that has already received usable subframes
+        # from two satellites. Decide at its original deadline.
+        potential = [set() for _ in requests]
+        times = [r.at for r in requests]
+        for arrival, row, _, _, _ in events:
+            if row:
+                i = bisect_right(times, arrival)-1
+                if i >= 0 and times[i]+6000 <= arrival < requests[i].end and reception(row):
+                    potential[i].add(row['sv'])
+        extra = []
+        for i, r in enumerate(requests):
+            if len(potential[i]) >= 2 and r.at+minute <= end and (not extra or r.at-extra[-1][0] >= 120*minute):
+                extra.append((r.at, r.at+minute))
+        return extra
+
+    # Stagger the second as well as the minute to sample all 30 phases
+    # of the GPS frame. Give each offset its own empty cache.
+    def periodic(offset):
+        first = start+offset*minute+(offset%30)*1000
+        return [(t, t+minute) for t in range(first, end-minute+1, 120*minute)]
+    schedules = [evaluate(periodic(offset)) for offset in range(120)]
+    return dict(minutes_by_early_nav={
+                    label: outcome([b for b, sv in zip(blocks, early) if min(len(sv), 2) == i])
+                    for i, label in enumerate(('none', 'one', 'two_or_more'))},
+                short_only=evaluate([]), first_minute=evaluate([(start, start+minute)] if end-start >= minute else []),
+                every_two_hours=schedules[0],
+                every_two_hours_by_phase={k: stats([s[k] for s in schedules]) for k in schedules[0]},
+                extend_on_nav=evaluate(extend()))
+
+
+def replay(rows, gaps, requests, start, end, *, refresh=False):
     """Use receipt order for orbit availability and the observation epoch for positions."""
     always, sparse = Broadcasts(), Broadcasts()
+    events = []
     fixes, candidates, geometry, seen = [], set(), set(), set()
     extra, with_orbits = set(), set()
     anchor = None
@@ -114,6 +199,8 @@ def replay(rows, gaps, requests, start, end):
         if row['type'] == 'nav':
             if row['messageType'] == 0x101:
                 always.receive(row)
+                if refresh:
+                    events.append((now, row, None, None, None))
                 # A GPS L1 subframe lasts six seconds. Exclude a partial first one.
                 if req and now >= req.at+6000:
                     sparse.receive(row)
@@ -138,6 +225,8 @@ def replay(rows, gaps, requests, start, end):
         if live:
             geometry.add(t)
         if req and req.at <= t < req.end:
+            if refresh:
+                events.append((now, None, req, week, signals))
             pairs[req].add('timing')
             if live:
                 pairs[req].add('continuous_orbits')
@@ -145,15 +234,18 @@ def replay(rows, gaps, requests, start, end):
                 pairs[req].add('burst_orbits')
 
     fixes.sort()
-    return dict(badge_outage_s=len(gaps), l1_pair_s=covered(gaps, candidates),
-                pair_with_prior_orbits_s=covered(gaps, geometry),
-                difference_only_s=covered(gaps, extra),
-                difference_only_with_prior_orbits_s=covered(gaps, with_orbits),
-                rejected_clock_fixes=clock_errors, requests=len(requests),
-                maximum_active_s=sum(r.end-r.at for r in requests)//1000,
-                by_accuracy_m={limit: evaluate(gaps, pairs, geometry, start,
-                                              [(t, a) for t, a, h in fixes if h <= limit])
-                               for limit in (25, 100, 1000)})
+    result = dict(badge_outage_s=len(gaps), l1_pair_s=covered(gaps, candidates),
+                  pair_with_prior_orbits_s=covered(gaps, geometry),
+                  difference_only_s=covered(gaps, extra),
+                  difference_only_with_prior_orbits_s=covered(gaps, with_orbits),
+                  rejected_clock_fixes=clock_errors, requests=len(requests),
+                  maximum_active_s=sum(r.end-r.at for r in requests)//1000,
+                  by_accuracy_m={limit: evaluate(gaps, pairs, geometry, start,
+                                                [(t, a) for t, a, h in fixes if h <= limit])
+                                 for limit in (25, 100, 1000)})
+    if refresh:
+        result['orbit_refresh'] = compare_refresh(events, requests, fixes, start, end)
+    return result
 
 
 def covered(gaps, values):
@@ -371,11 +463,15 @@ def main():
                         help='compare early raw ranges with a later fix in each stationary request (NumPy)')
     parser.add_argument('--near-seed', action='store_true',
                         help='check early pairs near the earlier recording site against its median position')
+    parser.add_argument('--compare-refresh', action='store_true',
+                        help='compare one-minute orbit refresh schedules on a continuous recording')
     parser.add_argument('--ride', type=Path, action='append')
     parser.add_argument('--window-utc', nargs=2, type=instant, metavar=('START', 'END'))
     parser.add_argument('--spacing-s', type=int, default=600)
     parser.add_argument('--duration-s', type=int, default=15)
     args = parser.parse_args()
+    if args.compare_refresh and (args.trial or args.duration_s != 15 or args.spacing_s < 60):
+        parser.error('compare refreshes on a continuous recording with 15 s requests at least a minute apart')
     if args.stationary and not args.trial:
         parser.error('use --stationary with --trial')
     if args.near_seed and not args.seed:
@@ -406,7 +502,7 @@ def main():
                     parser.error('specify an increasing time window and 10 < duration <= spacing')
                 gaps, requests = plan(badge_sessions(args.ride), start, end,
                                       spacing_s=args.spacing_s, duration_s=args.duration_s)
-                result = replay(checkpoints(f), gaps, requests, start, end)
+                result = replay(checkpoints(f), gaps, requests, start, end, refresh=args.compare_refresh)
         print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, KeyError, TypeError, ValueError, ImportError, zlib.error) as error:
         parser.exit(1, f'{error}\n')

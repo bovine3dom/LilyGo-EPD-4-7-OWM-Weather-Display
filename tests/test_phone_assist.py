@@ -165,6 +165,34 @@ class Assist(unittest.TestCase):
         incomplete = run([*nav(5900), raw(18800)], duration=30000)
         self.assertEqual(incomplete['by_accuracy_m'][100]['pair_windows_without_fix']['burst_orbits'], 0)
 
+    def test_refresh_uses_only_messages_already_received(self):
+        requests = [Request(T, T, T+15000), Request(T+60000, T, T+75000)]
+        # First two subframes arrive inside the first request. The last
+        # one needs a longer window. Only request 2 can use the result.
+        rows = [raw(5000), *nav(6000), raw(61000), fix(62500, 50)]
+        outcome = replay(rows, set(), requests, T, T+120000, refresh=True)['orbit_refresh']
+        self.assertEqual(outcome['short_only']['pair_windows'], 0)
+        self.assertEqual(outcome['first_minute'], outcome['extend_on_nav'])
+        self.assertEqual(outcome['first_minute'],
+                         dict(active_s=75, extra_sessions=1, distinct_orbits=2, pair_windows=1,
+                              pairs_without_25m_fix=1, pairs_without_100m_fix=0))
+        self.assertEqual(outcome['minutes_by_early_nav']['two_or_more']['two_or_more'], 1)
+        self.assertEqual(outcome['minutes_by_early_nav']['none']['empty'], 1)
+        # Even two almanac subframes show reception. They cannot supply
+        # precise orbit data on their own.
+        almanac = [dict(message(5), sv=sv, wallMs=T+7000, bootNs=67000*10**6) for sv in (1, 2)]
+        result = replay(almanac, set(), requests, T, T+120000, refresh=True)['orbit_refresh']
+        self.assertEqual(result['extend_on_nav']['extra_sessions'], 1)
+        self.assertEqual(result['extend_on_nav']['distinct_orbits'], 0)
+        # Messages that start before the listener or arrive after its
+        # deadline cannot trigger a retroactive extension.
+        for first in (5999, 15000):
+            messages = list(nav(first))
+            if first < 6000:
+                messages = messages[:2] + [dict(m, status=0) for m in messages[2:]]
+            out = replay(messages+[raw(61000)], set(), requests, T, T+120000, refresh=True)
+            self.assertEqual(out['orbit_refresh']['extend_on_nav']['extra_sessions'], 0)
+
     def test_fix_must_be_measured_and_received_in_time(self):
         rows = [fix(-61000), fix(-30000), fix(-100), fix(1200, mock=True),
                 fix(2000, error=70), raw(2300), fix(8500, error=500), fix(14900), fix(15000)]
