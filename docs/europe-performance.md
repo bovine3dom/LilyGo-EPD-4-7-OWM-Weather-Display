@@ -55,19 +55,20 @@ After 52 seconds, send `v` and `t`. After another 32 seconds, send `v`.
 Wait 24 seconds, send `v` and `t`, then wait 44 seconds and send `v` and `g`.
 Use the timestamps in the USB log to check the actual intervals.
 
-The last close-map interval lasted about 45 seconds. Both runs used the same Walensee fixes.
+The last close-map interval lasted about 45 seconds. All three runs used the same Walensee trace.
 
-| Measurement | First run | Optimised run |
-| --- | ---: | ---: |
-| Map ticks | 1,020 | 1,116 |
-| Intervals of at least 60 ms | 86 | 2 |
-| Intervals of at least 100 ms | 6 | 2 |
-| Longest interval | 352 ms | 222 ms |
-| Longest complete base draw | 289 ms | 193 ms |
-| Longest probability band draw | 87 ms | 34 ms |
+| Measurement | First run | Optimised profile | Installed image |
+| --- | ---: | ---: | ---: |
+| Map ticks | 1,020 | 1,116 | 1,115 |
+| Intervals of at least 60 ms | 86 | 2 | 5 |
+| Intervals of at least 100 ms | 6 | 2 | 2 |
+| Longest interval | 352 ms | 222 ms | 220 ms |
+| Longest complete base draw | 289 ms | 193 ms | 192 ms |
+| Longest probability band draw | 87 ms | 34 ms | 34 ms |
 
-Both long intervals in the last run included a new map. The application submitted
-500 changes to the panel. Its 95th percentile tick interval was below 45 ms.
+Both intervals above 100 ms in the last run included a new map.
+The installed application submitted 503 changes to the panel.
+Its 95th percentile tick interval was below 45 ms.
 Each ribbon uses the current distribution. Consecutive samples on one edge reuse
 that edge's geometry. The host checks both directions against full graph traversal.
 With a fixed camera the badge restores the unlabelled map before it places new service
@@ -76,6 +77,8 @@ Before this change the second draw took 548 ms.
 
 For a longer check, send `w` and stay on the close map for six minutes.
 Send `v` once per minute. Send `g` to return to live GPS.
+The six-minute profile run recorded 8,989 ticks and 3,182 submissions.
+It had 18 intervals of 60 ms or more. Twelve took at least 100 ms.
 The first moving search took 576 ms. It found seven candidates.
 The first measured stop gave two candidates in 97 ms. A repeat took 10 ms in RAM.
 At the second stop, one service remained. Its lookup took 290 ms.

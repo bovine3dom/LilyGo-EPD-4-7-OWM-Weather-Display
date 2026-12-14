@@ -83,16 +83,31 @@ Flash and SD calls use [one estimator](docs/rail-fusion.md#use-the-same-estimate
 
 The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.cache/lily-field-atlas/gps-acquisition/`. It contains the checked `europe.sky` experiment, `sky-lab-67ba029.bin` (6,537,680 bytes), the checksums in `sky.sha256`, and the host probes. The earlier lab image adds passive `RXSKY` diagnostics. The former field build checked [live terrain shadows](docs/sky-forecast.md#compare-live-rail-positions) from the flash map. Keep the separate sky experiment on the VM.
 
-## Field badge, 13 December 2026
+## Field badge, 14 December 2026
 
-**Installed:** `europe-zoom-20261213-f6e4b46`, `h752_europe`, source `f6e4b460a289c82735ff35e2bfa09c08495bb0f9` on `pro`.
+**Installed:** `europe-smooth-20261214-dc22ab4`, `h752_europe`, source `dc22ab4bcc51fe9b9898b43f7872bf469bdc1b4f` on `pro`.
+The laptop verified the USB write at 00:40 UTC. The normal app uses 5,784,752 bytes with 768,848 bytes free.
+SHA-256: `c44bd83afb019a260f2e83b60a3fd3e1380e7577fca48a16c7af57341c36aadc`.
+The badge verified its SD log write and opened generation 1.
+USB `o` showed the full atlas. The host and badge matched all six [zoom checks](docs/europe-badge.md#check-railway-zoom).
+The [performance report](docs/europe-performance.md) has the station, map, panel and compression results.
+The installed image passed the Walensee replay and the [two read checks](docs/europe-badge.md#badge-checks-on-14-december-2026).
+USB `g` restored the live map at 00:44 UTC. The panel counter reached 2,399.
+Check the panel contrast and the feel of a pinch by hand.
+
+For the next app use `tools/field_atlas/stage_app.py` with `europe-smooth-20261214-dc22ab4` as `--previous`.
+Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
+For this edition set `export LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/night14/grid.bin"` on the VM before the build.
+This [flash cache](docs/europe-badge.md#build-the-flash-cache) uses 3,832,357 bytes for station searches and continental scenery.
+SHA-256: `4df2da7512c13e9bbfb61c5856c377d7e2d5880ee67d66815e898ba3144f5c42`.
+The private measurement logs are in `~/.cache/lily-field-atlas/night14/`.
+
+**Before the overnight tests:** `europe-zoom-20261213-f6e4b46`, `h752_europe`, source `f6e4b460a289c82735ff35e2bfa09c08495bb0f9` on `pro`.
 The laptop verified the USB write at 23:03 UTC. The app uses 1,935,008 bytes with 4,618,592 bytes free.
 SHA-256: `683e40ca682cbffa9f57783bc6e16d698dfddc72568bb444502aed2de904c029`.
 The badge opened generation 1 and verified the SD log write.
 All six [zoom checks](docs/europe-badge.md#check-railway-zoom) gave the same railway pixels on the host and the badge.
-USB `g` restored the live map. Check a pinch and a twist on the panel.
-For the next app use `tools/field_atlas/stage_app.py` with this operation as `--previous`.
-Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
+USB `g` restored the live map.
 
 **Previous European firmware:** `europe-cache-20261213-c939607`, `h752_europe`, source `c939607634e1d7329f4a2de2bb9e3a618da9dfc7` on `pro`.
 The laptop verified the USB write at 21:49 UTC. The app uses 1,931,696 bytes with 4,621,904 bytes free.

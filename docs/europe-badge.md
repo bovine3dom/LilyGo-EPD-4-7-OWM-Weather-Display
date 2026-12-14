@@ -121,21 +121,36 @@ The checksum covers the one-bit railway layer before the badge adds names and sy
 The [host replay](../tests/test_europe_badge.cpp) exports the six maps as `zoom-0.png` through `zoom-5.png`.
 It also compares a rotated pinch preview with a fresh draw at twice the magnification.
 
-| Centre | m/pixel | Railway source | Host and badge CRC32, edition 19 | Badge draw time |
-| --- | ---: | --- | --- | ---: |
-| Zürich HB | 1.6 | Edges | `b016425e` | 1,683 ms |
-| London | 12 | Edges | `8ba75494` | 3,066 ms |
-| London | 56.77 | Grid 0 | `10cd659b` | 1,708 ms |
-| London | 184 | Grid 0 | `acc607ea` | 2,329 ms |
-| Zürich HB | 515 | Grid 1 | `b319f777` | 1,997 ms |
-| Frankfurt | 850 | Grid 1 | `62af1979` | 2,395 ms |
+| Centre | m/pixel | Railway source | Host and badge CRC32, edition 19 | 13 Dec, ms | 14 Dec, ms |
+| --- | ---: | --- | --- | ---: | ---: |
+| Zürich HB | 1.6 | Edges | `b016425e` | 1,683 | 662 |
+| London | 12 | Edges | `8ba75494` | 3,066 | 1,141 |
+| London | 56.77 | Grid 0 | `10cd659b` | 1,708 | 892 |
+| London | 184 | Grid 0 | `acc607ea` | 2,329 | 1,059 |
+| Zürich HB | 515 | Grid 1 | `b319f777` | 1,997 | 909 |
+| Frankfurt | 850 | Grid 1 | `62af1979` | 2,395 | 1,301 |
 
-The checksums apply to the current renderer. The times cover the earlier 4 MHz sequence on the H752-01.
-The original 850 m/pixel checksum was `aa22b12e`. The current renderer calculates one reciprocal per camera.
-The badge reported 4,499,015 bytes of free PSRAM after the last draw.
+Each column gives the full map draw times for one sequence on the H752-01.
+The 13 December build used 4 MHz reads. The 14 December build used 20 MHz reads and the flash cache.
+The checksums apply to the current renderer. The original 850 m/pixel checksum was `aa22b12e`.
+The current renderer calculates one reciprocal per camera.
+
+On 14 December, USB `o` opened Overview before the six tests.
+The first draw took 400 ms and read 12,288 bytes from the atlas.
+The scale was 8,280 m/pixel. The renderer drew 67 rail patches, 24,243 water segments and 39 labels.
+The badge reported 2,922,147 bytes of free PSRAM after the Frankfurt draw.
+
 During a pinch, the badge projects the saved rail strokes onto the new view.
 The background comes from a separate image. Drag with one finger to move the labelled map.
 Release the screen to load the new area and place the names.
+
+### Badge checks on 14 December 2026
+
+On the installed image, USB `A` found five trains and selected S10 25117 as the first choice.
+The first Chiasso–Como query took 414 ms. The repeat took 51 ms.
+The Glenfinnan map took 315 ms and then 8 ms.
+The repeat used zero card reads. USB `g` restored the live map.
+The badge reported 2,905,939 bytes of free PSRAM.
 
 ### Badge checks on 13 December 2026
 
