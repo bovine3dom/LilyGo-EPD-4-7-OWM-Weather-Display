@@ -14,7 +14,7 @@ using Relation=ridebook::Relation;
 template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScreen {
     Index dir;
     unsigned start=Count,end=Count,found=0;uint16_t hits[Capacity]{};
-    char text[24]{};bool error=false;
+    char text[24]{};bool error=false,pending=false;
     Relation relation=Relation::Here;unsigned delay=0;
     void chooseDelay(unsigned i){if(i<ridebook::DelayBand::Count)delay=i;}
     uint32_t observed=0;
@@ -23,8 +23,11 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
     template<class... Args> explicit StationScreen(Args&&... args):dir(std::forward<Args>(args)...){}
     unsigned count(View v)const{return v==View::Departures?dir.n:v==View::SetClock?0:found;}
     void filter(View v){found=dir.search(text,v==View::Alight,hits);}
+    void beginDestinations(){
+        text[0]=0;error=false;end=Count;found=0;pending=true;
+    }
     void open(View v){
-        text[0]=0;error=false;
+        text[0]=0;error=pending=false;
         if(v==View::Board){start=Count;observed=0;}
         if(v==View::Alight || v==View::Board){end=Count;filter(v);}
         if(v==View::SetClock){
@@ -102,7 +105,7 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
         if(runs)std::snprintf(label,sizeof(label),"%.31s",dir.name(start));
         else std::snprintf(label,sizeof(label),"%s_",text);
         c.text(108,132,std::strlen(label)>26?16:24,label,434);
-        if(!total)c.text(32,view==View::Board?326:215,24,!dir.ready()?"Station data unavailable":runs || (to && !*text)?"No departures in this time window.":"No matching stations");
+        if(!total && !pending)c.text(32,view==View::Board?326:215,24,!dir.ready()?"Station data unavailable":runs || (to && !*text)?"No departures in this time window.":"No matching stations");
         for(unsigned j=0;j<resultCount(view) && first+j<total;++j){auto r=resultRow(view,j);unsigned i=first+j;
             c.box(r.x,r.y,r.w,1);
             if(!runs){

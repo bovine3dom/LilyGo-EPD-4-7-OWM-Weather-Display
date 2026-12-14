@@ -4,6 +4,13 @@
 badge::boarding::Screen stationSearch(regions,places);
 #else
 badge::boarding::Screen stationSearch;
+void show(uint32_t now);
+// Show the keyboard immediately. The touch task can queue fixed keys during
+// the SD scan. Keep all result rows out of the hit map until the scan ends.
+void beginDestinations(uint32_t now){
+    stationSearch.beginDestinations();selectView(View::Alight);
+    show(now);ui.load(false);
+}
 #endif
 void boardingInput(badge::Target target,uint32_t now,int64_t (*clock)()=badge::clockUs){
     using badge::Tap;
@@ -13,12 +20,14 @@ void boardingInput(badge::Target target,uint32_t now,int64_t (*clock)()=badge::c
         if(!s.observed)s.observed=uint32_t(clock()/1000000);
 #ifdef H752_EUROPE
         if(view==View::Board || view==View::SetClock){
-            ui.load(true);
+            if(v==View::Alight)beginDestinations(now);
+            else ui.load(true);
             sdTerrain.beginBoard();
             bool loaded=cardRide && sdTerrain.open(relief) && sdTerrain.timetableId() &&
                 cardRide->board(d,sdTerrain.rideFiles(),s.start,s.observed,s.relation,s.delay);
             sdTerrain.finish(relief);
             if(!loaded){d.complete=false;d.n=0;open(View::Departures);return;}
+            if(v==View::Alight){s.open(v);redraw=true;return;}
         }
         if(v==View::Departures)d.filter(s.end,zones);
 #else

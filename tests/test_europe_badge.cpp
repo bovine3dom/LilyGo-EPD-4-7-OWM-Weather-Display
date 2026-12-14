@@ -265,6 +265,17 @@ void scanTrains(uint32_t,unsigned&,bool){}
 void flightEvent(uint32_t,uint8_t){}
 void selectView(View v){nav.enter(v);}
 #include "../firmware/atlas_pro/src/boarding_device.inc"
+static unsigned earlyKeyboards=0;
+void show(uint32_t){
+    auto& screen=stationSearch;
+    assert(view==View::Alight && screen.pending && !screen.count(view) && !screen.text[0] && !SPI.active);
+    ++earlyKeyboards;
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    screen.paint(ink,view,0);preview::save(fb.data(),output,"to-wait");
+    redraw=false;
+}
 static void keyboard(){
     if(!sdTerrain.rideFiles().refs->keyboard.bytes)return;
     sdOnly=true;hasFix=false;view=View::Trains;cardPicker=true;
@@ -289,7 +300,9 @@ static void keyboard(){
     };
     input(Tap::Find);assert(view==View::Board);
     type("paris nord","from-paris");
+    auto before=earlyKeyboards;
     input(Tap::Result);assert(view==View::Alight && gpsClock.known);
+    assert(earlyKeyboards==before+1 && !screen.pending && screen.count(view) && redraw);
     type("london","to-london");
     input(Tap::Result);assert(view==View::Departures);
     screen.paint(ink,view,0);preview::save(fb.data(),output,"services");

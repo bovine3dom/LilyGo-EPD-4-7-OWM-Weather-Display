@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // USB-only, read-only experiments. The probes use their own station and ride state.
-void show(uint32_t now);
 void mapInput(const badge::Contacts& contacts);
 namespace profile {
 unsigned mhz=20;
@@ -142,6 +141,34 @@ void touchTrial(){
         delay(100);
     }
 }
+// Exercise both real page submissions with a temporary departure lookup.
+// Leave the current train, ride log and receiver clock with the application.
+void keyboard(){
+    using namespace badge;
+    auto& screen=stationSearch;auto& d=screen.dir;
+    if(!mapView(view) || detached || touchMap || d.ready())return;
+    auto before=view;
+    void* m=ps_malloc(sizeof(card::RideLookup));if(!m)return;
+    auto lookup=new(m) card::RideLookup;
+    uint32_t first=micros();
+    boardingInput({Tap::Find},millis());show(millis());
+    uint32_t opened=micros()-first;
+    uint16_t ids[16];auto n=d.search("london waterloo",false,ids);
+    if(n){
+        screen.start=ids[0];delay(750);
+        first=micros();beginDestinations(millis());
+        uint32_t sent=micros()-first;
+        sdTerrain.beginBoard();
+        bool ok=d.scan(*lookup,sdTerrain.rideFiles(),screen.start,1797418680,ridebook::Relation::Here,0);
+        sdTerrain.finish(relief);
+        screen.open(View::Alight);redraw=true;show(millis());
+        Serial.printf("PERF keyboard from_us=%u to_us=%u results_us=%u ready=%u count=%u\n",
+            opened,sent,unsigned(micros()-first),ok,screen.found);
+        delay(1000);
+    }
+    d.close();lookup->~RideLookup();free(m);
+    selectView(before);show(millis());
+}
 void run(int command){
     if(!ready || splash || testOwns || tripped || lowPower || !rail || replay.active() || ecoActive ||
        bench.phase!=badge::Bench::Idle || ui.occupied() || receiverBusy() || h752::supply(battery)!=h752::Supply::Usb){
@@ -155,6 +182,7 @@ void run(int command){
         auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;
     }else if(command=='F')directory(true);
     else if(command=='T')touchTrial();
+    else if(command=='V')keyboard();
     else if(command=='P' || command=='E' || command=='I'){
         auto& layer=sdTerrain.profileTracks();
         layer.dual=command=='P';layer.internal=command!='E';
