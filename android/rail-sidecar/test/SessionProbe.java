@@ -40,6 +40,18 @@ public final class SessionProbe {
             log.line("{\"type\":\"fix\"," + stamp + ",\"elapsedNs\":" + ns + ",\"utcMs\":" + utc
                     + ",\"lat\":47.1,\"lon\":9,\"accuracyM\":5.1,\"mock\":false}");
         }
+        // One exchange per ten minutes, including the first after each
+        // blackout. Both the cached and live positions become shared data.
+        if (t % 600 == 20) {
+            long age = t < 330 ? 10 : 330;
+            String request = stamp + ",\"id\":" + t + ",\"kind\":2";
+            log.line("{\"type\":\"assistRequest\"," + request + ",\"rawLink\":true}");
+            log.line("{\"type\":\"assistHistory\"," + request + ",\"fixNs\":"
+                    + (ns - age * 1000000000L) + ",\"utcMs\":" + (utc - age * 1000) + "}");
+            log.line("{\"type\":\"assistReply\"," + request + ",\"fixNs\":" + ns
+                    + ",\"utcMs\":" + utc + ",\"writes\":2,\"skipped\":0}");
+            log.line("{\"type\":\"assistEnd\"," + request + ",\"ack\":true}");
+        }
         if (t % 10 == 0) {
             log.line("{\"type\":\"beat\"," + stamp + "}");
             log.checkpoint();
@@ -49,7 +61,7 @@ public final class SessionProbe {
     public static void main(String[] args) throws IOException {
         File dir = new File(args[0]);
         int seconds = Integer.parseInt(args[1]);
-        if (!dir.mkdir() || seconds < 1 || seconds > 86400) throw new IllegalArgumentException();
+        if (!dir.mkdir() || seconds < 1 || seconds > 48 * 3600) throw new IllegalArgumentException();
         Session log = new Session(dir, START_MS);
         log.line(START);
         log.checkpoint();

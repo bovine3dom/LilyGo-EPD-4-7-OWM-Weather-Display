@@ -254,6 +254,14 @@ class Sidecar(unittest.TestCase):
             self.assertEqual(len(fixes), sum(i % 3600 < 3300 for i in range(1, seconds + 1)))
             self.assertEqual(len(times), seconds)
             self.assertEqual(times, pairs)
+            requests = range(20, seconds + 1, 600)
+            if requests:
+                stats = report['acquisition']['exchanges']
+                for field in ('position_requests', 'historical_positions', 'positions', 'acknowledged'):
+                    self.assertEqual(stats[field], len(requests))
+                shared = {f['elapsedNs'] for f in fixes.values() if f.get('shared')}
+                expected = {s * 10**9 for t in requests for s in (t, t - (10 if t < 330 else 330))}
+                self.assertEqual(shared, expected)
             with partial.open('rb') as f:
                 interrupted = read_session(f)[0]
             self.assertFalse(interrupted['closed'])

@@ -296,12 +296,17 @@ A second test stopped the process during recording. After restart, the app expor
 
 ### Check the storage capacity
 
-Run this command to simulate eight hours of data with the app's Java file writer and the Python reader:
+Run this command to simulate 30 hours of data with the app's Java file writer and the Python reader:
 
 ```sh
-SIDECAR_TEST_SECONDS=28800 python3 tests/test_phone_gnss.py
+SIDECAR_TEST_SECONDS=108000 python3 tests/test_phone_gnss.py
 ```
 
 The test writes 32 synthetic signals per second. It omits position reports for five minutes each hour. It checks every measurement time and the recovery of a separate interrupted recording. The Java writer uses a 48 MiB heap limit. The test removes the temporary files when it finishes.
 
-On 13 December 2026, the eight-hour test produced 73,558,847 compressed bytes. The reader recovered 28,800 distinct measurement times and 26,400 position reports. The interrupted file contained all ten observations from the last complete checkpoint. Use the outdoor phone test to measure the file size for your receiver.
+On 14 December 2026, a host test simulated 30 hours of travel and 180 Assist requests.
+The writer produced 275,891,609 compressed bytes. The reader recovered all 108,000 measurement times and 99,000 positions.
+It marked the 180 live fixes and 180 older fixes sent to the badge as shared observations.
+This leaves 98,640 candidate reference fixes. Adjacent fixes can share errors.
+The interrupted file contained all ten observations from the last complete checkpoint.
+Use an outdoor phone test to measure file size, battery use and Android service life.
