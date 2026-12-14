@@ -215,7 +215,7 @@ def wide_map(raw):
     return data
 
 
-def build(root, rail_pbf=None):
+def build(root, rail_pbf=None, *, compact=False):
     editions = card.editions(root)
     if not editions:
         raise ValueError('Select a verified FIELDATLAS directory')
@@ -237,7 +237,8 @@ def build(root, rail_pbf=None):
         return card.object_at(root, layers[key]['sha256'])
     rows, _ = keyboard(layer('ride-index').read_bytes(), layer('ride-stops'), layer)
     include(b'KEY2', 'ride-index', lambda _: keys(rows))
-    include(b'KIX1', 'ride-index', lambda _: station_grid(rows))
+    if not compact:
+        include(b'KIX1', 'ride-index', lambda _: station_grid(rows))
     include(b'SEA1', 'europe-scenery', wide_map)
     if rail_pbf:
         import wide_rails
@@ -251,5 +252,7 @@ if __name__ == '__main__':
     p.add_argument('root', type=Path, help='FIELDATLAS directory')
     p.add_argument('cache', type=Path)
     p.add_argument('--rail-pbf', type=Path, help='Filtered OSM rail input for the wide vector layer')
+    p.add_argument('--compact', action='store_true',
+                   help='Build the station grid in PSRAM at first use to leave flash for Bluetooth')
     args = p.parse_args()
-    args.cache.write_bytes(build(args.root, args.rail_pbf))
+    args.cache.write_bytes(build(args.root, args.rail_pbf, compact=args.compact))

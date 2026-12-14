@@ -5,6 +5,11 @@ The December build uses the 13 December 2026 [Transitous export](planet-rail.md#
 **Edition 19** contains 120 objects. They use **4,413,543,175 bytes (4.11 GiB)**.
 The European window includes Britain and Ireland. The badge uses the files offline.
 
+The round Home key opens the main menu from a map. From a menu or a settings page it returns to the last map.
+The header arrow goes back one level. On battery, [Endurance](endurance.md) powers down touch. Use BOOT to resume live terrain.
+Open **Settings** for [Bluetooth](phone-assist.md), [Date & time](world-clock.md), Walensee replay, Battery test and Sources.
+**Position evidence** stays on the main menu.
+
 ## Overview and faster station lookup
 
 Select **Overview** to see the full atlas. At rest, north is at the top.
@@ -30,13 +35,16 @@ The tool checks its SHA-256 against the track object. Keep the cache for this ca
 export LILY_FAST_ATLAS="$PWD/firmware/atlas_pro/.pio/europe-fast.bin"
 mkdir -p firmware/atlas_pro/.pio
 python tests/check_wide_rails.py
-python tools/field_atlas/fast_atlas.py "$STAGE/FIELDATLAS" "$LILY_FAST_ATLAS" --rail-pbf "$RAIL_PBF"
+python tools/field_atlas/fast_atlas.py "$STAGE/FIELDATLAS" "$LILY_FAST_ATLAS" --rail-pbf "$RAIL_PBF" --compact
 python tests/check_europe_badge.py "$STAGE" --cache "$LILY_FAST_ATLAS"
 (cd firmware/atlas_pro && pio run -e h752_europe)
 python tests/check_battery_image.py --env h752_europe
 ```
 
-The edition 19 cache uses 4,223,437 bytes in the application slot.
+The compact edition 19 cache uses 3,861,485 bytes in the application slot.
+It keeps the ranked search lists and builds the latitude grid in PSRAM.
+This saves 359,640 bytes of flash for Bluetooth. The badge submitted the first keyboard in 274 ms
+and the second in 27 ms with the compact cache.
 The build checks the station records, offsets, search lists, latitude grid and rail chains.
 The badge compares each source digest with the mounted card manifest.
 If the name table changes, the badge reads the new directory from the SD card.
