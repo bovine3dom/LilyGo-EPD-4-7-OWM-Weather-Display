@@ -244,6 +244,14 @@ python3 tools/ridebook/phone_assist.py /private/rail-trip.jsonl.gz \
 6. If the badge still needs evidence, request GPS for up to 15 seconds. Release early on a useful observation. Apply the limit on the phone even after a disconnect. Stop the radio on the badge after a reply or timeout. Ordinary [ESP32-S3 light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html) can then resume.
 7. On a miss, lengthen the retry interval. Stop automatic requests when the phone is unavailable or either device needs its battery reserve. The badge continues its normal offline estimate.
 
+Treat phone assistance and local reception as alternatives at the same deadline.
+After a weak local search, try the phone cache before another long local search.
+Keep the badge receiver off during that request. If the cache is stale, allow 15 seconds for the phone.
+The [indoor trial](#indoor-test-14-december-2026) found its first usable pairs after 11–14 seconds.
+Send the best available evidence once. Use the resulting position spread to schedule the next search.
+If the phone is absent, apply the local retry policy and increase the delay between Bluetooth searches.
+A marker update alone needs neither radio.
+
 Start with a limit of 90 seconds of active phone requests per rolling hour. This limit permits six full windows.
 The badge can save the budget on a well-constrained leg. Give priority to a route fork, a departure, a large surprise or a likely tunnel exit.
 A weak badge signal alone can occur beside a window with good phone reception.

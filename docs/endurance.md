@@ -14,11 +14,47 @@ Use the ordinary map for a continuous receiver survey or a detailed station dwel
 | Map | Compare the current position with the last position drawn. At six pixels of movement, update the marker. At the terrain scale of 40 m per pixel, this is about 240 m. A changed call, platform phase, displayed minute, speed source or substantial speed change can also require new ink. The planner reads future calls on the current timetable trajectory. Real receiver observations remain the reference for that trajectory. Each redraw uses the ordinary map renderer and its existing frame comparison. A redraw can leave GPS off. |
 | Position | Estimate the time for the position spread to reach eight map pixels (120–600 m). The train model supplies the spread and speed uncertainty. A route without a usable timetable uses the last real fix and a growing motion allowance. A station call or a difference of three model standard deviations brings the next check forward. The planner learns how much lead time to allow from the first useful fix after receiver power-up. |
 | Reception | On a supported service, check the mapped tunnel interval in the direction of travel. Both ends of the position band must fit inside the bore. Use twice the model spread, with at least 80 m on each side. Aim the next check before the earliest plausible exit. A recent measured fix inside the bore, a large forecast error or an uncertain route keeps earlier checks available. Unknown track gets the ordinary search policy. The maximum continuous receiver-off interval is five minutes. |
-| Recovery | Give a cold receiver two minutes to acquire. A promising sky or a history of slow acquisition can extend the window. After a miss, wait 30, 60, 120 or 240 seconds. A trusted transition from a missed bore to open track releases the retry delay. A short check inside a confident bore requires actual weak reception reports. Time with the receiver off contributes no tunnel evidence. |
+| Recovery | Give a cold receiver two minutes to acquire. A promising sky or a history of slow acquisition can extend the window. After a miss, wait 30, 60, 120 or 240 seconds. During a retry, 24 seconds of continuous weak reports can end the search early. A fix, improving reception, a report gap or a large forecast error restores the longer search. A trusted tunnel uses its portal schedule. A trusted transition from a missed bore to open track releases the retry delay. A short check inside a confident bore requires actual weak reception reports. Time with the receiver off contributes no tunnel evidence. |
 
 A successful window needs three distinct usable receiver epochs and at least eight seconds of receiver time. A station or a surprising observation needs 20 seconds of sustained fixes. An unresolved moving train gets 22–48 seconds of fixes: the matcher needs a continuous 20-second, 400-metre trace to establish movement. These are starting values for field measurement.
 
 The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html). It retains PSRAM, the open ride and the panel's ink state. The display supply, touch controller, frontlight and receiver can all be off between updates. The CPU stays awake to read the UART during acquisition. A separate power check runs within 60 seconds, or 20 seconds with the charger watchdog enabled. Battery charge of 18% or more and a healthy power path enable automatic naps. USB keeps the badge available for the console. An active receiver configuration test finishes before the first nap.
+
+## Indoor timetable test, 14 December 2026
+
+The rider selected a Glasgow–Edinburgh service while the badge stayed indoors. The battery trace covered the end of Endurance and the return to USB.
+View 11 is Endurance. View 2 is ordinary Terrain.
+
+| Consecutive battery samples | Duration | GPS supply on at polls | Panel frames | Gauge drop |
+| --- | ---: | ---: | ---: | ---: |
+| Endurance, oldest part of the ring | 50.0 s | 11 of 11 | 31 | 1 mAh |
+| Terrain | 3,515.3 s | 700 of 700 | 28,358 | 135 mAh |
+
+The transition occurred between 904.7 and 909.7 seconds after startup, near the first receiver timeout.
+The cause of the transition is unknown. The earlier firmware selected Terrain on a BOOT edge, a sleep error or an unexpected wake.
+The Terrain interval averaged 138.3 mA from the change in capacity. The frontlight stayed off.
+The first interval is too short to measure consumption over a full endurance cycle.
+
+The revised firmware uses [EXT0](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html#external-wakeup-ext0)
+for BOOT during a nap. It checks the button level before and after the GPIO handover.
+A sleep error or another wake source keeps the receiver and ink deadlines in force.
+The next nap attempt follows a delay of 1, 2, 4, 8 or 16 seconds. BOOT and the power checks stay active.
+
+A one-hour host test supplied weak reports every second and zero fixes. Receiver time fell from 1,440 to 495 seconds.
+The initial search retained its two-minute allowance. The eight-hour replay below retained all eight tunnel exits.
+The battery gauge on the badge must measure the actual gain.
+
+For a short repeat test, select Endurance and unplug USB for at least ten minutes.
+Leave BOOT alone until after the export. Reconnect USB and allow one minute for the power check.
+Send `b` to [export the battery trace](field-power.md#read-the-trace), or `v` for the latest session summary.
+Read the `ECO1` line:
+
+- `state` gives the active state or exit reason: USB, BOOT, view change, battery guard or receiver supply error.
+- Divide `sleep_ms` and `gps_ms` separately by `elapsed_ms` for the CPU sleep and receiver duty fractions.
+- `naps` counts successful sleeps. `failures` and `other_wakes` count sleep errors and unexpected wake sources.
+  `error` gives the last sleep error and `wake` gives the last successful wake cause.
+
+The summary stays in RAM until the next session or restart. The ride recorder also saves the two fault counts.
 
 ## Check the prototype
 

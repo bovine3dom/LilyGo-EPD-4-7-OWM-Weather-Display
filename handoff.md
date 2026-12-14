@@ -85,6 +85,13 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
+**Ready for an endurance test:** source `508210e` with the same ranked cache and profile flags as the installed app.
+The verified `h752_europe` image is `~/.cache/lily-field-atlas/endurance-1214/eco-firmware.bin` (6,195,536 bytes).
+SHA-256: `083ec0b27e5b828504caef7859c74354938c5b15bed430556dcbcddbbab5b3a4`.
+The same folder holds the original `badge.txt` power trace from boot `7cf795f3`.
+See the [indoor result and repeat test](docs/endurance.md#indoor-timetable-test-14-december-2026).
+The [phone trial](docs/phone-assist.md#indoor-test-14-december-2026) has private reports under `~/.cache/lily-field-atlas/pixel-1040/`.
+
 **Installed:** `europe-rank-prof-20261214-7101a1c`, `h752_europe`, source `7101a1c7b7f9aae00a9a3a2a6633a31a9026a06d` on `pro`.
 The laptop verified the USB write at 10:07 UTC. The profile image uses 6,194,768 bytes with 358,832 bytes free.
 SHA-256: `f81c396a57900c07deaa3274fbb8fc3fcdba1d9650120176878631f3bd71baca`.
