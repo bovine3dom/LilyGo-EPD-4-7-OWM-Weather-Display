@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Run the actual H752 binding with a clock, wake sources and peripheral switches on the host.
 #include "../firmware/atlas_pro/src/endurance.h"
+#include "../firmware/atlas_pro/src/receiver_link.h"
+#include "../firmware/atlas_pro/src/gnss_probe.h"
 #include "../firmware/atlas_pro/src/ride_flight.h"
 #include <cassert>
 #include <ctime>
@@ -9,13 +11,14 @@
 namespace {
 uint32_t ticks=1000,lastPower=1000,timerMs=0;uint32_t millis(){return ticks;}
 constexpr int ESP_OK=0,ESP_FAIL=-1,GPIO_NUM_0=0,ESP_PD_DOMAIN_VDDSDIO=1,ESP_PD_OPTION_ON=1,ESP_SLEEP_WAKEUP_TIMER=4,ESP_SLEEP_WAKEUP_EXT0=2;
-constexpr int INPUT=1,INPUT_PULLUP=2,OUTPUT=3,LOW=0,FALLING=2,SERIAL_8N1=0;
+constexpr int INPUT=1,INPUT_PULLUP=2,OUTPUT=3,LOW=0,HIGH=1,FALLING=2,SERIAL_8N1=0;
 using esp_err_t=int;bool ext=false,down=false,hit=false,reject=false,failStart=false,stray=false;int cause=0,pwm=50;unsigned naps=0;
 int esp_sleep_pd_config(int,int){return ESP_OK;}int esp_sleep_enable_ext0_wakeup(int,int){ext=true;return ESP_OK;}
 int esp_sleep_enable_timer_wakeup(uint64_t us){if(reject)return ESP_FAIL;timerMs=us/1000;return ESP_OK;}
 void esp_sleep_disable_wakeup_source(int s){if(s==ESP_SLEEP_WAKEUP_TIMER)timerMs=0;else ext=false;}
 int esp_sleep_get_wakeup_cause(){return cause;}void rtc_gpio_pullup_en(int){}void rtc_gpio_pulldown_dis(int){}void rtc_gpio_deinit(int){}
-int digitalRead(int){return !down;}void digitalWrite(int,int){}void pinMode(int,int){}void analogWrite(int,int duty){pwm=duty;}void ledcDetachPin(int){}
+bool rxLow=false;
+int digitalRead(int pin){return pin==44?!rxLow:!down;}void digitalWrite(int,int){}void pinMode(int,int){}void analogWrite(int,int duty){pwm=duty;}void ledcDetachPin(int){}
 enum class View {Terrain,Endurance};View view=View::Endurance;
 bool ecoActive=false,hasFix=true,rail=true,tripped=false,lowPower=false,testOwns=false,redraw=false,retryPage=false,manualClear=false,refreshDue=false,splash=false,busy=false;
 int baud=9600;uint32_t baudAt=0;bool receiverBusy(){return busy;}
@@ -23,7 +26,9 @@ struct {template<class... A>void printf(const char*,A...){}void println(const ch
 namespace rtc {void wake(){}}
 namespace badge_eco::phone::radio {bool active=false;}
 namespace btst {struct Peripherals{static void deselect(){}static void releasePins(){}};}
-struct {bool on=true;void begin(int,int,int,int){on=true;}void end(){on=false;}void setRxBufferSize(unsigned){}} Serial1;
+namespace badge_eco {using ::badge::ReceiverLink;using ::badge::ReceiverProbe;}
+::badge::ReceiverWindow rxWindow;::badge::ReceiverLink rxLink;::badge::ReceiverProbe rxProbe;
+struct {bool on=true,pending=false;int available(){return pending;}void begin(int,int,int,int){on=true;}void end(){on=false;}void setRxBufferSize(unsigned){}} Serial1;
 struct {bool on=true;unsigned up=0;void setIdleTimeout(int){}void powerOff(){on=false;}void powerOn(){on=true;++up;}} screen;
 struct {bool parked=false,touch=true;bool occupied(){return false;}bool waiting(){return false;}void touchEnabled(bool on){touch=on;}
     bool tryNap(){assert(!parked);return parked=true;}void resumeNap(){assert(parked);parked=false;}bool clearIdle(){return true;}} ui;
@@ -58,7 +63,8 @@ std::vector<::badge::FlightRow> logRows;::badge::FlightRow flightBase(uint32_t t
 void flightAdd(::badge::FlightRow r){logRows.push_back(r);}
 void clearComplete(){}void show(uint32_t){assert(!ui.parked && screen.on);++shows;redraw=false;}
 void enduranceStop(const char* reason="view");void selectView(View v){view=v;enduranceStop();}
-int esp_light_sleep_start(){assert(ext && timerMs && ui.parked && !screen.on && touch.asleep && !rail && !Serial1.on && !pwm);
+int esp_light_sleep_start(){assert(ext && timerMs && ui.parked && !screen.on && touch.asleep && rail==Serial1.on && !pwm);
+    if(rail)assert(ecoPolicy.attempt && !rxLow && !Serial1.pending && !busy && !badge_eco::phone::radio::active);
     if(failStart)return ESP_FAIL;
     ++naps;ticks+=hit || stray?std::min(300u,timerMs):timerMs;
     cause=hit?ESP_SLEEP_WAKEUP_EXT0:stray?0:ESP_SLEEP_WAKEUP_TIMER;return ESP_OK;}
@@ -103,5 +109,25 @@ int main(){
     assert(!ecoPolicy.attempt && naps>before && !rail && logRows.back().flags==3);
     h752::src=h752::Supply::Usb;assert(!enduranceCycle(ticks) && !ecoActive && rail && Serial1.on && screen.on && !ui.parked && !touch.asleep);
     assert(ecoSession.elapsed && ecoSession.radio>0 && !ecoSession.failures);
-    puts("Binding: ink wake, receiver burst, SD flush, BOOT, USB and recovery from nap faults passed.");
+    // With the receiver powered, wait for a clean burst and a parked panel.
+    // A queued byte, RX low, a diagnostic or the phone owns the entire interval.
+    h752::src=h752::Supply::Battery;ecoPolicy={};view=View::Endurance;lastPower=ticks;
+    baud=115200;rxLink.verified=true;rxProbe.family=::badge::ReceiverProbe::Casic;
+    before=naps;auto start=ticks;
+    for(unsigned i=1;i<=4;i++){
+        ticks=start+i*1000;
+        rxWindow.received(ticks,{i,i,0,i,i,i*1000});enduranceCycle(ticks);
+    }
+    assert(naps==before && ecoParked && rail && ecoPolicy.attempt);
+    ticks+=150;Serial1.pending=true;enduranceCycle(ticks);
+    Serial1.pending=false;rxLow=true;enduranceCycle(ticks);
+    rxLow=false;busy=true;enduranceCycle(ticks);busy=false;
+    badge_eco::phone::radio::active=true;enduranceCycle(ticks);badge_eco::phone::radio::active=false;
+    assert(naps==before);
+    enduranceCycle(ticks);
+    assert(naps==before+1 && rxWindow.naps==1 && rxWindow.slept==600 && ecoSlept==600);
+    assert(rail && Serial1.on && ticks==start+4750 && !timerMs && !ext);
+    rxWindow.received(start+5000,{5,5,0,5,5,5000});ticks=start+5140;
+    hit=true;enduranceCycle(ticks);assert(view==View::Terrain && !ecoActive && rail && Serial1.on);
+    puts("Binding: ink wake, powered receiver nap, SD flush, BOOT, USB and recovery from nap faults passed.");
 }

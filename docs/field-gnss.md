@@ -73,7 +73,13 @@ For a replay, match GPS satellite IDs and receiver epochs. The [reader](../tools
 
 ### H752 raw-distance wire test, 11 December 2026
 
-The receiver identified its software as **URANUS5 V5.3.0.0**. The [LilyGO board description](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO) lists the L76K and MIA-M10Q variants. This badge speaks CASIC at 9,600 baud. The [Quectel L76K manual](https://files.waveshare.com/upload/d/dd/Quectel_L76K_GNSS_Protocol_Specification_V1.1.pdf), §3.2.2.2, specifies rate `0xffff` for one output. Its example lists a `03/11` **rate table entry**. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.9.1–2.9.2, describes the separate measurement and satellite-position payloads. An [independent L76K test](https://github.com/badriram/l76k-at6558-agnss/blob/main/results/2026-10-17-heltec-l76k.md#earlier-and-what-did-not-work) found acknowledgements without data for 42 *orbit* polls. The table, the acknowledgement and the requested data are three distinct messages.
+The receiver identified its software as **URANUS5 V5.3.0.0**. The [LilyGO board description](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO) lists the L76K and MIA-M10Q variants. The badge uses CASIC. The original tests started at 9,600 bit/s.
+The Europe application now selects [115,200 bit/s](opentrailpaper.md#sleep-during-acquisition) on the identified receiver.
+The receiver can keep this setting through a badge reset.
+Check `RXLINK valid` before a RAM probe that assumes 9,600 bit/s.
+Use the diagnostic image and confirm the starting rate before repeating those tests.
+
+The [Quectel L76K manual](https://files.waveshare.com/upload/d/dd/Quectel_L76K_GNSS_Protocol_Specification_V1.1.pdf), §3.2.2.2, specifies rate `0xffff` for one output. Its example lists a `03/11` **rate table entry**. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.9.1–2.9.2, describes the separate measurement and satellite-position payloads. An [independent L76K test](https://github.com/badriram/l76k-at6558-agnss/blob/main/results/2026-10-17-heltec-l76k.md#earlier-and-what-did-not-work) found acknowledgements without data for 42 *orbit* polls. The table, the acknowledgement and the requested data are three distinct messages.
 
 | Test on this badge | Observation |
 | --- | --- |
