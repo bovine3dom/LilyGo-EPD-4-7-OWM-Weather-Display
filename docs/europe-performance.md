@@ -6,6 +6,113 @@ The tests used the production atlas reader and the installed FAT filesystem.
 The application and its temporary test samples went into the application slot.
 The recorder kept its separate SD writer.
 
+## Map movement and the panel
+
+The [ESP32-S3](https://www.espressif.com/en/products/socs/esp32-s3/) reported two cores at 240 MHz.
+The driver sends panel waveforms on core 0. Core 1 reads touch input and runs the application.
+During a pinch, the application gives the terrain pass to core 0 if the panel is idle.
+It keeps projection on core 1 while the panel is active.
+In a test that always sent terrain to core 0, the panel task made the next preview wait.
+The median update took 250 ms at Zürich HB.
+
+Use a profile build for the following checks. Send `Z` to select the next test area.
+Send `E`, `I`, `P` and `T` separately. Wait for `PERF end` after each command.
+
+- `E` draws to memory on the application core. It stores rail ink in PSRAM.
+- `I` repeats the test with a temporary 64,800-byte internal buffer when the heap has room.
+- `P` uses both cores to draw the terrain and rails to separate buffers.
+- `T` sends 30 single-finger and 30 two-finger samples through the gesture handler and display queue.
+
+The first two timing columns give the median of 15 off-screen pinch and turn samples.
+The other columns measure time through submission to the panel driver in `T`.
+The driver takes the latest target at each waveform boundary. Several pulses can serve one image.
+
+| m/pixel | Initial, ms | P, ms | Drag, ms | Pinch and turn, ms | Last P checksum |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1.6 | 192 | 32 | 27 | 61 | `b060198c` |
+| 12 | 237 | 38 | 26 | 75 | `34cf923d` |
+| 56.77 | 202 | 38 | 26 | 67 | `3e2548ef` |
+| 184 | 242 | 36 | 27 | 72 | `76b81f3d` |
+| 515 | 261 | 50 | 27 | 94 | `32996aee` |
+| 850 | 399 | 81 | 27 | 138 | `547d0a35` |
+
+The drag test submitted 28 to 29 targets in about 0.96 seconds.
+The application now measures the 32 ms interval from the start of a drag frame.
+The old limit added 100 ms after each draw.
+The internal buffer saved 3 to 7 ms per pinch in the three single-core comparisons.
+The badge uses PSRAM if the allocation would leave less than 56 KiB free.
+
+The terrain index marks 4 × 4 pixel cells and their neighbours.
+The sampler can skip eight output pixels if their source area is white.
+The badge checked 496,800 pixels per test against individual source reads.
+Each final rotation matched the host checksum.
+The host also compared sparse and complete sampling at five scales and four angles.
+
+### Live marker and probability band
+
+Start from the live map with the band enabled. Send `v` and then `w`.
+After 52 seconds, send `v` and `t`. After another 32 seconds, send `v`.
+Wait 24 seconds, send `v` and `t`, then wait 44 seconds and send `v` and `g`.
+Use the timestamps in the USB log to check the actual intervals.
+
+The last close-map interval lasted about 45 seconds. Both runs used the same Walensee fixes.
+
+| Measurement | First run | Optimised run |
+| --- | ---: | ---: |
+| Map ticks | 1,020 | 1,116 |
+| Intervals of at least 60 ms | 86 | 2 |
+| Intervals of at least 100 ms | 6 | 2 |
+| Longest interval | 352 ms | 222 ms |
+| Longest complete base draw | 289 ms | 193 ms |
+| Longest probability band draw | 87 ms | 34 ms |
+
+Both long intervals in the last run included a new map. The application submitted
+500 changes to the panel. Its 95th percentile tick interval was below 45 ms.
+Each ribbon uses the current distribution. Consecutive samples on one edge reuse
+that edge's geometry. The host checks both directions against full graph traversal.
+With a fixed camera the badge restores the unlabelled map before it places new service
+names and the marker. In the terrain view this took 39 ms after a 742 ms first draw.
+Before this change the second draw took 548 ms.
+
+For a longer check, send `w` and stay on the close map for six minutes.
+Send `v` once per minute. Send `g` to return to live GPS.
+The first moving search took 576 ms. It found seven candidates.
+The first measured stop gave two candidates in 97 ms. A repeat took 10 ms in RAM.
+At the second stop, one service remained. Its lookup took 290 ms.
+The badge restored the base map and drew the labels in 8 ms.
+Both the marker and the band then used the timetable route.
+The main loop still waits during a cold SD lookup or a change of camera.
+
+## From / To
+
+Make a profile build with the [flash cache](europe-badge.md#build-the-flash-cache).
+Start on the live map with the SD atlas open. Send `V` before you use the keyboard.
+This test opens both pages and reads the departures from London Waterloo.
+The first page took 31 ms and the second took 27 ms to reach the panel queue.
+These times exclude the initial touch and panel waveforms.
+The destination keys accept input while the badge reads the services.
+The first list of 247 possible destinations took another 3.72 seconds.
+
+Send `F` for the separate directory, name and departure tests.
+This test starts with an empty page cache. It uses 10:58 UTC on 16 December 2026.
+The directory has 53,933 station IDs. Both builds gave the same first choices.
+Both found 294 departures and six choices for Portsmouth.
+
+| Operation | Original, 4 MHz | Flash index and 20 MHz reads |
+| --- | ---: | ---: |
+| Open directory | 2.52 s | 0.25 ms |
+| Search for `l` | 312 ms | 0.048 ms |
+| Search for `london` | 370 ms | 2.32 ms |
+| Search for `london waterloo` | 368 ms | 0.21 ms |
+| First departure scan and filter | 7.79 s | 3.04 s |
+| Repeat scan and filter | 7.78 s | 0.60 s |
+
+The flash index stores the record offsets, groups of three letters, rank order and latitude strips.
+For a destination, the badge checks only the reachable subset and nearby station names.
+The optimised first scan read 2,016,256 bytes in two SD sessions.
+The repeat used zero SD reads. The scan still checks the calls and times on each run.
+The name search and directory times in the table cover computation only.
+
 ## SD bus and page cache
 
 The first test read the same 828,229-byte compressed station directory on each pass.

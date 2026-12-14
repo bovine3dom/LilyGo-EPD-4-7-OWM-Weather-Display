@@ -5,6 +5,41 @@ The December build uses the 13 December 2026 [Transitous export](planet-rail.md#
 **Edition 19** contains 120 objects. They use **4,413,543,175 bytes (4.11 GiB)**.
 The European window includes Britain and Ireland. The badge uses the files offline.
 
+## Overview and faster station lookup
+
+Select **Overview** to see the full atlas. The long side of the display runs west to east.
+The north arrow points left. Drag the map with one finger. Use two fingers to turn or scale it.
+Tap the crosshair to return to the original view.
+
+The [optional flash cache](../tools/field_atlas/fast_atlas.py) adds coastlines and cities
+above 850 m/pixel. It also supplies name searches for **From / To**.
+Start typing the destination as soon as the second keyboard appears.
+The badge collects the keys while it reads the departure board.
+The list then shows the destinations you can reach from this station on one train.
+
+### Build the flash cache
+
+Use the local atlas copy and a Python environment with Shapely.
+Set `STAGE` to the directory that contains `FIELDATLAS`. Start in the project root.
+Keep the same cache for subsequent firmware builds that use this card edition.
+
+```sh
+export LILY_FAST_ATLAS="$PWD/firmware/atlas_pro/.pio/europe-fast.bin"
+mkdir -p firmware/atlas_pro/.pio
+python tools/field_atlas/fast_atlas.py "$STAGE/FIELDATLAS" "$LILY_FAST_ATLAS"
+python tests/check_europe_badge.py "$STAGE" --cache "$LILY_FAST_ATLAS"
+(cd firmware/atlas_pro && pio run -e h752_europe)
+python tests/check_battery_image.py --env h752_europe
+```
+
+The cache for edition 19 uses 3,832,357 bytes in the application slot.
+The build checks the station records, offsets, search lists and latitude grid.
+The badge compares each source digest with the mounted card manifest.
+If the name table changes, the badge reads the new directory from the SD card.
+The full railway overview also works with a plain build.
+Regenerate the cache for the new coastal and station data.
+See the [speed checks](europe-performance.md) for measurements and test commands.
+
 ## What the badge can use
 
 - Build `h752_europe` for the SD card. This image has the display resources, the zone tree and the Walensee GPS trace in flash. The trace and a live ride use the same maps and [train estimator](rail-fusion.md).
@@ -25,7 +60,7 @@ The [dated planet file](planet-rail.md) spans 1 December 2026 to 31 December 202
 3. Select the station. If the badge requests the time, enter the date and local time at the station.
 4. Type a destination or select **Any stop**. Select the train. The selection fixes its identity until you clear it or reset the trip.
 
-The keyboard covers 53,933 station IDs from five tables. It loads a 1,432,077-byte dictionary in PSRAM. It uses 38,627 groups of names and locations. A station search checks the area within 450 m across all sources. The destination list includes names near an onward call. This lets you type a local name for a foreign operator's stop. Typing uses RAM. A departure search can use several card sessions. The list shows up to 30 choices.
+The keyboard covers 53,933 station IDs from five tables. The fast build reads its 1,432,077-byte dictionary directly from flash. The plain build loads it into PSRAM. It uses 38,627 groups of names and locations. A station search checks the area within 450 m across all sources. The destination list includes names near an onward call. This lets you type a local name for a foreign operator's stop. Typing uses RAM. A departure search can use several card sessions. The list shows up to 30 choices.
 
 **Here** records the observation time when you select the station. The running spread grows with travel time. A wait before departure adds zero running variance. A fresh fix can locate the platform. The next measurement can narrow the spread. Only measured visits add to the dwell log.
 
@@ -93,9 +128,10 @@ It also compares a rotated pinch preview with a fresh draw at twice the magnific
 | London | 56.77 | Grid 0 | `10cd659b` | 1,708 ms |
 | London | 184 | Grid 0 | `acc607ea` | 2,329 ms |
 | Zürich HB | 515 | Grid 1 | `b319f777` | 1,997 ms |
-| Frankfurt | 850 | Grid 1 | `aa22b12e` | 2,395 ms |
+| Frankfurt | 850 | Grid 1 | `62af1979` | 2,395 ms |
 
-These times cover one sequence of complete map draws on the H752-01.
+The checksums apply to the current renderer. The times cover the earlier 4 MHz sequence on the H752-01.
+The original 850 m/pixel checksum was `aa22b12e`. The current renderer calculates one reciprocal per camera.
 The badge reported 4,499,015 bytes of free PSRAM after the last draw.
 During a pinch, the badge projects the saved rail strokes onto the new view.
 The background comes from a separate image. Drag with one finger to move the labelled map.
@@ -154,7 +190,7 @@ The following checks use simulated positions and the December timetables. The ho
 | London and Portsmouth on 16 December | TL286700 matched St Pancras and Farringdon. SW162900 matched Waterloo, Guildford, Havant and Portsmouth & Southsea. |
 | York in February 2031 | 30 candidates from the usual weekday timetable. |
 
-The reader reserves up to 32 KiB of small index blocks and 768 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 568 KiB together on the host. The journey retains up to two paths of 4,097 vertices each. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
+The reader reserves up to 32 KiB of small index blocks and 2,176 KiB of payload blocks in PSRAM, plus metadata. It allocates blocks on demand. A separate cache holds FAT sectors for one read-only session. The local rail graph and journey state use about 568 KiB together on the host. The journey retains up to two paths of 4,097 vertices each. The time-zone tree uses 613,576 bytes in flash. Each page stores rows or byte columns. The reader uses seven 8 KiB pages in PSRAM. The reader reserves another 40 KiB for the time changes.
 
 Use [the refresh tool](planet-rail.md#replace-the-dated-layers-of-an-atlas) for new timetables.
 Run `tests/check_europe_badge.py` on the complete directory. Use the compiler settings below.
