@@ -11,6 +11,8 @@ struct ReceiverEpoch {
     uint32_t ms;
     float kmh, sigmaM;
     bool phone=false;uint16_t fraction=0;bool deferred=false;
+    // Unit course over ground from the receiver. A zero vector means unknown.
+    float courseEast=0,courseNorth=0;
     int64_t stamp()const{return utc*1000+fraction;}
 };
 class StationRide {

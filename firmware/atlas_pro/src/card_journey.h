@@ -25,25 +25,30 @@ class CardJourney {
     unsigned first=0,kept=0;
     MovingSearch moving;
     int64_t attempted=0;
+    bool courseOnly=false;
     bool midRide(RideFiles f){
-        // Try only after sustained motion. A stationary lookup uses the
-        // station index; a pinned or explicitly boarded train owns its path.
-        if(kept<8 || ride.size() || manual || !f.refs || !f.refs->motion[0].bytes)return false;
+        if(!kept || ride.size() || manual || !f.refs || !f.refs->motion[0].bytes)return false;
         auto& b=recent[(first+kept-1)%Slots];
-        if(attempted && b.utc-attempted<(page.n?120:60))return false;
-        if(page.total==1 && passage.ready() && passage.active().anchor.fix.utc==b.utc)return false;
-        for(unsigned k=8;k<=kept;++k){
+        bool cooling=attempted && b.utc-attempted<(page.n?120:60);
+        if(cooling && !courseOnly)return false;
+        // Check elapsed time and displacement, independent of sample count.
+        // An isolated Assist epoch can instead supply measured course and speed.
+        const sd::ReceiverEpoch* prior=nullptr;
+        for(unsigned k=2;k<=kept;++k){
             auto& a=recent[(first+kept-k)%Slots];
-            if(!MovingSearch::usable(a,b))continue;
-            attempted=b.utc;
-            if(!search.begin(f) || !moving.find(search,f,a,b) || !moving.page(search,0,staging,true)){
-                staging=page;return false;
-            }
-            choice=staging.trains[0];error=false;publish();
-            prepareLeg(f,true);condition(b.ms);
-            return true;
+            if(MovingSearch::usable(a,b)){prior=&a;break;}
         }
-        return false;
+        if(!prior && !MovingSearch::directed(b))return false;
+        // A sustained baseline can promptly replace a one-fix proposal.
+        if(cooling && !prior)return false;
+        if(attempted && !courseOnly && page.total==1 && passage.ready() && passage.active().anchor.fix.utc==b.utc)return false;
+        attempted=b.utc;courseOnly=!prior;
+        if(!search.begin(f) || !moving.find(search,f,b,prior) || !moving.page(search,0,staging,true)){
+            staging=page;return false;
+        }
+        choice=staging.trains[0];error=false;publish();
+        prepareLeg(f,true);condition(b.ms);
+        return true;
     }
     void remember(sd::ReceiverEpoch r){
         if(!r.utc)return;

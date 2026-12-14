@@ -7,6 +7,7 @@
 #include "../firmware/atlas_pro/src/card_journey.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../firmware/atlas_pro/src/phone_fusion.h"
+#include "../firmware/atlas_pro/src/phone_assist.h"
 #include "../firmware/atlas_pro/src/endurance.h"
 #include "../firmware/atlas_pro/src/badge_clock.h"
 #include "../firmware/atlas_pro/src/boarding_screen.h"
@@ -428,8 +429,12 @@ static void replayRide(const std::string& assets){
                 assert(std::abs(e.train.point.delay)<900);
             }
             if(sec==0 || sec==40){
-                // The first fix sits between two unbranched parallel rails.
-                // Map vertices previously supplied four extra endpoints.
+                // The first measured course can already suggest trains.
+                // Also inspect the underlying graph without any timetable.
+                if(!sec){
+                    assert(e.queried && j.list.total>1 && !j.visits());
+                    e={};assert(e.network(law,*cardNet,now*.001f,"card-track"));
+                }
                 assert(e.axes.trace && e.queried==(sec==40));
                 if(sec)assert(j.list.total>1 && e.axes.graph==&j.passage && e.train.point.ok);
                 PositionEvidence evidence;ridebook::RailFusion empty;
@@ -1126,6 +1131,93 @@ static void packedBoards(BoardDirectory& dir){
     }
 }
 #endif
+// Use one badge clock through four train rides, including a tick wrap at
+// midnight. Each exchange can also contain a fix from a previous ride.
+static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
+    ZoneLatch zone;
+    phone::PhoneHistory history;
+    auto tick=[](int64_t utc){return uint32_t(1000*(utc-stamp(0,0,16)));};
+    auto blackout=[](int64_t utc){return utc>=stamp(9,0,16) && utc<stamp(9,55,16);};
+    phone::Reply previous;
+    unsigned changes=0,frames=0,positions=0,delayed=0,transfers=0,blackouts=0;
+    int offset=60;
+    for(const auto& row:tickets){
+        const int64_t start=row.pick.observed;
+        journey.reset();journey.bind(atlas.timetableId());history.resetTrip(tick(start));
+        if(previous.position()){
+            previous.age=uint32_t(1000*start-previous.stamp());
+            previous.utcMs=start*1000;previous.at=tick(start);
+            assert(!history.currentTrip(previous,tick(start)));
+            ++transfers;
+        }
+        atlas.beginFrame();assert(journey.fromStation(atlas.rideFiles(),row.pick,start*1000,tick(start)));end();
+        auto& path=journey.passage;assert(path.ready());
+        auto key=journey.pinned();auto plan=path.branch(0).plan();
+        unsigned search=0,found=0,first=0;
+        auto geo=[&](int64_t at,bool cached){
+            unsigned i=0;
+            while(i+1<plan.n && at>=plan.arr(i+1))++i;
+            float chain=plan.stop(i).chain,speed=0;
+            if(i+1<plan.n && at>plan.dep(i)){
+                auto run=plan.profile(i).at(at-plan.dep(i));
+                chain+=run.metres;speed=run.mps;
+            }
+            auto point=path.trace({0,1,0},chain);
+            double lat=RailChart::latitude(point.p);
+            float east=point.d.x*cosf(lat*.017453293f)/.680720869f;
+            return sd::ReceiverEpoch{int32_t(lround(lat*1e5)),int32_t(lround(RailChart::longitude(point.p)*1e5)),
+                at,tick(at),speed*3.6f,12,true,0,cached,east,point.d.y};
+        };
+        auto deliver=[&](int64_t utc,int age){
+            auto fix=geo(utc-age,age>0);
+            phone::Reply r;r.utcMs=1000*utc;r.at=tick(utc);r.radius=18;r.age=age*1000;r.complete=true;
+            assert(r.stamp()==fix.stamp() && r.tick()==fix.ms && history.currentTrip(r,r.at));
+            assert(history.insert(r) && !history.insert(r));
+            auto visits=journey.visits();
+            journey.add(fix);atlas.beginFrame();journey.tick(r.at,atlas.rideFiles());end();
+            assert(!journey.error && journey.manual && ridebook::sameRun(key,journey.pinned()));
+            if(age){++delayed;assert(journey.visits()==visits);}
+            else{
+                ++positions;previous=r;
+                zone.handset(zones.locate(48.88,2.35),false); // handset stays on departure time
+                zone.fix(zones.locate(fix.lat*1e-5,fix.lon*1e-5),utc);
+                if(MovingSearch::directed(fix)){
+                    // Independent cold start at each moving observation.
+                    // Give this reader only the fix, never the selected ticket.
+                    static CardJourney trial;
+                    trial.reset();trial.add(fix);++search;
+                    atlas.beginFrame();trial.tick(fix.ms,atlas.rideFiles());end();
+                    assert(!trial.manual && !trial.visits() && !trial.stops.n);
+                    for(unsigned j=0;j<trial.page.n;++j)
+                        if(ridebook::sameRun(trial.page.trains[j].key(),key)){++found;first+=!j;}
+                }
+            }
+        };
+        unsigned here=positions;
+        for(int64_t utc=start;utc<=row.arr;utc+=15){
+            bool fresh=(utc-start)%600==0;
+            // Deliberately lose reception across the Channel, including the border.
+            if(blackout(utc)){fresh=false;++blackouts;}
+            if(fresh){
+                if(utc-start>=1200 && !blackout(utc-750))deliver(utc,750);
+                deliver(utc,0);
+            }
+            MapEstimate e;ridebook::PositionDensity law;
+            assert(path.position(e,law,tick(utc)) && e.visible() && law.total>0);
+            assert(std::isfinite(e.train.point.chain) && std::isfinite(e.train.positionSpread));
+            int id=path.localZone(zones,zone,utc,e,!fresh);
+            int next=zones.offset(id,utc);
+            if(next!=offset){++changes;offset=next;}
+            ++frames;
+        }
+        assert(positions>here && (!search || found));
+        printf("Transfer %s: %u phone positions, %d min offset, %u offset changes, first/top page/trials %u/%u/%u\n",
+               row.train,positions-here,offset,changes,first,found,search);
+    }
+    printf("Transfers: %u resets, %u frames, %u late fixes, %u gap frames\n",transfers,frames,delayed,blackouts);
+    assert(transfers==3 && blackouts && delayed && offset==0 && changes==1);
+    journey.reset();
+}
 static void boardingWithoutFix(){
     if(!atlas.rideFiles().refs->keyboard.bytes)return;
     using R=ridebook::Relation;
@@ -1268,13 +1360,15 @@ static void boardingWithoutFix(){
         assert(mounts==m);
         if(relation==R::Here)railContext(journey.passage,journey.choice,t);
         assert(journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
+        return *row;
     };
-    board("paris nord","pancras",stamp(8,feed.parisMinute-2,16),"9015");
+    auto channel=board("paris nord","pancras",stamp(8,feed.parisMinute-2,16),"9015");
     board("paris nord","pancras",stamp(8,42,16),"9015",R::Previous,2);
     board("st pancras international","pancras",stamp(10,25,16),"9015",R::Next);
-    board("nice ville","paris austerlitz",stamp(17,58,15),"5772");
-    board("st pancras","farringdon",stamp(10,40,16),feed.tl);
-    board("london waterloo","portsmouth",stamp(10,58,16),feed.sw);
+    auto night=board("nice ville","paris austerlitz",stamp(17,58,15),"5772");
+    auto local=board("st pancras","farringdon",stamp(10,40,16),feed.tl);
+    auto south=board("london waterloo","portsmouth",stamp(10,58,16),feed.sw);
+    sparseTransfers({night,channel,local,south});
     board("luzern","brienz",stamp(14,4,12),"LIX 2930");
     journey.reset();
 }
@@ -1333,7 +1427,16 @@ static void live(const std::string& assets){
         path.relativeLogGain(0,10);journey.refreshWinner();
         assert(path.primaryWeight()<.5f && ridebook::sameRun(journey.list.service.guess,second));
         assert(ridebook::sameRun(journey.choice.key(),second) && ridebook::sameRun(journey.page.trains[0].key(),first));
-        assert(path.position(marker,law,t+10000) && marker.axes.origin[0].id==1);
+        // A refresh of the same two services can change the order of the
+        // proposals, but must retain the actual posterior in both windows.
+        auto proposed=journey.page;
+        auto revision=path.revision();float posterior=path.primaryWeight();
+        for(unsigned i=0;i<2;++i){
+            assert(!path.prepareCandidates(atlas.rideFiles(),lookup,proposed,false));
+            assert(path.revision()==revision && path.primaryWeight()==posterior);
+            assert(path.position(marker,law,t+10000) && marker.axes.origin[0].id==1);
+            std::swap(proposed.trains[0],proposed.trains[1]);
+        }
         assert(mounts==m && journey.select(1) && journey.manual && journey.list.total==1);
         atlas.beginFrame();journey.tick(t+11000,atlas.rideFiles());end();
         assert(path.ready() && !path.competing() && path.position(marker,law,t+11000));
@@ -1418,7 +1521,19 @@ static void movingStart(const std::vector<sd::ReceiverEpoch>& fixes,const CardTr
     static CardJourney rolling;
     rolling.reset();
     unsigned begin=fixes.size()/3;
-    auto last=fixes[begin];unsigned reads=atlas.readBytes;
+    auto last=fixes[begin];
+    assert(!MovingSearch::directed(last));
+    assert(MovingSearch::directionLikelihood(-1,3)>0 && MovingSearch::directionLikelihood(-1,0)==1);
+    assert(MovingSearch::directionLikelihood(.5f,3)>MovingSearch::directionLikelihood(-.5f,3));
+    // Timing along a long express leg has more uncertainty than a short local leg.
+    using Timing=MovingSearch::PassageNoise;
+    Timing timing;
+    assert(timing.likelihood(-800,5400,.5f)>0 && timing.likelihood(-800,300,.5f)==0);
+    float late=timing.likelihood(3660,120,.5f);
+    assert(late>0 && late<timing.likelihood(3600,120,.5f) && late>timing.likelihood(5400,120,.5f));
+    timing.clock.disruption=0;
+    assert(timing.likelihood(3660,120,.5f)==0);
+    unsigned reads=atlas.readBytes;
     for(unsigned j=begin;j<begin+36 && !rolling.page.n;++j){
         last=fixes[j];rolling.add(last);
         atlas.beginFrame();rolling.tick(last.ms,atlas.rideFiles());end();
@@ -1448,6 +1563,45 @@ static void movingStart(const std::vector<sd::ReceiverEpoch>& fixes,const CardTr
     assert(!MovingSearch::usable(last,last));
     auto reverse=last;reverse.utc-=20;reverse.ms-=20000;
     assert(!MovingSearch::usable(reverse,last));
+
+    rolling.reset();last=fixes[begin];
+    // Two well-separated epochs also work without any intervening samples.
+    unsigned later=begin+8;
+    while(later<begin+36 && !MovingSearch::usable(last,fixes[later]))++later;
+    assert(later<begin+36);
+    auto& next=fixes[later];
+    for(auto fix:{last,next}){
+        unsigned before=atlas.readBytes;
+        rolling.add(fix);atlas.beginFrame();rolling.tick(fix.ms,atlas.rideFiles());end();
+        printf("Sparse baseline: +%d s, %u options, %u bytes\n",int(fix.utc-last.utc),rolling.page.total,atlas.readBytes-before);
+        assert(bool(rolling.page.n)==(fix.utc==next.utc));
+    }
+    rolling.reset();
+    // An isolated phone position uses its actual course, never a fake
+    // preceding position. Test the live card handoff, including a delayed fix.
+    for(bool deferred:{false,true}){
+        binding::sdOnly=binding::hasFix=true;binding::view=View::Rail;
+        binding::cardRide.reset();binding::cardNet.reset();
+        NavFix f;f.hasSpeed=f.hasCourse=f.hasPrecision=true;
+        f.unixSeconds=next.utc;f.utc=(next.utc%86400)*1000;f.speed=next.kmh/3.6f;
+        f.lat=next.lat*1e-5;f.lon=next.lon*1e-5;f.sigma=next.sigmaM;
+        auto raw=book.project(f.lon,f.lat);binding::receiverCentre=raw;
+        auto r=rideReading(f,next.ms,raw,{},-1);r.fromPhone=true;
+        field::V course{(next.lon-last.lon)*cosf(f.lat*.017453293f),float(next.lat-last.lat)};
+        r.course=course*(1/field::norm(course));
+        auto now=next.ms+(deferred?600000:1200);
+        binding::cardObserve(r,false,deferred,now);binding::cardWork(now);
+        auto& current=*binding::cardRide;
+        assert(!current.manual && !current.visits() && !current.stops.n && current.page.total);
+        bool listed=false;
+        for(unsigned j=0;j<current.page.n;++j)
+            listed|=ridebook::sameRun(current.page.trains[j].key(),target.key());
+        printf("Isolated %s fix: %u automatic options, target on first page=%d\n",
+               deferred?"cached":"fresh",current.page.total,listed);
+        assert(listed);
+        binding::cardRide.reset();binding::cardNet.reset();
+        binding::sdOnly=binding::awayFromGraph=binding::awayFromTable=false;
+    }
 }
 static void between(){
     // Exercise a directed planet leg. Use the independent, file-backed reader as a source of receiver positions.

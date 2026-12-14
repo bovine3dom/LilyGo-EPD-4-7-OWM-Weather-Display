@@ -432,9 +432,12 @@ public:
     // once for identity. Replay those fixes only inside each conditional law.
     bool prepareCandidates(RideFiles files,RideLookup& search,const TrainPage& page,bool opened){
         if(page.n<2 || page.skipped || page.status!=sd::Status::Ok)return false;
-        if(distinct && covers(page.trains[0]) && covers(page.trains[1])){
-            // A changed shortlist can add omitted services while both
-            // resident windows still cover the current call.
+        // Compare each row with its own resident window. A change in the
+        // proposal order must preserve radio evidence, measured fixes and odds.
+        unsigned first=distinct && covers(page.trains[0],1)?1:0;
+        if(distinct && covers(page.trains[0],first) && covers(page.trains[1],first^1)){
+            services[first].train=page.trains[0];
+            services[first^1].train=page.trains[1];
             omitted=page.total>2;
             for(auto& branch:paths)for(unsigned j=0;j+1<branch.tt.stations;++j)
                 omitted|=branch.legs[j].paired();

@@ -73,7 +73,8 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,ui
     }
     if(!awayFromTable && !cardRide && !trip.place.id)return;
     if(!allocateJourney())return;
-    eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma,r.fromPhone,uint16_t(r.tod%1000),deferred};
+    eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma,r.fromPhone,
+                                 uint16_t(r.tod%1000),deferred,r.course.x,r.course.y};
     if(!awayFromTable && cardRide->buffering())cardRide->field(epoch,timetable,trip.place.id);
     else cardRide->add(epoch);
 }

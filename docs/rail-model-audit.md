@@ -92,12 +92,51 @@ Keep these distinctions when changing a threshold:
 
 * **Data integrity and rider intent.** Check packet identity, clock order, coordinates, file identity, track connectivity and service day. Preserve rider selection. Keep the scheduled release of a compulsory call as a physical constraint. A passing point has a different rule.
 * **Acquisition.** [Satellite assistance](phone-assist.md#collect-orbits-on-the-badge) can send an early fix and a final observation. A good cache entry up to five seconds old can finish a search. Version 1.10 sends older entries with a 32-bit age. The signed tick order covers 24.85 days. Earlier observations retain their UTC in the journal. GPS L1 range updates need two matching orbits and an active timed path.
-* **Candidate generation.** The moving search needs eight retained epochs and a usable pair 8–35 s apart. Its speed, distance, direction and time windows can miss a credible service. Station search uses a 450 m area, a limited time window, a publisher preference and confirmed visits. A missing proposal gets zero posterior mass. Measure proposal recall separately from the score conditional on a correct train.
+* **Candidate generation.** The [moving search](#start-with-one-moving-fix) uses a measured course or two positions 8–35 s apart. Its speed, distance, time and read limits can miss a credible service. Station search uses a 450 m area, a limited time window, a publisher preference and confirmed visits. A missing proposal gets zero posterior mass. Measure proposal recall separately from the score conditional on a correct train.
 * **Resident space.** Keep two geometries: either two trains or two routes for one train. Keep all the picker rows available from the index. Mark omitted routes or trains as a partial set. The weights on that set are conditional. Each window holds up to 48 calls and 4,097 vertices per branch. Reloading a window can lose older evidence.
 * **Resolution.** The curve search expands to 750 m. It coalesces nearby crossings and uses a 90% dominance test for re-gridding. The service projection previously had another 400 m rejection. A broad observation can still score existing cells outside the search radius. A new grid can lose a competing mode. The motion prior uses finite quantiles and a reachable rail envelope.
 * **Graph acquisition.** The graph has six candidates, a 64-visit exploration budget and a six-fix history on a card tile change. Remote tracks use heading, distance and confirmation gates. A graph-only coast has a 70 s horizon. The graph supplies a separate fallback distribution until a usable timetable path exists.
-* **Observation history.** The journey retains 48 measurements. A new branch can replay up to 48 sky reports from five minutes. Active paths carry their accumulated likelihoods. The skyline task samples at most 32 sites per branch. It skips very small cell masses, coalesces sites within 60 m and needs a usable contrast. Charging, sleep, timeouts and the SD read budget affect the sampling process.
+* **Observation history.** The journey retains 80 measurements. A new branch can replay up to 48 sky reports from five minutes. Active paths carry their accumulated likelihoods. The skyline task samples at most 32 sites per branch. It skips very small cell masses, coalesces sites within 60 m and needs a usable contrast. Charging, sleep, timeouts and the SD read budget affect the sampling process.
 * **Model approximations.** The call classifier, stop journal, pace history and geometry search retain decision rules. Traffic restrictions and speed-sheet errors share ordered motion quantiles. The model approximates their correlation. The graph and the service search still have separate proposal rules. Treat the full system as a bounded filter with a partial hypothesis set.
+
+## Start with one moving fix
+
+[MovingSearch](../firmware/atlas_pro/src/card_motion.h) uses the measurement time for each search, including cached fixes.
+A speed of 12–450 km/h and a measured course can start a search.
+Two positions with sufficient displacement can supply the direction instead.
+The search uses one direction per observation. Both measurements can have common errors.
+The course factor is `exp(k × (cos(error) − 1))`. The graph model supplies `k` from speed.
+A reverse course retains some support. Set `TrackNoise.headingCost` to zero to test the search with the course factor disabled.
+
+The index interpolates time along each leg. `PassageNoise` sets the uncertainty in this time.
+The default radius is 30 seconds at the calls. At the midpoint it increases to 15% of the leg time for long legs.
+The search integrates the timetable prior over this interval.
+For a disruption, `ClockNoise` supplies a small likelihood floor. After one hour of delay, this floor decreases by a factor of e every ten minutes.
+The search covers 99% of this extra exponential tail after scheduled arrival.
+It reads each departure list once across the applicable service dates.
+The index budget is 320 pages of 4 KiB and 256 dated keys. An incomplete read preserves the previous list.
+
+The first two services can supply the two resident paths. The first search score supplies their initial odds.
+Each path then uses the original observations to calculate position.
+If the two services change order, the badge retains the evidence on each path while both windows cover the calls.
+A manual selection fixes the service. Only a measured visit adds to the dwell log.
+
+### Check the list against a delayed train
+
+The 13 December recording supplied 287 moving phone fixes on IC 641 from 15:04 to 19:07 UTC.
+The host test used the first eligible fix in each 30-second UTC interval and a fresh search for each fix.
+The test counted the first occurrence of the public service number across all tables.
+The planet and regional tables can have the same number.
+
+| Search | Listed | First 12 rows | First two rows | First row |
+| --- | ---: | ---: | ---: | ---: |
+| Initial one-fix search with the one-hour limit | 188 | 188 | 123 | 83 |
+| Extended timing, course weight 0 | 287 | 279 | 42 | 15 |
+| Extended timing, default course weight 3 | 287 | 281 | 159 | 84 |
+| Extended timing, course weight 6 | 287 | 281 | 174 | 84 |
+
+These counts measure proposal recall on one journey. Adjacent fixes share errors.
+Use separate journeys to test the weights and the full sequence of automatic decisions.
 
 ## Check the changes against the 13 December recordings
 

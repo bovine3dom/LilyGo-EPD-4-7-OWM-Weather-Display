@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_context.h"
+#include "../../../tools/field_atlas/tracker.hpp"
 
 namespace badge::card {
 // The grid proposes dated services. It supplies neither a position nor a
@@ -40,29 +41,40 @@ class MovingSearch {
         if(n==Capacity)return false;
         list[n++]=c;return true;
     }
-    bool visits(unsigned source,RideLookup& lookup,sd::StationCard& card,const Arc& arc,
-                int64_t utc,float fraction,float quality){
-        // A train on today's track may have started on yesterday's
-        // service day. dayZero also handles the local daylight saving rule.
-        using Prior=ridebook::SchedulePrior;
+    using Prior=ridebook::SchedulePrior;
+    // StationCard validates a service span below 14 days. Include the
+    // adjacent civil dates for UTC offsets and overnight departures.
+    struct Date {int32_t d,t;unsigned mask;};
+    Date dates[17];
+    unsigned days=0;
+    int late=Prior::Late;
+    void calendar(const sd::StationCard& card,int64_t utc){
         int32_t base=utc/86400;
         auto latest=card.maxServiceSeconds();
+        days=0;
         for(int32_t d=base-int32_t(latest/86400)-2;d<=base+1;++d){
             unsigned day;if(!card.maskDay(d,day))continue;
             int64_t t=utc-card.dayZero(d);
-            if(t< -Prior::Early || t>int64_t(latest)+Prior::Late)continue;
-            for(unsigned j=0;j<arc.n;++j){
-                Event e;
-                if(!data.copy(Posts,arc.post+j,1,&e) || e.departure>=e.arrival ||
-                   e.arrival>latest || e.run>=card.runCount())return false;
-                if(e.departure>t+Prior::Early)break;
-                if(e.arrival<t-Prior::Late)continue;
+            if(t>=-Prior::Early && t<=int64_t(latest)+late)
+                dates[days++]={d,int32_t(t),day};
+        }
+    }
+    bool visits(unsigned source,RideLookup& lookup,sd::StationCard& card,const Arc& arc,
+                float fraction,float quality){
+        // Read a departure list once, even when two service dates overlap.
+        // Entries are sorted by departure. The oldest date has the latest clock.
+        for(unsigned j=0;j<arc.n;++j){
+            Event e;
+            if(!data.copy(Posts,arc.post+j,1,&e) || e.departure>=e.arrival ||
+               e.arrival>card.maxServiceSeconds() || e.run>=card.runCount())return false;
+            if(int(e.departure)>dates[0].t+Prior::Early)break;
+            for(unsigned k=0;k<days;++k){
+                auto [d,t,day]=dates[k];
+                if(int(e.departure)>t+Prior::Early)break;
+                if(int(e.arrival)<t-late)continue;
                 auto span=e.arrival-e.departure;
-                int delta=int(t-e.departure)-int(lroundf(span*fraction));
-                // Interpolation is a coarse time prior. A long express leg
-                // has more uncertainty than a short local leg.
-                float radius=std::clamp(.15f*span,30.f,300.f);
-                float support=Prior::overlap(delta,radius);
+                int delta=t-int(e.departure)-int(lroundf(span*fraction));
+                float support=timing.likelihood(delta,span,fraction);
                 if(!(support>0))continue;
                 bool yes;if(!card.scheduled(lookup,day,e.mask,yes))return false;
                 if(yes && !offer(source,{{e.run,d},delta,e.seq,card.basis(d)},quality*support))return false;
@@ -70,8 +82,8 @@ class MovingSearch {
         }
         return true;
     }
-    bool scan(RideFiles f,unsigned source,RideLookup& lookup,const sd::ReceiverEpoch& prior,
-              const sd::ReceiverEpoch& fix){
+    bool scan(RideFiles f,unsigned source,RideLookup& lookup,field::V motion,
+              const sd::ReceiverEpoch& fix,float concentration){
         auto& ref=f.refs->motion[source];if(!ref.bytes)return true;
         constexpr unsigned widths[]={8,20,8,16};
         auto p=data.open(f,source,ref,"MVI1","MVP1",widths);
@@ -89,9 +101,8 @@ class MovingSearch {
         if(!rows[1])return true;
         auto card=lookup.timetable(source);if(!card)return false;
         if(!card->searchable(fix.utc))return true;
+        calendar(*card,fix.utc);if(!days)return true;
         float scale=east(fix.lat);
-        field::V motion{(fix.lon-prior.lon)*scale,(fix.lat-prior.lat)*North};
-        motion=motion*(1/field::norm(motion));
         auto local=[&](Point a){return field::V{(x*Step+a.x-fix.lon)*scale,(y*Step+a.y-fix.lat)*North};};
         for(unsigned j=0;j<rows[1];++j){
             Arc a;
@@ -110,7 +121,7 @@ class MovingSearch {
                     auto d=u+ab*t;float distance=field::dot(d,d);
                     if(distance<=10000+9*fix.sigmaM*fix.sigmaM){
                         float cosine=field::dot(ab,motion)/sqrtf(squared);
-                        float score=std::max(0.f,cosine)/(1+distance/(400+fix.sigmaM*fix.sigmaM));
+                        float score=directionLikelihood(cosine,concentration)/(1+distance/(400+fix.sigmaM*fix.sigmaM));
                         if(score>best){
                             best=score;fraction=(left.cm+t*(right.cm-left.cm))/a.length;
                         }
@@ -118,11 +129,40 @@ class MovingSearch {
                 }
                 u=v;left=right;
             }
-            if(best>0 && !visits(source,lookup,*card,a,fix.utc,fraction,best))return false;
+            if(best>0 && !visits(source,lookup,*card,a,fraction,best))return false;
         }
         return true;
     }
 public:
+    // The grid has directed arcs. Use a circular likelihood relative to
+    // perfect agreement. Even the opposite direction keeps finite support.
+    static float directionLikelihood(float cosine,float concentration){
+        return expf(concentration*(std::clamp(cosine,-1.f,1.f)-1));
+    }
+    // The index interpolates time along each leg. Uncertainty grows in
+    // the middle of a long leg and shrinks again near the scheduled calls.
+    // Use the disruption channel from the service clock, with a decaying tail.
+    struct PassageNoise {
+        ridebook::ClockNoise clock;
+        float minimumSeconds=30,midpointFraction=.15f;
+        float likelihood(float delta,float span,float fraction)const{
+            float scale=2*sqrtf(std::max(0.f,fraction*(1-fraction)));
+            float radius=std::max(minimumSeconds,midpointFraction*span*scale);
+            float normal=Prior::overlap(delta,radius);
+            if(delta<0 || !(clock.outlierSeconds>0))return normal;
+            float beyond=std::max(0.f,delta-Prior::Late);
+            return std::max(normal,clock.disruption*expf(-beyond/clock.outlierSeconds));
+        }
+        // Cover 99% of the exponential excess-delay component for discovery.
+        int latest()const{
+            return Prior::Late+(clock.disruption>0 && clock.outlierSeconds>0?
+                int(ceilf(logf(100.f)*clock.outlierSeconds)):0);
+        }
+    } timing;
+    static bool directed(const sd::ReceiverEpoch& b){
+        float magnitude=hypotf(b.courseEast,b.courseNorth);
+        return valid(b) && std::isfinite(magnitude) && magnitude>0;
+    }
     static bool usable(const sd::ReceiverEpoch& a,const sd::ReceiverEpoch& b){
         if(!valid(a) || !valid(b))return false;
         int64_t dt=b.utc-a.utc;
@@ -130,14 +170,22 @@ public:
         float metres=hypotf((b.lon-a.lon)*east(b.lat),(b.lat-a.lat)*North);
         return metres>=std::max(120.f,4*(a.sigmaM+b.sigmaM)) && metres<=dt*125+100;
     }
-    bool find(RideLookup& lookup,RideFiles f,const sd::ReceiverEpoch& a,const sd::ReceiverEpoch& b){
-        n=0;if(!f.refs || !usable(a,b))return false;
+    bool find(RideLookup& lookup,RideFiles f,const sd::ReceiverEpoch& b,
+              const sd::ReceiverEpoch* prior,field::TrackNoise noise={}){
+        n=0;if(!f.refs || !(prior?usable(*prior,b):directed(b)))return false;
+        // A displacement and a reported bearing from the same interval
+        // share errors. Use one direction, with the graph's speed response.
+        field::V motion=prior?field::V{(b.lon-prior->lon)*east(b.lat),(b.lat-prior->lat)*North}
+                             :field::V{b.courseEast,b.courseNorth};
+        motion=motion*(1/field::norm(motion));
+        float concentration=noise.bearing(b.kmh/3.6f);
         // The card task has one bounded read session. A busy cell that
         // exceeds the budget must never present a truncated shortlist.
-        unsigned budget=224;
+        late=timing.latest();
+        unsigned budget=320;
         for(unsigned k=0;k<RideRefs::Tables;++k)if(f.refs->motion[k].bytes){
             data.limit=budget;
-            if(!scan(f,k,lookup,a,b)){n=0;return false;}
+            if(!scan(f,k,lookup,motion,b,concentration)){n=0;return false;}
             budget-=data.reads;
         }
         std::sort(list,list+n,before);
