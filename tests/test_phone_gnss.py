@@ -13,7 +13,8 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
-from decode_flight import ROW, FIELDS, Reading
+from decode_flight import ROW, FIELDS, Reading, slots
+from phone_link import AssistLog
 from replay_flight import train_segments
 from phone_forecast import commands, read_fixes, summarize
 from phone_gnss import agreement, simultaneous
@@ -78,6 +79,36 @@ class PhoneForecast(unittest.TestCase):
             p = Path(tmp)/'session.gz'
             p.write_bytes(block(START, *fixes) + block(dict(fixes[0], utcMs=6000))[:-4])
             self.assertEqual(read_fixes([p], [(5000, 6000)], 25), {1000: fixes[0]})
+
+    def test_assist_capture(self):
+        f = dict(self.fixes(31000)[31000], elapsedNs=2000000000, bootNs=2050000000)
+        data = block(dict(START, requestsOnly=True),
+                     dict(type='assistRequest', bootNs=100000000, id=321, kind=2),
+                     dict(type='burstStart', bootNs=610000000, id=321),
+                     dict(type='sky', bootNs=800000000, satellites=[]),
+                     RAW, dict(type='sky', bootNs=1500000000, satellites=[dict(ephemeris=True), {}]),
+                     f, dict(type='burstEnd', bootNs=2200000000, id=321),
+                     dict(type='assistReply', bootNs=2210000000, utcMs=31200, id=321, kind=2,
+                          fixNs=f['elapsedNs'], startNs=600000000, endNs=2100000000),
+                     dict(type='assistEnd', bootNs=3000000000, id=321, ack=True), STOP)
+        link = AssistLog()
+        report, fixes, _, _ = read_session(BytesIO(data), link=link)
+        a = report['acquisition']
+        self.assertTrue(a['requests_only'] and fixes[31000]['shared'])
+        self.assertEqual(a['exchanges']['gps_ms'], 1500)
+        self.assertEqual(a['searches'], [dict(first_listed=2, first_with_ephemeris=1, sky_s=.9,
+                                              fix_s=1.45, signal_s=.4, end_s=1.5)])
+        badge = slot(31, 19, flags=26, receiver_tod_ms=321, age_ms=500)
+        self.assertEqual(link.deliveries(slots(badge)), dict(delivered=1, positions_forwarded=1))
+        self.assertFalse(link.deliveries(slots(slot(1, 19, receiver_tod_ms=321)))['delivered'])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)/'assist.gz'
+            p.write_bytes(data)
+            self.assertEqual(read_fixes([p], [], 25), fixes)
+        ride = self.ride((1, 1, {}), (31, 2, {}))
+        self.assertFalse(commands(ride, fixes, [], StringIO()))
+        self.assertTrue(commands(ride, self.fixes(31000), [], StringIO()))
+        self.assertFalse(list(simultaneous(slot(31, 1, flags=64, sigma_m=10), 1, fixes, [])))
 
     def test_separate_epochs(self):
         # The badge misses the next minute after its second fix. An

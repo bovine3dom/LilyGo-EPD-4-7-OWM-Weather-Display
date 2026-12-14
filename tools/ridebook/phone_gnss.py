@@ -13,6 +13,7 @@ import sys
 import zlib
 
 from card_ride import collect
+from phone_link import AssistLog
 from decode_flight import ROW, slots
 from utc_windows import excluded, parse_with_windows
 from flight_report import U32, adjacent, elapsed, stats, xy
@@ -150,7 +151,9 @@ def epoch_time(clock, last_fix, leap, receipt_ns=None):
     return None, 'undated'
 
 
-def read_session(stream, leap=None, epochs=None, windows=()):
+def read_session(stream, leap=None, epochs=None, windows=(), link=None):
+    if link is None:
+        link = AssistLog()
     counts, clocks, systems = Counter(), Counter(), Counter()
     fixes, raw_times, pair_times = {}, set(), set()
     seen = set()
@@ -169,6 +172,7 @@ def read_session(stream, leap=None, epochs=None, windows=()):
             raise ValueError('supply one recording at a time')
         end = now
         counts[kind] += 1
+        link.observe(row)
         if kind == 'fix' and not row['mock'] and row['utcMs'] > 0:
             last_fix = row
             if not excluded(windows, row['utcMs']):
@@ -221,6 +225,11 @@ def read_session(stream, leap=None, epochs=None, windows=()):
                   signals_by_android_constellation=dict(systems), valid_adr_signals=counts['adr_valid'],
                   epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'],
                   gps_l1_difference_only_epochs=counts['relative'])
+    if link.windows or link.counts or link.requests_only:
+        report['acquisition'] = link.summary()
+        for f in fixes.values():
+            if f.get('elapsedNs') in link.sent:
+                f['shared'] = True
     if windows:
         report['omitted_raw_epochs'] = counts['omitted']
     return report, fixes, raw_times, pair_times
@@ -247,7 +256,7 @@ def simultaneous(data, ride, fixes, windows):
             segment += 1
             last = None
             continue
-        if r.kind != 1 or not r.utc or r.receiver_tod_ms >= 86400000:
+        if r.kind != 1 or r.flags & 64 or not r.utc or r.receiver_tod_ms >= 86400000:
             continue
         t = badge_time_ms(r)
         if last is not None and (not 0 < t-last <= 6500 or
@@ -300,7 +309,8 @@ def agreement(rows):
 
 def forecast_by_age(data, fixes, windows=()):
     """Compare the recorded marker and spread with a separate receiver, once per second."""
-    times = sorted(t for t, f in fixes.items() if not excluded(windows, t) and 0 < f.get('accuracyM', 0) <= 25)
+    times = sorted(t for t, f in fixes.items() if not f.get('shared')
+                   and not excluded(windows, t) and 0 < f.get('accuracyM', 0) <= 25)
     if not times:
         return {}
     def service(row):
@@ -370,6 +380,7 @@ def compare(data, fixes, raw_times, pair_times, windows=()):
         pair_times = {t for t in pair_times if not excluded(windows, t)}
     fix_times = sorted(fixes)
     accurate = sorted(t for t, f in fixes.items() if 0 < f.get('accuracyM', 0) <= 25)
+    references = [t for t in accurate if not fixes[t].get('shared')]
     offsets = {key: [] for key in ('both_fixes', 'marker_during_badge_loss')}
     for r in slots(data):
         if r is None or r.kind in (1, 3, 5, 12, 13):
@@ -388,12 +399,12 @@ def compare(data, fixes, raw_times, pair_times, windows=()):
         else:
             previous = None
             exclude.add(r.utc)
-            if r.kind != 1 or r.receiver_tod_ms >= 86400000:
+            if r.kind != 1 or r.flags & 64 or r.receiver_tod_ms >= 86400000:
                 continue
             key, t = 'both_fixes', 1000 * r.utc + r.receiver_tod_ms % 1000
         if excluded(windows, t):
             continue
-        stamp = nearest(accurate, t)
+        stamp = nearest(references, t)
         if stamp is not None and abs(stamp - t) <= 750 and xy(r):
             f = fixes[stamp]
             x, y = project(f['lon'], f['lat'])
@@ -445,14 +456,17 @@ def main():
     if a.leap_seconds is not None and not 1 <= a.leap_seconds <= 64:
         parser.error('check GPS minus UTC in seconds')
     try:
+        link = AssistLog()
         with a.phone.open('rb') as f:
             if a.epochs:
                 with open(a.epochs, 'x', opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
-                    report, fixes, times, pairs = read_session(f, a.leap_seconds, out, a.exclude_utc)
+                    report, fixes, times, pairs = read_session(f, a.leap_seconds, out, a.exclude_utc, link)
             else:
-                report, fixes, times, pairs = read_session(f, a.leap_seconds, windows=a.exclude_utc)
+                report, fixes, times, pairs = read_session(f, a.leap_seconds, windows=a.exclude_utc, link=link)
         if a.ride:
             data = badge_sessions(a.ride)
+            if link.replies:
+                report['badge_link'] = link.deliveries(slots(data))
             report['comparison'] = compare(data, fixes, times, pairs, a.exclude_utc)
         print(json.dumps(report, allow_nan=False, indent=2))
     except (OSError, ValueError, KeyError, TypeError, zlib.error) as error:

@@ -23,13 +23,23 @@ HORIZONS = (30, 120, 300, 600, 1200)
 def read_fixes(paths, windows, limit):
     fixes = {}
     for path in paths:
+        session, sent = {}, set()
         with path.open('rb') as stream:
             for f in checkpoints(stream):
+                if f and f['type'] == 'assistReply' and 'fixNs' in f:
+                    sent.add(f['fixNs'])
                 if not f or f['type'] != 'fix' or f['mock']:
                     continue
                 t = f['utcMs']
                 if t > 0 and not excluded(windows, t) and 0 < f.get('accuracyM', 0) <= limit:
-                    fixes[t] = f
+                    session[t] = f
+        # A reply can follow the fix by many callbacks. Keep the epoch as
+        # input, but never score the badge against a position it received.
+        for t, f in session.items():
+            if f.get('elapsedNs') in sent:
+                f['shared'] = True
+            if t not in fixes or not fixes[t].get('shared'):
+                fixes[t] = f
     return fixes
 
 
@@ -112,6 +122,7 @@ def badge_prefix(part):
 def commands(data, fixes, windows, stream, horizons=HORIZONS, *, single=False):
     """Prepare disjoint pairs per horizon. Only earlier sky reports can enter the prediction."""
     times = sorted(fixes)
+    targets = [t for t in times if not fixes[t].get("shared")]
     cases = []
     for section, part in enumerate(sections(slots(data), windows)):
         # Use the last millisecond of each truncated UTC second. A
@@ -136,7 +147,7 @@ def commands(data, fixes, windows, stream, horizons=HORIZONS, *, single=False):
                 cursor = bisect_left(radio, (origin+1000,))
                 for horizon in sorted(horizons):
                     target = origin + horizon*1000
-                    t = nearest(times, target)
+                    t = nearest(targets, target)
                     if t is None or t > end or abs(t-target) > 750:
                         continue
                     intervening = bisect_left(badge, t)-bisect_right(badge, origin)
