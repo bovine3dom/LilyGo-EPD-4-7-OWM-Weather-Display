@@ -420,6 +420,33 @@ static void replayRide(const std::string& assets){
     sdOnly=replay.running=awayFromTable=awayFromGraph=false;hasFix=true;
     cardRide.reset();cardNet.reset();trip={};
 }
+// The first Pixel exchange delivered a 38 m radius observation 2.2 s old.
+// Repeat that timing at public test locations. Only a railway posterior
+// may supply the marker. In both cases the measured camera centre survives.
+static void singlePhoneFix(){
+    sdOnly=hasFix=true;view=View::Phone;
+    for(bool station:{false,true}){
+        NavFix f{};f.sigma=38;f.hasPrecision=true;
+        f.lon=station?-.1411:-.1485;f.lat=station?50.8288:50.8183;
+        f.unixSeconds=stamp(12,5,feed.ukDay);f.utc=f.unixSeconds%86400*1000;
+        receiverCentre=book.project(f.lon,f.lat);
+        auto r=rideReading(f,60000,receiverCentre,{},-1);r.fromPhone=true;
+        unsigned readings=0;
+        auto record=[&](const RideReading& obs){
+            assert(obs.fromPhone && obs.tick==60000 && !std::isfinite(obs.kmh));
+            ++readings;cardObserve(obs,false);
+        };
+        RideEpochs epochs;epochs.push(r,record);epochs.finish(record);assert(readings==1);
+        cardWork(62202);assert(europeanTrack() && cardNet && !cardNet->due(62202));
+        MapEstimate e;ridebook::PositionDensity law;
+        assert(cardPosition(e,law,63810)==station && e.visible()==station);
+        if(station)assert(field::norm(e.pose.p-receiverCentre)<65 && e.density()==&law);
+        assert(field::norm(receiverCentre-r.raw)==0);
+        cardNet.reset();cardRide.reset();awayFromGraph=awayFromTable=false;
+    }
+    sdOnly=false;view=View::Rail;
+    puts("Single 38 m phone fix: Brighton station acquired, seafront kept the camera centre only.");
+}
 static void exercise(){
     view=View::Rail;
     RideEpochs epochs;
@@ -1128,6 +1155,7 @@ static void live(const std::string& assets){
     boardingWithoutFix();
     binding::keyboard();
     binding::replayRide(assets);
+    binding::singlePhoneFix();
     binding::exercise();
     journey.bind(atlas.timetableId());uint32_t t=5000;
     auto sample=[&](int lat,int lon,int64_t utc,float v){

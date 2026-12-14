@@ -85,7 +85,18 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
-**Installed:** `europe-assist-20261214-255bd3b`, `h752_europe`, source `255bd3b4422f386cb95e6bc7366dc9efd697d9bd`.
+**Installed:** `europe-manual-20261214-2b92b48`, `h752_europe`, source `2b92b48076202714c09b1640739eea146470ca93`.
+The laptop completed the verified app write on 14 December at about 13:31 UTC.
+The VM image is `~/.cache/lily-field-atlas/endurance-1214/manual-firmware.bin` (6,298,048 bytes).
+SHA-256: `0d098802f3426307383373f378f543ef1c086127609259a3d87f098179a3a8a2`.
+The badge restored the calendar and time zone. USB `h` and `v` confirmed the Bluetooth page.
+The rider paired the phone with the preceding build. Keep the existing bond.
+At 13:32:31 UTC this build accepted a 38 m phone fix from Rail Sidecar 1.3 after the flash.
+The first observation gave a map centre. The rail estimate stayed empty.
+Use [Rail Sidecar 1.4](android/rail-sidecar/README.md#start-a-travel-day) for manual GPS searches of up to 45 seconds.
+See [request timing and reply codes](docs/phone-assist.md#rail-sidecar-14-field-test).
+
+**Before the manual search update:** `europe-assist-20261214-255bd3b`, `h752_europe`, source `255bd3b4422f386cb95e6bc7366dc9efd697d9bd`.
 The laptop completed the verified app write on 14 December at about 13:13 UTC.
 The VM image is `~/.cache/lily-field-atlas/endurance-1214/assist-firmware.bin` (6,296,736 bytes).
 SHA-256: `bb3cfd70c71b1955d87403164d235875b7a210202928d86ddcbceb19bf227e27`.
@@ -124,7 +135,7 @@ USB `o` opened the [north-up overview](docs/europe-badge.md#check-the-wide-railw
 USB `v` reported 114 frames and 3,191,123 bytes of free PSRAM. The laptop resumed its normal serial service.
 The VM measurement file is `~/.cache/lily-field-atlas/page-lab14/lines-perf.log`.
 
-For the next app use `tools/field_atlas/stage_app.py` with `europe-assist-20261214-255bd3b` as `--previous`.
+For the next app use `tools/field_atlas/stage_app.py` with `europe-manual-20261214-2b92b48` as `--previous`.
 Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
 For the next build set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/orbit-budget/compact.bin"` on the VM.
 The [compact KEY2 cache](docs/europe-badge.md#build-the-flash-cache) uses 3,861,485 bytes.

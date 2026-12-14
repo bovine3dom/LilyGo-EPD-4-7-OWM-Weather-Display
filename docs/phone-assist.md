@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Short GPS requests from the badge
 
-## Rail Sidecar 1.3 field test
+## Rail Sidecar 1.4 field test
 
 [Pair the badge and start Assist](../android/rail-sidecar/README.md#pair-a-badge).
 Use **Sync clock** to test a round trip with the phone GPS idle.
@@ -22,8 +22,10 @@ Use the paired badge near the phone for the first test. The clock comes from the
 - A trusted tunnel prediction can defer a request. Automatic requests need at least 18% badge charge.
   They start at least ten minutes apart. A failed connection increases the interval to 20, 40 and then 80 minutes.
 - The phone first checks the GPS provider cache. It accepts a position up to five seconds old and a radius up to 60 m.
-  A new GPS search needs 15% phone charge. It stops at 25 m or after 15 seconds.
-  The phone reserves six full windows per rolling hour. This includes searches that end early.
+  A new GPS search needs 15% phone charge. Automatic requests get up to 15 seconds.
+  **Request GPS fix** on the Bluetooth page gets up to 45 seconds and skips the ten-minute interval.
+  At 25 m or better the phone replies immediately. For 26–60 m it waits up to two seconds for an improvement.
+  The phone reserves six 15-second blocks per rolling hour. It returns unused whole blocks after an early stop.
 - The phone sends UTC, the time zone key and an optional position with age, accuracy, speed and bearing.
   Each exchange has a random request ID. The badge checks the observation age again at delivery.
   A newer local measurement keeps priority. The accepted observation goes through the normal train estimator.
@@ -32,8 +34,23 @@ Use the paired badge near the phone for the first test. The clock comes from the
 The [Java codec](../android/rail-sidecar/src/org/railbadge/sidecar/AssistPacket.java) and the
 [badge decoder](../firmware/atlas_pro/src/phone_assist.h) use little-endian fields.
 The request has eight bytes. The time reply has 15 bytes. An optional position uses a second write of 20 bytes.
-These fit the default ATT payload. Check the console for `PHONE advertising`, `PHONE reply` and `PHONE radio off`.
-A paired device test must check authentication, delivery, screen-off discovery, battery use and return from sleep.
+A manual request sets the duration byte to 45. This also signals support for an 18-byte clock reply on a miss.
+Byte 15 gives the reason. Bytes 16–17 give the search duration in seconds, best radius in metres,
+or next available minute of the phone day. The badge starts the GPS timeout at the authenticated read.
+The 1.3 app limits a manual request to 15 seconds and sends the original 15-byte clock reply.
+These frames fit the default ATT payload. Check the console for `PHONE advertising`, `PHONE reply` and `PHONE radio off`.
+
+On 14 December the Pixel and badge completed numeric pairing and five subsequent authenticated exchanges.
+The first was a clock sync. Four requests asked for positions. Version 1.3 started GPS once for 15 seconds.
+The next three requests fell in the automatic ten-minute interval. Version 1.4 separates manual and automatic timing.
+At 13:32:31 UTC the badge accepted a fix from the 1.3 app after the manual firmware update.
+The reported radius was 38 m. The age at delivery was 2,202 ms.
+The badge confirmed the bond again after the flash. Check discovery with the screen locked, battery use and return from sleep.
+
+`PHONE reply` reports delivery to the estimator. `FUSION source=no-fix` can also mean the rail estimate is empty.
+On the live maps, **Finding railway** means the badge has a measured centre for the map.
+A train marker requires a position distribution on the railway. With a first stationary observation
+and a 38 m radius, the [tracker](../tools/field_atlas/tracker.hpp) considers tracks up to 65 m away.
 The remaining work includes older observations, orbit refresh and live two-satellite range factors.
 Use [short GPS tests](../android/rail-sidecar/README.md#test-short-gps-requests) to record raw data for the [replay](../tools/ridebook/phone_assist.py).
 
