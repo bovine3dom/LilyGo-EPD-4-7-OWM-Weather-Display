@@ -91,7 +91,7 @@ The VM image is `~/.cache/lily-field-atlas/endurance-1214/orbit-firmware.bin` (6
 SHA-256: `3b6d742512aa29e0fdf7a597c171d8d1b2adbdd93b8271cc347a1c5cc7601e98`.
 The previous operation was `europe-evidence-20261214-2624056`.
 The RTC and SD map started. At 16:31:14 UTC the phone authenticated with the existing bond.
-The first automatic reply gave the clock and zero signal frames. Check `PHONE signals` with Satellite Assist.
+The first automatic reply gave the clock and zero signal frames. Check `PHONE signals` with Rail Sidecar Assist.
 See [orbit collection](docs/phone-assist.md#collect-orbits-on-the-badge) and [type 19](docs/offline-flight.md#use-the-observations).
 See the [model audit](docs/rail-model-audit.md) for the calibration, remaining limits and next checks.
 On the previous image the badge restored its RTC, probability band and SD map. USB `w` started the Walensee replay.
@@ -101,8 +101,9 @@ The phone authenticated with the existing bond and sent a clock reply at 15:52:2
 The badge uses the extended position frame. Check the first broad position on the physical link.
 Type 19 links badge delivery to the phone request ID. The live estimator applies positions in time order.
 
-Use [Rail Sidecar 1.9](android/rail-sidecar/README.md#record-with-assist), source `9b8552f`.
-APK SHA-256: `8c454c63109bc11ed59d0f1688ccfbbfa0056d57d8edb099efd0f12713e1ad03`.
+Use [Rail Sidecar 1.9.1](android/rail-sidecar/README.md#record-with-assist), source `6a8c88c`.
+APK SHA-256: `0b5d83d9442288565182b477b66fde4ec367be828f17788f23fcb177768e8b5d`.
+The 1.9.1 update describes satellite data and both GPS allowances in the consent dialog. Its transport matches 1.9.
 The Android 16 emulator used a simulated Bluetooth peer. Both modes recorded and exported with the screen locked during sampling.
 Choose **Requests only** for acquisition timing and **Continuous** for a trip reference.
 See [Assist recording checks](docs/phone-assist.md#measure-an-assist-search).
