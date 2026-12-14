@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../firmware/atlas_pro/src/phone_signals.h"
+#include "../firmware/atlas_pro/src/phone_cache.h"
 #include <cassert>
 #include <cstdio>
 using namespace ridebook::pixel;
@@ -47,7 +47,57 @@ static bool send(SignalStream& stream,unsigned sv,unsigned sub,unsigned issue,un
     }
     return false;
 }
+static void persistence(){
+    SignalStream s;
+    for(unsigned sv:{1,2})for(unsigned j:{1,2,3})send(s,sv,j,87);
+    send(s,2,1,88);send(s,3,2,5);
+    s.take(frame(0x29));
+    OrbitCache saved;
+    saved.save(s,1234+30000,stamp);
+    assert(saved.n==8 && saved.size()==280);
+    // Cold boot: fresh tick near zero, both issues and cooldown survive.
+    SignalStream r;
+    assert(saved.restore(r,saved.size(),3,stamp+60000));
+    assert(!r.due(3,stamp+60000) && r.nav.ready(stamp)==2);
+    auto& ch=r.nav.channels[1];
+    assert(ch.issue==88 && ch.activeIssue==87 && ch.freshParts(3)==1);
+    assert(ch.active.node==s.nav.channels[1].active.node);
+    assert(ch.freshParts(3+7200000-90000)==1 && !ch.freshParts(4+7200000-90000));
+    assert(!send(r,2,2,88) && send(r,2,3,88) && ch.activeIssue==88);
+    assert(!send(r,3,1,5) && send(r,3,3,5));
+    // A re-save cannot extend the age of an earlier part.
+    OrbitCache again;again.save(r,1234,stamp+61231);
+    SignalStream twice;
+    assert(again.restore(twice,again.size(),4,stamp+100000));
+    assert(twice.nav.channels[0].freshParts(4+7200000-130000)==7);
+    assert(!twice.nav.channels[0].freshParts(5+7200000-130000));
+    SignalStream empty;
+    assert(!saved.restore(empty,saved.size()-1,0,stamp));
+    assert(!saved.restore(empty,saved.size(),0,0));
+    assert(!saved.restore(empty,saved.size(),0,stamp-60000));
+    assert(saved.restore(empty,saved.size(),0,stamp+7201000));
+    assert(!empty.nav.ready(stamp) && !empty.nav.channels[0].mask);
+    saved.parts[0].data[0]^=1;assert(!saved.restore(empty,saved.size(),0,stamp));
+    send(s,2,1,88,1);saved.save(s,1235,stamp);
+    assert(saved.restore(empty,saved.size(),0,stamp) && empty.nav.ready(stamp)==1);
+    // Legacy SD records pair with the request clock, including across tick wrap.
+    badge::FlightRow rows[4];
+    auto seal=[](auto& r){r.crc=ridebook::record_crc(reinterpret_cast<uint8_t*>(&r),offsetof(badge::FlightRow,crc));};
+    for(unsigned j=0;j<3;++j){
+        send(s,10,j+1,91);auto f=frame(0x22,10);f.bytes[18]=j+1;f.bytes[19]=1;
+        f.at=UINT32_MAX-499;
+        rows[j]=s.broadcast(f,99,q.id,SignalStream::Broadcast);seal(rows[j]);
+    }
+    auto& clock=rows[3];clock.kind=19;clock.boot=99;clock.ms=500;clock.age=15000;
+    clock.tod=q.id;clock.utc=stamp/1000-15;clock.chain=0;seal(clock);
+    SignalStream recovered;
+    assert(OrbitCache::recover(recovered,rows,4,50,stamp)==3);
+    assert(recovered.nav.ready(stamp)==1 && recovered.nav.channels[9].at[2]==50u-1000u);
+    rows[0].ms++;assert(OrbitCache::recover(recovered,rows,4,50,stamp)==2);
+    clock.boot++;seal(clock);assert(!OrbitCache::recover(recovered,rows,4,50,stamp));
+}
 static void test(){
+    persistence();
     uint8_t b[8];q.bytes(b);assert(b[2]==15 && b[3]==249);
     Request seed=q;seed.seed=true;seed.bytes(b);
     assert(b[1]==Sync && b[2]==60 && b[3]==249);

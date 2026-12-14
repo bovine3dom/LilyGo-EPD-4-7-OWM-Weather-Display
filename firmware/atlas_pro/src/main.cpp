@@ -52,6 +52,7 @@
 #include "phone_screen.h"
 #include "phone_radio.h"
 #include "phone_fusion.h"
+#include "phone_cache.h"
 #include "trial_store.h"
 #include "trial_radios.h"
 #include "card_terrain.h"
@@ -961,7 +962,13 @@ void input(uint32_t now){
                 selectView(View::Rail);manualView=view;detached=manualDirty=true;
             }
             break;}
-        case 'l':if(ready && !testOwns)flightStatus(false);break;
+        case 'l':if(ready && !testOwns){
+#ifdef H752_ATLAS_PROFILE
+            if(rail && !tripped && !lowPower && !replay.active() && !receiverBusy() && bench.phase==badge::Bench::Idle)
+                flightCardTick(millis(),true,true);
+#endif
+            flightStatus(false);
+        }break;
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
         case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
         case 'k':exportSky();receiverReport();break;
@@ -1527,6 +1534,7 @@ void setup(){
     if(!ui.begin()){Serial.println("ATLAS input allocation failed");return;}
     ui.load(false);loadTrial();bool armed=flight.resume();
     rideMedia.start(bootId,(badge::FlightRow*)ps_malloc(decltype(rideMedia)::Slots*sizeof(badge::FlightRow)),armed);
+    assist::loadCache();
     if(armed)flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }
 void loop(){uint32_t now=millis();if(ready){

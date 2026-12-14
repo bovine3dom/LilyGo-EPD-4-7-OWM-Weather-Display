@@ -80,6 +80,8 @@ struct Orbits {
         uint32_t words[3][10]{},at[3]{};
         uint8_t issue=0,mask=0,activeIssue=0;
         Orbit active;
+        // Keep the decoded issue while a replacement is still incomplete.
+        uint32_t activeWords[3][10]{};
         unsigned freshParts(uint32_t now)const{
             unsigned parts=mask;
             for(unsigned j=0;j<3;++j)if(now-at[j]>7200000)parts&=~(1u<<j);
@@ -97,7 +99,10 @@ struct Orbits {
             if(!j)inv=((x>>22)&255)==0x74;
             w[j]=((x>>6)&0xffffff)^(inv?0xffffff:0);inv=x&1;
         }
-        if((w[0]>>16)!=0x8b || ((w[1]>>2)&7)!=sub)return false;
+        return accept(sv,sub,w,now);
+    }
+    bool accept(unsigned sv,unsigned sub,const uint32_t (&w)[10],uint32_t now){
+        if(!sv || sv>32 || !sub || sub>3 || (w[0]>>16)!=0x8b || ((w[1]>>2)&7)!=sub)return false;
         auto& ch=channels[sv-1];
         if((w[1]&64) || (sub==1 && ((w[2]>>2)&63))){ch.mask=0;ch.active={};return false;}
         unsigned issue=w[sub==1?7:sub==2?2:9]>>16;
@@ -107,7 +112,9 @@ struct Orbits {
         if(ch.mask!=7)return false;
         Orbit fresh;
         if(!fresh.decode(ch.words[0],ch.words[1],ch.words[2]))return false;
-        ch.active=fresh;ch.activeIssue=ch.issue;return true;
+        ch.active=fresh;ch.activeIssue=ch.issue;
+        memcpy(ch.activeWords,ch.words,sizeof ch.words);
+        return true;
     }
     // Show retained subframes and the active issue separately. A broadcast
     // change can leave an older orbit in use while the new set builds up.

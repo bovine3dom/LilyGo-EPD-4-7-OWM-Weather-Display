@@ -42,6 +42,7 @@ class RideCard {
         if(!session){snprintf(path,sizeof(path),"%s/FIELDLOG",drive);FILINFO st{};rc=f_stat(path,&st);
             if(rc==FR_NO_FILE){if((rc=f_mkdir(path))!=FR_OK)return issue("log-dir",rc);}
             else if(rc!=FR_OK || !(st.fattrib&AM_DIR))return issue("log-dir",rc);
+            if(recover){auto run=recover;recover=nullptr;run(drive);}
             for(unsigned i=0;i<8;i++){uint32_t id=i || !boot?esp_random():boot;if(!id)continue;
                 snprintf(path,sizeof(path),"%s/FIELDLOG/%08lX",drive,(unsigned long)id);rc=f_mkdir(path);
                 if(rc==FR_OK){session=id;seq=1;fileBytes=0;break;}if(rc!=FR_EXIST)return issue("new-session",rc);}
@@ -64,6 +65,8 @@ class RideCard {
         if(!fileBytes)first=rows[0];fileBytes+=len;tail=rows[n-1];reason="verified";result=0;return true;
     }
 public:
+    // Optional read-only migration on the first already-mounted log volume.
+    void (*recover)(const char*)=nullptr;
     const char* reason="waiting";int result=0;unsigned freeMiB=0,lastMs=0,starts=0,activeMs=0;bool exact=false;
     uint32_t folder()const{return session;}uint32_t file()const{return seq;}uint32_t size()const{return fileBytes;}
     bool commit(uint32_t boot,const Row* rows,unsigned n){if(!rows || !n || n>256)return issue("batch");uint32_t start=millis();

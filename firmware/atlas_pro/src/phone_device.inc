@@ -11,6 +11,7 @@ struct Assistance {
     SignalStream stream;
     PhoneFusion fusion;
     Reply early;
+    bool dirty=false;
     struct Pending {SignalStream::Epoch e;bool used=false;};
     Pending samples[64];
     unsigned n=0,cursor=0,parts=0,pairs=0,used=0,skies=0,shadows=0;
@@ -67,13 +68,13 @@ struct Assistance {
                 break;
             case SignalStream::Orbit:
             case SignalStream::Broadcast:
-                ++parts;
+                ++parts;dirty=true;
                 if(event==SignalStream::Orbit)cursor=0;
                 if(rideMedia.room(1,badge::RawFlight::Reserve))
                     flightAdd(stream.broadcast(f,bootId,radio::request.id,event));
                 break;
             case SignalStream::Survey:survey();break;
-            case SignalStream::Extended:Serial.println("PHONE collecting orbits");break;
+            case SignalStream::Extended:dirty=true;Serial.println("PHONE collecting orbits");break;
             default:break;
             }
         }
@@ -118,6 +119,7 @@ void reportOrbits(){
                 sv,issue,parts&1?'1':'-',parts&2?'2':'-',parts&4?'3':'-',active);
         });
 }
+#include "phone_cache_device.inc"
 static uint32_t lastCheck=0,replyAt=0,probeAt=0;
 static bool probed=false;
 static bool advertised=false,automatic=false;
@@ -137,9 +139,7 @@ bool save(unsigned pref){
 void launch(Kind kind,bool seed){
     if(radio::active)return;
     const bool raw=kind==Locate && sdOnly;
-    if(raw && !aid){
-        auto mem=ps_malloc(sizeof(Assistance));if(mem)aid.reset(new(mem) Assistance);
-    }
+    if(raw){loadCache();allocate();}
     auto signals=raw && aid?aid.get():nullptr;
     bool collect=signals && !ecoActive && battery.soc>=25 &&
         signals->stream.due(millis(),int64_t(time(nullptr))*1000);
@@ -264,7 +264,7 @@ void tick(uint32_t now){
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
-        if(radio::request.raw){aid->finish();reportOrbits();}
+        if(radio::request.raw){aid->finish();saveCache();reportOrbits();}
         if(kind==Locate){
             if(!radio::request.seed)planner.result(ok,millis());
         }else if(ok)planner.misses=0;
@@ -275,6 +275,11 @@ void tick(uint32_t now){
         else if(ok){state(Received);receive(r,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
+    }
+    if(!loaded)loadCache();
+    if(aid && aid->dirty && gpsClock.known && !replay.active()){
+        static uint32_t retry=0;
+        if(!retry || int32_t(now-retry)>=0){retry=now+60000;saveCache();}
     }
     if(!panel.enabled || now-lastCheck<2000 || !sdOnly || !badge::mapView(view) || splash ||
        replay.active() || lowPower || tripped || receiverBusy() || testOwns || bench.phase!=badge::Bench::Idle ||
