@@ -27,13 +27,15 @@ LEGACY=FAST[:5]+('initial-table','fast-gps-control','once-meas-1','poll-meas','o
 FULL=FAST[:5]+('initial-table','fast-gps-control','version','once-meas','periodic-meas','meas-table',
                'meas-off','between-table','once-ranges','periodic-ranges','ranges-table','ranges-off',
                'restore-table','restore-retry-rates','final-table','fast-sol-control')+FAST[11:]
+ALIAS=FULL[:7]+('poll-status','periodic-status','status-table','status-off','between-table',
+                'poll-alias','once-alias','periodic-alias','alias-table','alias-off')+FULL[17:]
 def header(data):
-    phases={b'1':PHASES,b'2':QUIET,b'3':FAST,b'4':LEGACY,b'5':FULL}.get(bytes(data[8:9]))
+    phases={b'1':PHASES,b'2':QUIET,b'3':FAST,b'4':LEGACY,b'5':FULL,b'6':ALIAS}.get(bytes(data[8:9]))
     if not data.startswith(MAGIC) or not phases:raise ValueError('wire version')
-    return phases,struct.Struct(f'<{3+len(phases)+(4 if phases==FULL else 0)}I')
+    return phases,struct.Struct(f'<{3+len(phases)+(4 if phases in (FULL,ALIAS) else 0)}I')
 
 def capacity(phases):
-    return 152*1024 if phases==FULL else 65536
+    return 152*1024 if phases in (FULL,ALIAS) else 65536
 
 def legacy_meas(payload):
     """CASIC 2017 §2.12.1. Preserve all 32 channels, including code lock alone."""
@@ -74,11 +76,11 @@ def report(data):
     phases,h=header(data)
     if len(data)<9+h.size:raise ValueError('capture header')
     n,over,frame,drop,*offset=h.unpack_from(data,9);raw=data[9+h.size:-8]
-    if phases==FULL:
+    if phases in (FULL,ALIAS):
         cut,steady_over,steady_frame,steady_drop=offset[-4:];offset=offset[:-4]
     if n!=len(raw) or n>capacity(phases) or not data.endswith(END) or offset!=sorted(offset) or offset[-1]>n:raise ValueError('incomplete capture')
     out=dict(phase_bytes=dict(zip(phases,[b-a for a,b in zip([0]+offset,offset+[n])])),gsv=Counter(),tables=defaultdict(dict),gps_controls=[],uart_bytes=n,fifo_overflows=over,uart_framing_errors=frame,buffer_drops=drop,phases={},gga_quality=Counter(),software=[],rates={},ports={},port_rows=defaultdict(list),gga_by_phase=defaultdict(Counter),ranges=[],svpos_frames=0)
-    legacy=[];table_rows=Counter()
+    legacy=[];table_rows=Counter();control_ticks=set();alias=[];alias_flags=Counter()
     headers=Counter();lengths=Counter();range_flags=Counter();covered=bytearray(n)
     out['version_replies']=0
     frames=defaultdict(Counter);nmea=bad_nmea=bad_sync=bad_sum=0;i=0
@@ -112,14 +114,17 @@ def report(data):
             if g==10 and m==4 and size==64:
                 v=p[:32].split(b'\0')[0].decode('ascii','ignore');out['software'].append(re.sub('[^ -~]','',v))
             if g==3 and m==0x11:out['svpos_frames']+=1
-            if g==3 and m==0x10 and size>=16 and p[11]<=32 and size==16+32*p[11]:
-                # Preserve all raw epochs locally. Only emit explicitly valid plausible metre values in the summary.
+            if (g,m,size)==(1,0,80) and phase in ('periodic-status','status-table'):
+                control_ticks.add(struct.unpack_from('<I',p)[0])
+            if g==3 and m in (0,0x10) and size>=16 and p[11]<=32 and size==16+32*p[11]:
+                # Keep the speculative ID separate, even when it fits the MEASX schema.
+                target,flags=(alias,alias_flags) if m==0 else (out['ranges'],range_flags)
                 vals=[]
                 for j in range(p[11]):
                     row=p[16+32*j:48+32*j];metres=struct.unpack_from('<d',row)[0]
-                    range_flags[row[30]]+=1
+                    flags[row[30]]+=1
                     if row[30]&1 and isfinite(metres) and 1e6<metres<1e8:vals.append(dict(system=row[20],sv=row[21],metres=round(metres,1)))
-                out['ranges'].append(dict(reported=p[11],values=vals))
+                target.append(dict(reported=p[11],values=vals))
             continue
         if raw[i:i+1]==b'$':
             m=re.match(rb'\$([^$*\r\n\x80-\xff]{1,248})\*([0-9A-Fa-f]{2})\r?\n',raw[i:i+254]);
@@ -140,35 +145,49 @@ def report(data):
         i+=1
     out.update(candidate_lengths=headers,valid_lengths=lengths,range_flags=range_flags)
     if legacy or phases in (LEGACY,FULL):out['legacy_meas']=legacy_summary(legacy)
-    if phases in (FAST,LEGACY,FULL):
+    if phases in (FAST,LEGACY,FULL,ALIAS):
         def ports(phase):return sorted((r['port'],r['mask'],r['mode'],r['baud']) for r in out['port_rows'].get(phase,[]))
         initial=ports('initial-port');fast=ports('fast-port');final=ports('final-port')
-        high=115200 if phases==FULL else 38400
+        high=115200 if phases in (FULL,ALIAS) else 38400
         out['fast_verified']=(len(initial)==len(fast) and initial!=fast and
                               all(a==b or (a[:3]==b[:3] and a[1]&0x33==0x33 and
                                   (a[3],b[3])==(9600,high)) for a,b in zip(initial,fast)))
         start,stop=offset[3],offset[phases.index('select-original')-1]
         out.update(fast_bytes=stop-start,fast_unclassified=covered[start:stop].count(0))
-        if phases==FULL:
+        if phases in (FULL,ALIAS):
             out.update(cut_ms=cut,fast_overflows=steady_over,fast_framing_errors=steady_frame,fast_drops=steady_drop)
         out['port_restored']=any(r[3]==9600 for r in initial) and final==initial
-    if phases in (QUIET,LEGACY,FULL):
+    if phases in (QUIET,LEGACY,FULL,ALIAS):
         initial=out['tables'].get('initial-table',{});final=out['tables'].get('final-table',{})
         out['rates_restored']=len(initial)>=4 and initial==final
-        if phases in (LEGACY,FULL):
+        if phases in (LEGACY,FULL,ALIAS):
             def complete(phase):
                 return (len(out['tables'].get(phase,{}))==table_rows[phase]==38
                         and frames[phase]['05/01 for 06/01']>0)
             expected={'07/00':0,'01/20':0,'03/10':0,'03/11':0,'4e/03':1}
-            out['legacy_ready']=(out['fast_verified'] and complete('initial-table')
-                                 and all(initial.get(k)==v for k,v in expected.items()))
-            rate=1 if phases==FULL else 4
-            out['periodic_verified']=(out['legacy_ready'] and complete('meas-table')
-                                      and out['tables']['meas-table']=={**initial,'07/00':rate})
-            if phases==FULL:
+            idle=out['fast_verified'] and complete('initial-table') and all(initial.get(k)==v for k,v in expected.items())
+            if phases in (FULL,ALIAS):
                 out['between_verified']=complete('between-table') and out['tables']['between-table']==initial
-                out['ranges_verified']=(out['legacy_ready'] and out['between_verified'] and
-                                        complete('ranges-table') and out['tables']['ranges-table']=={**initial,'03/10':1})
+            if phases==ALIAS:
+                out['status_epochs']=len(control_ticks)
+                out['status_verified']=(idle and initial.get('01/00')==0 and '03/00' not in initial and
+                                        complete('status-table') and out['tables']['status-table']=={**initial,'01/00':1}
+                                        and len(control_ticks)>=2)
+                out['alias_rate']=out['tables'].get('alias-table',{}).get('03/00')
+                out['alias_candidates']=alias
+                out['alias_flags']=alias_flags
+                # A table can omit an undocumented periodic stream. Check the
+                # wire again two seconds after the second disable command.
+                out['late_frames']=sum(frames[name][key] for name in phases[phases.index('final-table'):]
+                                       for key in ('01/00','03/00','03/10'))
+            else:
+                out['legacy_ready']=idle
+                rate=1 if phases==FULL else 4
+                out['periodic_verified']=(idle and complete('meas-table')
+                                          and out['tables']['meas-table']=={**initial,'07/00':rate})
+                if phases==FULL:
+                    out['ranges_verified']=(idle and out['between_verified'] and complete('ranges-table') and
+                                            out['tables']['ranges-table']=={**initial,'03/10':1})
             out['rates_restored'] &= complete('initial-table') and complete('final-table')
     out.update(phases={s:frames[s] for s in phases},software=sorted(set(out['software'])),nmea_valid=nmea,nmea_bad_checksum=bad_nmea,
                casic_bad_header=bad_sync,casic_bad_checksum=bad_sum)
@@ -190,7 +209,25 @@ def acquiring(rows,now):
     return (len(rf)>=11 and last_lab is not None and now-last_lab<35 and now-rf[-1][0]<7 and rf[-1][0]-rf[0][0]>=55 and
             55000<=rf[-1][1]-rf[0][1]<=75000 and all(0<b[1]-a[1]<=8000 and 0<=b[0]-a[0]<=12 for a,b in zip(rf,rf[1:])))
 
-def acquisition_log(path):
+def measured(rows,now):
+    # The phone can locate the map while the badge receiver has no solution.
+    # Require local GGA quality and active RMC over several recent reports.
+    fixed=[]
+    for t,line in rows:
+        k,_,s=line.partition(' ')
+        if k in ('POWER','RFEDGE','PHONE'):
+            fixed.clear()
+        if k!='RF':continue
+        v=dict(re.findall(r'(\w+)=([^ ]+)',s))
+        if (v.get('usb')!='1' or v.get('rmc')!='A' or v.get('q') not in ('1','2','4','5')
+                or not v.get('used','').isdigit() or int(v['used'])<4):
+            fixed.clear();continue
+        if fixed and not 0<t-fixed[-1]<8:fixed.clear()
+        fixed.append(t)
+    return len(fixed)>=4 and fixed[-1]-fixed[0]>=14 and 0<=now-fixed[-1]<7
+
+
+def acquisition_log(path,check=acquiring):
     end=time.time();buf=b''
     with path.open('rb') as f:
         if f.read(4)!=b'LGS1':return False
@@ -203,7 +240,7 @@ def acquisition_log(path):
                 if t<end-70:f.seek(n,1);continue
                 lines=(buf+f.read(n)).split(b'\n');buf=lines.pop()[-2048:]
                 for line in lines:yield t,line.rstrip(b'\r').decode('ascii','replace')
-        return acquiring(rows(),end)
+        return check(rows(),end)
 
 RIDE_MAGIC=b'H752RID1'
 
@@ -272,6 +309,8 @@ def run(folder,sha):
     with (folder/'started').open('x') as f:f.write(str(time.time()))
     if b'H752WIRE3' in raw and not acquisition_log(Path.home()/'.local/state/lilygo-serial/serial.log'):
         (folder/'skipped').write_text('Left the field lab and receiver running. A recent steady acquisition sample is required.\n');return
+    if b'H752WIRE6' in raw and not acquisition_log(Path.home()/'.local/state/lilygo-serial/serial.log',measured):
+        (folder/'skipped').write_text('Left the badge running. The alias test requires a steady local fix on USB.\n');return
     def esp(after,*args):sp.run(['esptool','--chip','esp32s3','--port',port,'--before','default-reset','--after',after,'--no-stub',*args],check=True,timeout=22)
     try:
         sp.run(['systemctl','--user','stop',unit],check=True,timeout=15)
@@ -284,7 +323,7 @@ def run(folder,sha):
                 summary=receive_rides(s,folder,time.monotonic()+88)
                 (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
                 return
-            end=time.monotonic()+(212 if b'H752WIRE5' in raw else 84);b=bytearray();prefix=bytearray()
+            end=time.monotonic()+(212 if b'H752WIRE5' in raw else 110 if b'H752WIRE6' in raw else 84);b=bytearray();prefix=bytearray()
             while time.monotonic()<end:
                 b+=s.read(4096);ix=b.find(MAGIC)
                 if ix<0:
@@ -302,6 +341,7 @@ def run(folder,sha):
                     (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
                     if summary.get('rates_restored') is False:raise ValueError('Check the receiver rate readback')
                     if summary.get('port_restored') is False:raise ValueError('Check the receiver port readback')
+                    if summary.get('late_frames'):raise ValueError('Check continuing receiver output after rate restoration')
                     break
             else:raise TimeoutError(f'no complete RAM capture (bytes={len(prefix)+len(b)} begin={prefix.count(b"H752BEGIN")} ticks={prefix.count(b"H752TICK")} rom={prefix.count(b"ESP-ROM")} field={prefix.count(b"ATLAS")})')
     finally:

@@ -167,6 +167,55 @@ class Wire(unittest.TestCase):
         self.assertGreater(v['fast_unclassified'],0)
         self.assertFalse(v['legacy_meas']['frames'])
 
+    def test_alias_needs_recent_local_solution(self):
+        rf=[(t,f'RF ms={1000*t} q=1 used=7 rmc=A usb=1') for t in (40,45,50,55)]
+        self.assertTrue(c.measured(rf,58))
+        self.assertFalse(c.measured(rf,65))
+        for line in ('RF q=0 used=0 rmc=V usb=1','RF q=6 used=7 rmc=A usb=1',
+                     'RF q=1 used=6 rmc=A usb=0','PHONE radio on','RFEDGE q=0'):
+            self.assertFalse(c.measured(rf+[(57,line)],58))
+        self.assertFalse(c.measured([(55,'PHONE reply accepted=1')],58))
+
+    def test_unlisted_measurement_id(self):
+        def port(baud):
+            return cas(6,0,struct.pack('<BBHI',0,255,2240,baud))
+        ack=cas(5,1,bytes([6,1,0,0]))
+        def table(status=0):
+            rows=[(7,0,0),(1,32,0),(3,16,0),(3,17,0),(78,3,1),(1,0,status)]+[(8,i,0) for i in range(32)]
+            return b''.join(cas(6,1,struct.pack('<BBH',*r)) for r in rows)+ack
+        status=lambda t:cas(1,0,struct.pack('<I76x',t))
+        def check(**changes):
+            rows={'initial-port':port(9600),'fast-port':port(115200),'final-port':port(9600),
+                  'initial-table':table(),'status-table':table(1),'between-table':table(),
+                  'periodic-status':ack+status(10)+status(1010),'once-alias':ack,
+                  'periodic-alias':ack,'alias-table':table(),'final-table':table()}
+            rows.update(changes)
+            chunks=[rows.get(k,b'') for k in c.ALIAS]
+            self.assertEqual(len(chunks),28)
+            offsets=[sum(map(len,chunks[:i])) for i in range(1,len(chunks))]
+            return c.report(wire(b''.join(chunks),offsets+[0]*4,b'6'))
+        v=check()
+        self.assertTrue(v['status_verified'] and v['rates_restored'] and v['between_verified'])
+        self.assertEqual(v['status_epochs'],2)
+        self.assertIsNone(v['alias_rate'])
+        self.assertEqual(v['alias_candidates'],[])
+        for frames in (ack,ack+status(10)*2,ack+status(10)+status(11)[:-1]):
+            self.assertFalse(check(**{'periodic-status':frames})['status_verified'])
+        p=bytearray(80);p[11]=2
+        for i,flag in enumerate([1,2]):
+            struct.pack_into('<d',p,16+i*32,21000000+i)
+            p[37+i*32]=i+1;p[46+i*32]=flag
+        v=check(**{'periodic-alias':cas(3,0,p)+cas(3,0,bytes(12))+cas(3,16,p)})
+        self.assertEqual(v['candidate_lengths']['03/00:12'],1)
+        self.assertEqual(v['alias_flags'],{1:1,2:1})
+        self.assertEqual(v['alias_candidates'],[dict(reported=2,values=[dict(system=0,sv=1,metres=21000000)])])
+        self.assertEqual(v['ranges'],v['alias_candidates'])
+        self.assertEqual(v['late_frames'],0)
+        late=check(**{'fast-sol-control':cas(3,0,p)})
+        self.assertTrue(late['rates_restored'])
+        self.assertEqual(late['late_frames'],1)
+        self.assertFalse(check(**{'final-table':table(1)})['rates_restored'])
+
     def test_rates_and_private_sentences(self):
         def table(gsv):return b''.join(cas(6,1,struct.pack('<BBH',a,b,k)) for a,b,k in [(3,16,0),(3,17,0),(1,32,0),(78,3,gsv)])
         def nmea(s):

@@ -163,6 +163,42 @@ The receiver emitted zero candidate headers for either measurement type. This pl
 
 > Does the L76K with software URANUS5 V5.3.0.0 support CASIC MEAS (07/00), RXM-MEASX (03/10) or another output for satellite pseudoranges and Doppler? On UART0 at 115,200 bit/s with mask 0xff, both one-shot commands received ACKs. Separate 60-second runs read back rate 1 and maintained a position fix every second. GPS channel and navigation solution reports arrived. The raw capture contained zero 07/00 and 03/10 headers. Does the receiver need another enable setting? After signal and time synchronisation, can it output measurements with fewer satellites than it needs for a position fix?
 
+### Check the alternative ID in the CASIC summary
+
+The [OpenTrailPaper copy of the CASIC summary](https://github.com/RaemondBW/OpenTrailPaper/blob/main/investigations/ref/casic-protocol-spec.txt#L1431)
+gives `03/00` for RXM-MEASX. [Section 2.9.1](https://github.com/RaemondBW/OpenTrailPaper/blob/main/investigations/ref/casic-protocol-spec.txt#L2094)
+gives `03/10` in the heading and in the packet definition. The 38 rates on this badge include `03/10` and omit `03/00`.
+A byte scan of all five RAM captures from 11–13 December found zero candidate headers for either ID.
+The probes requested `03/10`. The scan for `03/00` covered unsolicited output only.
+
+The [independent L76K bench report](https://github.com/RaemondBW/OpenTrailPaper/issues/73#issuecomment-5637972377)
+found a periodic NAV-STATUS stream after a rejected direct poll. It also found `LT=0` with 14 stored GPS ephemerides.
+The badge survey also received at least 156 valid 80-byte NAV-STATUS replies at distinct receiver ticks.
+Use the individual NAV-STATUS flags to check retention. The badge orbit cache for phone measurements is separate.
+
+For one controlled check, put the **badge** under clear sky with USB power. Finish phone orbit tests first.
+The RAM probe restarts the badge and clears its phone orbit cache. Allow two minutes.
+The laptop checks for recent local GGA and RMC fixes with at least four satellites in use before it interrupts the map.
+
+```sh
+OUT="$HOME/.cache/lily-field-atlas/gps-acquisition/alias-check/alias"
+sogotf --cpu shared --threads 1 --approx-execution-time 3 -- sh tools/gnss_wire/build.sh "$OUT" alias
+# After the build succeeds:
+python3 tools/gnss_wire/stage.py --run-ram "$OUT/probe.bin"
+```
+
+The `alias` probe records UART bytes at 115,200 bit/s during the measurement windows.
+It polls `01/00`, then enables it each epoch. Two checksum-valid 80-byte reports at distinct receiver ticks permit the next test.
+After a check of the idle table, it polls `03/00`, requests one output, then requests one each epoch for 20 seconds.
+It sends the rate-zero command twice because the table can omit the ID. It checks all listed rates and both ports on exit.
+The probe uses volatile settings.
+
+Check `status_verified`, `between_verified`, `gga_by_phase`, the UART error counts and both restoration checks.
+A null `alias_rate` means the table omitted the ID. Check `phases` for acknowledgements and `candidate_lengths` for data.
+Check that `late_frames` is zero after both disable commands.
+The report keeps `alias_candidates` separate from `ranges`. It applies the MEASX length and tracking flag checks to each candidate.
+Keep the original capture for inspection. Confirm the layout, epoch and distances against the independent fix before use.
+
 ### Test the satellite residuals
 
 Use `python3 tools/ridebook/ride_brief.py trip.ride --channels` from the project root. This report separates numeric distances, channel status and residuals. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.7.7 and 2.9.1, identifies these fields. A set measurement flag describes the internal receiver state. The channel report supplies a residual in metres. The separate `RXM-MEASX` packet can supply the actual pseudorange.

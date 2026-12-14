@@ -13,6 +13,7 @@ case ${2:-read-only} in
   fast) mode=-DFAST_TRIAL ;;
   legacy) mode=-DLEGACY_TRIAL ;;
   full) mode=-DFULL_TRIAL ;;
+  alias) mode=-DALIAS_TRIAL ;;
   ride)
     for id in "$3" "${4:-00000000}"; do
         case "$id" in *[!0-9a-fA-F]*) exit 2 ;; esac
