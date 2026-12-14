@@ -12,7 +12,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
-from phone_lnav import Orbit, TrackTrial, ecef, orbits, report, rinex_orbits, unpack, week_delta
+from phone_lnav import (Orbit, TrackTrial, ecef, free_position, orbits, report, rinex_orbits,
+                        stationary_error, unpack, week_delta)
 from phone_gnss import GPS_EPOCH_MS
 from range_factor import C, geometric
 
@@ -77,6 +78,25 @@ class Broadcast(unittest.TestCase):
         self.assertEqual(r['epochs_with_geometry_pair'], 5)
         self.assertEqual(r['clock_removed_rms_at_phone_fix_m']['n'], 4)
         self.assertEqual(r['known_line']['along_track_disagreement_m']['strongest_2']['n'], 2)
+
+    @unittest.skipUnless(find_spec('numpy'), 'numpy is optional')
+    def test_free_position_uses_only_range_differences(self):
+        from math import dist
+        reference = dict(lon=0, lat=0, ellipsoidM=50)
+        true = ecef(0, 0, 50)
+        sites = [(26500, 0, 0), (15000, 21000, 4000), (12000, -23000, 6000),
+                 (21000, -10000, 12000), (16000, 7000, -19000)]
+        obs = []
+        for i, site in enumerate(sites):
+            xyz = tuple(v*1000 for v in site)
+            obs.append((32, i+1, geometric(true, xyz, 'transmit-ecef')-22000000, xyz))
+        self.assertLess(dist(true, free_position(obs)[0]), .001)
+        self.assertIsNone(free_position(obs[:4]))
+        self.assertIsNone(free_position(obs[:1]*5))
+        displaced = stationary_error(obs, dict(reference, ellipsoidM=25))
+        self.assertEqual(displaced['horizontal_m'], 0)
+        self.assertEqual(displaced['vertical_m'], 25)
+        self.assertEqual(stationary_error(obs[:2], reference), dict(pair_residual_m=0))
 
     def test_polarity_pad_and_health(self):
         for sub in (1, 2, 3):

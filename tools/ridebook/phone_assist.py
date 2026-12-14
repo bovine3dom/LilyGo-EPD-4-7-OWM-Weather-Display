@@ -15,7 +15,7 @@ import zlib
 from decode_flight import slots
 from flight_report import adjacent, stats
 from phone_gnss import badge_sessions, checkpoints
-from phone_lnav import Broadcasts, code_epoch
+from phone_lnav import Broadcasts, code_epoch, observations_at, stationary_error
 from utc_windows import instant
 
 
@@ -199,28 +199,32 @@ def seed_orbits(nav, seed, header):
     if not first or first['type'] != 'start' or first.get('model') != header.get('model'):
         raise ValueError('supply an earlier recording from the same phone')
     last = first
+    completed = []
     for row in it:
         if not row or row['type'] == 'start' or last['type'] == 'stop' or row['bootNs'] < last['bootNs']:
             raise ValueError('supply one complete seed recording')
         if row['type'] == 'nav':
+            n = len(nav.orbits)
             nav.receive(row)
+            if len(nav.orbits) > n:
+                completed.append(round((row['bootNs']-first['bootNs'])/1e9, 3))
         last = row
     gap = (header['bootNs'] - last['bootNs'])/1e6
     if (last['type'] != 'stop' or not 0 <= gap < 4*3600000
             or abs(header['wallMs']-last['wallMs']-gap) > 5000):
         raise ValueError('use a completed seed from the same boot before this test')
+    return completed
 
 
-def trial(rows, seed=None):
+def trial(rows, seed=None, *, stationary=False):
     """Measure actual request windows on the phone's elapsed clock, including sleep."""
     it = iter(rows)
     header = next(it, None)
     if not header or header.get('type') != 'start' or not header.get('windowMs'):
         raise ValueError('supply a short GPS test recording')
     nav = Broadcasts()
-    if seed is not None:
-        seed_orbits(nav, seed, header)
-    seeded = len(nav.orbits)
+    completed = seed_orbits(nav, seed, header) if seed is not None else []
+    checks = []
     width = header['windowMs'] * 10**6
     current = cached = None
     samples, seen, wall_skew = [], set(), []
@@ -241,7 +245,7 @@ def trial(rows, seed=None):
                 raise ValueError('overlapping GPS samples')
             current = dict(start=t, charge=row.get('chargeUah'), charging=row['charging'],
                            interactive=row['interactive'], first={}, cache=None, signal=None,
-                           empty=0, pairs=0, differences=0, matched=0)
+                           empty=0, pairs=0, differences=0, matched=0, early=[], reference=None)
             # Omit the previous probe's own fix. Only age and accuracy are needed.
             if cached and not cached['mock'] and 0 < cached.get('accuracyM', 0) <= 100:
                 age = t - cached['elapsedNs']
@@ -273,12 +277,21 @@ def trial(rows, seed=None):
             if len(signals) >= 2:
                 current['pairs'] += 1
                 current['differences'] += 'relative_m' in signals[0]
-                current['matched'] += has_pair(signals, week, nav)
+                # Match in receipt order. Freeze the geometry here, before
+                # later navigation messages or Android fixes can arrive.
+                obs = observations_at(signals, week, nav.orbits)
+                if len(obs) >= 2:
+                    current['matched'] += 1
+                    if 100 not in current['first']:
+                        current['early'].append((age/1e9, obs))
         elif current and kind == 'fix' and not row['mock']:
             # Charge for callback latency, including time queued on the phone.
             t = current['start']
             if t <= row['elapsedNs'] <= row['bootNs'] < t + width:
                 wall_skew.append(row['wallMs']-row['utcMs']-(row['bootNs']-row['elapsedNs'])/1e6)
+                if (stationary and current['reference'] is None and 0 < row.get('accuracyM', 0) <= 25
+                        and 'ellipsoidM' in row):
+                    current['reference'] = row
                 for limit in (25, 100, 1000):
                     if 0 < row.get('accuracyM', 0) <= limit:
                         current['first'].setdefault(limit, (row['bootNs']-t)/1e9)
@@ -287,6 +300,14 @@ def trial(rows, seed=None):
                 raise ValueError('unpaired GPS sample')
             current['end'] = row['bootNs']
             current['charging'] |= row['charging']
+            early = current.pop('early')
+            reference = current.pop('reference')
+            if reference is not None:
+                for age, obs in early:
+                    checks.append(dict(window=len(samples)+1, received_s=round(age, 3),
+                                       satellites=len(obs), **stationary_error(obs, reference)))
+            current['early_count'] = len(early)
+            current['first_pair'] = early[0][0] if early else None
             samples.append(current)
             current = None
     intervals = [(b['start']-a['start'])/1e9 for a, b in zip(samples, samples[1:])]
@@ -300,12 +321,18 @@ def trial(rows, seed=None):
                       for n in (25, 100, 1000)})
     result.update(wall_minus_gps_ms=stats(wall_skew),
                   first_signal_s=stats([r['signal'] for r in samples if r['signal'] is not None]),
-                  seeded_satellites=seeded,
+                  seeded_satellites=len(completed), seed_completion_s=completed,
+                  matched_epochs_before_100m_fix=sum(r['early_count'] for r in samples),
+                  first_pair_before_100m_fix_s=stats([r['first_pair'] for r in samples if r['early_count']]),
+                  lead_to_100m_fix_s=stats([r['first'][100]-r['first_pair'] for r in samples
+                                            if r['early_count'] and 100 in r['first']]),
                   gps_l1_pair_windows=sum(bool(r['pairs']) for r in samples),
                   pair_windows_with_prior_orbits=sum(bool(r['matched']) for r in samples),
                   matched_pair_windows_without_100m_fix=sum(bool(r['matched']) and 100 not in r['first'] for r in samples),
                   difference_only_epochs=sum(r['differences'] for r in samples),
                   pair_windows_without_100m_fix=sum(bool(r['pairs']) and 100 not in r['first'] for r in samples))
+    if stationary:
+        result['stationary_pre_fix'] = checks
     # Counterfactual request budgets. Empty callbacks show that the measurement
     # listener is running. Silence alone is insufficient to cut a request short.
     seconds = width / 1e9
@@ -335,11 +362,15 @@ def main():
     parser.add_argument('phone', type=Path)
     parser.add_argument('--trial', action='store_true', help='read an actual short GPS test')
     parser.add_argument('--seed', type=Path, help='seed a trial with navigation messages from an earlier phone log')
+    parser.add_argument('--stationary', action='store_true',
+                        help='compare early raw ranges with a later fix in each stationary request (NumPy)')
     parser.add_argument('--ride', type=Path, action='append')
     parser.add_argument('--window-utc', nargs=2, type=instant, metavar=('START', 'END'))
     parser.add_argument('--spacing-s', type=int, default=600)
     parser.add_argument('--duration-s', type=int, default=15)
     args = parser.parse_args()
+    if args.stationary and not args.trial:
+        parser.error('use --stationary with --trial')
     if args.seed and not args.trial:
         parser.error('use --seed with --trial')
     if args.trial and (args.ride or args.window_utc):
@@ -351,9 +382,9 @@ def main():
             if args.trial:
                 if args.seed:
                     with args.seed.open('rb') as seed:
-                        result = trial(checkpoints(f), checkpoints(seed))
+                        result = trial(checkpoints(f), checkpoints(seed), stationary=args.stationary)
                 else:
-                    result = trial(checkpoints(f))
+                    result = trial(checkpoints(f), stationary=args.stationary)
             else:
                 start, end = args.window_utc
                 if not (start < end and 10 < args.duration_s <= args.spacing_s):
@@ -362,7 +393,7 @@ def main():
                                       spacing_s=args.spacing_s, duration_s=args.duration_s)
                 result = replay(checkpoints(f), gaps, requests, start, end)
         print(json.dumps(result, indent=2, allow_nan=False))
-    except (OSError, KeyError, TypeError, ValueError, zlib.error) as error:
+    except (OSError, KeyError, TypeError, ValueError, ImportError, zlib.error) as error:
         parser.exit(1, f'{error}\n')
 
 

@@ -206,6 +206,23 @@ def code_epoch(row):
     return utc, week, [s for s in gps_l1(row) if s.get('code') == 'C']
 
 
+def observations_at(signals, week, nav):
+    """Match one epoch against the supplied orbit snapshot, strongest signal first."""
+    observations = []
+    for m in signals:
+        tow = m['txNs'] / 1e9
+        candidates = [e for e in nav.get(m['sv'], ()) if e.valid(week, tow)]
+        if not candidates:
+            continue
+        eph = min(candidates, key=lambda e: abs(week_delta(tow-e.toe)))
+        xyz, correction = eph.transmit(tow)
+        # All consumers remove one common clock. A shared origin
+        # for the measured ranges cancels with that clock.
+        value = m['relative_m'] if 'relative_m' in m else m['pseudorange_m']
+        observations.append((m['cn0'], m['sv'], value + correction, xyz))
+    return sorted(observations, reverse=True)
+
+
 def epochs(path, nav, *, differences_only=False):
     seen = set()
     with path.open('rb') as f:
@@ -220,19 +237,7 @@ def epochs(path, nav, *, differences_only=False):
             utc, week, signals = code_epoch(row)
             if week is None:
                 continue
-            observations = []
-            for m in signals:
-                tow = m['txNs'] / 1e9
-                candidates = [e for e in nav.get(m['sv'], ()) if e.valid(week, tow)]
-                if not candidates:
-                    continue
-                eph = min(candidates, key=lambda e: abs(week_delta(tow-e.toe)))
-                xyz, correction = eph.transmit(tow)
-                # All consumers remove one common clock. A shared origin
-                # for the measured ranges cancels with that clock.
-                value = m['relative_m'] if 'relative_m' in m else m['pseudorange_m']
-                observations.append((m['cn0'], m['sv'], value + correction, xyz))
-            yield utc, sorted(observations, reverse=True)
+            yield utc, observations_at(signals, week, nav)
 
 
 def ecef(lon, lat, height):
@@ -240,6 +245,50 @@ def ecef(lon, lat, height):
     e2 = .0066943799901413165
     n = 6378137 / sqrt(1 - e2*sin(b)**2)
     return ((n+height)*cos(b)*cos(a), (n+height)*cos(b)*sin(a), ((1-e2)*n+height)*sin(b))
+
+
+def free_position(observations):
+    """Diagnostic 3D solution for one epoch. Use at least one redundant range."""
+    if len(observations) < 5:
+        return None
+    import numpy as np
+    # Start at the geocentre. Subtracting the column means fits a common
+    # clock at every iteration, for both absolute and differenced ranges.
+    p = np.zeros(3)
+    satellites = np.array([s[3] for s in observations])
+    measured = np.array([s[2] for s in observations])
+    for _ in range(12):
+        delta = measured - [geometric(p, sv, 'transmit-ecef') for sv in satellites]
+        jac = p - satellites
+        jac /= np.linalg.norm(jac, axis=1)[:, None]
+        step, _, rank, singular = np.linalg.lstsq(
+            jac-jac.mean(axis=0), delta-delta.mean(), rcond=None)
+        if rank < 3 or not np.isfinite(step).all():
+            return None
+        p += step
+        if np.linalg.norm(step) < .001:
+            if 6.3e6 < np.linalg.norm(p) < 6.5e6:
+                return p, float(np.sqrt(np.sum(singular**-2)))
+            return None
+    return None
+
+
+def stationary_error(obs, fix):
+    """Check early ranges against a later fix, assuming a stationary phone."""
+    ref = ecef(fix['lon'], fix['lat'], fix['ellipsoidM'])
+    a, b = [v-geometric(ref, xyz, 'transmit-ecef') for _, _, v, xyz in obs[:2]]
+    result = dict(pair_residual_m=round(abs(a-b), 2))
+    fit = free_position(obs)
+    if fit is not None:
+        p, pdop = fit
+        delta = p-ref
+        lon, lat = fix['lon']*pi/180, fix['lat']*pi/180
+        up = (cos(lon)*cos(lat), sin(lon)*cos(lat), sin(lat))
+        height = float(delta @ up)
+        horizontal = sqrt(max(0., float(delta @ delta)-height*height))
+        result.update(pdop=round(pdop, 2), horizontal_m=round(horizontal, 2),
+                      vertical_m=round(height, 2))
+    return result
 
 
 def reference(path, max_accuracy_m=None):

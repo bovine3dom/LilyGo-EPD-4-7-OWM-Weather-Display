@@ -50,6 +50,19 @@ class Trial(unittest.TestCase):
         self.assertEqual(trial(rows)['pair_windows_with_prior_orbits'], 0)
         result = trial(rows, seed)
         self.assertEqual(result['seeded_satellites'], 2)
+        self.assertEqual(result['seed_completion_s'], [13, 13])
+        self.assertEqual(result['matched_epochs_before_100m_fix'], 1)
+        self.assertEqual(result['lead_to_100m_fix_s']['n'], 0)
+        ref = fix(4000, lon=0, lat=0, ellipsoidM=0)
+        mixed = trial([*rows[:3], ref, raw(6000), *rows[3:]], seed, stationary=True)
+        self.assertEqual(mixed['first_pair_before_100m_fix_s']['median'], 1.3)
+        self.assertEqual(mixed['lead_to_100m_fix_s']['median'], 2.8)
+        self.assertEqual(mixed['stationary_pre_fix'],
+                         [dict(window=1, received_s=1.3, satellites=2, pair_residual_m=0)])
+        # A later orbit must not rescue an earlier pair.
+        later = trial([*rows[:3], *nav(2000), *rows[3:]], stationary=True)
+        self.assertEqual(later['matched_epochs_before_100m_fix'], 0)
+        self.assertEqual(later['stationary_pre_fix'], [])
         self.assertEqual(result['matched_pair_windows_without_100m_fix'], 1)
         for last in (event('stop', 1), dict(seed[-1], wallMs=T-100000)):
             with self.assertRaises(ValueError):
