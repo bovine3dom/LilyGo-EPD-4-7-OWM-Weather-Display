@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 #include "pcf_clock.h"
 
 namespace badge::phone {
@@ -33,14 +34,15 @@ struct Request {
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=25;
+        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=25|(kind==Locate?128:0); // target plus support for frame 0x13
         for(int i=0;i<4;i++)out[4+i]=uint8_t(id>>(8*i));
     }
 };
 struct Reply {
     int64_t utcMs=0;uint32_t zone=0,at=0;
     int32_t lat=0,lon=0;
-    uint16_t speed=65535,radius=0,age=0;
+    float radius=0;
+    uint16_t speed=65535,age=0,maxAge=5000;
     uint8_t bearing=255;
     Reason reason=None;uint16_t detail=0;
     bool complete=false;
@@ -58,17 +60,37 @@ struct Reply {
             utcMs=1000LL*u32(p+5)+u16(p+9);zone=u32(p+11);at=now;
             complete=p[0]==0x10;return true;
         }
-        if(!utcMs || n!=20 || p[0]!=0x12 || now-at>5000)return false;
-        lat=int32_t(u32(p+5));lon=int32_t(u32(p+9));radius=u16(p+13);
+        if(!utcMs || n!=20 || (p[0]!=0x12 && p[0]!=0x13) || now-at>5000)return false;
+        lat=int32_t(u32(p+5));lon=int32_t(u32(p+9));
+        if(p[0]==0x13){
+            uint32_t bits=uint32_t(u16(p+13))<<16;
+            memcpy(&radius,&bits,sizeof radius); // bfloat16 circle radius in metres
+            maxAge=req.manual?50000:20000;
+        }else{radius=u16(p+13);maxAge=5000;}
         speed=u16(p+15);bearing=p[17];age=u16(p+18);
         if(lat< -900000000 || lat>900000000 || lon< -1800000000 || lon>1800000000 ||
-           !radius || radius>60 || age>5000 || (speed!=65535 && speed>14000) ||
+           !(radius>0) || !std::isfinite(radius) || age>maxAge || (speed!=65535 && speed>14000) ||
            (bearing!=255 && bearing>=180))return false;
         complete=true;return true;
     }
+    // Type 19 joins one Android exchange to its delivery decision. Keep
+    // the full request nonce and radius even when no new motion epoch follows.
+    template<class Row> void delivery(Row& row,Request req,bool accepted)const{
+        row.flags=unsigned(req.kind)|(req.manual?4:0)|(radius?8:0)|(accepted?16:0);
+        row.tod=req.id;row.utc=(utcMs-age)/1000;row.chain=(utcMs-age)%1000;
+        row.age=age+uint32_t(row.ms-at);
+        row.quality=reason;row.candidates=detail;
+        if(radius){
+            row.x=lon;row.y=lat;
+            static_assert(sizeof(row.prior)==sizeof(radius));
+            memcpy(&row.prior,&radius,sizeof radius);
+        }
+    }
     bool usable(uint32_t now,bool fixed,uint32_t last)const{
-        return complete && radius && now-at<=5000 && age+uint64_t(now-at)<=8000 &&
-            (!fixed || int32_t(at-age-last)>3000);
+        // A new epoch can follow a local measurement immediately. Never rewind
+        // the live motion or dwell clocks to replay an older provider sample.
+        return complete && radius && now-at<=5000 && age+uint64_t(now-at)<=maxAge+3000u &&
+            (!fixed || int32_t(at-age-last)>0);
     }
 };
 struct Planner {

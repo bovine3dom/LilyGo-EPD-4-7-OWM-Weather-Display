@@ -23,7 +23,7 @@ class MovingSearch {
     static bool valid(const sd::ReceiverEpoch& p){
         return p.utc>0 && p.utc<=UINT32_MAX && p.lat>=-9000000 && p.lat<=9000000 &&
             p.lon>=-18000000 && p.lon<=18000000 && p.kmh>=12 && p.kmh<=450 &&
-            p.sigmaM>=0 && p.sigmaM<=50;
+            p.sigmaM>=0 && std::isfinite(p.sigmaM);
     }
     static bool before(const Candidate& a,const Candidate& b){
         return sd::ranksBefore(a.match,b.match) ||
@@ -108,7 +108,7 @@ class MovingSearch {
                 if(squared>0){
                     float t=std::clamp(-field::dot(u,ab)/squared,0.f,1.f);
                     auto d=u+ab*t;float distance=field::dot(d,d);
-                    if(distance<=10000){
+                    if(distance<=10000+9*fix.sigmaM*fix.sigmaM){
                         float cosine=field::dot(ab,motion)/sqrtf(squared);
                         float score=std::max(0.f,cosine)/(1+distance/(400+fix.sigmaM*fix.sigmaM));
                         if(score>best){

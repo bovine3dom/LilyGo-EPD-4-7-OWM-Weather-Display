@@ -316,7 +316,7 @@ struct RideSession {
     void fix(const Timetable& tt,uint32_t now,uint32_t utc,float kmh,float chain,float east,float north,float sigma,
              int direction=0,bool onLine=true,const StationPlaces* places=nullptr,float coarse=0){
         bool measured=std::isfinite(kmh) && kmh>=0 && kmh<=500;
-        bool located=std::isfinite(east) && std::isfinite(north) && sigma>=0 && sigma<=60;
+        bool located=std::isfinite(east) && std::isfinite(north) && sigma>=0 && std::isfinite(sigma);
         if(!measured && !(places && std::isnan(kmh) && located))return;
         if(started && (int32_t(now-lastAt)<0 || (now==lastAt && !inGap)))return;
         if(!started){if(armedAtSplit && int32_t(now-lastAt)<=0)return;

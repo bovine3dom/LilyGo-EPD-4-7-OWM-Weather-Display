@@ -53,7 +53,7 @@ bool cardAhead(field::Pose& ahead,uint32_t now){
     return cardNet && cardNet->predict(now*.001f+25,ahead);
 }
 void cardObserve(const badge::RideReading& r,bool onGraph){
-    if((!sdOnly && replay.active()) || !(r.sigma>=0 && r.sigma<=60))return;
+    if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
     bool old=awayFromGraph;
     awayFromTable=sdOnly || r.loc.s<0;
     awayFromGraph=sdOnly || (awayFromTable && !onGraph);

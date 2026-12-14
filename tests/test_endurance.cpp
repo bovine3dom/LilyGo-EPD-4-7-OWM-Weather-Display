@@ -53,7 +53,14 @@ static void windows(){
     assert(probe.outcome(24999,in)==Policy::Miss);in.weakSky=false;assert(probe.outcome(24999,in)==Policy::Listening);
     probe.finish(25000,Policy::Miss,in);in.tunnel.bore=false;assert(probe.plan(26000,in).gps==29000);
     in.open=true;assert(!probe.plan(26000,in).gps); // clear-sky opportunity after a mapped bore
-    p.begin(500000);p.observe(501000,NAN,4,12,false);p.observe(502000,125,4,12,false);assert(!p.got);
+    p.begin(500000);p.observe(501000,NAN,4,12,false);assert(!p.got);
+    p.observe(502000,125,4,12,false);
+    assert(p.got && p.measured && p.fixSigma==125 && p.outcome(502000,s)==Policy::Listening);
+    Policy broad;broad.begin(0);
+    for(unsigned t=6000;t<=10000;t+=1000)broad.observe(t,125,4,12,false);
+    assert(broad.outcome(10000,s)==Policy::Listening);
+    for(unsigned t=11000;t<=13000;t+=1000)broad.observe(t,25,4,12,false);
+    assert(broad.outcome(13000,s)==Policy::Useful);
     for(unsigned t:{502000u,502000u,508000u,509000u,510000u})p.observe(t,12,4,12,false);
     assert(p.attemptFixes==4 && p.outcome(510000,s)==Policy::Useful);s.platform=true;assert(p.outcome(510000,s)==Policy::Listening);
     for(unsigned t=524000;t<=544000;t+=1000)p.observe(t,10,4,12,false);

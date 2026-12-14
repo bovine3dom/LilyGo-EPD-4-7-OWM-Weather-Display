@@ -53,7 +53,7 @@ inline bool phoneStream(std::istream& log,std::istream& commands,std::ostream& o
             FlightRow p;p.boot=r.boot;p.line=r.line;p.date=r.date;p.run=r.run;
             p.kind=1;p.flags=r.flags&3;
             int sigma;
-            if(!(commands>>p.utc>>p.ms>>p.x>>p.y>>p.speed>>p.course>>sigma) || sigma<1 || sigma>60)return false;
+            if(!(commands>>p.utc>>p.ms>>p.x>>p.y>>p.speed>>p.course>>sigma) || sigma<1)return false;
             auto tt=maps.table(p.line);if(!tt)return false;
             auto plan=tt->plan({p.run,p.date});
             field::V course{};
@@ -62,7 +62,7 @@ inline bool phoneStream(std::istream& log,std::istream& commands,std::ostream& o
             p.sigma=255;
             if(on.line==p.line && on.loc.s>=0){
                 p.chain=lroundf(on.loc.s);p.flags|=16;
-                p.sigma=uint8_t(std::min(254L,lroundf(sqrtf(sigma*sigma+on.loc.lateral2))));
+                p.sigma=uint8_t(std::min(254L,lroundf(sqrtf(float(sigma)*sigma+on.loc.lateral2))));
             }
             r=p;
         }else if(op!='B' || (r.kind!=1 && r.kind!=6))return false;

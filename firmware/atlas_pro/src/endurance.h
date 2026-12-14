@@ -59,7 +59,7 @@ template<class Preview> uint32_t phaseDue(int call,bool platform,Preview predict
 // service clock as the marker. Trust requires a measured route anchor.
 template<class Map,class Bank,class Table,class Ride,class Anchor>
 void route(Scene& s,uint32_t now,bool resolved,const Map& map,Bank& bank,const Table& tt,Ride& ride,const Anchor& anchor){
-    s.trusted=resolved && ride.reference().run>=0 && !s.station && anchor.fix.utc && anchor.sigma<=60;
+    s.trusted=resolved && ride.reference().run>=0 && !s.station && anchor.fix.utc && std::isfinite(anchor.sigma);
     auto span=map.at(s.line,s.chain);s.tunnel={span.lo,span.hi,span.kind==Map::Bore};
     s.open=span.kind==Map::Open && s.chain-2*s.sigma>=span.lo && s.chain+2*s.sigma<span.hi;
     s.phaseIn=phaseDue(s.call,s.platform,[&](uint32_t dt){return bank.ahead(tt,ride,anchor,now,dt);});
@@ -67,19 +67,22 @@ void route(Scene& s,uint32_t now,bool resolved,const Map& map,Bank& bank,const T
 struct Policy {
     Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false,missedBore=false,timedStart=false;int missedLine=-2;
     uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,streak=0,misses=0;
-    float fixSigma=60,fixChain=-1;int fixLine=-2;uint32_t firstMs=0,leadMs=0;
+    float fixSigma=60,fixChain=-1,streakInfo=0;int fixLine=-2;uint32_t firstMs=0,leadMs=0;
     bool weakRetry=false,assisted=false;uint32_t weakSince=0,checkedAt=0;
-    void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=weakRetry=assisted=false;firstMs=attemptFixes=streak=0;}
+    void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=weakRetry=assisted=false;firstMs=attemptFixes=streak=0;streakInfo=0;}
     void observe(uint32_t t,float sigma,int line,float chain,bool surprise,bool local=true){
         if(surprise){shocked=true;shockAt=t;}
-        if(!std::isfinite(sigma) || sigma<=0 || sigma>60 || (measured && int32_t(t-fixAt)<=0))return;
+        if(!std::isfinite(sigma) || sigma<=0 || (measured && int32_t(t-fixAt)<=0))return;
         measured=true;fixAt=t;fixSigma=sigma;fixLine=line;fixChain=chain;
         // A phone position updates the estimate, but says nothing about
         // the acquisition time or successive fixes of the local receiver.
         if(!local){assisted=attempt && sigma<=25;return;}
         if(attempt && int32_t(t-began)>=0){
             if(!got){firstMs=t-began;if(timedStart){auto v=std::clamp(firstMs,2000u,90000u);leadMs=leadMs?(3*leadMs+v)/4:v;}}
-            if(!got || t-lastEpoch>3500){streakAt=t;streak=0;}
+            if(!got || t-lastEpoch>3500){streakAt=t;streak=0;streakInfo=0;}
+            // Broad fixes still update motion. Accumulate their fractional
+            // value before ending this receiver window.
+            streakInfo+=2500.f/(2500.f+sigma*sigma);
             got=true;lastEpoch=t;++streak;++attemptFixes;}
     }
     bool surprising(uint32_t now)const{return shocked && now-shockAt<90000;}
@@ -90,7 +93,7 @@ struct Policy {
         uint32_t evidence=s.platform || s.station || surprising(now)?20000u:2000u;
         // The real picker needs a 20 s, 400 m moving trace. Give an unresolved service a chance to establish it.
         if(!s.model || !s.trusted)evidence=std::max(evidence,s.mps>3?ms(std::clamp(420.f/s.mps,22.f,48.f)):20000u);
-        if(streak>=3 && now-lastEpoch<=3500 && age>=8000 && lastEpoch-streakAt>=evidence)return Useful;
+        if(streak>=3 && streakInfo>=2 && now-lastEpoch<=3500 && age>=8000 && lastEpoch-streakAt>=evidence)return Useful;
         // After a miss, use a short probe only while the live reports stay weak.
         // A gap, improving reception or a real fix restores the full acquisition window.
         // In a known tunnel the portal deadline below takes precedence.

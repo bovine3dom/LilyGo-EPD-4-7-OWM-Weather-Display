@@ -29,12 +29,16 @@ struct Trail {
                 std::memmove(points+drop,points+drop+1,(n-drop-1)*sizeof(Position));--n;}
             points[n++]=p;
         }
-        if(kmh<36){fastFrom=NAN;return false;}
+        // A station bypass permanently excludes a stopping service. Require
+        // the three-sigma interval to fit inside one side of the crossing.
+        // Keep broader points in the timed trail for ordinary likelihoods.
+        constexpr float side=400;
+        if(kmh<36 || !(6*p.spread<side)){fastFrom=NAN;return false;}
         if(!std::isfinite(fastFrom))fastFrom=p.chain;
         auto was=passed;
         for(unsigned i=0;i<stations;++i){
             float s=anchors[i].chain;
-            if((s-fastFrom)*p.dir>=400 && (p.chain-s)*p.dir>=400)passed|=uint64_t(1)<<i;
+            if((s-fastFrom)*p.dir>=side && (p.chain-s)*p.dir>=side)passed|=uint64_t(1)<<i;
         }
         return was!=passed;
     }

@@ -13,7 +13,7 @@ struct JunctionLog {
     const ridebook::Anchor* stop(const ridebook::Timetable& tt,uint32_t id)const{
         return ridebook::RideSession::tableAnchor(tt,places?places->canonical(id):id,places);}
     void add(RailSight s){
-        if(!s.utc || !std::isfinite(s.sigma) || s.sigma<0 || s.sigma>60)return;
+        if(!s.utc || !std::isfinite(s.sigma) || s.sigma<0)return;
         if(last.utc && (s.utc<last.utc || std::abs(int64_t(s.utc)-last.utc-int64_t((s.tick-last.tick)/1000))>5)){n=0;calls={};}
         if(!n || s.utc>=points[n-1].utc+30){if(n==10){std::move(points+1,points+10,points);--n;}points[n++]=s;}
         last=s;

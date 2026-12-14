@@ -18,6 +18,7 @@ class StationRide {
     uint32_t lastMs = 0, motionMs = 0, startMs = 0;
     StationMotion departure;
     int64_t lastUtc = 0, departUtc = 0;
+    float stillEvidence = 0;
     Observation firstFix{}, lastStill{}, lastPlace{};
     unsigned count = 0;
     Observation log[StationSearch::History]{};
@@ -103,7 +104,7 @@ class StationRide {
     template <class Admit> bool measured(ReceiverEpoch f, Admit &&nearStation) {
         if (f.lat < -9000000 || f.lat > 9000000 || f.lon < -18000000 || f.lon > 18000000 || f.utc <= 0 ||
             f.utc > 8640000000LL || !std::isfinite(f.kmh) || f.kmh < 0 || f.kmh > 500 ||
-            !std::isfinite(f.sigmaM) || f.sigmaM < 0 || f.sigmaM > 60) {
+            !std::isfinite(f.sigmaM) || f.sigmaM < 0) {
             gapMotion();
             return false;
         }
@@ -157,17 +158,22 @@ class StationRide {
                 phase = Idle;
             return false;
         }
-        if (phase != Idle && squareDistance(pos, firstFix) > 150.f * 150.f)
-            phase = Idle;
+        // Require support for a station-sized cluster. Receiver uncertainty
+        // changes the time to confirmation, never the start time of a dwell.
+        float distance2 = phase == Idle ? 0 : squareDistance(pos, firstFix);
+        if (distance2 > 150.f * 150.f) phase = Idle;
         if (phase == Idle) {
             firstFix = lastStill = pos;
+            stillEvidence = 0;
             startMs = f.ms;
             eligibleArrival = moved && f.ms - motionMs <= 20000;
             phase = Settling;
             return false;
         }
         lastStill = pos;
-        if (phase != Settling || f.ms - startMs < 8000)
+        float scale = 50.f * 50.f;
+        stillEvidence += dt * scale / (scale + distance2 + 2*f.sigmaM*f.sigmaM);
+        if (phase != Settling || f.ms - startMs < 8000 || stillEvidence < 4000)
             return false;
         if (held && squareDistance(pos, lastPlace) <= 200.f * 200.f) {
             // The same platform after a gap gives one visit. A later measured departure may complete it.

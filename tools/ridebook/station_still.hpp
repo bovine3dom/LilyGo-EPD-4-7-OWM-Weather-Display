@@ -53,7 +53,7 @@ class StationStill {
     unsigned samples=0,witnesses=0;
 public:
     StationEvidence observe(uint32_t now,uint32_t station,float x,float y,float sigma,float kmh){
-        bool located=std::isfinite(x) && std::isfinite(y) && sigma>=0 && sigma<=60;
+        bool located=std::isfinite(x) && std::isfinite(y) && sigma>=0 && std::isfinite(sigma);
         StationPoint raw=located?StationPoint{x,y,sigma}:StationPoint{};
         if(!located || !station || sigma>25 || kmh>=5){id=0;return {located,false,0,raw};}
         if(id!=station || now-last>StationEvidence::MaxGap){id=0;}

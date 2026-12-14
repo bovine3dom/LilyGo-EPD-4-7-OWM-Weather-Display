@@ -130,7 +130,7 @@ public:
             double hmsl;if(n>=11 && used>=4 && hdop>0 && hdop<=5 && !strcmp(f[10],"M") && number(f[9],hmsl))
                 height.sample(float(hmsl),f0.utc,now);
             if(havePrev && previous.utc==f0.utc)return false;
-            f0.hasPrecision=hdop>0;f0.sigma=hdop?std::clamp(4*hdop,3.f,40.f):8;pending=f0;due=now+320;queued=true;return false;
+            f0.hasPrecision=hdop>0;f0.sigma=hdop?std::max(4*hdop,3.f):8;pending=f0;due=now+320;queued=true;return false;
         }
         if(strcmp(type,"RMC") || n<10)return false;
         ++rmc;
@@ -140,7 +140,7 @@ public:
         if(queued && pending.utc==f0.utc)queued=false;
         f0.unixSeconds=dated(f[9],f0.utc);f0.hasSpeed=*f[7];f0.hasCourse=*f[8];
         f0.speed=k*.5144444;f0.course=d;f0.hasPrecision=quality>=1 && quality<=5 && hdop>0 && now-lastGga<2500;
-        f0.sigma=f0.hasPrecision?std::clamp(4*hdop,3.f,40.f):8;
+        f0.sigma=f0.hasPrecision?std::max(4*hdop,3.f):8;
         return publish(f0,now,*f[7] && (*f[8] || k<1),out);
     }
 };

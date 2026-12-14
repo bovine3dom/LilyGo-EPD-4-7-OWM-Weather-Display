@@ -44,7 +44,7 @@ public:
         return l<aliases && word(a+Alias*l)==id?word(a+Alias*l+4):id;
     }
     PlaceHit locate(float east,float north,float sigma,uint32_t held=0)const{
-        if(!n || !std::isfinite(east) || !std::isfinite(north) || !(sigma>=0 && sigma<=60))return {};
+        if(!n || !std::isfinite(east) || !std::isfinite(north) || !(sigma>=0 && std::isfinite(sigma)))return {};
         constexpr float Reach=490;  // 400 m radius, 35 m position error and 45 m to retain a held place
         unsigned l=0,h=n;
         while(l<h){unsigned m=(l+h)/2;if(int32_t(word(at(m)))<east-Reach)l=m+1;else h=m;}
@@ -54,7 +54,7 @@ public:
             float dy=float(int32_t(word(p+4)))-north,d=dx*dx+dy*dy;
             auto place=word(p+8);
             float radius=half(p+12)+std::min(sigma,35.f)+(place==held?45:0);
-            if(d>radius*radius)continue;
+            if(d+2*sigma*sigma>radius*radius)continue;
             if(place==id){best=std::min(best,d);continue;}
             if(d<best){other=best;best=d;id=place;}else other=std::min(other,d);
         }

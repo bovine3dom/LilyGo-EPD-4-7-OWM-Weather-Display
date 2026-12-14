@@ -72,16 +72,22 @@ void receive(const Reply& r,uint32_t now){
         rtc::update(now);
     }
     bool useful=sdOnly && r.usable(now,hasFix,lastFix);
-    Serial.printf("PHONE reply radius=%u age_ms=%u accepted=%d reason=%u detail=%u\n",
-                  unsigned(r.radius),r.age+now-r.at,useful,unsigned(r.reason),unsigned(r.detail));
+    Serial.printf("PHONE reply radius=%.2f age_ms=%u accepted=%d reason=%u detail=%u\n",
+                  r.radius,r.age+now-r.at,useful,unsigned(r.reason),unsigned(r.detail));
     if(radio::request.kind==Locate){
         if(!r.radius)state(outcome(r.reason),r.detail);
         else state(useful?Located:r.usable(now,false,0)?Local:Stale);
     }
+    if(radio::request.kind!=Pair && rideMedia.room(useful?2:1)){
+        auto row=flightBase(now,19);
+        r.delivery(row,radio::request,useful);
+        flightAdd(row);
+    }
     if(!useful)return;
     int64_t stamp=r.utcMs-r.age;
     badge::NavFix f;
-    f.lat=r.lat*1e-7;f.lon=r.lon*1e-7;f.sigma=std::max(5.f,float(r.radius));f.hasPrecision=true;
+    f.lat=r.lat*1e-7;f.lon=r.lon*1e-7;f.hasPrecision=true;
+    f.sigma=ridebook::PositionNoise::android(r.radius);
     f.utc=stamp%86400000;f.unixSeconds=stamp/1000;
     f.hasSpeed=r.speed!=65535;f.hasCourse=r.bearing!=255;
     if(f.hasSpeed)f.speed=r.speed*.01f;

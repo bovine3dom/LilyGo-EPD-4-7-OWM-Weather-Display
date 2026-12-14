@@ -676,6 +676,13 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             auto u=b.query(ms);assert(u.valid() && u.estimate.point.platform);
             for(unsigned j=0;j<u.density->n;++j)assert(u.density->paths[j].high==0);
         }
+        // A broad, offset phone fix during a known timetable hold
+        // changes the joint weights without fabricating a platform visit.
+        auto before=b.trip.revision;
+        trial.observe({int32_t(lround(start.latE6*.1))+270,int32_t(lround(start.lonE6*.1)),
+                       plan.dep(0)-10,15000,0,ridebook::PositionNoise::android(300)});
+        assert(b.trip.revision>before && b.trip.joint.at==15000 && b.anchor.at==10000);
+        assert(!b.trip.meter.visit_count && b.query(15000).estimate.point.platform);
         // A predicted stand creates no dwell record. Reacquire during
         // the second dwell and check the onward call.
         uint32_t tick=10000+1000*(plan.dep(1)-plan.dep(0));
@@ -1453,7 +1460,39 @@ static void zoomPages(){
         printf("Zoom %u: %08x\n",i,pen.checksum());
     }
 }
+static void positionEvidence(){
+    using namespace ridebook;
+    RunKey k{123,20261214};
+    PositionDensity d;
+    d.add(k,0,0,.5f,true);d.add(k,500,0,.5f,true,true);
+    auto posterior=[&](float radius,float power=1.f){
+        RideSession s;s.pin(k);
+        PositionFactor f(PositionNoise::android(radius),power);
+        // Both candidate platforms have finite likelihood. The measurement
+        // is 300 m off the first, further still from the second.
+        assert(f.evaluate(d,k,[](float x){return 90000.f+x*x;}));
+        auto gain=f.apply(s,123,5000);
+        assert(fabsf(gain-f.marginal)<1.e-5f && s.joint.at==5000);
+        return s.joint.find(k)->other;
+    };
+    float narrow=posterior(60),wide=posterior(300),flat=posterior(1.e7f);
+    assert(narrow>0 && narrow<wide && wide<.5f && fabsf(flat-.5f)<.00001f);
+    assert(fabsf(posterior(60.2f)-narrow)<.001f);
+    assert(posterior(300,.25f)>wide);
+    // Reverse projected cells map back to their original motion indices.
+    d.clear();float x[MotionLaw::Cells+1];
+    for(int i=0;i<=MotionLaw::Cells;++i)x[i]=-100*MotionLaw::z(i);
+    d.project(k,x,{},1,-1,false,false);
+    RideSession s;s.pin(k);
+    PositionFactor f(150);
+    assert(f.evaluate(d,k,[](float a){return (a+200)*(a+200);}));
+    assert(fabsf(f.apply(s,321,8000)-f.marginal)<.00001f);
+    assert(s.joint.find(k)->law[0].median()>0);
+    d.partial=true;
+    assert(!f.evaluate(d,k,[](float){return 1.f;}));
+}
 int main(int argc,char** argv){
+    positionEvidence();
     RouteOdds odds;odds.start(.6f);
     for(int i=1;i<=180;++i)odds.observe(i,18,4,9);
     assert(fabsf(odds.primary()-.6f)<.0001f);

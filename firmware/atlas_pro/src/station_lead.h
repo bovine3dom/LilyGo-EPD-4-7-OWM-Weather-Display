@@ -59,7 +59,7 @@ public:
     template<class Graph>
     void observe(const Graph& graph,const FieldTrips& lines,int which,const ridebook::RunPlan& q,
                  const RideReading& r,Location on,ridebook::TunnelAnchor& anchor){
-        if(!r.utc || !q.active(r.utc) || q.n<2 || !(r.sigma>=0 && r.sigma<=60))return;
+        if(!r.utc || !q.active(r.utc) || q.n<2 || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
         int forward=q.direction();float s=q.stop(0).chain;
         if(on.s>=0 && (on.s-s)*forward>1)return;
         auto origin=lines.pose(which,s,forward,0,field::Tracked);

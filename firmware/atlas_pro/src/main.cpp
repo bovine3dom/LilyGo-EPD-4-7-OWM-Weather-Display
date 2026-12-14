@@ -963,7 +963,7 @@ void recordRide(const badge::RideReading& r){
     }
     // Score the incoming measurement against the forecast made WITHOUT it. The recorder, anchor
     // and service selection still describe the preceding epoch here.
-    if(!replay.active() && r.line==line && r.aligned && r.loc.s>=0 && r.sigma<=60 && anchor.fix.utc && r.utc>anchor.fix.utc &&
+    if(!replay.active() && r.line==line && r.aligned && r.loc.s>=0 && std::isfinite(r.sigma) && anchor.fix.utc && r.utc>anchor.fix.utc &&
        std::abs(int64_t(r.utc)-anchor.fix.utc-int64_t((r.tick-anchor.at)/1000))<=2){
         auto prior=railFusion.at(timetable,trip,anchor,r.tick);auto obs=ridebook::innovation(prior,r.loc.s,r.sigma,r.loc.dir,r.kmh/3.6f);
         surprise=obs.ok && (fabsf(obs.positionZ)>=3 || fabsf(obs.speedZ)>=3 || fabsf(obs.paceZ)>=3);
@@ -976,7 +976,7 @@ void recordRide(const badge::RideReading& r){
         auto prior=railFusion.at(timetable,trip,anchor,r.tick);if(prior.point.ok)planChain=prior.point.chain;}
     unsigned eventCount=trip.events.n;uint32_t prevEvent=eventCount?trip.events.items[eventCount-1].utc:0,version=trip.revision;
     r.record(timetable,trip,line,&places);if(trip.revision!=version){flightChoices(r.tick,false);flightStation(r.tick,eventCount,prevEvent);}
-    if(r.line==line && r.sigma<=60 && r.sigma>=0){
+    if(r.line==line && std::isfinite(r.sigma) && r.sigma>=0){
         auto graph=netTrack?netTracker.predict(r.tick*.001f):tracker.predict(r.tick*.001f);ridebook::Visit stopped;
         cardObserve(r,graph.edge>=0 && field::norm(graph.p-r.raw)<=400);
         bool at=trip.meter.current_stop(stopped) && trip.place.id==stopped.station && trip.lastAt==r.tick;
@@ -984,7 +984,7 @@ void recordRide(const badge::RideReading& r){
             at,trip.selected.run>=0 || trip.service.confirmed,lineLength(line),planChain,
             [&](float s,int d,float v,field::State k){return linePose(line,s,d,v,k);},
             [&](const badge::RailBand& band){return line<0?book.band(band):regions.band(line,band);});}
-    if(r.utc && trip.started && r.line==line && r.sigma<=60){badge::RailSight sight{r.utc,r.tick,r.raw,r.course,r.kmh,r.sigma,trip.lastAt==r.tick?trip.place.id:0u};
+    if(r.utc && trip.started && r.line==line && std::isfinite(r.sigma)){badge::RailSight sight{r.utc,r.tick,r.raw,r.course,r.kmh,r.sigma,trip.lastAt==r.tick?trip.place.id:0u};
         bool usable=badge::JunctionLog::locate(regions,book,line,sight).s>=0;
         for(int i=-1;!usable && i<int(regions.count());++i)usable=i!=line && badge::JunctionLog::locate(regions,book,i,sight).s>=0;
         if(usable)sightings.add(sight);
@@ -1036,7 +1036,7 @@ void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
     if(updated)netTracker.update(fix);
     auto here=regions.on(prior,raw,unit,r.speed,0,r.speed<=2?260:175);
     badge::OnLine supported;
-    if(updated && r.hasSpeed && r.hasCourse && r.sigma<=60 && netTracker.acceptedRail(fix.t) &&
+    if(updated && r.hasSpeed && r.hasCourse && std::isfinite(r.sigma) && netTracker.acceptedRail(fix.t) &&
        (here.line<0 || here.loc.lateral2>45*45))
         supported=regions.supported(prior,raw,unit,r.speed,netTracker.predict(fix.t));
     if(supported.line==prior && prior>=0)here=supported;

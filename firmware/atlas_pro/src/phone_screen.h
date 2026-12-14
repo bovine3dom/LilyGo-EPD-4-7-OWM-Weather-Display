@@ -38,7 +38,7 @@ struct Panel {
         case Miss:heading="Search finished";
             snprintf(info,sizeof info,"No GPS fix in %u s. Try open sky.",digits%100);help=info;break;
         case Coarse:heading="Weak GPS";
-            snprintf(info,sizeof info,"Best: %u m. Need 60 m or less.",digits%100000);help=info;break;
+            snprintf(info,sizeof info,"Best: %u m. Update the app.",digits%100000);help=info;break;
         case Limited:heading="GPS limit reached";
             snprintf(info,sizeof info,"Try again at %02u:%02u (phone time).",digits/60%24,digits%60);help=info;break;
         case Reserve:heading="Low phone battery";help="Charge the phone to at least 15%.";break;

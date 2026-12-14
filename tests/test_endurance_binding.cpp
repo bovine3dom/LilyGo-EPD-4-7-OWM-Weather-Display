@@ -20,6 +20,8 @@ enum class View {Terrain,Endurance};View view=View::Endurance;
 bool ecoActive=false,hasFix=true,rail=true,tripped=false,lowPower=false,testOwns=false,redraw=false,retryPage=false,manualClear=false,refreshDue=false,splash=false,busy=false;
 int baud=9600;uint32_t baudAt=0;bool receiverBusy(){return busy;}
 struct {template<class... A>void printf(const char*,A...){}void println(const char*){}} Serial;
+namespace rtc {void wake(){}}
+namespace badge_eco::phone::radio {bool active=false;}
 namespace btst {struct Peripherals{static void deselect(){}static void releasePins(){}};}
 struct {bool on=true;void begin(int,int,int,int){on=true;}void end(){on=false;}void setRxBufferSize(unsigned){}} Serial1;
 struct {bool on=true;unsigned up=0;void setIdleTimeout(int){}void powerOff(){on=false;}void powerOn(){on=true;++up;}} screen;
@@ -73,6 +75,9 @@ int main(){
     ecoPolicy.observe(ticks,10,4,0,false);lastPower=ticks;
     assert(enduranceCycle(ticks) && ecoActive && naps==1 && !rail && onCalls==0 && flushed==1 && finishes==1 && trip.inGap && card.gaps==1);
     assert(!ext && !timerMs && !screen.on && !pwm && shows==1);
+    badge_eco::phone::radio::active=true;
+    lastPower=ticks;enduranceCycle(ticks);assert(naps==1);
+    badge_eco::phone::radio::active=false;
     lastPower=ticks;assert(enduranceCycle(ticks) && shows==2 && naps==2 && onCalls==0); // motion-only wake
     hit=true;lastPower=ticks;assert(enduranceCycle(ticks));
     assert(view==View::Terrain && !ecoActive && rail && Serial1.on && ui.touch && !touch.asleep && !ui.parked && pwm==50 && !ext && !timerMs && boot.count==1);

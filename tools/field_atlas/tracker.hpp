@@ -136,7 +136,10 @@ public:
         bool stopped=started && dt<=3 && fix.speedMeasured && last.speedMeasured && speed<.5f && norm(last.velocity)<.5f && locked &&
                      norm(fix.p-predict(last.t).p)<std::clamp(3*fix.sigma,10.f,35.f);
         nearest=-1;nearestMetres=-1;visits=0;
-        float sigma=std::clamp(fix.sigma,3.f,40.f), close=std::clamp(4*sigma,25.f,railMode?65.f:120.f);
+        float sigma=std::max(fix.sigma,3.f);
+        // Keep the receiver's actual covariance. The local card graph bounds
+        // the search footprint; it does not bound the position variance.
+        float close=std::clamp(4*sigma,25.f,WideNetwork?std::max(65.f,3*sigma):railMode?65.f:120.f);
         // The declared itinerary permits more lateral error than an arbitrary nearby track.
         bool plannedLock=railMode && locked && g.onRoute(old[0].id);
         if(plannedLock && speed>=4 && misses<2 && dt<=2.25f && norm(fix.p-predict(fix.t).p)>300){
@@ -145,9 +148,9 @@ public:
         bool recentTrain=plannedLock && lastTrain>=0 && fix.t-lastTrain<=20;
         bool moving=railMode && (speed>=6 || (recentTrain && speed>=2.2f));
         float network=moving?std::max(close,locked?110.f:75.f):close;
-        float radius=moving?(plannedLock?240.f:150.f):close;
+        float radius=moving?std::max(close,plannedLock?240.f:150.f):close;
         bool seek=WideNetwork && railMode && running && (!locked || old[0].remote || misses);
-        if(seek)radius=400;
+        if(seek)radius=std::max(400.f,radius);
         float nearest2=radius*radius;
         std::array<Sample,K> samples{}; int n=0;
         g.nearby(fix.p,radius,[&](int id){

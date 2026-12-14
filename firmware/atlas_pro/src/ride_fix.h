@@ -57,7 +57,7 @@ inline void anchorRide(ridebook::TunnelAnchor& anchor,const RideReading& r,const
 // and the raw observation in the trip journal remain independent of the pin.
 inline void serviceAnchor(ridebook::TunnelAnchor& anchor,const ridebook::TunnelAnchor& prior,
                           const RideReading& r,const ridebook::RunPlan& run,Location on){
-    if(!r.utc || !run.active(r.utc) || r.sigma<0 || r.sigma>60)return;
+    if(!r.utc || !run.active(r.utc) || r.sigma<0 || !std::isfinite(r.sigma))return;
     const bool current=anchor.fix.utc==r.utc && anchor.at==r.tick;
     const bool aligned=on.s>=0 && (r.kmh<=7.2f || !std::isfinite(r.kmh) || on.dir);
     if(current && ridebook::onRun(run,anchor) &&

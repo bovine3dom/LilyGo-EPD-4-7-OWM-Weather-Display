@@ -7,6 +7,7 @@
 #include "rail_display.h"
 #include "world_zones.h"
 #include "../../../tools/ridebook/route_profile.hpp"
+#include "../../../tools/ridebook/position_factor.hpp"
 
 namespace badge::card {
 // Two alternative corridors for the same train, date and call. Keep the route
@@ -88,7 +89,10 @@ private:
         // history while the next few calls still fit in this window.
         return i+1<n && (!i || i+2<n || call.seq+n==t.run.count) && calls[i].departure==t.departure;
     }
-    float update(Branch& b,const sd::ReceiverEpoch& fix){
+    ridebook::PositionNoise noise{};
+    struct Evidence {float nearest=NAN,logMass=NAN;};
+    Evidence update(unsigned index,const sd::ReceiverEpoch& fix,float power){
+        auto& b=paths[index];
         auto offline=[](uint32_t,uint8_t*){return false;};
         sd::CurvePosition xy{fix.lat*10,fix.lon*10};
         unsigned strip=unsigned(std::clamp(3*fix.sigmaM,45.f,100.f));
@@ -98,9 +102,9 @@ private:
         for(unsigned i=0;i+1<n;++i){
             auto& leg=b.legs[i];sd::LocatedFix p;
             auto status=route.locateFix(offline,leg,xy,0,leg.lengthCm(),strip,p);
-            if(status==sd::FixStatus::NoMatch && p.lateralMetres<=400)
-                status=route.locateFix(offline,leg,xy,0,leg.lengthCm(),400,p);
-            if(status==sd::FixStatus::Invalid)return NAN;
+            if(status==sd::FixStatus::NoMatch && p.lateralMetres<=750)
+                status=route.locateFix(offline,leg,xy,0,leg.lengthCm(),750,p);
+            if(status==sd::FixStatus::Invalid)return {};
             nearest=std::min(nearest,p.lateralMetres);
             if(status!=sd::FixStatus::Ok){
                 if(status==sd::FixStatus::Ambiguous)unresolved=std::min(unresolved,p.lateralMetres);
@@ -112,7 +116,7 @@ private:
                 if(hit.distance<hits[nh-1].distance)hits[nh-1]=hit;
             }else hits[nh++]=hit;
         }
-        if(!nh || unresolved<=nearest+20)return std::min(nearest,750.f);
+        bool unique=nh && unresolved>nearest+20;
         // A loop may run over the same track twice, hours apart. Compare
         // the passage times only when geometry leaves several occurrences.
         // One spatial match is still useful during a severe disruption.
@@ -127,21 +131,75 @@ private:
                 if(w>peak){peak=w;best=k;}
                 total+=w;
             }
-            if(peak<.90f*total)return nearest;
+            if(peak<.90f*total)unique=false;
         }
-        auto [chain,distance]=hits[best];
         auto raw=RailChart::point(fix.lon,fix.lat);
+        Evidence result{nearest,NAN};
+        const auto& a=b.anchor;
+        // The observation belongs at its own tick, before any extrapolation
+        // for Bluetooth latency. An epoch from a different clock starts afresh.
+        bool dated=a.fix.utc?int32_t(fix.ms-a.at)>=0 &&
+            std::abs(fix.utc-a.fix.utc-int64_t((fix.ms-a.at)/1000))<=3:b.trip.fromCall();
+        auto prior=dated?b.query(fix.ms):ridebook::RailQuery{};
+        ridebook::PositionFactor factor(fix.sigmaM,power,noise);
+        float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
+        auto residual=[&](float chain){
+            auto delta=trace({int(index),1,0},chain).p-raw;
+            delta.x*=east;return field::dot(delta,delta);
+        };
+        bool scored=prior.valid() && factor.evaluate(*prior.density,b.trip.selected,residual);
+        float lost=scored?factor.recovery(nearest):0;
+        if(scored){
+            // Integrate the same tempered cell likelihoods for route odds.
+            // Temper the residual, without changing the prior on reacquisition.
+            float fallback=lost*powf(factor.likelihood(nearest*nearest),power-1);
+            result.logMass=logf(factor.marginal+fallback);
+            // Keep the distribution on its cells unless a unique measurement
+            // resolves finer detail than the grid, or supports a missing path.
+            // A station atom, a loop and the two departure phases survive an
+            // imprecise observation. Their motion laws get the evidence once.
+            float resolution=factor.gridVariance+noise.mapM*noise.mapM;
+            float lateral2=nearest*nearest;
+            // A station observation can lie at the platform reference rather
+            // than the centre-line. Preserve measured dwell and release times.
+            if(fix.kmh<=2)for(unsigned j=0;j<n;++j){
+                auto& station=b.tt.anchors[j];
+                float x=(raw.x-station.east)*east,y=raw.y-station.north;
+                lateral2=std::min(lateral2,x*x+y*y);
+            }
+            float error=fix.sigmaM*fix.sigmaM+lateral2;
+            if(!unique || (error>resolution && lost<=factor.evidence)){
+                factor.apply(b.trip,a.fix.utc,fix.ms);
+                return result;
+            }
+        }
+        if(!unique)return result;
+        auto [chain,distance]=hits[best];
         RideReading r{0,fix.ms,uint32_t(fix.utc),0,fix.kmh,fix.sigmaM,raw,{chain,1,distance*distance},distance<=strip};
         ridebook::StationPlaces places; // Use the resident stops for this run.
-        auto prior=b.anchor;
+        auto previous=b.anchor;
         r.record(b.tt,b.trip,0,&places);
         anchorRide(b.anchor,r,b.tt,b.trip,0,&places);
-        serviceAnchor(b.anchor,prior,r,b.plan(),r.loc);
+        serviceAnchor(b.anchor,previous,r,b.plan(),r.loc);
+        // Re-grid a resolved moving fix. Fuse along the same local track;
+        // for reacquisition use the observation instead of averaging two
+        // separated locations. Keep the unfiltered measurement in the journal.
+        if(scored && b.anchor.at==fix.ms && !b.anchor.station && !prior.estimate.point.platform &&
+           lost<=factor.evidence && prior.density->n==1 && fix.kmh>0){
+            float spread=prior.estimate.positionSpread;
+            float var=spread*spread+noise.mapM*noise.mapM;
+            float error=fix.sigmaM*fix.sigmaM+distance*distance;
+            float gain=var/(var+error);
+            float delta=prior.estimate.point.chain-chain;
+            b.anchor.fix.chain=chain+(1-gain)*delta;
+            b.anchor.sigma=sqrtf(gain*error);
+        }
         if(b.anchor.fix.utc==r.utc && r.kmh>=0 && r.kmh<3.6f)
             b.anchor.crossFix={raw.x,raw.y,chain,fix.sigmaM};
-        return nearest;
+        return result;
     }
 public:
+    void positionNoise(ridebook::PositionNoise model){noise=model;}
     void clear(){count=n=0;last=0;route.remove();displayZone=-1;zoneCheck=0;}
     // During a receiver gap the clock can follow a dated run across a
     // border. Test the same weighted paths as the ribbon. Keep this
@@ -268,15 +326,23 @@ public:
         return true;
     }
     void observe(const sd::ReceiverEpoch& fix){
-        if(!count || fix.utc<=last || fix.utc>UINT32_MAX || !(fix.sigmaM>=0 && fix.sigmaM<=60) ||
+        if(!count || fix.utc<=last || fix.utc>UINT32_MAX || !(fix.sigmaM>=0 && std::isfinite(fix.sigmaM)) ||
            !paths[0].tt.covers(uint32_t(fix.utc)) || fix.lat< -9000000 || fix.lat>9000000 ||
            fix.lon< -18000000 || fix.lon>18000000)return;
+        float power=last?noise.power(float(fix.utc-last)):1;
         last=fix.utc;
         // The retained epochs stay in the ride history. Replaying a fix
         // from the previous train cannot move a newer station observation.
         if(paths[0].trip.fromCall() && paths[0].trip.hint.replacesPosition(fix.utc))return;
-        auto d=update(paths[0],fix);
-        if(count==2)odds.observe(fix.utc,d,update(paths[1],fix),fix.sigmaM);
+        auto d=update(0,fix,power);
+        if(count==2){
+            auto e=update(1,fix,power);
+            // Either compare the two integrated observations or, on a cold
+            // start, the two route projections. Never multiply both scores.
+            if(std::isfinite(d.logMass) && std::isfinite(e.logMass))
+                odds.updateLogOdds(d.logMass-e.logMass);
+            else odds.observe(fix.utc,d.nearest,e.nearest,fix.sigmaM);
+        }
     }
     void condition(const ridebook::RailRadio& rf,uint32_t now){
         // The same samples update phase, position and the odds between
