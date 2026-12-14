@@ -212,7 +212,43 @@ Each independent request ended before the 15-second reception check.
 At 18:24 the manual request supplied a position with a reported radius of 17.88 m.
 It also supplied one group of satellite times, two sky reports and zero broadcast subframes.
 The badge kept its newer local fix. The phone session ended after 8.65 seconds including Bluetooth discovery.
-These data establish a working measurement link. A live test with two complete orbits remains open.
+These data establish a working measurement link.
+
+At 19:23:08 UTC, the phone authenticated and started an orbit search.
+At 19:23:24 the badge received the extension flag. At 19:24:10 the badge reported:
+
+| Received by the badge | Count |
+| --- | ---: |
+| Broadcast subframes | 11 |
+| Valid GPS orbits | 2 (G10 issue 75, G23 issue 214) |
+| Code epochs with two or more observations | 53 |
+| Epochs with usable satellite pairs | 12 |
+| Epochs applied to a timetable path | 0 |
+| Sky reports | 11 |
+| Lost queue entries | 0 |
+
+G18 supplied subframe 2 of issue 26. The phone supplied positions with reported radii of 12.25 m and 9.75 m.
+The badge accepted both. The stationary test confirmed range preparation. A moving test needs a service with route geometry.
+The application kept the orbits in PSRAM until a firmware flash.
+
+The separate request at 20:14:13 and the manual request at 20:19:06 fell within the previous phone reservation.
+The automatic request returned a clock. The manual request supplied a position with a reported radius of 23.50 m and one sky report.
+A newer local measurement had reached the badge. The recorder kept the older phone fix in a type 19 row.
+The next phone orbit allowance was due near 20:24:09 UTC. The badge has a separate timer for independent requests.
+
+The reset at 20:25 UTC restarted that badge timer. The last recorder status before reset showed 1,203 verified SD rows
+and 19 pending rows. Treat the tail of that stationary interval as incomplete.
+Before a bench reset, send `l` and check the exact `pending` field of `SDRIDE`.
+The separate `lost_pending` field counts earlier write losses.
+
+At 20:25:55 the phone authenticated. It supplied an early fix at 20:26:03 and confirmed orbit collection at 20:26:10.
+At 20:26:56 the badge had 16 subframes, 11 sky reports and three complete orbits.
+G10 had issue 87, G23 had issue 215 and G27 had issue 15. G32 supplied subframe 1 of issue 74.
+All 52 code epochs yielded two or more usable satellites in [range preparation](../tools/ridebook/phone_orbits.hpp).
+The queue reported zero losses. The badge had local fixes and the train path was empty.
+It recorded both phone positions, with reported radii of 23.00 m and 0.51 m.
+Newer local measurements prevented both from entering the live motion update.
+The recorder verified the next SD batch at 20:27 UTC.
 
 The clock reply alone gives no reason for the short session. From Rail Sidecar 1.9.2, check the Assist notification.
 Record with Assist to save an `assistOrbitPause` event during a pause.
