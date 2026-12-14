@@ -57,7 +57,7 @@ public:
             // Reinitialise the session directly in PSRAM, off the UI task stack.
             trip.~RideSession();new(&trip) ridebook::RideSession();
             trip.pin(key);anchor={};
-            ridebook::MotionNoise noise;
+            auto noise=ridebook::fieldMotion();
             if(trafficTrial)noise.meets=context.traffic();
             fusion.reset(noise);
         }

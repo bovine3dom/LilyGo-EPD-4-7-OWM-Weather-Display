@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "rail_kinematics.hpp"
+#include "rail_evidence.hpp"
 namespace ridebook {
 // Doppler survives a poor lateral position. Keep a few separate epochs
 // so an isolated low speed has less weight than a sustained crawl.
@@ -9,7 +10,9 @@ struct TrafficHistory {
     static constexpr unsigned Count=12;
     Sample samples[Count]{};
     unsigned next=0;
-    void observe(uint32_t utc,float v,float x,float y){
+    StandFilter pause;
+    void observe(uint32_t utc,float v,float x,float y,float sigma=10,const StandNoise& tune={}){
+        pause.observe(utc,v,x,y,sigma,tune);
         if(!utc || !(v>=0 && v<=TrainRates::Top))return;
         auto last=samples[(next+Count-1)%Count].utc;
         if(last && utc<=last+1)return;
@@ -64,10 +67,11 @@ struct ObservedStand {
 // exponential clearance rate with Gamma(2, 1 s) prior gives survival
 // P(T>t+u | T>t) = ((1+t)/(1+t+u))^2. Draw the residual from the
 // existing trajectory quantile. The modelling unit here is seconds.
-inline float remainingHold(float elapsed,float z){
-    if(!(elapsed>0))return 0;
-    float p=std::max(.00001f,MotionLaw::percentile(z));
-    return (1+elapsed)*(1/sqrtf(p)-1);
+inline float remainingHold(float elapsed,float z,float probability=1,float scale=1,float shape=2){
+    if(!(elapsed>0 && probability>0))return 0;
+    float p=std::max(.00001f,MotionLaw::percentile(z))/probability;
+    if(p>=1)return 0;
+    return scale*(1+elapsed)*((shape==2?1/sqrtf(p):powf(p,-1/shape))-1);
 }
 // One sampled clearance budget per trajectory. Opposing timetable
 // occupation describes potential contention, not another observation.

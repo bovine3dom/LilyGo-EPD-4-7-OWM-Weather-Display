@@ -53,7 +53,7 @@ private:
     void sectionAt(int line){if(section!=line){events={};trail={};running={};traffic={};section=line;}}
     Seed observe(const FlightRow& r){
         sectionAt(r.line);
-        traffic.observe(r.utc,r.speed*.1f,r.x,r.y);
+        traffic.observe(r.utc,r.speed*.1f,r.x,r.y,r.sigma);
         if(r.sigma==255 || r.line < -1 || r.line>=int(maps.lines.count())){trail.interrupt();return {};}
         auto tt=maps.table(r.line);if(!tt){trail.interrupt();return {};}
         int dir=0;float mps=r.speed<0?NAN:r.speed*.1f;

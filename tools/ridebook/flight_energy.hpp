@@ -62,6 +62,20 @@ constexpr MotionNoise memoryTrial(float speed,float pace,float clearance=1,float
     n.memory={speed,pace};n.clearanceScale=clearance;n.fraction=noise;
     return n;
 }
+constexpr MotionNoise responseTrial(float speed,float scatter,float error,float stand,
+                                   float duration=1,float rfSlow=1,float slowMemory=1,float slowScatter=1){
+    auto n=memoryTrial(speed,120,1,scatter);
+    auto& r=n.response;r.mapError=error;r.standWeight=stand;r.standScale=duration;
+    r.speedMemory={slowMemory,1,10};r.scatter={slowScatter,1,10};
+    r.reception={rfSlow,1,5};
+    return n;
+}
+constexpr MotionNoise clockTrial(float drift,float scale){
+    MotionNoise n;
+    n.clock.drift=drift;n.clock.platform*=scale;n.clock.event*=scale;
+    n.clock.runningFraction*=scale;n.clock.minimum*=scale;n.clock.maximum*=scale;
+    return n;
+}
 inline constexpr Trial trials[]={
     {"default",{},{}},
     {"gps_half",{},{},Sheet::Mapped,.5f},{"gps_double",{},{},Sheet::Mapped,2},
@@ -82,7 +96,27 @@ inline constexpr Trial trials[]={
     {"speed_60s_motion_27",memoryTrial(60,120,1,.27f),{}},
     {"elapsed_stand",{},{},Sheet::Mapped,1,true,false,Meetings::Off,Trial::Continuous},
     {"cluster_stand",{},{},Sheet::Mapped,1,true,false,Meetings::Off,Trial::Cluster},
-    {"speed_60s_motion_27_stand",memoryTrial(60,120,1,.27f),{},Sheet::Mapped,1,true,false,Meetings::Off,Trial::Cluster}
+    {"speed_60s_motion_27_stand",memoryTrial(60,120,1,.27f),{},Sheet::Mapped,1,true,false,Meetings::Off,Trial::Cluster},
+    {"local_sheet",responseTrial(30,.18f,.01f,0),{}},
+    {"stand_filter",responseTrial(30,.18f,0,1),{}},
+    {"rf_response",responseTrial(30,.18f,0,0,1,.25f),{}},
+    {"joint_motion",responseTrial(60,.27f,.01f,1),{}},
+    {"joint_radio",responseTrial(60,.27f,.01f,1,1,.25f),{}},
+    {"joint_short_hold",responseTrial(60,.27f,.01f,1,.5f),{}},
+    {"joint_long_hold",responseTrial(60,.27f,.01f,1,2),{}},
+    {"joint_tight",responseTrial(60,.18f,.01f,1),{}},
+    {"joint_wide",responseTrial(60,.36f,.01f,1),{}},
+    {"joint_fast_reset",responseTrial(30,.27f,.01f,1),{}},
+    {"joint_slow_reset",responseTrial(90,.27f,.01f,1),{}},
+    {"joint_selective",responseTrial(60,.27f,.01f,1,1,.25f,1.5f,1.5f),{}},
+    {"joint_no_map_error",responseTrial(60,.27f,0,1),{}},
+    {"joint_no_hold",responseTrial(60,.27f,.01f,0),{}},
+    {"drift_quarter",clockTrial(.25f,1),{}},{"drift_four",clockTrial(4,1),{}},
+    {"clock_half",clockTrial(1,.5f),{}},{"clock_double",clockTrial(1,2),{}},
+    {"joint_adaptive",responseTrial(90,.36f,.01f,1,1,1,1.f/1.5f,.75f),{}},
+    {"joint_wide_slow",fieldMotion(),{}},
+    {"joint_wide_no_hold",responseTrial(90,.36f,.01f,0),{}},
+    {"joint_wide_no_map_error",responseTrial(90,.36f,0,1),{}}
 };
 struct EnergyReturn {
     unsigned ms=0,reports=0;

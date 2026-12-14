@@ -62,7 +62,20 @@ struct MotionNoise {
     SpeedMemory memory{};
     float clearanceScale=1;
     float observedStand=0;
+    MotionResponse response{};
+    ClockNoise clock{};
 };
+// Use the very same configuration on the card and in the paired replay.
+// Only a measured anchor gets the wider running process. Keep the prior
+// for a station-only start until we have observations for that case.
+constexpr MotionNoise fieldMotion(){
+    MotionNoise n;
+    n.memory={90,120};
+    n.response.scatter={2,2,10};
+    n.response.mapError=.01f;
+    n.response.standWeight=1;
+    return n;
+}
 // One conditional distribution per dated train and departure phase.
 // The motion coordinate z is shared across observations on a trajectory.
 // An RF update reweights the same cells that a map query projects.
@@ -73,10 +86,12 @@ class RailFusion {
         const MeetService* meets=nullptr;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
-        float releaseCov=0,overrun=0;
+        float releaseCov=0,overrun=0,stopMass=1,holdScale=1,holdShape=2;
+        float conflict=0,physicalLimit=INFINITY,drift=DelayState::Drift;
+        LegSpeed alternative{0,0,0};
         float spread(const TunnelAnchor& a,uint32_t age)const{
             float since=lag.at?float(a.fix.utc-lag.at):0;
-            return hypotf(clock.scale,sqrtf(DelayState::Drift*(since+age*.001f)));
+            return hypotf(clock.scale,sqrtf(drift*(since+age*.001f)));
         }
     };
     Mode modes[CoastKeys::Limit]{};
@@ -155,7 +170,7 @@ class RailFusion {
     }
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a,
                       const MotionNoise& noise,uint64_t tag){
-        Mode m;m.key=key;
+        Mode m;m.key=key;m.drift=noise.clock.drift;
         auto load=noise.meets;
         if(load && load->tag==tag && sameRun(load->key,key) && q.n>1 && load->legs==q.n-1)
             m.meets=load;
@@ -174,7 +189,7 @@ class RailFusion {
         if(auto fit=ride.coast.fit(key,a.fix.utc))m.lag=*fit;
         else{
             auto p=a.fix;p.mps=a.mps;p.spread=a.sigma;
-            m.lag.fit(q,ride.events,ride.trail,p,a.paceFrom,a.station);
+            m.lag.fit(q,ride.events,ride.trail,p,a.paceFrom,a.station,noise.clock);
         }
         m.pace=legPace(q,a);
         // A rail measurement now supplies position. Keep the rider's
@@ -183,20 +198,28 @@ class RailFusion {
         if(ride.fromCall() && sameRun(key,h.key) && h.delay.valid() && h.observed && h.observed<=a.fix.utc){
             if(boardingClock(m,q,ride,a))return m;
             m.lag.platform={};
-            float v=std::max(1.f,h.delay.variance())+DelayState::Drift*(a.fix.utc-h.observed);
+            float v=std::max(1.f,h.delay.variance())+m.drift*(a.fix.utc-h.observed);
             if(m.lag.at){
-                float prior=m.lag.variance+DelayState::Drift*(a.fix.utc-m.lag.at);
+                float prior=m.lag.variance+m.drift*(a.fix.utc-m.lag.at);
                 float gain=prior/(v+prior);
                 m.lag.seconds+=gain*(h.delay.mean()-m.lag.seconds);
                 m.lag.variance=prior*(1-gain);
             }else{m.lag.seconds=h.delay.mean();m.lag.variance=v;}
             m.lag.at=a.fix.utc;
         }
-        m.lag.integrate(&m.clock);
+        m.lag.integrate(&m.clock,noise.clock);
         m.departure=m.lag.departure;
         // A measured stand can outlast the planned dwell. Early
         // arrivals can wait for the public departure without disruption.
         m.overrun=noise.observedStand;
+        auto& response=noise.response;
+        auto& stand=ride.traffic.pause;
+        if(response.standWeight>0 && stand.last==a.fix.utc){
+            m.overrun=stand.seconds;
+            m.stopMass=std::min(1.f,stand.probability*response.standWeight);
+            m.holdScale=response.standScale;m.holdShape=response.standShape;
+        }
+        const float elapsedStand=m.overrun;
         bool open=!m.departure.held() && m.lag.platform.call<0 && a.mps>=0 && a.mps<18 && !a.station && !a.fix.stationOnly;
         for(unsigned i=0;i<q.n;++i){
             if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)open=false;
@@ -204,7 +227,7 @@ class RailFusion {
                 float late=float(int64_t(a.fix.utc)-departureRule(q,i).utc);
                 // Nearby stop references can overlap. Allow the longer
                 // planned dwell once, rather than adding the two dwells.
-                float excess=noise.observedStand-dwell(q,i);
+                float excess=elapsedStand-dwell(q,i);
                 m.overrun=std::max(0.f,std::min({m.overrun,excess,late}));
             }
             if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
@@ -212,7 +235,15 @@ class RailFusion {
                 m.leg=i-1;m.reference=q.profile(i-1);
                 // Keep the reachable window consistent with the first
                 // braking curve, even after the platform dwell ends.
-                m.entryLimit=q.flags(i)&2?limit:std::min(limit,sqrtf(2*LegSpeed::MaxBrake*fabsf(q.stop(i).chain-a.fix.chain)));
+                m.physicalLimit=q.flags(i)&2?LegSpeed::Top:sqrtf(2*LegSpeed::MaxBrake*fabsf(q.stop(i).chain-a.fix.chain));
+                m.entryLimit=std::min(limit,m.physicalLimit);
+                if(q.limits){
+                    m.conflict=response.conflict(a.mps,limit,a.speedVar);
+                    if(m.conflict>0){
+                        auto plain=q;plain.limits=nullptr;
+                        m.alternative=plain.profile(i-1);
+                    }
+                }
             }
         }
         if(m.leg>=0){
@@ -248,7 +279,8 @@ class RailFusion {
         SpeedMemory memory;
         Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise):memory(noise.memory){
             if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
-            float age=(now-a.at)*.001f,cruise=std::max(2.f,noise.fraction*m.cruise);
+            memory.speed=std::min(memory.pace,memory.speed*noise.response.speedMemory(a.mps));
+            float age=(now-a.at)*.001f,cruise=std::max(2.f,noise.fraction*noise.response.scatter(a.mps)*m.cruise);
             if(std::isfinite(m.pace))cruise=hypotf(cruise,.5f*fabsf(m.pace-m.cruise)*std::max(0.f,1-age/180));
             auto p=a.covariance(cruise).after(age,cruise,noise.seconds);
             float sigma=sqrtf(std::max(.01f,p.xx));
@@ -299,7 +331,10 @@ class RailFusion {
         int stop=m.lag.platform.call;
         bool waitHere=stop>=0 || m.departure.held()!=alternate;
         float rate=std::clamp(1+progress*move.rate,.02f,3.f),offset=waitHere?0:z*a.sigma;
-        float hold=remainingHold(m.overrun,z);
+        float hold=remainingHold(m.overrun,z,m.stopMass,m.holdScale,m.holdShape);
+        // Couple the less restrictive leg to the fast end of the ordered
+        // motion law. Portal and terrain updates can then change its mass.
+        bool plain=m.conflict>0 && MotionLaw::percentile(z)>1-m.conflict;
         Forecast f;
         if(stop>=0){
             if(hold>0)lag=std::max(lag,float(a.fix.utc-q.dep(stop))+hold);
@@ -315,12 +350,12 @@ class RailFusion {
             bool open=m.traffic.slow>0 && !waitHere;
             auto phase=open?m.traffic.phase(z):TrafficPhase{};
             if(hold>phase.seconds)phase={hold,true};
-            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,&m.reference,m.target,phase,move.memory);
+            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,plain?&m.alternative:&m.reference,plain?NAN:m.target,phase,move.memory);
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
             if(first==a.fix.chain)first-=f.dir*a.extent;
-            if(!f.platform)f.chain=a.reachable(now,f.dir,waitHere,m.entryLimit).limit(f.chain);
+            if(!f.platform)f.chain=a.reachable(now,f.dir,waitHere,plain?m.physicalLimit:m.entryLimit).limit(f.chain);
             f.chain=std::clamp(f.chain,std::min(first,last),std::max(first,last));
         }
         return f;
@@ -328,9 +363,11 @@ class RailFusion {
     static void conditionPhase(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
                                RunTiming& state,const RadioSample& e,const RailPortals& map,int line,MotionNoise noise){
         Motion move(m,a,e.at,noise);
+        auto report=e;
+        if(a.fix.utc)report.weight*=noise.response.rf(a.mps,(e.at-a.at)*.001f);
         float keep=state.observed && e.memory>0?expf(-.001f*float(e.at-state.lastRf)/e.memory):0;
         state.condition([&](unsigned other){
-            return PortalFactor::update(state.law[other],state.reception[other],keep,e,map,line,[&](float z){
+            return PortalFactor::update(state.law[other],state.reception[other],keep,report,map,line,[&](float z){
                 return trajectory(q,m,hint,a,e.at,other,z,move);
             });
         });

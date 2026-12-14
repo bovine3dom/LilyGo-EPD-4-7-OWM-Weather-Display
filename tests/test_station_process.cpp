@@ -40,6 +40,38 @@ void stands(){
     assert(fabsf(remainingHold(99,0)-100*(sqrtf(2)-1))<.001f);
     assert(remainingHold(99,-1)>remainingHold(99,0) && remainingHold(99,1)<remainingHold(99,0));
 }
+void responses(){
+    StandFilter pause;
+    pause.observe(zero,0,0,0,5);
+    float start=pause.probability;
+    for(unsigned t=1;t<=90;++t)pause.observe(zero+t,0,0,0,5);
+    assert(pause.probability>start && pause.probability>.98f && pause.seconds>85);
+    auto old=pause;
+    pause.observe(zero+4,30,5000,0,5);
+    pause.observe(zero+91,NAN,5000,0,5);
+    assert(pause.last==old.last && pause.probability==old.probability);
+    for(float x:{29.9f,30.1f}){
+        auto copy=pause;copy.observe(zero+150,0,x,0,5);
+        assert(copy.probability>.95f && copy.seconds>140);
+    }
+    pause.observe(zero+100,25,200,0,5);
+    assert(pause.probability<.01f);
+    old.observe(zero+86400,0,1,1,5);
+    assert(old.seconds<1 && old.probability<start+.01f);
+    assert(!remainingHold(99,0,.2f) && remainingHold(99,-1,.2f)>0);
+    auto r=fieldMotion().response;
+    assert(r.conflict(20,25,1)<.02f && r.conflict(37,25,1)>.99f);
+    assert(r.conflict(37,25,1)>r.conflict(37,25,100));
+    r.reception={.2f,1,5};
+    assert(r.rf(0,0)<r.rf(5,0) && r.rf(5,0)<r.rf(35,0));
+    assert(r.rf(0,500)>.99f);
+    ClockNoise clock;
+    DelayState slow,fast;
+    slow.observation(zero,0,20);fast=slow;
+    clock.drift=.25f;slow.observation(zero+600,60,20,false,0,clock);
+    clock.drift=4;fast.observation(zero+600,60,20,false,0,clock);
+    assert(slow.seconds<fast.seconds && slow.variance<fast.variance);
+}
 void test(int dir){
     Timetable tt;
     DatedCall stops[]={{zero,zero,0,"A"},{zero+3600,zero+3720,0,"B"},{zero+4020,zero+4020,0,"C"}};
@@ -65,6 +97,11 @@ void test(int dir){
         assert(free.valid() && waiting.valid() && !free.estimate.point.platform);
         assert(waiting.estimate.point.platform && waiting.density->atom(x)>.5f && waiting.density->atom(x)<1);
         assert(!held.at(tt,s,fix,tick+260000).point.platform);
+        for(unsigned t=3600;t<=4200;t+=10)s.traffic.observe(zero+t,0,x,0,6);
+        RailFusion live(fieldMotion());
+        auto learned=live.query(tt,s,fix,now);
+        assert(learned.valid() && learned.estimate.point.platform);
+        assert(learned.density->atom(x)>.5f && learned.density->atom(x)<1);
         assert(!s.events.n && !s.meter.visit_count);
     }
     auto ride=pin(zero-1800,Relation::Here,DelayBand::choose(0));
@@ -135,4 +172,4 @@ void test(int dir){
     }
 }
 }
-int main(){dwell();stands();test(1);test(-1);}
+int main(){dwell();stands();responses();test(1);test(-1);}

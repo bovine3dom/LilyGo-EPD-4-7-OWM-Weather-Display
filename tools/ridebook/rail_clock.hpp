@@ -2,6 +2,7 @@
 #pragma once
 #include "rail_belief.hpp"
 #include "rail_kinematics.hpp"
+#include "rail_evidence.hpp"
 
 namespace ridebook {
 // Quantile transport. Positive z points forward along the line, so the
@@ -33,20 +34,20 @@ struct DelayState {
     uint32_t at=0;
     PlatformClock platform;
     DepartureBelief departure;
-    static constexpr float Drift=1.f; // s² of delay per second
-    void observation(uint32_t t,float z,float noise,bool interval=false,float hi=0){
+    static constexpr float Drift=ClockNoise{}.drift;
+    void observation(uint32_t t,float z,float noise,bool interval=false,float hi=0,const ClockNoise& settings={}){
         if(!t || (at && t<=at))return;
         platform={};
         if(interval)z=std::clamp(at?seconds:0.f,z,hi);
         if(!at){
             seconds=z;variance=noise*noise;at=t;return;
         }
-        float pred=variance+Drift*(t-at),err=z-seconds;
-        float narrow=pred+noise*noise,wide=narrow+600.f*600.f;
-        // A 2% broad error channel allows an isolated bad interpolation.
+        float pred=variance+settings.drift*(t-at),err=z-seconds;
+        float narrow=pred+noise*noise,wide=narrow+settings.outlierSeconds*settings.outlierSeconds;
+        // A broad error channel allows an isolated bad interpolation.
         // Integrate over those two cases before reducing to one Gaussian.
         auto likelihood=[&](float v){return expf(-.5f*err*err/v)/sqrtf(v);};
-        float a=.98f*likelihood(narrow),b=.02f*likelihood(wide);
+        float a=(1-settings.outlier)*likelihood(narrow),b=settings.outlier*likelihood(wide);
         float evidence=std::max(1.e-30f,a+b);
         // Compare with a common reference density of 1/(60 sqrt(2 pi)).
         logEvidence+=logf(60*evidence);
@@ -56,11 +57,11 @@ struct DelayState {
         variance=pred*(1-k)+p*(1-p)*between*between;
         at=t;
     }
-    void position(const RunPlan& q,Position p){
+    void position(const RunPlan& q,Position p,const ClockNoise& settings={}){
         auto x=q.at(p);
         if(x.phase==Phase::Between){
-            float noise=std::clamp(.10f*(x.upper-x.lower),25.f,180.f);
-            observation(p.utc,float(x.seconds),hypotf(noise,x.radius));
+            float noise=std::clamp(settings.runningFraction*(x.upper-x.lower),settings.minimum,settings.maximum);
+            observation(p.utc,float(x.seconds),hypotf(noise,x.radius),false,0,settings);
         }else if(x.phase==Phase::Platform){
             for(unsigned j=0;j<q.n;++j)if(q.stop(j).id==x.toward && !(q.flags(j)&1)){
                 if(!at){
@@ -68,33 +69,33 @@ struct DelayState {
                     if(platform.call>=0){
                         seconds=platform.delay(.5f);
                         float spread=(platform.delay(.75f)-platform.delay(.25f))/1.349f;
-                        variance=std::max(144.f,spread*spread);at=p.utc;
+                        variance=std::max(settings.event*settings.event,spread*spread);at=p.utc;
                         break;
                     }
                 }
-                observation(p.utc,float(int64_t(p.utc)-q.dep(j)),35,true,float(int64_t(p.utc)-q.arr(j)));
+                observation(p.utc,float(int64_t(p.utc)-q.dep(j)),settings.platform,true,float(int64_t(p.utc)-q.arr(j)),settings);
                 break;
             }
         }
     }
     // Replay the retained observations in timestamp order. A timed visit
     // takes priority over a position from the same receiver epoch.
-    void fit(const RunPlan& q,const Evidence& events,const Trail& trail,Position last,Position previous={},uint32_t station=0){
+    void fit(const RunPlan& q,const Evidence& events,const Trail& trail,Position last,Position previous={},uint32_t station=0,const ClockNoise& settings={}){
         *this={};unsigned i=0,j=0;
         while(i<events.n || j<trail.n){
             if(i<events.n && (j==trail.n || events.items[i].utc<=trail.points[j].utc)){
                 auto e=events.items[i++];int k=q.eventCall(e);
                 if(k>=0 && (!last.utc || e.utc<=last.utc)){
                     auto clock=e.departure?q.dep(k):q.arr(k);
-                    observation(e.utc,float(int64_t(e.utc)-clock),12);
+                    observation(e.utc,float(int64_t(e.utc)-clock),settings.event,false,0,settings);
                 }
             }else{
                 auto p=trail.points[j++];
-                if(!last.utc || p.utc<last.utc)position(q,p);
+                if(!last.utc || p.utc<last.utc)position(q,p,settings);
             }
         }
         if(last.utc){
-            position(q,last);
+            position(q,last,settings);
             // A fix far beyond a platform before departure is evidence
             // against this train, as well as against its waiting phase.
             if(!previous.utc)previous=paceOrigin(trail,last);
@@ -108,7 +109,7 @@ struct DelayState {
     // this same total to obtain the conditional distribution of delay.
     // The timetable scan only needs the integral. The retained trains
     // also use the inverse CDF for the trajectories and the map.
-    float integrate(DelayProfile* profile=nullptr)const{
+    float integrate(DelayProfile* profile=nullptr,const ClockNoise& settings={})const{
         using M=MotionLaw;
         if(!at || platform.call>=0){
             if(profile){
@@ -125,7 +126,7 @@ struct DelayState {
             float b=seconds-sigma*M::z(i);
             float prior=SchedulePrior::overlap(.5f*(a+b),.5f*(a-b));
             // Broad disruption channel. A measured train can run over an hour late.
-            law.cdf[i]=law.cdf[i-1]+(M::normal(i)-M::normal(i-1))*std::max(.0001f,prior);
+            law.cdf[i]=law.cdf[i-1]+(M::normal(i)-M::normal(i-1))*std::max(settings.disruption,prior);
             a=b;
         }
         float total=law.cdf[M::Cells];
