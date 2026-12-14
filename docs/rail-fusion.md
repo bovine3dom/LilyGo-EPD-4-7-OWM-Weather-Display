@@ -107,7 +107,9 @@ This keeps a straight track with many map vertices equivalent to a single straig
 The badge adds the remaining local graph components on the same continuous railway. It traces up to eight links from each origin and stops at switches.
 The marker uses the median of the combined components on the selected railway.
 Parallel tracks have separate rows with a common scale. The badge projects each local track origin onto the marker heading.
-It then measures distance along that track. For two scheduled routes, the centre tick marks the same fraction of the leg between calls.
+It then measures distance along that track. The brackets identify the chart row.
+For local tracks, `L` and `R` show the lateral offset to the left or right of the marker heading.
+For two scheduled routes, the centre tick marks the same fraction of the leg between calls.
 At a station, the profile shows the total stop probability along the route. The map divides this probability between the possible platform tracks.
 
 The badge shows the band on first use. Tap **Hide probability band on map** or **Show probability band on map**. The badge saves the choice with the brightness setting. Both views read the [same cumulative distribution](../tools/ridebook/rail_density.hpp) as the marker. Each column of the profile shows the probability in its distance interval. The map uses the probability in one pixel of travel. The profile height and band width use the square root of the probability in each interval. This keeps small alternatives visible. The table gives the original percentages. A [one-sided approach](../examples/field-atlas/switzerland/density-stop.png) stays visible beside the short bar at the stop. The marker uses the median along the railway. At a tie it uses the lower supported distance. The [two-peak example](../examples/field-atlas/switzerland/density-map.png) uses synthetic positions near Murg.

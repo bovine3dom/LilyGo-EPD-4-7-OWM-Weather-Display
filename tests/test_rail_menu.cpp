@@ -218,7 +218,10 @@ static void pickerRoutes(Checked& c,const std::string& folder,const char* travel
             for(int j=-59;j<=59;++j)for(int k=0;k<2;++k)total+=info.column(k,j,info.span()/59);
             assert(fabsf(total-1)<.00001f);
             drawEvidence(c,info,trip,line,0,0,true,0,0,0);
-            assert(c.says("+24 m") && c.says("Marker"));c.save(folder,"position-tracks");
+            assert(c.says("+24 m") && c.says("4 m L") && c.says("Marker"));c.save(folder,"position-tracks");
+            info.density.paths[0].mass=.9996f;info.density.paths[1].mass=.0003f;info.density.paths[2].mass=.0001f;
+            drawEvidence(c,info,trip,line,0,0,true,0,9,-1);
+            assert(c.says(">99.9%  [1] GPS") && c.says(" <0.1%  [2] GPS"));
             // Split the point at the stop once per route, after summing phases.
             law.clear();law.add({},7,0,.4f,true);law.add({},7,0,.35f,true);law.add({},7,0,.25f,true);
             assert(info.profiles.mass(law,0,7,7,true)==.75f && info.profiles.mass(law,1,7,7,true)==.25f);

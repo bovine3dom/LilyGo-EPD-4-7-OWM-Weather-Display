@@ -14,6 +14,7 @@ struct PositionEvidence {
     struct Axis {
         float zero=0;
         int dir=1;
+        float left=NAN;
         float offset(float chain)const{return (chain-zero)*dir;}
     } axis[field::BeamSize];
     int dir=1;
@@ -41,11 +42,12 @@ struct PositionEvidence {
             // the marker heading, then measure travel along that railway.
             centre=std::isfinite(axes->graphCentre)?axes->graphCentre:d.paths[0].chain;dir=1;
             auto main=axes->at(0,centre);
-            axis[0]={centre,1};
+            axis[0]={centre,1,0};
             for(unsigned k=1;k<profiles.count;++k){
                 auto pose=axes->at(profiles.first[k],0);
                 int sign=field::dot(main.d,pose.d)<0?-1:1;
-                axis[k]={-sign*field::dot(pose.p-main.p,main.d),sign};
+                auto delta=pose.p-main.p;
+                axis[k]={-sign*field::dot(delta,main.d),sign,main.d.x*delta.y-main.d.y*delta.x};
             }
         }else{
             // The marker is the conditional median on the preferred route.
@@ -128,11 +130,23 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         for(unsigned j=first;j<d.n && j<first+4;++j){
             auto& p=d.paths[j];int y=326+36*int(j-first);
             unsigned lane=s.profiles.lane(j);
-            if(lanes>1)ink.line(y,24,"%5.1f%%  %u  %.10s",100*p.mass/d.total,lane+1,label(p.key));
-            else ink.line(y,24,"%5.1f%%  %.13s",100*p.mass/d.total,label(p.key));
+            float pct=100*p.mass/d.total;
+            char weight[12];std::snprintf(weight,sizeof(weight),"%.1f%%",pct);
+            const char* share=pct>0 && pct<.1f?"<0.1%":pct>99.9f && d.n>1?">99.9%":weight;
+            if(lanes>1)ink.line(y,24,"%6s  [%u] %.9s",share,lane+1,label(p.key));
+            else ink.line(y,24,"%6s  %.13s",share,label(p.key));
             char phase[12];int stop=std::clamp(int(lroundf(100*p.atStop)),0,100);
-            std::snprintf(phase,sizeof(phase),"%d%% stop",stop);
-            c.text(296,y,24,!stop?"run":stop==100?"stop":phase);
+            if(std::isfinite(s.axis[lane].left)){
+                // Local track hypotheses have no timetable dwell state.
+                float left=s.axis[lane].left;
+                if(fabsf(left)>=.5f){
+                    std::snprintf(phase,sizeof(phase),"%.0f m %c",fabsf(left),left>0?'L':'R');
+                    c.text(296,y,24,phase);
+                }
+            }else{
+                std::snprintf(phase,sizeof(phase),"%d%% stop",stop);
+                c.text(296,y,24,!stop?"run":stop==100?"stop":phase);
+            }
             char dx[20];std::snprintf(dx,sizeof(dx),"%+.0f m",s.axis[lane].offset(p.chain));
             c.text(508-12*int(strlen(dx)),y,24,dx);
         }
@@ -143,7 +157,10 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         c.text(32,380,16,"Choose a service in Matching trains > From / To.");
     }
     c.box(32,476,476,1);
-    ink.line(490,16,"RECEIVER   /   %d used, %d in view   /   samples: %u",used,view,recent);
+    if(used>=0 && view>=0)ink.line(490,16,"RECEIVER   /   %d used, %d in view   /   samples: %u",used,view,recent);
+    else if(used>=0)ink.line(490,16,"RECEIVER   /   %d used   /   samples: %u",used,recent);
+    else if(view>=0)ink.line(490,16,"RECEIVER   /   %d in view   /   samples: %u",view,recent);
+    else ink.line(490,16,"RECEIVER   /   samples: %u",recent);
     if(a.fix.utc){
         if(!d.n)ink.line(518,24,"Last fix %lu s ago",(unsigned long)((now-a.at)/1000));
         else ink.line(518,24,"%+.0f m at fix   %lu s ago",(a.measured()-s.centre)*s.dir,(unsigned long)((now-a.at)/1000));
