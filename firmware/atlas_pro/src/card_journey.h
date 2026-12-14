@@ -151,12 +151,14 @@ public:
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
     void reset(){
-        attempted=0;radio={};edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
+        attempted=0;courseOnly=false;moving.reset();
+        radio={};edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
             // Run ordinals belong to one file. Keep measured stops and look them up again.
-            attempted=0;memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
+            attempted=0;courseOnly=false;moving.reset();
+            memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
             if(manual){staging.table=UINT32_MAX;refreshOnClear=true;}
             else{choice={};more=ride.size()!=0;}
             publish();

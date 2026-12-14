@@ -16,9 +16,11 @@ class MovingSearch {
     struct Arc {uint32_t first,count,post,n,length;};
     struct Event {uint32_t departure,arrival,run;uint16_t seq,mask;};
     static_assert(sizeof(Point)==8 && sizeof(Arc)==20 && sizeof(Event)==16);
-    struct Candidate {sd::Match match;unsigned source;};
+    struct Candidate {sd::Match match;unsigned source;float radius,weight;};
     Candidate list[Capacity],published[Capacity];
     unsigned n=0,kept=0;
+    uint32_t query=0,previous=0;
+    float repeat=0;
     static int bin(int x){return x<0?-1-((-x-1)/Step):x/Step;}
     static constexpr float North=1.1132f;
     static float east(int lat){return North*cosf(lat*(3.14159265f/18000000.f));}
@@ -31,8 +33,20 @@ class MovingSearch {
         return sd::ranksBefore(a.match,b.match) ||
             (!sd::ranksBefore(b.match,a.match) && a.source<b.source);
     }
-    void offer(unsigned source,sd::Hit h,float likelihood){
-        Candidate c{{h,int32_t(lroundf(-600*logf(std::max(1e-12f,likelihood)))),false},source};
+    void offer(unsigned source,sd::Hit h,float radius,float quality,float support){
+        // Mix a new service with a continuation of the same dated run.
+        // On the continuation, replace the timetable prior by the
+        // predicted change in delay. Apply the current location only once.
+        if(repeat>0)for(unsigned j=0;j<kept;++j){
+            auto& old=published[j];
+            if(source==old.source && sd::same(old.match.at.key,h.key)){
+                support+=repeat*old.weight*timing.continuation(previous,old.match.at.delta,
+                    old.radius,query,h.delta,radius,old.match.at.seq==h.seq);
+                break;
+            }
+        }
+        float weight=quality*support;
+        Candidate c{{h,int32_t(lroundf(-600*logf(std::max(1e-12f,weight)))),false},source,radius,weight};
         // Alternate curves, loops and a cell boundary can name the same
         // run more than once. Keep the best explanation of this passage.
         for(unsigned j=0;j<n;++j)if(source==list[j].source && sd::same(list[j].match.at.key,h.key)){
@@ -79,10 +93,11 @@ class MovingSearch {
                 if(int(e.arrival)<t-late)continue;
                 auto span=e.arrival-e.departure;
                 int delta=t-int(e.departure)-int(lroundf(span*fraction));
-                float support=timing.likelihood(delta,span,fraction);
+                float radius=timing.radius(span,fraction);
+                float support=timing.likelihood(delta,radius);
                 if(!(support>0))continue;
                 bool yes;if(!card.scheduled(lookup,day,e.mask,yes))return false;
-                if(yes)offer(source,{{e.run,d},delta,e.seq,card.basis(d)},quality*support);
+                if(yes)offer(source,{{e.run,d},delta,e.seq,card.basis(d)},radius,quality,support);
             }
         }
         return true;
@@ -144,26 +159,8 @@ public:
     static float directionLikelihood(float cosine,float concentration){
         return expf(concentration*(std::clamp(cosine,-1.f,1.f)-1));
     }
-    // The index interpolates time along each leg. Uncertainty grows in
-    // the middle of a long leg and shrinks again near the scheduled calls.
-    // Use the disruption channel from the service clock, with a decaying tail.
-    struct PassageNoise {
-        ridebook::ClockNoise clock;
-        float minimumSeconds=30,midpointFraction=.15f;
-        float likelihood(float delta,float span,float fraction)const{
-            float scale=2*sqrtf(std::max(0.f,fraction*(1-fraction)));
-            float radius=std::max(minimumSeconds,midpointFraction*span*scale);
-            float normal=Prior::overlap(delta,radius);
-            if(delta<0 || !(clock.outlierSeconds>0))return normal;
-            float beyond=std::max(0.f,delta-Prior::Late);
-            return std::max(normal,clock.disruption*expf(-beyond/clock.outlierSeconds));
-        }
-        // Cover 99% of the exponential excess-delay component for discovery.
-        int latest()const{
-            return Prior::Late+(clock.disruption>0 && clock.outlierSeconds>0?
-                int(ceilf(logf(100.f)*clock.outlierSeconds)):0);
-        }
-    } timing;
+    ridebook::PassageNoise timing;
+    void reset(){previous=kept=n=0;}
     static bool directed(const sd::ReceiverEpoch& b){
         float magnitude=hypotf(b.courseEast,b.courseNorth);
         return valid(b) && std::isfinite(magnitude) && magnitude>0;
@@ -185,6 +182,10 @@ public:
         motion=motion*(1/field::norm(motion));
         float concentration=noise.bearing(b.kmh/3.6f);
         // Publish the top keys only after a complete scan of all tables.
+        query=b.utc;
+        // A new draw gives each of the previous keys equal prior mass.
+        // Compare the continuation with that draw, in the same units.
+        repeat=previous && query>previous?kept*timing.repeatOdds(query-previous):0;
         late=timing.latest();
         unsigned budget=AtlasCache::PayloadBlocks;
         for(unsigned k=0;k<RideRefs::Tables;++k)if(f.refs->motion[k].bytes){
@@ -205,7 +206,13 @@ public:
             if(!lookup.board(c.source,c.match.at,row))return false;
             row.match=c.match;row.moving=true;
         }
-        if(fresh){kept=n;std::copy_n(list,n,published);}
+        if(fresh){
+            // Commit history together with the page. A failed transfer
+            // or a request for more rows supplies no new measurement.
+            previous=query;kept=n;std::copy_n(list,n,published);
+            float total=0;for(unsigned i=0;i<n;++i)total+=published[i].weight;
+            if(total>0)for(unsigned i=0;i<n;++i)published[i].weight/=total;
+        }
         return true;
     }
 };

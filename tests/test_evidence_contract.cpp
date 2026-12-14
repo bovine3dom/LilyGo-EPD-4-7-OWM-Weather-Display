@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Exercise the live observation laws without a timetable, SD image or GPS log.
 #include "../tools/ridebook/position_factor.hpp"
+#include "../tools/ridebook/rail_clock.hpp"
 #include "../tools/ridebook/portal_factor.hpp"
 #include "../tools/ridebook/phone_orbits.hpp"
 #include <cassert>
@@ -119,7 +120,28 @@ static void tuning(){
     assert(ranges.weight(2)<raw && raw<ranges.weight(20));
     ranges.power=0;assert(ranges.weight(-1)==0);
 }
+static void passages(){
+    PassageNoise timing;
+    float shortLeg=timing.radius(300,.5f),longLeg=timing.radius(5400,.5f);
+    assert(timing.likelihood(-800,longLeg)>0 && timing.likelihood(-800,shortLeg)==0);
+    float late=timing.likelihood(3660,30);
+    assert(late>0 && late<timing.likelihood(3600,30) && late>timing.likelihood(5400,30));
+    assert(!timing.repeatOdds(0) && timing.repeatOdds(5)<timing.repeatOdds(600));
+    assert(timing.repeatOdds(600)>timing.repeatOdds(86400));
+    auto continuing=[&](float delay){return timing.continuation(100,3650,30,700,delay,30,false);};
+    assert(continuing(3650)>continuing(3670) && continuing(3670)>continuing(4250));
+    // A small fresh prior can recover after a contradictory observation.
+    float odds=2*timing.repeatOdds(600);
+    float onTime=timing.likelihood(0,30);
+    assert(late<onTime && late+odds*.1f*continuing(3660)>onTime);
+    assert(continuing(0)>0 && onTime>odds*continuing(0));
+    // Two nearby points on one long leg share the same interpolation error.
+    auto same=[&](bool shared){return timing.continuation(100,200,longLeg,700,200,longLeg,shared);};
+    assert(same(true)>same(false));
+    timing.change=1;assert(timing.repeatOdds(600)==0);
+    timing.clock.disruption=0;assert(timing.likelihood(3660,30)==0);
+}
 int main(){
-    recovery();weak();product();tuning();
+    recovery();weak();product();tuning();passages();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }

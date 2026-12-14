@@ -17,6 +17,7 @@
 #include <cassert>
 #include <ctime>
 #include <fstream>
+#include <iostream>
 #include <vector>
 using namespace badge;
 using namespace badge::card;
@@ -1141,6 +1142,7 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
     phone::Reply previous;
     unsigned changes=0,frames=0,positions=0,delayed=0,transfers=0,blackouts=0;
     int offset=60;
+    unsigned coldLeads=0,trackedLeads=0;
     for(const auto& row:tickets){
         const int64_t start=row.pick.observed;
         journey.reset();journey.bind(atlas.timetableId());history.resetTrip(tick(start));
@@ -1153,7 +1155,9 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
         atlas.beginFrame();assert(journey.fromStation(atlas.rideFiles(),row.pick,start*1000,tick(start)));end();
         auto& path=journey.passage;assert(path.ready());
         auto key=journey.pinned();auto plan=path.branch(0).plan();
-        unsigned search=0,found=0,first=0;
+        unsigned search=0,found=0,first=0,continued=0,leader=0;
+        static CardJourney tracked;
+        tracked.reset();
         auto geo=[&](int64_t at,bool cached){
             unsigned i=0;
             while(i+1<plan.n && at>=plan.arr(i+1))++i;
@@ -1174,7 +1178,7 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
         unsigned checked=0,listed=0,empty=0;
         for(int64_t at=start+60;at<row.arr;at+=60){
             auto fix=geo(at,false);if(!MovingSearch::directed(fix))continue;
-            ++checked;
+            ++checked;index.reset();
             atlas.beginFrame();auto files=atlas.rideFiles();
             assert(lookup.begin(files));
             TrainPage page;
@@ -1208,8 +1212,14 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
                     trial.reset();trial.add(fix);++search;
                     atlas.beginFrame();trial.tick(fix.ms,atlas.rideFiles());end();
                     assert(!trial.manual && !trial.visits() && !trial.stops.n);
+                    if(trial.page.n && !strcmp(trial.page.trains[0].label,row.train))++first;
                     for(unsigned j=0;j<trial.page.n;++j)
-                        if(ridebook::sameRun(trial.page.trains[j].key(),key)){++found;first+=!j;}
+                        if(ridebook::sameRun(trial.page.trains[j].key(),key))++found;
+                    // Give a second reader the sequence, with the same gaps.
+                    tracked.add(fix);atlas.beginFrame();tracked.tick(fix.ms,atlas.rideFiles());end();
+                    assert(!tracked.manual && !tracked.visits() && tracked.page.n && !tracked.error);
+                    continued+=!strcmp(tracked.page.trains[0].label,row.train);
+                    leader+=!strcmp(tracked.choice.label,row.train);
                 }
             }
         };
@@ -1231,11 +1241,14 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
             ++frames;
         }
         assert(positions>here && (!search || found));
+        coldLeads+=first;trackedLeads+=continued;
+        printf("Continuity %s: first service %u, displayed %u of %u\n",row.train,continued,leader,search);
         printf("Transfer %s: %u phone positions, %d min offset, %u offset changes, first/top page/trials %u/%u/%u\n",
                row.train,positions-here,offset,changes,first,found,search);
     }
     printf("Transfers: %u resets, %u frames, %u late fixes, %u gap frames\n",transfers,frames,delayed,blackouts);
     assert(transfers==3 && blackouts && delayed && offset==0 && changes==1);
+    assert(trackedLeads>=coldLeads);
     journey.reset();
 }
 static void boardingWithoutFix(){
@@ -1545,14 +1558,6 @@ static void movingStart(const std::vector<sd::ReceiverEpoch>& fixes,const CardTr
     assert(!MovingSearch::directed(last));
     assert(MovingSearch::directionLikelihood(-1,3)>0 && MovingSearch::directionLikelihood(-1,0)==1);
     assert(MovingSearch::directionLikelihood(.5f,3)>MovingSearch::directionLikelihood(-.5f,3));
-    // Timing along a long express leg has more uncertainty than a short local leg.
-    using Timing=MovingSearch::PassageNoise;
-    Timing timing;
-    assert(timing.likelihood(-800,5400,.5f)>0 && timing.likelihood(-800,300,.5f)==0);
-    float late=timing.likelihood(3660,120,.5f);
-    assert(late>0 && late<timing.likelihood(3600,120,.5f) && late>timing.likelihood(5400,120,.5f));
-    timing.clock.disruption=0;
-    assert(timing.likelihood(3660,120,.5f)==0);
     unsigned reads=atlas.readBytes;
     for(unsigned j=begin;j<begin+36 && !rolling.page.n;++j){
         last=fixes[j];rolling.add(last);
@@ -1870,6 +1875,55 @@ static void positionEvidence(){
     d.partial=true;
     assert(!f.evaluate(d,k,[](float){return 1.f;}));
 }
+// Compare independent searches with the same observations in measurement
+// order. Only the scorer knows the public service label. Count the first
+// occurrence, including when a second table describes the same train.
+static int recordedSearches(const char* label){
+    std::vector<sd::ReceiverEpoch> samples;
+    int64_t stamp;int lat,lon;float kmh,accuracy,degrees;
+    while(std::cin>>stamp>>lat>>lon>>kmh>>accuracy>>degrees){
+        if(!samples.empty() && stamp/30000<=samples.back().stamp()/30000)continue;
+        float angle=degrees*.017453293f;
+        sd::ReceiverEpoch r{lat,lon,stamp/1000,uint32_t(stamp),kmh,ridebook::PositionNoise::android(accuracy),
+                            true,uint16_t(stamp%1000),false,sinf(angle),cosf(angle)};
+        if(MovingSearch::directed(r))samples.push_back(r);
+    }
+    if(!std::cin.eof() || samples.empty()){
+        fputs("Check the input and the time range for moving fixes.\n",stderr);return 1;
+    }
+    atlas.beginFrame();assert(atlas.open(dem));end();
+    static MovingSearch index;
+    auto evaluate=[&](const char* name,int step,bool history){
+        unsigned n=0,first=0,pair=0,firstPage=0,listed=0,empty=0;
+        for(int shift=0;shift<std::max(1,step);shift+=30){
+            index.reset();int64_t next=samples.front().utc+shift;
+            for(const auto& r:samples){
+                if(r.utc<next)continue;
+                next=r.utc+step;++n;
+                if(!history)index.reset();
+                atlas.beginFrame();auto files=atlas.rideFiles();
+                assert(lookup.begin(files));
+                if(index.find(lookup,files,r,nullptr)){
+                    TrainPage page;unsigned at=0,rank=0;
+                    do{
+                        assert(index.page(lookup,at,page,!at));
+                        for(unsigned j=0;j<page.n && !rank;++j)
+                            if(!strcmp(page.trains[j].label,label))rank=at+j+1;
+                        at+=page.n;
+                    }while(!rank && page.more());
+                    if(rank){++listed;first+=rank==1;pair+=rank<=2;firstPage+=rank<=TrainPage::Limit;}
+                }else ++empty;
+                end();
+            }
+        }
+        printf("%s: %u searches, %u first, %u top two, %u first page, %u listed, %u empty\n",
+               name,n,first,pair,firstPage,listed,empty);
+    };
+    evaluate("Isolated moving fixes",0,false);
+    evaluate("Ten-minute samples, independent",600,false);
+    evaluate("Ten-minute samples, with history",600,true);
+    return 0;
+}
 int main(int argc,char** argv){
     positionEvidence();forecastCamera();
     RouteOdds odds;odds.start(.6f);
@@ -1882,9 +1936,10 @@ int main(int argc,char** argv){
     odds.observe(181,0,750,8);odds.observe(182,NAN,0,8);odds.observe(1200,12,16,8);
     assert(odds.primary()==w);
     odds.observe(1210,8,750,8);odds.observe(1216,6,750,8);assert(odds.primary()>.9f);
-    assert(argc==4 || argc==5);root=argv[1];output=argv[2];assert(book.beginUI());
+    assert(argc>=4 && argc<=6);root=argv[1];output=argv[2];assert(book.beginUI());
     std::vector<uint8_t> fast;
-    if(argc==5){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
+    if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
+    if(argc==6)return recordedSearches(argv[5]);
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();
 #ifdef H752_SD_FAST

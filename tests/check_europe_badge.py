@@ -3,6 +3,7 @@
 """Run the badge SD reader with only the UI and zone tree in flash."""
 from pathlib import Path
 import argparse
+from math import isfinite
 import os
 import subprocess
 import sys
@@ -13,7 +14,32 @@ APP = ROOT / 'firmware/atlas_pro'
 sys.path.insert(0, str(APP))
 
 
-def check(edition, tmp, cache=None, fast=None):
+def phone_samples(path, start, end):
+    """Send only measurements from the selected ride through the host pipe."""
+    sys.path.insert(0, str(ROOT / 'tools/ridebook'))
+    from phone_gnss import checkpoints
+    from utc_windows import instant
+    lo, hi = instant(start), instant(end)
+    if lo >= hi:
+        raise ValueError('The end time must follow the start time')
+    with Path(path).open('rb') as f:
+        for fix in checkpoints(f):
+            if not fix or fix['type'] != 'fix' or fix.get('mock'):
+                continue
+            t = fix['utcMs']
+            if not lo <= t < hi:
+                continue
+            speed, angle, radius = (fix.get(k) for k in ('speedMps', 'bearingDeg', 'accuracyM'))
+            if not all(x is not None and isfinite(x) for x in (speed, angle, radius)):
+                continue
+            if radius <= 0 or not 0 <= angle <= 360:
+                continue
+            fields = (t, round(fix['lat']*1e5), round(fix['lon']*1e5),
+                      round(speed*100)*.036, radius, round(angle/2)*2)
+            yield (' '.join(map(str, fields))+'\n').encode()
+
+
+def check(edition, tmp, cache=None, fast=None, journey=None):
     from compress_zones import build
     import make_ui
     from test_evidence_contract import check as check_evidence
@@ -34,8 +60,13 @@ def check(edition, tmp, cache=None, fast=None):
     env = os.environ.copy()
     if fast:
         env['LILY_TEST_FAST'] = str(fast.resolve())
-    subprocess.run([exe, edition.resolve(), tmp, tmp] + ([cache.resolve()] if cache else []),
-                   cwd=tmp, env=env, check=True)
+    command = [exe, edition.resolve(), tmp, tmp, cache.resolve() if cache else '']
+    payload = None
+    if journey:
+        path, label, start, end = journey
+        command.append(label)
+        payload = b''.join(phone_samples(path, start, end))
+    subprocess.run(command, cwd=tmp, env=env, check=True, input=payload)
 
 
 if __name__ == '__main__':
@@ -44,9 +75,13 @@ if __name__ == '__main__':
     parser.add_argument('--preview-dir', type=Path)
     parser.add_argument('--cache', type=Path)
     parser.add_argument('--fast', type=Path, help='Root of the optional FIELDATLAS/fast tree')
+    parser.add_argument('--journey', nargs=4, metavar=('LOG', 'TRAIN', 'START', 'END'),
+                        help='Score the moving shortlist on one Rail Sidecar recording in [START, END)')
     args = parser.parse_args()
+    if args.preview_dir and args.journey:
+        parser.error('Choose a map preview or a journey replay')
     with tempfile.TemporaryDirectory() as d:
-        check(args.edition, Path(d), args.cache, args.fast)
+        check(args.edition, Path(d), args.cache, args.fast, args.journey)
         if args.preview_dir:
             from PIL import Image
             args.preview_dir.mkdir(exist_ok=True, parents=True)

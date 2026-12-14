@@ -119,6 +119,28 @@ The search keeps the best 256 dated keys across all tables.
 A later curve can return a key to this set with a better score.
 The list count refers to retained keys. An incomplete read preserves the previous list.
 
+### Use the change in delay between fixes
+
+Each retained key has a weight, a passage delay and an interpolation radius.
+The next search compares two cases:
+
+1. The rider can be on a new service. Use the timetable prior for its delay.
+2. The rider can still be on the same dated service. Use its previous weight and the likelihood of the change in delay.
+
+Add the two contributions. Multiply by the current spatial and direction likelihood once.
+[PassageNoise](../tools/ridebook/rail_clock.hpp) uses the drift and broad error model in `DelayState`.
+The new-service component lets a previously weak candidate recover.
+The default change probability is 0.02. The continuity term decays with a time constant of 12 hours.
+Positions close in time share errors. Use a 30-second correlation time.
+
+Two interpolations on one long leg share much of their timing error.
+For successive radii `a` and `b`, the independent variance is `V = (a² + b²) / 3`.
+On the same leg, use `V × P² / (V + P²)` with `P = paceFraction × elapsed seconds`.
+This limits the error in the change in delay. The default pace fraction is 0.30.
+The clock then adds its drift and event variance.
+
+Commit the new weights on a successful first page. Paging preserves them.
+A trip reset or a new timetable edition clears them.
 The first two services can supply the two resident paths. The first search score supplies their initial odds.
 Each path then uses the original observations to calculate position.
 If the two services change order, the badge retains the evidence on each path while both windows cover the calls.
@@ -138,8 +160,24 @@ The planet and regional tables can have the same number.
 | Extended timing, default course weight 3 | 287 | 281 | 159 | 84 |
 | Extended timing, course weight 6 | 287 | 281 | 174 | 84 |
 
-These counts measure proposal recall on one journey. Adjacent fixes share errors.
+For sparse sampling, start the search at 20 offsets, 30 seconds apart.
+After each fix, take the next eligible fix at least ten minutes later.
+The test reuses parts of the trip. The 430 searches share observations.
+The first two rows included IC 641 in 229 searches with independent fixes and in 430 searches with history.
+It ranked first in 78 and 290 searches respectively.
+These counts measure the shortlist. The active paths also use receiver, radio and station evidence.
 Use separate journeys to test the weights and the full sequence of automatic decisions.
+
+To repeat the check, give the scorer a public service label and the UTC interval of one ride.
+Use the same [card edition and optional caches](europe-badge.md#host-checks) as the badge.
+The host sends the fixes through a pipe. The report contains counts.
+
+```sh
+sogotf --cpu shared --threads 1 --approx-execution-time 90 -- \
+  env PATH=/usr/lib/ccache/bin:$PATH python3 tests/check_europe_badge.py "$EDITION" \
+  --cache "$CACHE" --fast "$FAST" --journey "$LOG" 'IC 641' \
+  2026-12-13T15:04:00Z 2026-12-13T19:07:00Z
+```
 
 ## Check the changes against the 13 December recordings
 

@@ -139,4 +139,54 @@ struct DelayState {
     }
     int score()const{return at?int(lroundf(-600*(logEvidence+logf(integrate())))):INT32_MAX;}
 };
+
+// The index interpolates time along each leg. Uncertainty grows in
+// the middle of a long leg and shrinks again near the scheduled calls.
+// Use the disruption channel from the service clock, with a decaying tail.
+struct PassageNoise {
+    ClockNoise clock;
+    float minimumSeconds=30,midpointFraction=.15f;
+    float change=.02f,memorySeconds=12*3600,correlationSeconds=30,paceFraction=.30f;
+    float radius(float span,float fraction)const{
+        float scale=2*sqrtf(std::max(0.f,fraction*(1-fraction)));
+        return std::max(minimumSeconds,midpointFraction*span*scale);
+    }
+    float likelihood(float delta,float radius)const{
+        float normal=SchedulePrior::overlap(delta,radius);
+        if(delta<0 || !(clock.outlierSeconds>0))return normal;
+        float beyond=std::max(0.f,delta-SchedulePrior::Late);
+        return std::max(normal,clock.disruption*expf(-beyond/clock.outlierSeconds));
+    }
+    // The odds compare a continuing trip with a fresh draw over
+    // the search keys. Nearby epochs provide less independent evidence.
+    float repeatOdds(float dt)const{
+        if(!(dt>0 && memorySeconds>0))return 0;
+        float independent=correlationSeconds>0?-expm1f(-dt/correlationSeconds):1.f;
+        float p=(1-change)*expf(-dt/memorySeconds)*independent;
+        return p/std::max(1.e-6f,1-p);
+    }
+    float continuation(uint32_t oldTime,float oldDelta,float oldRadius,
+                       uint32_t time,float delta,float radius,bool sameLeg)const{
+        if(!oldTime || time<=oldTime)return 0;
+        // Match the variance of a uniform interpolation interval.
+        // DelayState includes the same drift and broad error channel as RailFusion.
+        DelayState lag;
+        float variance=(oldRadius*oldRadius+radius*radius)/3;
+        if(sameLeg && variance>0){
+            // Both points share the interpolation error of a long leg.
+            // Its change also depends on the elapsed running time.
+            float pace=paceFraction*(time-oldTime);
+            variance*=pace*pace/(variance+pace*pace);
+        }
+        lag.at=oldTime;lag.seconds=oldDelta;lag.variance=variance;
+        lag.observation(time,delta,clock.event,false,0,clock);
+        // Convert its reference density to the area of SchedulePrior.
+        return expf(lag.logEvidence)*(SchedulePrior::Early/(60.f*sqrtf(2*3.14159265f)));
+    }
+    // Cover 99% of the exponential excess-delay component for discovery.
+    int latest()const{
+        return SchedulePrior::Late+(clock.disruption>0 && clock.outlierSeconds>0?
+            int(ceilf(logf(100.f)*clock.outlierSeconds)):0);
+    }
+};
 }
