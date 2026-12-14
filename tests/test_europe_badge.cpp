@@ -1338,6 +1338,15 @@ static void zoomPages(){
         auto p=atlas.bounds.overview(pose);
         checkCorners(p);assert(field::dot(pose.d,{p.ux,p.uy})>.999f);
     }
+    // Resolve the test input independently of the renderer's choice of rail layer.
+    Part wide{};
+    for(const char* name:{"/FIELDATLAS/edition0.json","/FIELDATLAS/edition1.json"}){
+        std::ifstream f(root+name);if(!f)continue;
+        std::string body{std::istreambuf_iterator<char>(f),{}};
+        TerrainRef ref;
+        if(terrainRef(body.data(),body.size(),atlas.rideFiles().verify,ref) && !strcmp(ref.digest,atlas.timetableId()))
+            wide=quickLayer("RLS1",ref.track);
+    }
     assert(!quickLayer("RLS1",atlas.rideFiles().refs->times[0]).len);
     for(float scale:{all.scale,atlas.bounds.maxScale(),east.scale,5600.f,4199.f,2800.f,1400.f,1399.f,851.f}){
         Page page=all;page.scale=scale;
@@ -1349,6 +1358,15 @@ static void zoomPages(){
         if(quickAtlas.len && scale>=all.scale)assert(stats.water && stats.names);
         printf("Wide %.1f m/px: %u patches, %u names, %u coast edges\n",scale,stats.lines,stats.names,stats.water);
         preview::save(fb.data(),output,"europe-"+std::to_string(int(scale)));
+        if(wide.len && scale>=CardTracks::RegionalAt){
+            CardTracks pen;ink.clear();
+            auto noCard=[](uint32_t,uint8_t*){assert(false);return false;};
+            assert(pen.draw(ink,page,0,noCard,true,wide)==stats.lines);
+            assert(pen.level==(scale>=CardTracks::MainAt?5:4) && !pen.pages && pen.strokes()==stats.lines);
+            printf("Wide rail %.1f: %08x\n",scale,pen.checksum());
+            auto before=fb;auto truncated=wide;truncated.len=4;
+            assert(!pen.draw(ink,page,0,noCard,true,truncated) && before==fb && !pen.strokes());
+        }
     }
     for(unsigned i=0;i<6;++i){
         Page p{};assert(binding::previewZoom(p,i));atlas.beginFrame();auto stats=atlas.draw(dem,ink,p,true);end();
