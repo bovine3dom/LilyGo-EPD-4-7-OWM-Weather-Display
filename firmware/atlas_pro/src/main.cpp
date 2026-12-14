@@ -452,6 +452,7 @@ badge::phone::Panel panel;
 void restore();
 void open();
 void launch(badge::phone::Kind,bool seed=false);
+void reportOrbits();
 void button(badge::Target);
 }
 void toggleReplay(uint32_t now);
@@ -881,7 +882,7 @@ void input(uint32_t now){
             Serial.printf("SDUSE atlas=%u atlas_ms=%u bytes=%u hits=%u log=%u log_ms=%u psram_free=%u psram_largest=%u\n",
                 unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
-            rtc::report();
+            rtc::report();assist::reportOrbits();
             Serial.printf("PANEL view=%u frames=%lu ui_inputs=%lu ink_idle_ms=%ld page_submit_ms=%lu spinner_steps=%lu\n",
                 unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;

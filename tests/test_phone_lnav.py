@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from datetime import datetime, timedelta
 import gzip
 from importlib.util import find_spec
@@ -14,6 +14,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from phone_lnav import (Orbit, TrackTrial, ecef, free_position, orbits, pair_check, report, rinex_orbits,
                         stationary_error, unpack, week_delta)
+from badge_orbits import report as badge_report
+from decode_flight import ROW, Reading
 from phone_gnss import GPS_EPOCH_MS
 from range_factor import C, geometric
 
@@ -48,6 +50,26 @@ def message(sub, issue=7, invert=True):
 
 
 class Broadcast(unittest.TestCase):
+    def test_badge_broadcasts(self):
+        def saved(sub, issue, decoded=False):
+            m = message(sub, issue)
+            r = Reading._make(ROW.unpack(bytes(20) + b64decode(m['data']) + bytes(20)))
+            return r._replace(kind=20, listed=m['sv'], sigma_m=sub, systems=m['status'], flags=int(decoded))
+        # A collected set can span too much time to supply an orbit. Only
+        # count the badge's own decode events and the final reply counters.
+        early = saved(1, 5)._replace(kind=19, flags=128, scheduled_dmps=7)
+        final = early._replace(flags=32, measured_dmps=7, scheduled_dmps=1, course_deg=0, delay_s=0)
+        self.assertIsNone(badge_report([early])['peak_usable_orbits'])
+        legacy = badge_report([final])
+        self.assertEqual((legacy['reported_subframes'], legacy['saved_subframes']), (7, 0))
+        data = [early, None, saved(3, 5), saved(1, 5), saved(2, 5, True),
+                saved(3, 6), saved(2, 6), saved(1, 6), saved(1, 7)._replace(systems=0), final]
+        got = badge_report(data)
+        self.assertEqual((got['windows'], got['peak_usable_orbits'], got['invalid_subframes']), (1, 1, 1))
+        self.assertEqual(got['broadcasts'], [
+            dict(gps='G04', issue=5, seen=[1, 2, 3], decoded_on_badge=True),
+            dict(gps='G04', issue=6, seen=[1, 2, 3], decoded_on_badge=False)])
+
     def test_omit_break_from_ranges_and_reference(self):
         obs = [(30, 1, 20000000, (19000000, 0, 0)), (30, 2, 20000000, (0, 19000000, 0))]
         with patch('phone_lnav.orbits', return_value={}), \

@@ -78,8 +78,13 @@ struct Orbit {
 struct Orbits {
     struct Channel {
         uint32_t words[3][10]{},at[3]{};
-        uint8_t issue=0,mask=0;
+        uint8_t issue=0,mask=0,activeIssue=0;
         Orbit active;
+        unsigned freshParts(uint32_t now)const{
+            unsigned parts=mask;
+            for(unsigned j=0;j<3;++j)if(now-at[j]>7200000)parts&=~(1u<<j);
+            return parts;
+        }
     } channels[32];
     // Android GPS_L1CA: ten big-endian slots. The HAL checks parity.
     // D30* from the preceding slot determines the data polarity.
@@ -97,12 +102,22 @@ struct Orbits {
         if((w[1]&64) || (sub==1 && ((w[2]>>2)&63))){ch.mask=0;ch.active={};return false;}
         unsigned issue=w[sub==1?7:sub==2?2:9]>>16;
         if(ch.issue!=issue){ch.issue=issue;ch.mask=0;}
-        for(unsigned j=0;j<3;++j)if(now-ch.at[j]>7200000)ch.mask&=~(1u<<j);
+        ch.mask=ch.freshParts(now);
         memcpy(ch.words[sub-1],w,sizeof w);ch.at[sub-1]=now;ch.mask|=1u<<(sub-1);
         if(ch.mask!=7)return false;
         Orbit fresh;
         if(!fresh.decode(ch.words[0],ch.words[1],ch.words[2]))return false;
-        ch.active=fresh;return true;
+        ch.active=fresh;ch.activeIssue=ch.issue;return true;
+    }
+    // Show retained subframes and the active issue separately. A broadcast
+    // change can leave an older orbit in use while the new set builds up.
+    template<class Emit> void inspect(uint32_t now,int64_t utcMs,Emit emit)const{
+        int64_t gps=(utcMs-EpochMs)/1000+18;
+        for(unsigned i=0;i<32;++i){
+            auto& ch=channels[i];unsigned parts=ch.freshParts(now);
+            bool ready=gps>0 && ch.active.valid(gps/604800,gps%604800);
+            if(parts || ready)emit(i+1,ch.issue,parts,ready?int(ch.activeIssue):-1);
+        }
     }
     unsigned ready(int64_t utcMs,unsigned ahead=0)const{
         int64_t gps=(utcMs-EpochMs)/1000+18; // UTC is only a week/cache label.

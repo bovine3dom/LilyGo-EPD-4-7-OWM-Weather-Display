@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "phone_assist.h"
+#include "ride_flight.h"
 #include "../../../tools/ridebook/phone_orbits.hpp"
 #include <atomic>
 
@@ -65,7 +66,17 @@ struct SignalStream {
         return false;
     }
     void begin(){part=remain=needed=recent=0;}
-    enum Event {None,Orbit,Codes,Survey,Extended};
+    enum Event {None,Broadcast,Orbit,Codes,Survey,Extended};
+    // Save each complete transport group, including an isolated subframe.
+    // The original broadcast survives cache expiry and a change of issue.
+    FlightRow broadcast(const SignalFrame& end,uint32_t boot,uint32_t id,Event event)const{
+        FlightRow r;
+        r.boot=boot;r.ms=end.at;r.tod=id;r.kind=20;r.flags=event==Orbit;
+        r.listed=sv;r.sigma=end.bytes[18];r.groups=end.bytes[19];
+        static_assert(offsetof(FlightRow,date)==20 && offsetof(FlightRow,candidates)==20+sizeof block);
+        memcpy(reinterpret_cast<uint8_t*>(&r)+offsetof(FlightRow,date),block,sizeof block);
+        return r;
+    }
     static float error(unsigned x){return exp2f(x*.125f)-1;}
     Event take(const SignalFrame& f){
         auto p=f.bytes;unsigned op=p[0],x=p[5];
@@ -81,8 +92,7 @@ struct SignalStream {
         case 0x22:{
             bool ok=x==sv && part==2;part=0;if(!ok)break;
             memcpy(block+28,p+6,12);
-            if(nav.receive(x,p[18],p[19],block,f.at))return Orbit;
-            break;
+            return nav.receive(x,p[18],p[19],block,f.at)?Orbit:Broadcast;
         }
         case 0x23:
             if(!x || x>Epoch::Limit || !PcfClock::valid(u32(p+8)) || u16(p+12)>=1000)break;

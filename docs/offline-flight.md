@@ -46,6 +46,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 17 | [Live rail visibility](sky-forecast.md#compare-live-rail-positions). Compare the median before and after the observation at the same tick. |
 | 18 | [Position forecast score](#score-the-position-distribution). The badge stores one result for a GPS return. |
 | 19 | [Assist delivery](phone-assist.md#measure-an-assist-search). Join `receiver_tod_ms` to the phone request ID. The type 1 position has flag 64 when it comes from the phone. |
+| 20 | GPS L1 C/A broadcast from the phone. Each row holds one subframe. Use the same request ID as type 19. |
 
 Type 19 stores the measurement UTC in seconds plus the milliseconds in `chain`. On a clock reply this is the phone clock.
 The tick gives delivery time. The age includes the time to process the reply.
@@ -63,6 +64,16 @@ For this summary, read the fields in this order:
 | `predicted_dmps`, `course_deg`, `delay_s` | Epochs with two code times, epochs with matching orbits, applied range updates |
 | `spread_m`, `run` | Sky reports, applied terrain updates |
 | `station`, `date` | Longest range vote in µs, lost queue frames |
+
+For type 20, bytes 20–59 contain the 40 original Android navigation bytes. The device tick gives the receipt time.
+The fields `listed`, `sigma_m` and `systems` give the GPS satellite number, subframe number and Android parity status.
+Flag 1 means that the badge decoded a set of orbit parameters with this subframe.
+Use the type 19 summary for the number of orbits valid at reply time.
+The recorder uses the satellite packet reserve for these rows.
+
+Run `python3 tools/ridebook/badge_orbits.py /private/ride.ride` or supply one FIELDLOG session folder.
+The [reader](../tools/ridebook/badge_orbits.py) lists the subframes for each satellite and broadcast issue.
+Three subframes in a file can come from different cache intervals. Check `decoded_on_badge` and `peak_usable_orbits`.
 
 From field build `7cd9830`, bytes 16–19 of type 2 hold four counts: GP positive, GL positive, GP at least 25 dB-Hz and GL at least 25 dB-Hz. Check bits 0 and 1 of `systems` for current GP and GL reports. Earlier builds store `0xffffffff` in this word. Use [sky_trace.py](../tools/ridebook/sky_trace.py) for the comparison.
 

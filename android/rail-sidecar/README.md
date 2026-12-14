@@ -62,6 +62,7 @@ Both modes save the request ID, phone times, reply bytes and Bluetooth write res
 During a search the phone sends GPS L1 code times, range rates, broadcast words and satellite directions to a compatible badge.
 The badge calculates the orbits and tests the measurements on the railway.
 The complete recording stays on the phone until export.
+With ride recording enabled, the badge can save the GPS broadcast bytes in its [own log](../../docs/offline-flight.md#use-the-observations).
 The [field test](../../docs/phone-assist.md#measure-an-assist-search) explains how to compare the logs.
 
 ## Check the phone before a trip

@@ -14,6 +14,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/ridebook'))
+from badge_orbits import navigation
+from decode_flight import slots
 from phone_gnss import checkpoints
 from phone_lnav import Broadcasts, code_epoch, unpack
 
@@ -29,7 +31,7 @@ def compare(paths, directory):
     bridge = ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
     reference = Broadcasts()
     for path in paths:
-        inputs, expected = [], {}
+        inputs, expected, broadcasts = [], {}, []
         for file in paths[:paths.index(path)+1]:
             with file.open('rb') as src:
                 for r in checkpoints(src):
@@ -37,6 +39,7 @@ def compare(paths, directory):
                         continue
                     if r['type'] == 'nav' and unpack(r):
                         inputs.append('nav {sv} {subId} {status} {data}'.format(**r))
+                        broadcasts.append({k: r[k] for k in ('messageType', 'sv', 'subId', 'status', 'data')})
                         if file == path:
                             reference.receive(r)
                     if file != path or r['type'] != 'raw':
@@ -57,7 +60,12 @@ def compare(paths, directory):
                         expected[utc] = svs
         wire = subprocess.run(bridge, input=('\n'.join(inputs)+'\n').encode() if inputs else b'',
                               check=True, stdout=subprocess.PIPE).stdout
-        result = subprocess.run([reader, 'wire'], input=wire, check=True, stdout=subprocess.PIPE)
+        ride = directory / 'broadcasts.ride'
+        result = subprocess.run([reader, 'wire', ride], input=wire, check=True, stdout=subprocess.PIPE)
+        saved = list(slots(ride.read_bytes()))
+        assert all(r and r.kind == 20 for r in saved)
+        assert [navigation(r) for r in saved] == broadcasts
+        print(f'{len(saved)} GPS broadcasts saved byte for byte, including partial sets')
         seen = set()
         error = 0
         signals = 0

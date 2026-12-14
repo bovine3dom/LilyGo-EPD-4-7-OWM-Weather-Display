@@ -191,6 +191,17 @@ This checks the numerical implementation. It measures satellite coordinates, sep
 The European SD replay used simulated codes for a point 10,607 m along a real route.
 The median moved from 7,283 m to 10,409 m. A second check changed the odds between two resident services.
 Check `PHONE signals` and the [type 19 counters](offline-flight.md#use-the-observations) on the physical link.
+At 17:25 UTC on 14 December the badge received two GPS subframes, six code epochs and three sky reports.
+It accepted a position with a reported radius of 43.5 m. The orbit cache had zero complete sets.
+The badge reported zero lost queue frames. This test confirms transport of partial data.
+At 17:42 UTC an automatic request returned the phone clock alone. The count of complete orbits stayed at zero.
+
+With the orbit diagnostics update, use USB `v` to read the current cache. For example,
+`PHONE orbit G07 issue=32 parts=1-3 active_issue=31` means GPS satellite 7 supplied subframes 1 and 3 of issue 32.
+Subframe 2 can complete this set in a later request. Issue 31 still supplies usable orbital parameters.
+An active issue of `-1` means the badge needs a complete, valid orbit for this satellite.
+With ride recording enabled, the badge saves the original 40 bytes of each complete subframe.
+Use the [type 20 reader](offline-flight.md#use-the-observations) after a journey. Each saved subframe costs 80 bytes.
 Use [short GPS tests](../android/rail-sidecar/README.md#test-short-gps-requests) to record raw data for the [replay](../tools/ridebook/phone_assist.py).
 
 ## Pixel 10a short requests, 14 December 2026

@@ -33,7 +33,16 @@ static bool send(SignalStream& stream,unsigned sv,unsigned sub,unsigned issue,un
     for(unsigned i=0;i<3;i++){
         auto f=frame(0x20+i,sv);
         memcpy(f.bytes+6,bytes+14*i,i<2?14:12);
-        if(i==2){f.bytes[18]=sub;f.bytes[19]=1;return stream.take(f)==SignalStream::Orbit;}
+        if(i==2){
+            f.bytes[18]=sub;f.bytes[19]=1;
+            auto event=stream.take(f);
+            assert(event==SignalStream::Orbit || event==SignalStream::Broadcast);
+            auto row=stream.broadcast(f,99,q.id,event);
+            assert(row.kind==20 && row.boot==99 && row.ms==f.at && row.tod==q.id);
+            assert(row.listed==sv && row.sigma==sub && row.groups==1 && row.flags==(event==SignalStream::Orbit));
+            assert(!memcmp(reinterpret_cast<const uint8_t*>(&row)+20,bytes,40));
+            return event==SignalStream::Orbit;
+        }
         assert(stream.take(f)==SignalStream::None);
     }
     return false;
@@ -50,6 +59,9 @@ static void test(){
     assert(!SignalFrame::valid({Locate,q.id},f.bytes,20));
     SignalStream s;
     assert(s.due(1234,stamp));
+    // A disconnect after two packets leaves a fragment, not a broadcast.
+    s.take(frame(0x20,1));s.take(frame(0x21,1));s.begin();
+    assert(s.take(frame(0x22,1))==SignalStream::None);
     s.take(frame(0x29));assert(!s.due(3601233,stamp) && s.due(3601234,stamp));
     auto header=frame(0x25,0);
     assert(s.take(header)==SignalStream::Survey && !s.sky.seen && !s.sky.n);
@@ -60,9 +72,20 @@ static void test(){
     auto& nav=s.nav;
     for(unsigned sv:{1,2,3,4}){
         assert(!send(s,sv,2,5) && !send(s,sv,1,6) && !send(s,sv,3,6));
+        // Two subframes in one request. A later request can fill the gap
+        // while the first two are still valid for this satellite and issue.
+        s.begin();
+        auto& ch=nav.channels[sv-1];
+        assert(ch.freshParts(1234+7200000)==5 && !ch.freshParts(1234+7200001));
         assert(send(s,sv,2,6));
         assert(!send(s,sv,1,7)); // keep the previous solution through a change of issue
     }
+    unsigned reported=0;
+    nav.inspect(1234,stamp,[&](unsigned sv,unsigned issue,unsigned parts,int active){
+        assert(sv==++reported && issue==7 && parts==1 && active==6);
+    });
+    assert(reported==4);
+    nav.inspect(1234+7201000,stamp+7201000,[](unsigned,unsigned,unsigned,int){assert(false);});
     assert(nav.ready(stamp)==4 && nav.ready(stamp+7200000)==4 && nav.ready(stamp+7201000)==0);
     assert(!s.due(3601234,stamp) && s.due(3601234,stamp+3601000));
     auto o=nav.channels[0].active;
@@ -101,15 +124,23 @@ static void test(){
     for(unsigned i=0;i<128;++i)assert(queue.pop(f) && f.at==i);
     assert(!queue.pop(f));
 }
-int main(int argc,char**){
+int main(int argc,char** argv){
     test();
     if(argc==1)return 0;
+    FILE* out=argc==3?fopen(argv[2],"wb"):nullptr;
+    assert(argc!=3 || out);
     SignalStream stream;RangePanel panel;
     for(int n;(n=getchar())!=EOF;){
         SignalFrame f{};
         assert(n<=20 && fread(f.bytes,1,n,stdin)==unsigned(n));
         assert(SignalFrame::valid(q,f.bytes,n));
-        if(stream.take(f)!=SignalStream::Codes)continue;
+        auto event=stream.take(f);
+        if(out && (event==SignalStream::Orbit || event==SignalStream::Broadcast)){
+            auto r=stream.broadcast(f,99,q.id,event);
+            r.crc=ridebook::record_crc(reinterpret_cast<uint8_t*>(&r),offsetof(badge::FlightRow,crc));
+            assert(fwrite(&r,sizeof r,1,out)==1);
+        }
+        if(event!=SignalStream::Codes)continue;
         auto& e=stream.epoch;
         if(!panel.prepare(e,stream.nav))continue;
         printf("%lld %u",static_cast<long long>(e.utcMs),panel.n);
@@ -124,4 +155,5 @@ int main(int argc,char**){
         }
         puts("");
     }
+    if(out)assert(fclose(out)==0);
 }

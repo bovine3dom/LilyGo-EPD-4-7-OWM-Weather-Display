@@ -58,14 +58,20 @@ struct Assistance {
                     receive(early,millis());
                 continue;
             }
-            if(op==0x22)++parts;
-            switch(stream.take(f)){
+            auto event=stream.take(f);
+            switch(event){
             case SignalStream::Codes:
                 if(n<64 && stream.epoch.n>=2){
                     auto& s=samples[n++];s.e=stream.epoch;s.used=false;
                 }
                 break;
-            case SignalStream::Orbit:cursor=0;break;
+            case SignalStream::Orbit:
+            case SignalStream::Broadcast:
+                ++parts;
+                if(event==SignalStream::Orbit)cursor=0;
+                if(rideMedia.room(1,badge::RawFlight::Reserve))
+                    flightAdd(stream.broadcast(f,bootId,radio::request.id,event));
+                break;
             case SignalStream::Survey:survey();break;
             case SignalStream::Extended:Serial.println("PHONE collecting orbits");break;
             default:break;
@@ -104,6 +110,14 @@ struct Assistance {
     }
 };
 static badge::MapBuf<Assistance> aid;
+void reportOrbits(){
+    if(!aid)return;
+    aid->stream.nav.inspect(millis(),int64_t(time(nullptr))*1000,
+        [](unsigned sv,unsigned issue,unsigned parts,int active){
+            Serial.printf("PHONE orbit G%02u issue=%u parts=%c%c%c active_issue=%d\n",
+                sv,issue,parts&1?'1':'-',parts&2?'2':'-',parts&4?'3':'-',active);
+        });
+}
 static uint32_t lastCheck=0,replyAt=0,probeAt=0;
 static bool probed=false;
 static bool advertised=false,automatic=false;
@@ -250,7 +264,7 @@ void tick(uint32_t now){
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
-        if(radio::request.raw)aid->finish();
+        if(radio::request.raw){aid->finish();reportOrbits();}
         if(kind==Locate){
             if(!radio::request.seed)planner.result(ok,millis());
         }else if(ok)planner.misses=0;
