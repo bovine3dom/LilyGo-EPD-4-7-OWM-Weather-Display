@@ -46,15 +46,15 @@ struct PositionFactor {
     // Approximate the path back from a measured anchor to an earlier
     // observation. Condition displacement and speed jointly: Doppler
     // narrows the possible travel, with increasing acceleration variance.
-    struct Travel {float mean,variance,weight;};
+    struct Travel {float mean,variance,weight,speedVariance;};
     Travel previous(CellSpeeds::Moment cell,float seconds,float speed)const{
         float dt=seconds,dv=noise.lagAcceleration*dt,q=dv*dv;
         float xx=dt*dt*(cell.variance+q/3),xv=dt*(cell.variance+q/2);
         float distance=dt*cell.mean,vv=cell.variance+q;
-        if(!(speed>=0 && std::isfinite(speed)) || noise.speedPower<=0)return {distance,xx,1};
+        if(!(speed>=0 && std::isfinite(speed)) || noise.speedPower<=0)return {distance,xx,1,vv};
         float gain=xv/(vv+noise.speedMps*noise.speedMps/noise.speedPower);
         return {std::max(0.f,distance+gain*(speed-cell.mean)),std::max(0.f,xx-gain*xv),
-                noise.speedLikelihood(speed,{cell.mean,vv})};
+                noise.speedLikelihood(speed,{cell.mean,vv}),vv};
     }
 
     // A Gaussian core and polynomial tails. A discrepancy on the scale

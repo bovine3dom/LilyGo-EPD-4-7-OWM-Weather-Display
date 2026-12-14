@@ -573,6 +573,7 @@ static void exercise(){
 }
 // Check independently chosen points on each corridor, then send two moving receiver epochs
 // through the bounded, in-memory route reader after the card is closed.
+static void pointSignals(phone::PhoneFusion&,CardPassage&,unsigned,float);
 static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                             std::initializer_list<sd::CurvePosition> via){
     atlas.beginFrame();auto files=atlas.rideFiles();assert(lookup.begin(files));
@@ -734,6 +735,17 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             ridebook::PositionDensity updated;MapEstimate e;
             assert(passage.position(e,updated,1000) && e.train.point.chain==after.chain);
             assert(fabsf(updated.median()-after.chain)<.01f);
+            // Code observations can be older still: orbit assembly can
+            // finish many seconds after a newer receiver position.
+            phone::PhoneFusion phone;
+            pointSignals(phone,passage,0,earlier.metres-40);
+            assert(phone.ranges(passage,0,-1));
+            auto revised=passage.forecast(1000);
+            assert(revised.ok && revised.chain<after.chain && b.anchor.at==at);
+            phone::Sky sky;sky.at=500;
+            assert(phone.survey(passage,sky) && !phone.survey(passage,sky));
+            assert(b.trip.lastAt==measured && b.trip.meter.elapsed_ms==elapsed);
+            printf("Delayed codes: %.2f -> %.2f m; delayed sky counted once\n",after.chain,revised.chain);
         }
         // A fix before the published departure, then no receiver for
         // an entire leg. Check every phase, including the extreme tail.

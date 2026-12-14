@@ -16,13 +16,17 @@ class PhoneFusion {
         for(unsigned k=0;k<path.branches();++k){
             auto& b=path.branch(k);
             auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
-            if(a.fix.utc?int32_t(at-a.at)<0:!b.trip.fromCall() ||
-                b.trip.hint.clock(at)<1000ll*b.trip.hint.observed)continue;
-            auto q=b.query(at);
+            if(!a.fix.utc && (!b.trip.fromCall() ||
+                b.trip.hint.clock(at)<1000ll*b.trip.hint.observed))continue;
+            // A code epoch can wait for an orbit while badge fixes continue.
+            // Use the same retrospective motion model as a late phone fix.
+            auto tick=a.fix.utc && int32_t(at-a.at)<0?a.at:at;
+            float lag=(tick-at)*.001f;
+            auto q=b.query(tick);
             if(!q.valid() || q.density->partial)continue;
             auto speeds=b.fusion.velocities();
             if(!speeds)continue;
-            ridebook::PositionFactor factor(0);
+            ridebook::PositionFactor factor(0,1,path.positionNoise());
             auto& d=*q.density;
             bool valid=true;
             for(unsigned j=0;j<d.n;++j){
@@ -32,13 +36,24 @@ class PhoneFusion {
                 for(int i=0;i<d.N;++i){
                     int cell=p.reverse?d.N-1-i:i;
                     auto speed=speeds->cells[p.alternate][cell];
-                    float l=likelihood(k,p.x[i],p.x[i+1],speed);
+                    float left=p.x[i],right=p.x[i+1];
+                    if(lag>0){
+                        auto travel=factor.previous(speed,lag,NAN);
+                        // Match the first two moments of the earlier cell.
+                        // Truncate travel at zero and the start of the run.
+                        float width=right-left;
+                        float extra=.5f*(sqrtf(width*width+12*travel.variance)-width);
+                        left=std::max(0.f,left-travel.mean-extra);
+                        right=std::max(0.f,right-std::max(0.f,travel.mean-extra));
+                        speed.variance=travel.speedVariance;
+                    }
+                    float l=likelihood(k,left,right,speed);
                     valid&=l>0 && std::isfinite(l);
                     factor.score.phase[p.alternate][cell]=l;
                 }
             }
             if(!valid)continue;
-            gain[k]=factor.apply(b.trip,a.fix.utc,at);
+            gain[k]=factor.apply(b.trip,a.fix.utc,tick);
             applied=true;
         }
         path.signalGain(gain[0],gain[1]);

@@ -269,6 +269,7 @@ private:
         return result;
     }
 public:
+    const ridebook::PositionNoise& positionNoise()const{return noise;}
     void positionNoise(ridebook::PositionNoise model){noise=model;}
     void branchNoise(BranchNoise tuning){model=tuning;}
     void clear(){
