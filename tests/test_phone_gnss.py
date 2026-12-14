@@ -141,6 +141,18 @@ class PhoneForecast(unittest.TestCase):
             self.assertEqual(counts[key], 1)
         self.assertNotIn('orbit_extensions', counts)
 
+    def test_history_is_separate_from_search_and_reference(self):
+        link = AssistLog()
+        link.observe(dict(type='assistHistory', bootNs=9, id=1, utcMs=100123, fixNs=7))
+        link.observe(dict(type='assistReply', bootNs=10, id=1, kind=2, utcMs=700123, writes=2, skipped=0))
+        old = slot(100, 19, flags=3|8|16, receiver_tod_ms=1, measured_chain_or_unused_m=123, age_ms=600000)
+        clock = slot(700, 19, flags=2|32, receiver_tod_ms=1, measured_chain_or_unused_m=123, age_ms=50)
+        counts = link.deliveries(slots(old + clock))
+        self.assertEqual((counts['delivered'], counts['positions_forwarded']), (1, 0))
+        self.assertEqual((counts['history_delivered'], counts['history_forwarded']), (1, 1))
+        self.assertTrue(link.shared(dict(elapsedNs=7)))
+        self.assertEqual(link.counts['gps_starts'], 0)
+
     def test_signal_delivery_and_early_position_are_one_exchange(self):
         link = AssistLog()
         link.observe(dict(type='assistRequest', kind=2, seed=True, bootNs=0))

@@ -11,6 +11,7 @@ class AssistLog:
         self.sent = set()
         self.replies = {}
         self.early = {}
+        self.history = set()
         self.exposed = {}
         self.requests_only = False
 
@@ -27,6 +28,10 @@ class AssistLog:
                 self.counts['orbit_requests'] += 1
             else:
                 self.counts['position_requests' if row['kind'] == 2 else 'clock_requests'] += 1
+        elif kind == 'assistHistory':
+            self.sent.add(row['fixNs'])
+            self.history.add((row['id'], row['utcMs']))
+            self.counts['historical_positions'] += 1
         elif kind == 'assistEarly':
             self.sent.add(row['fixNs'])
             self.counts['early_positions'] += 1
@@ -110,10 +115,18 @@ class AssistLog:
         # Type 19 keeps the measurement time. The clock frame, produced
         # at delivery, can refer to an earlier cached observation.
         delivered, accepted, signals = set(), set(), {}
+        history, used = set(), set()
         for r in rows:
             if r is None or r.kind != 19:
                 continue
             ident = r.receiver_tod_ms
+            if r.flags & 3 == 3:
+                key = ident, r.utc * 1000 + r.measured_chain_or_unused_m
+                if key in self.history:
+                    history.add(key)
+                    if r.flags & 16:
+                        used.add(key)
+                continue
             # The first fix can precede the end-of-window clock reply.
             end = (self.early if r.flags & 128 else self.replies).get(ident)
             if end is None:
@@ -127,6 +140,8 @@ class AssistLog:
             if r.flags & 16:
                 accepted.add(ident)
         result = dict(delivered=len(delivered), positions_forwarded=len(accepted))
+        if self.history:
+            result.update(history_delivered=len(history), history_forwarded=len(used))
         if signals:
             result.update(signal_windows=len(signals),
                           subframes=sum(r.measured_dmps for r in signals.values()),

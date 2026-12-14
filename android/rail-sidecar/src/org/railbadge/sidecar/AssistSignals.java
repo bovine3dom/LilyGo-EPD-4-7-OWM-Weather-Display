@@ -7,7 +7,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.concurrent.Executor;
 
-/** Only hardware callbacks from this live Assist window reach the link.
+/** Send signal groups and cached GPS observations within one Assist request.
  * All callbacks, including GATT acknowledgements, run on the main looper. */
 final class AssistSignals {
     private final LocationManager gps;
@@ -40,11 +40,12 @@ final class AssistSignals {
         queued += parts.length;
         pump.run();
     }
-    void priority(byte[]... parts) {
-        // Finish the in-flight group before sending the provisional fix.
+    void priority(byte[]... parts) { priorityAt(-1, parts); }
+    void priorityAt(long at, byte[][] parts) {
+        // Finish the in-flight group before sending the next observation.
         Group current = queue.peek();
         if (current != null && current.next > 0) queue.remove();
-        queue.addFirst(new Group(-1, parts));
+        queue.addFirst(new Group(at, parts));
         if (current != null && current.next > 0) queue.addFirst(current);
         queued += parts.length;
         pump.run();
@@ -54,9 +55,13 @@ final class AssistSignals {
         if (g == null) return null;
         byte[] frame = g.parts[g.next++];
         if (g.next == 1 && g.at >= 0) {
-            long age = Math.max(0, Math.min(65535, SystemClock.elapsedRealtime() - g.at));
-            frame[6] = (byte)age;
-            frame[7] = (byte)(age >>> 8);
+            long age = Math.max(0, SystemClock.elapsedRealtime() - g.at);
+            if (frame[0] == AssistPacket.HISTORY_TIME) AssistPacket.dateHistory(frame, age);
+            else {
+                age = Math.min(65535, age);
+                frame[6] = (byte)age;
+                frame[7] = (byte)(age >>> 8);
+            }
         }
         if (g.next == g.parts.length) queue.remove();
         --queued;++writes;

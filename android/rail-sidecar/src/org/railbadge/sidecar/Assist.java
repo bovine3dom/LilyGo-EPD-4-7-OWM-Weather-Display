@@ -43,7 +43,9 @@ public final class Assist extends Service {
     private boolean signalWrite, ending, offered, collected, provisional;
     private int window;
     private boolean scanning, stopping, askedBond;
-    private int association, replies, fixes, windows;
+    private int association, replies, fixes, windows, cachedSent;
+    private final java.util.HashSet<Long> cachedTimes = new java.util.HashSet<>();
+    private boolean cacheWrite;
     private long connectedAt, listeningAt, gpsMs;
     private String address;
     private final Runnable timeout = () -> finish("Badge timed out");
@@ -79,7 +81,8 @@ public final class Assist extends Service {
     }
     private void update(String text) {
         status = text;
-        if (!pairing) status += " · " + replies + " replies · " + fixes + " fixes · " + windows
+        if (!pairing) status += " · " + replies + " replies · " + fixes + " fixes"
+                + (cachedSent == 0 ? "" : " · " + cachedSent + " historical") + " · " + windows
                 + " GPS starts · " + ((gpsMs + 500) / 1000) + " s";
         if (!stopping) getSystemService(NotificationManager.class).notify(NOTICE, notice());
     }
@@ -215,7 +218,8 @@ public final class Assist extends Service {
                 orbitStatus = null;
                 Recorder.link(event("assistRequest").v("manual", request.manual)
                         .v("windowMs", request.duration).v("targetM", request.target)
-                        .v("extended", request.extended).v("rawLink", request.raw).v("orbits", request.orbits).v("seed", request.seed));
+                        .v("extended", request.extended).v("rawLink", request.raw).v("orbits", request.orbits)
+                        .v("seed", request.seed).v("history", request.history));
             }
             if (request.kind == AssistPacket.POSITION) locate();
             else respond(null);
@@ -223,7 +227,10 @@ public final class Assist extends Service {
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int result) {
             if (link != g || c != data || stopping) return;
             if (result != BluetoothGatt.GATT_SUCCESS) { finish("Badge rejected reply");return; }
-            if (signalWrite) { signalWrite = false;pump();return; }
+            if (signalWrite) {
+                if (cacheWrite) { ++cachedSent;cacheWrite = false; }
+                signalWrite = false;pump();return;
+            }
             if (second != null) {
                 byte[] fix = second;second = null;write(fix);return;
             }
@@ -318,6 +325,17 @@ public final class Assist extends Service {
         Recorder.link(event("assistEarly").v("fixNs", best.getElapsedRealtimeNanos()).v("utcMs", best.getTime()+age));
         signals.priority(clock, pos);
     }
+    private void historical(Location fix, long now) {
+        if (!request.history || fix == null || fix.isMock() || !fix.hasAccuracy()
+                || fix.getElapsedRealtimeMillis() > now || cachedTimes.contains(fix.getTime())) return;
+        byte[][] pair = request.historical(fix.getTime(), fix.getLatitude(), fix.getLongitude(), fix.getAccuracy(),
+                fix.hasSpeed() ? fix.getSpeed() : Float.NaN, fix.hasBearing() ? fix.getBearing() : Float.NaN);
+        if (pair == null) return;
+        cachedTimes.add(fix.getTime());
+        Recorder.link(event("assistHistory").v("utcMs", fix.getTime()).v("fixNs", fix.getElapsedRealtimeNanos())
+                .v("ageMs", now - fix.getElapsedRealtimeMillis()).v("position", Base64.encodeToString(pair[1], Base64.NO_WRAP)));
+        signals.priorityAt(fix.getElapsedRealtimeMillis(), pair);
+    }
     private void locate() {
         reason = AssistPacket.FAULT;
         detail = bestRadius = 0;
@@ -330,6 +348,17 @@ public final class Assist extends Service {
             long checkedAt = SystemClock.elapsedRealtime();
             int pause = AssistPacket.orbitPause(charge, currentBoot, checkedAt, reserved);
             boolean candidate = request.orbits && pause == 0;
+            // Constructing the write queue leaves all GNSS listeners off.
+            // A cache hit can still reach the badge during a budget pause.
+            if (request.raw) signals = new AssistSignals(gps, request, this::pump);
+            Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+            long now = SystemClock.elapsedRealtime();
+            boolean fresh = usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000;
+            boolean immediate = fresh && !candidate && !request.seed && cached.getAccuracy() <= request.target;
+            if (!immediate) {
+                historical(cached, now);
+                if (link == null) return;
+            }
             if (request.orbits && pause != 0) {
                 long wait = Math.max(0, reserved - checkedAt);
                 int minute = pause == AssistPacket.BUDGET ? retryMinute(wait) : 0;
@@ -340,11 +369,9 @@ public final class Assist extends Service {
                 // A position search still has its own, independent allowance.
                 if (request.seed) { reason = pause;detail = minute;respond(null);return; }
             }
-            Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-            long now = SystemClock.elapsedRealtime();
-            if (usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000) {
+            if (fresh) {
                 best = cached;cachedBest = true;
-                if (!candidate && best.getAccuracy() <= request.target) { respond(best);return; }
+                if (immediate) { respond(best);return; }
             }
             if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
             if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
@@ -363,6 +390,10 @@ public final class Assist extends Service {
                     if (listener != this || link == null || stopping) return;
                     Recorder.assistFix(fix);
                     long tick = SystemClock.elapsedRealtime();
+                    if (fix.getElapsedRealtimeMillis() < listeningAt) {
+                        historical(fix, tick);
+                        if (link == null) return;
+                    }
                     if (tick - listeningAt >= window) { respond(best);return; }
                     if (!usable(fix, tick) || fix.getElapsedRealtimeMillis() < listeningAt - 5000) {
                         long age = tick - fix.getElapsedRealtimeMillis();
@@ -386,7 +417,6 @@ public final class Assist extends Service {
             listeningAt = searchStart / 1000000;
             if (request.raw) {
                 try { link.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); } catch (RuntimeException ignored) {}
-                signals = new AssistSignals(gps, request, this::pump);
                 signals.start(getMainExecutor());
             }
             gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, new LocationRequest.Builder(1000)
@@ -436,7 +466,10 @@ public final class Assist extends Service {
     private void pump() {
         if (signalWrite || link == null || stopping) return;
         byte[] p = signals == null ? null : signals.take();
-        if (p != null) { signalWrite = true;write(p);return; }
+        if (p != null) {
+            signalWrite = true;cacheWrite = p[0] == AssistPacket.HISTORY_POSITION;
+            write(p);return;
+        }
         // Sample the clock after the last raw write has completed.
         if (ending) sendReply(best);
     }
@@ -490,7 +523,8 @@ public final class Assist extends Service {
         if (!pairing && request != null)
             Recorder.link(event("assistEnd").v("ack", replied));
         signals = null;
-        ending = signalWrite = offered = collected = provisional = false;
+        ending = signalWrite = cacheWrite = offered = collected = provisional = false;
+        cachedTimes.clear();
         BluetoothGatt old = link;link = null;request = null;best = null;second = null;data = null;
         if (old != null) {
             try { old.disconnect(); } catch (RuntimeException ignored) {}

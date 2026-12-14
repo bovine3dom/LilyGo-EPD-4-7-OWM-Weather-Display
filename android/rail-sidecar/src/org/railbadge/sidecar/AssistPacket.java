@@ -15,7 +15,10 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, orbits, seed;
+    final boolean manual, extended, raw, orbits, seed, history;
+    // Raw profile 24 adds separate dated observations. A 1.9 phone
+    // interprets this as a 24 m early-stop target and keeps its normal link.
+    static final int HISTORY_PROFILE = 24, HISTORY_TIME = 0x2a, HISTORY_POSITION = 0x2b;
 
     private AssistPacket(ByteBuffer input) {
         // Older phones treat an independent collection as a clock sync.
@@ -28,7 +31,9 @@ final class AssistPacket {
         extended = kind == POSITION && (input.get(3) & 128) != 0;
         raw = extended && (input.get(3) & 64) != 0;
         orbits = raw && (input.get(3) & 32) != 0;
-        target = input.get(3) & (raw ? 31 : 127);
+        int profile = input.get(3) & (raw ? 31 : 127);
+        history = raw && profile == HISTORY_PROFILE;
+        target = history ? 25 : profile;
     }
 
     static AssistPacket parse(byte[] value) {
@@ -75,6 +80,22 @@ final class AssistPacket {
         return start(20, extended ? 0x13 : 0x12).putInt((int)Math.round(lat * 1e7)).putInt((int)Math.round(lon * 1e7))
                 .putShort((short)radius).putShort((short)cm).put((byte)angle)
                 .putShort((short)age).array();
+    }
+
+    // The history header carries measurement UTC, not the current phone
+    // clock. The queue inserts elapsed age just before the first write.
+    byte[][] historical(long utcMs, double lat, double lon, float accuracy, float speed, float bearing) {
+        if (!history || utcMs < 1577836800000L || utcMs >= 2147483647000L) return null;
+        byte[] pos = location(lat, lon, accuracy, speed, bearing, 0);
+        if (pos == null) return null;
+        byte[] header = start(15, HISTORY_TIME).putInt((int)(utcMs / 1000))
+                .putShort((short)(utcMs % 1000)).putInt(0).array();
+        pos[0] = HISTORY_POSITION;
+        return new byte[][]{header, Arrays.copyOf(pos, 18)};
+    }
+    static void dateHistory(byte[] header, long ageMs) {
+        // Saturation leaves the original UTC intact for the journal.
+        ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).putInt(11, (int)Math.min(0xffffffffL, ageMs));
     }
 
     // The badge requests orbit collection separately from the ordinary GPS

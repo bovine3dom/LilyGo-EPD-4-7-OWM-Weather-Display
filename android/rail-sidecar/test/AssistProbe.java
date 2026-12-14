@@ -128,7 +128,23 @@ public final class AssistProbe {
         byte[][] sky = aid.sky(new int[]{0x084510, 0x001d22, 0x8e0352, 0x120f32, 0x200000, 0x872004}, 6);
         assert sky.length == 3 && sky[0][5] == 6 && sky[1][11] == 0x52 && sky[2][7] == (byte)0x87;
         assert aid.sky(new int[0], 0).length == 1;
-        if (args.length > 0) replay(aid);
+        // A 15 s search keeps the default GPS allowance even when its
+        // cached observation is ten minutes old.
+        assert !light.history && light.historical(1700000000000L,0,0,5,0,0) == null;
+        raw[3] = (byte)(128 | 64 | 24);
+        AssistPacket cache = AssistPacket.parse(raw);
+        assert cache.history && !cache.orbits && cache.target == 25 && cache.duration == 15000;
+        assert AssistPacket.parse(new byte[]{1,1,60,(byte)248,1,2,3,4}).history;
+        assert cache.historical(0,0,0,10,0,0) == null;
+        assert cache.historical(1700000000123L,0,0,Float.NaN,0,0) == null;
+        byte[][] cachePair = cache.historical(1700000000123L, 45.1234567, -4.7654321, 300, 83.33f, 90);
+        assert cachePair.length == 2 && cachePair[0].length == 15 && cachePair[1].length == 18;
+        AssistPacket.dateHistory(cachePair[0], 600123);
+        assert cachePair[0][0] == 0x2a && cachePair[1][0] == 0x2b;
+        if (args.length > 0 && args[0].equals("history")) {
+            for (byte[] part : cachePair) { System.out.write(part.length);System.out.write(part); }
+            System.out.flush();
+        } else if (args.length > 0) replay(aid);
         else System.out.println("Request, reply, clock, signal frames and separate GPS budgets passed.");
     }
 }
