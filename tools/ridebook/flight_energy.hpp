@@ -70,6 +70,11 @@ constexpr MotionNoise responseTrial(float speed,float scatter,float error,float 
     r.reception={rfSlow,1,5};
     return n;
 }
+constexpr MotionNoise launchTrial(){
+    auto n=fieldMotion();
+    n.response.platformM=0;
+    return n;
+}
 constexpr MotionNoise clockTrial(float drift,float scale){
     MotionNoise n;
     n.clock.drift=drift;n.clock.platform*=scale;n.clock.event*=scale;
@@ -115,7 +120,7 @@ inline constexpr Trial trials[]={
     {"clock_half",clockTrial(1,.5f),{}},{"clock_double",clockTrial(1,2),{}},
     {"joint_adaptive",responseTrial(90,.36f,.01f,1,1,1,1.f/1.5f,.75f),{}},
     {"joint_wide_slow",responseTrial(90,.36f,.01f,1),{}},
-    {"joint_launch",fieldMotion(),{}},
+    {"joint_launch",launchTrial(),{}},{"field_motion",fieldMotion(),{}},
     {"joint_wide_no_hold",responseTrial(90,.36f,.01f,0),{}},
     {"joint_wide_no_map_error",responseTrial(90,.36f,0,1),{}}
 };

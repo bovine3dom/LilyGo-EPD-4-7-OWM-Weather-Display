@@ -1204,6 +1204,8 @@ static void live(const std::string& assets){
         assert(path.branch(0).anchor.fix.utc && path.branch(1).anchor.fix.utc);
         MapEstimate marker;ridebook::PositionDensity law;
         assert(path.position(marker,law,t) && law.partial && marker.hollow() && marker.queried);
+        assert(std::isfinite(marker.train.positionSpread) && marker.train.nearby>=0 && marker.train.nearby<=1.00001f);
+        assert(!journey.page.trains[1].departure); // retain the terminal arrival
         float mass[2]={};
         for(unsigned j=0;j<law.n;++j){
             int k=marker.axes.origin[j].id;assert(k==0 || k==1);
@@ -1555,6 +1557,9 @@ static void positionEvidence(){
 int main(int argc,char** argv){
     positionEvidence();
     RouteOdds odds;odds.start(.6f);
+    odds.updateLogOdds(-60);
+    assert(odds.primary()>0 && odds.primary()<1e-20f);
+    odds.updateLogOdds(60);assert(fabsf(odds.primary()-.6f)<.00001f);
     for(int i=1;i<=180;++i)odds.observe(i,18,4,9);
     assert(fabsf(odds.primary()-.6f)<.0001f);
     odds.observe(181,750,7,9);assert(odds.primary()<.1f);auto w=odds.primary();

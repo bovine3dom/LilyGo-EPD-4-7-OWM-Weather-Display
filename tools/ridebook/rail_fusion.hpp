@@ -76,6 +76,7 @@ constexpr MotionNoise fieldMotion(){
     n.response.mapError=.01f;
     n.response.standWeight=1;
     n.response.rateSigma=.36f;
+    n.response.platformM=100;
     return n;
 }
 // One conditional distribution per dated train and departure phase.
@@ -223,15 +224,21 @@ class RailFusion {
             m.holdScale=response.standScale;m.holdShape=response.standShape;
         }
         const float elapsedStand=m.overrun;
-        bool open=!m.departure.held() && m.lag.platform.call<0 && a.mps>=0 && a.mps<18 && !a.station && !a.fix.stationOnly;
+        bool soft=response.platformM>0;
+        bool open=!m.departure.held() && m.lag.platform.call<0 && a.mps>=0 && (soft || a.mps<18) && !a.station && !a.fix.stationOnly;
+        float onLine=1;
         for(unsigned i=0;i<q.n;++i){
-            if(!(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=65)open=false;
-            if(m.overrun>0 && !(q.flags(i)&2) && fabsf(a.fix.chain-q.stop(i).chain)<=315){
+            float distance=fabsf(a.fix.chain-q.stop(i).chain);
+            float near=q.flags(i)&2?0:soft?response.station(distance,a.sigma):float(distance<=315);
+            if(soft)onLine=std::min(onLine,1-near);
+            else if(!(q.flags(i)&2) && distance<=65)open=false;
+            if(m.overrun>0 && near>0){
                 float late=float(int64_t(a.fix.utc)-departureRule(q,i).utc);
                 // Nearby stop references can overlap. Allow the longer
                 // planned dwell once, rather than adding the two dwells.
                 float excess=elapsedStand-dwell(q,i);
-                m.overrun=std::max(0.f,std::min({m.overrun,excess,late}));
+                float extra=std::max(0.f,std::min({elapsedStand,excess,late}));
+                m.overrun=std::min(m.overrun,near*extra+(1-near)*elapsedStand);
             }
             if(i && (a.fix.chain-q.stop(i).chain)*(a.fix.chain-q.stop(i-1).chain)<=0 && q.arr(i)>q.dep(i-1)){
                 float limit=q.ceiling(a.fix.chain);
@@ -254,19 +261,24 @@ class RailFusion {
             // The first few metres beyond the station reference can
             // still be on the platform. Keep both phases after the
             // advertised time when the antenna fixes stay together.
-            if(m.leg>0 && done<=120 && !a.station && !a.fix.stationOnly &&
+            if(m.leg>0 && (soft?m.lag.platform.call<0:done<=120) && !a.station && !a.fix.stationOnly &&
                m.departure.call<0 && departureRule(q,m.leg).utc && q.dep(m.leg)<=a.fix.utc){
                 float span=0;
-                float waiting=ride.traffic.standing(a.fix.utc,a.mps,done,span);
+                float waiting=0;
+                if(!soft)waiting=ride.traffic.standing(a.fix.utc,a.mps,done,span);
+                else if(stand.last==a.fix.utc){
+                    span=stand.seconds;waiting=response.waiting(stand,done,a.sigma);
+                }
                 if(waiting>0){
                     m.departure={m.leg,waiting,1};m.lag.platform={};
                     m.stay=std::max(0.f,dwell(q,m.leg)-span);
-                    open=false;
+                    if(!soft)open=false;
                 }
             }
             if(open){
                 float site=noise.signals.proximity(a.fix.chain,q.direction(),a.mps,a.sigma);
                 m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps,site);
+                m.traffic.slow*=onLine;m.traffic.held*=onLine;
                 m.traffic.lifetime*=noise.clearanceScale;
             }
             running(m,q,a,ride.running,noise.memory);

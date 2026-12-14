@@ -22,8 +22,14 @@ class RouteOdds {
     int64_t last=0;
 public:
     void start(float first){logOdds=std::log(first/(1-first));last=0;}
-    float primary()const{return 1.f/(1.f+std::exp(-logOdds));}
-    void updateLogOdds(float delta){logOdds=std::clamp(logOdds+delta,-7.f,7.f);}
+    // Preserve the likelihood history even when either displayed mass
+    // rounds to zero. Opposite observations must recover the same odds.
+    float probability(unsigned slot)const{
+        float x=expf(-fabsf(logOdds));
+        return ((logOdds<0)==bool(slot)?1:x)/(1+x);
+    }
+    float primary()const{return probability(0);}
+    void updateLogOdds(float delta){if(std::isfinite(delta))logOdds+=delta;}
     void launch(const CardTrain& first,const CardTrain& second,const BranchNoise& model,int64_t utc){
         // Moving search stores -600 log(likelihood). Station costs have
         // units of seconds. The latter use a Laplace error scale.
@@ -59,6 +65,7 @@ public:
         ContextWindow context;
         ridebook::Timetable tt;
         ridebook::RideSession trip;
+        ridebook::TrafficHistory pending;
         ridebook::RailFusion fusion;
         ridebook::TunnelAnchor anchor{};
         sd::CurveLeg legs[Legs];
@@ -68,7 +75,7 @@ public:
         void start(ridebook::RunKey key,bool trafficTrial){
             // Reinitialise the session directly in PSRAM, off the UI task stack.
             trip.~RideSession();new(&trip) ridebook::RideSession();
-            trip.pin(key);anchor={};
+            trip.pin(key);anchor={};pending={};
             auto noise=ridebook::fieldMotion();
             if(trafficTrial)noise.meets=context.traffic();
             fusion.reset(noise);
@@ -113,6 +120,10 @@ private:
     struct Evidence {float nearest=NAN,logMass=NAN;};
     Evidence update(unsigned index,const sd::ReceiverEpoch& fix,float power){
         auto& b=paths[index];auto n=b.tt.stations;
+        // A broad position can leave the old cells in use. Retain the
+        // speed for the next re-grid. Keep this epoch out of its own prior.
+        auto raw=RailChart::point(fix.lon,fix.lat);
+        b.pending.observe(uint32_t(fix.utc),fix.kmh/3.6f,raw.x,raw.y,fix.sigmaM);
         auto& route=services[distinct?index:0].route;
         auto offline=[](uint32_t,uint8_t*){return false;};
         sd::CurvePosition xy{fix.lat*10,fix.lon*10};
@@ -154,7 +165,6 @@ private:
             }
             if(peak<.90f*total)unique=false;
         }
-        auto raw=RailChart::point(fix.lon,fix.lat);
         Evidence result{nearest,NAN};
         const auto& a=b.anchor;
         // The observation belongs at its own tick, before any extrapolation
@@ -205,8 +215,8 @@ private:
         serviceAnchor(b.anchor,previous,r,b.plan(),r.loc);
         // Even when a fix cannot supply a new centre, its likelihood
         // belongs on the previous cells. One epoch gets one update.
-        if(scored && b.anchor.at!=fix.ms && b.anchor.fix.utc==previous.fix.utc)
-            factor.apply(b.trip,previous.fix.utc,fix.ms);
+        if(b.anchor.at==fix.ms && b.anchor.fix.utc==fix.utc)b.trip.traffic=b.pending;
+        else if(scored && b.anchor.fix.utc==previous.fix.utc)factor.apply(b.trip,previous.fix.utc,fix.ms);
         // Re-grid a resolved moving fix. Fuse along the same local track;
         // for reacquisition use the observation instead of averaging two
         // separated locations. Keep the unfiltered measurement in the journal.
@@ -382,7 +392,14 @@ public:
     // once for identity. Replay those fixes only inside each conditional law.
     bool prepareCandidates(RideFiles files,RideLookup& search,const TrainPage& page,bool opened){
         if(page.n<2 || page.skipped || page.status!=sd::Status::Ok)return false;
-        if(distinct && covers(page.trains[0]) && covers(page.trains[1]))return false;
+        if(distinct && covers(page.trains[0]) && covers(page.trains[1])){
+            // A changed shortlist can add omitted services while both
+            // resident windows still cover the current call.
+            omitted=page.total>2;
+            for(auto& branch:paths)for(unsigned j=0;j+1<branch.tt.stations;++j)
+                omitted|=branch.legs[j].paired();
+            return false;
+        }
         clear();omitted=page.total>2;
         if(!opened && !search.begin(files))return false;
         for(unsigned i=0;i<2;++i){
@@ -489,7 +506,8 @@ public:
                 // A different service can have entirely different calls.
                 // Compare positions in map space, never by call index.
                 auto& second=other.estimate.point;
-                e.axes.otherCentre=second.chain;
+                auto centre=trace({int(k^1),1,0},second.chain);
+                e.axes.otherCentre=second.chain-field::dot(centre.p-e.pose.p,centre.d);
                 if(!distinct){
                     auto a=b.tt.anchors,c=paths[k^1].tt.anchors;
                     unsigned leg=0;
@@ -498,20 +516,39 @@ public:
                     float fraction=length>0?(e.loc.s-a[leg].chain)/length:0;
                     e.axes.otherCentre=c[leg].chain+fraction*(c[leg+1].chain-c[leg].chain);
                 }
-                float w=k?1-primaryWeight():primaryWeight();
+                float w=odds.probability(k),secondWeight=odds.probability(k^1);
                 for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=w/d.total;
+                float variance=w*e.train.positionSpread*e.train.positionSpread,nearby=w*e.train.nearby;
+                float east=cosf(RailChart::latitude(e.pose.p)*.017453293f)/.680720869f;
+                auto delta=[&](float chain){
+                    auto v=trace({int(k^1),1,0},chain).p-e.pose.p;
+                    v.x*=east;return v;
+                };
                 for(unsigned j=0;j<alt.n;++j){
                     e.axes.origin[d.n]={int(k^1),1,0};
                     e.axes.cover[d.n]=&paths[k^1].profile.portals();
-                    d.paths[d.n]=alt.paths[j];d.paths[d.n++].mass*=(1-w)/alt.total;
+                    auto& p=d.paths[d.n++];p=alt.paths[j];p.mass*=secondWeight/alt.total;
+                    // Integrate the alternate cells in map metres. A station
+                    // atom uses its actual point. A cell uses its chord.
+                    auto a=delta(p.x[0]);
+                    for(int i=0;i<d.N;++i){
+                        auto b=p.x[i+1]==p.x[i]?a:delta(p.x[i+1]);
+                        float mass=p.mass*p.law.mass(i);
+                        variance+=mass*(field::dot(a,a)+field::dot(a,b)+field::dot(b,b))/3;
+                        auto v=b-a;float l2=field::dot(v,v),offset=field::dot(a,v);
+                        float outside=field::dot(a,a)-25*25;
+                        if(l2==0)nearby+=outside<=0?mass:0;
+                        else if(float disc=offset*offset-l2*outside;disc>0){
+                            float r=sqrtf(disc);
+                            nearby+=mass*std::max(0.f,std::min(1.f,(r-offset)/l2)-std::max(0.f,(-r-offset)/l2));
+                        }
+                        a=b;
+                    }
                 }
                 d.total=1;d.partial|=alt.partial;
                 e.train.trackProbability*=w;
-                auto offset=trace({int(k^1),1,0},second.chain).p-e.pose.p;
-                float a=e.train.positionSpread,c=other.estimate.positionSpread;
-                e.train.positionSpread=sqrtf(w*a*a+(1-w)*(c*c+field::dot(offset,offset)));
-                e.train.nearby*=w;
-                e.train.meanSpeed=w*e.train.meanSpeed+(1-w)*other.estimate.meanSpeed;
+                e.train.positionSpread=sqrtf(variance);e.train.nearby=nearby;
+                e.train.meanSpeed=w*e.train.meanSpeed+secondWeight*other.estimate.meanSpeed;
                 e.speedKnown=e.train.speedKnown=e.speedKnown && other.estimate.speedKnown &&
                     fabsf(e.pose.v-other.estimate.point.speed)<=std::max(6.f,.30f*e.pose.v);
             }else d.partial=true;

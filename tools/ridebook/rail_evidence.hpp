@@ -80,6 +80,16 @@ struct MotionResponse {
     // this leg. Keep the physical braking and acceleration law in both cases.
     float mapError=0,mapSigma=2;
     float standWeight=0,standScale=1,standShape=2;
+    float platformM=0,settleSeconds=10;
+    // Gaussian overlap with a stop reference. A coarse position
+    // spreads its influence over several possible stations.
+    float station(float metres,float sigma)const{
+        float variance=platformM*platformM+sigma*sigma;
+        return platformM/sqrtf(variance)*expf(-.5f*metres*metres/variance);
+    }
+    float waiting(const StandFilter& p,float metres,float sigma)const{
+        return station(metres,sigma)*p.probability*(-expm1f(-p.seconds/settleSeconds));
+    }
     // Relative power of a sky count at a slow anchor; returns to one as
     // knowledge of the speed at the time of the report fades.
     Response reception;

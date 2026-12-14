@@ -60,6 +60,9 @@ void responses(){
     assert(old.seconds<1 && old.probability<start+.01f);
     assert(!remainingHold(99,0,.2f) && remainingHold(99,-1,.2f)>0);
     auto r=fieldMotion().response;
+    assert(r.station(120,5)>0 && r.station(120,5)>r.station(315,5));
+    assert(r.station(119.99f,5)-r.station(120.01f,5)<.001f);
+    assert(r.station(315,250)>r.station(315,5));
     assert(r.conflict(20,25,1)<.02f && r.conflict(37,25,1)>.99f);
     assert(r.conflict(37,25,1)>r.conflict(37,25,100));
     r.reception={.2f,1,5};
