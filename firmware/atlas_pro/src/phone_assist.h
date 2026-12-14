@@ -25,16 +25,19 @@ inline uint32_t zoneKey(const char* label){
 inline uint16_t u16(const uint8_t* b){return b[0]|uint16_t(b[1])<<8;}
 inline uint32_t u32(const uint8_t* b){return u16(b)|uint32_t(u16(b+2))<<16;}
 struct Request {
-    Kind kind=Pair;uint32_t id=0;bool manual=false;
+    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,orbits=false;
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
         if(kind==Pair)return 100000;
+        if(raw && kind==Locate && readAt && int32_t(now-readAt)>=0)
+            return uint32_t(readAt-start)+(orbits?70000u:manual?55000u:25000u);
         if(!manual)return kind==Sync?30000:connected?36000:12000;
         // Allow for discovery on a locked phone before its GPS starts.
         if(!readAt || int32_t(now-readAt)<0)return 40000;
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=25|(kind==Locate?128:0); // target plus support for frame 0x13
+        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=25;
+        if(kind==Locate)out[3]|=128|(raw?64:0)|(raw && orbits?32:0);
         for(int i=0;i<4;i++)out[4+i]=uint8_t(id>>(8*i));
     }
 };
@@ -65,7 +68,7 @@ struct Reply {
         if(p[0]==0x13){
             uint32_t bits=uint32_t(u16(p+13))<<16;
             memcpy(&radius,&bits,sizeof radius); // bfloat16 circle radius in metres
-            maxAge=req.manual?50000:20000;
+            maxAge=req.orbits?65000:req.manual?50000:20000;
         }else{radius=u16(p+13);maxAge=5000;}
         speed=u16(p+15);bearing=p[17];age=u16(p+18);
         if(lat< -900000000 || lat>900000000 || lon< -1800000000 || lon>1800000000 ||

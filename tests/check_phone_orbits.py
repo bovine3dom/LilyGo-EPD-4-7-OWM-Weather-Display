@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Pass a Sidecar capture through the Java encoder and the badge decoder.
+
+Use consecutive recordings from one boot in time order. Print aggregate
+errors only. The reference sees the same navigation messages as the badge.
+"""
+import argparse
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools/ridebook'))
+from phone_gnss import checkpoints
+from phone_lnav import Broadcasts, code_epoch, unpack
+
+
+def compare(paths, directory):
+    java = ROOT / 'android/rail-sidecar'
+    reader = directory / 'probe'
+    subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
+                    str(ROOT / 'tests/test_phone_orbits.cpp'), '-o', reader], check=True)
+    subprocess.run(['javac', '--release', '11', '-d', directory,
+                    java / 'src/org/railbadge/sidecar/AssistPacket.java',
+                    java / 'test/AssistProbe.java'], check=True)
+    bridge = ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
+    reference = Broadcasts()
+    for path in paths:
+        inputs, expected = [], {}
+        for file in paths[:paths.index(path)+1]:
+            with file.open('rb') as src:
+                for r in checkpoints(src):
+                    if not r:
+                        continue
+                    if r['type'] == 'nav' and unpack(r):
+                        inputs.append('nav {sv} {subId} {status} {data}'.format(**r))
+                        if file == path:
+                            reference.receive(r)
+                    if file != path or r['type'] != 'raw':
+                        continue
+                    utc, week, rows = code_epoch(r)
+                    if not rows or utc is None or week is None:
+                        continue
+                    inputs.append(f'epoch {len(rows)} {utc}')
+                    svs = {}
+                    for m in rows:
+                        inputs.append('code {sv} {txNs} {offsetNs} {txSigmaNs} {cn0} {rateMps} {rateSigmaMps}'.format(**m))
+                        tx = m['txNs'] / 1e9
+                        matches = reference.orbits.get(m['sv'], [])
+                        if matches and matches[-1].valid(week, tx):
+                            xyz, clock = matches[-1].transmit(tx)
+                            svs[m['sv']] = (*xyz, clock)
+                    if len(svs) >= 2:
+                        expected[utc] = svs
+        wire = subprocess.run(bridge, input=('\n'.join(inputs)+'\n').encode() if inputs else b'',
+                              check=True, stdout=subprocess.PIPE).stdout
+        result = subprocess.run([reader, 'wire'], input=wire, check=True, stdout=subprocess.PIPE)
+        seen = set()
+        error = 0
+        signals = 0
+        for line in result.stdout.splitlines():
+            utc, n, *values = line.split()
+            t = int(utc)
+            svs = expected[t]
+            seen.add(t)
+            assert int(n) == len(svs) == len(values)//5
+            for i in range(0, len(values), 5):
+                ref = svs[int(values[i])]
+                error = max(error, math.dist(ref, map(float, values[i+1:i+5])))
+                signals += 1
+        assert seen == expected.keys() and error < 1e-4, (len(seen), len(expected), error)
+        print(f'{len(seen)} epochs with a pair, {signals} matched signals; max ECEF + clock error {error:.3g} m')
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('logs', type=Path, nargs='+')
+    with tempfile.TemporaryDirectory() as work:
+        compare(p.parse_args().logs, Path(work))
