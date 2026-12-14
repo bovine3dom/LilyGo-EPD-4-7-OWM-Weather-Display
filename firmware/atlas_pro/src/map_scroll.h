@@ -16,7 +16,7 @@ struct ScrollSheet {
     // Pinch and rotate the captured map without starting an SD session.
     // Inverse mapping keeps the target pixel grid full. The release redraw
     // replaces the preview with upright labels and the correct tile level.
-    bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
+    __attribute__((optimize("O3"))) bool transform(uint8_t* to,const Page& camera,int height,const uint8_t* terrain=nullptr)const{
         if(!saved || !rows || height<=0 || height>MapRows || !(page.scale>0))return false;
         if(!terrain && translate(to,camera,height))return true;
         auto source=terrain?terrain:saved;
@@ -52,18 +52,19 @@ struct ScrollSheet {
                 }
                 for(;y+8<=height;y+=8,a+=8*dx,b+=8*dy){
                     auto valid=[&](int i){return unsigned(a+i*dx)<540*unit && unsigned(b+i*dy)<unsigned(rows*unit);};
-                    auto bit=[&](int i){
+                    // Arduino defines bit(i) as a shift. Keep the sampler name distinct.
+                    auto sourceBit=[&](int i){
                         unsigned ax=unsigned(a+i*dx)/unit,by=unsigned(b+i*dy)/unit;
                         return unsigned(source[(539-ax)*field::Stride+by/8]>>(7-(by&7)))&1;
                     };
                     if(valid(0) && valid(7)){
-                        col[y/8]=(bit(0)<<7)|(bit(1)<<6)|(bit(2)<<5)|(bit(3)<<4)|
-                                 (bit(4)<<3)|(bit(5)<<2)|(bit(6)<<1)|bit(7);
+                        col[y/8]=(sourceBit(0)<<7)|(sourceBit(1)<<6)|(sourceBit(2)<<5)|(sourceBit(3)<<4)|
+                                 (sourceBit(4)<<3)|(sourceBit(5)<<2)|(sourceBit(6)<<1)|sourceBit(7);
                     }else if(std::max(a,a+7*dx)>=0 && std::min(a,a+7*dx)<540*unit &&
                              std::max(b,b+7*dy)>=0 && std::min(b,b+7*dy)<rows*unit){
                         for(int i=0;i<8;i++)if(valid(i)){
                             uint8_t mask=uint8_t(128>>i);
-                            col[y/8]=(col[y/8]&~mask)|(bit(i)?mask:0);
+                            col[y/8]=(col[y/8]&~mask)|(sourceBit(i)?mask:0);
                         }
                     }
                 }

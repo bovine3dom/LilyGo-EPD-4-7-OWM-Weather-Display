@@ -156,8 +156,8 @@ public:
         Serial.printf("SDSCENERY tiles=%u bytes=%u complete=%u\n",overlay.tiles,overlay.bytes,unsigned(ok));return ok?&overlay:nullptr;
     }
     MapBytes trackFile(){return known && refs.track.bytes?file(6,refs.track):MapBytes{};}
-    bool preview(const ScrollSheet& sheet,CardInk& ink,const Page& p,int rows)const{
-        return rails.preview(sheet,ink,p,rows);
+    bool preview(const ScrollSheet& sheet,CardInk& ink,const Page& p,int rows,bool spare=true)const{
+        return rails.preview(sheet,ink,p,rows,spare);
     }
     unsigned paintRails(CardInk& ink,const Page& p,bool capture=false){
         if(!known || !refs.track.bytes || failed || ioMs>=4500)return 0;

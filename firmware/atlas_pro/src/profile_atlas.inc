@@ -116,19 +116,24 @@ void touchTrial(){
         };
         move(0);
         uint32_t first=micros(),last=0,times[30],count=0;
+        unsigned idle=0,ground=0,pen=0,halo=0;
         auto paints=work.paints;
         for(int i=1;i<=30;++i){
             while(millis()-last<32)delay(1);
             if(ui.occupied() || receiverBusy() || h752::supply(battery)!=h752::Supply::Usb)break;
             last=millis();move(i+2);
+            idle+=screen.isIdle();
             uint32_t t=micros();show(last);times[count++]=micros()-t;
+            auto& layer=sdTerrain.profileTracks();
+            ground+=layer.groundUs;pen+=layer.penUs;halo+=layer.haloUs;
         }
         unsigned duration=micros()-first;
         auto submits=work.paints-paints;mapInput({});manualPage=original;manualDirty=true;
         if(count){
             std::sort(times,times+count);
-            Serial.printf("PERF panel scale=%.2f twist=%d samples=%u frames=%u elapsed_us=%u median_us=%u worst_us=%u\n",
-                original.scale,twist,count,unsigned(submits),duration,times[count/2],times[count-1]);
+            Serial.printf("PERF panel scale=%.2f twist=%d samples=%u frames=%u elapsed_us=%u median_us=%u worst_us=%u idle=%u ground=%u pen=%u halo=%u\n",
+                original.scale,twist,count,unsigned(submits),duration,times[count/2],times[count-1],idle,
+                ground/count,pen/count,halo/count);
         }
         show(millis());
         if(count!=30)break;

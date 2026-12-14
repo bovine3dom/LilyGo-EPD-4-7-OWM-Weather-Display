@@ -83,7 +83,7 @@ public:
     uint32_t checksum()const{return mask?mapCrc(mask.get(),field::Plane):0;}
     // Straight drags preserve the captured labels. Pinches and twists use the
     // clean terrain and last complete set of strokes until the release redraw.
-    bool preview(const ScrollSheet& sheet,CardInk& base,const Page& p,int rows)const{
+    bool preview(const ScrollSheet& sheet,CardInk& base,const Page& p,int rows,bool spare=true)const{
         if(sheet.translate(base.fb,p,rows))return true;
         const auto& from=sheet.page;
         if(!count || from.x!=source.x || from.y!=source.y || from.scale!=source.scale ||
@@ -93,9 +93,9 @@ public:
 #endif
         static GroundPass background;
 #ifdef H752_ATLAS_PROFILE
-        bool split=dual;
+        bool split=spare && dual;
 #else
-        bool split=true;
+        bool split=spare;
 #endif
         background.start(sheet,base.fb,p,rows,ground.get(),split);
 #ifdef H752_ATLAS_PROFILE

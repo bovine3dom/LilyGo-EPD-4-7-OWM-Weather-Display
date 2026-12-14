@@ -1231,7 +1231,9 @@ void show(uint32_t now){
             sdTerrain.finish(relief);printedWaiting=waiting;printedRide=cardRevision;inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
             if(fast){
                 int rows=badge::MapRows-(extra?badge::TripRows:0);
-                if(sdOnly)sdTerrain.preview(scrollSheet,ink,camera,rows);
+                // The panel task owns core 0 during a waveform. Queue background
+                // work there only if the previous update has finished.
+                if(sdOnly)sdTerrain.preview(scrollSheet,ink,camera,rows,screen.isIdle());
                 else scrollSheet.translate(base,camera,rows);
             }else scrollSheet.forget();
             if(!manual || !chartGesture.moving())
