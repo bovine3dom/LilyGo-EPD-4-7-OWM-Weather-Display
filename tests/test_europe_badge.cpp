@@ -135,6 +135,37 @@ static void railZoom(){
         }
     }
 }
+#ifdef H752_SD_FAST
+static void paintedMaps(){
+    std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+    const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+    for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+    for(float scale:{1.6f,6.f,12.f,40.f,57.f}){
+        std::vector<uint8_t> reference;
+        unsigned original=0;
+        for(auto mode:{Sidecar::Missing,Sidecar::IndexFault,Sidecar::BlockFault,Sidecar::Good}){
+            sidecar=mode;atlas.invalidate();dem.grid.cached=nullptr;paintBytes=0;
+            unsigned initial=atlas.readBytes;
+            size_t pos=0;
+            for(float angle:{0.f,.44f,.78539816f,1.612f}){
+                Page page{16786+int(pos/field::Plane)*333,1325,scale,sinf(angle),cosf(angle),0,0,0,0};
+                atlas.beginFrame();auto stats=atlas.draw(dem,ink,page,false);end();
+                assert(atlas.known && stats.tiles && stats.lines);
+                if(mode==Sidecar::Missing)reference.insert(reference.end(),fb.begin(),fb.end());
+                else assert(std::equal(fb.begin(),fb.end(),reference.begin()+pos));
+                pos+=fb.size();
+            }
+            if(mode==Sidecar::Missing)original=atlas.readBytes-initial;
+            if(mode==Sidecar::Good){
+                if(!paintBytes)assert(original==atlas.readBytes-initial);
+                printf("PAINT %.1f raw=%u packed=%u paint=%u identical=%zu\n",
+                       scale,original,atlas.readBytes-initial,paintBytes,pos/field::Plane);
+            }
+        }
+    }
+    atlas.invalidate();
+}
+#endif
 static void terrain(){
     // Same camera as the original Walensee visual reference. Every layer must come from the SD edition.
     Page page{16786,1325,40,.9991540313f,-.0411237851f,70000,2,0,0};
@@ -1338,7 +1369,11 @@ int main(int argc,char** argv){
     std::vector<uint8_t> fast;
     if(argc==5){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
-    cache();terrain();
+    cache();
+#ifdef H752_SD_FAST
+    paintedMaps();
+#endif
+    terrain();
     // A timetable refresh between two draws used to evict nearly the whole map.
     Page preview{};
     assert(binding::previewAtlas(preview));

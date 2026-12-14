@@ -13,7 +13,10 @@ static int tones(){
     while(std::cin>>x>>y){
         atlas.beginFrame();
         if(!atlas.open(terrain) || !terrain.regional ||
-           !terrain.regional->load(x,y,terrain.grid) || terrain.grid.n!=128)return 3;
+           !terrain.regional->load(x,y,terrain.grid) || terrain.grid.n!=128){
+            std::cerr<<"Regional heights unavailable at "<<x<<","<<y<<" grid="<<terrain.grid.n<<"\n";
+            return 3;
+        }
         uint8_t bytes[4096]{};
         for(int j=0;j<128;++j)for(int i=0;i<128;++i)
             bytes[32*j+i/4]|=terrain.grid.tone(i,j)<<(6-2*(i%4));

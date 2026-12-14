@@ -6,11 +6,11 @@ inline std::string root;
 inline int faultAt=-1;
 using FRESULT=int;
 constexpr int FR_OK=0,FA_READ=1;
-struct FIL {FILE* f=nullptr;unsigned size=0;bool packed=false;};
+struct FIL {FILE* f=nullptr;unsigned size=0;bool packed=false,paint=false;};
 #ifdef H752_SD_FAST
 enum class Sidecar { Missing, IndexFault, BlockFault, Good };
 inline Sidecar sidecar=Sidecar::Good;
-inline unsigned sidecarReads[9]{},sidecarIndex=0,sidecarShuffle=0;
+inline unsigned sidecarReads[9]{},sidecarIndex=0,sidecarShuffle=0,paintBytes=0;
 #endif
 struct FATFS {unsigned fs_type=3,fatbase=32,fsize=2560;};
 struct FF_DIR {};
@@ -23,11 +23,12 @@ inline int f_open(FIL* f,const char* path,int mode){
     assert(mode==FA_READ && SPI.active && !f->f && !strncmp(path,"1:/",3));
     auto location=root+(path+2);
 #ifdef H752_SD_FAST
-    f->packed=false;
+    f->packed=f->paint=false;
     if(!strncmp(path+2,"/FIELDATLAS/fast/",17)){
         if(sidecar==Sidecar::Missing)return 1;
         if(auto fast=std::getenv("LILY_TEST_FAST"))location=std::string(fast)+(path+2);
         f->packed=location.substr(location.size()-4)==".lz4";
+        f->paint=location.substr(location.size()-4)==".p96";
     }
 #endif
     f->f=fopen(location.c_str(),"rb");
@@ -44,6 +45,11 @@ inline int f_read(FIL* f,void* out,UINT n,UINT* read){
     if(faultAt>0)--faultAt;
     *read=fread(out,1,n,f->f);
 #ifdef H752_SD_FAST
+    if(f->paint && *read==n){
+        paintBytes+=n;
+        if(sidecar==Sidecar::IndexFault && ftell(f->f)==long(n))((uint8_t*)out)[0]^=1;
+        if(sidecar==Sidecar::BlockFault && ftell(f->f)>long(n) && memcmp(out,"IX96",4))((uint8_t*)out)[0]^=1;
+    }
     if(f->packed && *read==n){
         auto p=(uint8_t*)out;
         assert(n%512==0);

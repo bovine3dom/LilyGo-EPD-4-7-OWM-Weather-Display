@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/packed_times.h"
+#include "../firmware/atlas_pro/src/paint_tiles.h"
 #include <cassert>
 #include <fstream>
 #include <vector>
@@ -11,7 +12,34 @@ static std::vector<uint8_t> data(const char* path){
     return {std::istreambuf_iterator<char>(input),{}};
 }
 
+static void coast(){
+    // Three neighbours: void in the fine DEM, sea level and an uncompressed land tile.
+    std::vector<uint8_t> file(1024+4096,0);
+    TerrainRef refs{};refs.regions.bytes=4096;
+    memset(refs.regions.hash,'0',64);memset(refs.digest,'1',64);
+    auto h=file.data(),idx=h+512,r=idx+12;
+    auto put=[](uint8_t* d,uint32_t v){memcpy(d,&v,4);};
+    memcpy(h,"IP96",4);h[8]=3;h[10]=1;put(h+12,file.size());put(h+508,mapCrc(h,508));
+    memcpy(idx,"IX96",4);put(idx+4,1);memcpy(idx+8,h+508,4);
+    put(r,UINT32_MAX);
+    put(r+32,123);put(r+36,1024);put(r+40,4096);file[1024]=0xc6;
+    put(r+44,sd::crc32(h+1024,4096,2));put(idx+508,mapCrc(idx,508));
+    AtlasCache cache;PaintTiles paint;
+    unsigned reads=0;
+    auto get=[&](int x){
+        return paint.get(cache,refs,x,0,[&](){++reads;return MapBytes{h,file.size()};});
+    };
+    assert(!get(0));
+    auto first=reads;assert(!get(0) && !get(-1) && !get(1)[0] && reads==first);
+    assert(get(2)[0]==0xc6 && reads==first+1);
+    file[1024]^=1;
+    assert(!get(0) && get(2)[0]==0xc6 && reads==first+1);
+    paint.clear();cache.clear();
+    assert(!get(2));
+}
+
 int main(int argc,char** argv){
+    coast();
     assert(argc==5);
     auto src=data(argv[1]),blob=data(argv[2]);
     RideRefs refs{};

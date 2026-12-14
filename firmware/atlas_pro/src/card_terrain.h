@@ -8,6 +8,7 @@
 #include "atlas_cache.h"
 #ifdef H752_SD_FAST
 #include "packed_times.h"
+#include "paint_tiles.h"
 #endif
 #include <mbedtls/sha256.h>
 namespace badge::card {
@@ -36,6 +37,7 @@ class TerrainCard {
     void close(Cursor& c){if(c.open){f_close(&c.f);c.open=false;}}
 #ifdef H752_SD_FAST
     PackedTimes packed;
+    PaintTiles paint;
     Cursor extra{};
     static bool fastRead(const void* ptr,size_t at,void* out,size_t n){
         auto& c=*(Cursor*)ptr;
@@ -216,7 +218,22 @@ public:
             if(p.scale<=85){
                 float rx=p.scale*(270*std::abs(p.uy)+MapRows*.5f*std::abs(p.ux));
                 float ry=p.scale*(270*std::abs(p.ux)+MapRows*.5f*std::abs(p.uy));
+#ifdef H752_SD_FAST
+                auto shade=[&](int x,int y)->const uint8_t*{
+                    if(!detailed || failed || ioMs>=4500)return nullptr;
+                    uint32_t start=0;bool used=false;
+                    auto tile=paint.get(cache,refs,x,y,[&](){
+                        if(!connect() || ioMs>=4500)return MapBytes{};
+                        if(!used){used=true;start=millis();ReadWindow::self().started=start;}
+                        return fastFile(refs.regions,"p96");
+                    });
+                    if(used)ioMs+=millis()-start;
+                    return tile;
+                };
+                out.contours=drawGround(dem,ink,p,rx,ry,out.tiles,nullptr,shade);
+#else
                 out.contours=drawGround(dem,ink,p,rx,ry,out.tiles);
+#endif
             }
 #ifdef H752_ATLAS_PROFILE
             t1=micros();
@@ -254,7 +271,7 @@ public:
     void invalidate(){
         cache.clear();reusable=false;
 #ifdef H752_SD_FAST
-        packed.clear();
+        packed.clear();paint.clear();
 #endif
     }
     void finish(Terrain& terrain){
