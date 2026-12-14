@@ -18,7 +18,24 @@ Use the ordinary map for a continuous receiver survey or a detailed station dwel
 
 A successful window needs three distinct usable receiver epochs and at least eight seconds of receiver time. A station or a surprising observation needs 20 seconds of sustained fixes. An unresolved moving train gets 22–48 seconds of fixes: the matcher needs a continuous 20-second, 400-metre trace to establish movement. These are starting values for field measurement.
 
-The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html). It retains PSRAM, the open ride and the panel's ink state. The display supply, touch controller, frontlight and receiver can all be off between updates. The CPU stays awake to read the UART during acquisition. A separate power check runs within 60 seconds, or 20 seconds with the charger watchdog enabled. Battery charge of 18% or more and a healthy power path enable automatic naps. USB keeps the badge available for the console. An active receiver configuration test finishes before the first nap.
+The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html). It retains PSRAM, the open ride and the panel's ink state. The display supply, touch controller, frontlight and receiver can all be off between updates. During acquisition the GPS stays powered. The CPU can sleep between complete [receiver bursts](opentrailpaper.md#sleep-during-acquisition). A separate power check runs within 60 seconds, or 20 seconds with the charger watchdog enabled. Battery charge of 18% or more and a healthy power path enable automatic naps. USB keeps the badge available for the console. An active receiver configuration test finishes before the first nap.
+
+### Acquisition naps
+
+The badge checks for one-second GGA and RMC pairs and complete satellite lists at 115,200 bit/s.
+After three clean intervals it waits 55 ms after the last byte.
+The timer wakes the CPU 220 ms before the next expected burst.
+The panel must be parked and the Bluetooth controller idle.
+The charger check, map update and acquisition deadlines can shorten the nap.
+The minimum interval is 250 ms.
+
+Send `v` after reconnection. Read the `RXWIN` counters for this boot.
+`windows` and `room_ms` give the opportunities before other deadlines, including time on USB.
+`naps` and `slept_ms` count actual sleeps with the receiver powered.
+These sleeps also count towards `ECO1` sleep time.
+Check `irregular`, `pairs_lost`, `sky_lost`, `errors`, `late` and `blocked`.
+A reception error around a nap or a wake over 110 ms late suspends acquisition naps until restart.
+Ordinary receiver-off naps remain available.
 
 ## Indoor timetable test, 14 December 2026
 

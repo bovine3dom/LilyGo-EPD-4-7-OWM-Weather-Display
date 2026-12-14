@@ -51,10 +51,27 @@ The [road test](https://github.com/RaemondBW/OpenTrailPaper/blob/52feb4ffbd7a90b
 Two watchdog resets occurred. The later [I²C investigation](https://github.com/RaemondBW/OpenTrailPaper/blob/52feb4ffbd7a90bddfe79275c614b2dde2afe464/investigations/iwdt-light-sleep-2026-09-19.md#2026-10-03-one-more-on-the-sleep-hold-build--and-the-real-mechanism) found a failure with sleep held off.
 Our [Wire failure](field-power.md#restart-during-the-stationary-test-13-december-2026) had a different stack.
 
-Their guard reads UART2. The badge uses Serial1. First measure quiet intervals with the CPU awake.
-Then try a timer wake before each expected burst in [Endurance](endurance.md). Keep the receiver powered during acquisition.
-Track complete sky groups, lost epochs, earliest received byte, wake overhead and mAh.
-Distinguish a missing report from a measured empty sky. Keep normal animation as the control.
+The badge uses Serial1. The Europe application identifies CASIC with a checked CFG-NAVX reply.
+It sends the volatile `PCAS01,5` command once per supply cycle and checks the new stream.
+Startup, wake and the battery test search 9,600, 115,200 and 38,400 bit/s.
+The diagnostic image retains the fixed-sky rate test. The Europe application keeps GSV running during a fix.
+Both images check the pending restore record on restart.
+
+On 14 December the badge selected 115,200 bit/s indoors.
+The application observed RMC about 510 ms after GGA at the old rate and 46–48 ms after the burst started at the new rate.
+The receiver kept this speed across an application flash. The next boot recovered it by listening.
+A USB sample after restart contained 115 GGA and 115 RMC reports, 1,725 valid sentences and zero checksum errors.
+The receiver reported satellites without a position fix.
+
+In one sample of 99 complete intervals, the [receive guard](../firmware/atlas_pro/src/receiver_link.h) counted 94 regular intervals.
+It identified 87 possible naps totalling 58,065 ms. The latest burst took 57 ms.
+Some intervals include display work, card access or extra binary replies.
+These timestamps measure the application drains. Use a logic analyser for wire timing.
+
+[Endurance](endurance.md#acquisition-naps) uses the timer for the next burst.
+[UART wake consumes the trigger character](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html#uart-wakeup-light-sleep-only).
+Measure actual sleep, sky group integrity and discharge on battery.
+Use ordinary animation as the control.
 
 ### Current while parked
 
