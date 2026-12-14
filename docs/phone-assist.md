@@ -77,8 +77,28 @@ The second BKG file, with the `_S_` suffix, gave 25.58 m.
 These are residuals along one measurement direction. Several railway positions can give the same value.
 The four observations span three seconds and share the same two satellites.
 
-For the next offline test, [record a short open-sky session](../android/rail-sidecar/README.md#test-a-local-orbit-cache)
-before the short requests. The host can then check which orbits the phone had before each measurement.
+### Pixel orbit cache check, 14 December 2026
+
+The [open-sky recording](../android/rail-sidecar/README.md#test-a-local-orbit-cache) lasted 7 min 55 s.
+The phone collected complete orbits for five GPS satellites in 32.44 s and a sixth in 86.44 s.
+The short test started 2.84 s after the recording ended. It contained one 15.02 s request.
+Android already had a cached position from 3.61 s before the request.
+The first fresh fix arrived at 5.44 s. Android reported a horizontal radius of 16.84 m.
+
+The short recording alone supplied zero complete orbits. The host replay added only the earlier navigation messages.
+It used the orbits available at each callback. The first three sets of raw measurements lacked the receiver clock bias.
+The solver started at the centre of the Earth and used range differences to cancel that bias.
+It calculated each position from one set of signals, independently of the railway and all phone positions.
+
+| Time after request | Matched satellites | Horizontal difference from first fresh fix | Absolute range-difference residual for strongest pair |
+| --- | ---: | ---: | ---: |
+| 1.85 s | 5 | 3.82 m | 4.67 m |
+| 3.52 s | 6 | 31.00 m | 2.28 m |
+| 4.52 s | 6 | 16.23 m | 5.72 m |
+
+The first raw position preceded the fresh fix by 3.59 s. The comparison assumes the phone stayed still during the request.
+The same receiver supplied both results. The table measures agreement. A pair constrains one difference in distance.
+Use a longer screen-off test in poor reception to check how often a pair is available when Android misses a fix.
 
 ## Continuous phone recordings, 13 December 2026
 

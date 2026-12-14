@@ -80,6 +80,12 @@ Compare `seeded_satellites`, `pair_windows_with_prior_orbits` and `matched_pair_
 The last count measures the extra opportunities when the phone has a poor fix or misses a fix.
 This experiment uses the existing 1.2 app and the host reader.
 
+For a stationary test, keep the phone still during each request. Add `--stationary` to the second command.
+The reader checks measurements that arrived before the first fresh fix rated 100 m or better.
+It compares the strongest pair with the first fresh fix rated 25 m or better with an ellipsoid height in that request.
+With at least five satellites, the reader also uses NumPy to calculate a position from range differences.
+See the [Pixel orbit cache check](../../docs/phone-assist.md#pixel-orbit-cache-check-14-december-2026).
+
 ## Record the train journey
 
 - Start outside before boarding. Give both receivers a few minutes of open sky to set their clocks. Use the normal live map on the badge.
