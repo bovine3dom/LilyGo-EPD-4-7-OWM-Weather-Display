@@ -32,6 +32,16 @@ public final class Recorder extends Service {
         volatile boolean registered, starting = true, stopping, finalized, enabled = true;
     }
     static volatile Live live;
+    private static volatile Recorder journal;
+
+    // Assist owns the main looper. Keep the event clock from that looper and
+    // serialize all file access through the same writer as the GNSS callbacks.
+    static void link(Events.Row row) {
+        Recorder r = journal;
+        if (r == null || r.state.stopping) return;
+        String line = row.toString();
+        r.worker.post(() -> r.write(() -> r.session.line(line)));
+    }
     static volatile String problem;
     private Live state;
     private HandlerThread thread;
@@ -134,7 +144,8 @@ public final class Recorder extends Service {
         }
         session = new Session(getFilesDir(), state.wall, state.trial);
         state.file = session.file;
-        Events.Row info = Events.start(gps);
+        Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
+                .v("linkSchema", 1);
         if (state.trial) {
             trial = new FixTrial(this, state);
             info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);
@@ -142,6 +153,7 @@ public final class Recorder extends Service {
         session.line(info.toString());
         if (trial != null) probe();
         else {
+            journal = this;
             listen();
             worker.postDelayed(heartbeat, 10000);
         }
@@ -216,7 +228,12 @@ public final class Recorder extends Service {
     private Events.Row totals(String type) {
         return Events.at(type).v("epochs", state.epochs).v("freshEpochs", state.freshEpochs)
                 .v("fixes", state.fixes).v("marks", state.marks)
-                .v("uptimeMs", SystemClock.uptimeMillis()).v("enabled", state.enabled);
+                .v("uptimeMs", SystemClock.uptimeMillis()).v("enabled", state.enabled)
+                .v("assist", Assist.running && !Assist.pairing)
+                .v("interactive", getSystemService(PowerManager.class).isInteractive())
+                .v("charging", getSystemService(BatteryManager.class).isCharging())
+                .v("chargeUah", getSystemService(BatteryManager.class)
+                        .getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER));
     }
 
     private final Runnable heartbeat = new Runnable() {
@@ -307,6 +324,7 @@ public final class Recorder extends Service {
     private void close(String error) {
         if (closed) return;
         state.stopping = closed = true;
+        if (journal == this) journal = null;
         worker.removeCallbacks(heartbeat);
         worker.removeCallbacks(endProbe);
         // Publish the file before any binder call that waits for receiver shutdown.

@@ -143,8 +143,15 @@ public final class MainActivity extends Activity {
         add(main, message, 14);
         LinearLayout controls = box(LinearLayout.HORIZONTAL);
         primary = action("Start recording", v -> {
-            if (Recorder.live == null) { trialRequested = false; requestStart(); }
-            else send(Recorder.STOP);
+            if (Recorder.live != null) { send(Recorder.STOP);return; }
+            trialRequested = false;
+            if (!Assist.running) { requestStart();return; }
+            new AlertDialog.Builder(this).setTitle("Assist + record")
+                    .setMessage("Run GPS continuously and save raw signals, fixes and badge exchanges on this phone. "
+                            + "This uses more battery. The badge still gets a reply only when it asks. "
+                            + "Stop & save ends recording and leaves Assist on.")
+                    .setPositiveButton("Record", (d, i) -> requestStart())
+                    .setNegativeButton("Cancel", null).show();
         });
         tint(primary, MINT, BG);
         mark = action("Mark", v -> {
@@ -172,7 +179,8 @@ public final class MainActivity extends Activity {
                         .setMessage("Share time and recent GPS fixes with your paired badge until you stop Assist. "
                                 + "Automatic GPS searches last up to 15 seconds. Tapping Request GPS fix "
                                 + "on the badge allows up to 45 seconds. Both share 90 seconds per hour. "
-                                + "Use the notification to stop.")
+                                + (Recorder.live == null ? "Use the notification to stop."
+                                        : "Recording continues and includes the badge exchanges."))
                         .setPositiveButton("Start Assist", (d, i) -> requestAssist())
                         .setNegativeButton("Cancel", null).show();
             } else {
@@ -233,7 +241,9 @@ public final class MainActivity extends Activity {
     }
 
     private void requestAssist() {
-        if (choosing || Assist.running || starting || Recorder.live != null) return;
+        Recorder.Live log = Recorder.live;
+        if (choosing || Assist.running || starting || (log != null &&
+                (log.stopping || log.trial || Assist.saved(this) == null))) return;
         String[] permissions = assistPermissions();
         for (String p : permissions) if (!allowed(p)) {
             requestPermissions(permissions, NEARBY);
@@ -294,7 +304,8 @@ public final class MainActivity extends Activity {
     }
 
     private void requestStart() {
-        if (starting || Recorder.live != null || Assist.running || choosing) return;
+        if (starting || Recorder.live != null || choosing || pendingBadge != null ||
+                (Assist.running && (Assist.pairing || trialRequested))) return;
         Recorder.problem = null;
         if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION)) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
@@ -369,25 +380,30 @@ public final class MainActivity extends Activity {
         }
         boolean linked = Assist.saved(this) != null, active = Assist.running;
         boolean idle = s == null && !closing && !starting;
-        assist.setVisibility(idle ? View.VISIBLE : View.GONE);
+        boolean combined = active && !Assist.pairing && s != null && !s.trial;
+        boolean linkVisible = idle || (linked && s != null && !s.trial && !s.stopping);
+        assist.setVisibility(linkVisible ? View.VISIBLE : View.GONE);
         assist.setEnabled(!choosing && pendingBadge == null);
         assist.setText(active ? (Assist.pairing ? "Cancel pairing" : "Stop Assist") : linked ? "Start Assist" : "Pair badge");
         forget.setVisibility(idle && linked && !active ? View.VISIBLE : View.GONE);
         badge.setText(Assist.status);
-        badge.setVisibility(idle && !Assist.status.isEmpty() ? View.VISIBLE : View.GONE);
+        badge.setVisibility(linkVisible && !Assist.status.isEmpty() ? View.VISIBLE : View.GONE);
         trial.setVisibility(idle && !active && !choosing ? View.VISIBLE : View.GONE);
         mark.setVisibility(s == null ? View.GONE : View.VISIBLE);
-        primary.setVisibility(active ? View.GONE : View.VISIBLE);
-        stats.setVisibility(active ? View.GONE : View.VISIBLE);
+        primary.setVisibility(Assist.pairing ? View.GONE : View.VISIBLE);
+        stats.setVisibility(active && s == null ? View.GONE : View.VISIBLE);
         tint(assist, active ? RED : linked ? MINT : PANEL, active ? BG : linked ? BG : MINT);
-        primary.setEnabled(!active && !choosing && !starting && !closing && (s == null || !s.stopping));
+        primary.setEnabled(!Assist.pairing && !choosing && pendingBadge == null && !starting && !closing &&
+                (s == null || !s.stopping));
         mark.setEnabled(s != null && !s.stopping && !s.starting);
         if (s == null) {
             duration.setText("");
             if (active) {
                 subtitle.setText(Assist.pairing ? "Pairing with Rail S3" : "Assisting Rail S3");
-                message.setTextColor(SOFT);
+                primary.setText(starting ? "Starting…" : "Record with Assist");
+                message.setTextColor(Recorder.problem == null ? SOFT : WARM);
                 message.setText(Assist.pairing ? "Check both screens before you confirm."
+                        : Recorder.problem != null ? Recorder.problem
                         : "Lock the screen. The badge asks for a fix when it needs one.");
                 plot.show(null, false);
                 return;
@@ -422,7 +438,7 @@ public final class MainActivity extends Activity {
             return;
         }
         subtitle.setText(!s.enabled ? "Location switched off" : s.starting ? "Starting receiver…"
-                : "Recording  ·  " + (fix ? "GPS fix" : "Waiting for GPS"));
+                : (combined ? "Assist + record" : "Recording") + (fix ? "  ·  GPS fix" : "  ·  Waiting for GPS"));
         message.setTextColor(raw && !s.stalled(now) ? MINT : WARM);
         message.setText(!s.enabled ? "Switch on Location to resume." : s.starting ? "Opening log…"
                 : !s.registered ? "Raw timing unavailable. Saving GPS fixes."
