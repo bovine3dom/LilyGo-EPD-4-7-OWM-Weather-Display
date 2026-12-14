@@ -1,10 +1,41 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Short GPS requests from the badge
 
-[Rail Sidecar 1.2](../android/rail-sidecar/README.md#test-short-gps-requests) can measure short GPS requests on the phone.
-The [replay](../tools/ridebook/phone_assist.py) checks earlier recordings.
-The Bluetooth link and the delayed position update below are a design for the next field test.
-The installed badge uses its own receiver.
+## Rail Sidecar 1.3 field test
+
+[Pair the badge and start Assist](../android/rail-sidecar/README.md#pair-a-badge).
+Use **Sync clock** to test a round trip with the phone GPS idle.
+Use **Request GPS fix** to test one position request. Then return to the map.
+
+The [badge](../firmware/atlas_pro/src/phone_radio.h) advertises a service UUID and the name Rail S3.
+The [phone](../android/rail-sidecar/src/org/railbadge/sidecar/Assist.java) uses the Android companion chooser for discovery.
+The badge requires LE Secure Connections with numeric comparison and one bond.
+The GATT characteristic requires authenticated encryption for reads and writes.
+The Android service filters scans by the saved address and the service UUID.
+It releases the connection and wake lock after each request. The badge stops its controller.
+Use the paired badge near the phone for the first test. The clock comes from the device that sends the reply.
+
+- A normal map keeps the badge GPS running. After one minute without a fix, ask for a missing estimate,
+  a large surprise, or a spread of at least 300 m. After ten minutes, any spread qualifies.
+- Endurance shares a receiver retry window after a miss. An accurate phone position can end that window
+  on a trusted moving service. The phone measurement stays separate from the local receiver startup statistics.
+- A trusted tunnel prediction can defer a request. Automatic requests need at least 18% badge charge.
+  They start at least ten minutes apart. A failed connection increases the interval to 20, 40 and then 80 minutes.
+- The phone first checks the GPS provider cache. It accepts a position up to five seconds old and a radius up to 60 m.
+  A new GPS search needs 15% phone charge. It stops at 25 m or after 15 seconds.
+  The phone reserves six full windows per rolling hour. This includes searches that end early.
+- The phone sends UTC, the time zone key and an optional position with age, accuracy, speed and bearing.
+  Each exchange has a random request ID. The badge checks the observation age again at delivery.
+  A newer local measurement keeps priority. The accepted observation goes through the normal train estimator.
+  Bit 6 in a type 1 ride record identifies a phone observation. The position stays out of the badge receiver survey.
+
+The [Java codec](../android/rail-sidecar/src/org/railbadge/sidecar/AssistPacket.java) and the
+[badge decoder](../firmware/atlas_pro/src/phone_assist.h) use little-endian fields.
+The request has eight bytes. The time reply has 15 bytes. An optional position uses a second write of 20 bytes.
+These fit the default ATT payload. Check the console for `PHONE advertising`, `PHONE reply` and `PHONE radio off`.
+A paired device test must check authentication, delivery, screen-off discovery, battery use and return from sleep.
+The remaining work includes older observations, orbit refresh and live two-satellite range factors.
+Use [short GPS tests](../android/rail-sidecar/README.md#test-short-gps-requests) to record raw data for the [replay](../tools/ridebook/phone_assist.py).
 
 ## Pixel 10a short requests, 14 December 2026
 
@@ -269,7 +300,7 @@ Charge the whole collection to the same rolling GPS budget. Test the live trigge
 [Full tracking](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder) costs extra power.
 Measure how often it improves broadcast collection before using it as the default.
 
-## Proposed offline link
+## Design for the extended link
 
 1. Pair once. Use the [Android companion device chooser](https://developer.android.com/develop/connectivity/bluetooth/companion-device-pairing)
    for discovery and a separate [Bluetooth bond](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#createBond()) for security.

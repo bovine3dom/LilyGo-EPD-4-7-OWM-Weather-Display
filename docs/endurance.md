@@ -42,7 +42,11 @@ The next nap attempt follows a delay of 1, 2, 4, 8 or 16 seconds. BOOT and the p
 
 A one-hour host test supplied weak reports every second and zero fixes. Receiver time fell from 1,440 to 495 seconds.
 The initial search retained its two-minute allowance. The eight-hour replay below retained all eight tunnel exits.
-The battery gauge on the badge must measure the actual gain.
+The repeat session lasted 1,447.0 seconds. The CPU slept for 1,139.7 seconds (78.8%) in 41 naps.
+The badge supplied the GPS for 275.5 seconds (19.0%). It recorded zero sleep errors and zero unexpected wakes.
+BOOT ended the session. The gauge fell from 1,491 to 1,470 mAh over 1,401.2 seconds of consecutive battery samples.
+This gives 54.0 mA for that interval. Compare runs with the same route, reception and panel activity to measure the saving.
+The sample intervals vary during sleep. Use the capacity change and elapsed time for the complete interval.
 
 For a short repeat test, select Endurance and unplug USB for at least ten minutes.
 Leave BOOT alone until after the export. Reconnect USB and allow one minute for the power check.

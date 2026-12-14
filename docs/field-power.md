@@ -5,7 +5,7 @@ For automatic receiver and display naps on a ride, see the [endurance map](endur
 
 ## Run the overnight test
 
-1. Open **Main menu → Battery test**. For a full run, start with a well-charged battery. The guard requires at least 30%, 3.50 V and a battery temperature of 5–40 °C throughout. Leave the badge in one place. A window gives the GPS receiver a better chance of a fix.
+1. Open **Main menu → Settings → Battery test**. For a full run, start with a well-charged battery. The guard requires at least 30%, 3.50 V and a battery temperature of 5–40 °C throughout. Leave the badge in one place. A window gives the GPS receiver a better chance of a fix.
 2. Unplug USB. Tap **Full: ~2 h 10**. Allow about **38 minutes awake and 90 minutes asleep**. For the sleep measurement alone, tap **Sleep: 90 min**. An SD card is optional. Leave it as it is: the test uses raw reads and preserves the card.
 3. Leave the badge overnight. It saves the results, displays them, and returns to BOOT light sleep after one minute on battery. Tap BOOT to wake it. Use **Stop** or tap S3 to pause the awake test. BOOT can end a timed sleep early. USB insertion ends a battery measurement at the next power check.
 4. Open **Battery test** to read the saved results. After a power cut, choose **Resume test** on battery. The badge repeats the interrupted minute, then continues from the next saved stage. An interrupted timed sleep needs a fresh 90-minute interval.

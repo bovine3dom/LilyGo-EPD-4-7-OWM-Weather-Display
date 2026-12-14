@@ -1,7 +1,20 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
-# Local clock from GPS
+# Badge clock
 
-The receiver supplies UTC, latitude and longitude. The badge uses the last dated receiver fix to set the [ESP32-S3 system clock](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32s3/api-reference/system/system_time.html). The board build uses the RTC and the high-resolution timer. The clock continues through a tunnel. BOOT light sleep retains the time and zone. The sleep screen leaves the time field blank.
+The [H752-01](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/tree/H752-01) has a separate PCF8563 calendar clock at I²C address 0x51.
+The badge sets the [ESP32-S3 clock](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32s3/api-reference/system/system_time.html) and the calendar in UTC.
+Time sources include dated GPS fixes, a paired phone and the **Date & time** keypad.
+The USB profile also accepts a calibration time on the Settings page.
+The Walensee replay keeps a separate simulated clock.
+
+On startup the badge checks the calendar in one read. It checks the voltage flag, oscillator, date, weekday and BCD digits.
+A flash preference identifies a calendar that the badge has set and read back.
+The [PCF8563](https://www.nxp.com/docs/en/data-sheet/PCF8563.pdf) needs power to keep time.
+The stored preference also keeps the last time zone name. Its UTC offset comes from the current zone table.
+
+Open **Settings → Date & time**. The first digit replaces the hours and minutes.
+Use **<** on the keypad to change the date. Tap **OK** to save. The header arrow cancels the edit.
+Use UTC when the screen shows **UTC**. A boarding search can also ask for local time at the chosen station.
 
 The [offline index](../firmware/atlas_pro/zones.bin) covers the world, independently of the rail map. For each dated GPS position the badge looks up the civil time zone. Two distinct dated positions in the new zone, up to ten seconds apart, change the active zone. A repeated message from the same receiver epoch counts once. During a GPS outage the active zone stays in use. The badge looks up its UTC offset at the current time, including daylight-saving changes. The timetable keeps its own service-day clock for arrivals.
 

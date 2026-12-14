@@ -85,7 +85,19 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
-**Installed:** `europe-eco-prof-20261214-508210e`, `h752_europe`, source `508210e1492aeaf85988d43a5ffdcf0c268cc20a`.
+**Installed:** `europe-assist-20261214-255bd3b`, `h752_europe`, source `255bd3b4422f386cb95e6bc7366dc9efd697d9bd`.
+The laptop completed the verified app write on 14 December at about 13:13 UTC.
+The VM image is `~/.cache/lily-field-atlas/endurance-1214/assist-firmware.bin` (6,296,736 bytes).
+SHA-256: `bb3cfd70c71b1955d87403164d235875b7a210202928d86ddcbceb19bf227e27`.
+The badge kept UTC through a reflash with the [PCF8563](docs/world-clock.md).
+USB `V` read 247 destinations. The panel counter advanced on the main menu, Settings, Date & time and Bluetooth.
+The preceding build started and stopped Bluetooth twice. The controller returned to idle both times.
+Use [Rail Sidecar 1.3](android/rail-sidecar/README.md#pair-a-badge) to test the first bond and a protected reply.
+Check `PHONE` lines in the laptop log. USB `h` opens Bluetooth. On the profile build, `J` starts the exchange on that page.
+Confirm digits on both devices in person. USB `v` checks the calendar. USB `a` opens Settings, then `q` opens Date & time.
+The 14 December Endurance repeat trace is `~/.cache/lily-field-atlas/endurance-1214/repeat.txt`.
+
+**Before phone assistance:** `europe-eco-prof-20261214-508210e`, `h752_europe`, source `508210e1492aeaf85988d43a5ffdcf0c268cc20a`.
 The laptop completed the verified app write on 14 December at about 12:07 UTC.
 Boot `a3c9b352` drew the live map, read generation 1 and verified its first ten ride records.
 The verified `h752_europe` image is `~/.cache/lily-field-atlas/endurance-1214/eco-firmware.bin` (6,195,536 bytes).
@@ -112,11 +124,11 @@ USB `o` opened the [north-up overview](docs/europe-badge.md#check-the-wide-railw
 USB `v` reported 114 frames and 3,191,123 bytes of free PSRAM. The laptop resumed its normal serial service.
 The VM measurement file is `~/.cache/lily-field-atlas/page-lab14/lines-perf.log`.
 
-For the next app use `tools/field_atlas/stage_app.py` with `europe-eco-prof-20261214-508210e` as `--previous`.
+For the next app use `tools/field_atlas/stage_app.py` with `europe-assist-20261214-255bd3b` as `--previous`.
 Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
-For the next build set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/fixlab14/ranked.bin"` on the VM.
-The KEY2 cache uses 4,221,125 bytes.
-SHA-256: `8352505a715a31096b85e51c443c63d457fe199439f10849dfc65c6374a6c0a5`.
+For the next build set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/orbit-budget/compact.bin"` on the VM.
+The [compact KEY2 cache](docs/europe-badge.md#build-the-flash-cache) uses 3,861,485 bytes.
+SHA-256: `a36b10008bb081bc35cee1db5738f39735b04776dfce826a6b6f28027e1c7157`.
 It uses the timetable index on the installed card. Check **From / To** with `nice` and `lyon`.
 The first results should be Nice-Ville and Paris Gare de Lyon.
 Use the Walensee replay to check the band and the parallel rows in **Position evidence**.

@@ -1,7 +1,32 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Rail Sidecar
 
-Use an Android phone as a second receiver on a train. The phone and the LilyGO record separately. Compare the files after the trip. The app runs offline on Android 14 or later.
+Use an Android phone as a second receiver on a train. Use **Assist** to send a fix to a paired badge. Use **Start recording** for a separate log.
+The app runs offline on Android 14 or later.
+
+## Pair a badge
+
+1. Switch on Bluetooth and Location on the phone.
+2. On the badge, select **Settings → Bluetooth → Pair**.
+3. On the phone, tap **Pair badge → Find badge**. Allow Nearby devices and notifications.
+4. Choose **Rail S3**. Compare the six digits. If they match, tap **Match** on the badge and confirm on the phone.
+5. Check for **Clock synced** on the badge. The first exchange sends the time and time zone.
+
+## Start a travel day
+
+1. Tap **Start Assist** on the phone. Allow precise location while you use the app.
+2. To check the link, tap **Sync clock** on the badge. Check the reply count on the phone.
+3. To test reception, tap **Request GPS fix** on the badge. Use a place with a view of the sky.
+4. Return to the map. You can lock the phone. The notification has a **Stop** button.
+
+Assist listens for the paired badge for up to 12 hours. The badge switches Bluetooth off between requests.
+Each request checks the phone GPS cache. A new search can use up to 15 seconds of GPS.
+The phone reserves a maximum of 90 seconds per rolling hour. It keeps this budget across app restarts.
+The app shows the number of replies, fixes and GPS starts. The time counter measures GPS request duration.
+Use **Stop Assist** before you start a separate recording or a short GPS test.
+
+To clear the link, select **Forget** on both devices. In Android Bluetooth settings, forget **Rail S3**.
+Then repeat the pairing steps. See [phone assistance](../../docs/phone-assist.md) for the packet and power checks.
 
 ## Check the phone before a trip
 
