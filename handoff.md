@@ -85,14 +85,16 @@ The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.
 
 ## Field badge, 14 December 2026
 
-**Ready for an endurance test:** source `508210e` with the same ranked cache and profile flags as the installed app.
+**Installed:** `europe-eco-prof-20261214-508210e`, `h752_europe`, source `508210e1492aeaf85988d43a5ffdcf0c268cc20a`.
+The laptop completed the verified app write on 14 December at about 12:07 UTC.
+Boot `a3c9b352` drew the live map, read generation 1 and verified its first ten ride records.
 The verified `h752_europe` image is `~/.cache/lily-field-atlas/endurance-1214/eco-firmware.bin` (6,195,536 bytes).
 SHA-256: `083ec0b27e5b828504caef7859c74354938c5b15bed430556dcbcddbbab5b3a4`.
 The same folder holds the original `badge.txt` power trace from boot `7cf795f3`.
 See the [indoor result and repeat test](docs/endurance.md#indoor-timetable-test-14-december-2026).
 The [phone trial](docs/phone-assist.md#indoor-test-14-december-2026) has private reports under `~/.cache/lily-field-atlas/pixel-1040/`.
 
-**Installed:** `europe-rank-prof-20261214-7101a1c`, `h752_europe`, source `7101a1c7b7f9aae00a9a3a2a6633a31a9026a06d` on `pro`.
+**Before the endurance update:** `europe-rank-prof-20261214-7101a1c`, `h752_europe`, source `7101a1c7b7f9aae00a9a3a2a6633a31a9026a06d` on `pro`.
 The laptop verified the USB write at 10:07 UTC. The profile image uses 6,194,768 bytes with 358,832 bytes free.
 SHA-256: `f81c396a57900c07deaa3274fbb8fc3fcdba1d9650120176878631f3bd71baca`.
 Boot `9faf16da` opened generation 1. USB `V` submitted the keyboards in 45 ms and 27 ms. The Waterloo scan returned 247 destinations in 2.36 s.
@@ -110,7 +112,7 @@ USB `o` opened the [north-up overview](docs/europe-badge.md#check-the-wide-railw
 USB `v` reported 114 frames and 3,191,123 bytes of free PSRAM. The laptop resumed its normal serial service.
 The VM measurement file is `~/.cache/lily-field-atlas/page-lab14/lines-perf.log`.
 
-For the next app use `tools/field_atlas/stage_app.py` with `europe-rank-prof-20261214-7101a1c` as `--previous`.
+For the next app use `tools/field_atlas/stage_app.py` with `europe-eco-prof-20261214-508210e` as `--previous`.
 Use `--rsync-path=.cache/lily-atlas-helper/rsync` with the laptop.
 For the next build set `export LILY_SD_FAST=1 LILY_FAST_ATLAS="$HOME/.cache/lily-field-atlas/fixlab14/ranked.bin"` on the VM.
 The KEY2 cache uses 4,221,125 bytes.
