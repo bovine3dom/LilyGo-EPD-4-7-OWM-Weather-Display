@@ -12,6 +12,9 @@ import android.os.*;
 import android.provider.Settings;
 import java.util.Collections;
 import java.util.TimeZone;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.Locale;
 
 /** One filtered scan per travel session. All GATT and location callbacks use the main looper. */
 public final class Assist extends Service {
@@ -28,6 +31,11 @@ public final class Assist extends Service {
     private LocationManager gps;
     private LocationListener listener;
     private Location best;
+    private AssistPacket.Budget budget;
+    private int boot, reason, detail, bestRadius;
+    private String deliveryStatus;
+    private boolean stale;
+    private final Runnable sendGoodFix = () -> respond(best);
     private PowerManager.WakeLock wake;
     private AssistPacket request;
     private byte[] second;
@@ -149,6 +157,8 @@ public final class Assist extends Service {
                 stop("Bluetooth bond missing. Forget and pair again.");return;
             }
             int limit = pairing ? 90_000 : 25_000;
+            // The request specifies the GPS allowance after service discovery.
+            // Release early on every reply, timeout and disconnect.
             wake.acquire(limit + 2000L);
             main.postDelayed(timeout, limit);
             link = device.connectGatt(this, false, callbacks, BluetoothDevice.TRANSPORT_LE,
@@ -219,22 +229,44 @@ public final class Assist extends Service {
             }
             ++replies;
             if (best != null) ++fixes;
-            finish(best == null ? "Clock sent" : "Fix sent");
+            finish(best == null ? deliveryStatus : "Fix sent · " + (int)Math.ceil(best.getAccuracy()) + " m");
         }
     };
 
+    private boolean book(long[] starts) {
+        SharedPreferences.Editor e = prefs(this).edit().putInt("boot", boot);
+        for (int i = 0; i < starts.length; ++i) e.putLong("gps" + i, starts[i]);
+        return e.commit();
+    }
     private boolean reserveGPS() {
         SharedPreferences store = prefs(this);
-        int boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
         if (boot < 0) return false;
-        long now = SystemClock.elapsedRealtime();
         boolean same = store.getInt("boot", -1) == boot;
         long[] starts = new long[6];
         for (int i = 0; i < starts.length; ++i) starts[i] = same ? store.getLong("gps" + i, -1) : -1;
-        if (!AssistPacket.allowed(now, starts)) return false;
-        SharedPreferences.Editor e = store.edit().putInt("boot", boot);
-        for (int i = 1; i < starts.length; ++i) e.putLong("gps" + (i - 1), starts[i]);
-        return e.putLong("gps5", now).commit();
+        AssistPacket.Budget plan = new AssistPacket.Budget(request, SystemClock.elapsedRealtime(), starts);
+        if (plan.retryMs > 0) {
+            // Round up so that a tap at the displayed minute can actually start GPS.
+            long minute = (System.currentTimeMillis() + plan.retryMs + 59999) / 60000;
+            detail = Instant.ofEpochMilli(minute * 60000).atZone(ZoneId.systemDefault()).toLocalTime().toSecondOfDay() / 60;
+            reason = AssistPacket.BUDGET;
+            return false;
+        }
+        if (plan.duration == 0 || !book(plan.book(plan.duration))) return false;
+        budget = plan;
+        return true;
+    }
+    private String missed() {
+        switch (reason) {
+            case AssistPacket.BUDGET: return String.format(Locale.ROOT, "GPS available at %02d:%02d", detail/60, detail%60);
+            case AssistPacket.LOW_BATTERY: return "GPS paused below 15% battery";
+            case AssistPacket.GPS_OFF: return "Turn on Location";
+            case AssistPacket.STALE: return "Only old fixes received";
+            case AssistPacket.WIDE: return "Best radius " + detail + " m · need 60 m or less";
+            case AssistPacket.NO_FIX: return "No GPS fix in " + detail + " s";
+            default: return "Check GPS access and precise location";
+        }
     }
     private static boolean usable(Location fix, long now) {
         return fix != null && !fix.isMock() && fix.hasAccuracy() && fix.getAccuracy() > 0 && fix.getAccuracy() <= 60
@@ -242,38 +274,64 @@ public final class Assist extends Service {
                 && fix.getTime() >= 1577836800000L && fix.getTime() < 2147483647000L;
     }
     private void locate() {
+        reason = AssistPacket.FAULT;
+        detail = bestRadius = 0;
+        stale = false;
         try {
-            long now = SystemClock.elapsedRealtime();
             Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-            if (usable(cached, now)) { respond(cached);return; }
+            if (usable(cached, SystemClock.elapsedRealtime())) { respond(cached);return; }
             int charge = getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            if (charge < 15 || request.duration < 1 || !gps.isProviderEnabled(LocationManager.GPS_PROVIDER)
-                    || !reserveGPS()) { respond(null);return; }
-            update("Looking for a fix");
-            ++windows;
+            if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(null);return; }
+            if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(null);return; }
+            if (!reserveGPS()) { respond(null);return; }
+            int limit = budget.duration;
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, limit + 4000L);
+            wake.acquire(limit + 6000L);
             listener = new LocationListener() {
                 @Override public void onLocationChanged(Location fix) {
                     if (listener != this || link == null || stopping) return;
                     long tick = SystemClock.elapsedRealtime();
-                    if (tick - listeningAt >= request.duration) { respond(best);return; }
-                    if (!usable(fix, tick)) return;
+                    if (tick - listeningAt >= limit) { respond(best);return; }
+                    if (!usable(fix, tick)) {
+                        long age = tick - fix.getElapsedRealtimeMillis();
+                        if (age > 5000) stale = true;
+                        else if (age >= 0 && !fix.isMock() && fix.hasAccuracy() && fix.getAccuracy() > 60) {
+                            int radius = Math.min(65535, (int)Math.ceil(fix.getAccuracy()));
+                            if (bestRadius == 0 || radius < bestRadius) bestRadius = radius;
+                        }
+                        return;
+                    }
+                    // Give a usable fix a moment to improve. Return it before it ages out.
+                    if (best == null) main.postDelayed(sendGoodFix, Math.min(2000L,
+                            Math.max(0L, 4000 - (tick - fix.getElapsedRealtimeMillis()))));
                     if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()) best = fix;
                     if (fix.getAccuracy() <= request.target) respond(fix);
                 }
             };
             listeningAt = SystemClock.elapsedRealtime();
             gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, new LocationRequest.Builder(1000)
-                    .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setDurationMillis(request.duration).build(),
+                    .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setDurationMillis(limit).build(),
                     getMainExecutor(), listener);
-            main.postDelayed(endGPS, request.duration);
-        } catch (RuntimeException e) { respond(null); }
+            ++windows;
+            reason = AssistPacket.NO_FIX;
+            detail = limit / 1000;
+            update("Looking for a fix · up to " + detail + " s");
+            main.postDelayed(endGPS, limit);
+        } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(null); }
     }
     private void releaseGPS() {
-        main.removeCallbacks(endGPS);
-        if (listener == null) return;
-        gpsMs += SystemClock.elapsedRealtime() - listeningAt;
-        try { gps.removeUpdates(listener); } catch (RuntimeException ignored) {}
-        listener = null;
+        main.removeCallbacks(endGPS);main.removeCallbacks(sendGoodFix);
+        if (listener != null) {
+            try { gps.removeUpdates(listener); } catch (RuntimeException ignored) {}
+            listener = null;
+            long used = SystemClock.elapsedRealtime() - listeningAt;
+            gpsMs += used;
+            // Keep the original reservation on a crash, error or incomplete write.
+            if (budget != null && used <= budget.duration - AssistPacket.SLOT && reason != AssistPacket.FAULT)
+                book(budget.book(used));
+        }
+        budget = null;
     }
     private void respond(Location fix) {
         releaseGPS();
@@ -287,7 +345,18 @@ public final class Assist extends Service {
             if (second != null) utc = best.getTime() + age;
             else best = null;
         }
-        write(request.clock(utc, TimeZone.getDefault().getID(), second != null));
+        String zone = TimeZone.getDefault().getID();
+        if (request.kind == AssistPacket.POSITION && second == null) {
+            if (reason == AssistPacket.NO_FIX) {
+                if (bestRadius > 0) { reason = AssistPacket.WIDE;detail = bestRadius; }
+                else if (stale || fix != null) reason = AssistPacket.STALE;
+            }
+            deliveryStatus = missed();
+            write(request.miss(utc, zone, reason, detail));
+        } else {
+            deliveryStatus = "Clock sent";
+            write(request.clock(utc, zone, second != null));
+        }
     }
     private void write(byte[] packet) {
         try {

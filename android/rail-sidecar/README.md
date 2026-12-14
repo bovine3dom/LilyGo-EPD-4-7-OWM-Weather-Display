@@ -20,9 +20,15 @@ The app runs offline on Android 14 or later.
 4. Return to the map. You can lock the phone. The notification has a **Stop** button.
 
 Assist listens for the paired badge for up to 12 hours. The badge switches Bluetooth off between requests.
-Each request checks the phone GPS cache. A new search can use up to 15 seconds of GPS.
-The phone reserves a maximum of 90 seconds per rolling hour. It keeps this budget across app restarts.
-The app shows the number of replies, fixes and GPS starts. The time counter measures GPS request duration.
+Each request checks the phone GPS cache. An automatic search can use up to 15 seconds of GPS.
+Automatic searches start at least ten minutes apart. On a paired badge with the manual search update,
+**Request GPS fix** can start immediately. It uses up to 45 seconds. Both modes share a limit of 90 seconds
+per rolling hour. The phone keeps this budget across app restarts. Each started 15-second block counts once.
+
+**Replies** includes clock replies. **GPS starts** counts searches. **Fixes** counts positions sent.
+The time counter measures GPS request duration. After a search the phone releases GPS.
+If the search limit applies, the screen shows the next available minute in phone time.
+For a first fix, keep the phone in a place with a view of the sky throughout the search.
 Use **Stop Assist** before you start a separate recording or a short GPS test.
 
 To clear the link, select **Forget** on both devices. In Android Bluetooth settings, forget **Rail S3**.

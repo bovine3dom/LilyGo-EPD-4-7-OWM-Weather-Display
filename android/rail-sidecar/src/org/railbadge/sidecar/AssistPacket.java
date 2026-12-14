@@ -4,6 +4,7 @@ package org.railbadge.sidecar;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.UUID;
 
 /** A single request and its response fit the default ATT payload. */
@@ -11,12 +12,17 @@ final class AssistPacket {
     static final UUID SERVICE = UUID.fromString("78a1f100-bcb9-476e-98a6-66a01913c631");
     static final UUID DATA = UUID.fromString("78a1f101-bcb9-476e-98a6-66a01913c631");
     static final int PAIR = 0, SYNC = 1, POSITION = 2;
+    static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
+    static final int SLOT = 15_000;
     final int kind, id, duration, target;
+    final boolean manual;
 
     private AssistPacket(ByteBuffer input) {
         kind = input.get(1);
         id = input.getInt(4);
-        duration = Math.min(input.get(2) & 255, 15) * 1000;
+        // Only the explicit 45-second request supports detailed failure replies.
+        manual = kind == POSITION && input.get(2) == 45;
+        duration = manual ? 45_000 : Math.min(input.get(2) & 255, 15) * 1000;
         target = Math.min(60, input.get(3) & 255);
     }
 
@@ -37,6 +43,13 @@ final class AssistPacket {
                 .putInt(key).array();
     }
 
+    byte[] miss(long utcMs, String zone, int reason, int detail) {
+        byte[] frame = clock(utcMs, zone, false);
+        if (!manual) return frame;
+        return ByteBuffer.wrap(Arrays.copyOf(frame, 18)).order(ByteOrder.LITTLE_ENDIAN)
+                .put(15, (byte)reason).putShort(16, (short)detail).array();
+    }
+
     byte[] location(double lat, double lon, float accuracy, float speed, float bearing, long age) {
         if (kind != POSITION || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && accuracy > 0
                 && accuracy <= 60 && age >= 0 && age <= 5000)) return null;
@@ -47,15 +60,35 @@ final class AssistPacket {
                 .putShort((short)age).array();
     }
 
-    // Reserve full windows, including early successes and interrupted starts.
-    // The extra window length covers overlap at the start of a rolling hour.
-    static boolean allowed(long now, long[] starts) {
-        if (starts.length != 6) return false;
-        int count = 0;
-        for (long start : starts) if (start >= 0) {
-            if (start > now || now - start < 600_000) return false;
-            if (now - start < 3_615_000) ++count;
+    // Six 15 s reservations, oldest first. Count a slice until its END is
+    // an hour old. Store the full reservation before starting the receiver.
+    static final class Budget {
+        private final long[] previous;
+        private final long start;
+        final long retryMs;
+        final int duration;
+
+        Budget(AssistPacket request, long now, long[] starts) {
+            if (starts.length != 6) throw new IllegalArgumentException();
+            previous = starts.clone();
+            start = now;
+            int free = 0;
+            long wait = 0;
+            for (long t : starts) {
+                if (t < 0 || now - t >= 3_600_000 + SLOT) ++free;
+                else if (!request.manual) wait = Math.max(wait, t + 600_000 - now);
+            }
+            if (free == 0) wait = Math.max(wait, starts[0] + 3_600_000 + SLOT - now);
+            retryMs = wait;
+            duration = wait == 0 ? Math.min(free * SLOT, request.duration) : 0;
         }
-        return count < 6;
+
+        long[] book(long ms) {
+            int n = (int)((Math.min(duration, Math.max(1, ms)) + SLOT - 1) / SLOT);
+            long[] times = new long[6];
+            System.arraycopy(previous, n, times, 0, times.length - n);
+            for (int i = 0; i < n; ++i) times[times.length - n + i] = start + i * SLOT;
+            return times;
+        }
     }
 }
