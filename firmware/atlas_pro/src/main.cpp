@@ -891,6 +891,9 @@ void checkCard(uint32_t now){
        receiverBusy() || ui.waiting() || (sdChecked && now-sdAt<15000))return;
     sdChecked=true;sdAt=now;badge::card::probe();
 }
+#if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
+void acquisitionBench();
+#endif
 void input(uint32_t now){
     if(boot.sample(digitalRead(0)==LOW,now)){
         if(view==View::Endurance){enduranceStop("boot");selectView(View::Terrain);}else sleepNow();
@@ -929,6 +932,9 @@ void input(uint32_t now){
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
 #ifdef H752_ATLAS_PROFILE
+#ifdef H752_ACQUIRE_BENCH
+        case '!':acquisitionBench();return;
+#endif
         case 'n':case 'N':{
             if(view!=View::Rail || testOwns || replay.active() || lowPower || tripped || !rail ||
                bench.phase!=badge::Bench::Idle || badge::phone::radio::active ||
@@ -1489,6 +1495,9 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
 }
 #include "endurance_device.inc"
 #include "phone_device.inc"
+#if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
+#include "acquisition_bench.inc"
+#endif
 #ifdef H752_GNSS_LAB
 #include "flash_skyline_device.inc"
 #endif
