@@ -58,6 +58,7 @@
 #include "trial_radios.h"
 #ifdef H752_ATLAS_PROFILE
 #include "sd_sleep_probe.h"
+#include "usb_battery.h"
 #endif
 #include "card_terrain.h"
 #include "card_power.h"
@@ -417,9 +418,21 @@ void gnssReport(uint32_t now){
     bool accepted=radioObservation(now,row.sky);
     flightRF(now,row.sky.quality,accepted?&prior:nullptr);printSky("RF",row);if(skyLog)skyLog->add(row);
 }
+// Only the diagnostic trace and bench classifier use the measured source.
+// The reserve and power-off guards always use the physical charger state.
+#ifdef H752_ATLAS_PROFILE
+namespace usbTest {badge::UsbBattery window;}
+#endif
+h752::Supply measuredSupply(const h752::Sample& s){
+#ifdef H752_ATLAS_PROFILE
+    auto& test=usbTest::window;
+    if(test.mode)return test.measuring(s,tripped)?h752::Supply::Battery:h752::Supply::Unknown;
+#endif
+    return h752::supply(s);
+}
 void capturePower(const h752::Sample& s,int remaining,int event=0){
     uint32_t now=millis();if(!trace || (!event && now-traceAt<4900))return;traceAt=now;
-    auto src=h752::supply(s);int source=src==h752::Supply::Usb?1:src==h752::Supply::Battery?0:-1;
+    auto src=measuredSupply(s);int source=src==h752::Supply::Usb?1:src==h752::Supply::Battery?0:-1;
     trace->add({now,uint32_t(screen.framesCompleted()),work,int16_t(s.mv),int16_t(s.ma<0?INT16_MIN:s.ma),
         int16_t(s.avg<0?INT16_MIN:s.avg),int16_t(remaining),int8_t(source),int8_t(rail),int8_t(hasFix && now-lastFix<=3500),
         int8_t(actualLight()),int8_t(ui.panelGood.load()),int8_t(view),int8_t(event),int8_t(trialTraceTag())});
@@ -439,6 +452,7 @@ void stopBench();
 #include "radio_power_device.inc"
 #ifdef H752_ATLAS_PROFILE
 badge::card::SleepProbe sdSleep;
+#include "usb_battery_device.inc"
 bool sdSleepSafe(const h752::Sample& s){
     return trialSafe(s) && !rail && !(h752::readReg(h752::Expander,0)&1) &&
            rideMedia.synced && !rideMedia.pending && !rideMedia.errors;
@@ -460,12 +474,15 @@ void measureCardPower(int remaining){
 }
 void powerCheck(){
     battery=h752::sample();const char* action=h752::policy(battery,tripped);h752::print(action,battery);
+#ifdef H752_ATLAS_PROFILE
+    usbTest::check(battery,millis());
+#endif
     auto reading=h752::powerReading(battery);
     capturePower(battery,reading.clock.remaining);measureCardPower(reading.clock.remaining);batteryTime=batteryClock.update(reading,millis());
     Serial.printf("BAT time flow=%d min=%d approx=%d tte=%d ttf=%d\n",int(batteryTime.flow),batteryTime.minutes,
                   batteryTime.approximate,reading.clock.empty,reading.clock.full);
     if(bench.phase!=badge::Bench::Idle){
-        auto old=bench.phase;auto source=h752::supply(battery);
+        auto old=bench.phase;auto source=measuredSupply(battery);
         bench.update(millis(),source==h752::Supply::Battery,source==h752::Supply::Usb,
                      ready && !lowPower && !tripped && battery.valid() && battery.soc>=30 && view==View::Menu);
         benchTransition(old);
@@ -605,6 +622,9 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
 #endif
     REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,pull);
     int napCurrent=h752::readReg(h752::Gauge,12,2),napPins=h752::readReg(h752::Expander,0,2);
+#ifdef H752_ATLAS_PROFILE
+    usbTest::wake(err==ESP_OK && cause==ESP_SLEEP_WAKEUP_TIMER,napPins);
+#endif
     peripheralsOn();rtc::wake();
     uint32_t now=millis();uint64_t gap=(esp_timer_get_time()-start)/1000;trip.wake(now,gap);
     boot.begin(digitalRead(0)==LOW,now);batch={};nmea={};fixTicks={};
@@ -907,6 +927,9 @@ void acquisitionBench(unsigned mode);
 #endif
 void input(uint32_t now){
     if(boot.sample(digitalRead(0)==LOW,now)){
+#ifdef H752_ATLAS_PROFILE
+        if(usbTest::window.ticket){usbTest::cancel();return;}
+#endif
         if(view==View::Endurance){enduranceStop("boot");selectView(View::Terrain);}else sleepNow();
         return;
     }
@@ -915,6 +938,10 @@ void input(uint32_t now){
     static badge::UsbInput usb;
     auto request=usb.poll(Serial,now);
     int command=request.key;
+#ifdef H752_ATLAS_PROFILE
+    if(command==badge::UsbCommand::Battery){usbTest::start(request.value);return;}
+    if(usbTest::window.ticket && command!='v' && command!='?' && command!='x')return;
+#endif
     switch(command){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'u':if(!testOwns)selectView(View::Evidence);break;
@@ -928,6 +955,9 @@ void input(uint32_t now){
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
             rtc::report();assist::reportOrbits();
             Serial.printf("USBINPUT dropped=%u\n",unsigned(usb.dropped));
+#ifdef H752_ATLAS_PROFILE
+            usbTest::reading.report();
+#endif
             Serial.printf("PANEL view=%u frames=%lu ui_inputs=%lu ink_idle_ms=%ld page_submit_ms=%lu spinner_steps=%lu\n",
                 unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;
@@ -951,7 +981,7 @@ void input(uint32_t now){
         break;
         case 'x':
 #ifdef H752_ATLAS_PROFILE
-            sdSleep.armed=false;
+            sdSleep.armed=false;usbTest::cancel();
 #endif
             stopBench();leaveTrial("Test paused. Resume when ready.");break;
         case 'p':selectView(View::Power);break; // open confirmation only
@@ -1536,7 +1566,11 @@ void setup(){
             return tinfl_decompress_mem_to_mem(dst,n,src,len,TINFL_FLAG_PARSE_ZLIB_HEADER)==n;})){
         zones={};free(zoneData);Serial.println("CLOCK zone index unavailable");}
     rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);boot.begin(digitalRead(0)==LOW,millis());pinMode(11,OUTPUT);digitalWrite(11,LOW);
-    Wire.begin(39,40,100000);Wire.setTimeOut(40);rtc::restore();assist::restore();
+    Wire.begin(39,40,100000);Wire.setTimeOut(40);
+#ifdef H752_ATLAS_PROFILE
+    usbTest::recover();
+#endif
+    rtc::restore();assist::restore();
     powerCheck();if(battery.valid())h752::updateReg(h752::Charger,2,0x40,0x40);
     if(!battery.valid() || battery.battery<0 || h752::readReg(h752::Expander,0)<0 || !psramFound()){Serial.println("ATLAS Pro hardware check failed");return;}
     if(auto memory=ps_malloc(sizeof(badge::SkyLog)))skyLog=new(memory) badge::SkyLog{};
@@ -1605,6 +1639,9 @@ void setup(){
     if(armed)flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }
 void loop(){uint32_t now=millis();
+#ifdef H752_ATLAS_PROFILE
+    usbTest::tick(now);
+#endif
     if(ready){input(now);now=millis();}
     // A BOOT timer may have returned solely to save the trip. Check power
     // before scheduling a new basemap or receiver search.

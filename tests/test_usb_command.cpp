@@ -43,5 +43,8 @@ int main(){
     assert(!request("#42949672960000512345").key && !request("#1234567890000x512345").key);
     send("!fi");auto fix=request("x4\r");
     assert(fix.key=='!' && fix.value==4);
+    send("!ba");auto bat=request("t2\r\n");
+    assert(bat.key==badge::UsbCommand::Battery && bat.value==2);
+    assert(!request("!bat0").key && !request("!bat4").key && !request("!bat1c").key);
     assert(!request("!fix5").key && !request("!fix1x").key && !request("!abc1").key);
 }

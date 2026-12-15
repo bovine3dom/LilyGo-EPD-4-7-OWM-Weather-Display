@@ -41,6 +41,9 @@ enum class Supply {Unknown,Usb,Battery};
 inline Supply supply(const Sample& s){
     if(!s.valid() || (s.ctrl&32) || (s.batfet&32))return Supply::Unknown;
     if((s.status&0xfc) || (s.vbus&128))return Supply::Usb;
+    // High impedance can hide a connected cable. Require a physical
+    // disconnect for the battery switch and reserve policy.
+    if(s.input&0x80)return Supply::Unknown;
     if(s.battery<0 || !(s.battery&8) || s.mv<2500 || s.mv>4500 || s.ma<0 || int16_t(s.ma)>0)return Supply::Unknown;
     return Supply::Battery;
 }

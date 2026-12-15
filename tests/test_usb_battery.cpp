@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/usb_battery.h"
+#include "../firmware/atlas_pro/src/power_trace.h"
+#include <cassert>
+#include <cstdio>
+
+using Test=badge::UsbBattery;
+static uint8_t mark;
+static bool fault;
+static bool save(uint8_t v){
+    if(fault)return false;
+    if(v)assert(!(Wire.charger[0]&Test::HiZ));
+    mark=v;return true;
+}
+static void word(int r,unsigned n){Wire.gauge[r]=n;Wire.gauge[r+1]=n>>8;}
+static void reset(){
+    Wire={};mark=0;fault=false;
+    Wire.charger[20]=0x46;Wire.charger[0]=0x43;Wire.charger[3]=0x1a;
+    Wire.charger[4]=6;Wire.charger[6]=0x5a;Wire.charger[7]=0x8d;Wire.charger[11]=0x5c;Wire.charger[17]=0x98;
+    word(6,3012);word(8,4134);word(10,0x5028);word(12,0);word(20,0);word(44,100);
+}
+// Run the actual profile binding with a simulated charger and timer wake.
+namespace badge {
+bool savePreference(const char*,uint8_t v){return save(v);}
+uint8_t preference(const char*,uint8_t){return mark;}
+namespace phone::radio {bool active=false;}
+}
+namespace device {
+namespace usbTest {Test window;}
+enum class View {Menu,Rail};
+View view=View::Menu;
+badge::Bench bench;
+bool ready=true,trace=true,testOwns=false,tripped=false,lowPower=false,ecoActive=false,rail=true;
+struct {bool active(){return false;}bool occupied(){return false;}bool armed=false;} replay,ui,sdSleep;
+uint32_t now=1000,lastPower=0;
+uint32_t millis(){return now;}
+void delay(unsigned n){now+=n;}
+bool receiverBusy(){return false;}
+void stopBench(){bench.phase=badge::Bench::Idle;}
+void sleepNow(bool,bool,bool,unsigned);
+#include "../firmware/atlas_pro/src/usb_battery_device.inc"
+bool timerFail=false;
+void sleepNow(bool timed,bool nap,bool rest,unsigned seconds){
+    assert(timed && !nap && !rest && seconds==15 && mark && (Wire.charger[0]&Test::HiZ));
+    if(timerFail)return;
+    now+=seconds*1000;word(12,uint16_t(-42));usbTest::wake(true,0);
+}
+void run(){
+    using namespace usbTest;
+    reset();start(Test::Menu);assert(window.mode && mark);
+    word(12,uint16_t(-89));check(h752::sample(),now+=5000);
+    tick(now+=14999);assert(mark);tick(++now);
+    assert(!mark && !window.mode && Wire.charger[0]==0x43 && bench.phase==badge::Bench::Idle);
+    start(Test::Compare);check(h752::sample(),now+=5000);assert(window.mode);
+    view=View::Rail;tick(now);assert(!mark && !window.mode);
+    start(Test::Compare);assert(!mark);
+    start(Test::Sleep);assert(reading.valid && reading.ma==-42 && !mark && !window.mode);
+    timerFail=true;start(Test::Sleep);assert(!reading.taken && !mark && !window.mode);
+    view=View::Menu;start(Test::Menu);word(12,0);check(h752::sample(),now+=5000);
+    assert(!mark && !window.mode);
+    start(Test::Compare);assert(mark);window={};recover();assert(!mark && Wire.charger[0]==0x43);
+}
+}
+int main(){
+    device::run();
+    reset();Test t;auto original=Wire.charger;
+    auto s=h752::sample();
+    auto reject=[&](h752::Sample bad){
+        assert(!t.begin(1,bad,false,0,save) && !t.ticket && !mark && Wire.charger==original);
+    };
+    for(int i=0;i<18;++i){
+        auto b=s;
+        switch(i){
+            case 0:b.id=0xff;break;case 1:b.ctrl|=32;break;case 2:b.batfet|=32;break;
+            case 3:b.timer=0;break;case 4:b.temp=2770;break;case 5:b.soc=29;break;
+            case 6:b.fault=1;break;case 7:b.latched=0x40;break;case 8:b.vbus=0;break;
+            case 9:b.status=0;break;case 10:b.input|=128;break;case 11:b.battery=0;break;
+            case 12:b.rate=7;break;case 13:b.target=0x60;break;case 14:b.input=9;break;
+            case 15:b.mv=3499;break;case 16:b.ma=-1;break;case 17:b.timer|=0x10;break;
+        }
+        reject(b);
+    }
+    fault=true;reject(s);fault=false;
+    assert(!t.begin(1,s,true,0,save) && !t.begin(4,s,false,0,save));
+    assert(t.begin(Test::Sleep,s,false,UINT32_MAX-10,save) && mark==Test::Cookie+3);
+    assert(!t.expired(19988) && t.expired(19989));
+    assert(!t.begin(Test::Compare,s,false,1,save));
+    auto isolated=original;isolated[0]|=0x80;
+    assert(Wire.charger==isolated && !t.measuring(h752::sample(),false));
+    word(12,uint16_t(-42));s=h752::sample();
+    assert(t.measuring(s,false) && !t.measuring(s,true));
+    // Whether the IC reports VBUS or hides it, BATFET cut stays blocked.
+    assert(h752::supply(s)==h752::Supply::Usb && !h752::switchOffBattery());
+    Wire.charger[11]=Wire.charger[17]=0;
+    assert(t.measuring(h752::sample(),false) && h752::supply(h752::sample())==h752::Supply::Unknown);
+    assert(!h752::switchOffBattery() && Wire.charger[9]==0);
+    // Reset in the middle: restore before starting another test. Simulate
+    // automatic input detection raising the current limit during restart.
+    Test reboot;reboot.ticket=mark;
+    failWrite=true;assert(!reboot.restore(save,[]{assert(false);}) && mark);failWrite=false;
+    assert(reboot.restore(save,[]{assert(Wire.charger[0]==0x43);Wire.charger[0]=0x7f;}));
+    assert(!mark && Wire.charger[0]==0x43);
+    reset();t={};assert(t.begin(Test::Compare,h752::sample(),false,0,save));
+    assert(!t.expired(299999) && t.expired(300000));
+    Wire.charger[0]=0xc1;fault=true;
+    assert(!t.restore(save,[]{}));assert(mark && !t.mode && Wire.charger[0]==0x41);
+    fault=false;assert(t.restore(save,[]{assert(false);}) && !mark && Wire.charger[0]==0x41);
+    // Even an ambiguous failed write leaves a recovery ticket.
+    reset();failWrite=true;
+    assert(!t.begin(Test::Menu,h752::sample(),false,0,save) && mark);failWrite=false;
+    assert(t.restore(save,[]{assert(false);}) && !mark && Wire.charger==original);
+    puts("USB battery: input isolation, fault guards, reset recovery, current caps and timeout passed.");
+}
