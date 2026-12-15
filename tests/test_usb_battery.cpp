@@ -58,7 +58,23 @@ void run(){
     timerFail=true;start(Test::Sleep);assert(!reading.taken && !mark && !window.mode);
     view=View::Menu;start(Test::Menu);word(12,0);check(h752::sample(),now+=5000);
     assert(!mark && !window.mode);
-    start(Test::Compare);assert(mark);window={};recover();assert(!mark && Wire.charger[0]==0x43);
+    start(Test::Compare);assert(mark);window={};bench={};recover();assert(!mark && Wire.charger[0]==0x43);
+    // Keep a full cell on discharge through a series. A sleeping gauge can
+    // retain its last USB reading for twenty seconds.
+    timerFail=false;view=View::Rail;word(10,0x5268);start(Test::Series);assert(mark);
+    check(h752::sample(),now+=15000);tick(now);assert(mark);
+    start(Test::Sleep);assert(mark && !reading.taken);
+    word(10,0x4269);word(12,uint16_t(-88));now+=11000;
+    start(Test::Sleep);assert(reading.valid && reading.elapsed==15000 && mark);
+    start(Test::Sleep);assert(reading.valid && mark);
+    now=window.started+Test::Limit-10000;
+    assert(!window.readyForSleep(now,h752::sample(),false));
+    tick(now+10000);assert(!mark && !(Wire.charger[3]&16) && Wire.charger[0]==0x43);
+    // The full-charge alarm blocks a fresh charge. Only the ordinary
+    // charger policy can enable it once the gauge clears the alarm.
+    h752::policy(h752::sample(),tripped);assert(!(Wire.charger[3]&16));
+    word(10,0x4028);Wire.charger[11]=0x44;
+    h752::policy(h752::sample(),tripped);assert(Wire.charger[3]&16);
 }
 }
 int main(){
@@ -80,8 +96,14 @@ int main(){
         }
         reject(b);
     }
+    auto full=s;full.battery|=Test::ChargeAlarm;reject(full);
+    assert(!t.begin(Test::Series,full,false,0,save));
+    full.battery|=Test::Full;
+    for(int mask:{0x8000,0x800,0x400,0x100,4,2}){
+        auto bad=full;bad.battery|=mask;assert(!t.begin(Test::Series,bad,false,0,save));
+    }
     fault=true;reject(s);fault=false;
-    assert(!t.begin(1,s,true,0,save) && !t.begin(4,s,false,0,save));
+    assert(!t.begin(1,s,true,0,save) && !t.begin(5,s,false,0,save));
     assert(t.begin(Test::Sleep,s,false,UINT32_MAX-10,save) && mark==Test::Cookie+3);
     assert(!t.expired(19988) && t.expired(19989));
     assert(!t.begin(Test::Compare,s,false,1,save));

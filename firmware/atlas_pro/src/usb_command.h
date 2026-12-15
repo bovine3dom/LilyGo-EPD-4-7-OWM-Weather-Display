@@ -34,7 +34,7 @@ class UsbInput {
         if(n==21 && c.key=='#' && decimal(1,10,c.value) && decimal(11,5,c.file) && decimal(16,5,c.first))return c;
         if(n==5 && c.key=='!' && bytes[1]=='s' && bytes[2]=='d' && bytes[3]=='0' && bytes[4]>='1' && bytes[4]<='9')
             return {UsbCommand::CardSleep,unsigned(bytes[4]-'0')};
-        if(n==5 && c.key=='!' && bytes[1]=='b' && bytes[2]=='a' && bytes[3]=='t' && bytes[4]>='1' && bytes[4]<='3')
+        if(n==5 && c.key=='!' && bytes[1]=='b' && bytes[2]=='a' && bytes[3]=='t' && bytes[4]>='1' && bytes[4]<='4')
             return {UsbCommand::Battery,unsigned(bytes[4]-'0')};
         if(n==5 && c.key=='!' && bytes[1]=='f' && bytes[2]=='i' && bytes[3]=='x' && bytes[4]>='1' && bytes[4]<='4'){
             c.value=bytes[4]-'0';return c;

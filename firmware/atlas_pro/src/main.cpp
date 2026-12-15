@@ -957,7 +957,8 @@ void input(uint32_t now){
 #ifdef H752_ATLAS_PROFILE
     if(command==badge::UsbCommand::CardSleep){usbTest::start(badge::UsbBattery::Sleep,request.value);return;}
     if(command==badge::UsbCommand::Battery){usbTest::start(request.value);return;}
-    if(usbTest::window.ticket && command!='v' && command!='?' && command!='x')return;
+    if(usbTest::window.ticket && command!='v' && command!='?' && command!='x' &&
+       !(usbTest::window.mode==badge::UsbBattery::Series && command=='l'))return;
 #endif
     switch(command){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;

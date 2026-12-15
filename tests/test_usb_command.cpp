@@ -48,6 +48,7 @@ int main(){
     auto sd=request("!sd06");
     assert(sd.key==badge::UsbCommand::CardSleep && sd.value==6);
     assert(!request("!sd00").key && !request("!sd10").key && !request("!sd06x").key);
-    assert(!request("!bat0").key && !request("!bat4").key && !request("!bat1c").key);
+    assert(request("!bat4").value==4);
+    assert(!request("!bat0").key && !request("!bat5").key && !request("!bat1c").key);
     assert(!request("!fix5").key && !request("!fix1x").key && !request("!abc1").key);
 }
