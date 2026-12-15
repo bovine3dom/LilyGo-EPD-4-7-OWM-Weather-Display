@@ -287,6 +287,42 @@ Resetting this card after close added 62 mA with the radio supply off.
 Each wake kept the same boot ID and returned to the map. The recorder verified new rows after each wake.
 The USB restore completed with clear fault registers. The battery was full.
 
+### Card pins during radio power changes
+
+Boot `050cf9ea` of `656ba85` ran two more series. It kept the card installed for all 20 sleeps.
+Each timer woke the badge. Each wake gave a verified log write.
+Each series started and ended with a standard sleep. All five standard readings were 42 mA.
+
+| Command | Supply | Condition | Discharge at wake |
+| --- | --- | --- | ---: |
+| `!sd08` | Off | CS high, SCK and MOSI low after shutdown | 40, 39 mA |
+| `!sd10` | Off | Latch CS high before shutdown | 43 mA |
+| `!sd11` | Off | Also latch SCK and MOSI low | 40 mA |
+| `!sd12` | Off | Same latches, release UART before shutdown | 40 mA |
+| `!sd13` | Off | Also pull MISO down weakly | 40 mA |
+| `!sd14` | Off | As step 12, hold SX1262 in reset | 40 mA |
+| `!sd15` | On | As step 11, hold SX1262 in reset | 39, 40 mA |
+| `!sd16` | Off | Latch CS, release UART first, sample pins after wake | 42, 43, 42 mA |
+| `!sd17` | On | Send the 18-second CASIC standby request to the L76K | 44 mA |
+| `!sd18` | On | Latch CS, sample pins after wake | 44, 45 mA |
+
+The standby request gave the same reading as step 1 in the first series.
+[Another L76K test](https://github.com/badriram/l76k-at6558-agnss/blob/main/results/2026-10-17-heltec-l76k.md) also found continued receiver output after this command.
+
+Steps 16 and 18 sample the [ESP32-S3 ADC inputs](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/peripherals/adc.html)
+after the gauge reading. Each value averages eight conversions.
+The [SX1262 has a weak pull-up on NRESET](https://cdn.sparkfun.com/assets/6/b/5/1/4/SX1262_datasheet.pdf#page=54).
+The pins can have voltages between the supply limits, even when a digital read gives zero.
+These voltages describe the signal pins. A current measurement in each supply would identify the load.
+
+| GPS and radio supply | SX1262 reset | MOSI | SCK |
+| --- | ---: | ---: | ---: |
+| Off | 1,171–1,177 mV | 1,239–1,256 mV | 38–39 mV |
+| On | 3,163 mV (upper limit) | 1,826–1,830 mV | 45–46 mV |
+
+From `b52fff3`, BOOT and Endurance use the step 8 pin settings after a verified log sync and card close.
+The badge releases the two pins before it starts the receiver. MISO stays an input.
+
 ## Restart during the stationary test, 13 December 2026
 
 At about 06:01:13 CET the badge restarted on USB power. The [stationary recording](offline-flight.md#stationary-results-13-december-2026) spans both boots. Reset code 4 identified a panic. The 17,572-byte core dump passed its CRC check. The ELF prefix in the log agreed with the installed application. The symbol rebuild from `6aa7df0` had the same code addresses and sizes. One code byte differed in the boarding screen.
