@@ -69,6 +69,10 @@ final class OrbitForecast {
             this.id = id; this.utc = utc; cursor = begin; this.end = end;
             count = (end - begin)/FRAME;
         }
+        long issued() { return start; }
+        byte[] snapshot() {
+            return java.util.Arrays.copyOfRange(frames, end-count*FRAME, end);
+        }
         private ByteBuffer packet(int op, int extra) {
             return ByteBuffer.allocate(5+extra).order(ByteOrder.LITTLE_ENDIAN).put((byte)op).putInt(id);
         }

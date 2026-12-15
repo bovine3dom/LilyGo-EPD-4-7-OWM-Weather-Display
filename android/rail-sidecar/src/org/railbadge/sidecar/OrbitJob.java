@@ -39,7 +39,7 @@ public final class OrbitJob extends JobService {
         if (f == null) return "";
         long end = f.start + OrbitForecast.WEEK;
         if (System.currentTimeMillis()/1000 >= end) return " · Forecast expired";
-        return " · GPS forecast to " + DateTimeFormatter.ofPattern("EEE HH:mm")
+        return " · GPS forecast to " + DateTimeFormatter.ofPattern("d MMM HH:mm")
                 .withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(end));
     }
     static void enable(Context context) {
@@ -53,11 +53,21 @@ public final class OrbitJob extends JobService {
                             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
                             .setPeriodic(86400000L, 3600000L).build());
             } catch (RuntimeException ignored) { /* Initial refresh and offline cache remain available. */ }
-            refresh(app, null);
+            // The first pairing can be offline. Ask Android for one retry
+            // when a network returns, ahead of the daily schedule.
+            if (!refresh(app, null) && Assist.saved(app) != null) {
+                try {
+                    if (scheduler.getPendingJob(JOB+1) == null)
+                        scheduler.schedule(new JobInfo.Builder(JOB+1, new ComponentName(app, OrbitJob.class))
+                                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
+                                .setBackoffCriteria(300000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build());
+                } catch (RuntimeException ignored) { /* The daily job can retry. */ }
+            }
         });
     }
     static void disable(Context context) {
         context.getSystemService(JobScheduler.class).cancel(JOB);
+        context.getSystemService(JobScheduler.class).cancel(JOB+1);
     }
     @Override public boolean onStartJob(JobParameters args) {
         current = args;
@@ -101,7 +111,7 @@ public final class OrbitJob extends JobService {
         }
         long now = System.currentTimeMillis()/1000;
         if (cache != null && now >= checked && now-checked < 20*3600 && now < cache.start+OrbitForecast.WEEK) return true;
-        if (now >= attempted && now-attempted < 300) return false;
+        if (network == null && now >= attempted && now-attempted < 300) return false;
         attempted = now;
         try {
             JSONObject meta = new JSONObject(new String(download(network, ".json", 16384), StandardCharsets.UTF_8));

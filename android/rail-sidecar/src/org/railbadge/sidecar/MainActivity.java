@@ -180,7 +180,8 @@ public final class MainActivity extends Activity {
             } else if (Assist.saved(this) != null) {
                 new AlertDialog.Builder(this).setTitle("Start Assist?")
                         .setMessage("Share time, GPS fixes and satellite measurements with your paired badge. "
-                                + "Each hour allows 90 seconds of GPS searches and one extra minute for orbits. "
+                                + "GPS searches can use 90 seconds per hour. "
+                                + "A daily GPS forecast uses about 222 kB over Wi-Fi or mobile data. "
                                 + "A search lasts up to 15 seconds, or 45 seconds on request. "
                                 + (Recorder.live == null ? "Use the notification to stop."
                                         : "Recording continues and includes the badge exchanges."))
@@ -188,7 +189,8 @@ public final class MainActivity extends Activity {
                         .setNegativeButton("Cancel", null).show();
             } else {
                 new AlertDialog.Builder(this).setTitle("Pair Rail S3")
-                        .setMessage("On the badge, open Settings → Bluetooth → Pair. "
+                        .setMessage("Rail Sidecar downloads a daily GPS forecast over Wi-Fi or mobile data. "
+                                + "On the badge, open Settings → Bluetooth → Pair. "
                                 + "Select Rail S3 here. Confirm only if the six digits match on both screens.")
                         .setPositiveButton("Find badge", (d, i) -> requestAssist())
                         .setNegativeButton("Cancel", null).show();
@@ -390,7 +392,7 @@ public final class MainActivity extends Activity {
         assist.setEnabled(!choosing && pendingBadge == null);
         assist.setText(active ? (Assist.pairing ? "Cancel pairing" : "Stop Assist") : linked ? "Start Assist" : "Pair badge");
         forget.setVisibility(idle && linked && !active ? View.VISIBLE : View.GONE);
-        String state = Assist.status + (Assist.saved(this) != null ? OrbitJob.status() : "");
+        String state = Assist.status + (linked ? OrbitJob.status() : "");
         badge.setText(state.startsWith(" · ") ? state.substring(3) : state);
         badge.setVisibility(linkVisible && !state.isEmpty() ? View.VISIBLE : View.GONE);
         trial.setVisibility(idle && !active && !choosing ? View.VISIBLE : View.GONE);

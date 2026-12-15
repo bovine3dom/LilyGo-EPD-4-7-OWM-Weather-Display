@@ -476,7 +476,14 @@ public final class Assist extends Service {
                     .v("accuracyM", best.getAccuracy()).v("position", Base64.encodeToString(second, Base64.NO_WRAP));
             if (signals != null) sent.v("writes", signals.writes).v("skipped", signals.skipped)
                     .v("navSV", Integer.bitCount(signals.heard));
-            if (forecast != null) sent.v("forecastUtc", forecast.utc).v("records", forecast.count).v("mtu", mtu);
+            if (forecast != null) {
+                sent.v("forecastUtc", forecast.utc).v("issuedUtc", forecast.issued())
+                        .v("records", forecast.count).v("mtu", mtu);
+                // The public branch changes daily. Retain the exact predictions
+                // for a later replay alongside the separate write result.
+                if (Recorder.live != null)
+                    sent.v("forecastCasic", Base64.encodeToString(forecast.snapshot(), Base64.NO_WRAP));
+            }
             Recorder.link(sent);
         }
         write(clock);
