@@ -317,6 +317,35 @@ Exclude the Walensee replay from 22:10:04 to 22:11:40 UTC from receiver results.
   One request extended to collect orbits. The new subframes supplied partial sets for three satellites.
   One epoch had a usable range pair. The stationary test had zero active train paths for a range update.
 
+### Compare a seven-day forecast with the overnight broadcasts
+
+The host used the [14 December forecast](https://github.com/badriram/open-extended-ephemeris/tree/1a90b9b056d20884a4cac6aacd2682fd260aeea1).
+The forecast started at 10:14:42 UTC. Its inputs include [CODE orbit predictions](https://doi.org/10.48620/97774) and IGS broadcasts.
+The GPS file (`gps-7d-casic.bin`) contained 84 sets of 32 records at two-hour intervals.
+Both checksums passed for all 2,688 records (220,416 bytes).
+The reference used [IGS broadcasts from BKG](https://igs.bkg.bund.de/root_ftp/IGS/BRDC/) for days 348 and 349 of 2026.
+
+The host sampled every five minutes from 22:00 to 05:55 UTC.
+Each site had an assumed ellipsoid height of 20 m.
+For each source, select the closest valid orbit to the sample time less 75 ms.
+Use the [L1 calculation](../tools/ridebook/phone_lnav.py) to subtract the satellite clock correction from the geometric range.
+Take each pair of satellites at least 10° above the reference horizon.
+Compare the range difference from the forecast with the range difference from the broadcasts.
+
+| Site (latitude, longitude) | Pair samples | Median absolute difference | 95th percentile |
+| --- | ---: | ---: | ---: |
+| Nice (43.70, 7.26) | 3,398 | 0.51 m | 5.32 m |
+| Paris (48.857, 2.352) | 3,301 | 0.48 m | 5.19 m |
+| London (51.507, −0.127) | 3,309 | 0.47 m | 5.14 m |
+
+All 665 differences above 5 m involved G03.
+At 02:00 GPS time, the forecast gave G03 an accuracy index of 3. All other satellites had index 0.
+Keep the accuracy index, forecast time and source for each satellite.
+Include their effect in the range uncertainty. Pairs that share a satellite also share its forecast error.
+
+This comparison measures agreement between two orbit and clock models.
+It assumes a clear sky. The indoor reception counts above come from a separate test.
+
 ### Check a short session
 
 From Rail Sidecar 1.9.2, check the Assist notification for the reason for a short session.
