@@ -133,13 +133,64 @@ The common outbound pattern had a median visible sky fraction of **72.5%** on ma
 
 With a specified departure, `sky` compares each reported satellite direction with the horizon at three scheduled positions. The default offsets are −30, 0 and +30 seconds. A clear or blocked result needs agreement in adjacent azimuth bins and a five-degree margin. The tool rotates the sky by 180 degrees for a control. Compare the fractions at 25 dB-Hz in the two tests. Check the angles for a stale receiver reference. Use the comparison as a diagnostic until it predicts held-out journeys reliably.
 
+## L76K restart tests, 15 December 2026
+
+The H752-01 stayed outdoors in one position near Nice. The L76K used GPS and GLONASS at 115,200 bit/s.
+The timer used the badge clock. A measured fix required GGA quality 1 and at least four satellites in use.
+Quality 6 indicates a position estimate. A stable sequence starts at the first of three consecutive measured fixes.
+
+### Cold starts
+
+The [USB bench](../firmware/atlas_pro/src/acquisition_bench.inc) sent `PCAS10,2` and timed from the command.
+The first GGA with quality 0 came after 1.04 s in all five tests.
+Both assisted cases used the same sequence. Wait one more second. Send GPS time, the last measured position and available height.
+Wait 300 ms. Send 32 GPS orbit records at 25 ms intervals.
+The receiver acknowledged the initial message and all 32 records in each assisted test.
+
+| Start (UTC) | Orbit data | First measured fix | Start of stable sequence |
+| --- | --- | ---: | ---: |
+| 09:59:47 | Fresh broadcast | 22.1 s | 22.1 s |
+| 10:00:23 | Forecast | 14.3 s | 16.4 s |
+| 10:01:06 | Unaided | Over 60 s | Over 60 s |
+| 10:02:35 | Forecast | 16.2 s | 16.2 s |
+| 10:03:09 | Fresh broadcast | 14.5 s | 21.5 s |
+
+The unaided test ended at 60 s. Automatic assistance resumed then.
+The forecast came from the current two-hour interval on day one of the phone's seven-day file.
+The [broadcast file](https://www.espruino.com/agps/casic.base64) came from the Espruino mirror at 09:50 UTC.
+These samples support the use of the cached forecast. Repeat the test with older forecast data and on a moving train.
+
+For a stationary test build, run `python3 tools/gnss_wire/bench_eph.py /path/to/casic.base64` with a fresh file.
+The [converter](../tools/gnss_wire/bench_eph.py) checks both checksums and writes 32 GPS records to a local header.
+Enable `H752_ATLAS_PROFILE` and `H752_ACQUIRE_BENCH` for this build only. Use USB and the live rail map.
+Wait for a measured fix before each command. Send `!fix1` for unaided, `!fix2` for forecast or `!fix3` for broadcast.
+Check `RXSTART` and `RFEDGE`. Use the first measured GGA after the confirmed loss of fix.
+Install the ordinary firmware after the test.
+
+### Short interruptions
+
+The badge switched off the receiver supply for 15 s per test. The timer started when power returned.
+In the first series, two ordinary wakes took 16.5 and 41.8 s. Two wakes with repeated assistance took 29.5 and 44.5 s.
+The receiver accepted one of 32 repeated orbit records on the first attempt and zero on the second.
+
+The second series alternated a [hot restart](https://files.waveshare.com/upload/d/dd/Quectel_L76K_GNSS_Protocol_Specification_V1.1.pdf#page=27)
+with an ordinary wake. Both cases kept automatic assistance off for 60 s.
+The hot test sent `PCAS10,0` about 150 ms after power returned.
+
+| USB bench command | First measured fix in test order |
+| --- | --- |
+| `!fix4` (hot) | 12.9 s, 10.1 s, 9.6 s |
+| `N` (ordinary) | 30.1 s, 17.9 s |
+
+Use the [Endurance report](endurance.md#acquisition-naps) to check longer interruptions and battery use.
+
 ## Hardware and independent results
 
 - [LilyGO pin map](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md) and [H752-01 schematic, page 2](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf): GPS and LoRa share the switched supply. The UART uses GPIO 43 and 44. This unit speaks CASIC at 9,600 bit/s and reports URANUS5 V5.3.0.0. This identifies the L76K family among the two board options. Check the antenna orientation and backup supply on the actual module.
 - [Quectel L76K hardware design, §1.3](https://files.waveshare.com/upload/d/db/Quectel_L76K_Hardware_Design_V1.0.pdf): acquisition −148 dBm, reacquisition −160 dBm, tracking −162 dBm. The 14 dB difference between acquisition and tracking corresponds to a factor of about 25 in signal power. GSV reports carrier-to-noise density in dB-Hz. Compare like units.
 - [ESA GPS navigation message](https://gssc.esa.int/navipedia/index.php/GPS_Navigation_Message): legacy GPS transmits clock and ephemeris information in three six-second subframes every 30 seconds. Brief reception can expose a satellite before the receiver reads its orbit.
-- [Independent ESP32-S3 and L76K tests](https://github.com/badriram/l76k-at6558-agnss/blob/main/results/2026-10-17-heltec-l76k.md): the same software version with GPS and BeiDou took 33.5–44.8 s for seven outdoor cold starts. With backup power during a 60 s break, it took 1.6–1.9 s. With initial time, position and fresh orbit data it took 5.3–6.3 s. The conditions included a stationary antenna and open sky. Test backup retention on this board before changing endurance policy.
-- [Extended ephemeris experiment](https://github.com/badriram/open-extended-ephemeris) and [receiver notes](https://github.com/badriram/l76k-at6558-agnss#offline-a-week-of-predicted-orbit-data): a week of predicted GPS data fits in about 220 kB. The author tested fresh broadcast data on an L76K. The predicted data have orbit backtests. A cold start with predicted data still needs a receiver test. Keep assistance optional and expire it. Preserve unaided operation for long offline travel.
+- [Independent ESP32-S3 and L76K tests](https://github.com/badriram/l76k-at6558-agnss/blob/main/results/2026-10-17-heltec-l76k.md): the same software version with GPS and BeiDou took 33.5–44.8 s for seven outdoor cold starts. With backup power during a 60 s break, it took 1.6–1.9 s. With initial time, position and fresh orbit data it took 5.3–6.3 s. The conditions included a stationary antenna and open sky. The [short interruptions](#short-interruptions) above used the switched supply on the LilyGO.
+- [Extended ephemeris experiment](https://github.com/badriram/open-extended-ephemeris) and [receiver notes](https://github.com/badriram/l76k-at6558-agnss#offline-a-week-of-predicted-orbit-data): a week of predicted GPS data fits in about 220 kB. The author tested fresh broadcast data on an L76K. The [LilyGO cold starts](#cold-starts) above used both data sources. Keep assistance optional and expire it. Preserve unaided operation for long offline travel.
 - [Train glazing experiment](https://link.springer.com/article/10.1186/s43020-020-00013-z): a particular high-speed train window caused loss of tracking and reductions up to 20 dB-Hz. The glazing on this route needs its own comparison. First compare several stationary minutes under clear sky with the first minutes on board. Keep the receiver awake through boarding for this test.
 - [Wang, Groves and Ziebart](https://discovery.ucl.ac.uk/1458626/6/ShadowMatching%20Accepted%20Manuscript%20JON%2014-15.pdf) compared smartphone signal levels with predicted building shadows at 20 London sites. The fraction within 5 m across the street rose from about 25% to 54.5%. The railway experiment uses terrain and a scheduled route in place of a city model and an initial smartphone position.
 - [Heirich, DLR](https://elib.dlr.de/104268/1/2016_TrainLocalization_Heirich_HindawiJournal.pdf) combined u-blox LEA-6T solutions, inertial measurements and a track map over 230 km. A particle filter represented different tracks. Each hypothesis had a motion filter. This provides a model for keeping several routes through junctions. [Siebler and Sand](https://elib.dlr.de/103201/1/PID4078967_pre.pdf) modelled along-track positions and receiver clock errors with numeric pseudoranges. See the [badge wire tests](field-gnss.md#h752-raw-distance-wire-test-11-december-2026) for the available outputs.

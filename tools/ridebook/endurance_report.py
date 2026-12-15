@@ -33,6 +33,10 @@ def report(data):
                 if initial.x_m == 0:
                     stats.update(quiet_min_mA=final.measured_chain_or_unused_m, quiet_max_mA=final.prior_chain_m)
             stats.update(snapshots=final.station - initial.station, draw_s=round((final.age_ms - initial.age_ms) / 1000, 3))
+            if initial.listed == final.listed == 254:
+                stats.update(hot_starts=final.candidates - initial.candidates, hot_fallbacks=fallbacks,
+                             median_hot_first_fix_s=median(hot_first) if hot_first else None,
+                             median_ordinary_first_fix_s=median(ordinary_first) if ordinary_first else None)
         if first_battery and last_battery:
             span = (last_battery.ms - first_battery.ms) & 0xffffffff
             drop = first_battery.measured_dmps - last_battery.measured_dmps
@@ -80,6 +84,7 @@ def report(data):
             totals = None
         if start is None:
             start = r; windows = useful = misses = 0; first = []
+            hot_first, ordinary_first, fallbacks = [], [], 0
             initial = totals
             first_battery = last_battery = None
         end, final = r, totals
@@ -87,8 +92,14 @@ def report(data):
             first_battery = first_battery or r
             last_battery = r
         windows += r.flags == 2; useful += r.flags == 3; misses += r.flags == 4
-        if r.flags in (3, 4) and r.course_deg >= 0:
-            first.append(r.course_deg)
+        if r.flags in (3, 4):
+            if r.course_deg >= 0:
+                first.append(r.course_deg)
+            # A useful phone reply can end a window before the first local fix.
+            if totals and totals.listed == 254 and totals.quality in (0, 1, 2):
+                fallbacks += totals.quality == 2
+                if r.course_deg >= 0:
+                    (hot_first if totals.quality else ordinary_first).append(r.course_deg)
         if r.flags == 5:
             seal(True)
     seal(False)

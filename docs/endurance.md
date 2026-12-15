@@ -60,6 +60,15 @@ If quiet current is low, compare the cost of GPS windows, panel updates and phon
 
 ### Acquisition naps
 
+After a short scheduled break, the badge can ask the L76K to reuse its last solution.
+This [hot restart](gnss-acquisition.md#short-interruptions) requires a recent measured fix before power goes off.
+A fix on wake cancels the command. After 15 seconds of search, the badge can send the current orbit data.
+The ordinary map and BOOT use the standard startup sequence.
+
+Read `hot_starts` in `ECO2`. The ride report also counts completed hot searches that used fallback orbit records (`hot_fallbacks`).
+Compare `median_hot_first_fix_s` with `median_ordinary_first_fix_s` and the timeout count.
+The medians use windows with a local fix. A phone reply can end a window before that fix.
+
 The badge checks for one-second GGA and RMC pairs and complete satellite lists at 115,200 bit/s.
 After three clean intervals it waits 55 ms after the last byte.
 The timer wakes the CPU 220 ms before the next expected burst.

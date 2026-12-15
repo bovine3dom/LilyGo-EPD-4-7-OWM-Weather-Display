@@ -203,7 +203,8 @@ Use the paired `assistEnd` event to check delivery.
 
 The [L76K startup aid](../firmware/atlas_pro/src/receiver_aid.h) requires a verified CASIC receiver and a valid clock.
 It sends AID-INI with GPS time. A measured position, when available, includes an allowance for travel.
-Then it sends the current ephemerides at intervals of at least 25 ms.
+It waits 300 ms before the first orbit record. It sends subsequent records at intervals of at least 25 ms.
+See the [cold and hot restart measurements](gnss-acquisition.md#l76k-restart-tests-15-december-2026).
 A later position updates AID-INI once. The receiver keeps the same orbit records.
 A local fix stops the transfer. Receiver configuration and stored settings stay unchanged.
 Use USB command `v` to read `init_ack`, `eph_ack` and `nak`. Measure acquisition time separately.

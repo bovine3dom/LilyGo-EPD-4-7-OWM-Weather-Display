@@ -43,6 +43,21 @@ class EnduranceReport(unittest.TestCase):
         self.assertEqual(legacy['receiver_on_s'], 15)
         self.assertNotIn('quiet_mean_mA', legacy)
 
+    def test_receiver_start_paths(self):
+        def paired(t, flag, count, path=0, fix_s=-1):
+            return (row(21, t, flags=flag, listed=254, candidates=count, quality=path) +
+                    event(t, flag, 0, t, fix_s=fix_s))
+        data = (paired(0, 1, 0) + paired(30000, 3, 0, 0, 23) + paired(60000, 3, 1, 1, 10) +
+                paired(90000, 3, 2, 2, 22) + paired(150000, 4, 3, 2) +
+                paired(160000, 3, 4, 1) + paired(170000, 5, 4, 2))
+        data += paired(180000, 1, 0) + paired(190000, 5, 0)
+        a, b = report(data)['sessions']
+        self.assertEqual((a['hot_starts'], a['hot_fallbacks']), (4, 2))
+        self.assertEqual((a['median_hot_first_fix_s'], a['median_ordinary_first_fix_s']), (16, 23))
+        self.assertEqual((b['hot_starts'], b['hot_fallbacks'], b['median_hot_first_fix_s']), (0, 0, None))
+        legacy = row(21, 0, flags=1) + event(0, 1, 0, 0)
+        self.assertNotIn('hot_starts', report(legacy)['sessions'][0])
+
     def test_pre_restore_gauge_and_pin_state(self):
         data = row(13, 100000, flags=2, x_m=-4, y_m=0, measured_dmps=1491, age_ms=98765)
         data += row(13, 120000, x_m=-122, y_m=0x4001)
