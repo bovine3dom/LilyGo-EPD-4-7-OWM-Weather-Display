@@ -99,9 +99,9 @@ badge::ReceiverWindow::Counts rxCounts(){
 }
 void rxReport(int rate){
     auto& w=rxWindow;
-    Serial.printf("RXWIN baud=%d epochs=%u clean=%u gap_ms=%u burst_ms=%u rmc_ms=%u irregular=%u pairs_lost=%u sky_lost=%u errors=%u windows=%u room_ms=%u naps=%u slept_ms=%u late=%u over_ms=%u blocked=%d\n",
+    Serial.printf("RXWIN baud=%d epochs=%u clean=%u gap_ms=%u burst_ms=%u rmc_ms=%u irregular=%u pairs_lost=%u sky_lost=%u errors=%u windows=%u room_ms=%u naps=%u slept_ms=%u late=%u over_ms=%u blocked=%d retimed=%u stop=%u\n",
         rate,w.epochs,w.clean,w.gap,w.burst,w.lag,w.missed,w.incomplete,w.skyLost,w.errors,w.opportunities,w.availableMs,
-        w.naps,w.slept,w.late,w.maxOver,w.blocked);
+        w.naps,w.slept,w.late,w.maxOver,w.blocked,w.retimed,w.stopReason);
 }
 #ifdef H752_GNSS_LAB
 badge::ReceiverLab rangeLab;uint32_t labRmc=UINT32_MAX,labRmcAt=0;
@@ -448,6 +448,17 @@ void exportPower(){
     });Serial.println("PWR1 end");
 }
 void stopBench();
+void selectView(View);
+constexpr uint32_t usbPullMask=USB_SERIAL_JTAG_PAD_PULL_OVERRIDE|USB_SERIAL_JTAG_DP_PULLUP;
+uint32_t detachUsbData(){
+    // HWCDC::flush waits indefinitely on a host that has stopped reading.
+    delay(25);
+    uint32_t pull=REG_READ(USB_SERIAL_JTAG_CONF0_REG)&usbPullMask;
+    REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,usbPullMask,USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+    delay(25);
+    return pull;
+}
+void restoreUsbData(uint32_t pull){REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,usbPullMask,pull);}
 #include "trial_device.inc"
 #include "radio_power_device.inc"
 #ifdef H752_ATLAS_PROFILE
@@ -474,7 +485,15 @@ void measureCardPower(int remaining){
     }
 }
 void powerCheck(){
-    battery=h752::sample();const char* action=h752::policy(battery,tripped);h752::print(action,battery);
+    battery=h752::sample();
+    // HWCDC keeps a 100 ms timeout per write after the first connection.
+    // The full transmit queue must never pace the receiver on battery.
+    bool waitForUsb=h752::supply(battery)==h752::Supply::Usb && bool(Serial);
+#ifdef H752_ATLAS_PROFILE
+    if(usbTest::ecoRun.mode)waitForUsb=usbTest::ecoRun.mode==1;
+#endif
+    Serial.setTxTimeoutMs(waitForUsb?100:0);
+    const char* action=h752::policy(battery,tripped);h752::print(action,battery);
 #ifdef H752_ATLAS_PROFILE
     usbTest::check(battery,millis());
 #endif
@@ -581,12 +600,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     if(cardRide)cardRide->gap();
     rideEpochs={};trip.pause(millis());int64_t start=esp_timer_get_time();peripheralsOff();
     Serial.printf("POWER light sleep boot=%08lx test=%d\n",(unsigned long)bootId,timerTest);
-    // HWCDC::flush waits indefinitely on a host that has stopped reading. Give it a bounded drain.
-    delay(25);
-    constexpr uint32_t mask=USB_SERIAL_JTAG_PAD_PULL_OVERRIDE|USB_SERIAL_JTAG_DP_PULLUP;
-    uint32_t pull=REG_READ(USB_SERIAL_JTAG_CONF0_REG)&mask;
-    REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
-    delay(25); // present a real USB detach before the peripheral clock stops
+    auto pull=detachUsbData();
     // Even an indefinite BOOT sleep must check the gauge before RAM loses power.
     bool watchdog=!before.valid() || (before.timer&0x30);
     esp_err_t err=ESP_OK;esp_sleep_wakeup_cause_t cause=ESP_SLEEP_WAKEUP_UNDEFINED;
@@ -630,7 +644,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
 #ifdef H752_ATLAS_PROFILE
     sdSleep.stop("interrupted");
 #endif
-    REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,pull);
+    restoreUsbData(pull);
     int napCurrent=h752::readReg(h752::Gauge,12,2),napPins=h752::readReg(h752::Expander,0,2);
 #ifdef H752_ATLAS_PROFILE
     usbTest::wake(err==ESP_OK && cause==ESP_SLEEP_WAKEUP_TIMER,napPins);
@@ -949,7 +963,10 @@ void input(uint32_t now){
     static badge::UsbInput usb;
     auto request=usb.poll(Serial,now);
     int command=request.key;
+    // A real command can arrive before the first power poll on reconnect.
+    if(command)Serial.setTxTimeoutMs(100);
 #ifdef H752_ATLAS_PROFILE
+    if(command==badge::UsbCommand::Endurance){usbTest::start(badge::UsbBattery::Sleep,0,request.value);return;}
     if(command==badge::UsbCommand::CardSleep){
         if(request.value==sdPark::Standby && (!rxLink.verified || rxProbe.family!=badge::ReceiverProbe::Casic)){
             Serial.println("USBBAT busy: waiting for CASIC");return;
@@ -974,6 +991,7 @@ void input(uint32_t now){
             rtc::report();assist::reportOrbits();
             Serial.printf("USBINPUT dropped=%u\n",unsigned(usb.dropped));
 #ifdef H752_ATLAS_PROFILE
+            usbTest::ecoRun.report();
             usbTest::reading.report();
             if(usbTest::reading.taken && usbTest::reading.step)Serial.println(sdPark::last);
 #endif
@@ -1668,6 +1686,9 @@ void loop(){uint32_t now=millis();
         lastPower=now;powerCheck();
         if(ready && reserveTick(millis()))return;
         if(!testOwns){rtc::update(millis());gnssReport(now);if(sleepCount)powerReport();}
+#ifdef H752_ATLAS_PROFILE
+        usbTest::ecoRun.poll(millis()-now);
+#endif
     }
     if(ready){
         if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}

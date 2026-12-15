@@ -50,6 +50,8 @@ int main(){
     for(unsigned i=10;i<=18;++i)assert(request("!sd"+std::to_string(i)).value==i);
     assert(!request("!sd00").key && !request("!sd19").key && !request("!sd06x").key && !request("!sd0x").key);
     assert(request("!bat4").value==4);
+    assert(request("!eco1").key==badge::UsbCommand::Endurance && request("!eco2").value==2);
+    assert(!request("!eco0").key && !request("!eco3").key && !request("!eco21").key);
     assert(!request("!bat0").key && !request("!bat5").key && !request("!bat1c").key);
     assert(!request("!fix5").key && !request("!fix1x").key && !request("!abc1").key);
 }

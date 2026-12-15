@@ -147,8 +147,12 @@ bool enduranceCycle(uint32_t now){
     if(ecoActive)ecoSession.sample();
     if(ecoRestore && !testOwns && !lowPower && !tripped && bench.phase==badge::Bench::Idle && int32_t(now-ecoRetry)>=0){
         ecoRestore=!ecoReceiver(true);ecoRetry=millis()+30000;}
+    bool batteryRun=h752::supply(battery)==h752::Supply::Battery;
+#ifdef H752_ATLAS_PROFILE
+    if(usbTest::ecoRun.mode)batteryRun=usbTest::window.measuring(battery,tripped);
+#endif
     bool eligible=!ecoRestore && view==View::Endurance && !splash && !replay.active() && !lowPower && !tripped && !testOwns &&
-        bench.phase==badge::Bench::Idle && h752::supply(battery)==h752::Supply::Battery && !(battery.fault&0x7f) && battery.soc>=0 && battery.soc<=100;
+        bench.phase==badge::Bench::Idle && batteryRun && !(battery.fault&0x7f) && battery.soc>=0 && battery.soc<=100;
     if(!eligible){enduranceStop(h752::supply(battery)==h752::Supply::Usb?"usb":"guard");return false;}
     if(!ecoActive){if(receiverBusy() || ui.occupied())return false; // allow an existing receiver experiment to restore its rates
         ecoPolicy.ink={};ecoPolicy.attempt=ecoPolicy.tried=false;ecoPolicy.attemptFixes=ecoPolicy.misses=0;ecoActive=true;
@@ -193,6 +197,9 @@ bool enduranceCycle(uint32_t now){
     if(ecoParked && !badge::phone::radio::active && wait>=250){
         // Bound charger and cable detection latency. Service an enabled charger watchdog in good time.
         uint32_t guard=(battery.timer&0x30)?20000:60000;
+#ifdef H752_ATLAS_PROFILE
+        if(usbTest::ecoRun.mode)guard=5000;
+#endif
         uint32_t budget=std::min(uint32_t(wait),eco::left(guard,now-lastPower));
         if(!rail && !ecoPolicy.attempt && budget>=350)ecoNap(now+budget);
         if(rail && ecoPolicy.attempt && baud==badge::ReceiverLink::Fast && rxLink.verified &&

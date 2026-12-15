@@ -27,8 +27,12 @@ namespace phone::radio {bool active=false;}
 }
 namespace device {
 namespace usbTest {Test window;}
-enum class View {Menu,Rail};
+enum class View {Menu,Rail,Endurance};
 View view=View::Menu;
+bool detached=false;
+uint32_t detachUsbData(){assert(!detached);detached=true;return 7;}
+void restoreUsbData(uint32_t pull){assert(detached && pull==7);detached=false;}
+void selectView(View next){view=next;}
 badge::Bench bench;
 bool ready=true,trace=true,testOwns=false,tripped=false,lowPower=false,ecoActive=false,rail=true;
 struct {bool active(){return false;}bool occupied(){return false;}bool armed=false;} replay,ui,sdSleep;
@@ -75,6 +79,26 @@ void run(){
     h752::policy(h752::sample(),tripped);assert(!(Wire.charger[3]&16));
     word(10,0x4028);Wire.charger[11]=0x44;
     h752::policy(h752::sample(),tripped);assert(Wire.charger[3]&16);
+    start(Test::Sleep,0,1);assert(!mark && !detached);
+    for(unsigned i=0;i<4;i++){
+        start(Test::Series);assert(mark);
+        start(Test::Sleep,0,2);assert(!detached);
+        now+=Test::Settle;
+        start(Test::Sleep,0,3);assert(!detached);
+        if(i==3){
+            now+=Test::Limit-100000;start(Test::Sleep,0,1);assert(!detached);cancel();
+        }else{
+            unsigned mode=1+i%2;start(Test::Sleep,0,mode);
+            assert(detached && view==View::Endurance && ecoRun.mode==mode && mark);
+            ecoRun.poll(6);ecoRun.poll(8);tick(now+=EcoRun::Duration-1);assert(detached);
+            if(!i)tick(++now);
+            if(i==1){view=View::Menu;tick(now);}
+            if(i==2){word(12,0);check(h752::sample(),now);}
+            assert(!ecoRun.mode && ecoRun.previous==mode && ecoRun.total==14 && ecoRun.worst==8);
+            assert(view==(i==1?View::Menu:View::Rail));view=View::Rail;
+        }
+        assert(!mark && !detached && Wire.charger[0]==0x43);
+    }
 }
 }
 int main(){

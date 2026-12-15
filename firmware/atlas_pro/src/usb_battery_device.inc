@@ -3,11 +3,31 @@
 namespace usbTest {
 using Window=badge::UsbBattery;
 constexpr auto key="usb_input";
+// One timed run of the real Endurance scheduler with USB data detached.
+// The profile can repeat the Arduino default as a control.
+struct EcoRun {
+    static constexpr uint32_t Duration=90000;
+    unsigned mode=0,previous=0,polls=0;
+    uint32_t start=0,elapsed=0,pull=0,worst=0,total=0;
+    void poll(uint32_t ms){
+        if(!mode)return;
+        ++polls;worst=std::max(worst,ms);total+=ms;
+    }
+    void report()const{
+        if(previous)Serial.printf("USBECO mode=%u elapsed_ms=%u polls=%u poll_ms=%u worst_ms=%u\n",
+                                  previous,elapsed,polls,total,worst);
+    }
+} ecoRun;
 bool save(uint8_t value){
     return badge::savePreference(key,value) && badge::preference(key,0xff)==value;
 }
 void restore(){
     if(!window.ticket)return;
+    if(ecoRun.mode){
+        ecoRun.previous=ecoRun.mode;ecoRun.mode=0;ecoRun.elapsed=millis()-ecoRun.start;
+        restoreUsbData(ecoRun.pull);
+        if(view==View::Endurance)selectView(View::Rail);
+    }
     bool ok=window.restore(save,[]{delay(450);});
     lastPower=millis()-5000;
     Serial.printf("USBBAT restore=%d input=%d\n",ok,h752::readReg(h752::Charger,0));
@@ -22,8 +42,10 @@ void cancel(){
 }
 void tick(uint32_t now){
     if(!window.mode)return;
-    bool left=window.mode==Window::Series?view!=View::Rail:bench.phase==badge::Bench::Idle || view!=View::Menu;
-    if(window.expired(now) || left)cancel();
+    bool done=ecoRun.mode && now-ecoRun.start>=EcoRun::Duration;
+    bool left=window.mode==Window::Series?view!=(ecoRun.mode?View::Endurance:View::Rail):
+              bench.phase==badge::Bench::Idle || view!=View::Menu;
+    if(done || window.expired(now) || left)cancel();
 }
 void check(const h752::Sample& s,uint32_t now){
     if(!window.mode){if(window.ticket)restore();return;}
@@ -57,10 +79,13 @@ void wake(bool timer,int pins){
     if(!ok || window.mode!=Window::Series)restore();
     reading.report();
 }
-void start(unsigned mode,unsigned step=0){
+void start(unsigned mode,unsigned step=0,unsigned endurance=0){
     bool continuation=window.mode==Window::Series && mode==Window::Sleep;
     bool page=mode==Window::Series?view==View::Rail:view==View::Menu || (mode==Window::Sleep && view==View::Rail);
-    if(!ready || !trace || (window.ticket && !continuation) || testOwns || tripped || lowPower || ecoActive || replay.active() ||
+    if(endurance && (!continuation || step || endurance>2 || millis()-window.started>Window::Limit-EcoRun::Duration-20000)){
+        Serial.println("USBBAT start a fresh series first");return;
+    }
+    if(!ready || !trace || ecoRun.mode || (window.ticket && !continuation) || testOwns || tripped || lowPower || ecoActive || replay.active() ||
        !rail || receiverBusy() || badge::phone::radio::active || ui.occupied() || sdSleep.armed ||
        bench.phase!=badge::Bench::Idle || !page){
         Serial.println("USBBAT busy");return;
@@ -73,7 +98,11 @@ void start(unsigned mode,unsigned step=0){
         restore();Serial.println("USBBAT input guard");return;
     }
     Serial.printf("USBBAT start mode=%u ms=%u\n",mode,unsigned(millis()));
-    if(mode==Window::Sleep){
+    if(endurance){
+        ecoRun={};ecoRun.mode=endurance;ecoRun.start=millis();
+        ecoRun.pull=detachUsbData();
+        selectView(View::Endurance);
+    }else if(mode==Window::Sleep){
         reading={};variant=step;expectedRail=0;sleepStart=millis();sleeping=true;
         sleepNow(true,false,false,step?12:15);
         variant=0;sleeping=false;
