@@ -2,6 +2,23 @@
 #pragma once
 #include "raw_flight.h"
 namespace badge {
+// A power-down estimate is output, never a new receiver observation. Follow it
+// with the same portable, CRC-protected trip summary that History uses.
+struct RideCheckpoint {
+    static constexpr uint8_t Pose=22,Summary=23;
+    uint8_t bytes[ridebook::MaxRecord]{};unsigned size=0;
+    bool capture(const ridebook::RideMeter& end,ridebook::Identity id){
+        size=ridebook::encode_record(bytes,sizeof(bytes),end,id);
+        return size && ridebook::valid_record(bytes,size);
+    }
+    unsigned parts()const{return (size+RawFlight::Width-1)/RawFlight::Width;}
+    FlightRow part(const FlightRow& pose,unsigned i)const{
+        FlightRow r;r.boot=pose.boot;r.ms=pose.ms;r.utc=pose.utc;r.view=pose.view;r.kind=Summary;
+        r.sigma=i;r.groups=parts();r.listed=std::min(size-i*RawFlight::Width,RawFlight::Width);
+        auto dst=reinterpret_cast<uint8_t*>(&r)+RawFlight::Start;
+        memset(dst,0,RawFlight::Width);memcpy(dst,bytes+i*RawFlight::Width,r.listed);return r;
+    }
+};
 // Single producer on the application task. Card I/O runs between updates. Keep the flash header as the recording opt-in.
 template<class Flash,class Card> class RideMedia {
     Flash& flash;Card& card;FlightRow* buf=nullptr;bool copy[256]{};bool armed=false,cooling=false,good=false,unmirrored=false;
@@ -15,6 +32,7 @@ public:
     RideMedia(Flash& f,Card& c):flash(f),card(c){}
     void start(uint32_t id,FlightRow* buffer,bool permission){boot=id;buf=buffer;armed=permission;}
     void permit(bool yes){if(yes)armed=true;}
+    bool recording()const{return armed;}
     bool room(unsigned n=1,unsigned reserve=0)const{return armed && (flash.room(n,reserve) || (onCard() && n<=Slots-pending));}
     const char* state()const{return !armed?"unarmed":!buf?"flash-only":cooling?"flash-fallback":good?"recording":"checking";}
     bool add(FlightRow r){if(!armed)return false;
@@ -24,7 +42,16 @@ public:
         unmirrored|=!copy[pending];
         r.crc=ridebook::record_crc((const uint8_t*)&r,offsetof(FlightRow,crc));buf[pending++]=r;return true;
     }
-    void fallback(){for(unsigned i=0;i<pending;++i){if(copy[i] || toFlash(buf[i]))++localOnly;else ++lost;}pending=0;unmirrored=false;}
+    void fallback(){
+        // If both stores are full, keep the only copy in RAM for the next
+        // card attempt. A later successful commit preserves the original CRC.
+        unsigned keep=0;
+        for(unsigned i=0;i<pending;++i){
+            if(copy[i] || toFlash(buf[i]))++localOnly;
+            else{buf[keep]=buf[i];copy[keep++]=false;}
+        }
+        pending=keep;unmirrored=keep!=0;
+    }
     // Return 1 after the first good write or recovery, -1 on failure. Retry using a new file.
     int tick(uint32_t now,bool safe,bool force=false){
         if(!armed || !buf)return 0;
@@ -36,6 +63,22 @@ public:
         lastSync=now;
         if(!card.commit(boot,buf,pending)){++errors;good=false;cooling=true;retry=now+120000;fallback();return -1;}
         synced+=pending;pending=0;unmirrored=false;bool first=!good;good=true;return first?1:0;
+    }
+    // One final card attempt even during the ordinary two-minute cooldown.
+    // Keep the pose and its summary in a single verified batch.
+    bool checkpoint(uint32_t now,bool safe,const FlightRow& pose,const RideCheckpoint& ride){
+        if(!armed || pose.boot!=boot || pose.kind!=RideCheckpoint::Pose)return false;
+        unsigned n=1+ride.parts();
+        if((cooling && pending) || pending+n>Slots){
+            if(safe)cooling=false;
+            tick(now,safe,true);
+            if(pending)return false;
+        }
+        if(safe)cooling=false;
+        if(!room(n) || !add(pose))return false;
+        for(unsigned i=0;i<ride.parts();++i)if(!add(ride.part(pose,i)))return false;
+        tick(now,safe,true);
+        return !pending;
     }
 };
 }

@@ -40,11 +40,43 @@ void media(){
     for(int k=0;k<20;k++){assert(a.write());assert(!a.log.tick(a.t+1000,true));}assert(a.log.localOnly==28 && a.log.errors==1 && !a.log.lost);
     a.card.ok=true;a.t+=120000;a.log.tick(a.t,true);assert(a.write());a.flush();assert(!strcmp(a.log.state(),"recording"));
     // A missing card preserves the 12,000 ordinary-record slots; a good card still receives raw packets after flash fills.
-    Rig b;b.flash.next=Flash::Capacity;b.card.ok=false;assert(b.log.room(RawFlight::RoundRoom,RawFlight::Reserve));assert(b.write(10));b.flush();assert(!b.log.room() && b.log.lost==1);
-    b.flash.next=Flash::Capacity-RawFlight::Reserve;assert(!b.log.room(1,RawFlight::Reserve) && b.log.room());b.card.ok=true;b.log.tick(b.t+120000,true);assert(b.write(10));b.flush();assert(b.log.synced==1);
+    Rig b;b.flash.next=Flash::Capacity;b.card.ok=false;assert(b.log.room(RawFlight::RoundRoom,RawFlight::Reserve));assert(b.write(10));b.flush();assert(!b.log.room() && !b.log.lost && b.log.pending==1);
+    b.flash.next=Flash::Capacity-RawFlight::Reserve;assert(!b.log.room(1,RawFlight::Reserve) && b.log.room());b.card.ok=true;b.log.tick(b.t+120000,true);assert(b.write(10));b.flush();assert(b.log.synced==2 && b.card.data.front().ms==1);
     Rig c;assert(c.write());c.flush();c.flash.next=Flash::Capacity-100;assert(c.write());c.flush(false);assert(c.log.pending==0 && c.flash.ids.back()==2);
     Rig d;d.log.start(55,nullptr,true);assert(d.write());d.flush();assert(!d.card.calls && d.flash.next==1);
     d.flash.next=Flash::Capacity-RawFlight::Reserve;assert(!d.write(15) && !d.write(16) && !d.write(20) && d.write());
+}
+void checkpoint(){
+    RideCheckpoint ride;FlightRow pose;pose.kind=RideCheckpoint::Pose;pose.boot=55;pose.ms=55555;pose.utc=1796860800;
+    pose.station=72001;pose.x=343;pose.y=-200;pose.tod=5;
+    ridebook::RideMeter meter(0);meter.elapsed_ms=100000;
+    meter.visit_count=ridebook::RideMeter::Slots;
+    for(unsigned i=0;i<meter.visit_count;++i)meter.visits[i]={1001+i,1000*i,1000*i+8000,true,false};
+    assert(ride.capture(meter,{9,1796860700,0,UINT32_MAX,0,"IR35"}));
+    assert(ride.parts()==13);
+    Rig a;a.log.start(55,a.buf.data(),false);
+    assert(!a.log.checkpoint(0,true,pose,ride) && !a.card.calls && !a.flash.next);
+    a.log.permit(true);
+    for(unsigned i=0;i<254;++i)assert(a.write());
+    assert(a.log.checkpoint(0,true,pose,ride) && !a.log.pending && a.card.calls==2);
+    auto& rows=a.card.data;assert(rows.size()==255+ride.parts() && rows[254].station==72001);
+    std::vector<uint8_t> bytes;
+    for(unsigned i=0;i<ride.parts();++i){
+        auto& r=rows[255+i];
+        assert(r.kind==23 && r.boot==55 && r.ms==pose.ms && r.utc==pose.utc && r.sigma==i && r.groups==ride.parts());
+        auto p=reinterpret_cast<uint8_t*>(&r)+RawFlight::Start;bytes.insert(bytes.end(),p,p+r.listed);
+    }
+    assert(ridebook::valid_record(bytes.data(),bytes.size()) && bytes.size()==ride.size && !memcmp(bytes.data(),ride.bytes,ride.size));
+    // Card absent: mirror or fall back to flash. A fresh card can take the next checkpoint immediately.
+    Rig b;b.card.ok=false;b.flash.next=Flash::Capacity-100;assert(b.write());
+    assert(b.log.checkpoint(0,true,pose,ride) && b.log.errors==1 && !b.log.pending && b.log.localOnly==15);
+    b.card.ok=true;assert(b.log.checkpoint(1,true,pose,{}));assert(b.log.synced==1 && b.card.data[0].kind==22);
+    // Retain an SD-only batch when both stores fail. Repeated attempts cannot fill the queue with duplicates.
+    Rig c;c.flash.next=Flash::Capacity;c.card.ok=false;assert(c.write());
+    assert(!c.log.checkpoint(0,true,pose,ride) && c.log.pending==15 && !c.log.lost);
+    assert(!c.log.checkpoint(1,true,pose,ride) && c.log.pending==15 && !c.log.lost);
+    c.card.ok=true;assert(c.log.checkpoint(2,true,pose,{}));assert(c.log.synced==16 && c.card.data.front().ms==1);
+    Rig d;assert(d.write());assert(d.log.checkpoint(0,false,pose,ride) && !d.card.calls && d.flash.next==15);
 }
 using Sector=std::array<uint8_t,512>;
 void put(uint8_t* p,uint32_t k){for(int i=0;i<4;i++)p[i]=uint8_t(k>>(8*i));}
@@ -81,4 +113,4 @@ static void activity(const char* out){
     assert(!r.x && !r.chain && r.flags==1 && r.predicted==-140);
     if(f)fclose(f);
 }
-int main(int argc,char** argv){activity(argc>1?argv[1]:nullptr);media();volume();puts("Eight-hour SD saturation, CRC, reserved flash, unplug/full card, retry, sleep and FAT32 volume guards passed.");}
+int main(int argc,char** argv){activity(argc>1?argv[1]:nullptr);media();checkpoint();volume();puts("Eight-hour SD saturation, CRC, reserved flash, unplug/full card, retry, sleep and FAT32 volume guards passed.");}

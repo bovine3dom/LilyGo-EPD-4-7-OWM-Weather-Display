@@ -5,7 +5,7 @@ import unittest
 import zlib
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/ridebook'))
-from export_rides import TABLE, decode, export, stations
+from export_rides import TABLE, checkpoints, decode, export, stations
 
 
 class Export(unittest.TestCase):
@@ -19,6 +19,21 @@ class Export(unittest.TestCase):
         self.assertEqual(r['missing_s'],5);self.assertEqual(r['stations'][0]['name'],'Wädenswil')
         self.assertTrue(r['stations'][0]['departure_seen']);self.assertEqual(r['service'],'IR35 2363')
         self.assertEqual(r['moving_kmh_bins']['p95'],122)
+        def record(kind, index=0, payload=b'', boot=123):
+            buf=bytearray(80)
+            struct.pack_into('<5I',buf,0,0x31474c52,boot,765,1796860920,5)
+            buf[16:16+len(payload)]=payload
+            buf[70:76]=bytes([kind,0,index,2,len(payload),11])
+            struct.pack_into('<I',buf,76,zlib.crc32(buf[:76]))
+            return bytes(buf)
+        pose=record(22)
+        first,last=record(23,0,raw[:54]),record(23,1,raw[54:])
+        good=pose+first+last
+        for broken in (first+last,pose+last+first,pose+first,pose+first+record(23,1,raw[54:],456),
+                       pose+first[:-1]+bytes([first[-1]^16])+last):
+            rows=list(checkpoints(broken+good))
+            self.assertEqual(len(rows),1)
+            self.assertEqual((rows[0]['charge_pct'],rows[0]['tick_ms'],rows[0]['service']),(5,765,'IR35 2363'))
         for bad in (raw[:-1],raw[:-1]+bytes([raw[-1]^16])):
             with self.assertRaises(ValueError):decode(bad,names)
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Read the serial j output on stdin and write verified local ride summaries as JSON."""
+"""Export verified ride summaries from the serial j output or an SD ride log."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -49,7 +49,40 @@ def export(lines,names):
     return dict(station_and_timetable_source='https://opentransportdata.swiss',rides=[rides[k] for k in sorted(rides)])
 
 
+def checkpoints(data):
+    """Match complete TRP1 summaries to the preceding shutdown estimate."""
+    from decode_flight import ROW, slots
+    pose = None
+    parts = []
+    total = 0
+    for row in slots(data):
+        if row and row.kind == 22:
+            pose, parts, total = row, [], 0
+            continue
+        if not pose:
+            continue
+        if (not row or row.kind != 23 or (row.boot, row.ms, row.utc) != (pose.boot, pose.ms, pose.utc)
+                or row.sigma_m != len(parts) or not 1 <= row.systems <= 14
+                or (total and row.systems != total) or not 1 <= row.listed <= 54):
+            pose = None
+            continue
+        total = row.systems
+        parts.append(ROW.pack(*row)[16:16+row.listed])
+        if len(parts) == total:
+            ride = decode(b''.join(parts), {})
+            ride.update(boot=pose.boot, tick_ms=pose.ms, charge_pct=pose.receiver_tod_ms)
+            yield ride
+            pose = None
+
+
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--table',type=Path,default=TABLE)
-    try: print(json.dumps(export(sys.stdin,stations(ap.parse_args().table)),indent=2,ensure_ascii=False))
+    ap.add_argument('--checkpoints',type=Path,nargs='+',help='Read power-down summaries from one or more .RID files')
+    args=ap.parse_args()
+    try:
+        if args.checkpoints:
+            result=dict(rides=[ride for f in args.checkpoints for ride in checkpoints(f.read_bytes())])
+        else:
+            result=export(sys.stdin,stations(args.table))
+        print(json.dumps(result,indent=2,ensure_ascii=False))
     except (ValueError,OSError,struct.error) as e:ap.exit(1,f'Ride export: {e}\n')
