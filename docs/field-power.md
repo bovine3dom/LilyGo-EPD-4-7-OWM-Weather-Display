@@ -3,6 +3,60 @@
 
 For automatic receiver and display naps on a ride, see the [endurance map](endurance.md). The battery test below measures individual loads.
 
+## Measure battery current with USB connected
+
+Use an `H752_ATLAS_PROFILE` build and leave the cable in place.
+The [board schematic, sheet 1](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf)
+shows separate USB data lines and charger input.
+The [BQ25896, sections 9.2.3.1 and 9.2.3.3 and table 6](https://www.ti.com/lit/ds/symlink/bq25896.pdf)
+can put the input in high impedance mode (`EN_HIZ`).
+The battery then supplies the system. The laptop still supplies voltage to the cable.
+Use physical disconnection for connector and power loss tests.
+
+1. Check for USB power, at least 30% charge, and clear fault registers.
+2. Send `m` and wait for the main menu. Keep the frontlight setting constant.
+3. Send one complete command from the table. The badge reports `USBBAT start`.
+4. Wait for `USBBAT restore=1`. Check the next `CHARGE` row for `hiz=0`, `pg=1`, `otg=0` and `fault=00/00`.
+5. Check the input and charge limits before the next test. Send `b` to [read the trace](#read-the-trace).
+
+| Command | Measurement |
+| --- | --- |
+| `!bat1` | 20 seconds on the main menu. Check for `hiz=1` and negative battery current. |
+| `!bat2` | 15 seconds of timed BOOT sleep. Use the menu or the live zoom map. Send `v` after wake to read the last `USBBAT sleep` row. |
+| `!bat3` | The [shared-supply comparison](#compare-the-shared-gps-supply-with-the-older-serial-test). Allow five minutes. |
+
+Send `x` to end an awake test early. A BOOT tap also ends the test.
+The sleep reading uses the gauge before the receiver, panel and charger restart.
+Use rows with `valid=1`. The current is a signed reading at wake.
+The awake test accepts battery intervals only with input isolation and measured discharge.
+USB data activity can add to current draw. Compare against a cable-free reference for each operating state.
+
+The badge saves a recovery record in NVS before it sets `EN_HIZ`.
+It restores the input on completion, cancellation or a failed check.
+The profile build also checks the recovery record at startup and retries a failed restore on each power poll.
+The diagnostic preserves the charge safety timer and the battery switch.
+
+Use firmware `192a7d1` or later for these commands. On 15 December 2026,
+boot `74d541f4` reported `pg=1` and 5 V at the charger input during isolation.
+The menu test gave 91, 92 and 91 mA of discharge. Charging resumed at +324 mA.
+The timer test gave **42 mA** at wake with the SD card installed.
+The earlier cable-free test gave the same reading.
+The timer woke the badge in the same boot. The next settled charger reading was +284 mA.
+The input, charge and voltage limits were 500 mA, 384 mA and 4.192 V.
+
+The same boot completed the full comparison with the frontlight off.
+The panel stayed at frame 61. All three tests restored USB power automatically.
+The charger reported +345 mA after the full comparison. All fault registers were clear.
+
+| Supply test with the SD card installed | On | Off | On again | Mean on minus off |
+| --- | ---: | ---: | ---: | ---: |
+| Cable removed, `1564ab9` | 88.5 mA | 86.5 mA | 89.2 mA | 2.4 mA |
+| Cable connected, `192a7d1` | 89.2 mA | 87.0 mA | 88.5 mA | 1.9 mA |
+
+The phase means agreed to within 1 mA in this pair of tests.
+The cable-connected comparison gave 367.6, 358.0 and 363.8 mW.
+Use repeat runs to assess small changes.
+
 ## Run the overnight test
 
 1. Open **Main menu → Settings → Battery test**. For a full run, start with a well-charged battery. The guard requires at least 30%, 3.50 V and a battery temperature of 5–40 °C throughout. Leave the badge in one place. A window gives the GPS receiver a better chance of a fix.
@@ -251,7 +305,7 @@ Run this test while the badge can stay in one place. The middle phase turns off 
 1. Charge the battery to at least 30%. Choose one frontlight level.
 2. On serial, send uppercase `B`. The badge opens the main menu. Unplug USB within two minutes. Keep the menu open and the light level constant.
 3. Allow about five minutes. The badge runs GPS **on → off → on** for 90 seconds each. It restores normal GPS operation at the end. You can cancel with `x`, by reconnecting USB, by leaving the menu, or by putting the badge to sleep.
-4. Reconnect and export with `b`. The report discards the first 20 seconds of each phase and intervals with panel activity. It needs at least 30 steady seconds in each phase. It prints each phase mean, then `(on₁ + on₂) / 2 − off`. Repeat in the same position. Compare trials with a fix and trials with sky obstructed.
+4. Reconnect and export with `b`. The report discards the first 20 seconds of each phase and intervals with panel activity. It needs at least 30 steady seconds in each phase. It prints the phase means and `(on₁ + on₂) / 2 − off` in mW and mA for each run. Repeat in the same position. Compare trials with a fix and trials with sky obstructed.
 
 The GPS supply bit is read back from the expander. Work counters include submitted paints, completed driver frames, whole-panel clears, base redraws and rendering milliseconds. The trace also records the sampled panel power-good pin. A five-second current sample can miss a short display pulse. Compare repeated operations over a measured interval; use a shunt and a faster meter for individual frames.
 
