@@ -28,7 +28,8 @@ struct ReceiverWindow {
     uint32_t start=0,first=0,last=0,priorEnd=0,rmcAt=0,lists=0;
     uint32_t epochs=0,clean=0,missed=0,incomplete=0,skyLost=0,errors=0,late=0;
     uint32_t gap=0,burst=0,lag=0,streak=0,opportunities=0,availableMs=0;
-    uint32_t naps=0,slept=0,maxOver=0;
+    uint32_t naps=0,slept=0,maxOver=0,retimed=0,stopReason=0;
+    enum Cause {Checksum=1,Timing,Pair,Satellite,Overrun};
     bool seen=false,tracking=false,offered=false,used=false,audit=false,blocked=false;
     void reset(Counts c){
         prev=latest=c;seen=tracking=offered=used=audit=false;streak=lists=0;
@@ -37,24 +38,32 @@ struct ReceiverWindow {
     bool sky()const{return latest.started!=prev.started && latest.started-prev.started==latest.complete-prev.complete &&
                             latest.complete-prev.complete>=lists;}
     bool intact()const{return paired() && sky() && latest.bad==prev.bad;}
-    void fault(){streak=0;if(used || audit)blocked=true;}
+    void fault(Cause reason){
+        streak=0;
+        if(!blocked && (used || audit)){blocked=true;stopReason=reason;}
+    }
     void received(uint32_t now,Counts c){
         // A GGA can span several drains. The first bytes of the new burst
         // belong to the new second even before its checksum arrives.
         if(!seen || now-last>250){first=now;priorEnd=last;}
-        if(c.bad!=latest.bad){errors+=c.bad-latest.bad;fault();}
+        if(c.bad!=latest.bad){errors+=c.bad-latest.bad;fault(Checksum);}
         if(c.gga!=latest.gga){
             bool fresh=now-first<=125 && (!tracking || first!=start);
             uint32_t edge=fresh?first:now;
             if(tracking){
                 ++epochs;gap=edge-start;burst=(fresh?priorEnd:last)-start;lag=paired()?rmcAt-start:0;
                 bool timed=c.tod!=UINT32_MAX && latest.tod!=UINT32_MAX;
-                bool regular=c.gga-latest.gga==1 && gap>=900 && gap<=1100 &&
-                    (!timed || (86400000u+c.tod-latest.tod)%86400000u==1000);
+                bool next=c.gga-latest.gga==1 && (!timed || (86400000u+c.tod-latest.tod)%86400000u==1000);
+                bool regular=next && gap>=900 && gap<=1100;
                 if(!regular)++missed;
                 if(!paired())++incomplete;
                 if(!sky())++skyLost;
-                if(regular && intact() && burst<=400){++streak;++clean;}else fault();
+                if(regular && intact() && burst<=400){++streak;++clean;}
+                else if(timed && next && intact()){
+                    // USB, card or display work can delay the drain of a
+                    // complete burst. Relearn the phase from clean epochs.
+                    streak=0;++retimed;
+                }else fault(!paired()?Pair:!sky()?Satellite:latest.bad!=prev.bad?Checksum:Timing);
                 lists=latest.complete-prev.complete;
             }
             tracking=true;prev=latest;start=edge;rmcAt=start;audit=used;offered=used=false;
@@ -71,7 +80,7 @@ struct ReceiverWindow {
     }
     void woke(uint32_t elapsed,uint32_t over){
         used=true;++naps;slept+=elapsed;if(over>maxOver)maxOver=over;
-        if(over>Guard/2){++late;fault();}
+        if(over>Guard/2){++late;fault(Overrun);}
     }
 };
 }

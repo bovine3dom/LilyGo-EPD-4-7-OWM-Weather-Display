@@ -39,13 +39,24 @@ int main(){
     link();
     Session a;a.w.woke(653,0);assert(!a.w.room(a.t+200));
     a.epoch();assert(a.w.room(a.t+130)==650 && !a.w.blocked);
-    a.w.woke(651,1);a.t+=1000;a.epoch();assert(a.w.blocked && a.w.missed==1 && !a.w.room(a.t+130));
+    a.w.woke(651,1);a.t+=180;a.epoch();assert(a.w.missed==1 && !a.w.room(a.t+130));
+    // A one-second gap in receiver time with a delayed application
+    // drain requires a new phase. An unresolved loss still stops naps.
+    assert(!a.w.blocked && a.w.retimed==1);
+    a.epoch();a.epoch();assert(!a.w.room(a.t+130));
+    a.epoch();assert(a.w.room(a.t+130));
+    a.w.woke(645,0);a.epoch(true,true,2000);
+    assert(a.w.blocked && a.w.stopReason==ReceiverWindow::Timing);
     a.w.reset(a.c);assert(a.w.blocked);
+    Session unknown;unknown.w.woke(645,0);unknown.t+=200;unknown.c.tod=UINT32_MAX;
+    ++unknown.c.gga;unknown.w.received(unknown.t+1000,unknown.c);
+    assert(unknown.w.blocked && unknown.w.stopReason==ReceiverWindow::Timing);
     Session b;b.epoch(false);assert(!b.w.room(b.t+130));b.epoch();assert(b.w.skyLost==1 && b.w.clean==4);
     Session c;c.epoch(true,false);assert(!c.w.room(c.t+140));c.epoch();assert(c.w.incomplete==1);
     Session d;d.w.woke(720,120);assert(d.w.blocked && d.w.late==1);
     Session e;e.w.woke(640,0);++e.c.bad;e.w.received(e.t+990,e.c);assert(e.w.blocked);
     Session f;f.epoch(true,true,2000);assert(!f.w.room(f.t+130) && f.w.missed==1);
     Session lost;lost.w.woke(645,0);lost.epoch(false);lost.epoch();assert(lost.w.blocked);
+    assert(lost.w.stopReason==ReceiverWindow::Satellite && d.w.stopReason==ReceiverWindow::Overrun && e.w.stopReason==ReceiverWindow::Checksum);
     Session g;g.w.reset(g.c);g.epoch();assert(!g.w.room(g.t+150));
 }
