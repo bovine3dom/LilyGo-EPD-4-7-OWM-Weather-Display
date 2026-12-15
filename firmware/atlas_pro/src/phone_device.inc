@@ -134,6 +134,9 @@ void reportOrbits(){
 static uint32_t lastCheck=0,replyAt=0;
 static bool startupSync=false;
 static void aidReceiver(uint32_t now){
+#ifdef H752_ATLAS_PROFILE
+    if(skipStartupAid && now-receiverAid.powered<60000)return;
+#endif
     if(!aid || !gpsClock.known || !rail || lowPower || tripped || testOwns || replay.active() ||
        bench.phase!=badge::Bench::Idle || receiverBusy() || rxProbe.family!=badge::ReceiverProbe::Casic ||
        !rxLink.verified || baud!=badge::ReceiverLink::Fast || now-nmea.lastGood>3000 || Serial1.available())return;

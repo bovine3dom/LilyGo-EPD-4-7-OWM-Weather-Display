@@ -83,6 +83,11 @@ badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badg
 badge::GnssSky sky;badge::ReceiverProbe rxProbe;badge::SkyLog* skyLog=nullptr;uint32_t lastPoll=0;int lastRxQuality=-1;
 badge::ReceiverLink rxLink;badge::ReceiverWindow rxWindow;
 badge::ReceiverAid receiverAid;
+#ifdef H752_ATLAS_PROFILE
+// USB comparison only. Keep the receiver's backup state in both arms.
+static bool skipStartupAid=false;
+static constexpr uint32_t AcquisitionNapSeconds=15;
+#endif
 float lastRadius=0;
 badge::ReceiverWindow::Counts rxCounts(){
     return {nmea.gga,nmea.rmc,nmea.bad,sky.lists,sky.completeLists,nmea.ggaUtcMs};
@@ -225,6 +230,9 @@ bool gpsPower(bool on){
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
+#ifdef H752_ATLAS_PROFILE
+    if(rail!=previous)skipStartupAid=false;
+#endif
     if(rail!=previous){radioTrack.interrupt();sky={};rxProbe.reset();nmea.height={};lastRxQuality=-1;
         rxLink={};rxWindow.reset(rxCounts());baudAt=millis();receiverAid={};receiverAid.powered=baudAt;}
     Serial.printf("GNSS supply requested=%d observed=%d read_ok=%d\n",on,rail,ok && input>=0);
@@ -500,7 +508,7 @@ void peripheralsOn(){
     // The driver counts idle seconds separately from powerOff(). Pair the two manual rail transitions.
     screen.powerOn();screen.setIdleTimeout(5);ui.wake(frame);
 }
-void sleepNow(bool timerTest,bool testNap,bool resultRest){
+void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     if(!ready || esp_sleep_enable_ext0_wakeup(GPIO_NUM_0,0)!=ESP_OK)return;
     badge::phone::radio::stop();rtc::update(millis());ui.load(true);leaveTrial("Test paused for sleep.");stopBench();
     btst::Nap nap;bool full=testNap && trialHead.valid() && !trialHead.closed && trialNext==btst::Steps;
@@ -546,7 +554,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest){
     REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
     delay(25); // present a real USB detach before the peripheral clock stops
     bool watchdog=!battery.valid() || (battery.timer&0x30);
-    if(timerTest || watchdog)esp_sleep_enable_timer_wakeup(timerTest?3000000ULL:20000000ULL);
+    if(timerTest || watchdog)esp_sleep_enable_timer_wakeup(timerTest?std::min(seconds,20u)*1000000ULL:20000000ULL);
     esp_err_t err=ESP_OK;esp_sleep_wakeup_cause_t cause=ESP_SLEEP_WAKEUP_UNDEFINED;
     bool napOk=true;
     while(!wakePressed && digitalRead(0)!=LOW){
@@ -921,6 +929,20 @@ void input(uint32_t now){
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
 #ifdef H752_ATLAS_PROFILE
+        case 'n':case 'N':{
+            if(view!=View::Rail || testOwns || replay.active() || lowPower || tripped || !rail ||
+               bench.phase!=badge::Bench::Idle || badge::phone::radio::active ||
+               h752::supply(battery)!=h752::Supply::Usb || !rxLink.verified || !nmea.measuredGga ||
+               millis()-nmea.lastGood>1500 || receiverBusy()){
+                Serial.println("RXNAP busy");break;
+            }
+            uint32_t before=millis(),utc=nmea.ggaUtcMs;
+            sleepNow(true,false,false,AcquisitionNapSeconds);
+            skipStartupAid=command=='N';
+            Serial.printf("RXNAP aid=%d before=%u utc_ms=%u power_ms=%u resume_ms=%u\n",
+                          !skipStartupAid,before,utc,receiverAid.powered,unsigned(millis()));
+            return;
+        }
         // Exercise the real on-screen request from a connected test bench.
         // Keep the pairing, consent, charge and rolling phone budgets intact.
         case 'Y':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&

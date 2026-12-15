@@ -10,7 +10,7 @@ void trialListen(bool on){
 }
 unsigned trialNext=0;bool testOwns=false,touchPaused=false,panelPaused=false,testNapNext=false,restLater=false,restoreFault=false;
 uint32_t restAt=0,clearBucket=0;const char* trialNote="";int trialState=-1;
-void sleepNow(bool timerTest=false,bool testNap=false,bool resultRest=false);
+void sleepNow(bool timerTest=false,bool testNap=false,bool resultRest=false,uint32_t seconds=3);
 void present(uint32_t now,bool settle=false);
 void changedView();
 unsigned actualLight(){return ecoActive?0:testOwns?btst::Settings[btst::Plan[trialRun.step]].light:light.level;}
