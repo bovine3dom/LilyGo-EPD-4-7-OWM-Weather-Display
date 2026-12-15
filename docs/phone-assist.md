@@ -297,6 +297,26 @@ A second delivery of the same observation left the median unchanged.
 A delayed set of satellite measurements then moved it to 1,113.95 m.
 The same test applied a late satellite count once across two deliveries.
 
+### Indoor overnight check, 14–15 December 2026
+
+The USB log covered 21:57:40 to 06:00:00 UTC. The badge had USB power and the phone ran Assist.
+Exclude the Walensee replay from 22:10:04 to 22:11:40 UTC from receiver results.
+
+- The phone authenticated and replied in 40 of 44 automatic requests. Median authentication time was 2.14 seconds.
+  Each of the four discovery timeouts had a successful next request. The last retry finished at 06:18:53 UTC, after the test.
+- The badge recorded 895.2 seconds of Bluetooth activity (3.1% of elapsed time).
+  All 44 windows ended with the controller off. The log showed zero restarts and zero signal queue losses.
+  Radio time measures activity. A battery test needs a separate energy measurement.
+- The 115,200 baud badge receiver reported zero live fixes and zero checksum errors.
+  In 5,605 of 5,760 signal reports, at most one satellite reached 25 dB-Hz.
+- At 00:39:04 UTC the badge accepted a phone fix with a 107 m radius.
+  At 00:49:06 UTC it accepted a different cached observation with a 122.5 m radius and an age of 603 seconds.
+  Both measurements came from the same short reception period. The other 39 history packets repeated known observations.
+- The phone supplied 113 raw epochs, 96 sky reports and seven navigation subframes.
+  The five complete orbits from the outdoor session expired between 23:57 and 00:08 UTC.
+  One request extended to collect orbits. The new subframes supplied partial sets for three satellites.
+  One epoch had a usable range pair. The stationary test had zero active train paths for a range update.
+
 ### Check a short session
 
 From Rail Sidecar 1.9.2, check the Assist notification for the reason for a short session.
