@@ -13,8 +13,8 @@ struct SignalFrame {
     static bool valid(Request req,const uint8_t* p,unsigned n){
         if(!req.raw || req.kind!=Locate || n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x2b)return false;
         if(*p>=0x2a)return req.history && n==(*p==0x2a?15:18);
-        constexpr uint8_t sizes[]={20,20,20,14,20,8,20,15,20,5};
-        return n==sizes[*p-0x20] && (*p<0x27 || req.orbits);
+        constexpr uint8_t sizes[]={20,20,20,14,20,8,20};
+        return *p<=0x26 && n==sizes[*p-0x20];
     }
 };
 // A cached GPS sample travels separately from the reply clock, even
@@ -73,19 +73,8 @@ struct SignalStream {
     Sky sky;
     uint8_t block[40];
     unsigned part=0,sv=0,remain=0,needed=0;
-    uint32_t lastCollect=0;
-    bool refreshed=false;
-    uint32_t recent=0;
-    bool due(uint32_t now,int64_t utcMs)const{
-        if(refreshed && now-lastCollect<3600000)return false;
-        if(nav.ready(utcMs,3600)<4)return true;
-        auto gps=(utcMs-ridebook::pixel::EpochMs)/1000+18+3600;
-        for(unsigned i=0;i<32;++i)if((recent>>i)&1)
-            if(!nav.channels[i].active.valid(gps/604800,gps%604800))return true;
-        return false;
-    }
-    void begin(){part=remain=needed=recent=0;}
-    enum Event {None,Broadcast,Orbit,Codes,Survey,Extended};
+    void begin(){part=remain=needed=0;}
+    enum Event {None,Broadcast,Orbit,Codes,Survey};
     // Save each complete transport group, including an isolated subframe.
     // The original broadcast survives cache expiry and a change of issue.
     FlightRow broadcast(const SignalFrame& end,uint32_t boot,uint32_t id,Event event)const{
@@ -120,7 +109,7 @@ struct SignalStream {
         case 0x24:{
             if(!remain || !x || x>32){remain=0;break;}
             auto& m=epoch.rows[epoch.n++];
-            m.sv=x;m.txNs=0;recent|=1u<<(x-1);
+            m.sv=x;m.txNs=0;
             for(unsigned i=0;i<7;++i)m.txNs|=int64_t(p[6+i])<<(8*i);
             uint32_t bits=uint32_t(u16(p+13))<<16;
             memcpy(&m.offsetNs,&bits,4);
@@ -142,8 +131,6 @@ struct SignalStream {
                 if(!--needed)return Survey;
             }
             break;
-        case 0x29:
-            refreshed=true;lastCollect=f.at;return Extended;
         }
         return None;
     }

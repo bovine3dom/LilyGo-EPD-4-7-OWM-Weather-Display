@@ -12,7 +12,6 @@ struct Assistance {
     SignalQueue queue;
     SignalStream stream;
     PhoneFusion fusion;
-    Reply early;
     Historical old;
     bool dirty=false,forecastDirty=false;
     unsigned predictedPairs=0;
@@ -25,7 +24,7 @@ struct Assistance {
     eur::CardSkyline terrain;
 #endif
     void begin(){
-        stream.begin();early={};old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=predictedPairs=0;
+        stream.begin();old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=predictedPairs=0;
     }
     void survey(){
         auto& s=stream.sky;++skies;
@@ -67,12 +66,6 @@ struct Assistance {
             auto op=f.bytes[0];
             if(old.take(f))receive(old.fix,millis(),true);
             if(op==0x2a || op==0x2b)continue;
-            if(op==0x27 || op==0x28){
-                f.bytes[0]=op==0x27?0x11:0x13;
-                if(early.take(radio::request,f.bytes,op==0x27?15:20,f.at) && early.complete)
-                    receive(early,millis());
-                continue;
-            }
             auto event=stream.take(f);
             switch(event){
             case SignalStream::Codes:
@@ -88,7 +81,6 @@ struct Assistance {
                     flightAdd(stream.broadcast(f,bootId,radio::request.id,event));
                 break;
             case SignalStream::Survey:survey();break;
-            case SignalStream::Extended:dirty=true;Serial.println("PHONE collecting orbits");break;
             default:break;
             }
         }
@@ -103,7 +95,7 @@ struct Assistance {
             auto same=[&](const Reply& r){return r.complete && r.radius &&
                 (std::llabs(s.e.utcMs-(r.utcMs-r.age))<750 ||
                  std::abs(int32_t(s.e.at-(r.at-r.age)))<750);};
-            if(s.used || same(early) || (final && same(radio::reply)))continue;
+            if(s.used || (final && same(radio::reply)))continue;
             if(!fusion.panel.prepare(s.e,stream.nav))continue;
             s.used=true;++pairs;predictedPairs+=fusion.panel.predictions>0;
             if(!timedPath())continue;
@@ -139,6 +131,37 @@ void reportOrbits(){
         });
 }
 #include "phone_cache_device.inc"
+#ifdef H752_ATLAS_PROFILE
+// Feed the Java transport fixture through the production decoder on USB.
+// High-bit nibbles keep a truncated transfer out of the console command set.
+void testForecast(){
+    if(!gpsClock.known || !allocate())return;
+    ForecastInbox inbox;
+    Request q{Sync,0x10203040,false,false,false,true};
+    uint32_t start=millis();
+    auto readByte=[&](){
+        int v=0;
+        for(int i=0;i<2;++i){
+            while(!Serial.available() && millis()-start<2000)delay(1);
+            int c=Serial.read();
+            if(c<128 || c>143)return -1;
+            v=(v<<4)|(c&15);
+        }
+        return v;
+    };
+    for(unsigned j=0;j<=33;++j){
+        uint8_t bytes[169];int n=readByte();
+        if(n==0){
+            if(inbox.publish(aid->stream.nav.forecast)){aid->forecastDirty=true;saveForecast();}
+            reportOrbits();return;
+        }
+        if(n<5 || n>int(sizeof bytes))return;
+        for(int k=0;k<n;++k){int v=readByte();if(v<0)return;bytes[k]=v;}
+        if(!j && (n!=14 || *bytes!=0x2c || std::llabs(int64_t(u32(bytes+9))-time(nullptr))>60))return;
+        if(!inbox.write(q,bytes,n))return;
+    }
+}
+#endif
 static uint32_t lastCheck=0,replyAt=0;
 static bool startupSync=false;
 static void aidReceiver(uint32_t now){
@@ -228,14 +251,10 @@ void recordReply(const Reply& r,uint32_t now,bool useful,bool historical=false){
     r.delivery(row,req,useful);
     if(historical)row.flags|=3; // Type 19, low bits 3: separate cached observation.
     else if(req.raw){
-        // Flag 32 marks final counters. Flag 128 marks a provisional fix.
-        bool interim=&r==&aid->early;
-        row.flags|=(interim?128:32)|(req.seed?64:0);
-        if(!interim){
-            row.speed=aid->parts;row.planned=aid->stream.nav.ready(r.utcMs);row.predicted=aid->n;
-            row.course=aid->pairs;row.delay=aid->used;row.spread=aid->skies;
-            row.run=aid->shadows;row.station=aid->peakUs;row.date=aid->queue.losses.load();
-        }
+        row.flags|=32;
+        row.speed=aid->parts;row.planned=aid->stream.nav.ready(r.utcMs);row.predicted=aid->n;
+        row.course=aid->pairs;row.delay=aid->used;row.spread=aid->skies;
+        row.run=aid->shadows;row.station=aid->peakUs;row.date=aid->queue.losses.load();
     }
     flightAdd(row);
 }
@@ -314,7 +333,7 @@ void tick(uint32_t now){
         bool complete=radio::done;
         if(complete && !replyAt)replyAt=now;
         uint32_t readAt=radio::requestedAt;
-        if(readAt && radio::request.manual && !complete && !(radio::request.raw && aid->early.complete))state(SearchingGPS);
+        if(readAt && radio::request.manual && !complete)state(SearchingGPS);
         uint32_t budget=radio::request.timeout(now,radio::started,readAt,radio::connected);
         bool expired=now-radio::started>=budget;
         if(!expired && !radio::failed && !radio::gone && (!complete || now-replyAt<800))return;
@@ -327,10 +346,7 @@ void tick(uint32_t now){
         if(kind==Locate)planner.result(ok,millis());
         else if(ok)planner.misses=0;
         const auto& r=radio::reply;
-        bool duplicate=radio::request.raw && aid->early.complete && r.radius &&
-            aid->early.utcMs-aid->early.age==r.utcMs-r.age;
-        if(ok && duplicate)recordReply(r,millis(),false);
-        else if(ok){state(Received);receive(r,millis());}
+        if(ok){state(Received);receive(r,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
     }

@@ -7,7 +7,7 @@
 using namespace badge::phone;
 using namespace ridebook::pixel;
 using Aid=badge::ReceiverAid;
-static constexpr Request q{Locate,0x10203040,false,true,false,false,true,true};
+static constexpr Request q{Locate,0x10203040,false,true,true,true};
 
 static void exercise(const ForecastPage& p){
     const int64_t utc=p.reference;
@@ -63,6 +63,7 @@ static void exercise(const ForecastPage& p){
     for(unsigned t=1200;t<3100;t+=10)injector.tick(nav,t,utc*1000,h,false,out);
     assert(records==e.n && writes==records+1 && !injector.sending());
     injector={};injector.tick(nav,2500,utc*1000,h,true,out);assert(writes==records+1);
+    injector.tick(nav,2550,utc*1000,h,false,out);assert(writes==records+1);
     injector.tick(nav,2600,(utc+7201)*1000,h,false,out);assert(writes==records+1);
     uint8_t init[66];assert(!Aid::initial(init,utc*1000,{}));assert(init[61]==2);
 }

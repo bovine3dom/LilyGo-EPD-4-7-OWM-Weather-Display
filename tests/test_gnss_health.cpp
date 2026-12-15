@@ -109,6 +109,10 @@ static void receiver(){Port p;std::vector<Bytes> all={cas({}),ubx(4,{}),ubx(0x38
     assert(polls(p.probe)==all && p.probe.tried && p.probe.family==ReceiverProbe::Unidentified);
     Bytes nav(44);nav[4]=2;nav[5]=3;nav[6]=4;nav[8]=16;nav[11]=uint8_t(-5);nav[13]=5;
     auto broken=cas(nav);broken.back()^=9;p.input(broken,2);p.input(cas({}),3);assert(!p.probe.cfgReplies);
+    p.input(cas({11,1,0,0},5,1),2);p.input(cas({8,7,0,0},5,1),3);
+    p.input(cas({6,1,0,0},5,1),3);p.input(cas({8,7,0,0},5,0),3);
+    auto& aid=p.probe.assistance;
+    assert(aid.init==1 && aid.records==1 && aid.rejected==1);
     p.input(cas(nav),4);assert(p.probe.family==ReceiverProbe::Casic && p.probe.mask==5 && p.probe.model==2 && p.probe.fixMode==3);
     assert(p.probe.minSv==4 && p.probe.minCn==16 && p.probe.minElev==-5 && p.probe.cfgReplies==1);
     assert(polls(p.probe)==std::vector<Bytes>{cas({})});

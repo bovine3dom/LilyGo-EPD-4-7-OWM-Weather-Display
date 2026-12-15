@@ -6,7 +6,7 @@ using namespace ridebook::pixel;
 using namespace badge::phone;
 static constexpr int week=2300,tow=32000;
 static constexpr int64_t stamp=EpochMs+(week*604800LL+tow-18)*1000;
-static constexpr Request q{Locate,0xabcd1234,false,true,true};
+static constexpr Request q{Locate,0xabcd1234,false,true};
 static void put(uint8_t* p,uint32_t v){
     for(int i=0;i<4;i++)p[i]=v>>(8*i);
 }
@@ -51,14 +51,13 @@ static void persistence(){
     SignalStream s;
     for(unsigned sv:{1,2})for(unsigned j:{1,2,3})send(s,sv,j,87);
     send(s,2,1,88);send(s,3,2,5);
-    s.take(frame(0x29));
     OrbitCache saved;
     saved.save(s,1234+30000,stamp);
     assert(saved.n==8 && saved.size()==280);
-    // Cold boot: fresh tick near zero, both issues and cooldown survive.
+    // Cold boot: fresh tick near zero, both issues survive.
     SignalStream r;
     assert(saved.restore(r,saved.size(),3,stamp+60000));
-    assert(!r.due(3,stamp+60000) && r.nav.ready(stamp)==2);
+    assert(r.nav.ready(stamp)==2);
     auto& ch=r.nav.channels[1];
     assert(ch.issue==88 && ch.activeIssue==87 && ch.freshParts(3)==1);
     assert(ch.active.node==s.nav.channels[1].active.node);
@@ -98,12 +97,10 @@ static void persistence(){
 }
 static void test(){
     persistence();
-    uint8_t b[8];q.bytes(b);assert(b[2]==15 && b[3]==249);
-    Request seed=q;seed.seed=true;seed.bytes(b);
-    assert(b[1]==Sync && b[2]==60 && b[3]==249);
-    assert(q.timeout(11100,0,0,false)==12000 && q.timeout(12000,0,11000,true)==81000);
+    uint8_t b[8];q.bytes(b);assert(b[2]==15 && b[3]==217);
+    assert(q.timeout(11100,0,0,false)==12000 && q.timeout(12000,0,11000,true)==36000);
     auto f=frame(0x20,1);
-    Request enabled=q;enabled.history=true;enabled.orbits=false;enabled.bytes(b);
+    Request enabled=q;enabled.history=true;enabled.bytes(b);
     assert(b[3]==(128|64|24));
     auto header0=frame(0x2a);put(header0.bytes+5,1700000000);put(header0.bytes+11,600000);
     auto body=frame(0x2b);body.bytes[13]=0x20;body.bytes[14]=0x41;
@@ -123,11 +120,10 @@ static void test(){
     assert(!SignalFrame::valid({Locate,q.id+1,false,true},f.bytes,20));
     assert(!SignalFrame::valid({Locate,q.id},f.bytes,20));
     SignalStream s;
-    assert(s.due(1234,stamp));
     // A disconnect after two packets leaves a fragment, not a broadcast.
     s.take(frame(0x20,1));s.take(frame(0x21,1));s.begin();
     assert(s.take(frame(0x22,1))==SignalStream::None);
-    s.take(frame(0x29));assert(!s.due(3601233,stamp) && s.due(3601234,stamp));
+    assert(!SignalFrame::valid(q,frame(0x29).bytes,5));
     auto header=frame(0x25,0);
     assert(s.take(header)==SignalStream::Survey && !s.sky.seen && !s.sky.n);
     header.bytes[5]=6;header.bytes[6]=11;assert(s.take(header)==SignalStream::None);
@@ -152,7 +148,6 @@ static void test(){
     assert(reported==4);
     nav.inspect(1234+7201000,stamp+7201000,[](unsigned,unsigned,unsigned,int){assert(false);});
     assert(nav.ready(stamp)==4 && nav.ready(stamp+7200000)==4 && nav.ready(stamp+7201000)==0);
-    assert(!s.due(3601234,stamp) && s.due(3601234,stamp+3601000));
     auto o=nav.channels[0].active;
     assert(!o.valid(week+1,tow) && diffNs(WeekNs-50)==-50);
     Epoch e;
@@ -193,7 +188,7 @@ int main(int argc,char** argv){
     test();
     if(argc==1)return 0;
     if(!strcmp(argv[1],"history")){
-        Request live=q;live.history=true;live.orbits=false;
+        Request live=q;live.history=true;
         Historical old;
         for(unsigned j=0;j<2;++j){
             SignalFrame f{10000+j*20,{}};int n=getchar();

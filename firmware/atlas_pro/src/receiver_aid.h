@@ -67,9 +67,12 @@ struct ReceiverAid {
     bool sending()const{return next>0 && next<=32;}
     template<class Send> void tick(const Nav& nav,uint32_t now,int64_t utcMs,Hint h,bool fixed,Send send){
         auto utc=utcMs/1000;
-        if(fixed || now-powered<1200 || utc<1577836800 || utc>INT32_MAX){next=0;return;}
+        if(now-powered<1200 || utc<1577836800 || utc>INT32_MAX){next=0;return;}
         auto& page=nav.forecast;
         if(!page.covers(utc)){next=0;return;}
+        // Keep a receiver that already has a solution on its own broadcast
+        // orbits, including a brief loss of lock in the same forecast slot.
+        if(fixed){slot=page.reference;issued=page.start;next=0;return;}
         if(page.reference!=slot || page.start!=issued || (!positioned && h.uncertainty>0 && next>32)){
             uint8_t b[66];positioned=initial(b,utcMs,h);
             slot=page.reference;issued=page.start;next=1;sent=broadcasts=0;

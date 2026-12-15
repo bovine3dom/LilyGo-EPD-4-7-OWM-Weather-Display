@@ -472,6 +472,9 @@ void open();
 void launch(badge::phone::Kind);
 void tripReset(uint32_t);
 void reportOrbits();
+#ifdef H752_ATLAS_PROFILE
+void testForecast();
+#endif
 void button(badge::Target);
 }
 void toggleReplay(uint32_t now);
@@ -922,6 +925,10 @@ void input(uint32_t now){
         case 'y':if(ready && !testOwns)junctionReport(now);break;
         case 's':checkCard(now);break;
 #ifdef H752_ATLAS_PROFILE
+        case 'O':if(ready && view==View::Phone && !testOwns && !replay.active() && !receiverBusy() &&
+                    !badge::phone::radio::active && assist::panel.linked && assist::panel.enabled &&
+                    h752::supply(battery)==h752::Supply::Usb)assist::testForecast();
+            break;
         // Exercise the real on-screen request from a connected test bench.
         // Keep the pairing, consent, charge and rolling phone budgets intact.
         case 'Y':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&

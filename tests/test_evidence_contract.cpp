@@ -119,6 +119,11 @@ static void tuning(){
     float raw=ranges.weight(2);ranges.seconds*=2;
     assert(ranges.weight(2)<raw && raw<ranges.weight(20));
     ranges.power=0;assert(ranges.weight(-1)==0);
+    // Forecast quality belongs to each satellite and epoch.
+    auto good=ranges.forecastSigma(0,1);
+    assert(ranges.forecastSigma(3,1)>good && ranges.forecastSigma(0,5)>good);
+    ranges.forecastScale*=2;assert(ranges.forecastSigma(0,1)>good);
+    ranges.clockDrift=0;assert(ranges.forecastSigma(0,1)==ranges.forecastSigma(0,5));
 }
 static void railIntegral(){
     PositionFactor f(12);

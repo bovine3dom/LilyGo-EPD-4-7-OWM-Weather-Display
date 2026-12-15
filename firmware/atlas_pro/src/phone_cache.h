@@ -14,7 +14,7 @@ struct OrbitCache {
     };
     uint32_t crc=0,tag=Tag;
     int64_t utc=0;
-    uint32_t backoff=Hour,n=0;
+    uint32_t reserved=Hour,n=0; // Former collection timer. Keep the saved format.
     Part parts[32*6];
     static_assert(sizeof(Part)==32);
     size_t size()const{return offsetof(OrbitCache,parts)+n*sizeof(Part);}
@@ -41,9 +41,6 @@ struct OrbitCache {
                 auto at=now-uint32_t(std::max<int64_t>(0,age));
                 stream.nav.receive(r.listed,r.sigma,r.groups,
                     reinterpret_cast<const uint8_t*>(&r)+offsetof(FlightRow,date),at);
-                if(!stream.refreshed || int32_t(at-stream.lastCollect)>0){
-                    stream.refreshed=true;stream.lastCollect=at;
-                }
                 ++recovered;break;
             }
         }
@@ -54,7 +51,6 @@ struct OrbitCache {
     }
     void save(const SignalStream& stream,uint32_t now,int64_t stamp){
         utc=stamp;n=0;
-        backoff=stream.refreshed?std::min(Hour,now-stream.lastCollect):Hour;
         auto gps=(stamp-ridebook::pixel::EpochMs)/1000+18;
         for(unsigned i=0;i<32;++i){
             auto& c=stream.nav.channels[i];unsigned mask=c.freshParts(now);
@@ -76,7 +72,6 @@ struct OrbitCache {
            !PcfClock::valid(utc/1000) || !PcfClock::valid(stamp/1000) || utc>stamp+2000)return false;
         int64_t elapsed=std::max<int64_t>(0,stamp-utc);
         if(elapsed>4*Hour)return true; // Full GPS fit window, including the future half.
-        if(backoff+elapsed<Hour){stream.refreshed=true;stream.lastCollect=now-uint32_t(backoff+elapsed);}
         auto gps=(stamp-ridebook::pixel::EpochMs)/1000+18;
         for(unsigned i=0;i<n;++i){
             auto& r=parts[i];unsigned sub=r.sub&127;
