@@ -38,8 +38,12 @@ void acquisitionBench(){
     // PCAS10,2: cold restart. PCAS10,0: hot restart. Both keep user settings.
     rideEpochs.finish(recordRide);radioTrack.interrupt();batch={};nmea={};sky={};lastRxQuality=-1;
     auto& ack=rxProbe.assistance;ack={};
-    uint32_t start=millis();receiverAid={};receiverAid.powered=start;skipStartupAid=true;
-    Serial.printf("RXSTART mode=%u ms=%u power_ms=%u\n",mode,start,mode==4?baudAt:start);
+    uint32_t start=millis(),power=mode==4?receiverAid.powered:start;
+    // The restart keeps 115200 baud. Give the first new NMEA sentence its
+    // own discovery interval instead of timing it from the previous boot.
+    baudAt=start;rxLink.changed();rxWindow.reset(rxCounts());
+    receiverAid={};receiverAid.powered=start;skipStartupAid=true;
+    Serial.printf("RXSTART mode=%u ms=%u power_ms=%u\n",mode,start,power);
     Serial1.print(mode==4?"$PCAS10,0*1C\r\n":"$PCAS10,2*1E\r\n");Serial1.flush(true);
     if(mode==4 || mode==1)return;
     auto pump=[](unsigned wait){
