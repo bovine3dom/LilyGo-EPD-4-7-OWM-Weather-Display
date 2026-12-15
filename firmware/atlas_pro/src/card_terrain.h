@@ -163,6 +163,7 @@ public:
 #ifdef H752_ATLAS_PROFILE
     bool profileExtras=true;
     const CardTracks& profileTracks()const{return current.rails;}
+    bool profileClosed()const{return !bus && !preparing && raw==0xff && proxy==0xff;}
     void profileClock(unsigned hz){if(!bus){readHz=hz;tried=false;}}
     // Use the atlas' sector-limited read-only drive. The log writer stays unmounted.
     template<class Read> bool profileRide(uint32_t folder,uint32_t segment,Read read){

@@ -57,6 +57,7 @@ def run(tmp,edition=None):
     test('offline-log','test_ride_flight.cpp',[])
     test('sd-layout','test_card_layout.cpp',[])
     test('sd-sleep','test_sd_sleep.cpp',[])
+    test('sd-park','test_sd_park.cpp',[])
     test('usb-command','test_usb_command.cpp',[])
     test('usb-battery','test_usb_battery.cpp',[])
     power=tmp/'sd-power.ride'

@@ -29,13 +29,16 @@ void check(const h752::Sample& s,uint32_t now){
         Serial.println("USBBAT stopped by gauge check");cancel();
     }
 }
+unsigned variant=0;
+int expectedRail=0;
 struct SleepReading {
     bool taken=false,valid=false;
     uint32_t elapsed=0;
     int ma=0,mv=0,pins=0,input=0;
+    unsigned step=0;
     void report()const{
-        if(taken)Serial.printf("USBBAT sleep valid=%u ms=%u mA=%d mV=%d pins=%x input=%d\n",
-                               unsigned(valid),elapsed,ma,mv,unsigned(pins),input);
+        if(taken)Serial.printf("USBBAT sleep valid=%u ms=%u mA=%d mV=%d pins=%x input=%d step=%u\n",
+                               unsigned(valid),elapsed,ma,mv,unsigned(pins),input,step);
     }
 } reading;
 void wake(bool timer,int pins){
@@ -44,12 +47,12 @@ void wake(bool timer,int pins){
     // result for a later USB query if the host misses the wake message.
     auto sample=h752::sample();
     auto elapsed=uint32_t(millis()-window.started);
-    bool ok=timer && pins>=0 && !(pins&1) && !window.expired(millis()) && window.measuring(sample,tripped);
-    reading={true,ok,elapsed,int16_t(sample.ma),sample.mv,pins,sample.input};
+    bool ok=timer && pins>=0 && (pins&1)==expectedRail && !window.expired(millis()) && window.measuring(sample,tripped);
+    reading={true,ok,elapsed,int16_t(sample.ma),sample.mv,pins,sample.input,variant};
     h752::policy(sample,tripped);
     restore();reading.report();
 }
-void start(unsigned mode){
+void start(unsigned mode,unsigned step=0){
     if(!ready || !trace || window.ticket || testOwns || tripped || lowPower || ecoActive || replay.active() ||
        !rail || receiverBusy() || badge::phone::radio::active || ui.occupied() || sdSleep.armed ||
        bench.phase!=badge::Bench::Idle || (view!=View::Menu && !(mode==Window::Sleep && view==View::Rail))){
@@ -62,8 +65,9 @@ void start(unsigned mode){
     }
     Serial.printf("USBBAT start mode=%u ms=%u\n",mode,window.started);
     if(mode==Window::Sleep){
-        reading={};
-        sleepNow(true,false,false,15);
+        reading={};variant=step;expectedRail=0;
+        sleepNow(true,false,false,step?12:15);
+        variant=0;
         restore(); // BOOT setup or timer failure before the wake handler
     }else{
         bench.arm(millis());

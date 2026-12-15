@@ -453,6 +453,7 @@ void stopBench();
 #ifdef H752_ATLAS_PROFILE
 badge::card::SleepProbe sdSleep;
 #include "usb_battery_device.inc"
+#include "sd_park_device.inc"
 bool sdSleepSafe(const h752::Sample& s){
     return trialSafe(s) && !rail && !(h752::readReg(h752::Expander,0)&1) &&
            rideMedia.synced && !rideMedia.pending && !rideMedia.errors;
@@ -517,7 +518,21 @@ void changedView(){
 }
 void peripheralsOff(){
     flightCardTick(millis(),!testOwns && rail && !lowPower && !tripped && bench.phase==badge::Bench::Idle,true);
-    gpsPower(false);releaseRadioPins();
+#ifdef H752_ATLAS_PROFILE
+    if(usbTest::variant){
+        auto step=usbTest::variant;
+        int pins=h752::readReg(h752::Expander,0);
+        bool safe=sdTerrain.profileClosed() && rideMedia.synced && !rideMedia.pending && !rideMedia.errors &&
+                  rail && pins>=0 && (pins&1);
+        bool ok=sdPark::prepare(step,safe);
+        bool keep=ok && sdPark::keepPower(step);
+        if(!keep)gpsPower(false);
+        releaseRadioPins();
+        if(ok)sdPark::pins(step);
+        usbTest::expectedRail=ok?int(keep):-1;
+    }else
+#endif
+    {gpsPower(false);releaseRadioPins();}
     screen.setIdleTimeout(0);screen.powerOff();touch.sleep();
     analogWrite(11,0);ledcDetachPin(11);pinMode(11,OUTPUT);digitalWrite(11,LOW);
 }
@@ -624,6 +639,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     int napCurrent=h752::readReg(h752::Gauge,12,2),napPins=h752::readReg(h752::Expander,0,2);
 #ifdef H752_ATLAS_PROFILE
     usbTest::wake(err==ESP_OK && cause==ESP_SLEEP_WAKEUP_TIMER,napPins);
+    if(usbTest::variant)sdPark::report(usbTest::variant);
 #endif
     peripheralsOn();rtc::wake();
     uint32_t now=millis();uint64_t gap=(esp_timer_get_time()-start)/1000;trip.wake(now,gap);
@@ -939,6 +955,7 @@ void input(uint32_t now){
     auto request=usb.poll(Serial,now);
     int command=request.key;
 #ifdef H752_ATLAS_PROFILE
+    if(command==badge::UsbCommand::CardSleep){usbTest::start(badge::UsbBattery::Sleep,request.value);return;}
     if(command==badge::UsbCommand::Battery){usbTest::start(request.value);return;}
     if(usbTest::window.ticket && command!='v' && command!='?' && command!='x')return;
 #endif
