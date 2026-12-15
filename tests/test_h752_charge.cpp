@@ -26,7 +26,12 @@ int main(){
     assert(Wire.charger[3]==0x10 && Wire.charger[0]==8);
     assert(Wire.charger[4]==6 && Wire.charger[6]==0x5a && Wire.charger[7]==0x8d);
     Wire.charger[3]=0;expect(trip,"input-or-power-path");assert(Wire.charger[3]==0);
-    plugged();expect(trip,"usb-limits");assert(Wire.charger[3]==0x10);
+    plugged();
+    for(unsigned flags:{0x4020,0x4068,0x4128,0x4428,0x4828}){
+        word(10,flags);expect(trip,"battery-guard");assert(Wire.charger[3]==0);
+    }
+    assert(!gaugeAllowsCharge(-1));
+    word(10,0x4028);expect(trip,"usb-limits");assert(Wire.charger[3]==0x10);
 
     // Keep an existing smaller input/charge limit and the external ILIM pin.
     Wire.charger[0]=0x43;Wire.charger[4]=3;Wire.charger[6]=0x32;

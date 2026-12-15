@@ -75,6 +75,11 @@ inline void print(const char* tag,const Sample& s) {
         s.mv,s.soc,int(int16_t(s.ma)),int(int16_t(s.avg)),s.temp,s.battery,50*(s.ichg&127),(s.batadc>>7)&1,s.dpm,
         100+50*(s.input&63),(s.input>>6)&1,64*(s.rate&127),3840+16*(s.target>>2),s.timer);
 }
+// BQ27220 BatteryStatus (TRM 2.7): present, with OTC, OTD, CHGINH and TCA clear.
+// CHGINH can stay set after the temperature returns inside the start limits.
+inline bool gaugeAllowsCharge(int flags){
+    return flags>=0 && (flags&8) && !(flags&0x0d40);
+}
 inline const char* policy(const Sample& s,bool& safetyTrip) {
     if(!s.valid()) return "read-error";
     if((s.latched|s.fault)&0x38) safetyTrip=true; // retain evidence of a charge or battery fault
@@ -88,7 +93,7 @@ inline const char* policy(const Sample& s,bool& safetyTrip) {
     if(s.ma<0 || s.mv<0 || s.temp<0 || s.battery<0)return "gauge-read-error";
     if(safetyTrip || ((s.latched|s.fault)&0x7f))return "hardware-fault";
     if(!(s.status&4) || !(s.vbus&128) || (s.status>>5)==7 || (s.input&128) || (s.batfet&32))return "input-or-power-path";
-    if(!(s.battery&8) || (s.battery&0x0c40) || s.mv<3000 || s.mv>=4192 || s.temp<2782 || s.temp>3132)return "battery-guard";
+    if(!gaugeAllowsCharge(s.battery) || s.mv<3000 || s.mv>=4192 || s.temp<2782 || s.temp>3132)return "battery-guard";
     if(((s.status>>3)&3)==3 || !(s.rate&127))return "complete-or-zero-current";
     // Cap legacy settings. Keep any lower hardware/source limit. Preserve TS,
     // precharge, termination, the safety timer, watchdog settings and BATFET.

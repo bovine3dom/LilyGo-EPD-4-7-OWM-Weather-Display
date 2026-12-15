@@ -63,7 +63,7 @@ struct UsbBattery {
         // system power with charging inhibited while the gauge requests it.
         // The ordinary sink policy owns any subsequent enable.
         int flags=h752::readReg(h752::Gauge,10,2);
-        if((flags<0 || (flags&0xd40)) && !h752::updateReg(h752::Charger,3,0x10,0))return false;
+        if(!h752::gaugeAllowsCharge(flags) && !h752::updateReg(h752::Charger,3,0x10,0))return false;
         if(!h752::updateReg(h752::Charger,0,0xbf,std::min(input&63,ticket-Cookie)))return false;
         if(input&HiZ)wait();
         input=h752::readReg(h752::Charger,0);
