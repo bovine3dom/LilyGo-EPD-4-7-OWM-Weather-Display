@@ -96,6 +96,42 @@ Check `irregular`, `pairs_lost`, `sky_lost`, `errors`, `late` and `blocked`.
 A reception error around a nap or a wake over 110 ms late suspends acquisition naps until restart.
 Ordinary receiver-off naps remain available.
 
+## Window and walking test, 15 December 2026
+
+Firmware `02138cb` ran Endurance for 5,617.8 seconds on battery. The frontlight stayed off.
+The first hour was indoors. The final half hour included two walks and a shop visit.
+The type 12 start and end records give the capacity change.
+The USB battery trace and the [SD counters](offline-flight.md#read-counters-with-usb) give the intervals below.
+
+| Measurement | Result |
+| --- | ---: |
+| Capacity | 1,499 to 1,411 mAh |
+| Mean current from capacity change | 56.4 mA |
+| Timer sleep | 4,036 s (71.8%), 87 naps |
+| GPS supply on | 1,507 s (26.8%) |
+| CPU sleep during acquisition | 0.503 s |
+| Map submissions | 10 in 3.44 s of application work |
+| Current at 77 quiet wakes | 41–43 mA, mean 41.8 mA |
+| 56 intervals over 10 s with GPS off at both polls | 35 mAh in 3,098 s (40.7 mA) |
+
+The two quiet measurements agree to about 1 mA. The 72-hour target requires 19.8 mA over the whole trip.
+At the measured duty cycle, 95% of the starting charge gives about 25 hours.
+Compare BOOT sleep with the same card present and absent. Keep the firmware, battery range and sleep duration fixed.
+Also check the acquisition nap guard. The final receiver report had `blocked=1` and zero late wakes.
+
+The badge got local measurements in five of 25 searches. All five came on the return walk.
+The first took 114 seconds. Four short breaks of about 12 seconds separated the successful windows.
+The next four searches took about 47, 43, 65 and 59 seconds each.
+Use these costs to check the minimum off interval after a slow acquisition.
+
+The phone spent 107.1 seconds in eight badge-requested GPS searches over 95.2 minutes.
+All eight replies arrived. The estimator received four fresh positions and one distinct older position.
+It received both outdoor positions. The shop request returned zero signals.
+The range calculation matched satellites to orbits in 23 of 24 code epochs.
+Fourteen matches came from two indoor searches without a phone fix.
+The walk had no timed rail path. The estimator applied zero range updates to a train.
+Use a trip with a known service to measure their effect on position.
+
 ## Indoor timetable test, 14 December 2026
 
 The rider selected a Glasgow–Edinburgh service while the badge stayed indoors. The battery trace covered the end of Endurance and the return to USB.
