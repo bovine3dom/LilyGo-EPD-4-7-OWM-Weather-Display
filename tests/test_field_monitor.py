@@ -10,7 +10,7 @@ from get_power_trace import get
 from trial_report import parse, deltas, render
 from contextlib import redirect_stdout
 from io import StringIO
-from power_report import Row, battery_runs, last_trace, report
+from power_report import Row, battery_runs, last_trace, report, wake_samples
 
 PID = 223
 def listeners(port=4000, other=False):
@@ -57,6 +57,17 @@ class Power(unittest.TestCase):
         self.assertEqual(report([self.sample(0),self.sample(15000)])[0],{})
         a,b=self.sample(0)._replace(event=1), self.sample(900000)._replace(event=2,remaining=797)
         self.assertEqual(report([a,b])[3],[(900,12)])
+    def test_single_step_sleep(self):
+        a = self.sample(0xffffffff - 999)._replace(event=1, remaining=1499)
+        b = self.sample(1075294, amps=-5)._replace(event=2, remaining=1498)
+        self.assertEqual(report([a, b])[3], [])
+        self.assertEqual(list(wake_samples([a, b])), [
+            "Wake after 1076.3 s: gauge drop 1 mAh, current -5 mA, rolling average -5 mA."])
+        self.assertEqual(list(wake_samples([a, b._replace(usb=1)])), [])
+        self.assertEqual(list(wake_samples([a, b._replace(usb=-1)])), [])
+        self.assertEqual(list(wake_samples([a, b._replace(ma=-32768, avg=-32768, remaining=-1)])), [])
+        self.assertEqual(list(wake_samples([a, self.sample(0), b])), [])
+
     def test_endurance_returns_to_live_map(self):
         def point(t, **changes):
             return self.sample(t & 0xffffffff, 0)._replace(**changes)

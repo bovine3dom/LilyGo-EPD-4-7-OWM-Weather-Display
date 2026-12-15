@@ -190,6 +190,6 @@ BOOT turns off the frontlight, touch, GNSS and panel supply. Light sleep retains
 
 In the same ride, a battery-only BOOT sleep lasted **11 min 27 s**. The gauge reported **1,359 mAh** at both ends and **4 mA** discharge at the wake sample. A longer sleep is necessary to measure the average from the change in capacity.
 
-The trace takes a sample at each sleep boundary. Use a battery-only sleep of at least ten minutes for a capacity comparison. With at least two mAh of measured change, the report also gives an approximate average sleep current. Keep USB unplugged for the entire interval. Use a battery-side meter for low sleep currents. The charger safety policy and normal GPS duty cycle remain in effect.
+The trace takes a sample at each sleep boundary. For a battery-only pair, the report shows signed current and the rolling average at wake. A negative value means discharge. Use a battery-only sleep of at least ten minutes for a capacity comparison. With at least two mAh of measured change, the report also gives an approximate average sleep current. Keep USB unplugged for the entire interval. Use a battery-side meter for low sleep currents. The charger safety policy and normal GPS duty cycle remain in effect.
 
 On the H752-01, a BOOT wake kept the same boot ID after **20.5 s** of sleep. At **21.95 s** after the last fix, the estimated position on the Mittelland fast line was **677 m** ahead at **30.8 m/s**. Five seconds later it was **831 m** ahead with zero new receiver fixes. This checks motion and wake; measure power separately.

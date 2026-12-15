@@ -43,6 +43,24 @@ def battery_runs(rows):
             powered += row.gps == 1
 
 
+def wake_samples(rows):
+    """Show direct gauge readings even when sleep used less than two gauge steps."""
+    for a, b in zip(rows, rows[1:]):
+        if (a.event, b.event, a.usb, b.usb) != (1, 2, 0, 0):
+            continue
+        seconds = ((b.ms - a.ms) & 0xffffffff) / 1000
+        if not seconds:
+            continue
+        readings = []
+        if min(a.remaining, b.remaining) >= 0:
+            readings.append(f"gauge drop {a.remaining - b.remaining} mAh")
+        for label, ma in (("current", b.ma), ("rolling average", b.avg)):
+            if ma != -32768:
+                readings.append(f"{label} {ma:+d} mA")
+        if readings:
+            yield f"Wake after {seconds:.1f} s: " + ", ".join(readings) + "."
+
+
 def last_trace(lines):
     last = pending = None
     for line in lines:
@@ -150,6 +168,8 @@ def main():
         if min(g.seconds for g in all_three) >= 30:
             a, b, c = [g.mean() for g in all_three]
             print(f"GPS + radio supply A/B/A at light {k}: {a:.1f} / {b:.1f} / {c:.1f} mW; estimated increment {(a+c)/2-b:.1f} mW.")
+    for line in wake_samples(rows):
+        print(line)
     for seconds, ma in sleeps:
         print(f"Sleep window {seconds:.0f} s: about {ma:.1f} mA if on battery throughout (capacity difference).")
     print("Skipped intervals:", dict(skipped))
