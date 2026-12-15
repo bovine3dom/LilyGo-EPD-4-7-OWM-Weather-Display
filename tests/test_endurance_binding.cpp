@@ -20,7 +20,15 @@ int esp_sleep_enable_timer_wakeup(uint64_t us){if(reject)return ESP_FAIL;timerMs
 void esp_sleep_disable_wakeup_source(int s){if(s==ESP_SLEEP_WAKEUP_TIMER)timerMs=0;else ext=false;}
 int esp_sleep_get_wakeup_cause(){return cause;}void rtc_gpio_pullup_en(int){}void rtc_gpio_pulldown_dis(int){}void rtc_gpio_deinit(int){}
 bool rxLow=false;
-int digitalRead(int pin){return pin==44?!rxLow:!down;}void digitalWrite(int,int){}void pinMode(int,int){}void analogWrite(int,int duty){pwm=duty;}void ledcDetachPin(int){}
+int digitalRead(int pin){return pin==44?!rxLow:!down;}
+int modes[49]{},levels[49]{};
+void digitalWrite(int pin,int value){
+    assert(pin!=21);
+    if(pin==13 || pin==14)assert(modes[12]==OUTPUT && levels[12]==HIGH && value==LOW);
+    levels[pin]=value;
+}
+void pinMode(int pin,int mode){assert(pin!=21 || mode==INPUT);modes[pin]=mode;}
+void analogWrite(int,int duty){pwm=duty;}void ledcDetachPin(int){}
 enum class View {Terrain,Endurance};View view=View::Endurance;
 bool ecoActive=false,hasFix=true,rail=true,tripped=false,lowPower=false,testOwns=false,redraw=false,retryPage=false,manualClear=false,refreshDue=false,splash=false,busy=false;
 int baud=9600;uint32_t baudAt=0;bool receiverBusy(){return busy;}
@@ -30,7 +38,10 @@ namespace badge_eco::phone::radio {bool active=false;}
 bool pinsReleased=false;
 namespace btst {struct Peripherals{
     static void deselect(){pinsReleased=false;}
-    static void releasePins(){assert(!rail);pinsReleased=true;}
+    static void releasePins(){
+        assert(!rail);pinsReleased=true;
+        pinMode(12,INPUT_PULLUP);for(auto p:{13,14,21})pinMode(p,INPUT);
+    }
 };}
 namespace badge_eco {using ::badge::ReceiverLink;using ::badge::ReceiverProbe;}
 ::badge::ReceiverAid receiverAid;
@@ -43,7 +54,8 @@ struct {bool parked=false,touch=true;bool occupied(){return false;}bool waiting(
     bool tryNap(){assert(!parked);return parked=true;}void resumeNap(){assert(parked);parked=false;}bool clearIdle(){return true;}} ui;
 struct {bool asleep=false;void begin(){asleep=false;}void sleep(){asleep=true;}} touch;
 struct {int duty(){return 50;}} light;struct {int count=0;void begin(bool,uint32_t){++count;}} boot;
-struct {bool active(){return false;}} replay;struct {bool room(unsigned=1){return true;}} rideMedia;
+struct {bool active(){return false;}} replay;struct {unsigned synced=1,pending=0,errors=0;bool room(unsigned=1){return true;}} rideMedia;
+struct {bool idle=true;bool closed()const{return idle;}} sdTerrain;
 struct {int fault=0,soc=90,mv=3860,timer=0,ma=uint16_t(-7);} battery;
 namespace h752 {enum class Supply {Battery,Usb,Unknown};Supply src=Supply::Battery;Supply supply(decltype(battery)&){return src;}
 constexpr int Gauge=2;int readReg(int,int,int){return 1400;}}
@@ -96,6 +108,8 @@ int main(){
     ecoPolicy.observe(ticks,10,4,0,false);lastPower=ticks;
     assert(enduranceCycle(ticks) && ecoActive && naps==1 && !rail && onCalls==0 && flushed==1 && finishes==1 && trip.inGap && card.gaps==1);
     assert(!ext && !timerMs && !screen.on && !pwm && shows==1);
+    assert(modes[12]==OUTPUT && levels[12]==HIGH && modes[21]==INPUT);
+    assert(modes[13]==OUTPUT && modes[14]==OUTPUT && !levels[13] && !levels[14]);
     badge_eco::phone::radio::active=true;
     lastPower=ticks;enduranceCycle(ticks);assert(naps==1);
     badge_eco::phone::radio::active=false;
@@ -105,6 +119,7 @@ int main(){
     assert(ecoSession.rebuild && !redraw && ecoParked);
     hit=true;lastPower=ticks;assert(enduranceCycle(ticks));
     assert(view==View::Terrain && !ecoActive && rail && Serial1.on && ui.touch && !touch.asleep && !ui.parked && pwm==50 && !ext && !timerMs && boot.count==1);
+    assert(modes[13]==INPUT && modes[14]==INPUT);
     assert(logRows.front().flags==1 && logRows.back().flags==5 && logRows.back().station==3 && logRows.back().x>0);
     const auto totals=logRows[logRows.size()-2];
     assert(totals.kind==21 && totals.ms==logRows.back().ms && totals.x==2 && totals.y==14 && totals.chain==7 && totals.prior==7);
@@ -184,6 +199,12 @@ int main(){
         else step(90000,cancel==1);
         assert(bench.phase==(cancel?B::Idle:B::On2) && Serial1.on && rail && !pinsReleased);
         step(90000);assert(bench.phase==B::Idle);
+    }
+    for(unsigned i=0;i<4;i++){
+        sdTerrain.idle=i!=0;rideMedia.synced=i!=1;rideMedia.pending=i==2;rideMedia.errors=i==3;
+        bench.arm(ticks);step(1);step(90000);
+        assert(!rail && pinsReleased && modes[12]==INPUT_PULLUP && modes[13]==INPUT && modes[14]==INPUT);
+        stopBench();assert(rail && !pinsReleased);
     }
     failOff=true;bench.arm(ticks);step(1);step(90000);
     assert(bench.phase==B::Idle && Serial1.on && rail && !pinsReleased);

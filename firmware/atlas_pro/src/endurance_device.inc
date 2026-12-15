@@ -55,7 +55,7 @@ bool ecoReceiver(bool on){
     ecoSession.retainedFix=rail && rxLink.verified && rxProbe.family==badge::ReceiverProbe::Casic &&
         baud==badge::ReceiverLink::Fast && nmea.measuredGga && nmea.used>=4 && now-nmea.lastGood<1500;
     if(rail){if(!gpsPower(false))return false;ecoRadioMs+=now-ecoRadioAt;}
-    releaseRadioPins();ecoPortOff=true;nmea={};batch={};fixTicks={};
+    parkRadioPins();ecoPortOff=true;nmea={};batch={};fixTicks={};
     if(cardRide)cardRide->gap();
     if(trip.started && !trip.inGap)trip.pause(now); // no measured motion, dwell or blackout while the rail is off
     return true;

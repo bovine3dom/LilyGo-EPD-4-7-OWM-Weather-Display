@@ -522,12 +522,12 @@ void peripheralsOff(){
     if(usbTest::variant){
         auto step=usbTest::variant;
         int pins=h752::readReg(h752::Expander,0);
-        bool safe=sdTerrain.profileClosed() && rideMedia.synced && !rideMedia.pending && !rideMedia.errors &&
-                  rail && pins>=0 && (pins&1);
+        bool safe=canParkCard() && rail && pins>=0 && (pins&1);
         usbTest::expectedRail=sdPark::park(step,safe);
-    }else
+    }else if(sdSleep.armed){gpsPower(false);releaseRadioPins();}
+    else
 #endif
-    {gpsPower(false);releaseRadioPins();}
+    {if(gpsPower(false))parkRadioPins();else releaseRadioPins();}
     screen.setIdleTimeout(0);screen.powerOff();touch.sleep();
     analogWrite(11,0);ledcDetachPin(11);pinMode(11,OUTPUT);digitalWrite(11,LOW);
 }
