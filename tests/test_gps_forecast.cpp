@@ -66,6 +66,16 @@ static void exercise(const ForecastPage& p){
     injector.tick(nav,2550,utc*1000,h,false,out);assert(writes==records+1);
     injector.tick(nav,2600,(utc+7201)*1000,h,false,out);assert(writes==records+1);
     uint8_t init[66];assert(!Aid::initial(init,utc*1000,{}));assert(init[61]==2);
+    injector={};
+    unsigned hints=0,withPosition=0,ephemerides=0;
+    auto count=[&](const uint8_t* d,unsigned n){
+        if(n==66){++hints;withPosition+=d[61]&1;}
+        else{assert(n==82);++ephemerides;}
+    };
+    for(unsigned t=1200;t<3100;t+=10)injector.tick(nav,t,utc*1000,{},false,count);
+    assert(hints==1 && withPosition==0 && ephemerides==e.n);
+    for(unsigned t=3100;t<5000;t+=10)injector.tick(nav,t,utc*1000,h,false,count);
+    assert(hints==2 && withPosition==1 && ephemerides==e.n && !injector.sending());
 }
 int main(){
     uint8_t request[8];q.bytes(request);assert(request[3]==(128|64|23) && request[2]==15);

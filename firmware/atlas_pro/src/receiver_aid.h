@@ -84,10 +84,17 @@ struct ReceiverAid {
         // Keep a receiver that already has a solution on its own broadcast
         // orbits, including a brief loss of lock in the same forecast slot.
         if(fixed){slot=page.reference;issued=page.start;next=0;return;}
-        if(page.reference!=slot || page.start!=issued || (!positioned && h.uncertainty>0 && next>32)){
+        if(page.reference!=slot || page.start!=issued){
             uint8_t b[66];positioned=initial(b,utcMs,h);
             slot=page.reference;issued=page.start;next=1;sent=broadcasts=0;
             send(b,sizeof b);last=now;return;
+        }
+        // A position can follow a clock-only startup. The receiver already
+        // has this slot, so update just AID-INI after the last paced record.
+        if(!positioned && next>32 && h.uncertainty>0 && now-last>=25){
+            uint8_t b[66];
+            if(initial(b,utcMs,h)){positioned=true;send(b,sizeof b);last=now;}
+            return;
         }
         if(!sending() || now-last<25)return;
         int64_t gps=utc-Frame::Origin;
