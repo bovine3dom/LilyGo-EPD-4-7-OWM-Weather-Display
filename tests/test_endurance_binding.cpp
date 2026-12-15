@@ -55,7 +55,7 @@ struct {enum {Open=1,Bore=2};struct Span {float lo=0,hi=1000000;unsigned kind=1;
 struct FakeRide {unsigned gaps=0;void gap(){++gaps;}} card,*cardRide=&card;
 bool cardEndurance(::badge::eco::Scene&,::badge::eco::Policy&,uint32_t){return false;}
 struct {struct S{int systems=1,over25=3,signal=5,listed=5,quality=1;};S sample(uint32_t){return {};}} sky;
-namespace badge_eco {namespace eco=::badge::eco;struct Bench{enum Phase{Idle,Test};};int64_t clockUs(){return 1797033600000000LL+ticks*1000LL;}}
+namespace badge_eco {namespace eco=::badge::eco;struct Bench{enum Phase{Idle,Test};};}
 struct {badge_eco::Bench::Phase phase=badge_eco::Bench::Idle;} bench;
 ::badge::eco::Policy ecoPolicy;unsigned flushed=0,finishes=0,onCalls=0,shows=0;
 bool gpsPower(bool on){rail=on;onCalls+=on;return true;}struct {} nmea,batch,fixTicks;
@@ -86,7 +86,9 @@ int main(){
     badge_eco::phone::radio::active=true;
     lastPower=ticks;enduranceCycle(ticks);assert(naps==1);
     badge_eco::phone::radio::active=false;
-    lastPower=ticks;assert(enduranceCycle(ticks) && shows==2 && naps==2 && onCalls==0); // motion-only wake
+    redraw=true; // a refreshed rail graph on a power check
+    lastPower=ticks;assert(enduranceCycle(ticks) && shows==1 && naps==2 && onCalls==0);
+    assert(ecoSession.rebuild && !redraw && ecoParked);
     hit=true;lastPower=ticks;assert(enduranceCycle(ticks));
     assert(view==View::Terrain && !ecoActive && rail && Serial1.on && ui.touch && !touch.asleep && !ui.parked && pwm==50 && !ext && !timerMs && boot.count==1);
     assert(logRows.front().flags==1 && logRows.back().flags==5 && logRows.back().station==3 && logRows.back().x>0);

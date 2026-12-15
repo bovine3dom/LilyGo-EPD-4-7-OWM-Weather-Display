@@ -1548,7 +1548,7 @@ void setup(){
 }
 void loop(){uint32_t now=millis();if(ready){
         input(now);
-        if(retryPage && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
+        if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
         if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
     }
     if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){rtc::update(millis());gnssReport(now);if(sleepCount)powerReport();}}

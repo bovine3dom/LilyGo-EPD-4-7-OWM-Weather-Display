@@ -10,7 +10,7 @@ struct EcoSession {
     int lastError=0,lastWake=-1;
     uint32_t poweredSleep=0,snapshots=0,paintMs=0,quietSamples=0;
     int32_t quietSum=0,quietMin=INT32_MAX,quietMax=0;
-    bool quiet=false;
+    bool quiet=false,rebuild=false;
     void sample(){
         if(!quiet)return;
         quiet=false;
@@ -77,18 +77,15 @@ void enduranceStop(const char* reason){
     touch.begin();ui.touchEnabled(true);analogWrite(11,light.duty());redraw=true;
 }
 eco::Scene ecoScene(uint32_t now){
-    eco::Scene s;auto e=positionAt(now);auto& f=e.train.point;s.x=e.pose.p.x;s.y=e.pose.p.y;s.mpp=displayed.scale;
+    eco::Scene s;auto e=positionAt(now);auto& f=e.train.point;s.mpp=displayed.scale;
     s.visible=e.visible();s.station=seat.atStation() || (trip.place.id && !trip.inGap && now-trip.lastAt<=3500) || (anchor.station && now-anchor.at<60000);s.line=regions.active();auto train=trip.displayTrain();s.run=train.run;s.date=train.date;
     int measured=hasFix?measuredSpeed.kmh(now):-1;
     s.mps=e.visible() && (e.speedKnown || measured>=0 || f.ok)?std::max(0.f,e.pose.v):0;
-    s.speedKind=measured>=0?1:e.visible() && e.speedKnown?2:0;s.kmh=measured>=0?measured:s.speedKind==2?int(lroundf(s.mps*3.6f)):-1;
-    if(measured>=0)s.speedIn=eco::left(3001,now-measuredSpeed.at);
     s.model=f.ok && !e.train.pastEnd;if(s.model){
         s.call=f.next;s.platform=f.platform;s.chain=f.chain;s.dir=f.dir;s.sigma=e.train.positionSpread;s.speedSigma=e.train.speedSpread;
         if(!cardEndurance(s,ecoPolicy,now))
             eco::route(s,now,!seat.independent(),portals,railFusion,timetable,trip,anchor);
     }
-    if(gpsClock.known){int64_t us=badge::clockUs();if(us>0){s.minute=us/60000000;s.minuteIn=60000-uint32_t(us/1000%60000);}}
     if(rail){auto rf=sky.sample(now);s.goodSky=rf.systems && (rf.over25>=2 || rf.signal>=4);
         s.weakSky=ridebook::reception(rf.systems,rf.listed,rf.signal,rf.over25,rf.quality)==ridebook::RFLevel::Weak;}
     return s;
@@ -147,9 +144,13 @@ bool enduranceCycle(uint32_t now){
     }
     if(redraw || retryPage || int32_t(now-ecoCheck)>=0){
         auto s=ecoScene(now);ecoSpread=s.sigma;auto p=ecoPolicy.plan(now,s);
-        if(!ui.waiting() && (redraw || retryPage || manualClear || !p.ink)){
+        // A new rail graph or a late phone fix can invalidate the basemap.
+        // Latch the invalidation without leaving the display powered.
+        ecoSession.rebuild|=redraw;redraw=false;
+        if(!ui.waiting() && (retryPage || manualClear || !p.ink)){
+            redraw=ecoSession.rebuild || retryPage;ecoSession.rebuild=false;
             uint32_t start=millis();ecoInkOn();show(now);ecoSession.paintMs+=millis()-start;
-            s.mpp=displayed.scale;if(!retryPage){ecoPolicy.ink.stamp(s);++ecoSession.snapshots;}
+            s.mpp=displayed.scale;if(!retryPage){ecoPolicy.ink.stamp(now,s);++ecoSession.snapshots;}
             p=ecoPolicy.plan(now,s);
         }
         ecoLast=p;
@@ -160,7 +161,7 @@ bool enduranceCycle(uint32_t now){
                 ecoPolicy.begin(millis(),powered);ecoEvent(millis(),2);}
             else if(!ecoReceiver(false)){enduranceStop("gps_off");selectView(View::Terrain);return false;}
         }
-        ecoLast=p;ecoCheck=now+std::max(50u,std::min(p.ink,ecoPolicy.attempt?750u:p.gps));
+        ecoLast=p;ecoCheck=now+std::max(50u,p.review(s,ecoPolicy.attempt));
     }
     if(!ecoParked && !redraw && !retryPage && !ui.waiting()){
         if((manualClear || refreshDue) && ui.clearIdle())clearComplete();

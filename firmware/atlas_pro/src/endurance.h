@@ -6,31 +6,39 @@
 
 namespace badge::eco {
 // Relative millisecond deadlines. All intervals are much shorter than half a millis() wrap.
-constexpr uint32_t Horizon=300000, PixelStep=6;
+constexpr uint32_t Horizon=300000, SnapshotMs=600000;
 inline uint32_t left(uint32_t interval,uint32_t elapsed){return elapsed>=interval?0:interval-elapsed;}
 inline uint32_t ms(float seconds){return uint32_t(std::clamp(seconds*1000.f,0.f,float(Horizon)));}
 struct Span {float lo=0,hi=0;bool bore=false;};
 struct Scene {
-    float x=0,y=0,mpp=40,mps=0,chain=-1,sigma=NAN,speedSigma=NAN;
+    float mpp=40,mps=0,chain=-1,sigma=NAN,speedSigma=NAN;
     int dir=0;bool visible=false,model=false,trusted=false,platform=false,station=false,goodSky=false,weakSky=false,open=false;
-    Span tunnel{};int call=-1,run=-1,line=-1,speedKind=0,kmh=-1;uint32_t date=0;
-    int64_t minute=-1;uint32_t minuteIn=Horizon,phaseIn=Horizon,speedIn=Horizon;
+    Span tunnel{};int call=-1,run=-1,line=-1;uint32_t date=0,phaseIn=Horizon;
 };
 enum Reason {Acquisition,Uncertain,Age,Call,Surprise,Bore,Retry};
-struct Plan {uint32_t gps=0,ink=0;Reason why=Acquisition;};
+struct Plan {
+    uint32_t gps=0,ink=0;Reason why=Acquisition;
+    uint32_t review(const Scene& s,bool listening)const{
+        if(listening)return std::min(ink,750u);
+        // Keep the call lead and update the two-minute trajectory preview
+        // independently of the visible map. Power checks can wake us sooner.
+        uint32_t check=std::min(gps,ink);
+        if(s.model){
+            check=std::min(check,60000u);
+            if(s.phaseIn>20000)check=std::min(check,s.phaseIn-20000);
+        }
+        return check;
+    }
+};
 struct Ink {
-    Scene last{};bool set=false;
-    void stamp(const Scene& s){last=s;set=true;}
-    uint32_t due(const Scene& s)const{
-        if(!set || last.visible!=s.visible || last.platform!=s.platform || last.station!=s.station ||
-           last.call!=s.call || last.run!=s.run || last.line!=s.line || last.date!=s.date || last.minute!=s.minute ||
-           last.speedKind!=s.speedKind || (s.kmh>=0 && last.kmh>=0 && std::abs(last.kmh-s.kmh)>=10))return 0;
-        auto next=std::min({s.minuteIn,s.phaseIn,s.speedIn});
-        if(!s.visible || !(s.mpp>0))return next;
-        float metres=PixelStep*s.mpp-std::hypot(s.x-last.x,s.y-last.y);
-        if(metres<=0)return 0;
-        if(s.mps>.25f)next=std::min(next,std::max(350u,ms(metres/s.mps)));
-        return next;
+    uint32_t at=0,interval=SnapshotMs;
+    bool set=false,located=false;
+    void stamp(uint32_t now,const Scene& s){at=now;set=true;located|=s.visible;}
+    uint32_t due(uint32_t now,const Scene& s)const{
+        // Show the first position promptly. Later changes accumulate until
+        // the next snapshot, even when the signal flickers or the clock steps.
+        if(!set || (!located && s.visible))return 0;
+        return left(interval,now-at);
     }
 };
 // Earliest plausible exit: use the front of the uncertainty band and a fast running speed.
@@ -113,7 +121,7 @@ struct Policy {
     void finish(uint32_t now,Outcome result,const Scene& s){attempt=false;tried=true;ended=now;misses=result==Useful?0:std::min(4u,misses+1);
         missedBore=misses && s.model && s.trusted && s.tunnel.bore;missedLine=s.line;}
     Plan plan(uint32_t now,const Scene& s)const{
-        Plan p;p.ink=ink.due(s);uint32_t age=now-fixAt;
+        Plan p;p.ink=ink.due(now,s);uint32_t age=now-fixAt;
         float rate=s.model && std::isfinite(s.speedSigma)?std::max(1.f,s.speedSigma):4+.18f*std::max(0.f,s.mps);
         float spread=s.model && std::isfinite(s.sigma)?s.sigma:std::hypot(fixSigma,age*.001f*rate);
         if(measured){float budget=std::clamp(s.mpp*8,120.f,600.f);
