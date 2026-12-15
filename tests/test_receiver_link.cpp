@@ -51,6 +51,19 @@ int main(){
     Session unknown;unknown.w.woke(645,0);unknown.t+=200;unknown.c.tod=UINT32_MAX;
     ++unknown.c.gga;unknown.w.received(unknown.t+1000,unknown.c);
     assert(unknown.w.blocked && unknown.w.stopReason==ReceiverWindow::Timing);
+    // Two good seconds waiting in the same UART buffer share the
+    // application timestamp. Both retain their pair and list boundaries.
+    Session backlog;backlog.w.woke(500,0);backlog.t+=2000;
+    for(int i=0;i<2;++i){
+        auto& c=backlog.c;auto& w=backlog.w;
+        ++c.gga;c.tod+=1000;w.received(backlog.t,c);
+        c.started+=2;c.complete+=2;w.received(backlog.t,c);
+        ++c.rmc;w.received(backlog.t,c);
+    }
+    assert(!backlog.w.blocked && !backlog.w.incomplete && !backlog.w.skyLost);
+    assert(backlog.w.retimed==2 && !backlog.w.room(backlog.t+150));
+    for(int i=0;i<3;i++)backlog.epoch();
+    assert(backlog.w.room(backlog.t+150));
     Session b;b.epoch(false);assert(!b.w.room(b.t+130));b.epoch();assert(b.w.skyLost==1 && b.w.clean==4);
     Session c;c.epoch(true,false);assert(!c.w.room(c.t+140));c.epoch();assert(c.w.incomplete==1);
     Session d;d.w.woke(720,120);assert(d.w.blocked && d.w.late==1);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/usb_battery.h"
 #include "../firmware/atlas_pro/src/power_trace.h"
+#include "../firmware/atlas_pro/src/receiver_link.h"
 #include <cassert>
 #include <cstdio>
 
@@ -27,6 +28,11 @@ namespace phone::radio {bool active=false;}
 }
 namespace device {
 namespace usbTest {Test window;}
+badge::ReceiverWindow rxWindow;
+struct : TestSerial {
+    uint32_t timeout=0;
+    void setTxTimeoutMs(uint32_t ms){timeout=ms;}
+} Serial;
 enum class View {Menu,Rail,Endurance};
 View view=View::Menu;
 constexpr uint32_t USB_SERIAL_JTAG_PAD_PULL_OVERRIDE=1u<<8,USB_SERIAL_JTAG_DP_PULLUP=1u<<9;
@@ -102,10 +108,12 @@ void run(){
         }else{
             unsigned mode=1+i%2;start(Test::Sleep,0,mode);
             assert(detached() && view==View::Endurance && ecoRun.mode==mode && mark);
+            assert(Serial.timeout==(mode==1?100u:0u));rxWindow.epochs+=88;
             ecoRun.poll(6);ecoRun.poll(8);now=ecoRun.start+EcoRun::Duration-1;tick(now);assert(detached());
             if(!i)tick(++now);
             if(i==1){view=View::Menu;tick(now);}
             if(i==2){word(12,0);check(h752::sample(),now);}
+            assert(!Serial.timeout && ecoRun.after.epochs-ecoRun.before.epochs==88);
             assert(!ecoRun.mode && ecoRun.previous==mode && ecoRun.total==14 && ecoRun.worst==8);
             assert(view==(i==1?View::Menu:View::Rail));view=View::Rail;
         }

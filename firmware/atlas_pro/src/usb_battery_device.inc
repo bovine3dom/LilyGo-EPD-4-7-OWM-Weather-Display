@@ -9,12 +9,19 @@ struct EcoRun {
     static constexpr uint32_t Duration=90000;
     unsigned mode=0,previous=0,polls=0;
     uint32_t start=0,elapsed=0,pull=0,worst=0,total=0;
+    // Close the receiver counters before USB enumeration or map work.
+    badge::ReceiverWindow before{},after{};
     void poll(uint32_t ms){
         if(!mode)return;
         ++polls;worst=std::max(worst,ms);total+=ms;
     }
     void report()const{
-        if(previous)Serial.printf("USBECO mode=%u elapsed_ms=%u polls=%u poll_ms=%u worst_ms=%u\n",
+        if(!previous)return;
+        Serial.printf("ECORX epochs=%u clean=%u irregular=%u pairs_lost=%u sky_lost=%u errors=%u late=%u retimed=%u initial_stop=%u stop=%u\n",
+                      after.epochs-before.epochs,after.clean-before.clean,after.missed-before.missed,
+                      after.incomplete-before.incomplete,after.skyLost-before.skyLost,after.errors-before.errors,
+                      after.late-before.late,after.retimed-before.retimed,before.stopReason,after.stopReason);
+        Serial.printf("USBECO mode=%u elapsed_ms=%u polls=%u poll_ms=%u worst_ms=%u\n",
                                   previous,elapsed,polls,total,worst);
     }
 } ecoRun;
@@ -24,6 +31,7 @@ bool save(uint8_t value){
 void restore(){
     if(!window.ticket)return;
     if(ecoRun.mode){
+        ecoRun.after=rxWindow;
         ecoRun.previous=ecoRun.mode;ecoRun.mode=0;ecoRun.elapsed=millis()-ecoRun.start;
         restoreUsbData(ecoRun.pull);
         if(view==View::Endurance)selectView(View::Rail);
@@ -99,7 +107,8 @@ void start(unsigned mode,unsigned step=0,unsigned endurance=0){
     }
     Serial.printf("USBBAT start mode=%u ms=%u\n",mode,unsigned(millis()));
     if(endurance){
-        ecoRun={};ecoRun.mode=endurance;ecoRun.start=millis();
+        ecoRun={};ecoRun.mode=endurance;ecoRun.start=millis();ecoRun.before=rxWindow;
+        Serial.setTxTimeoutMs(endurance==1?100:0);
         ecoRun.pull=detachUsbData();
         selectView(View::Endurance);
     }else if(mode==Window::Sleep){

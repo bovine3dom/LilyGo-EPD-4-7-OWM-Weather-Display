@@ -479,7 +479,7 @@ void powerCheck(){
     battery=h752::sample();
     // HWCDC keeps a 100 ms timeout per write after the first connection.
     // The full transmit queue must never pace the receiver on battery.
-    bool waitForUsb=h752::supply(battery)==h752::Supply::Usb && bool(Serial);
+    bool waitForUsb=h752::supply(battery)==h752::Supply::Usb && bool(Serial) && Serial.availableForWrite()>0;
 #ifdef H752_ATLAS_PROFILE
     if(usbTest::ecoRun.mode)waitForUsb=usbTest::ecoRun.mode==1;
 #endif
@@ -1247,6 +1247,9 @@ void drainReceiver(uint32_t now){
         auto c=uint8_t(Serial1.read());if(rxProbe.byte(c,now,[&](auto round,auto part,auto* p,auto n){
             return testOwns?0u:flightRaw(now,round,part,p,n); })){++nmea.bytes;continue;}
         auto before=nmea.gga;bool published=nmea.feed(char(c),now,r,&sky);if(published)batch.push(r);
+        // A slow redraw or USB reconnect can queue several complete
+        // seconds. Audit each sentence before a second GGA hides the pair.
+        if(c=='\n')rxWindow.received(now,rxCounts());
 #ifdef H752_GNSS_LAB
         if(published && r.unixSeconds){labRmc=r.utc;labRmcAt=now;}
         if(before!=nmea.gga || published){bool measured=nmea.measuredGga && nmea.used>=3;

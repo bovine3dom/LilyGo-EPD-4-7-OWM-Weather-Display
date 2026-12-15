@@ -10,4 +10,9 @@ uint32_t detachUsbData(){
     delay(25);
     return pull;
 }
-void restoreUsbData(uint32_t pull){REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,pull,usbPullMask);}
+void restoreUsbData(uint32_t pull){
+    // Enumeration takes time. Leave the receiver free to drain until a
+    // power poll sees TX space or the host requests a reply.
+    Serial.setTxTimeoutMs(0);
+    REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,pull,usbPullMask);
+}
