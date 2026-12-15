@@ -555,8 +555,11 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     // Even an indefinite BOOT sleep must check the gauge before RAM loses power.
     bool watchdog=!before.valid() || (before.timer&0x30);
     esp_err_t err=ESP_OK;esp_sleep_wakeup_cause_t cause=ESP_SLEEP_WAKEUP_UNDEFINED;
-    bool napOk=true;
-    while(!wakePressed && digitalRead(0)!=LOW){
+    // The interrupt covers the long display update. During the timer checks
+    // use EXT0 and the button level: the GPIO/RTC handover can cause an edge.
+    detachInterrupt(digitalPinToInterrupt(0));
+    bool napOk=!reserve.wakeForPower(millis(),before,tripped);
+    while(napOk && !wakePressed && digitalRead(0)!=LOW){
         int64_t interval=timerTest?std::min(seconds,20u)*1000000LL:watchdog?20000000LL:60000000LL;
         if(testNap){int64_t left=int64_t(btst::SleepMs)*1000-(esp_timer_get_time()-start);if(left<=0)break;
             interval=std::min(left,interval);}
@@ -577,7 +580,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
         }
         rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);
     }
-    detachInterrupt(digitalPinToInterrupt(0));esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);
     REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,pull);
@@ -657,6 +660,7 @@ void toggleReplay(uint32_t now){
     if(!replay.available())return;
     if(!replay.active()){
         auto mem=ps_malloc(sizeof(LiveBookmark));if(!mem)return;
+        rideEpochs.finish(recordRide);
         bookmark=new(mem) LiveBookmark(now);
         if(!switchLine(-1)){bookmark->~LiveBookmark();free(bookmark);bookmark=nullptr;return;}
         if(sdOnly){
@@ -1564,17 +1568,18 @@ void setup(){
     assist::loadCache();
     if(armed)flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }
-void loop(){uint32_t now=millis();if(ready){
-        input(now);
-        if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
-        if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
-    }
+void loop(){uint32_t now=millis();
+    if(ready){input(now);now=millis();}
+    // A BOOT timer may have returned solely to save the trip. Check power
+    // before scheduling a new basemap or receiver search.
     if(now-lastPower>=(view==View::Power?1000u:5000u)){
         lastPower=now;powerCheck();
         if(ready && reserveTick(millis()))return;
         if(!testOwns){rtc::update(millis());gnssReport(now);if(sleepCount)powerReport();}
     }
     if(ready){
+        if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
+        if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
         if(testOwns){trialUart(now);trialStep(now);}
         else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));
             if(!sdOnly){throughTick(now);if(!ui.waiting())junctionVote(now);}}

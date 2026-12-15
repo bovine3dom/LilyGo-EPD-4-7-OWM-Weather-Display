@@ -83,16 +83,23 @@ void thresholds(){
     selectView(View::Terrain);charge(7);assert(!poll() && view==View::Terrain); // BOOT override
     charge(18);assert(!poll());charge(15);assert(poll() && view==View::Endurance);
     reset();selectView(View::Endurance);charge(6);assert(!poll());usb();assert(!poll() && view==View::Endurance);
+    reset();selectView(View::Endurance);replay.demo=true;
+    assert(poll() && !replay.demo && view==View::Endurance && !reserve.automatic);
     reset();word(12,0);charge(5);assert(reserve.wakeForPower(ticks,h752::sample(),false));
     word(12,1);assert(!poll());word(12,0);charge(101);assert(!poll());charge(0);Wire.missing=true;assert(!poll());
     Wire.missing=false;Wire.charger[11]=4;assert(!poll() && !history && !painted && !card.calls);
     assert(!reserve.wakeForPower(ticks,h752::sample(),false));
 }
-void shutdown(){
+void shutdown(const char* fixture){
     reset();assert(poll());rail=false;ui.parked=true;phone::radio::active=true;rideEpochs.queued=true;
     charge(5);cable=AfterCut;assert(poll());
     assert(history==1 && finishes==1 && card.calls==1 && card.rows.size()==3 && !rideMedia.pending);
     assert(card.rows[0].kind==22 && card.rows[0].tod==5 && card.rows[1].kind==23);
+    if(fixture){
+        auto f=fopen(fixture,"wb");assert(f);
+        assert(fwrite(card.rows.data(),sizeof(FlightRow),card.rows.size(),f)==card.rows.size());
+        assert(!fclose(f));
+    }
     assert(switches==1 && !(Wire.charger[9]&32) && !sleeps && rail && !ui.parked);
     assert(trip.started && trip.meter.elapsed_ms==ticks-100); // the live meter stayed open
     for(auto at:{WhileSaving,WhilePainting,Recovered}){
@@ -119,4 +126,7 @@ void recovery(){
     reserve.defer(UINT32_MAX-90000);assert(reserve.waiting(29998) && !reserve.waiting(29999));
 }
 }
-int main(){device::thresholds();device::shutdown();device::recovery();puts("Reserve: BOOT, low charge, USB races, live trip, verified log, faults and retry passed.");}
+int main(int argc,char** argv){
+    device::thresholds();device::shutdown(argc>1?argv[1]:nullptr);device::recovery();
+    puts("Reserve: BOOT, low charge, USB races, live trip, verified log, faults and retry passed.");
+}

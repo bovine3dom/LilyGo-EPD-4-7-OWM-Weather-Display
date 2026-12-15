@@ -8,7 +8,17 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/ridebook'))
 from export_rides import TABLE, checkpoints, decode, export, stations
 
 
+fixture=None
+
+
 class Export(unittest.TestCase):
+    def test_device_checkpoint(self):
+        if fixture is None:
+            self.skipTest("Run tests/check_unified_map.py for the C++ fixture")
+        ride,=checkpoints(fixture.read_bytes())
+        self.assertEqual((ride['service'],ride['boot'],ride['tick_ms']),('IR35',7,10000))
+        self.assertEqual((ride['charge_pct'],ride['elapsed_s'],ride['sequence']),(5,10,1))
+
     def test_roundtrip(self):
         names=stations(TABLE);label=b'IR35 2363'
         head=struct.pack('<4sHBBIQIIQ',b'TRP1',64+len(label)+13,1,len(label),3,1796860800,20261210,645,1)
@@ -38,4 +48,7 @@ class Export(unittest.TestCase):
             with self.assertRaises(ValueError):decode(bad,names)
 
 
-if __name__=='__main__':unittest.main()
+if __name__=='__main__':
+    if len(sys.argv)>1 and sys.argv[1].lower().endswith(('.rid','.ride')):
+        fixture=Path(sys.argv.pop(1))
+    unittest.main()

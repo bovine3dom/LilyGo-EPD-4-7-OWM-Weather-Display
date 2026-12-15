@@ -49,7 +49,7 @@ void powerOff(bool emergency=false){
 // Check only a fresh power poll, including the first poll after BOOT sleep.
 bool reserveTick(uint32_t now){
     if(testOwns || bench.phase!=badge::Bench::Idle)return false;
-    auto action=reserve.poll(now,battery,tripped,view,nav.lastMap,!ui.occupied());
+    auto action=reserve.poll(now,battery,tripped,view,nav.lastMap,!ui.occupied(),replay.active());
     if(lowPower && (!reserve.retrying || action==reserve.Shutdown)){
         lowPower=false;gpsPower(true);redraw=true;
     }

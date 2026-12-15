@@ -23,7 +23,7 @@ struct BatteryReserve {
         // wake on USB or a recovered gauge so the open ride can continue.
         return retrying && (h752::supply(s)==h752::Supply::Usb || h752::batteryPercent(s)>Critical);
     }
-    Action poll(uint32_t now,const h752::Sample& s,bool tripped,View view,View lastMap,bool idle){
+    Action poll(uint32_t now,const h752::Sample& s,bool tripped,View view,View lastMap,bool idle,bool demo){
         int level=tripped?-1:h752::batteryPercent(s);
         if(view!=View::Endurance)automatic=false;
         if(h752::supply(s)==h752::Supply::Usb || level>=Rearm){
@@ -35,8 +35,9 @@ struct BatteryReserve {
         retrying=false;
         if(used || level>Enter)return Stay;
         // A BOOT exit overrides this crossing. The 5% check always runs.
-        if(view==View::Endurance){used=true;return Stay;}
+        if(view==View::Endurance && !demo){used=true;return Stay;}
         if(!idle)return Stay;
+        if(view==View::Endurance){used=true;return SavePower;} // leave the replay preview
         previous=lastMap==View::Endurance?View::Terrain:lastMap;
         used=automatic=true;
         return SavePower;
