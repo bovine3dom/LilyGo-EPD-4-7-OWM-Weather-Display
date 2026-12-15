@@ -114,7 +114,7 @@ This check reads the provider cache. It uses zero extra seconds of GPS.
 An older sample can arrive during a GPS budget pause. A fresh search keeps its usual allowance.
 The app sends the observation in two encrypted writes on the existing connection.
 The position can predate the start of Assist. The phone sends it only to the paired badge.
-A clock sync sends only the clock and time zone.
+A clock sync sends the clock, time zone and any requested orbit forecast. It keeps cached phone positions private.
 
 The phone calculates age from [elapsed time since boot](https://developer.android.com/reference/android/location/Location#getElapsedRealtimeMillis()).
 The badge uses the original measurement UTC and subtracts age from the receive tick.
@@ -157,45 +157,63 @@ The offline scorer excludes these phone positions from independent reference dat
 
 ### Collect orbits on the badge
 
-The position search and orbit collection have independent budgets.
-The badge requests GPS for a position as before. It also checks for orbit coverage one hour ahead.
-Each [GPS satellite](https://gssc.esa.int/navipedia/index.php/GPS_Navigation_Message) sends its own precise orbit and clock.
-The phone can listen to several satellites at once.
-The badge checks the two hours on each side of the broadcast orbit and clock reference times.
+Rail Sidecar 1.11 keeps a week of [predicted GPS orbits and clocks](https://github.com/badriram/open-extended-ephemeris).
+[Android](../android/rail-sidecar/src/org/railbadge/sidecar/OrbitJob.java) schedules a daily download after pairing.
+The [network constraint](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setRequiredNetworkType(int)) permits Wi-Fi and mobile data.
+The worldwide metadata and GPS binary use about 222 kB per update.
+The phone verifies the dates, all 84 time slots, satellite IDs and both checksums of each record.
+It replaces the previous file only after these checks. A failed transfer keeps the previous week available until expiry.
+The phone uses the same public URLs for all riders. **Forget** cancels the scheduled jobs.
 
-The badge requests collection when fewer than four orbits cover the next hour.
-A missing orbit for a satellite in the previous search also qualifies.
-On an ordinary map, the badge can attach that request to a position search.
-It can also ask separately during a local fix with four signals at 25 dB-Hz or higher.
-The separate probe has a 61-minute interval. Endurance uses the cache and collects any broadcasts during its usual short requests.
-
-Reserve at least 25% badge charge and 20% phone charge for a longer collection.
-The phone checks reception for 15 seconds. Two distinct GPS satellites with parity-checked messages qualify for a longer session.
-The total session limit is 60 seconds. A separate probe uses the orbit allowance even if it ends at 15 seconds.
-An ordinary search keeps its own deadline if the probe fails.
-The phone stores the allowance before it starts GPS. The next collection can start one hour after the reserved minute ends.
-The maximum GPS reservation is 90 seconds for positions plus 60 seconds for orbits per rolling hour.
+The phone listens for [live GPS broadcasts](https://gssc.esa.int/navipedia/index.php/GPS_Navigation_Message) during ordinary searches.
+Allow up to 15 seconds per automatic search and 45 seconds per manual search.
+The total allowance is 90 seconds per rolling hour. Orbit collection uses this same listening time.
+**Sync clock** sends a cached forecast with the phone GPS idle.
+A cold start on an ordinary map can request one such sync.
+Subsequent position requests ask for a new slot when the existing slot has less than 50 minutes of coverage left.
 
 The [phone](../android/rail-sidecar/src/org/railbadge/sidecar/AssistSignals.java) sends groups of encrypted writes.
-Every write carries the request ID. Each write fits 20 bytes.
-The target byte uses bit 6 for signal frames and bit 5 for collection.
+Every write carries the request ID. The target byte uses bit 6 for measured signal frames.
 The low five bits select the raw profile. Profile 25 uses the original position reply.
-Profile 24 adds historical observations. Both use a 25 m target on version 1.10.
-Version 1.9 reads profile 24 as a 24 m target.
-A sync request with both bits, bit 7 and duration 60 starts an independent probe.
-An older phone answers that probe with its clock.
+Profile 24 adds dated observations. Profile 23 also permits forecasts in a clock or position request.
+The [forecast transport](../android/rail-sidecar/src/org/railbadge/sidecar/OrbitForecast.java) selects the closest two-hour reference.
+The [badge](../firmware/atlas_pro/src/phone_forecast.h) installs a complete set as one unit.
+A link with a 247-byte MTU needs 17 writes for 32 satellites. A default MTU needs 193 writes.
+Measured signals have priority. A partial set leaves the previous set intact.
 
 | Frame | Content |
 | --- | --- |
 | `20–22` hex | A [GPS L1 C/A message](https://developer.android.com/reference/android/location/GnssNavigationMessage) in three parts. The badge checks subframe, issue, health and age. |
 | `23–24` | Measurement age, approximate UTC and one row per satellite. Each row has [transmit time](https://developer.android.com/reference/android/location/GnssMeasurement#getReceivedSvTimeNanos()), time offset, uncertainty, C/N₀, range rate and rate uncertainty. |
 | `25–26` | A sky report from all constellations. Count each satellite once. Keep an explicit empty report separate from a missing report. |
-| `27–28` | An early position and clock while collection continues. The final reply can supply a later observation. |
-| `29` | The phone started the longer collection. |
+| `27–29` | Earlier versions: provisional reply and extended collection. |
 | `2A–2B` | Cached GPS sample. Header: UTC seconds, milliseconds, 32-bit age in ms. Body: latitude, longitude, radius, speed and bearing. |
+| `2C` | Start of the forecast week and selection time in UTC seconds, then the record count. |
+| `2D–32` | Six fragments of a CASIC GPS ephemeris for a small MTU. |
+| `33` | One or two complete 82-byte CASIC GPS ephemerides. |
+
+The [badge range model](../tools/ridebook/phone_orbits.hpp) uses a valid live issue first.
+For a forecast, it checks absolute time, including the GPS week boundary.
+Each satellite contributes its accuracy index and an allowance for clock drift.
+Use `forecastScale` and `clockDrift` in `RangeNoise` to tune these contributions.
+The code calculation adds both error variances to the measurement variance.
+A forecast describes the satellite. The phone measurement supplies the evidence about the train.
+Version 1.11.1 saves the forecast records in `assistReply.forecastCasic` during recording.
+Use the paired `assistEnd` event to check delivery.
+
+The [L76K startup aid](../firmware/atlas_pro/src/receiver_aid.h) requires a verified CASIC receiver and a valid clock.
+It sends AID-INI with GPS time. A measured position, when available, includes an allowance for travel.
+Then it sends the current ephemerides at intervals of at least 25 ms.
+A later position updates AID-INI once. The receiver keeps the same orbit records.
+A local fix stops the transfer. Receiver configuration and stored settings stay unchanged.
+Use USB command `v` to read `init_ack`, `eph_ack` and `nak`. Measure acquisition time separately.
 
 The [badge decoder](../firmware/atlas_pro/src/phone_signals.h) retains matching subframes and complete orbits in PSRAM.
-A controller shutdown or light sleep preserves them. After a reset, the badge restores valid data from device preferences.
+A controller shutdown or light sleep preserves them. After a reset, the badge restores valid broadcasts from device preferences.
+With SD ride recording active, the [cache writer](../firmware/atlas_pro/src/phone_cache_device.inc) saves the current forecast during a log flush.
+It alternates between `FIELDLOG/GPS0.EPH` and `FIELDLOG/GPS1.EPH`. This shares the card power cycle with the log.
+At startup, the badge checks the CRC, orbit records and dates. It uses the newest valid slot.
+The phone keeps all 84 slots for offline use.
 The badge can retry a buffered measurement when the last subframe arrives in the same request.
 The [orbit calculation](../tools/ridebook/phone_orbits.hpp) uses satellite time and Earth rotation.
 It removes one receiver clock error and one drift for each simultaneous group.
@@ -209,6 +227,34 @@ An explicitly listed satellite with zero strength gives weak evidence of a shado
 The code reduces the weight of correlated samples. It skips a code epoch near a known phone position.
 A later position can still share errors with earlier updates. Check this dependence with independent observations.
 For a time before the active anchor, the estimator uses the earlier position and speed range of each motion cell.
+
+### Verify the forecast link
+
+Run the [wire test](../tests/check_gps_forecast.py) with a generated GPS week.
+Add `--week` for each saved pair of publication files.
+The test checks three Bluetooth packet sizes, interrupted transfers, satellite clocks, range uncertainty and receiver frames.
+
+```sh
+python3 tests/check_gps_forecast.py
+python3 tests/check_gps_forecast.py --week gps-7d.json gps-7d-casic.bin
+```
+
+On 15 December 2026 the Pixel sent 32 orbit records to the badge over Bluetooth.
+The L76K acknowledged the time and position hint and 31 records. It rejected one record.
+After a badge restart, the L76K rejected all 32 repeats of the same slot.
+At 09:00:17 UTC the badge restored 32 records from the SD card after a firmware update.
+The L76K rejected the repeated slot again. At 09:00:50 UTC **Sync clock** delivered the next slot.
+Bluetooth was active for 3.58 seconds. The L76K acknowledged the time hint and all 32 new records.
+The CASIC acknowledgement identifies the message type. The reason for the first rejection remains unknown.
+The badge uses its own copy for range calculations.
+
+At 08:56 UTC a 15-second phone search supplied four groups of simultaneous code measurements and three sky reports.
+The phone reported zero fixes and zero live broadcast fragments. All four groups gave range differences with the forecast.
+The badge reported `ready=32 epochs=4 pairs=4 used=0`, `lost=0` and `predicted_pairs=4`.
+The bench test had no active timed railway path. The `used` counter counts updates to such a path.
+Measure time to first fix with repeated outdoor starts under similar reception conditions.
+
+### Verify live broadcasts
 
 Run this check on consecutive recordings from a single phone boot:
 
@@ -346,9 +392,9 @@ Include their effect in the range uncertainty. Pairs that share a satellite also
 This comparison measures agreement between two orbit and clock models.
 It assumes a clear sky. The indoor reception counts above come from a separate test.
 
-### Check a short session
+### Check an earlier short session
 
-From Rail Sidecar 1.9.2, check the Assist notification for the reason for a short session.
+In Rail Sidecar 1.9.2 through 1.10, check the Assist notification for the reason for a short session.
 Record with Assist to save an `assistOrbitPause` event during a pause.
 The event has a reason and the remaining reservation in milliseconds.
 The reader counts `orbit_pause_budget`, `orbit_pause_battery` and `orbit_pause_unknown` separately from position searches.
