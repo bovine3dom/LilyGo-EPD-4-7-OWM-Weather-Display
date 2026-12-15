@@ -83,6 +83,11 @@ Flash and SD calls use [one estimator](docs/rail-fusion.md#use-the-same-estimate
 
 The [offline sky test](docs/sky-forecast.md) has a separate VM directory at `~/.cache/lily-field-atlas/gps-acquisition/`. It contains the checked `europe.sky` experiment, `sky-lab-67ba029.bin` (6,537,680 bytes), the checksums in `sky.sha256`, and the host probes. The earlier lab image adds passive `RXSKY` diagnostics. The former field build checked [live terrain shadows](docs/sky-forecast.md#compare-live-rail-positions) from the flash map. Keep the separate sky experiment on the VM.
 
+## Trip details and journey history
+
+Use the [paired recording checklist](docs/offline-flight.md#collect-a-paired-train-recording) for the current badge.
+The [journey UI refresh plan](docs/journey-ui.md) covers connections, walking, ferries, SD history, replay and Träwelling.
+
 ## Field badge, 14 December 2026
 
 **Installed:** `europe-orbits-20261214-9b8552f`, `h752_europe`, source `9b8552fd5986c0fd1f1724fa22cf86c1d24ec7ba`.

@@ -1,27 +1,33 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Record a day on the railway
 
-Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leave it awake for the sections you want to measure. A train selection records the rider’s stated service. At a transfer, tap the map footer and select **Change trains**. The trip clock continues. BOOT sleep pauses sampling. The next wake continues the log. The badge can record without USB, a network connection or an SD card.
+Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leave it awake for the sections you want to measure. A train selection records the rider’s stated service. For a direct train connection, tap the map footer and select **Change trains**. The trip clock continues. BOOT sleep pauses sampling. The next wake continues the log. The badge can record without USB, a network connection or an SD card.
 
 ## Collect a paired train recording
 
-1. On the phone, start [Assist and continuous recording](../android/rail-sidecar/README.md#record-with-assist).
-   Check that **Raw epochs** increases after a minute with the screen locked.
-   Use a charger for a long recording. The continuous receiver also keeps the phone's GPS cache ready.
-2. On the badge, select **Settings → Bluetooth → Sync clock**. Return to the live zoom map.
-   At each connection, tap the map footer and select **Change trains**. Keep the same trip at midnight and at borders.
-   At the end of the journey, select **Reset trip → Save and reset** to save one summary.
-3. Put both receivers beside the same window. Leave a small gap. Use automatic matching for the first few minutes.
-   If necessary, choose the actual train. The recorder identifies a manual selection.
-4. Save the train number for each leg. If convenient, tap **Mark** on the phone at an actual departure,
-   a tunnel entrance or exit, or an unexpected stop. Note the event and mark number.
+1. On the phone, tap **Stop & save** if an earlier recording is open. Keep Assist running, or tap **Start Assist**.
+   Select [**Record with Assist → Continuous**](../android/rail-sidecar/README.md#record-with-assist).
+   Check that **Raw epochs** increases after a minute with the screen locked. Use a charger for a long recording.
+2. On the badge, select **Settings → Bluetooth → Sync clock**. Before boarding, select **Reset trip → Save and reset**.
+   This marks the start of the journey in the existing SD log. The next GPS fix starts the trip clock.
+3. Return to the live zoom map. Put both receivers beside the same window if possible. Leave a small gap.
+   Use automatic matching for the first few minutes. If necessary, select the actual train.
+4. For a direct connection, tap the map footer and select **Change trains**. This starts matching immediately.
+   Keep the same trip at midnight and at borders.
+5. For a walk or ferry, tap **BOOT** on the normal map to put the badge to sleep. Keep the phone recording.
+   On the next platform, wake the badge with **BOOT**. Tap the map footer and select **Change trains**.
+   The badge records the sleep interval on wake. The phone supplies the trace where GPS is available.
+6. Save the train number for each leg. If convenient, tap **Mark** on the phone at an actual departure,
+   a tunnel entrance or exit, a change of travel mode or an unexpected stop. Note the event and mark number.
    A mark supplies an independent time when both receivers lose their positions.
-5. Keep the phone recording through the arrival. Tap **Stop & save**. Export each phone file.
-   Save the [SD sessions](#export-after-the-ride) after the last ride.
+7. Keep the phone recording to the final destination, including a ferry after the last train.
+   Tap **Stop & save** and export each phone file. Wake the badge if necessary.
+   Select **Reset trip → Save and reset** to save one summary. Keep all [SD sessions](#export-after-the-ride).
 
 Use continuous recording for a reference. Use **Requests only** on a separate leg to test normal acquisition.
 A continuous recording can let Assist answer from the cache before a range search starts.
-Keep entire trips separate for tuning and validation. Exclude transfers and walks from train scores.
+Keep entire trips separate for tuning and validation. Keep connections, walks and ferries for replay.
+Exclude those intervals from train scores. The [journey UI plan](journey-ui.md) describes the proposed **Between trains** mode.
 
 ## Storage and consent
 

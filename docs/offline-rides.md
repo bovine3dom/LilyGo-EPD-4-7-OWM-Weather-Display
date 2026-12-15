@@ -148,9 +148,12 @@ An ordinary station has a 250 m entry radius. A large interchange has a 385 m ra
 
 The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json) starts near Thalwil, after the Zürich departure. Its signal generator sets three stop lengths independently of the timetable. The C++ recorder receives only station geometry and one-Hz position and speed samples. It measures **83 s at Thalwil, 47 s at Wädenswil and 112 s at Pfäffikon SZ**. Twenty missing fixes leave 21 seconds between good fixes; those seconds are marked missing. The two remaining train candidates at Pfäffikon SZ fit these observations. The ride has all three dwell measurements and an unknown service delay. The [13 December sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2027.json) also runs across the new edition's data.
 
-## Save a ride at a transfer
+## Save a whole trip
 
 Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** at the end of the whole trip. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Cancel**, tap S3 or wait 15 seconds to keep the current ride.
+
+For a walk or ferry, follow the [paired recording checklist](offline-flight.md#collect-a-paired-train-recording).
+See the [journey UI plan](journey-ui.md) for the proposed timeline, SD archive, replay and Träwelling check-ins.
 
 A successful save closes the open stop as partial. It saves the summary and clears the live counters, station state, train selection and candidates. For a trip with changes, **Last:** identifies the final selected or unique service. The receiver and rail filter keep running. The next GPS fix starts the new clock. A reset on an empty trip leaves the archive unchanged. **Saved rides** shows up to eight summaries. After eight saves, the next save replaces the oldest. Use serial `j` and the [local exporter](../tools/ridebook/export_rides.py) to keep a longer history. Raw personal coordinates stay out of the summaries.
 
