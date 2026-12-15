@@ -11,7 +11,7 @@ Use the ordinary map for a continuous receiver survey or a detailed station dwel
 
 | Deadline | Input and action |
 | --- | --- |
-| Map | Compare the current position with the last position drawn. At six pixels of movement, update the marker. At the terrain scale of 40 m per pixel, this is about 240 m. A changed call, platform phase, displayed minute, speed source or substantial speed change can also require new ink. The planner reads future calls on the current timetable trajectory. Real receiver observations remain the reference for that trajectory. Each redraw uses the ordinary map renderer and its existing frame comparison. A redraw can leave GPS off. |
+| Map | Draw a snapshot on entry and every ten minutes. If the first page lacks a marker, draw one extra snapshot at the first available position. Read the clock as the time of the snapshot. Tap BOOT for the live map. |
 | Position | Estimate the time for the position spread to reach eight map pixels (120–600 m). The train model supplies the spread and speed uncertainty. A route without a usable timetable uses the last real fix and a growing motion allowance. A station call or a difference of three model standard deviations brings the next check forward. The planner learns how much lead time to allow from the first useful fix after receiver power-up. |
 | Reception | On a supported service, check the mapped tunnel interval in the direction of travel. Both ends of the position band must fit inside the bore. Use twice the model spread, with at least 80 m on each side. Aim the next check before the earliest plausible exit. A recent measured fix inside the bore, a large forecast error or an uncertain route keeps earlier checks available. Unknown track gets the ordinary search policy. The maximum continuous receiver-off interval is five minutes. |
 | Recovery | Give a cold receiver two minutes to acquire. A promising sky or a history of slow acquisition can extend the window. After a miss, wait 30, 60, 120 or 240 seconds. During a retry, 24 seconds of continuous weak reports can end the search early. A fix, improving reception, a report gap or a large forecast error restores the longer search. A trusted tunnel uses its portal schedule. A trusted transition from a missed bore to open track releases the retry delay. A short check inside a confident bore requires actual weak reception reports. Time with the receiver off contributes no tunnel evidence. |
@@ -19,6 +19,44 @@ Use the ordinary map for a continuous receiver survey or a detailed station dwel
 A successful window needs three distinct usable receiver epochs and at least eight seconds of receiver time. A station or a surprising observation needs 20 seconds of sustained fixes. An unresolved moving train gets 22–48 seconds of fixes: the matcher needs a continuous 20-second, 400-metre trace to establish movement. These are starting values for field measurement.
 
 The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html). It retains PSRAM, the open ride and the panel's ink state. The display supply, touch controller, frontlight and receiver can all be off between updates. During acquisition the GPS stays powered. The CPU can sleep between complete [receiver bursts](opentrailpaper.md#sleep-during-acquisition). A separate power check runs within 60 seconds, or 20 seconds with the charger watchdog enabled. Battery charge of 18% or more and a healthy power path enable automatic naps. USB keeps the badge available for the console. An active receiver configuration test finishes before the first nap.
+
+### Battery target and snapshot check, 15 December 2026
+
+The fully charged badge reported 1,498 mAh. At the 18% Endurance limit, the usable charge estimate is 1,228 mAh.
+A 72-hour run needs a mean discharge current of 17.1 mA or less.
+The [earlier BOOT tests](field-power.md#overnight-discharge-12-december-2026) gave 4 mA and 40.5 mA under different conditions.
+Measure the idle load again with the current card and firmware.
+
+The [eight-hour simulation](../tests/test_endurance.cpp) uses the same eight tunnels, stops and time to first fix for each run.
+The planner checks for a coming station call independently of the snapshot timer.
+A new graph, clock minute or speed estimate goes into the next snapshot. GPS observations enter the model at measurement time.
+
+| Screen policy | Snapshot requests | Requests with GPS off |
+| --- | ---: | ---: |
+| Six pixels, earlier build | 2,760 | 2,488 |
+| 1 minute | 480 | 423 |
+| 2 minutes | 240 | 207 |
+| 5 minutes | 96 | 87 |
+| 10 minutes | 48 | 39 |
+| 20 minutes | 24 | 15 |
+
+All six runs used 233 GPS windows, 2,959 receiver seconds and eight successful tunnel exits.
+The simulation assigns zero time to computation, Bluetooth and panel work. Measure battery use on the badge.
+
+1. Select Endurance with the card installed. Run on battery for at least 30 minutes. Use the same location and phone settings for each run.
+2. Connect USB. Send `v` after the next power check. Read `ECO1` and `ECO2`.
+3. Divide `quiet_sum_mA` by `quiet_n` for the mean discharge current at quiet wakes. Use several samples.
+   Each sample comes from the usual gauge check after at least ten seconds of uninterrupted timer sleep with GPS and the panel off.
+   The charger and battery checks exclude USB samples. This is a sample at wake. Use capacity change to measure the whole interval.
+4. In the [ride report](../tools/ridebook/endurance_report.py), compare `quiet_mean_mA` with `mean_battery_mA`.
+   The latter uses the first and last battery readings in the session. A USB exit can follow those readings.
+   `powered_sleep_s` counts CPU naps during GPS acquisition. `quiet_sleep_s` counts the other naps.
+   `snapshots` counts completed map submissions. `draw_s` covers the application work through submission. Panel waveforms can continue after submission.
+
+If the quiet current exceeds the whole-run budget, check the idle loads first.
+Compare BOOT sleep with the same firmware and charge level, first after a verified SD write and then without the card.
+Power off before each card change. The card shares its supply with the processor.
+If quiet current is low, compare the cost of GPS windows, panel updates and phone requests on matched trips.
 
 ### Acquisition naps
 

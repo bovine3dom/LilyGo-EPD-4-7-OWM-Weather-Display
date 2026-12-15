@@ -47,6 +47,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 18 | [Position forecast score](#score-the-position-distribution). The badge stores one result for a GPS return. |
 | 19 | [Assist delivery](phone-assist.md#measure-an-assist-search). Join `receiver_tod_ms` to the phone request ID. The type 1 position has flag 64 when it comes from the phone. |
 | 20 | GPS L1 C/A broadcast from the phone. Each row holds one subframe. Use the same request ID as type 19. |
+| 21 | [Endurance totals](endurance.md#battery-target-and-snapshot-check-15-december-2026). Match the next type 12 row by boot, tick and event flag. `receiver_tod_ms` counts CPU sleep with GPS on. `station` counts snapshots. `age_ms` counts time to draw and submit them. `x` counts quiet wake samples. `y` is the sum of discharge readings in mA. `chain` and `prior` give minimum and maximum discharge, or −1 before the first sample. |
 
 Type 19 stores the measurement UTC in seconds plus the milliseconds in `chain`. On a clock reply this is the phone clock.
 The tick gives delivery time. The age includes the time to process the reply.
