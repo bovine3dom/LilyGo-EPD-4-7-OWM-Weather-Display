@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from range_replay import experiment, trials
+from test_phone_gnss import block, slot
+from utc_windows import instant
+
+
+class RangeReplay(unittest.TestCase):
+    def test_blind_window(self):
+        seeds = {0: (0,), 30000: (30000,), 60000: (60000,)}
+        targets = {149999: (1,), 150000: (2,), 209999: (3,), 240000: (4,)}
+        # The burst includes its start and excludes its end. The same applies
+        # to the reference window. All positions inside a burst stay hidden.
+        rows = list(trials(seeds, targets, [120000, 165000]))
+        self.assertEqual(rows, [b'0 150000 2 0\n', b'30000 209999 3 1\n'])
+        self.assertEqual(len(list(trials({0: (1,), 5: (2,)}, {150010: (8,)}, []))), 1)
+
+    def test_independent_receiver(self):
+        start, end = '2026-12-13T10:00:00Z', '2026-12-13T10:04:00Z'
+        t = instant(start)
+        fix = dict(type='fix', utcMs=t, lat=47, lon=9, accuracyM=300, speedMps=22, bearingDeg=180)
+        with tempfile.TemporaryDirectory() as work:
+            phone, ride, wire = (Path(work) / p for p in ('phone.gz', 'badge.ride', 'signals'))
+            phone.write_bytes(block(dict(fix, utcMs=t-50), fix, dict(fix, utcMs=t+122000, mock=True),
+                                    dict(fix, utcMs=t+151000, accuracyM=5)))
+            args = dict(sigma_m=20, x_m=123, y_m=-234)
+            ride.write_bytes(slot(150, 1, utc=t//1000+150, flags=64, **args) +
+                             slot(151, 2, utc=t//1000+151, **args) +
+                             slot(152, 1, utc=t//1000+152, **args))
+            with patch('range_replay.encoder'), patch('range_replay.subprocess.run') as run:
+                run.return_value.stdout = b''
+                sample = experiment(phone, start, end, wire, [ride]).split()
+                self.assertEqual(sample[0], str(t).encode())
+                self.assertEqual(sample[6:], [str(t+152000).encode(), b'123', b'-234', b'20', b'1'])
+                self.assertEqual(run.call_args.kwargs['input'], b'')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -20,15 +20,19 @@ from phone_gnss import checkpoints
 from phone_lnav import Broadcasts, code_epoch, unpack
 
 
-def compare(paths, directory):
+def encoder(directory):
     java = ROOT / 'android/rail-sidecar'
-    reader = directory / 'probe'
-    subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
-                    str(ROOT / 'tests/test_phone_orbits.cpp'), '-o', reader], check=True)
     subprocess.run(['javac', '--release', '11', '-d', directory,
                     java / 'src/org/railbadge/sidecar/AssistPacket.java',
                     java / 'test/AssistProbe.java'], check=True)
-    bridge = ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
+    return ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
+
+
+def compare(paths, directory):
+    reader = directory / 'probe'
+    subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
+                    str(ROOT / 'tests/test_phone_orbits.cpp'), '-o', reader], check=True)
+    bridge = encoder(directory)
     dated = subprocess.run([*bridge[:-1], 'history'], check=True, stdout=subprocess.PIPE)
     subprocess.run([reader, 'history'], input=dated.stdout, check=True)
     reference = Broadcasts()

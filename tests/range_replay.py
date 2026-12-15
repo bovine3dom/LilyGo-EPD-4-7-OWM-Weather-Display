@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Make blinded range trials from one continuous Sidecar recording."""
+from bisect import bisect_left
+from math import isfinite
+import struct
+import subprocess
+
+from check_phone_orbits import encoder
+from decode_flight import slots
+from phone_gnss import badge_sessions, badge_time_ms, checkpoints, project
+from phone_lnav import code_epoch, unpack
+from utc_windows import instant
+
+
+def trials(seeds, targets, phone_times):
+    """The first reference 150–180 s after a seed follows the entire raw window."""
+    times = sorted(targets)
+    fixes = sorted(phone_times)
+    used = set()
+    for t in sorted(seeds):
+        i = bisect_left(times, t + 150000)
+        if i < len(times) and times[i] < t + 180000 and times[i] not in used:
+            u = times[i]
+            used.add(u)
+            j = bisect_left(fixes, t + 120000)
+            quiet = j == len(fixes) or fixes[j] >= t + 135000
+            yield (' '.join(map(str, (*seeds[t], u, *targets[u], int(quiet)))) + '\n').encode()
+
+
+def experiment(path, start, end, wire, rides):
+    lo, hi = instant(start), instant(end)
+    if lo >= hi:
+        raise ValueError('The end time must follow the start time')
+    seeds, targets, inputs, ticks = {}, {}, [], []
+    seen, bins, phone_times = set(), set(), set()
+    with path.open('rb') as f:
+        for r in checkpoints(f):
+            if not r:
+                continue
+            if r['type'] == 'fix' and not r.get('mock') and lo <= r['utcMs'] < hi:
+                t, radius = r['utcMs'], r.get('accuracyM')
+                phone_times.add(t)
+                if radius is None or not isfinite(radius) or radius <= 0:
+                    continue
+                if not rides and radius <= 25:
+                    targets[t] = (*project(r['lon'], r['lat']), radius / 1.5096)
+                speed, angle = r.get('speedMps'), r.get('bearingDeg')
+                if (t // 30000 not in bins and speed is not None and isfinite(speed)
+                        and angle is not None and 0 <= angle <= 360):
+                    bins.add(t // 30000)
+                    seeds[t] = (t, round(r['lat']*1e5), round(r['lon']*1e5),
+                                round(speed*100)*.036, radius, round(angle/2)*2)
+            elif r['type'] == 'nav' and lo <= r['wallMs'] < hi and unpack(r):
+                inputs.append('nav {sv} {subId} {status} {data}'.format(**r))
+                ticks.extend([r['bootNs'] // 1000000] * 3)
+            elif r['type'] == 'raw':
+                utc, _, rows = code_epoch(r)
+                if utc is None or not lo <= utc < hi or len(rows) < 2 or utc in seen:
+                    continue
+                seen.add(utc)
+                inputs.append(f'epoch {len(rows)} {utc}')
+                for m in rows:
+                    inputs.append('code {sv} {txNs} {offsetNs} {txSigmaNs} {cn0} {rateMps} {rateSigmaMps}'.format(**m))
+                ticks.extend([r['bootNs'] // 1000000] * (1 + len(rows)))
+    if rides:
+        for r in slots(badge_sessions(rides)):
+            if not r or r.kind != 1 or r.flags & 64 or r.receiver_tod_ms >= 86400000:
+                continue
+            t = badge_time_ms(r)
+            if lo <= t < hi and 0 < r.sigma_m < 255 and min(r.x_m, r.y_m) > -(1 << 31):
+                targets[t] = (r.x_m, r.y_m, r.sigma_m)
+    # Keep message order and the actual time between navigation subframes.
+    raw = subprocess.run(encoder(wire.parent), input='\n'.join(inputs).encode(),
+                         stdout=subprocess.PIPE, check=True).stdout
+    pos = 0
+    with wire.open('wb') as out:
+        for tick in ticks:
+            length = raw[pos] + 1
+            out.write(struct.pack('<I', tick & 0xffffffff))
+            out.write(raw[pos:pos+length])
+            pos += length
+    if pos != len(raw):
+        raise ValueError('Unexpected packet count from Sidecar encoder')
+    print('Reference:', 'badge' if rides else 'phone', flush=True)
+    return b''.join(trials(seeds, targets, phone_times))

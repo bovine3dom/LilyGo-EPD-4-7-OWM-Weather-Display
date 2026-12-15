@@ -39,7 +39,7 @@ def phone_samples(path, start, end):
             yield (' '.join(map(str, fields))+'\n').encode()
 
 
-def check(edition, tmp, cache=None, fast=None, journey=None):
+def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=()):
     from compress_zones import build
     import make_ui
     from test_evidence_contract import check as check_evidence
@@ -65,7 +65,13 @@ def check(edition, tmp, cache=None, fast=None, journey=None):
     if journey:
         path, label, start, end = journey
         command.append(label)
-        payload = b''.join(phone_samples(path, start, end))
+        if ranges:
+            from range_replay import experiment
+            wire = tmp / 'signals.bin'
+            payload = experiment(Path(path), start, end, wire, rides)
+            command.append(wire)
+        else:
+            payload = b''.join(phone_samples(path, start, end))
     subprocess.run(command, cwd=tmp, env=env, check=True, input=payload)
 
 
@@ -77,11 +83,18 @@ if __name__ == '__main__':
     parser.add_argument('--fast', type=Path, help='Root of the optional FIELDATLAS/fast tree')
     parser.add_argument('--journey', nargs=4, metavar=('LOG', 'TRAIN', 'START', 'END'),
                         help='Score the moving shortlist on one Rail Sidecar recording in [START, END)')
+    parser.add_argument('--ranges', action='store_true', help='Compare raw ranges with a fixed train and a withheld target')
+    parser.add_argument('--ride', type=Path, action='append', default=[],
+                        help='Use local badge fixes as targets for --ranges. Repeat for separate boots.')
     args = parser.parse_args()
+    if args.ranges and not args.journey:
+        parser.error('Supply a known train and recording with --journey')
+    if args.ride and not args.ranges:
+        parser.error('Use --ride with --ranges')
     if args.preview_dir and args.journey:
         parser.error('Choose a map preview or a journey replay')
     with tempfile.TemporaryDirectory() as d:
-        check(args.edition, Path(d), args.cache, args.fast, args.journey)
+        check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride)
         if args.preview_dir:
             from PIL import Image
             args.preview_dir.mkdir(exist_ok=True, parents=True)

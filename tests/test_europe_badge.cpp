@@ -1934,6 +1934,7 @@ static int recordedSearches(const char* label){
     evaluate("Ten-minute samples, with history",600,true);
     return 0;
 }
+#include "rail_range_replay.h"
 int main(int argc,char** argv){
     positionEvidence();forecastCamera();
     RouteOdds odds;odds.start(.6f);
@@ -1946,9 +1947,10 @@ int main(int argc,char** argv){
     odds.observe(181,0,750,8);odds.observe(182,NAN,0,8);odds.observe(1200,12,16,8);
     assert(odds.primary()==w);
     odds.observe(1210,8,750,8);odds.observe(1216,6,750,8);assert(odds.primary()>.9f);
-    assert(argc>=4 && argc<=6);root=argv[1];output=argv[2];assert(book.beginUI());
+    assert(argc>=4 && argc<=7);root=argv[1];output=argv[2];assert(book.beginUI());
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
+    if(argc==7)return range_replay::compare(argv[5],argv[6]);
     if(argc==6)return recordedSearches(argv[5]);
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();
