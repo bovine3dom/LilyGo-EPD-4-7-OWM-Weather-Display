@@ -90,7 +90,27 @@ The standby build keeps the card deselected after a verified close. Arduino-ESP3
 
 On standby build `06c804f`, the gauge fell from 454 to 352 mAh in 9,056.68 s of BOOT sleep. This gives **40.5 mA**. The pre-restore sample read −40 mA. The expander reported GPS enable low and panel power good high at that instant. The panel and renderer counters stayed constant. Two awake boundary samples and a sleep interval shared one boot ID. The 3,390 s of usable awake intervals in the trace averaged 334.1 mW. The frontlight was off.
 
-All three sleep readings (4, 122.2 and 40.5 mA) measure the complete badge under different conditions. For a comparison, use the same firmware, battery range and sleep duration. First measure BOOT sleep after a verified card write. Then repeat with the card removed before startup. Check the pre-restore current and expander bits in both logs. Use a meter to check the panel supply.
+## Card comparison, 15 December 2026
+
+Both BOOT sleeps used firmware `267451a` with the frontlight off. USB was disconnected at both boundaries.
+Each interval kept the same boot ID, panel frame count and paint count.
+The first run had a verified card log. The second used the internal flash log.
+
+| Card | Sleep duration | Remaining charge | Current at wake | Average current at wake |
+| --- | ---: | ---: | ---: | ---: |
+| Installed | 992.754 s | 1,500 → 1,489 mAh | 42 mA | 42 mA |
+| Removed before startup | 1,076.294 s | 1,499 → 1,498 mAh | 5 mA | 5 mA |
+
+The last two columns give the discharge magnitudes from the two gauge registers in the wake row.
+The whole badge drew 37 mA more at wake with the card installed.
+The first run averaged 39.9 mA from the change in charge.
+The second drop was one gauge step. Use a longer interval to measure that average.
+The [Endurance measurements](endurance.md#window-and-walking-test-15-december-2026) also gave 41–43 mA at quiet wakes with the card installed.
+
+The next build sends one byte of all ones with chip select high before it stops the SPI clock.
+[The card uses these clock pulses to release its data output](https://elm-chan.org/docs/mmc/mmc_e.html).
+[Some cards stay active until they receive the pulses](https://github.com/greiman/SdFat/issues/351).
+Repeat the first run to measure the effect on this card.
 
 ## Restart during the stationary test, 13 December 2026
 

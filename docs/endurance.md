@@ -116,7 +116,7 @@ The USB battery trace and the [SD counters](offline-flight.md#read-counters-with
 
 The two quiet measurements agree to about 1 mA. The 72-hour target requires 19.8 mA over the whole trip.
 At the measured duty cycle, 95% of the starting charge gives about 25 hours.
-Compare BOOT sleep with the same card present and absent. Keep the firmware, battery range and sleep duration fixed.
+The [BOOT sleep comparison](field-power.md#card-comparison-15-december-2026) gave 42 mA with the card and 5 mA without it.
 Also check the acquisition nap guard. The final receiver report had `blocked=1` and zero late wakes.
 
 The badge got local measurements in five of 25 searches. All five came on the return walk.
