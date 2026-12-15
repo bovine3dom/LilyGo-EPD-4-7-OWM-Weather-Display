@@ -265,6 +265,6 @@ Returning to the live map restored the receiver and the phone bond.
 
 1. Save all candidates proposed at each search, their scores, the omitted count and the two retained keys. Record the reason when a route fails to load.
 2. Log each branch's prior odds and each change from position, speed, sky count and terrain. Keep the receiver time and the phone request ID.
-3. Freeze the forecast before the next observation. Score it against the independent phone trace. Group by time since fix, speed, platform distance and reception quality.
+3. Use the [frozen SD forecasts](offline-flight.md#score-a-frozen-european-forecast) from `c8067e3`. Compare the weighted map positions with withheld phone fixes. Group by time since fix, speed, platform distance and reception quality. Check the coverage of the two retained routes separately from the full candidate count.
 4. Reserve whole journeys for validation. Measure correct-train recall and the score on the resulting map separately. Compare the energy score, the marker error and the proportion of time that has a forecast.
 Use the [motion tests](../tests/test_station_process.cpp), [radio tests](../tests/test_field_radio.cpp) and [graph tests](../tests/test_wide_network.cpp) for the corresponding observation laws.

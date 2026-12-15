@@ -3,6 +3,25 @@
 
 Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leave it awake for the sections you want to measure. A train selection records the rider’s stated service. At a transfer, **Reset trip** saves the summary and marks the start of the next ride. BOOT sleep pauses sampling. The next wake continues the log. The badge can record without USB, a network connection or an SD card.
 
+## Collect a paired train recording
+
+1. On the phone, start [Assist and continuous recording](../android/rail-sidecar/README.md#record-with-assist).
+   Check that **Raw epochs** increases after a minute with the screen locked.
+   Use a charger for a long recording. The continuous receiver also keeps the phone's GPS cache ready.
+2. On the badge, select **Settings → Bluetooth → Sync clock**. Return to the live zoom map.
+   Use **Reset trip** at the start of each new train. Keep the same trip at midnight and at a border.
+3. Put both receivers beside the same window. Leave a small gap. Use automatic matching for the first few minutes.
+   If necessary, choose the actual train. The recorder identifies a manual selection.
+4. Save the train number for each leg. If convenient, tap **Mark** on the phone at an actual departure,
+   a tunnel entrance or exit, or an unexpected stop. Note the event and mark number.
+   A mark supplies an independent time when both receivers lose their positions.
+5. Keep the phone recording through the arrival. Tap **Stop & save**. Export each phone file.
+   Save the [SD sessions](#export-after-the-ride) after the last ride.
+
+Use continuous recording for a reference. Use **Requests only** on a separate leg to test normal acquisition.
+A continuous recording can let Assist answer from the cache before a range search starts.
+Keep entire trips separate for tuning and validation. Exclude transfers and walks from train scores.
+
 ## Storage and consent
 
 The H752 flash layout has two 6.25 MiB application slots. The running image and USB upgrades use `app0`. Fine terrain occupies 3,538,885 bytes of the separate 3,538,944-byte data partition. The optional recorder uses the last 4 MiB of `app1`. The log stays in this space after export. Export before an OTA update, a partition change or a full-chip erase.
@@ -59,7 +78,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 
 | Type | Contents |
 | --- | --- |
-| 1 | Sampled receiver epoch: raw position, receiver time, accuracy, Doppler speed and course, measured track projection and its section. The prior chain, speed, delay and spread come from the timetable model *before* this epoch entered the ride recorder. The ordinary sampling interval is 2.5 seconds or longer. The badge also saves each fix during a departure check and the accepted epochs near range requests. |
+| 1 | Sampled receiver epoch: raw position, receiver time, accuracy, Doppler speed and course, measured track projection and its section. The prior chain, speed, delay and spread come from the timetable model *before* this epoch entered the ride recorder. From `c8067e3`, the European recorder saves each available epoch after SD verification while the queue has room. The fallback interval is 2.5 seconds or longer. The badge also saves each fix during a departure check and the accepted epochs near range requests. |
 | 2 | Receiver signal counts, fourth signal strength, solution quality and number used. Also contains the display estimate at that time. The badge records each accepted radio report when storage permits. It also samples at 10-second intervals or at a quality change. Flag 4 marks an accepted report. With flag 16, `chain` gives the change in median position along the same rail axis at the same tick. A negative value means backward. A type 2 position is a display output. |
 | 3 | Boot or arming marker. The `x` and `y` bytes hold the first eight ELF fingerprint bytes. |
 | 4 / 5 | Rider selection or return to automatic matching / completed trip reset. For type 4, flag 16 identifies a timed station input. In this case, `chain` gives Previous (0), Here (1) or Next (2). The fields `age_ms` and `delay_s` give the observation age at selection and the initial median delay. |
@@ -80,6 +99,8 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 21 | [Endurance totals](endurance.md#battery-target-and-snapshot-check-15-december-2026). Match the next type 12 row by boot, tick and event flag. `receiver_tod_ms` counts CPU sleep with GPS on. `station` counts snapshots. `age_ms` counts time to draw and submit them. `x` counts quiet wake samples. `y` is the sum of discharge readings in mA. `chain` and `prior` give minimum and maximum discharge, or −1 before the first sample. With `listed=254`, `candidates` counts hot restart commands up to 65,535. At window end, `quality` gives the startup method: 0 ordinary, 1 hot, 2 hot with fallback orbit records. |
 | 22 | Low battery shutdown attempt. The fields follow type 2 for the position estimate, spread, selected service and last fix age. `receiver_tod_ms` holds the battery percentage. |
 | 23 | TRP1 summary fragment after type 22. From byte 16, each row holds up to 54 bytes. `sigma_m` gives the zero-based part number, `systems` the part count and `listed` the byte count. |
+| 24 | [Frozen forecast](#score-a-frozen-european-forecast): marker, UTC milliseconds, service keys, retained point count and coverage flags. |
+| 25 | Up to four weighted map positions from the preceding type 24. Each position has its own branch number. |
 
 Type 19 stores the measurement UTC in seconds plus the milliseconds in `chain`. On a clock reply this is the phone clock.
 The tick gives delivery time. The age includes the time to process the reply.
@@ -346,10 +367,65 @@ sogotf --cpu shared --threads 1 --approx-execution-time 2 -- \
 
 The [comparison](../tools/ridebook/fit_energy.py) gives each report equal weight at each horizon. It checks for repeated boots. A positive `gain_m` means that the selected setting reduced the mean score. A null holdout means that this horizon still needs verification. Check how often the improvement repeats on different routes. The badge retains its original settings.
 
+## Score a frozen European forecast
+
+From `c8067e3`, the European badge copies its live position distribution at intervals of at least 15 seconds.
+It uses the map query before the next sky report. The GPS supply must be on.
+Endurance supplies samples during its receiver windows. The recorder keeps the existing wake schedule.
+It uses the [same weighted points](../tools/ridebook/energy_score.hpp) as the live score.
+The projection uses the platform tracks of each route. It retains up to 192 points.
+The badge records an empty header for a missing marker and a separate flag for a failed projection.
+
+The SD queue keeps 128 rows available for a receiver survey. A busy queue skips the entire forecast.
+A card failure discards derived forecasts from the failed batch. The flash reserve protects measurements.
+Send `l` over USB. Check `FORECAST` for queued, empty, partial, invalid, busy and discarded counts.
+Check `SDRIDE` for verified rows. The [host test](../tests/test_europe_badge.cpp) exercised both 15–16 and
+16–17 December with edition 19. Each simulated trip supplied 3,876 projections at 15-second intervals.
+They used 3,870,560 bytes before queue limits. The clock changed once during the simulated Channel gap.
+
+Run the [scorer](../tools/ridebook/score_cloud.py) on a copy of the SD folder and a continuous recording.
+Repeat `--ride` for separate boots and `--phone` for separate files.
+Use `--exclude-utc START END` for each walk or transfer. Supply ISO times with UTC offsets.
+For a record count alone, omit `--phone` and `--pairs`.
+
+```sh
+umask 077
+sogotf --cpu shared --threads 1 --approx-execution-time 30 -- \
+  env PATH=/usr/lib/ccache/bin:$PATH python3 tools/ridebook/score_cloud.py \
+    --ride /private/FIELDLOG/C3668AAD --phone /private/train.jsonl.gz \
+    --pairs /private/comparison.jsonl
+```
+
+The scorer checks the CRC, order, count and mass of each group.
+Each snapshot gets the nearest phone observation within 750 ms. Each target supplies one comparison.
+The scorer excludes phone positions shared with the badge, including delayed cache transfers and raw signal windows.
+The phone reference can still share reception errors with earlier inputs.
+Check the time offsets: 500 ms at 300 km/h corresponds to 42 m.
+The [energy score](#score-the-position-distribution) uses the reported phone radius divided by 1.5096 as the per-axis error.
+Use the private pairs file for branch weights, target times, marker errors and score components.
+Compare complete and partial forecasts separately. A partial law gives probabilities conditional on the retained routes.
+The counts cover saved observations. Use missing markers and unpaired forecasts to check coverage.
+
+**Format.** Type 24 has `sigma_m=1`. The time is `utc*1000 + receiver_tod_ms` in UTC milliseconds.
+A zero UTC means the clock needs an anchor. The tick remains available.
+Flags 1, 2, 4 and 8 identify manual selection, partial support, visible marker and schedule-only motion.
+Flags 16, 32, 64 and 128 identify receiver power, Endurance, platform and projection failure.
+The fields `x_m`, `y_m`, `age_ms`, `predicted_dmps` and `delay_s` describe the estimate.
+The fields `measured_dmps` and `scheduled_dmps` count radio and terrain reports.
+`line` counts resident timed branches. Zero with a visible marker identifies a graph forecast.
+`course_deg` gives the branch of the marker on timed routes.
+Read the two packed run keys and service days from (`station`, `date`) and (`chain`, `prior`).
+Bits 26 and above of a run key identify the timetable file. The low 26 bits identify the run.
+`run` counts points and `systems` counts following rows.
+
+Type 25 uses `flags=1`, the same boot, tick, UTC second and view, and a zero-based fragment index in `sigma_m`.
+`systems` repeats the row count. `listed` counts points in this row.
+Bytes 16–63 hold four little-endian binary32 triples (east, north, mass). Bytes 64–67 give their branch numbers.
+
 ## Check a forecast against the phone
 
 Use [phone_forecast.py](../tools/ridebook/phone_forecast.py) for rides recorded with the flash map.
-For a European SD card ride, use the [receiver comparison](../android/rail-sidecar/README.md#read-the-files) and the [live score](#score-the-position-distribution).
+For a European SD card ride, use the [frozen score](#score-a-frozen-european-forecast), the [receiver comparison](../android/rail-sidecar/README.md#read-the-files) and the [live score](#score-the-position-distribution).
 
 Make a private JSON file with one entry per recording. Give each boot once.
 Use the seven original [energy replay files](../tools/ridebook/replay_flight.py) in each assets directory.
