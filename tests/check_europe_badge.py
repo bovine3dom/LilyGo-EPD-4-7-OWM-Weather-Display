@@ -80,7 +80,7 @@ if __name__ == '__main__':
     parser.add_argument('edition', type=Path)
     parser.add_argument('--preview-dir', type=Path)
     parser.add_argument('--cache', type=Path)
-    parser.add_argument('--fast', type=Path, help='Root of the optional FIELDATLAS/fast tree')
+    parser.add_argument('--fast', type=Path, help='Directory that contains the optional FIELDATLAS/fast tree')
     parser.add_argument('--journey', nargs=4, metavar=('LOG', 'TRAIN', 'START', 'END'),
                         help='Score the moving shortlist on one Rail Sidecar recording in [START, END)')
     parser.add_argument('--ranges', action='store_true', help='Compare raw ranges with a fixed train and a withheld target')

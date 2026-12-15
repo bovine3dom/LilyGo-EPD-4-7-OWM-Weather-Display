@@ -12,6 +12,25 @@ badge::FlightLog<FlightIO> flight;badge::card::RideCard rideCard;badge::RideMedi
 void flightCardStatus(){Serial.printf("SDRIDE state=%s synced=%u pending=%u flash_only=%u failures=%u lost_pending=%u free_mib=%u free_known=%s io_ms=%u result=%s fr=%d folder=%08lx file=%08lx bytes=%lu\n",
     rideMedia.state(),rideMedia.synced,rideMedia.pending,rideMedia.localOnly,rideMedia.errors,rideMedia.lost,rideCard.freeMiB,rideCard.exact?"reported":"lower-bound",rideCard.lastMs,rideCard.reason,rideCard.result,(unsigned long)rideCard.folder(),(unsigned long)rideCard.file(),(unsigned long)rideCard.size());}
 void flightCardTick(uint32_t now,bool safe,bool force=false){if(rideMedia.tick(now,safe,force))flightCardStatus();}
+// Reuse the periodic map query before the next sky report changes it.
+// The card queue owns a copy before another query can reuse the density.
+badge::FlightForecast forecasts;
+void flightForecast(uint32_t now,const MapEstimate* e){
+    if(!sdOnly || !ready || !rail || lowPower || tripped || replay.active() || !rideMedia.recording() || !forecasts.due(now))return;
+    badge::FlightRow h;h.boot=bootId;h.ms=now;h.view=uint8_t(view);h.line=0;
+    if(gpsClock.known){
+        int64_t stamp=badge::clockUs()/1000-uint32_t(millis()-now);
+        if(badge::GpsClock::valid(stamp/1000)){h.utc=stamp/1000;h.tod=stamp%1000;}
+    }
+    h.age=hasFix?now-lastFix:UINT32_MAX;
+    h.flags=16|(ecoActive?32:0);
+    if(cardRide){
+        if(cardRide->manual)h.flags|=1;
+        h.candidates=std::min(cardRide->page.total,65535u);
+        badge::FlightForecast::routes(h,cardRide->passage,e);
+    }
+    forecasts.record(rideMedia,h,e);
+}
 uint32_t logGpsAt=0,logRfAt=0;int lastLogQuality=-9;
 int16_t speed10(float v){return std::isfinite(v) && v>=0?int16_t(std::min(32767L,lroundf(v*10))):-1;}
 badge::FlightRow flightBase(uint32_t now,uint8_t kind,uint32_t tod=UINT32_MAX){badge::FlightRow r;r.boot=bootId;r.ms=now;r.kind=kind;r.view=uint8_t(view);r.line=regions.active();
@@ -74,7 +93,9 @@ void flightVerifyTick(){
 }
 void flightFix(const badge::RideReading& obs){
     bool checking=trip.meter.checking_departure(obs.kmh);
-    if(!rideMedia.room() || replay.active() || (!obs.fromPhone && logGpsAt && obs.tick-logGpsAt<2500 && !checking && !rxProbe.survey.wantReference(obs.tick)))return;
+    if(!rideMedia.room() || replay.active())return;
+    if(!obs.fromPhone && logGpsAt && obs.tick-logGpsAt<2500 && !checking &&
+       !rxProbe.survey.wantReference(obs.tick) && !(sdOnly && rideMedia.detailed()))return;
     if(!obs.fromPhone)logGpsAt=obs.tick;
     auto r=flightBase(obs.tick,1,obs.tod);if(!europeanTimes())r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
     r.speed=speed10(obs.kmh/3.6f);r.sigma=std::clamp(int(lroundf(obs.sigma)),0,255);if(field::norm(obs.course)>.8f)r.course=(int(lroundf(atan2f(obs.course.x,obs.course.y)*180/PI))+360)%360;
@@ -145,6 +166,8 @@ void flightStation(uint32_t now,unsigned before,uint32_t lastUtc){if(!rideMedia.
 void flightStatus(bool arm){bool ok=arm?flight.arm():flight.resume();bool blank=!ok && flight.io.safe() && flight.blank(0,flight.Size);
     Serial.printf("RIDELOG state=%s rows=%u capacity=%u data_offset=0x%lx\n",ok?flight.next==flight.Capacity?"full":"recording":blank?"erased-disabled":"occupied-or-ineligible",flight.next,flight.Capacity,(unsigned long)(0x650000+flight.Data));
     rideMedia.permit(ok);flightCardStatus();if(arm && ok)flightEvent(millis(),3);
+    if(sdOnly)Serial.printf("FORECAST queued=%u empty=%u partial=%u invalid=%u busy=%u discarded=%u\n",
+        forecasts.saved,forecasts.empty,forecasts.partial,forecasts.invalid,forecasts.busy,rideMedia.discardedForecasts);
     if(ok && flight.next){badge::FlightRow r;bool valid=flight.io.read(flight.Data+(flight.next-1)*sizeof(r),&r,sizeof(r)) &&
         r.tag==0x31474c52 && r.crc==ridebook::record_crc((uint8_t*)&r,sizeof(r)-4);
         Serial.printf("RIDELOG readback index=%u crc=%s kind=%u\n",flight.next-1,valid?"ok":"damaged",valid?r.kind:0);}}

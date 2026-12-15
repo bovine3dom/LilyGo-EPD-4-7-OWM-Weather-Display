@@ -4,6 +4,12 @@
 #include "rail_display.h"
 #include "../../../tools/ridebook/energy_score.hpp"
 namespace badge {
+inline ridebook::TrackLaw forecastTracks(const MapEstimate& e,unsigned i,float s){
+    auto& a=e.axes;
+    if(!a.trace || a.origin[i].id==a.origin[0].id)return e.density()->platforms(s);
+    if(a.otherStop.count() && a.otherStop.chain()==s)return {a.otherStop,a.otherFix};
+    return {a.otherTracks.at(s),a.otherFix};
+}
 // Type 18. Freeze map points before the receiver update. The pointers
 // in MapEstimate can change as soon as the application accepts the fix.
 class FlightEnergy {
@@ -24,9 +30,9 @@ public:
         row.speed=-1;
         if(!e.visible() || e.axes.onFoot || !(sigma>0 && sigma<255))return;
         row.sigma=lroundf(sigma);
-        if(cloud.freeze(*e.density(),[&](unsigned i,float s){
+        if(cloud.freezeTracks(*e.density(),[&](unsigned i,float s){
                 return e.axes.trace?e.axes.at(i,s).p:project(s);
-            }))row.speed=cloud.size();
+            },[&](unsigned i,float s){return forecastTracks(e,i,s);}))row.speed=cloud.size();
     }
     bool step(){
         if(!pending)return false;

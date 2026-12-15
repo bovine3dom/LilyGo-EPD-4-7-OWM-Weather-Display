@@ -3,6 +3,7 @@
 #include "../firmware/atlas_pro/src/card_terrain.h"
 #include "../firmware/atlas_pro/src/card_network.h"
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
+#include "../firmware/atlas_pro/src/flight_forecast.h"
 #include "../firmware/atlas_pro/src/position_evidence.h"
 #include "../firmware/atlas_pro/src/card_journey.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
@@ -25,6 +26,35 @@ static TerrainCard atlas;
 static Terrain dem;
 static Book book;
 static RideLookup lookup;
+static unsigned checkSnapshot(CardPassage& path,const MapEstimate& e){
+    FlightRow h,rows[FlightForecast::Rows];h.boot=22;h.utc=1797000000;h.ms=100;h.tod=212;
+    FlightForecast::routes(h,path,&e);
+    auto n=FlightForecast::encode(rows,h,&e);
+    auto& head=rows[0];
+    assert(n>1 && head.kind==24 && head.run && unsigned(head.groups)+1==n);
+    assert(head.x==lroundf(e.pose.p.x) && head.y==lroundf(e.pose.p.y));
+    assert(bool(head.flags&2)==e.density()->partial && bool(head.flags&8)==e.scheduleOnly);
+    assert(unsigned(h.line)==(e.queried?path.branches():0u));
+    float mass[field::BeamSize]{},total=0;
+    for(unsigned i=1;i<n;++i){
+        auto& r=rows[i];auto bytes=reinterpret_cast<const uint8_t*>(&r);
+        assert(r.kind==25 && r.sigma==i-1 && r.groups==head.groups && r.listed>0 && r.listed<=4);
+        for(unsigned j=0;j<r.listed;++j){
+            float v[3];memcpy(v,bytes+16+j*sizeof v,sizeof v);
+            assert(std::isfinite(v[0]) && std::isfinite(v[1]) && v[2]>0 && bytes[64+j]<field::BeamSize);
+            mass[bytes[64+j]]+=v[2];total+=v[2];
+        }
+    }
+    assert(fabsf(total-1)<.0001f);
+    if(h.line){
+        assert(h.station==uint32_t(path.branch(0).trip.selected.run) && head.course==e.axes.origin[0].id);
+        if(h.line==2)assert(h.chain==path.branch(1).trip.selected.run);
+    }
+    for(unsigned i=0;i<e.density()->n;++i)
+        mass[h.line?e.axes.origin[i].id:i]-=e.density()->paths[i].mass/e.density()->total;
+    for(float left:mass)assert(fabsf(left)<.0001f);
+    return n*sizeof(FlightRow);
+}
 // Fixture values belong to the imported timetable, never to the router.
 // The December release moves the Paris departure and changes UK trip labels.
 struct Fixture {
@@ -423,6 +453,7 @@ static void replayRide(const std::string& assets){
         MapEstimate e;ridebook::PositionDensity law;
         if(cardPosition(e,law,now)){
             assert(e.visible() && law.n && law.total>0);++poses;
+            checkSnapshot(j.passage,e);
             if(e.train.point.ok){
                 ++timed;
                 // A short stand cannot turn a few minutes of delay into
@@ -435,6 +466,7 @@ static void replayRide(const std::string& assets){
                 if(!sec){
                     assert(e.queried && j.list.total>1 && !j.visits());
                     e={};assert(e.network(law,*cardNet,now*.001f,"card-track"));
+                    checkSnapshot(j.passage,e);
                 }
                 assert(e.axes.trace && e.queried==(sec==40));
                 if(sec)assert(j.list.total>1 && e.axes.graph==&j.passage && e.train.point.ok);
@@ -1134,11 +1166,12 @@ static void packedBoards(BoardDirectory& dir){
 #endif
 // Use one badge clock through four train rides, including a tick wrap at
 // midnight. Each exchange can also contain a fix from a previous ride.
-static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
+static void sparseTransfers(int day,std::initializer_list<BoardDirectory::Row> tickets){
     ZoneLatch zone;
     phone::PhoneHistory history;
-    auto tick=[](int64_t utc){return uint32_t(1000*(utc-stamp(0,0,16)));};
-    auto blackout=[](int64_t utc){return utc>=stamp(9,0,16) && utc<stamp(9,55,16);};
+    auto tick=[day](int64_t utc){return uint32_t(1000*(utc-stamp(0,0,day)));};
+    auto blackout=[day](int64_t utc){return utc>=stamp(9,0,day) && utc<stamp(9,55,day);};
+    unsigned bytes=0;
     phone::Reply previous;
     unsigned changes=0,frames=0,positions=0,delayed=0,transfers=0,blackouts=0;
     int offset=60;
@@ -1234,6 +1267,7 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
             }
             MapEstimate e;ridebook::PositionDensity law;
             assert(path.position(e,law,tick(utc)) && e.visible() && law.total>0);
+            bytes+=checkSnapshot(path,e);
             assert(std::isfinite(e.train.point.chain) && std::isfinite(e.train.positionSpread));
             int id=path.localZone(zones,zone,utc,e,!fresh);
             int next=zones.offset(id,utc);
@@ -1249,7 +1283,7 @@ static void sparseTransfers(std::initializer_list<BoardDirectory::Row> tickets){
         printf("Transfer %s: %u phone positions, %d min offset, %u offset changes, first/top page/trials %u/%u/%u\n",
                row.train,positions-here,offset,changes,first,found,search);
     }
-    printf("Transfers: %u resets, %u frames, %u late fixes, %u gap frames\n",transfers,frames,delayed,blackouts);
+    printf("Transfers to Dec %d: %u resets, %u frames, %u late fixes, %u gap frames, %u forecast bytes\n",day,transfers,frames,delayed,blackouts,bytes);
     assert(transfers==3 && blackouts && delayed && offset==0 && changes==1);
     assert(trackedLeads>=coldLeads);
     journey.reset();
@@ -1331,6 +1365,7 @@ static void boardingWithoutFix(){
         assert(!strcmp(journey.choice.label,train) && journey.passage.ready());
         auto m=mounts;MapEstimate marker;ridebook::PositionDensity law;
         assert(journey.passage.position(marker,law,t) && marker.visible() && marker.scheduleOnly);
+        checkSnapshot(journey.passage,marker);
         assert(!journey.passage.active().anchor.fix.utc);
         char desc[66];journey.footer(desc,zones,t);puts(desc);
         if(relation==R::Here)assert(marker.train.point.platform);
@@ -1398,13 +1433,16 @@ static void boardingWithoutFix(){
         assert(journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
         return *row;
     };
-    auto channel=board("paris nord","pancras",stamp(8,feed.parisMinute-2,16),"9015");
-    board("paris nord","pancras",stamp(8,42,16),"9015",R::Previous,2);
-    board("st pancras international","pancras",stamp(10,25,16),"9015",R::Next);
-    auto night=board("nice ville","paris austerlitz",stamp(17,58,15),"5772");
-    auto local=board("st pancras","farringdon",stamp(10,40,16),feed.tl);
-    auto south=board("london waterloo","portsmouth",stamp(10,58,16),feed.sw);
-    sparseTransfers({night,channel,local,south});
+    // Exercise both adjacent service dates. The sleeper starts on the previous day.
+    for(int day=16;day<=(feed.parisMinute==december.parisMinute?17:16);++day){
+        auto channel=board("paris nord","pancras",stamp(8,feed.parisMinute-2,day),"9015");
+        board("paris nord","pancras",stamp(8,42,day),"9015",R::Previous,2);
+        board("st pancras international","pancras",stamp(10,25,day),"9015",R::Next);
+        auto night=board("nice ville","paris austerlitz",stamp(17,58,day-1),"5772");
+        auto local=board("st pancras","farringdon",stamp(10,40,day),feed.tl);
+        auto south=board("london waterloo","portsmouth",stamp(10,58,day),feed.sw);
+        sparseTransfers(day,{night,channel,local,south});
+    }
     board("luzern","brienz",stamp(14,4,12),"LIX 2930");
     journey.reset();
 }
@@ -1445,6 +1483,7 @@ static void live(const std::string& assets){
         assert(path.branch(0).anchor.fix.utc && path.branch(1).anchor.fix.utc);
         MapEstimate marker;ridebook::PositionDensity law;
         assert(path.position(marker,law,t) && law.partial && marker.hollow() && marker.queried);
+        checkSnapshot(path,marker);
         assert(std::isfinite(marker.train.positionSpread) && marker.train.nearby>=0 && marker.train.nearby<=1.00001f);
         assert(!journey.page.trains[1].departure); // retain the terminal arrival
         float mass[2]={};
@@ -1471,6 +1510,7 @@ static void live(const std::string& assets){
             assert(!path.prepareCandidates(atlas.rideFiles(),lookup,proposed,false));
             assert(path.revision()==revision && path.primaryWeight()==posterior);
             assert(path.position(marker,law,t+10000) && marker.axes.origin[0].id==1);
+            checkSnapshot(path,marker);
             std::swap(proposed.trains[0],proposed.trains[1]);
         }
         assert(mounts==m && journey.select(1) && journey.manual && journey.list.total==1);

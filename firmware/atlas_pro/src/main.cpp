@@ -15,7 +15,7 @@
 #include "ride_media.h"
 #include "sd_ride.h"
 #include "fusion_log.h"
-#include "flight_energy.h"
+#include "flight_forecast.h"
 #include "endurance.h"
 #include "../../../tools/ridebook/rail_radio.hpp"
 #include "gps_replay.h"
@@ -401,12 +401,13 @@ void gnssReport(uint32_t now){
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
     if((hasFix || trip.fromCall() || timedPath()) && !lowPower){auto e=positionAt(now);auto& f=e.train.point;
+        flightForecast(now,&e);
         if(e.visible() && f.ok)prior={f.chain,f.dir,e.axes.cover[0],e.axes.line};
         Serial.printf("FUSION source=%s line=%d fix_age_ms=%lu marker_mps=%.1f plan_mps=%.1f sx_m=%.0f sv_mps=%.1f measured_lag_s=%.0f eta_delay_s=%d speed_known=%d anchor_call=%d anchor_wait=%.4f p25=%.3f hollow=%d reports=%u sky=%u tracks=%u ptrack=%.3f\n",
             e.source,regions.active(),(unsigned long)(hasFix?now-lastFix:UINT32_MAX),e.pose.v,f.ok?f.scheduleMps:NAN,
             f.ok?e.train.positionSpread:NAN,f.ok?e.train.speedSpread:NAN,e.train.measuredLag,f.delay,measuredSpeed.kmh(now)>=0 || e.speedKnown,
             e.train.departure.call,e.train.departure.waiting,e.train.nearby,e.hollow(),e.train.reports,e.train.views,e.train.trackCount,e.train.trackProbability);
-    }
+    }else flightForecast(now,nullptr);
     Serial.printf("GNSS baud=%d rail=%d bytes=%lu valid=%lu bad=%lu rmc=%lu gga=%lu fix=%lu used=%d view=%d q=%d age_ms=%ld\n",
         baud,rail,(unsigned long)nmea.bytes,(unsigned long)nmea.good,(unsigned long)nmea.bad,(unsigned long)nmea.rmc,
         (unsigned long)nmea.gga,(unsigned long)nmea.fixes,nmea.used,nmea.view,nmea.quality,hasFix?long(now-lastFix):-1L);

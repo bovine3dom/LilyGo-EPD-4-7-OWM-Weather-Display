@@ -30,55 +30,67 @@ struct EnergyScore {
     bool valid()const{return std::isfinite(raw) && std::isfinite(observed);}
 };
 
-// Store a forecast before consuming the new evidence. Midpoint quadrature
-// subdivides continuous cells by mass. Each atom and every platform branch
-// gets its own weight, even for an alternative with very little mass.
+// The offline recorder and live scorer use the same midpoint rule. Preserve
+// station atoms on each route's own track table. The caller decides how to
+// label an incomplete shortlist; its retained paths still have useful mass.
+template<class Project,class Platforms,class Emit>
+bool energyPoints(const PositionDensity& d,Project project,Platforms platforms,Emit emit,unsigned subdivisions=32){
+    if(!(d.total>0) || !std::isfinite(d.total))return false;
+    for(unsigned j=0;j<d.n;++j){
+        const auto& p=d.paths[j];
+        for(int i=0;i<d.N;){
+            float a=p.x[i],b=p.x[i+1];
+            int end=i+1;
+            if(a==b)while(end<d.N && p.x[end+1]==a)++end;
+            float mass=(p.law.at(end)-p.law.at(i))*(p.mass/d.total);
+            i=end;
+            if(mass==0)continue;
+            if(!(a<=b && mass>0 && mass<=1.00001f))return false;
+            if(a==b){
+                auto law=platforms(j,a);
+                if(law.tracks.count()){
+                    for(unsigned k=0;k<law.tracks.count();++k){
+                        auto v=law.tracks.point(k);
+                        if(!emit(j,v.east,v.north,mass*law.probability(k)))return false;
+                    }
+                    continue;
+                }
+            }
+            unsigned count=a==b?1:std::max(1u,unsigned(ceilf(subdivisions*mass)));
+            for(unsigned k=0;k<count;++k){
+                auto v=project(j,a+(b-a)*((k+.5f)/count));
+                if(!emit(j,v.x,v.y,mass/count))return false;
+            }
+        }
+    }
+    return true;
+}
+
 template<unsigned Capacity>
 class EnergyCloud {
     struct Point {float x,y,w;};
     Point points[Capacity];
     unsigned n=0;
     float sum=0;
+public:
     bool add(float x,float y,float weight){
-        if(!std::isfinite(x) || !std::isfinite(y) || !(weight>0) || n==Capacity)return false;
+        if(!std::isfinite(x) || !std::isfinite(y) || !(weight>0) || !std::isfinite(weight) || n==Capacity)return false;
         points[n++]={x,y,weight};sum+=weight;return true;
     }
-public:
     unsigned size()const{return n;}
+    template<class Project,class Platforms>
+    bool freezeTracks(const PositionDensity& d,Project project,Platforms platforms,unsigned subdivisions=32){
+        n=0;sum=0;
+        if(d.partial || subdivisions>Capacity)return false;
+        bool ok=energyPoints(d,project,platforms,[&](unsigned,float x,float y,float w){
+            return add(x,y,w);
+        },subdivisions);
+        if(!ok || !(fabsf(sum-1)<.0001f)){n=0;sum=0;return false;}
+        return true;
+    }
     template<class Project>
     bool freeze(const PositionDensity& d,Project project,unsigned subdivisions=32){
-        n=0;sum=0;
-        if(d.partial || !(d.total>0) || !std::isfinite(d.total) || subdivisions>Capacity)return false;
-        auto fail=[&](){n=0;sum=0;return false;};
-        for(unsigned j=0;j<d.n;++j){
-            const auto& p=d.paths[j];
-            for(int i=0;i<d.N;){
-                float a=p.x[i],b=p.x[i+1];
-                int end=i+1;
-                if(a==b)while(end<d.N && p.x[end+1]==a)++end;
-                float mass=(p.law.at(end)-p.law.at(i))*(p.mass/d.total);
-                i=end;
-                if(mass==0)continue;
-                if(!(a<=b && mass>0 && mass<=1.00001f))return fail();
-                if(a==b){
-                    auto law=d.platforms(a);
-                    if(law.tracks.count()){
-                        for(unsigned k=0;k<law.tracks.count();++k){
-                            auto v=law.tracks.point(k);
-                            if(!add(v.east,v.north,mass*law.probability(k)))return fail();
-                        }
-                        continue;
-                    }
-                }
-                unsigned count=a==b?1:std::max(1u,unsigned(ceilf(subdivisions*mass)));
-                for(unsigned k=0;k<count;++k){
-                    auto v=project(j,a+(b-a)*((k+.5f)/count));
-                    if(!add(v.x,v.y,mass/count))return fail();
-                }
-            }
-        }
-        if(!(fabsf(sum-1)<.0001f))return fail();
-        return true;
+        return freezeTracks(d,project,[&](unsigned,float a){return d.platforms(a);},subdivisions);
     }
     // Each call consumes a row of the triangular pair matrix. The
     // badge can resume in the next idle interval after handling touch.

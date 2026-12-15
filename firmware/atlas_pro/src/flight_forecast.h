@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "flight_energy.h"
+namespace badge {
+// A snapshot is an estimator output. Keep the two full service keys, the
+// displayed point and the weighted map positions from this exact query.
+struct FlightForecast {
+    static constexpr unsigned Capacity=192,PerRow=4,Rows=1+Capacity/PerRow;
+    static_assert(offsetof(FlightRow,tod)==16 && offsetof(FlightRow,line)==64 && sizeof(float)==4);
+    uint32_t last=0;
+    unsigned saved=0,empty=0,partial=0,invalid=0,busy=0;
+    bool due(uint32_t now)const{return !(saved+busy) || now-last>=15000;}
+
+    template<class Passage> static void routes(FlightRow& h,Passage& passage,const MapEstimate* e){
+        h.line=0;
+        if(!e || !e->visible() || e->axes.graph!=&passage || !passage.ready())return;
+        h.line=passage.branches();
+        auto a=passage.branch(0).trip.selected;
+        h.station=a.run;h.date=a.date;
+        if(h.line==2){
+            auto b=passage.branch(1).trip.selected;
+            h.chain=b.run;h.prior=b.date;
+        }
+    }
+
+    // The writer supplies Rows free slots. Only publish points if the
+    // complete retained mass fits, including every alternative platform.
+    static unsigned encode(FlightRow* out,FlightRow base,const MapEstimate* estimate){
+        auto& h=out[0];h=base;h.kind=FlightRow::Forecast;h.sigma=1;h.run=0;h.groups=0;
+        if(!estimate || !estimate->visible())return 1;
+        auto& e=*estimate;auto& d=*e.density();
+        h.flags|=4|(d.partial?2:0)|(e.scheduleOnly?8:0)|(e.train.point.platform?64:0);
+        h.x=lroundf(e.pose.p.x);h.y=lroundf(e.pose.p.y);
+        h.speed=std::min(e.train.reports,32767u);h.planned=std::min(e.train.views,32767u);
+        if(e.speedKnown)h.predicted=std::clamp(lroundf(e.pose.v*10),0L,32767L);
+        if(e.train.point.ok)h.delay=std::clamp(e.train.point.delay,-32767,32767);
+        if(h.line)h.course=e.axes.origin[0].id;
+        unsigned n=0;float sum=0;
+        auto emit=[&](unsigned j,float x,float y,float weight){
+            if(n>=Capacity || !(weight>0) || !std::isfinite(x) || !std::isfinite(y))return false;
+            int id=h.line?e.axes.origin[j].id:int(j);
+            if(id<0 || id>=(h.line?h.line:field::BeamSize))return false;
+            unsigned slot=n%PerRow;
+            auto& r=out[1+n/PerRow];
+            if(!slot){
+                r=FlightRow{};r.kind=FlightRow::Points;r.boot=h.boot;r.ms=h.ms;r.utc=h.utc;
+                r.flags=1;r.sigma=n/PerRow;r.listed=0;r.view=h.view;
+            }
+            float v[]={x,y,weight};auto bytes=reinterpret_cast<uint8_t*>(&r);
+            std::memcpy(bytes+16+slot*sizeof(v),v,sizeof(v));bytes[64+slot]=uint8_t(id);
+            ++r.listed;++n;sum+=weight;return true;
+        };
+        if(!e.axes.trace || e.axes.onFoot || d.n>field::BeamSize || !ridebook::energyPoints(d,
+            [&](unsigned j,float s){return e.axes.at(j,s).p;},
+            [&](unsigned j,float s){return forecastTracks(e,j,s);},emit) || !(fabsf(sum-1)<.0001f)){
+            h.flags|=128;return 1;
+        }
+        h.run=n;h.groups=(n+PerRow-1)/PerRow;
+        for(unsigned i=1;i<=h.groups;++i)out[i].groups=h.groups;
+        return 1+h.groups;
+    }
+    template<class Media> void record(Media& media,FlightRow base,const MapEstimate* e){
+        last=base.ms;uint8_t flags=0;
+        if(!media.forecast(Rows,[&](FlightRow* out){
+            auto n=encode(out,base,e);flags=out->flags;return n;
+        })){++busy;return;}
+        ++saved;empty+=!(flags&4);partial+=bool(flags&2);invalid+=bool(flags&128);
+    }
+};
+}

@@ -4,6 +4,8 @@
 #include <cstddef>
 namespace badge {
 struct FlightRow {
+    static constexpr uint8_t Forecast=24,Points=25;
+    bool derived()const{return kind==Forecast || kind==Points;}
     uint32_t tag=0x31474c52,boot=0,ms=0,utc=0,tod=UINT32_MAX,date=0,station=0;
     int32_t x=INT32_MIN,y=INT32_MIN,chain=-1,prior=-1;uint32_t age=UINT32_MAX;
     int16_t speed=-1,planned=-1,predicted=-1,course=-1,delay=INT16_MIN;uint16_t run=65535,candidates=0,spread=65535;

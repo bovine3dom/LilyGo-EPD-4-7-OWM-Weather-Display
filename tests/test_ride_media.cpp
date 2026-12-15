@@ -46,6 +46,33 @@ void media(){
     Rig d;d.log.start(55,nullptr,true);assert(d.write());d.flush();assert(!d.card.calls && d.flash.next==1);
     d.flash.next=Flash::Capacity-RawFlight::Reserve;assert(!d.write(15) && !d.write(16) && !d.write(20) && d.write());
 }
+void forecasts(){
+    Rig a;
+    auto build=[&](FlightRow* r){
+        for(unsigned i=0;i<49;++i){
+            r[i]={};r[i].boot=55;r[i].kind=i?FlightRow::Points:FlightRow::Forecast;
+        }
+        return 49u;
+    };
+    assert(!a.log.forecast(49,build)); // wait for first verified card batch
+    assert(a.write());a.flush();assert(a.log.detailed());
+    auto first=a.flash.next;
+    assert(a.log.forecast(49,build) && a.log.forecast(49,build));
+    assert(!a.log.forecast(49,build) && a.log.pending==98 && first==a.flash.next);
+    assert(a.log.room(RawFlight::RoundRoom,RawFlight::Reserve));
+    a.flush();assert(a.card.data.size()==99 && a.flash.next==first);
+    assert(a.log.forecast(49,build));assert(a.write());assert(a.log.forecast(49,build));
+    a.card.ok=false;a.flush();
+    assert(a.log.discardedForecasts==2 && !a.log.pending && !a.log.lost);
+    assert(a.flash.next==first+1 && a.log.localOnly==1 && !a.log.forecast(49,build));
+    assert(!a.log.detailed());
+    // The reserve remains usable even with a full internal mirror.
+    Rig b;b.flash.next=Flash::Capacity;assert(b.write());b.flush();
+    assert(b.log.forecast(49,build) && b.write());b.card.ok=false;b.flush();
+    assert(b.log.pending==1 && b.buf[0].kind==1 && b.log.discardedForecasts==1);
+    b.card.ok=true;b.log.tick(b.t+120000,true);
+    assert(!b.log.pending && b.card.data.size()==2);
+}
 void checkpoint(){
     RideCheckpoint ride;FlightRow pose;pose.kind=RideCheckpoint::Pose;pose.boot=55;pose.ms=55555;pose.utc=1796860800;
     pose.station=72001;pose.x=343;pose.y=-200;pose.tod=5;
@@ -113,4 +140,4 @@ static void activity(const char* out){
     assert(!r.x && !r.chain && r.flags==1 && r.predicted==-140);
     if(f)fclose(f);
 }
-int main(int argc,char** argv){activity(argc>1?argv[1]:nullptr);media();checkpoint();volume();puts("Eight-hour SD saturation, CRC, reserved flash, unplug/full card, retry, sleep and FAT32 volume guards passed.");}
+int main(int argc,char** argv){activity(argc>1?argv[1]:nullptr);media();forecasts();checkpoint();volume();puts("Eight-hour SD saturation, CRC, reserved flash, unplug/full card, retry, sleep and FAT32 volume guards passed.");}

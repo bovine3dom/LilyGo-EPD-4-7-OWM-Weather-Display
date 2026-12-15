@@ -28,7 +28,7 @@ template<class Flash,class Card> class RideMedia {
 public:
     static constexpr unsigned Slots=256,FlushRows=192,FlashSpare=24000;
     static constexpr uint32_t MirroredMs=120000,BufferedMs=60000;
-    unsigned pending=0,synced=0,localOnly=0,errors=0,lost=0;uint32_t boot=0;
+    unsigned pending=0,synced=0,localOnly=0,errors=0,lost=0,discardedForecasts=0;uint32_t boot=0;
     RideMedia(Flash& f,Card& c):flash(f),card(c){}
     void start(uint32_t id,FlightRow* buffer,bool permission){boot=id;buf=buffer;armed=permission;}
     void permit(bool yes){if(yes)armed=true;}
@@ -42,11 +42,34 @@ public:
         unmirrored|=!copy[pending];
         r.crc=ridebook::record_crc((const uint8_t*)&r,offsetof(FlightRow,crc));buf[pending++]=r;return true;
     }
+    // Derived forecasts use the unused tail of the SD queue. Commit the
+    // entire group at once and leave space for a full receiver survey.
+    bool detailed()const{return good && onCard() && pending<FlushRows;}
+    bool extraRoom(unsigned n=1)const{
+        return good && onCard() && n<=Slots-pending && Slots-pending-n>=RawFlight::RoundRoom;
+    }
+    template<class Build> bool forecast(unsigned limit,Build build){
+        if(!extraRoom() || limit>Slots-pending)return false;
+        unsigned n=build(buf+pending);
+        if(!n || n>limit || !extraRoom(n))return false;
+        for(unsigned i=0;i<n;++i){
+            auto& r=buf[pending+i];
+            if(r.boot!=boot || r.kind!=(i?FlightRow::Points:FlightRow::Forecast))return false;
+            r.crc=ridebook::record_crc((const uint8_t*)&r,offsetof(FlightRow,crc));
+            copy[pending+i]=false;
+        }
+        pending+=n;unmirrored=true;return true;
+    }
     void fallback(){
         // If both stores are full, keep the only copy in RAM for the next
         // card attempt. A later successful commit preserves the original CRC.
         unsigned keep=0;
         for(unsigned i=0;i<pending;++i){
+            // The flash reserve belongs to observations and recovery records.
+            if(buf[i].derived()){
+                discardedForecasts+=buf[i].kind==FlightRow::Forecast;
+                continue;
+            }
             if(copy[i] || toFlash(buf[i]))++localOnly;
             else{buf[keep]=buf[i];copy[keep++]=false;}
         }
