@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "gnss_sky.h"
+#include "receiver_aid.h"
 #include "casic_survey.h"
 #ifdef H752_GNSS_LAB
 #include "receiver_lab.h"
@@ -13,6 +14,7 @@ struct ReceiverProbe {
     int mask=-1,model=-1,fixMode=-1,minSv=-1,minCn=-1,minElev=-91;
     int interference=-1,noise=-1,agc=-1,cw=-1,antPower=-1;GnssSky::Ant antenna=GnssSky::Unreported;
     CasicSurvey survey;
+    ReceiverAid::Responses assistance;
 #ifdef H752_GNSS_LAB
     inline static ReceiverLab* lab=nullptr; // One physical UART. Preserve the observer across rail transitions.
 #endif
@@ -32,6 +34,7 @@ private:
 #ifdef H752_GNSS_LAB
             if(lab)lab->frame(last,bytes[4],bytes[5],p,size);
 #endif
+            assistance.take(bytes[4],bytes[5],p,size);
             survey.reply(bytes[4],bytes[5],p,size,save);
             if(bytes[4]!=6 || bytes[5]!=7 || size!=44)return;
             family=Casic;mask=p[13];model=p[4];fixMode=p[5];minSv=p[6];minCn=p[8];minElev=int8_t(p[11]);++cfgReplies;

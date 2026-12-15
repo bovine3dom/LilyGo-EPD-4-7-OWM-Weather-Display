@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
+#include "gps_forecast.hpp"
 
 namespace ridebook::pixel {
 // GPS L1 C/A. IS-GPS-200N, figure 20-1 and tables 20-I to 20-IV.
@@ -80,6 +81,7 @@ struct Orbits {
         uint32_t words[3][10]{},at[3]{};
         uint8_t issue=0,mask=0,activeIssue=0;
         Orbit active;
+        bool unhealthy=false;
         // Keep the decoded issue while a replacement is still incomplete.
         uint32_t activeWords[3][10]{};
         unsigned freshParts(uint32_t now)const{
@@ -88,6 +90,10 @@ struct Orbits {
             return parts;
         }
     } channels[32];
+    ForecastPage forecast;
+    bool predicted(unsigned sv,int64_t utc)const{
+        return forecast.covers(utc) && forecast.contains(sv) && !channels[sv-1].unhealthy;
+    }
     // Android GPS_L1CA: ten big-endian slots. The HAL checks parity.
     // D30* from the preceding slot determines the data polarity.
     bool receive(unsigned sv,unsigned sub,unsigned status,const uint8_t* bytes,uint32_t now){
@@ -104,7 +110,10 @@ struct Orbits {
     bool accept(unsigned sv,unsigned sub,const uint32_t (&w)[10],uint32_t now){
         if(!sv || sv>32 || !sub || sub>3 || (w[0]>>16)!=0x8b || ((w[1]>>2)&7)!=sub)return false;
         auto& ch=channels[sv-1];
-        if((w[1]&64) || (sub==1 && ((w[2]>>2)&63))){ch.mask=0;ch.active={};return false;}
+        if((w[1]&64) || (sub==1 && ((w[2]>>2)&63))){
+            ch.mask=0;ch.active={};ch.unhealthy=true;return false;
+        }
+        if(sub==1)ch.unhealthy=false;
         unsigned issue=w[sub==1?7:sub==2?2:9]>>16;
         if(ch.issue!=issue){ch.issue=issue;ch.mask=0;}
         ch.mask=ch.freshParts(now);
@@ -129,8 +138,11 @@ struct Orbits {
     unsigned ready(int64_t utcMs,unsigned ahead=0)const{
         int64_t gps=(utcMs-EpochMs)/1000+18; // UTC is only a week/cache label.
         unsigned n=0;
-        if(gps>0)for(auto& ch:channels)n+=ch.active.valid(gps/604800,gps%604800) &&
-            ch.active.valid((gps+ahead)/604800,(gps+ahead)%604800);
+        if(gps>0)for(unsigned i=0;i<32;++i){
+            auto available=[&](int64_t t){return channels[i].active.valid(t/604800,t%604800) ||
+                predicted(i+1,t+PredictedGps::Origin);};
+            n+=available(gps) && available(gps+ahead);
+        }
         return n;
     }
 };
@@ -149,6 +161,13 @@ struct Epoch {
 struct RangeNoise {
     float codeM=20,weakM=45,rateMps=2,ratePower=.2f;
     float power=.50f,seconds=12,tail=4;
+    // Use the advertised upper accuracy and a tunable clock drift allowance.
+    // The drift term is in metres per day squared. Adjacent epochs share it.
+    float forecastScale=1,clockDrift=.20f;
+    double forecastSigma(unsigned ura,double days)const{
+        constexpr float metres[]={2.4f,3.4f,4.85f,6.85f,9.65f,13.65f,24,48,96,192,384,768,1536,3072,6144,12288};
+        return hypot(forecastScale*metres[ura],clockDrift*days*days);
+    }
     float weight(float gap)const{return power*(gap<0?1.f:-expm1f(-gap/seconds));}
 };
 // One simultaneous callback, one common receiver clock and one clock drift.
@@ -174,20 +193,32 @@ class RangePanel {
         }
     };
 public:
-    unsigned n=0;
+    unsigned n=0,predictions=0;
     RangeNoise noise;
     bool prepare(const Epoch& epoch,const Orbits& nav){
-        n=0;uint32_t seen=0;int64_t first=0;double offset=0;
+        n=predictions=0;uint32_t seen=0;int64_t first=0;double offset=0;
         if(epoch.n>Epoch::Limit || epoch.utcMs<=EpochMs)return false;
         int64_t gps=(epoch.utcMs-EpochMs+18000)*1000000;
         for(unsigned i=0;i<epoch.n;++i){
             const auto& m=epoch.rows[i];
             if(!m.sv || m.sv>32 || m.txNs<0 || m.txNs>=WeekNs || !(m.uncertaintyNs>=0) ||
                !std::isfinite(m.offsetNs) || (seen&(1u<<(m.sv-1))))continue;
-            auto& e=nav.channels[m.sv-1].active;
             auto week=(gps-m.txNs+WeekNs/2)/WeekNs;
             double tx=m.txNs*1.e-9;
-            if(llabs(gps-week*WeekNs-m.txNs)>5000000000LL || !e.valid(week,tx))continue;
+            if(llabs(gps-week*WeekNs-m.txNs)>5000000000LL)continue;
+            const auto& live=nav.channels[m.sv-1].active;
+            Orbit predicted;
+            double extra=0;
+            bool broadcast=live.valid(week,tx);
+            if(!broadcast){
+                auto utc=week*604800+m.txNs/1000000000+PredictedGps::Origin;
+                if(!nav.predicted(m.sv,utc))continue;
+                auto& r=nav.forecast.records[m.sv-1];
+                r.decode(predicted);
+                extra=noise.forecastSigma(r.ura(),(utc-nav.forecast.start)/86400.);
+                ++predictions;
+            }
+            auto& e=broadcast?live:predicted;
             if(!n){first=m.txNs;offset=m.offsetNs;}
             seen|=1u<<(m.sv-1);
             auto& o=obs[n++];double correction;
@@ -195,13 +226,13 @@ public:
             o.range=(double(diffNs(first-m.txNs))+m.offsetNs-offset)*.299792458+correction;
             double error=m.uncertaintyNs*.299792458;
             double fade=noise.weakM*exp(-m.cn/20);
-            o.precision=1/(noise.codeM*noise.codeM+error*error+fade*fade);
+            o.precision=1/(noise.codeM*noise.codeM+error*error+fade*fade+extra*extra);
             o.ratePrecision=0;
             if(m.rateSigma>0 && std::isfinite(m.rate)){
                 double plus,minus;
                 o.velocity=e.transmit(tx+.5,plus)-e.transmit(tx-.5,minus);
                 o.rate=m.rate+plus-minus;
-                o.ratePrecision=1/(noise.rateMps*noise.rateMps+m.rateSigma*m.rateSigma);
+                o.ratePrecision=1/(noise.rateMps*noise.rateMps+m.rateSigma*m.rateSigma+extra*extra/(3600.*3600.));
             }
         }
         return n>=2;

@@ -6,6 +6,7 @@
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 #include <esp_timer.h>
+#include <nvs.h>
 #include <esp_ota_ops.h>
 #include <soc/esp32s3/spiram.h>
 #include <soc/usb_serial_jtag_reg.h>
@@ -82,6 +83,8 @@ constexpr bool sdOnly=false;
 badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badge::EpochTicks fixTicks;badge::FixBatch batch;
 badge::GnssSky sky;badge::ReceiverProbe rxProbe;badge::SkyLog* skyLog=nullptr;uint32_t lastPoll=0;int lastRxQuality=-1;
 badge::ReceiverLink rxLink;badge::ReceiverWindow rxWindow;
+badge::ReceiverAid receiverAid;
+float lastRadius=0;
 badge::ReceiverWindow::Counts rxCounts(){
     return {nmea.gga,nmea.rmc,nmea.bad,sky.lists,sky.completeLists,nmea.ggaUtcMs};
 }
@@ -224,7 +227,7 @@ bool gpsPower(bool on){
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
     if(rail!=previous){radioTrack.interrupt();sky={};rxProbe.reset();nmea.height={};lastRxQuality=-1;
-        rxLink={};rxWindow.reset(rxCounts());baudAt=millis();}
+        rxLink={};rxWindow.reset(rxCounts());baudAt=millis();receiverAid={};receiverAid.powered=baudAt;}
     Serial.printf("GNSS supply requested=%d observed=%d read_ok=%d\n",on,rail,ok && input>=0);
     return ok && input>=0 && rail==on;
 }
@@ -466,7 +469,7 @@ namespace assist {
 badge::phone::Panel panel;
 void restore();
 void open();
-void launch(badge::phone::Kind,bool seed=false);
+void launch(badge::phone::Kind);
 void tripReset(uint32_t);
 void reportOrbits();
 void button(badge::Target);
@@ -1055,6 +1058,7 @@ void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
     }
     measuredSpeed.observe(r,now);
     receiverCentre=raw;sawCentre=true;
+    if(!replay.active())lastRadius=r.sigma;
     if(sdOnly){
         auto reading=badge::rideReading(r,now,raw,{},regions.active());reading.course=unit;reading.fromPhone=fromPhone;
         if(fromPhone){

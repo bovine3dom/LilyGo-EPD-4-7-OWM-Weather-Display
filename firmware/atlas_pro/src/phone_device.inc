@@ -14,7 +14,8 @@ struct Assistance {
     PhoneFusion fusion;
     Reply early;
     Historical old;
-    bool dirty=false;
+    bool dirty=false,forecastDirty=false;
+    unsigned predictedPairs=0;
     struct Pending {SignalStream::Epoch e;bool used=false;};
     Pending samples[64];
     unsigned n=0,cursor=0,parts=0,pairs=0,used=0,skies=0,shadows=0;
@@ -24,7 +25,7 @@ struct Assistance {
     eur::CardSkyline terrain;
 #endif
     void begin(){
-        stream.begin();early={};old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=0;
+        stream.begin();early={};old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=predictedPairs=0;
     }
     void survey(){
         auto& s=stream.sky;++skies;
@@ -52,7 +53,15 @@ struct Assistance {
 #endif
         if(changed)cardRide->refreshWinner();
     }
+    void forecasts(){
+        if(queue.forecast.publish(stream.nav.forecast)){
+            forecastDirty=true;cursor=0;
+            auto& p=stream.nav.forecast;
+            Serial.printf("PHONE forecast records=%d start=%u reference=%u\n",__builtin_popcount(p.mask),p.start,p.reference);
+        }
+    }
     void drain(){
+        forecasts();
         SignalFrame f;
         while(queue.pop(f)){
             auto op=f.bytes[0];
@@ -96,7 +105,7 @@ struct Assistance {
                  std::abs(int32_t(s.e.at-(r.at-r.age)))<750);};
             if(s.used || same(early) || (final && same(radio::reply)))continue;
             if(!fusion.panel.prepare(s.e,stream.nav))continue;
-            s.used=true;++pairs;
+            s.used=true;++pairs;predictedPairs+=fusion.panel.predictions>0;
             if(!timedPath())continue;
             float gap=-1;
             for(unsigned i=0;i<n;++i)if(samples[i].used && &samples[i]!=&s){
@@ -111,13 +120,18 @@ struct Assistance {
     }
     void finish(){
         drain();range(true);
-        Serial.printf("PHONE signals nav=%u ready=%u epochs=%u pairs=%u used=%u sky=%u shadows=%u lost=%u peak_us=%u\n",
-            parts,stream.nav.ready(int64_t(time(nullptr))*1000),n,pairs,used,skies,shadows,queue.losses.load(),peakUs);
+        Serial.printf("PHONE signals nav=%u ready=%u epochs=%u pairs=%u used=%u sky=%u shadows=%u lost=%u peak_us=%u predicted_pairs=%u\n",
+            parts,stream.nav.ready(int64_t(time(nullptr))*1000),n,pairs,used,skies,shadows,queue.losses.load(),peakUs,predictedPairs);
     }
 };
 static badge::MapBuf<Assistance> aid;
 void reportOrbits(){
     if(!aid)return;
+    auto& p=aid->stream.nav.forecast;
+    auto& ack=rxProbe.assistance;
+    Serial.printf("PHONE forecast stored=%d valid=%d start=%u reference=%u sent=%u live=%u init_ack=%u eph_ack=%u nak=%u\n",
+        __builtin_popcount(p.mask),p.covers(time(nullptr)),p.start,p.reference,receiverAid.sent,receiverAid.broadcasts,
+        ack.init,ack.records,ack.rejected);
     aid->stream.nav.inspect(millis(),int64_t(time(nullptr))*1000,
         [](unsigned sv,unsigned issue,unsigned parts,int active){
             Serial.printf("PHONE orbit G%02u issue=%u parts=%c%c%c active_issue=%d\n",
@@ -125,8 +139,27 @@ void reportOrbits(){
         });
 }
 #include "phone_cache_device.inc"
-static uint32_t lastCheck=0,replyAt=0,probeAt=0;
-static bool probed=false;
+static uint32_t lastCheck=0,replyAt=0;
+static bool startupSync=false;
+static void aidReceiver(uint32_t now){
+    if(!aid || !gpsClock.known || !rail || lowPower || tripped || testOwns || replay.active() ||
+       bench.phase!=badge::Bench::Idle || receiverBusy() || rxProbe.family!=badge::ReceiverProbe::Casic ||
+       !rxLink.verified || baud!=badge::ReceiverLink::Fast || now-nmea.lastGood>3000 || Serial1.available())return;
+    badge::ReceiverAid::Hint h;
+    if(sawCentre && hasFix){
+        // Use the last measurement only. A map prediction must never act as
+        // a new GNSS observation. Allow for travel since the measured time.
+        h.lat=badge::card::RailChart::latitude(receiverCentre);
+        h.lon=badge::card::RailChart::longitude(receiverCentre);
+        h.uncertainty=hypotf(std::max(100.f,lastRadius),.10f*(now-lastFix));
+    }
+    bool busy=receiverAid.sending();
+    receiverAid.tick(aid->stream.nav,now,badge::clockUs()/1000,h,nmea.measuredGga,
+        [](const uint8_t* b,size_t n){Serial1.write(b,n);});
+    if(!busy && receiverAid.sending())Serial.printf("RXAID start=%u position=%u\n",receiverAid.slot,receiverAid.positioned);
+    if(busy && !receiverAid.sending())Serial.printf("RXAID sent=%u live=%u fixed=%d\n",
+        receiverAid.sent,receiverAid.broadcasts,nmea.measuredGga);
+}
 static bool advertised=false,automatic=false;
 void state(Screen next,unsigned digits=0){
     auto before=panel.edition;panel.change(next,digits);
@@ -141,18 +174,18 @@ bool save(unsigned pref){
     if(!badge::savePreference("phone",uint8_t(pref))){state(Error);return false;}
     restore();return true;
 }
-void launch(Kind kind,bool seed){
+void launch(Kind kind){
     if(radio::active)return;
-    const bool raw=kind==Locate && sdOnly;
-    if(raw){loadCache();allocate();}
-    auto signals=raw && aid?aid.get():nullptr;
-    bool collect=signals && !ecoActive && battery.soc>=25 &&
-        signals->stream.due(millis(),int64_t(time(nullptr))*1000);
-    if(seed && !collect)return;
+    const bool eligible=sdOnly && kind!=Pair;
+    if(eligible){loadCache();allocate();}
+    bool need=eligible && aid && (kind==Sync || !gpsClock.known ||
+        !aid->stream.nav.forecast.covers(time(nullptr)+3000));
+    auto signals=eligible && aid && (kind==Locate || need)?aid.get():nullptr;
     if(signals)signals->begin();
+    if(eligible)startupSync=true;
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
-       !radio::start(kind,false,kind==Locate && view==View::Phone,signals?&signals->queue:nullptr,collect,seed)){
-        if(kind==Locate && !seed)planner.result(false,millis());
+       !radio::start(kind,false,kind==Locate && view==View::Phone,signals?&signals->queue:nullptr,need)){
+        if(kind==Locate)planner.result(false,millis());
         state(Error);return;
     }
     automatic=view!=View::Phone;advertised=false;replyAt=0;state(Search);
@@ -251,13 +284,14 @@ void receive(const Reply& r,uint32_t now,bool historical){
         }
         // A cold badge can acquire a rail prior from a cached position.
         // Keep its actual age for search, power and motion decisions.
-        if(newest){receiverCentre=reading.raw;sawCentre=hasFix=true;lastFix=reading.tick;}
+        if(newest){receiverCentre=reading.raw;lastRadius=f.sigma;sawCentre=hasFix=true;lastFix=reading.tick;}
         flightFix(reading);
         cardObserve(reading,false,true,now);
     }
     redraw=true;
 }
 void tick(uint32_t now){
+    aidReceiver(now);
     if(radio::active){
         if(lowPower || tripped || testOwns || replay.active() || (automatic?!badge::mapView(view):view!=View::Phone)){
             radio::stop();state(Error);return;
@@ -273,6 +307,7 @@ void tick(uint32_t now){
             if(!save(1)){radio::stop();return;}
             state(Bonding);
         }
+        if(radio::request.forecast && !radio::request.raw)aid->forecasts();
         if(radio::request.raw){
             aid->drain();aid->range(false);now=millis();
         }
@@ -286,10 +321,11 @@ void tick(uint32_t now){
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
-        if(radio::request.raw){aid->finish();saveCache();reportOrbits();}
-        if(kind==Locate){
-            if(!radio::request.seed)planner.result(ok,millis());
-        }else if(ok)planner.misses=0;
+        if(radio::request.forecast){aid->forecasts();saveForecast();}
+        if(radio::request.raw){aid->finish();saveCache();}
+        if(radio::request.raw || radio::request.forecast)reportOrbits();
+        if(kind==Locate)planner.result(ok,millis());
+        else if(ok)planner.misses=0;
         const auto& r=radio::reply;
         bool duplicate=radio::request.raw && aid->early.complete && r.radius &&
             aid->early.utcMs-aid->early.age==r.utcMs-r.age;
@@ -311,12 +347,11 @@ void tick(uint32_t now){
     bool retry=ecoActive && ecoPolicy.attempt && ecoPolicy.misses && !ecoPolicy.got;
     if(ecoActive && !retry)return;
     uint32_t loss=hasFix?now-lastFix:now;
-    // A good badge sky offers a chance to seed the cache before a gap.
-    // The phone reserves this allowance independently of position requests.
-    if(!ecoActive && hasFix && loss<3000 && nmea.measuredGga && battery.soc>=25 &&
-       (!probed || now-probeAt>=3660000) && sky.sample(now).over25>=4 &&
-       (!aid || aid->stream.due(now,int64_t(time(nullptr))*1000))){
-        probed=true;probeAt=now;launch(Locate,true);return;
+    // Bootstrap a cold receiver once per boot. This is a clock and data
+    // request only; it cannot start the phone GPS or consume its budget.
+    if(!startupSync && !ecoActive && now>=6000 && !hasFix && !nmea.measuredGga &&
+       (!aid || !aid->stream.nav.forecast.covers(time(nullptr)))){
+        launch(Sync);return;
     }
     if(!planner.due(now,loss,true,retry))return;
     auto scene=ecoScene(now);

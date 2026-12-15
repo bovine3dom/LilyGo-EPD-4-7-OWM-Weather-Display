@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Main task only. Share the log writer's mount for the one-time upgrade.
 static bool saved=false,loaded=false;
+static void saveForecast(){
+    if(!aid || !aid->forecastDirty || replay.active())return;
+    aid->forecastDirty=false;
+    const auto& page=aid->stream.nav.forecast;
+    // Leave room for the live LNAV cache, preferences and the bonded device.
+    nvs_stats_t stats{};Preferences prefs;bool ok=false;
+    if(nvs_get_stats(nullptr,&stats)==ESP_OK && stats.free_entries>300 && prefs.begin("atlas_prefs",false)){
+        ok=prefs.putBytes("gpsPred1",&page,sizeof page)==sizeof page;
+        prefs.end();
+    }
+    Serial.printf("PHONE forecast save=%d free_entries=%u\n",ok,unsigned(stats.free_entries));
+}
 static bool allocate(){
     if(!aid){auto mem=ps_malloc(sizeof(Assistance));if(mem)aid.reset(new(mem) Assistance);}
     return bool(aid);
@@ -63,6 +75,10 @@ static void loadCache(){
     if(aid->dirty){free(cache);loaded=true;return;}
     Preferences prefs;bool ok=false;
     if(prefs.begin("atlas_prefs",true)){
+        auto& pred=aid->stream.nav.forecast;
+        if(!pred.mask && prefs.getBytesLength("gpsPred1")==sizeof pred &&
+           (prefs.getBytes("gpsPred1",&pred,sizeof pred)!=sizeof pred || !pred.intact() ||
+            !pred.covers(time(nullptr))))pred={};
         auto bytes=prefs.getBytesLength("lnav1");
         if(bytes && bytes<=sizeof(OrbitCache) && prefs.getBytes("lnav1",cache,bytes)==bytes)
             ok=cache->restore(aid->stream,bytes,millis(),badge::clockUs()/1000);

@@ -146,7 +146,7 @@ bool enduranceCycle(uint32_t now){
         uint32_t budget=std::min(uint32_t(wait),eco::left(guard,now-lastPower));
         if(!rail && !ecoPolicy.attempt && budget>=350)ecoNap(now+budget);
         if(rail && ecoPolicy.attempt && baud==badge::ReceiverLink::Fast && rxLink.verified &&
-           rxProbe.family==badge::ReceiverProbe::Casic && !receiverBusy() && !Serial1.available()){
+           rxProbe.family==badge::ReceiverProbe::Casic && !receiverBusy() && !receiverAid.sending() && !Serial1.available()){
             auto span=std::min(budget,rxWindow.room(now));
             if(span>=250)ecoNap(now+span);
         }

@@ -6,6 +6,7 @@
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 #include <esp_gatts_api.h>
+#include <esp_gatt_common_api.h>
 
 // The controller belongs to this transport only during a window. Bluedroid
 // serializes GAP/GATT callbacks. Publish the completed reply once, by value,
@@ -114,7 +115,9 @@ inline void gatt(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
         auto& w=p->write;
         bool ok=w.need_rsp && !w.is_prep && !w.offset && w.conn_id==connection && w.handle==handle &&
             connected && !failed && (request.kind!=Pair || bonded);
-        if(ok && queue && requestedAt && !reply.utcMs && SignalFrame::valid(request,w.value,w.len))
+        if(ok && queue && requestedAt && !reply.utcMs && w.len && w.value[0]>=0x2c)
+            ok=queue->forecast.write(request,w.value,w.len);
+        else if(ok && queue && requestedAt && !reply.utcMs && SignalFrame::valid(request,w.value,w.len))
             queue->push(w.value,w.len,millis());
         else if(ok)ok=reply.take(request,w.value,w.len,millis());
         if(w.need_rsp)check(esp_ble_gatts_send_response(iface,w.conn_id,w.trans_id,ok?ESP_GATT_OK:ESP_GATT_INVALID_PDU,nullptr));
@@ -142,16 +145,18 @@ inline void stop(){
     active=false;
     Serial.printf("PHONE radio off ms=%u heap=%u controller=%d\n",millis()-started,ESP.getFreeHeap(),int(esp_bt_controller_get_status()));
 }
-inline bool start(Kind kind,bool forget=false,bool manual=false,SignalQueue* signals=nullptr,bool orbits=false,bool seed=false){
+inline bool start(Kind kind,bool forget=false,bool manual=false,SignalQueue* signals=nullptr,bool forecast=false){
     if(active || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
     queue=signals;if(queue)queue->reset();
-    active=true;started=millis();request={kind,esp_random(),manual,queue!=nullptr,orbits,seed,queue!=nullptr};requestedAt=0;reply={};number=-1;authReport=-1;
+    active=true;started=millis();request={kind,esp_random(),manual,queue && kind==Locate,false,false,queue && kind==Locate,forecast && queue};requestedAt=0;reply={};number=-1;authReport=-1;
     closing=false;connected=false;advertising=false;failed=false;done=false;
     confirmed=false;bonded=false;gone=false;removed=false;
     esp_bt_controller_config_t cfg=BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     if(esp_bt_controller_init(&cfg)!=ESP_OK || esp_bt_controller_enable(ESP_BT_MODE_BLE)!=ESP_OK ||
        esp_bluedroid_init()!=ESP_OK || esp_bluedroid_enable()!=ESP_OK ||
        esp_ble_gap_register_callback(gap)!=ESP_OK){stop();return false;}
+    // A smaller negotiated MTU uses the six-fragment format.
+    if(request.forecast)esp_ble_gatt_set_local_mtu(247);
     int count=esp_ble_get_bond_device_num();
     Serial.printf("PHONE radio on kind=%d bonds=%d heap=%u largest=%u\n",kind,count,ESP.getFreeHeap(),ESP.getMaxAllocHeap());
     // Keep at most one authenticated bond. Clean up an interrupted first

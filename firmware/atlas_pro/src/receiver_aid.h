@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "../../../tools/ridebook/phone_orbits.hpp"
+#include <algorithm>
+
+namespace badge {
+// Volatile L76K assistance only. The caller verifies the receiver family and
+// UART rate. Feed at most one frame per tick so reception and UI work continue.
+struct ReceiverAid {
+    using Frame=ridebook::pixel::PredictedGps;
+    using Nav=ridebook::pixel::Orbits;
+    uint32_t powered=0,last=0,slot=0,issued=0;
+    unsigned next=0,sent=0,broadcasts=0;
+    bool positioned=false;
+    struct Hint {double lat=0,lon=0;float uncertainty=0;};
+    struct Responses {
+        unsigned init=0,records=0,rejected=0;
+        void take(unsigned cls,unsigned id,const uint8_t* p,unsigned n){
+            if(cls!=5 || id>1 || n!=4)return;
+            if(p[0]==11 && p[1]==1)id?++init:++rejected;
+            if(p[0]==8 && p[1]==7)id?++records:++rejected;
+        }
+    };
+    static void put(uint8_t* p,uint32_t v,unsigned n=4){
+        for(unsigned j=0;j<n;++j)p[j]=v>>(8*j);
+    }
+    static void seal(uint8_t* b,unsigned size,unsigned cls,unsigned id){
+        b[0]=0xba;b[1]=0xce;put(b+2,size,2);b[4]=cls;b[5]=id;
+        uint32_t sum=Frame::get32(b+2);
+        for(unsigned i=0;i<size;i+=4)sum+=Frame::get32(b+6+i);
+        put(b+6+size,sum);
+    }
+    static bool initial(uint8_t (&b)[66],int64_t utcMs,Hint h){
+        static_assert(sizeof(double)==8 && sizeof(float)==4);
+        memset(b,0,sizeof b);
+        int64_t gps=utcMs-Frame::Origin*1000;
+        double tow=(gps%604800000)*.001;
+        float uncertainty=2.f;
+        auto p=b+6;
+        memcpy(p+24,&tow,8);memcpy(p+40,&uncertainty,4);
+        put(p+52,gps/604800000,2);p[55]=2; // GPS time, full week
+        if(std::abs(h.lat)<=90 && std::abs(h.lon)<=180 && h.uncertainty>0 && std::isfinite(h.uncertainty)){
+            memcpy(p,&h.lat,8);memcpy(p+8,&h.lon,8);memcpy(p+36,&h.uncertainty,4);
+            p[55]|=0x21; // geodetic position with its own uncertainty
+        }
+        seal(b,56,11,1);
+        return p[55]&1;
+    }
+    // Encode an opportunistic LNAV issue at its original integer resolution.
+    static Frame live(const Nav::Channel& ch,unsigned sv){
+        Frame r;auto p=r.bytes+6;
+        auto a=ch.activeWords[0],b=ch.activeWords[1],c=ch.activeWords[2];
+        using O=ridebook::pixel::Orbit;
+        put(p+4,O::pair(b+7));put(p+8,O::pair(b+5));put(p+12,O::pair(c+7));
+        put(p+16,O::pair(b+3));put(p+20,O::pair(c+4));put(p+24,O::pair(c+2));
+        put(p+28,int32_t(O::sign(c[8],24)));put(p+32,b[3]>>8,2);
+        put(p+34,int32_t(O::sign((c[9]>>2)&16383,14)),2);
+        put(p+36,b[5]>>8,2);put(p+38,b[7]>>8,2);put(p+40,c[6]>>8,2);
+        put(p+42,b[2],2);put(p+44,c[2]>>8,2);put(p+46,c[4]>>8,2);
+        put(p+48,b[9]>>8,2);put(p+50,a[2]>>14,2);put(p+52,a[7]&65535);
+        put(p+56,int32_t(O::sign(a[9]>>2,22)));put(p+60,a[8],2);
+        p[62]=a[8]>>16;p[63]=a[6];put(p+64,((a[2]&3)<<8)|(a[7]>>16),2);
+        p[66]=(a[2]>>8)&15;p[68]=sv;p[69]=3;
+        uint32_t sum=0;for(unsigned i=4;i<72;i+=4)sum+=Frame::get32(p+i);
+        put(p,sum);seal(r.bytes,72,8,7);return r;
+    }
+    bool sending()const{return next>0 && next<=32;}
+    template<class Send> void tick(const Nav& nav,uint32_t now,int64_t utcMs,Hint h,bool fixed,Send send){
+        auto utc=utcMs/1000;
+        if(fixed || now-powered<1200 || utc<1577836800 || utc>INT32_MAX){next=0;return;}
+        auto& page=nav.forecast;
+        if(!page.covers(utc)){next=0;return;}
+        if(page.reference!=slot || page.start!=issued || (!positioned && h.uncertainty>0 && next>32)){
+            uint8_t b[66];positioned=initial(b,utcMs,h);
+            slot=page.reference;issued=page.start;next=1;sent=broadcasts=0;
+            send(b,sizeof b);last=now;return;
+        }
+        if(!sending() || now-last<25)return;
+        int64_t gps=utc-Frame::Origin;
+        while(next<=32){
+            auto sv=next++;auto& ch=nav.channels[sv-1];
+            if(ch.unhealthy)continue;
+            Frame f;
+            if(ch.active.valid(gps/604800,gps%604800)){
+                f=live(ch,sv);if(!f.intact())continue;
+                ++broadcasts;
+            }else if(page.contains(sv))f=page.records[sv-1];
+            else continue;
+            send(f.bytes,sizeof f.bytes);last=now;++sent;return;
+        }
+    }
+};
+}

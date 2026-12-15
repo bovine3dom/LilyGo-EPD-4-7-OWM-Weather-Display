@@ -25,10 +25,10 @@ inline uint32_t zoneKey(const char* label){
 inline uint16_t u16(const uint8_t* b){return b[0]|uint16_t(b[1])<<8;}
 inline uint32_t u32(const uint8_t* b){return u16(b)|uint32_t(u16(b+2))<<16;}
 struct Request {
-    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,orbits=false,seed=false,history=false;
+    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,orbits=false,seed=false,history=false,forecast=false;
     // Profile 24 advertises a dated cache pair. Older apps interpret it
     // as a 24 m stop target. The original raw profile uses 25.
-    static constexpr uint8_t HistoryProfile=24;
+    static constexpr uint8_t HistoryProfile=24,ForecastProfile=23;
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
         if(kind==Pair)return 100000;
         if(raw && kind==Locate && readAt && int32_t(now-readAt)>=0)
@@ -39,7 +39,7 @@ struct Request {
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=raw && history?HistoryProfile:25;
+        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=forecast?ForecastProfile:raw && history?HistoryProfile:25;
         if(kind==Locate)out[3]|=128|(raw?64:0)|(raw && orbits?32:0);
         // An older companion supplies just its clock for the extra probe.
         if(seed && kind==Locate && raw && orbits){out[1]=Sync;out[2]=60;}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "phone_assist.h"
+#include "phone_forecast.h"
 #include "ride_flight.h"
 #include "../../../tools/ridebook/phone_orbits.hpp"
 #include <atomic>
@@ -40,7 +41,8 @@ class SignalQueue {
     SignalFrame frames[Limit];
 public:
     std::atomic<unsigned> losses{0};
-    void reset(){head=tail=losses=0;}
+    ForecastInbox forecast;
+    void reset(){head=tail=losses=0;forecast.reset();}
     void push(const uint8_t* p,unsigned n,uint32_t now){
         auto t=tail.load();
         // A missing fragment invalidates the rest of the stream. Retain the
