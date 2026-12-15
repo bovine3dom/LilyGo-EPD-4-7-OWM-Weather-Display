@@ -57,6 +57,27 @@ The phase means agreed to within 1 mA in this pair of tests.
 The cable-connected comparison gave 367.6, 358.0 and 363.8 mW.
 Use repeat runs to assess small changes.
 
+### Compare several short sleeps on one discharge
+
+Use a profile build from `92fc4b1` or later. Open the live zoom map. Set the frontlight to zero.
+Use a card with a working map and ride recorder.
+
+1. Send `l`. Check for `result=verified`, `pending=0` and `failures=0`.
+2. Send `!bat4`. Wait for `USBBAT start mode=4`. Allow at least 25 seconds for the gauge to wake.
+3. Check for `hiz=1`, negative current and clear fault registers. Send `!bat2` for the standard sleep.
+4. After each wake, send `v`. Check the step number and `valid=1`. Send `l` and check that `synced` increases.
+5. Send one of the [card test commands](#card-shutdown-tests) at a time. Repeat step 4. Finish with `!bat2`.
+6. Send `x` to restore USB power. Check for `USBBAT restore=1` and the charger values in step 4 of the USB test.
+
+The badge accepts each sleep until 280 seconds from the start. It restores USB power at 300 seconds.
+A busy receiver or display can delay the next command. Use the same step again after `USBBAT busy`.
+The [BQ27220 gauge](https://www.ti.com/lit/ug/sluubd4a/sluubd4a.pdf) can take 20 seconds between samples in sleep mode.
+A short test that starts with a sleeping gauge can give the previous USB reading of zero.
+
+A full battery can set both FC and TCA in `BatteryStatus` (section 2.7). The series permits discharge with both flags set at 95% or more.
+During USB restore, TCA keeps charging off. The laptop then supplies the badge.
+The usual charger policy can start charging when the gauge permits it.
+
 ## Run the overnight test
 
 1. Open **Main menu → Settings → Battery test**. For a full run, start with a well-charged battery. The guard requires at least 30%, 3.50 V and a battery temperature of 5–40 °C throughout. Leave the badge in one place. A window gives the GPS receiver a better chance of a fix.
@@ -238,6 +259,33 @@ The 37 mA difference between sleep tests with and without the card still needs i
 The menu stayed at frame 355 through USB reconnection. Boot ID `9e1ce8e4` stayed the same.
 The USB rejection count increased from one to two since the bench check.
 The power export completed. The receiver resumed at 115,200 baud.
+
+### Card shutdown tests
+
+On 15 December 2026, boot `3c93c0ce` of `92fc4b1` completed 11 sleeps in one discharge.
+The standard timer ran for 15 seconds. The other timers ran for 12 seconds.
+The table gives whole-badge current at wake, before peripheral restart.
+The supply column refers to GPS and LoRa. The card shares the processor supply.
+
+| Command | Supply | Test after final log sync | Discharge |
+| --- | --- | --- | ---: |
+| `!bat2` | Off | Standard sleep | 42 mA |
+| `!sd01` | On | Both chip selects high | 44 mA |
+| `!sd02` | On | Clock low, MOSI high | 41 mA |
+| `!sd03` | On | Clock low, MOSI low | 42 mA |
+| `!sd04` | Off | Read ten ready bytes, then 128 clocks with CS high | 42 mA |
+| `!sd05` | Off | Also check card status (CMD13) | 42 mA |
+| `!sd07` | Off | Wait two seconds with CS and MOSI high before supply shutdown | 42 mA |
+| `!sd08` | Off | Drive CS high, clock and MOSI low after shutdown | 40 mA |
+| `!sd06` | Off | Check status, then reset card (CMD0) | 104 mA |
+| `!sd09` | On | Same card reset | 105 mA |
+| `!bat2` | Off | Repeat standard sleep | 42 mA |
+
+CMD13 returned two zero bytes. Both CMD0 tests returned 1, the idle-state response.
+Keep the [driver close procedure](../firmware/atlas_pro/sd_standby.py).
+Resetting this card after close added 62 mA with the radio supply off.
+Each wake kept the same boot ID and returned to the map. The recorder verified new rows after each wake.
+The USB restore completed with clear fault registers. The battery was full.
 
 ## Restart during the stationary test, 13 December 2026
 
