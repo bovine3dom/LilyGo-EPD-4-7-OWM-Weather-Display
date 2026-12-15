@@ -2,19 +2,14 @@
 // Stationary USB experiment. No UART pass-through or configuration saves.
 // The generated header contains one time-limited, public set of broadcast orbits.
 #include "../.pio/bench_eph.h"
-void acquisitionBench(){
-    char arm[4];uint32_t t=millis();unsigned n=0;
-    while(n<4 && millis()-t<250){
-        if(Serial.available())arm[n++]=char(Serial.read());else delay(1);
-    }
-    if(n!=4 || memcmp(arm,"fix",3) || arm[3]<'1' || arm[3]>'4')return;
+void acquisitionBench(unsigned mode){
+    if(mode<1 || mode>4)return;
     if(view!=View::Rail || testOwns || replay.active() || lowPower || tripped || !rail || receiverBusy() ||
        bench.phase!=badge::Bench::Idle || badge::phone::radio::active || !gpsClock.known || !sawCentre ||
        h752::supply(battery)!=h752::Supply::Usb || !rxLink.verified || !nmea.measuredGga || nmea.used<4 ||
        millis()-lastFix>1600 || rxProbe.family!=badge::ReceiverProbe::Casic || baud!=badge::ReceiverLink::Fast){
         Serial.println("RXSTART busy");return;
     }
-    unsigned mode=arm[3]-'0';
     using Frame=badge::ReceiverAid::Frame;
     static_assert(sizeof(benchEph)==32*sizeof(Frame));
     auto now=time(nullptr);

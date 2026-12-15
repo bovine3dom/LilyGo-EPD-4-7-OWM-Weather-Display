@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../firmware/atlas_pro/src/usb_command.h"
+#include <cassert>
+#include <string>
+
+int main(){
+    struct Port {
+        std::string data;
+        int available()const{return int(data.size());}
+        int read(){int b=(unsigned char)data.front();data.erase(0,1);return b;}
+    } port;
+    badge::UsbInput input;
+    uint32_t t=UINT32_MAX-10;
+    auto send=[&](const std::string& text){
+        port.data=text;
+        do{assert(!input.poll(port,t).key);++t;}while(port.available());
+        assert(!input.poll(port,t+18).key);
+        t+=19;
+    };
+    auto request=[&](std::string text){
+        send(text);
+        auto c=input.poll(port,t);
+        assert(!input.poll(port,t+500).key);
+        t+=501;return c;
+    };
+    assert(request("v").key=='v'); // wraps millis
+    assert(request("b\r\n").key=='b' && request("?\n").key=='?');
+    assert(request("B").key=='B' && request("S").key=='S');
+    send("c");send("harge\r\na\r\n");assert(!input.poll(port,t).key);
+    assert(!request("ATLAS portrait ready; live GPS default\r\n").key);
+    assert(!request("cai\r\n").key && !request("b\ng\n").key);
+    assert(!request(std::string(512,'a')+"c").key);
+    assert(!request(std::string("b\0",2)).key);
+    assert(input.dropped==6 && request("g").key=='g');
+
+    send("@17973");assert(!input.poll(port,t+300).key);t+=310;
+    auto clock=request("45640");
+    assert(clock.key=='@' && clock.value==1797345640);
+    assert(!request("@0179734564").key && !request("@1797345640c").key);
+    assert(!request("@17973").key && request("c").key=='c');
+    auto page=request("#42949672950000512345\r\n");
+    assert(page.key=='#' && page.value==UINT32_MAX && page.file==5 && page.first==12345);
+    assert(!request("#42949672960000512345").key && !request("#1234567890000x512345").key);
+    send("!fi");auto fix=request("x4\r");
+    assert(fix.key=='!' && fix.value==4);
+    assert(!request("!fix5").key && !request("!fix1x").key && !request("!abc1").key);
+}

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <cstdint>
+
+namespace badge {
+struct UsbCommand {
+    int key=0;
+    uint32_t value=0,file=0,first=0;
+};
+
+// A host can send console text back as the USB port opens. Validate the
+// complete burst before dispatch. Treat overflow and its suffix as one error.
+class UsbInput {
+    char bytes[21+2]{}; // longest request plus optional CR LF
+    unsigned used=0;
+    uint32_t last=0;
+    bool decimal(unsigned from,unsigned length,uint32_t& result)const{
+        for(unsigned i=from;i<from+length;++i){
+            unsigned digit=bytes[i]-'0';
+            if(digit>9 || result>(UINT32_MAX-digit)/10)return false;
+            result=result*10+digit;
+        }
+        return true;
+    }
+    UsbCommand parse(unsigned n)const{
+        if(n>sizeof(bytes))return {};
+        if(n && bytes[n-1]=='\n')--n;
+        if(n && bytes[n-1]=='\r')--n;
+        UsbCommand c{bytes[0]};
+        if(n==1 && ((c.key>='a' && c.key<='z') || (c.key>='A' && c.key<='Z') || c.key=='?'))return c;
+        if(n==11 && c.key=='@' && (bytes[1]=='1' || bytes[1]=='2') && decimal(1,10,c.value))return c;
+        if(n==21 && c.key=='#' && decimal(1,10,c.value) && decimal(11,5,c.file) && decimal(16,5,c.first))return c;
+        if(n==5 && c.key=='!' && bytes[1]=='f' && bytes[2]=='i' && bytes[3]=='x' && bytes[4]>='1' && bytes[4]<='4'){
+            c.value=bytes[4]-'0';return c;
+        }
+        return {};
+    }
+public:
+    uint32_t dropped=0;
+    template<class Port> UsbCommand poll(Port& port,uint32_t now){
+        int pending=port.available();
+        if(pending>0){
+            for(int i=0;i<pending && i<256;++i){
+                int c=port.read();if(c<0)break;
+                if(used<sizeof(bytes))bytes[used]=char(c);
+                if(used<=sizeof(bytes))++used;
+            }
+            last=now;return {};
+        }
+        if(!used || now-last<20)return {};
+        // The profile commands can span several USB packets.
+        unsigned expected=bytes[0]=='#'?21:bytes[0]=='@'?11:bytes[0]=='!'?5:1;
+        if(used<expected && now-last<500)return {};
+        auto c=parse(used);used=0;
+        if(!c.key)++dropped;
+        return c;
+    }
+};
+}

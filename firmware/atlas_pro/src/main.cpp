@@ -35,6 +35,7 @@
 #include "through_ride.h"
 #include "trip_strip.h"
 #include "boot_tap.h"
+#include "usb_command.h"
 #include "badge_clock.h"
 #include "panel_ui.h"
 #include "swiss_map.h"
@@ -909,7 +910,7 @@ void checkCard(uint32_t now){
     sdChecked=true;sdAt=now;badge::card::probe();
 }
 #if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
-void acquisitionBench();
+void acquisitionBench(unsigned mode);
 #endif
 void input(uint32_t now){
     if(boot.sample(digitalRead(0)==LOW,now)){
@@ -918,8 +919,10 @@ void input(uint32_t now){
     }
     if(touchInput(now) || ui.waiting())return;
     if(nav.timeout(now))changedView();
-    int command;
-    while(Serial.available())switch(command=Serial.read()){
+    static badge::UsbInput usb;
+    auto request=usb.poll(Serial,now);
+    int command=request.key;
+    switch(command){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'u':if(!testOwns)selectView(View::Evidence);break;
         case 'U':if(!testOwns){toggleDensity();selectView(nav.lastMap);}break;
@@ -931,6 +934,7 @@ void input(uint32_t now){
                 unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
             rtc::report();assist::reportOrbits();
+            Serial.printf("USBINPUT dropped=%u\n",unsigned(usb.dropped));
             Serial.printf("PANEL view=%u frames=%lu ui_inputs=%lu ink_idle_ms=%ld page_submit_ms=%lu spinner_steps=%lu\n",
                 unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;
@@ -965,7 +969,7 @@ void input(uint32_t now){
         case 's':checkCard(now);break;
 #ifdef H752_ATLAS_PROFILE
 #ifdef H752_ACQUIRE_BENCH
-        case '!':acquisitionBench();return;
+        case '!':acquisitionBench(request.value);return;
         case 'n':case 'N':{
             if(view!=View::Rail || testOwns || replay.active() || lowPower || tripped || !rail ||
                bench.phase!=badge::Bench::Idle || badge::phone::radio::active ||
@@ -993,13 +997,8 @@ void input(uint32_t now){
             break;
         case '@':if(!testOwns && view==View::Settings && !replay.active() && h752::supply(battery)==h752::Supply::Usb){
             // Calibration fixture: ten digits of Unix UTC in the settings menu.
-            uint32_t t=0;uint32_t start=millis();int i=0;
-            while(i<10 && millis()-start<500){
-                if(!Serial.available()){delay(1);continue;}
-                int c=Serial.read();if(c<'0' || c>'9' || (i==0 && c!='1' && c!='2'))break;
-                t=t*10+unsigned(c-'0');++i;
-            }
-            if(i==10 && badge::PcfClock::valid(t) && badge::setClockUs(int64_t(t)*1000000)){
+            uint32_t t=request.value;
+            if(badge::PcfClock::valid(t) && badge::setClockUs(int64_t(t)*1000000)){
                 gpsClock.known=rtc::pending=true;rtc::update(millis());
                 Serial.println("CLOCK USB calibration");
             }
@@ -1012,7 +1011,7 @@ void input(uint32_t now){
         case 'C':
 #endif
         case '#':case 'R':case 'H':
-        case 'D':case 'F':case 'P':case 'I':case 'E':case 'T':case 'V':profile::run(command);break;
+        case 'D':case 'F':case 'P':case 'I':case 'E':case 'T':case 'V':profile::run(request);break;
 #endif
         case 'Z':
         case 'A':{

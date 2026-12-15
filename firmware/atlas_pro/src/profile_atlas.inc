@@ -195,18 +195,9 @@ void shadeTrial(){
 }
 // One bounded page of counters, with no position fields. The decimal
 // parameters are inert if the profile command is busy or unavailable.
-void rideStats(){
-    uint32_t started=millis(),folder=0,file=0,first=0;
-    auto digits=[&](uint32_t& v,unsigned n){
-        for(unsigned i=0;i<n;++i){
-            while(!Serial.available()){if(millis()-started>400)return false;delay(1);}
-            int c=Serial.read();if(c<'0' || c>'9')return false;
-            unsigned d=c-'0';if(v>(UINT32_MAX-d)/10)return false;
-            v=v*10+d;
-        }
-        return true;
-    };
-    if(!digits(folder,10) || !digits(file,5) || !digits(first,5) || !folder || !file ||
+void rideStats(uint32_t folder,uint32_t file,uint32_t first){
+    uint32_t started=millis();
+    if(!folder || !file ||
        badge::phone::radio::active || h752::supply(h752::sample())!=h752::Supply::Usb){
         Serial.println("RIDSTAT busy or invalid");return;
     }
@@ -245,14 +236,15 @@ void rideStats(){
     Serial.printf("RIDSTAT end ok=%u first=%u next=%u total=%u bad=%u lines=%u local=%u phone=%u first_fix=%u last_fix=%u\n",
         unsigned(ok),first,index,total,bad,shown,local,phone,firstFix,lastFix);
 }
-void run(int command){
+void run(const badge::UsbCommand& request){
+    const int command=request.key;
     if(!ready || splash || testOwns || tripped || lowPower || !rail || replay.active() || ecoActive ||
        bench.phase!=badge::Bench::Idle || ui.occupied() || receiverBusy() || h752::supply(battery)!=h752::Supply::Usb){
         Serial.println("PERF busy");return;}
     Serial.printf("PERF start cmd=%c core=%d cores=%u cpu=%u free=%u\n",command,xPortGetCoreID(),
         ESP.getChipCores(),getCpuFrequencyMhz(),ESP.getFreePsram());
     Serial.printf("PERF internal free=%u largest=%u\n",ESP.getFreeHeap(),ESP.getMaxAllocHeap());
-    if(command=='#')rideStats();
+    if(command=='#')rideStats(request.value,request.file,request.first);
     else if(command=='D'){
         static unsigned seq=0;constexpr unsigned rates[]={4,10,16,20};
         mhz=rates[seq++%4];sdTerrain.profileClock(mhz*1000000);
