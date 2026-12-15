@@ -67,6 +67,8 @@ class RideCard {
 public:
     // Optional read-only migration on the first already-mounted log volume.
     void (*recover)(const char*)=nullptr;
+    // Optional cache transfer after a verified log write on the application task.
+    void (*onFlush)(const char*)=nullptr;
     const char* reason="waiting";int result=0;unsigned freeMiB=0,lastMs=0,starts=0,activeMs=0;bool exact=false;
     uint32_t folder()const{return session;}uint32_t file()const{return seq;}uint32_t size()const{return fileBytes;}
     bool commit(uint32_t boot,const Row* rows,unsigned n){if(!rows || !n || n>256)return issue("batch");uint32_t start=millis();
@@ -82,7 +84,10 @@ public:
 #endif
             static const ff_diskio_impl_t ops={RideDisk::status,RideDisk::status,RideDisk::read,RideDisk::write,RideDisk::ioctl};
             d={raw,v};ff_diskio_register(proxy,&ops);drive[0]=char('0'+proxy);mounted=true;auto rc=f_mount(&fs,drive,1);
-            return rc==FR_OK?batch(proxy,drive,fs,boot,rows,n):issue("mount",rc);};
+            if(rc!=FR_OK)return issue("mount",rc);
+            if(!batch(proxy,drive,fs,boot,rows,n))return false;
+            if(onFlush)onFlush(drive);
+            return true;};
         bool ok=work();if(mounted){f_mount(nullptr,drive,0);ff_diskio_unregister(proxy);}d.raw=0xff;
         if(raw!=0xff)sdcard_uninit(raw);digitalWrite(CS,HIGH);digitalWrite(Lora,HIGH);SPI.end();lastMs=millis()-start;
         ++starts;activeMs+=lastMs;

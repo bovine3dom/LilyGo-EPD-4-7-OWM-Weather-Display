@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/phone_cache.h"
+#include "../firmware/atlas_pro/src/receiver_aid.h"
 #include <cassert>
 #include <cstdio>
 using namespace ridebook::pixel;
@@ -211,6 +212,17 @@ int main(int argc,char** argv){
         assert(n<=20 && fread(f.bytes,1,n,stdin)==unsigned(n));
         assert(SignalFrame::valid(q,f.bytes,n));
         auto event=stream.take(f);
+        if(event==SignalStream::Orbit){
+            auto& ch=stream.nav.channels[stream.sv-1];
+            auto frame=badge::ReceiverAid::live(ch,stream.sv);
+            assert(frame.intact() && frame.sv()==stream.sv);
+            Orbit injected;frame.decode(injected);
+            for(double dt:{-2400.,0.,2400.}){
+                double a,b,tx=ch.active.toe+dt;
+                XYZ x=ch.active.transmit(tx,a),y=injected.transmit(tx,b);
+                assert((x-y).norm()<1.e-6 && fabs(a-b)<1.e-6);
+            }
+        }
         if(out && (event==SignalStream::Orbit || event==SignalStream::Broadcast)){
             auto r=stream.broadcast(f,99,q.id,event);
             r.crc=ridebook::record_crc(reinterpret_cast<uint8_t*>(&r),offsetof(badge::FlightRow,crc));

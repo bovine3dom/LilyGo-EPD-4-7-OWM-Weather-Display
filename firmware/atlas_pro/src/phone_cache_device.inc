@@ -1,17 +1,56 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Main task only. Share the log writer's mount for the one-time upgrade.
 static bool saved=false,loaded=false;
-static void saveForecast(){
-    if(!aid || !aid->forecastDirty || replay.active())return;
-    aid->forecastDirty=false;
-    const auto& page=aid->stream.nav.forecast;
-    // Leave room for the live LNAV cache, preferences and the bonded device.
-    nvs_stats_t stats{};Preferences prefs;bool ok=false;
-    if(nvs_get_stats(nullptr,&stats)==ESP_OK && stats.free_entries>300 && prefs.begin("atlas_prefs",false)){
-        ok=prefs.putBytes("gpsPred1",&page,sizeof page)==sizeof page;
-        prefs.end();
+// Two alternating files on an already mounted ride volume. Only forecast
+// records go here. Keep settings space for the bond and live LNAV fragments.
+static void forecastFlush(const char* drive){
+    static bool checked=false;
+    if(!aid || !gpsClock.known || replay.active() || (checked && !aid->forecastDirty))return;
+    constexpr uint32_t Tag=0x31504547; // GEP1
+    struct Snapshot {
+        uint32_t tag=0,crc=0;
+        ridebook::pixel::ForecastPage page;
+        uint32_t checksum()const{
+            return ridebook::record_crc(reinterpret_cast<const uint8_t*>(&page),sizeof page);
+        }
+    } snapshot;
+    auto& current=aid->stream.nav.forecast;
+    const auto now=time(nullptr);
+    char path[2][48];
+    uint32_t refs[2]{};
+    bool writable[2]{};
+    for(unsigned i=0;i<2;++i){
+        snprintf(path[i],sizeof path[i],"%s/FIELDLOG/GPS%u.EPH",drive,i);
+        FIL f{};auto rc=f_open(&f,path[i],FA_READ);
+        if(rc==FR_NO_FILE){writable[i]=true;continue;}
+        if(rc!=FR_OK)continue;
+        UINT got=0;
+        bool read=f_size(&f)<=sizeof snapshot && f_read(&f,&snapshot,sizeof snapshot,&got)==FR_OK;
+        f_close(&f);
+        if(!read || (got && (got<4 || snapshot.tag!=Tag)))continue;
+        writable[i]=true;
+        if(got!=sizeof snapshot || snapshot.crc!=snapshot.checksum() || !snapshot.page.intact())continue;
+        const auto& page=snapshot.page;
+        refs[i]=page.reference;
+        if(!page.covers(now))continue;
+        if(!current.covers(now) || page.newerThan(current)){
+            current=page;aid->cursor=0;
+            Serial.printf("PHONE forecast SD restore=%d reference=%u\n",__builtin_popcount(page.mask),page.reference);
+        }
+        if(current.reference==page.reference && current.start==page.start)aid->forecastDirty=false;
     }
-    Serial.printf("PHONE forecast save=%d free_entries=%u\n",ok,unsigned(stats.free_entries));
+    checked=true;
+    if(!aid->forecastDirty || !current.covers(now))return;
+    unsigned slot=refs[0]>refs[1]?1:0;
+    if(!writable[slot])slot^=1;
+    if(!writable[slot])return;
+    snapshot.tag=Tag;snapshot.page=current;snapshot.crc=snapshot.checksum();
+    FIL f{};UINT wrote=0;
+    if(f_open(&f,path[slot],FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK)return;
+    bool ok=f_write(&f,&snapshot,sizeof snapshot,&wrote)==FR_OK && wrote==sizeof snapshot;
+    ok=f_close(&f)==FR_OK && ok;
+    aid->forecastDirty=!ok;
+    Serial.printf("PHONE forecast SD save=%d slot=%u reference=%u\n",ok,slot,current.reference);
 }
 static bool allocate(){
     if(!aid){auto mem=ps_malloc(sizeof(Assistance));if(mem)aid.reset(new(mem) Assistance);}
@@ -70,15 +109,12 @@ static void recoverCache(const char* drive){
 }
 static void loadCache(){
     if(loaded || !sdOnly || !panel.linked || !gpsClock.known || replay.active() || !allocate())return;
+    rideCard.onFlush=forecastFlush;
     auto mem=ps_malloc(sizeof(OrbitCache));if(!mem)return;
     auto cache=new(mem) OrbitCache;
     if(aid->dirty){free(cache);loaded=true;return;}
     Preferences prefs;bool ok=false;
     if(prefs.begin("atlas_prefs",true)){
-        auto& pred=aid->stream.nav.forecast;
-        if(!pred.mask && prefs.getBytesLength("gpsPred1")==sizeof pred &&
-           (prefs.getBytes("gpsPred1",&pred,sizeof pred)!=sizeof pred || !pred.intact() ||
-            !pred.covers(time(nullptr))))pred={};
         auto bytes=prefs.getBytesLength("lnav1");
         if(bytes && bytes<=sizeof(OrbitCache) && prefs.getBytes("lnav1",cache,bytes)==bytes)
             ok=cache->restore(aid->stream,bytes,millis(),badge::clockUs()/1000);

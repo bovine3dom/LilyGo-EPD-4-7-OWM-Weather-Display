@@ -34,7 +34,7 @@ public final class ForecastProbe {
     public static void main(String[] args) throws Exception {
         long start = 315964800L-18 + 2449L*604800 + 82*7200 - 1800;
         byte[] raw;
-        if (args.length >= 2) { start = Long.parseLong(args[0]); raw = Files.readAllBytes(Path.of(args[1])); }
+        if (args.length == 2) { start = Long.parseLong(args[0]); raw = Files.readAllBytes(Path.of(args[1])); }
         else raw = generate(start + 1800);
         OrbitForecast week = new OrbitForecast(start,raw);
         invalid(start, Arrays.copyOf(raw,raw.length-1));
@@ -44,16 +44,6 @@ public final class ForecastProbe {
         assert week.at(start-1,0) == null && week.at(start+604800,0) == null;
         assert week.at(start,0) != null && week.at(start+604799,0) != null;
         BufferedOutputStream out = new BufferedOutputStream(System.out);
-        if (args.length == 3 && args[2].equals("usb")) {
-            OrbitForecast.Transfer tx = week.at(System.currentTimeMillis()/1000,0x10203040);
-            if (tx == null) throw new IllegalArgumentException("Select a current forecast");
-            out.write('O');
-            for (byte[] p; (p = tx.next(247)) != null;) {
-                out.write(128+(p.length>>4)); out.write(128+(p.length&15));
-                for (byte x : p) { out.write(128+((x>>4)&15)); out.write(128+(x&15)); }
-            }
-            out.write(128); out.write(128); out.flush(); return;
-        }
         for (int i = 0; i < OrbitForecast.SLOTS; ++i) {
             long t = week.first+i*7200;
             for (int mtu : new int[]{23,90,247}) {

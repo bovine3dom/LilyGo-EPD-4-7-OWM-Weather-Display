@@ -121,9 +121,9 @@ void reportOrbits(){
     if(!aid)return;
     auto& p=aid->stream.nav.forecast;
     auto& ack=rxProbe.assistance;
-    Serial.printf("PHONE forecast stored=%d valid=%d start=%u reference=%u sent=%u live=%u init_ack=%u eph_ack=%u nak=%u\n",
+    Serial.printf("PHONE forecast stored=%d valid=%d start=%u reference=%u sent=%u live=%u init_ack=%u eph_ack=%u nak=%u nak_mask=%08x\n",
         __builtin_popcount(p.mask),p.covers(time(nullptr)),p.start,p.reference,receiverAid.sent,receiverAid.broadcasts,
-        ack.init,ack.records,ack.rejected);
+        ack.init,ack.records,ack.rejected,ack.rejectMask);
     aid->stream.nav.inspect(millis(),int64_t(time(nullptr))*1000,
         [](unsigned sv,unsigned issue,unsigned parts,int active){
             Serial.printf("PHONE orbit G%02u issue=%u parts=%c%c%c active_issue=%d\n",
@@ -131,37 +131,6 @@ void reportOrbits(){
         });
 }
 #include "phone_cache_device.inc"
-#ifdef H752_ATLAS_PROFILE
-// Feed the Java transport fixture through the production decoder on USB.
-// High-bit nibbles keep a truncated transfer out of the console command set.
-void testForecast(){
-    if(!gpsClock.known || !allocate())return;
-    ForecastInbox inbox;
-    Request q{Sync,0x10203040,false,false,false,true};
-    uint32_t start=millis();
-    auto readByte=[&](){
-        int v=0;
-        for(int i=0;i<2;++i){
-            while(!Serial.available() && millis()-start<2000)delay(1);
-            int c=Serial.read();
-            if(c<128 || c>143)return -1;
-            v=(v<<4)|(c&15);
-        }
-        return v;
-    };
-    for(unsigned j=0;j<=33;++j){
-        uint8_t bytes[169];int n=readByte();
-        if(n==0){
-            if(inbox.publish(aid->stream.nav.forecast)){aid->forecastDirty=true;saveForecast();}
-            reportOrbits();return;
-        }
-        if(n<5 || n>int(sizeof bytes))return;
-        for(int k=0;k<n;++k){int v=readByte();if(v<0)return;bytes[k]=v;}
-        if(!j && (n!=14 || *bytes!=0x2c || std::llabs(int64_t(u32(bytes+9))-time(nullptr))>60))return;
-        if(!inbox.write(q,bytes,n))return;
-    }
-}
-#endif
 static uint32_t lastCheck=0,replyAt=0;
 static bool startupSync=false;
 static void aidReceiver(uint32_t now){
@@ -178,7 +147,10 @@ static void aidReceiver(uint32_t now){
     }
     bool busy=receiverAid.sending();
     receiverAid.tick(aid->stream.nav,now,badge::clockUs()/1000,h,nmea.measuredGga,
-        [](const uint8_t* b,size_t n){Serial1.write(b,n);});
+        [](const uint8_t* b,size_t n){
+            if(n==82)rxProbe.assistance.sending(b[74]);
+            Serial1.write(b,n);
+        });
     if(!busy && receiverAid.sending())Serial.printf("RXAID start=%u position=%u\n",receiverAid.slot,receiverAid.positioned);
     if(busy && !receiverAid.sending())Serial.printf("RXAID sent=%u live=%u fixed=%d\n",
         receiverAid.sent,receiverAid.broadcasts,nmea.measuredGga);
@@ -340,7 +312,7 @@ void tick(uint32_t now){
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
-        if(radio::request.forecast){aid->forecasts();saveForecast();}
+        if(radio::request.forecast)aid->forecasts();
         if(radio::request.raw){aid->finish();saveCache();}
         if(radio::request.raw || radio::request.forecast)reportOrbits();
         if(kind==Locate)planner.result(ok,millis());

@@ -14,11 +14,22 @@ struct ReceiverAid {
     bool positioned=false;
     struct Hint {double lat=0,lon=0;float uncertainty=0;};
     struct Responses {
-        unsigned init=0,records=0,rejected=0;
+        unsigned init=0,records=0,rejected=0,lastSv=0;
+        uint32_t rejectMask=0;
+        void sending(unsigned sv){lastSv=sv;}
         void take(unsigned cls,unsigned id,const uint8_t* p,unsigned n){
             if(cls!=5 || id>1 || n!=4)return;
             if(p[0]==11 && p[1]==1)id?++init:++rejected;
-            if(p[0]==8 && p[1]==7)id?++records:++rejected;
+            if(p[0]==8 && p[1]==7){
+                if(id)++records;
+                else{
+                    ++rejected;
+                    // ACK identifies a message type. Associate it with the most
+                    // recent paced write for diagnostics only.
+                    if(lastSv && lastSv<=32)rejectMask|=1u<<(lastSv-1);
+                }
+                lastSv=0;
+            }
         }
     };
     static void put(uint8_t* p,uint32_t v,unsigned n=4){
