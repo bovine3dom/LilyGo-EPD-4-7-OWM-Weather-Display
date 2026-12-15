@@ -93,8 +93,59 @@ Send `v` after reconnection. Read the `RXWIN` counters for this boot.
 `naps` and `slept_ms` count actual sleeps with the receiver powered.
 These sleeps also count towards `ECO1` sleep time.
 Check `irregular`, `pairs_lost`, `sky_lost`, `errors`, `late` and `blocked`.
-A reception error around a nap or a wake over 110 ms late suspends acquisition naps until restart.
+A delayed application read can change the spacing between two complete reports.
+If both GPS time stamps show consecutive seconds and all checks pass, the badge learns the timing again.
+It waits for three clean intervals. `retimed` counts these restarts.
+
+A suspected loss around a nap suspends acquisition naps until restart.
+`stop` gives the first cause: 1 for a bad sentence, 2 for uncertain or missing time,
+3 for a broken GGA/RMC pair, 4 for a missing satellite list and 5 for a wake over 110 ms late.
 Ordinary receiver-off naps remain available.
+
+### Check the effect of USB output
+
+[Arduino-ESP32 2.0.14](https://github.com/espressif/arduino-esp32/blob/2.0.14/cores/esp32/HWCDC.cpp#L74-L90)
+sets a 100 ms timeout per write after the first connection.
+Repeated writes to a full queue can delay receiver reads.
+On battery, firmware `47b15f1` sends console output only when space is available.
+The SD recorder still receives each observation. A console request restores the reply timeout.
+
+1. Use profile build `2877636` or later. Start a [USB discharge series](field-power.md#compare-several-short-sleeps-on-one-discharge).
+2. After the gauge settles, send `v` and save the `RXWIN` row.
+3. Send `!eco2` for the battery setting or `!eco1` for the 100 ms control.
+4. Wait for 90 seconds of Endurance. The badge disconnects USB data during this interval.
+5. On reconnection, check the charger and the next SD log write. Send `v`.
+6. Compare the `RXWIN` counter changes. Check `ECO2 powered_sleep_ms`.
+   `USBECO` gives the number, total time and longest time of the power polls and their reports.
+7. Use a fresh series for each repeat. Keep the receiver conditions and phone settings constant.
+
+The trial checks the charger at five-second intervals. BOOT ends the run.
+The badge restores USB power and data automatically.
+
+Firmware `f926358` checks each complete GPS sentence when it reads a buffered group.
+A delayed read can contain two complete seconds. The earlier guard could count the second pair as missing.
+Use `ECORX` on this firmware. It gives the counter changes up to the start of USB reconnection.
+Check for `initial_stop=0` and `stop=0` so that each run starts and ends with acquisition naps available.
+
+### USB comparison, 15 December 2026
+
+Boot `57e29795` of `f926358` ran three 90-second tests. The GPS supply stayed on.
+The laptop checked the serial port 84 times in each test. The port stayed offline for all checks.
+USB power and data returned after each test. The badge verified each subsequent SD write.
+
+| Console setting | Time for 18 polls and reports | Longest poll | CPU naps | CPU sleep | Mean of 18 current samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Send when space is available | 382 ms | 22 ms | 90 | 46.014 s | 63.8 mA |
+| Wait up to 100 ms per write | 11,196 ms | 622 ms | 72 | 37.698 s | 58.0 mA |
+| Send when space is available | 383 ms | 22 ms | 87 | 41.826 s | 65.4 mA |
+
+The badge received all 270 GPS report pairs. All satellite lists passed the checks.
+The last run had one irregular interval. The badge learned the timing again and kept naps available.
+The receiver searched for a fix throughout the tests.
+
+The new setting gave the CPU more time to sleep. The five-second current samples gave higher means with this setting.
+The sample interval can select the same part of each receiver cycle.
+Each run used 2 mAh at the resolution of the gauge. Use longer runs to measure the energy difference.
 
 ## Window and walking test, 15 December 2026
 

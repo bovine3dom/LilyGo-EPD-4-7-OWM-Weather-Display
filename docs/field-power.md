@@ -323,6 +323,12 @@ These voltages describe the signal pins. A current measurement in each supply wo
 From `b52fff3`, BOOT and Endurance use the step 8 pin settings after a verified log sync and card close.
 The badge releases the two pins before it starts the receiver. MISO stays an input.
 
+Boot `2460c1f8` of `2877636` repeated the comparison with USB data disconnected by firmware.
+The normal BOOT path gave **39 mA**, step 16 gave **42 mA** and the normal path gave **40 mA**.
+The host lost the serial port during each sleep. The same boot resumed and verified the next SD write each time.
+The 72-hour target for 95% of a 1,500 mAh battery requires 19.8 mA across the entire trip.
+The remaining sleep current alone exceeds that budget.
+
 ## Restart during the stationary test, 13 December 2026
 
 At about 06:01:13 CET the badge restarted on USB power. The [stationary recording](offline-flight.md#stationary-results-13-december-2026) spans both boots. Reset code 4 identified a panic. The 17,572-byte core dump passed its CRC check. The ELF prefix in the log agreed with the installed application. The symbol rebuild from `6aa7df0` had the same code addresses and sizes. One code byte differed in the boarding screen.
