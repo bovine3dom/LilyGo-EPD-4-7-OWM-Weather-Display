@@ -174,6 +174,17 @@ On USB connection the panel cleared and changed pages. The log shows a manual cl
 Boot ID `e74487d3` stayed the same. Uptime advanced from 899.049 to 1,229.051 seconds.
 The updated USB reader checks a complete command before it changes the display.
 
+Build `1564ab9` repeated the comparison with the card installed and the frontlight off.
+The gauge gave **364.0 → 355.6 → 366.6 mW** for supply on, off and on.
+The off phase used 86.6 mW (about 21 mA) less than the earlier off phase.
+Within the new run the saving against the mean of the two on phases was **9.7 mW** (about 2.4 mA).
+These values apply to the awake badge. BOOT sleep and Endurance already released the pins.
+The 37 mA difference between sleep tests with and without the card still needs investigation.
+
+The menu stayed at frame 355 through USB reconnection. Boot ID `9e1ce8e4` stayed the same.
+The USB rejection count increased from one to two since the bench check.
+The power export completed. The receiver resumed at 115,200 baud.
+
 ## Restart during the stationary test, 13 December 2026
 
 At about 06:01:13 CET the badge restarted on USB power. The [stationary recording](offline-flight.md#stationary-results-13-december-2026) spans both boots. Reset code 4 identified a panic. The 17,572-byte core dump passed its CRC check. The ELF prefix in the log agreed with the installed application. The symbol rebuild from `6aa7df0` had the same code addresses and sizes. One code byte differed in the boarding screen.
