@@ -47,7 +47,8 @@ int main(){
     assert(bat.key==badge::UsbCommand::Battery && bat.value==2);
     auto sd=request("!sd06");
     assert(sd.key==badge::UsbCommand::CardSleep && sd.value==6);
-    assert(!request("!sd00").key && !request("!sd10").key && !request("!sd06x").key);
+    for(unsigned i=10;i<=18;++i)assert(request("!sd"+std::to_string(i)).value==i);
+    assert(!request("!sd00").key && !request("!sd19").key && !request("!sd06x").key && !request("!sd0x").key);
     assert(request("!bat4").value==4);
     assert(!request("!bat0").key && !request("!bat5").key && !request("!bat1c").key);
     assert(!request("!fix5").key && !request("!fix1x").key && !request("!abc1").key);

@@ -3,8 +3,11 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#include <string>
 
-enum { LOW,HIGH,OUTPUT,INPUT,MSBFIRST,SPI_MODE0 };
+enum { LOW,HIGH,OUTPUT,INPUT,MSBFIRST,SPI_MODE0,INPUT_PULLDOWN,OUTPUT_OPEN_DRAIN };
+using gpio_num_t=int;
+constexpr int ESP_OK=0;
 bool powered=true;
 int modes[48]{},levels[48]{};
 unsigned waited=0;
@@ -12,7 +15,35 @@ void delay(unsigned n){waited+=n;}
 void digitalWrite(int p,int value){
     assert(p!=21 && (powered || p==12 || value==LOW));levels[p]=value;
 }
-void pinMode(int p,int mode){assert(p!=21 && (powered || mode==INPUT || p==12 || !levels[p]));modes[p]=mode;}
+void pinMode(int p,int mode){
+    assert(p!=21 || mode==INPUT || mode==INPUT_PULLDOWN);
+    assert(powered || mode==INPUT || p==12 || !levels[p]);modes[p]=mode;
+}
+unsigned latches=0;
+int failedPin=-1,reads=0;
+bool released=false,offAfterRelease=false;
+int gpio_hold_en(int p){
+    assert(powered && (p==12 || p==13 || p==14) && modes[p]==OUTPUT && levels[p]==(p==12));
+    if(p==failedPin)return -1;
+    latches|=1u<<p;return ESP_OK;
+}
+void gpio_hold_dis(int p){
+    assert(latches&(1u<<p));latches&=~(1u<<p);
+}
+unsigned analogReadMilliVolts(int p){
+    assert(!latches && (p==1 || p==13 || p==14) && modes[p]==INPUT && modes[12]==OUTPUT && levels[12]);
+    ++reads;return powered?3100:30;
+}
+bool gpsPower(bool on){assert(!on);offAfterRelease=released;powered=on;return true;}
+void releaseRadioPins(){
+    assert(!released);released=true;
+    for(int p:{12,13,14,21,46,1})pinMode(p,INPUT);
+}
+struct Port{
+    std::string sent;
+    size_t print(const char* b){assert(powered);sent+=b;return sent.size();}
+    void flush(bool){}
+} Serial1;
 int digitalRead(int p){return levels[p];}
 struct SPISettings{
     SPISettings(int hz,int order,int mode){assert(hz==400000 && order==MSBFIRST && mode==SPI_MODE0);}
@@ -63,5 +94,25 @@ int main(){
         assert(!prepare(Idle,true) && !SPI.open && levels[12]==HIGH);
         if(bad<27)assert(reset==-1);
     }
-    puts("SD park: rail states, exact packets, sync guards and error cleanup passed.");
+    for(unsigned m=10;m<=18;++m){
+        for(bool safe:{false,true}){
+            powered=true;released=offAfterRelease=false;reads=0;Serial1.sent.clear();
+            int rail=park(m,safe);
+            assert(released && rail==(safe?int(keepPower(m)):-1));
+            assert(powered==(safe && keepPower(m)));
+            assert(offAfterRelease==(safe && (m==Early || m==Pull || m==ResetLow || m==ReleaseFirst)));
+            assert(latches==held && bool(latches)==safe);
+            assert((modes[1]==OUTPUT_OPEN_DRAIN)==(safe && (m==ResetLow || m==PoweredReset)));
+            assert(Serial1.sent==(safe && m==Standby?"$PCAS12,18*27\r\n":""));
+            report(m);
+            assert(!latches && !held && modes[1]==INPUT && modes[21]==INPUT);
+            assert(reads==((m==ReleaseFirst || m==PoweredProbe)?24:0));
+        }
+    }
+    for(int p:{12,14,13}){
+        failedPin=p;powered=true;released=false;
+        assert(park(Early,true)==-1 && !powered);
+        report(Early);assert(!latches && !held);
+    }
+    puts("SD park: rail states, exact packets, pin holds, sync guards and error cleanup passed.");
 }

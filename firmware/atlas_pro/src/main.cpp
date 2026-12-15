@@ -524,12 +524,7 @@ void peripheralsOff(){
         int pins=h752::readReg(h752::Expander,0);
         bool safe=sdTerrain.profileClosed() && rideMedia.synced && !rideMedia.pending && !rideMedia.errors &&
                   rail && pins>=0 && (pins&1);
-        bool ok=sdPark::prepare(step,safe);
-        bool keep=ok && sdPark::keepPower(step);
-        if(!keep)gpsPower(false);
-        releaseRadioPins();
-        if(ok)sdPark::pins(step);
-        usbTest::expectedRail=ok?int(keep):-1;
+        usbTest::expectedRail=sdPark::park(step,safe);
     }else
 #endif
     {gpsPower(false);releaseRadioPins();}
@@ -955,7 +950,12 @@ void input(uint32_t now){
     auto request=usb.poll(Serial,now);
     int command=request.key;
 #ifdef H752_ATLAS_PROFILE
-    if(command==badge::UsbCommand::CardSleep){usbTest::start(badge::UsbBattery::Sleep,request.value);return;}
+    if(command==badge::UsbCommand::CardSleep){
+        if(request.value==sdPark::Standby && (!rxLink.verified || rxProbe.family!=badge::ReceiverProbe::Casic)){
+            Serial.println("USBBAT busy: waiting for CASIC");return;
+        }
+        usbTest::start(badge::UsbBattery::Sleep,request.value);return;
+    }
     if(command==badge::UsbCommand::Battery){usbTest::start(request.value);return;}
     if(usbTest::window.ticket && command!='v' && command!='?' && command!='x' &&
        !(usbTest::window.mode==badge::UsbBattery::Series && command=='l'))return;
@@ -975,6 +975,7 @@ void input(uint32_t now){
             Serial.printf("USBINPUT dropped=%u\n",unsigned(usb.dropped));
 #ifdef H752_ATLAS_PROFILE
             usbTest::reading.report();
+            if(usbTest::reading.taken && usbTest::reading.step)Serial.println(sdPark::last);
 #endif
             Serial.printf("PANEL view=%u frames=%lu ui_inputs=%lu ink_idle_ms=%ld page_submit_ms=%lu spinner_steps=%lu\n",
                 unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
