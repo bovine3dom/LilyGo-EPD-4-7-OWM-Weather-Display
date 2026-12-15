@@ -10,7 +10,7 @@ from decode_flight import slots
 
 def report(data):
     sessions, boot_sleeps = [], []
-    start = end = None
+    start = end = pending = None
     cuts = 0
     def seal(completed):
         nonlocal start, end
@@ -18,9 +18,29 @@ def report(data):
             return
         elapsed = (end.ms - start.ms) & 0xffffffff
         sleep, gps = end.x_m - start.x_m, end.y_m - start.y_m
-        measured = 0 <= sleep <= elapsed + 100 and 0 <= gps <= elapsed + 100 and sleep + gps <= elapsed + 100
+        # A powered GPS can keep acquiring during a CPU nap. Older logs
+        # have no overlap counter, so validate the two clocks independently.
+        measured = 0 <= sleep <= elapsed + 100 and 0 <= gps <= elapsed + 100
+        stats = {}
+        if initial and final:
+            overlap = final.receiver_tod_ms - initial.receiver_tod_ms
+            count = final.x_m - initial.x_m
+            if measured and 0 <= overlap <= min(sleep, gps) + 100:
+                stats.update(powered_sleep_s=round(overlap / 1000, 3),
+                             quiet_sleep_s=round((sleep - overlap) / 1000, 3))
+            if count > 0:
+                stats.update(quiet_samples=count, quiet_mean_mA=round((final.y_m - initial.y_m) / count, 2))
+                if initial.x_m == 0:
+                    stats.update(quiet_min_mA=final.measured_chain_or_unused_m, quiet_max_mA=final.prior_chain_m)
+            stats.update(snapshots=final.station - initial.station, draw_s=round((final.age_ms - initial.age_ms) / 1000, 3))
+        if first_battery and last_battery:
+            span = (last_battery.ms - first_battery.ms) & 0xffffffff
+            drop = first_battery.measured_dmps - last_battery.measured_dmps
+            if span:
+                stats.update(battery_s=round(span / 1000, 1), battery_mAh=drop,
+                             mean_battery_mA=round(drop * 3600000 / span, 2))
         capacity = [r.measured_dmps for r in (start, end)]  # type 12 stores remaining mAh in this slot
-        sessions.append(dict(complete=completed and start.flags == 1, elapsed_s=round(elapsed / 1000, 1),
+        sessions.append(dict(**stats, complete=completed and start.flags == 1, elapsed_s=round(elapsed / 1000, 1),
                              asleep_s=round(sleep / 1000, 1) if measured else None,
                              receiver_on_s=round(gps / 1000, 1) if measured else None,
                              asleep_pct=round(100 * sleep / elapsed, 2) if measured and elapsed >= sleep and elapsed else None,
@@ -36,11 +56,15 @@ def report(data):
     windows = useful = misses = 0
     first = []
     for r in slots(data):
+        totals, pending = pending, None
         if r is None:
             seal(False); cuts += 1
             continue
         if start is not None and r.boot != start.boot:
             seal(False)
+        if r.kind == 21:
+            pending = r
+            continue
         if r.kind == 13:
             pins = r.y_m
             boot_sleeps.append(dict(gap_s=round(r.age_ms / 1000, 2), wake_cause=r.flags,
@@ -52,9 +76,16 @@ def report(data):
             continue
         if r.flags == 1 or (end is not None and (r.x_m < end.x_m or r.y_m < end.y_m or r.station < end.station)):
             seal(False)
+        if totals and (totals.boot, totals.ms, totals.flags) != (r.boot, r.ms, r.flags):
+            totals = None
         if start is None:
             start = r; windows = useful = misses = 0; first = []
-        end = r
+            initial = totals
+            first_battery = last_battery = None
+        end, final = r, totals
+        if r.systems == 0 and 0 <= r.measured_dmps < 32767:
+            first_battery = first_battery or r
+            last_battery = r
         windows += r.flags == 2; useful += r.flags == 3; misses += r.flags == 4
         if r.flags in (3, 4) and r.course_deg >= 0:
             first.append(r.course_deg)

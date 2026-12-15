@@ -8,6 +8,20 @@ struct EcoSession {
     const char* state=nullptr;
     uint32_t start=0,elapsed=0,radio=0,retryAt=0,failures=0,otherWakes=0,streak=0;
     int lastError=0,lastWake=-1;
+    uint32_t poweredSleep=0,snapshots=0,paintMs=0,quietSamples=0;
+    int32_t quietSum=0,quietMin=INT32_MAX,quietMax=0;
+    bool quiet=false;
+    void sample(){
+        if(!quiet)return;
+        quiet=false;
+        // The ordinary five-second power poll ran before the receiver or
+        // display could restart. Exclude charger insertion and failed reads.
+        if(h752::supply(battery)!=h752::Supply::Battery || battery.ma<0)return;
+        int32_t drain=-int16_t(battery.ma);
+        if(drain<0 || drain>=32768)return;
+        ++quietSamples;quietSum+=drain;
+        quietMin=std::min(quietMin,drain);quietMax=std::max(quietMax,drain);
+    }
 } ecoSession;
 uint32_t ecoOnMs(uint32_t now){return ecoRadioMs+(rail?now-ecoRadioAt:0);}
 void enduranceReport(){
@@ -16,6 +30,8 @@ void enduranceReport(){
     Serial.printf("ECO1 state=%s start_ms=%u elapsed_ms=%u sleep_ms=%u gps_ms=%u naps=%u failures=%u other_wakes=%u error=%d wake=%d\n",
                   e.state,e.start,ecoActive?now-e.start:e.elapsed,ecoSlept,ecoActive?ecoOnMs(now):e.radio,
                   ecoNaps,e.failures,e.otherWakes,e.lastError,e.lastWake);
+    Serial.printf("ECO2 powered_sleep_ms=%u snapshots=%u paint_ms=%u quiet_n=%u quiet_sum_mA=%d quiet_min_mA=%d quiet_max_mA=%d\n",
+                  e.poweredSleep,e.snapshots,e.paintMs,e.quietSamples,e.quietSum,e.quietSamples?e.quietMin:-1,e.quietMax);
 }
 void ecoInkOn(){if(ecoParked){screen.powerOn();screen.setIdleTimeout(5);ui.resumeNap();ecoParked=false;}}
 bool ecoReceiver(bool on){
@@ -36,6 +52,13 @@ void ecoEvent(uint32_t now,uint8_t event){
     Serial.printf("ENDURANCE event=%u reason=%u naps=%u sleep_ms=%u gps_ms=%u gps_in_ms=%u ink_in_ms=%u fixes=%u\n",
         unsigned(event),unsigned(ecoLast.why),ecoNaps,ecoSlept,on,ecoLast.gps,ecoLast.ink,ecoPolicy.attemptFixes);
     if(!rideMedia.room() || replay.active())return;
+    // Pair totals with the following type 12 row. Use the existing flush.
+    if(rideMedia.room(2)){
+        auto& e=ecoSession;auto m=flightBase(now,21);
+        m.flags=event;m.station=e.snapshots;m.age=e.paintMs;m.tod=e.poweredSleep;
+        m.x=e.quietSamples;m.y=e.quietSum;m.chain=e.quietSamples?e.quietMin:-1;m.prior=e.quietSamples?e.quietMax:-1;
+        flightAdd(m);
+    }
     auto r=flightBase(now,12);r.flags=event;r.sigma=ecoLast.why;r.x=std::min<uint32_t>(ecoSlept,INT32_MAX);r.y=std::min<uint32_t>(on,INT32_MAX);
     r.predicted=std::min(32767u,ecoSession.failures);r.delay=std::min(32767u,ecoSession.otherWakes);
     r.chain=ecoLast.gps;r.prior=ecoLast.ink;r.station=ecoNaps;r.tod=ecoPolicy.attemptFixes;r.age=ecoPolicy.measured?now-ecoPolicy.fixAt:UINT32_MAX;
@@ -91,7 +114,8 @@ void ecoNap(uint32_t deadline){
             cause=esp_sleep_get_wakeup_cause();e.lastWake=cause;
             uint32_t elapsed=millis()-before;
             ecoSlept+=elapsed;++ecoNaps;
-            if(rail)rxWindow.woke(elapsed,elapsed>uint32_t(left)?elapsed-left:0);
+            if(rail){e.poweredSleep+=elapsed;rxWindow.woke(elapsed,elapsed>uint32_t(left)?elapsed-left:0);}
+            else e.quiet=cause==ESP_SLEEP_WAKEUP_TIMER && elapsed>=10000;
             if(!(ecoNaps%8))rtc::wake();
         }
     }
@@ -108,6 +132,7 @@ void ecoNap(uint32_t deadline){
     e.retryAt=millis()+(1000u<<std::min(e.streak,4u));++e.streak;
 }
 bool enduranceCycle(uint32_t now){
+    if(ecoActive)ecoSession.sample();
     if(ecoRestore && !testOwns && !lowPower && !tripped && bench.phase==badge::Bench::Idle && int32_t(now-ecoRetry)>=0){
         ecoRestore=!ecoReceiver(true);ecoRetry=millis()+30000;}
     bool eligible=!ecoRestore && view==View::Endurance && !splash && !replay.active() && !lowPower && !tripped && !testOwns &&
@@ -123,7 +148,9 @@ bool enduranceCycle(uint32_t now){
     if(redraw || retryPage || int32_t(now-ecoCheck)>=0){
         auto s=ecoScene(now);ecoSpread=s.sigma;auto p=ecoPolicy.plan(now,s);
         if(!ui.waiting() && (redraw || retryPage || manualClear || !p.ink)){
-            ecoInkOn();show(now);s.mpp=displayed.scale;if(!retryPage)ecoPolicy.ink.stamp(s);p=ecoPolicy.plan(now,s);
+            uint32_t start=millis();ecoInkOn();show(now);ecoSession.paintMs+=millis()-start;
+            s.mpp=displayed.scale;if(!retryPage){ecoPolicy.ink.stamp(s);++ecoSession.snapshots;}
+            p=ecoPolicy.plan(now,s);
         }
         ecoLast=p;
         if(ecoPolicy.attempt){auto result=ecoPolicy.outcome(now,s);

@@ -2,6 +2,7 @@
 // Run the actual H752 binding with a clock, wake sources and peripheral switches on the host.
 #include "../firmware/atlas_pro/src/endurance.h"
 #include "../firmware/atlas_pro/src/receiver_link.h"
+#include "../firmware/atlas_pro/src/receiver_aid.h"
 #include "../firmware/atlas_pro/src/gnss_probe.h"
 #include "../firmware/atlas_pro/src/ride_flight.h"
 #include <cassert>
@@ -27,6 +28,7 @@ namespace rtc {void wake(){}}
 namespace badge_eco::phone::radio {bool active=false;}
 namespace btst {struct Peripherals{static void deselect(){}static void releasePins(){}};}
 namespace badge_eco {using ::badge::ReceiverLink;using ::badge::ReceiverProbe;}
+::badge::ReceiverAid receiverAid;
 ::badge::ReceiverWindow rxWindow;::badge::ReceiverLink rxLink;::badge::ReceiverProbe rxProbe;
 struct {bool on=true,pending=false;int available(){return pending;}void begin(int,int,int,int){on=true;}void end(){on=false;}void setRxBufferSize(unsigned){}} Serial1;
 struct {bool on=true;unsigned up=0;void setIdleTimeout(int){}void powerOff(){on=false;}void powerOn(){on=true;++up;}} screen;
@@ -34,8 +36,8 @@ struct {bool parked=false,touch=true;bool occupied(){return false;}bool waiting(
     bool tryNap(){assert(!parked);return parked=true;}void resumeNap(){assert(parked);parked=false;}bool clearIdle(){return true;}} ui;
 struct {bool asleep=false;void begin(){asleep=false;}void sleep(){asleep=true;}} touch;
 struct {int duty(){return 50;}} light;struct {int count=0;void begin(bool,uint32_t){++count;}} boot;
-struct {bool active(){return false;}} replay;struct {bool room(){return true;}} rideMedia;
-struct {int fault=0,soc=90,mv=3860,timer=0;} battery;
+struct {bool active(){return false;}} replay;struct {bool room(unsigned=1){return true;}} rideMedia;
+struct {int fault=0,soc=90,mv=3860,timer=0,ma=uint16_t(-7);} battery;
 namespace h752 {enum class Supply {Battery,Usb,Unknown};Supply src=Supply::Battery;Supply supply(decltype(battery)&){return src;}
 constexpr int Gauge=2;int readReg(int,int,int){return 1400;}}
 struct {uint32_t id=0;} placeFake;
@@ -88,6 +90,11 @@ int main(){
     hit=true;lastPower=ticks;assert(enduranceCycle(ticks));
     assert(view==View::Terrain && !ecoActive && rail && Serial1.on && ui.touch && !touch.asleep && !ui.parked && pwm==50 && !ext && !timerMs && boot.count==1);
     assert(logRows.front().flags==1 && logRows.back().flags==5 && logRows.back().station==3 && logRows.back().x>0);
+    const auto totals=logRows[logRows.size()-2];
+    assert(totals.kind==21 && totals.ms==logRows.back().ms && totals.x==2 && totals.y==14 && totals.chain==7 && totals.prior==7);
+    assert(totals.station==shows && totals.tod==0);
+    ecoSession.quiet=true;h752::src=h752::Supply::Usb;ecoSession.sample();
+    assert(!ecoSession.quiet && ecoSession.quietSamples==2);h752::src=h752::Supply::Battery;
     // A previous button wake is stale after a setup error or a rejected sleep.
     view=View::Endurance;hit=false;reject=true;lastPower=ticks;ecoPolicy.observe(ticks,10,4,0,false);
     enduranceCycle(ticks);assert(view==View::Endurance && ecoActive && !rail && !Serial1.on && !ext && !timerMs && ui.parked);
@@ -127,6 +134,7 @@ int main(){
     enduranceCycle(ticks);
     assert(naps==before+1 && rxWindow.naps==1 && rxWindow.slept==600 && ecoSlept==600);
     assert(rail && Serial1.on && ticks==start+4750 && !timerMs && !ext);
+    assert(ecoSession.poweredSleep==600 && !ecoSession.quietSamples);
     rxWindow.received(start+5000,{5,5,0,5,5,5000});ticks=start+5140;
     hit=true;enduranceCycle(ticks);assert(view==View::Terrain && !ecoActive && rail && Serial1.on);
     puts("Binding: ink wake, powered receiver nap, SD flush, BOOT, USB and recovery from nap faults passed.");

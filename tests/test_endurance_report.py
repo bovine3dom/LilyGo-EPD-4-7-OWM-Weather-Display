@@ -29,6 +29,20 @@ class EnduranceReport(unittest.TestCase):
         result, = report(data)['sessions']
         self.assertEqual((result['nap_failures'], result['other_wakes']), (2, 1))
 
+    def test_cpu_naps_can_overlap_receiver_time(self):
+        data = (row(21, 0, flags=1, x_m=0, y_m=0, receiver_tod_ms=0, age_ms=0) +
+                event(0, 1, 0, 0) + event(3600000, 4, 3210000, 590000, cap=1484) +
+                row(21, 3610000, flags=5, x_m=40, y_m=180, receiver_tod_ms=240000,
+                    age_ms=6000, station=7, measured_chain_or_unused_m=4, prior_chain_m=6) +
+                event(3610000, 5, 3220000, 600000, source=1))
+        s, = report(data)['sessions']
+        self.assertEqual((s['quiet_mean_mA'], s['quiet_samples'], s['mean_battery_mA']), (4.5, 40, 16))
+        self.assertEqual((s['quiet_sleep_s'], s['powered_sleep_s'], s['snapshots'], s['draw_s']), (2980, 240, 7, 6))
+        self.assertIsNone(s['gauge_drop_mAh'])
+        legacy = report(event(0, 1, 0, 0) + event(30000, 5, 25000, 15000))['sessions'][0]
+        self.assertEqual(legacy['receiver_on_s'], 15)
+        self.assertNotIn('quiet_mean_mA', legacy)
+
     def test_pre_restore_gauge_and_pin_state(self):
         data = row(13, 100000, flags=2, x_m=-4, y_m=0, measured_dmps=1491, age_ms=98765)
         data += row(13, 120000, x_m=-122, y_m=0x4001)
