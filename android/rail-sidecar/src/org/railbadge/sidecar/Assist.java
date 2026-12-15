@@ -33,14 +33,16 @@ public final class Assist extends Service {
     private Location best;
     private AssistPacket.Budget budget;
     private int boot, reason, detail, bestRadius;
-    private String deliveryStatus, orbitStatus;
+    private String deliveryStatus;
     private boolean stale, cachedBest, replied;
-    private long searchStart, searchEnd, firstFixNs;
+    private long searchStart, searchEnd;
     private PowerManager.WakeLock wake;
     private AssistPacket request;
     private byte[] second;
     private AssistSignals signals;
-    private boolean signalWrite, ending, offered, collected, provisional;
+    private boolean signalWrite, ending, waitingMtu;
+    private OrbitForecast.Transfer forecast;
+    private int mtu = 23;
     private int window;
     private boolean scanning, stopping, askedBond;
     private int association, replies, fixes, windows, cachedSent;
@@ -50,7 +52,7 @@ public final class Assist extends Service {
     private String address;
     private final Runnable timeout = () -> finish("Badge timed out");
     private final Runnable endGPS = () -> respond(best);
-    private final Runnable probe = this::checkReception;
+    private final Runnable mtuTimeout = this::beginReply;
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("badge", MODE_PRIVATE);
@@ -64,6 +66,7 @@ public final class Assist extends Service {
     static void forget(Context c) {
         if (running) return;
         remove(c, prefs(c).getInt("association", -1));
+        OrbitJob.disable(c);
         prefs(c).edit().remove("association").remove("address").apply();
         status = "Forget Rail S3 in Android Bluetooth settings too.";
     }
@@ -117,6 +120,7 @@ public final class Assist extends Service {
             wake.setReferenceCounted(false);
             if (pairing) connect();
             else {
+                OrbitJob.enable(this);
                 Recorder.link(Events.at("assistStart"));
                 scan();
             }
@@ -215,14 +219,28 @@ public final class Assist extends Service {
                 searchStart = searchEnd = 0;
                 cachedBest = replied = false;
                 reason = detail = 0;
-                orbitStatus = null;
+                if (request.forecast) forecast = OrbitJob.transfer(request.id);
                 Recorder.link(event("assistRequest").v("manual", request.manual)
                         .v("windowMs", request.duration).v("targetM", request.target)
-                        .v("extended", request.extended).v("rawLink", request.raw).v("orbits", request.orbits)
-                        .v("seed", request.seed).v("history", request.history));
+                        .v("extended", request.extended).v("rawLink", request.raw).v("history", request.history)
+                        .v("forecast", request.forecast).v("records", forecast == null ? 0 : forecast.count));
             }
-            if (request.kind == AssistPacket.POSITION) locate();
-            else respond(null);
+            if (forecast != null) {
+                try {
+                    g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+                    if (g.requestMtu(247)) {
+                        waitingMtu = true;
+                        main.postDelayed(mtuTimeout, 1000);
+                        return;
+                    }
+                } catch (RuntimeException ignored) { /* Default ATT framing. */ }
+            }
+            beginReply();
+        }
+        @Override public void onMtuChanged(BluetoothGatt g, int size, int result) {
+            if (link != g || !waitingMtu || stopping) return;
+            if (result == BluetoothGatt.GATT_SUCCESS && size >= 23) mtu = size;
+            beginReply();
         }
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int result) {
             if (link != g || c != data || stopping) return;
@@ -238,20 +256,25 @@ public final class Assist extends Service {
                 if (!prefs(Assist.this).edit().putString("address", address).putInt("association", association).commit()) {
                     stop("Could not save pairing");return;
                 }
+                OrbitJob.enable(Assist.this);
                 stop("Paired · Clock sent");return;
             }
             replied = true;
             ++replies;
             if (best != null) ++fixes;
             String message = best == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(best.getAccuracy()) + " m";
-            if (orbitStatus != null) {
-                if (request.seed) message = orbitStatus;
-                else if (request.manual) message += " · " + orbitStatus;
-            }
+            if (forecast != null) message += " · " + forecast.count + " orbits";
             finish(message);
         }
     };
 
+    private void beginReply() {
+        main.removeCallbacks(mtuTimeout);
+        waitingMtu = false;
+        if (link == null || request == null || stopping) return;
+        if (request.kind == AssistPacket.POSITION) { locate(); if (!ending && listener != null) pump(); }
+        else respond(null);
+    }
     private boolean book(long[] starts) {
         SharedPreferences.Editor e = prefs(this).edit().putInt("boot", boot);
         for (int i = 0; i < starts.length; ++i) e.putLong("gps" + i, starts[i]);
@@ -295,36 +318,6 @@ public final class Assist extends Service {
                 && request.supported(fix.getAccuracy(), now - fix.getElapsedRealtimeMillis())
                 && fix.getTime() >= 1577836800000L && fix.getTime() < 2147483647000L;
     }
-    private void checkReception() {
-        if (listener == null || !offered || signals == null || stopping) return;
-        collected = request.extend(signals.heard);
-        if (collected) {
-            Recorder.link(event("assistCollect").v("satellites", Integer.bitCount(signals.heard)));
-            update("Collecting satellite orbits");
-            signals.priority(request.collecting());
-            return;
-        }
-        // Keep the original manual search if its budget exceeds the probe.
-        window = request.seed ? AssistPacket.SLOT : budget.duration;
-        main.removeCallbacks(endGPS);
-        long left = window - (SystemClock.elapsedRealtime() - listeningAt);
-        if (left <= 0 || provisional) respond(best);
-        else main.postDelayed(endGPS, left);
-    }
-    private void early() {
-        if (!offered || (window != AssistPacket.COLLECT && !collected)) { respond(best);return; }
-        if (provisional || signals == null) return;
-        long age = SystemClock.elapsedRealtime() - best.getElapsedRealtimeMillis();
-        byte[] pos = request.location(best.getLatitude(), best.getLongitude(), best.getAccuracy(),
-                best.hasSpeed() ? best.getSpeed() : Float.NaN, best.hasBearing() ? best.getBearing() : Float.NaN, age);
-        if (pos == null) return;
-        byte[] clock = request.clock(best.getTime()+age, TimeZone.getDefault().getID(), true);
-        clock[0] = 0x27;pos[0] = 0x28;
-        provisional = true;
-        firstFixNs = best.getElapsedRealtimeNanos();
-        Recorder.link(event("assistEarly").v("fixNs", best.getElapsedRealtimeNanos()).v("utcMs", best.getTime()+age));
-        signals.priority(clock, pos);
-    }
     private void historical(Location fix, long now) {
         if (!request.history || fix == null || fix.isMock() || !fix.hasAccuracy()
                 || fix.getElapsedRealtimeMillis() > now || cachedTimes.contains(fix.getTime())) return;
@@ -342,32 +335,16 @@ public final class Assist extends Service {
         stale = false;
         try {
             int charge = getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            int currentBoot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
-            SharedPreferences store = prefs(this);
-            long reserved = currentBoot == store.getInt("orbitBoot", -1) ? store.getLong("orbitUntil", 0) : 0;
-            long checkedAt = SystemClock.elapsedRealtime();
-            int pause = AssistPacket.orbitPause(charge, currentBoot, checkedAt, reserved);
-            boolean candidate = request.orbits && pause == 0;
             // Constructing the write queue leaves all GNSS listeners off.
             // A cache hit can still reach the badge during a budget pause.
             if (request.raw) signals = new AssistSignals(gps, request, this::pump);
             Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             long now = SystemClock.elapsedRealtime();
             boolean fresh = usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000;
-            boolean immediate = fresh && !candidate && !request.seed && cached.getAccuracy() <= request.target;
+            boolean immediate = fresh && cached.getAccuracy() <= request.target;
             if (!immediate) {
                 historical(cached, now);
                 if (link == null) return;
-            }
-            if (request.orbits && pause != 0) {
-                long wait = Math.max(0, reserved - checkedAt);
-                int minute = pause == AssistPacket.BUDGET ? retryMinute(wait) : 0;
-                orbitStatus = pause == AssistPacket.BUDGET ?
-                        String.format(Locale.ROOT, "Orbits available at %02d:%02d", minute/60, minute%60) :
-                        pause == AssistPacket.LOW_BATTERY ? "Orbits need 20% battery" : "Orbit budget unavailable";
-                Recorder.link(event("assistOrbitPause").v("reason", pause).v("retryMs", wait));
-                // A position search still has its own, independent allowance.
-                if (request.seed) { reason = pause;detail = minute;respond(null);return; }
             }
             if (fresh) {
                 best = cached;cachedBest = true;
@@ -375,13 +352,8 @@ public final class Assist extends Service {
             }
             if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
             if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
-            if (request.seed) boot = currentBoot;
-            else if (!reserveGPS()) { respond(best);return; }
-            // Reserve before opening GNSS. A crash consumes the full allowance.
-            offered = candidate && store.edit().putInt("orbitBoot", boot)
-                    .putLong("orbitUntil", SystemClock.elapsedRealtime()+AssistPacket.COLLECT+3600000L).commit();
-            if (request.seed && !offered) { respond(null);return; }
-            window = offered ? AssistPacket.COLLECT : budget.duration;
+            if (!reserveGPS()) { respond(best);return; }
+            window = budget.duration;
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, window + 7000L);
             wake.acquire(window + 9000L);
@@ -404,19 +376,16 @@ public final class Assist extends Service {
                         }
                         return;
                     }
-                    // Keep the best fix after a provisional delivery. An earlier
-                    // fix remains available if no further observations arrive.
-                    if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()
-                            || (provisional && best.getElapsedRealtimeNanos() == firstFixNs)) {
+                    if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()) {
                         best = fix;cachedBest = false;
                     }
-                    if (best.getAccuracy() <= request.target || !request.extended) early();
+                    if (best.getAccuracy() <= request.target || !request.extended) respond(best);
                 }
             };
             searchStart = SystemClock.elapsedRealtimeNanos();
             listeningAt = searchStart / 1000000;
             if (request.raw) {
-                try { link.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); } catch (RuntimeException ignored) {}
+                if (forecast == null) try { link.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); } catch (RuntimeException ignored) {}
                 signals.start(getMainExecutor());
             }
             gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, new LocationRequest.Builder(1000)
@@ -425,17 +394,13 @@ public final class Assist extends Service {
             Recorder.beginBurst(request.id, listeningAt + window);
             ++windows;
             reason = AssistPacket.NO_FIX;
-            detail = request.seed ? AssistPacket.SLOT / 1000 : budget.duration / 1000;
-            update(request.seed ? "Checking satellite reception" : "Looking for a fix · up to " + detail + " s");
+            detail = budget.duration / 1000;
+            update("Looking for a fix · up to " + detail + " s");
             main.postDelayed(endGPS, window);
-            if (offered) {
-                main.postDelayed(probe, AssistPacket.SLOT);
-                if (best != null && best.getAccuracy() <= request.target) early();
-            }
         } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(best); }
     }
     private void releaseGPS() {
-        main.removeCallbacks(endGPS);main.removeCallbacks(probe);
+        main.removeCallbacks(endGPS);
         if (signals != null) signals.close();
         if (listener != null) {
             try { gps.removeUpdates(listener); } catch (RuntimeException ignored) {}
@@ -444,8 +409,6 @@ public final class Assist extends Service {
             Recorder.endBurst();
             long used = searchEnd / 1000000 - listeningAt;
             gpsMs += used;
-            if (offered && !collected && budget != null && used <= budget.duration + 1000L)
-                prefs(this).edit().remove("orbitUntil").apply();
             if (reason == AssistPacket.NO_FIX) detail = (int)((used+500)/1000);
             // Keep the original reservation on a crash, error or incomplete write.
             if (budget != null && used <= budget.duration - AssistPacket.SLOT && reason != AssistPacket.FAULT)
@@ -466,6 +429,13 @@ public final class Assist extends Service {
     private void pump() {
         if (signalWrite || link == null || stopping) return;
         byte[] p = signals == null ? null : signals.take();
+        // Keep measured observations ahead of the optional forecast. A slow
+        // default-MTU connection must leave time for the final position.
+        if (p == null && forecast != null) {
+            if (ending && best != null && SystemClock.elapsedRealtime() - best.getElapsedRealtimeMillis()
+                    > request.duration + 4200L) forecast = null;
+            else p = forecast.next(mtu);
+        }
         if (p != null) {
             signalWrite = true;cacheWrite = p[0] == AssistPacket.HISTORY_POSITION;
             write(p);return;
@@ -505,7 +475,8 @@ public final class Assist extends Service {
             if (best != null) sent.v("fixNs", best.getElapsedRealtimeNanos()).v("cached", cachedBest)
                     .v("accuracyM", best.getAccuracy()).v("position", Base64.encodeToString(second, Base64.NO_WRAP));
             if (signals != null) sent.v("writes", signals.writes).v("skipped", signals.skipped)
-                    .v("navSV", Integer.bitCount(signals.heard)).v("collected", collected);
+                    .v("navSV", Integer.bitCount(signals.heard));
+            if (forecast != null) sent.v("forecastUtc", forecast.utc).v("records", forecast.count).v("mtu", mtu);
             Recorder.link(sent);
         }
         write(clock);
@@ -522,8 +493,9 @@ public final class Assist extends Service {
         releaseGPS();stopScan();
         if (!pairing && request != null)
             Recorder.link(event("assistEnd").v("ack", replied));
-        signals = null;
-        ending = signalWrite = cacheWrite = offered = collected = provisional = false;
+        main.removeCallbacks(mtuTimeout);
+        signals = null; forecast = null; mtu = 23;
+        ending = signalWrite = cacheWrite = waitingMtu = false;
         cachedTimes.clear();
         BluetoothGatt old = link;link = null;request = null;best = null;second = null;data = null;
         if (old != null) {

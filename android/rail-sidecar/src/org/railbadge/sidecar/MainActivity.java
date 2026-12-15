@@ -106,6 +106,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        OrbitJob.enable(this);
         if (saved != null) {
             selected = saved.getString("selected");
             recordMode = saved.getString("recordMode", Recorder.START);
@@ -389,8 +390,9 @@ public final class MainActivity extends Activity {
         assist.setEnabled(!choosing && pendingBadge == null);
         assist.setText(active ? (Assist.pairing ? "Cancel pairing" : "Stop Assist") : linked ? "Start Assist" : "Pair badge");
         forget.setVisibility(idle && linked && !active ? View.VISIBLE : View.GONE);
-        badge.setText(Assist.status);
-        badge.setVisibility(linkVisible && !Assist.status.isEmpty() ? View.VISIBLE : View.GONE);
+        String state = Assist.status + (Assist.saved(this) != null ? OrbitJob.status() : "");
+        badge.setText(state.startsWith(" · ") ? state.substring(3) : state);
+        badge.setVisibility(linkVisible && !state.isEmpty() ? View.VISIBLE : View.GONE);
         trial.setVisibility(idle && !active && !choosing ? View.VISIBLE : View.GONE);
         mark.setVisibility(s == null ? View.GONE : View.VISIBLE);
         primary.setVisibility(Assist.pairing ? View.GONE : View.VISIBLE);

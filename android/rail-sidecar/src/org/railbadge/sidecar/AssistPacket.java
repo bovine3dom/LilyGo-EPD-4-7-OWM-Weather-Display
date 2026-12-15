@@ -15,24 +15,23 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, orbits, seed, history;
+    final boolean manual, extended, raw, forecast, history;
     // Raw profile 24 adds separate dated observations. A 1.9 phone
     // interprets this as a 24 m early-stop target and keeps its normal link.
-    static final int HISTORY_PROFILE = 24, HISTORY_TIME = 0x2a, HISTORY_POSITION = 0x2b;
+    static final int FORECAST_PROFILE = 23, HISTORY_PROFILE = 24, HISTORY_TIME = 0x2a, HISTORY_POSITION = 0x2b;
 
     private AssistPacket(ByteBuffer input) {
-        // Older phones treat an independent collection as a clock sync.
-        seed = input.get(1) == SYNC && input.get(2) == 60 && (input.get(3) & 224) == 224;
-        kind = seed ? POSITION : input.get(1);
+        // A legacy orbit-only request is now a clock sync. It never starts GPS.
+        kind = input.get(1);
         id = input.getInt(4);
         // Only the explicit 45-second request supports detailed failure replies.
         manual = kind == POSITION && input.get(2) == 45;
         duration = manual ? 45_000 : Math.min(input.get(2) & 255, 15) * 1000;
         extended = kind == POSITION && (input.get(3) & 128) != 0;
         raw = extended && (input.get(3) & 64) != 0;
-        orbits = raw && (input.get(3) & 32) != 0;
         int profile = input.get(3) & (raw ? 31 : 127);
-        history = raw && profile == HISTORY_PROFILE;
+        forecast = (raw || kind == SYNC) && profile == FORECAST_PROFILE;
+        history = raw && (profile == HISTORY_PROFILE || forecast);
         target = history ? 25 : profile;
     }
 
@@ -65,7 +64,7 @@ final class AssistPacket {
     // earlier sample in a search. The acquisition target is only an early stop.
     boolean supported(float radius, long age) {
         return Float.isFinite(radius) && radius > 0 && age >= 0 &&
-                (extended ? age <= (orbits ? 65000L : duration + 5000L) : age <= 5000 && radius <= 60);
+                (extended ? age <= duration + 5000L : age <= 5000 && radius <= 60);
     }
 
     byte[] location(double lat, double lon, float accuracy, float speed, float bearing, long age) {
@@ -98,17 +97,6 @@ final class AssistPacket {
         ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).putInt(11, (int)Math.min(0xffffffffL, ageMs));
     }
 
-    // The badge requests orbit collection separately from the ordinary GPS
-    // budget. Reserve one extension per rolling hour, even across app restarts.
-    static final int COLLECT = 60000;
-    static int orbitPause(int charge, int boot, long now, long reservedUntil) {
-        if (boot < 0 || charge < 0) return FAULT;
-        if (charge < 20) return LOW_BATTERY;
-        return now < reservedUntil ? BUDGET : 0;
-    }
-    boolean extend(int heard) { return orbits && Integer.bitCount(heard) >= 2; }
-
-    byte[] collecting() { return start(5, 0x29).array(); }
     byte[][] navigation(int sv, int sub, int status, byte[] slots) {
         if (!raw || sv < 1 || sv > 32 || sub < 1 || sub > 3 || status < 1 || status > 2
                 || slots.length != 40) return null;

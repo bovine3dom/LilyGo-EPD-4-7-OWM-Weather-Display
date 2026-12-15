@@ -40,7 +40,6 @@ final class AssistSignals {
         queued += parts.length;
         pump.run();
     }
-    void priority(byte[]... parts) { priorityAt(-1, parts); }
     void priorityAt(long at, byte[][] parts) {
         // Finish the in-flight group before sending the next observation.
         Group current = queue.peek();

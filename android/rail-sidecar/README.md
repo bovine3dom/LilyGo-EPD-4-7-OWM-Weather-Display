@@ -2,7 +2,7 @@
 # Rail Sidecar
 
 Use an Android phone as a second receiver on a train. Use **Assist** to send a fix to a paired badge. Use **Start recording** for a separate log.
-The app runs offline on Android 14 or later.
+The app supports Android 14 or later. Assist and recording work offline.
 
 ## Pair a badge
 
@@ -31,15 +31,15 @@ Automatic position searches start at least ten minutes apart.
 **Request GPS fix** can start immediately. It uses up to 45 seconds.
 Both modes share a limit of 90 seconds per rolling hour. Each started 15-second block counts once.
 
-Version 1.9 adds a separate orbit allowance. On an ordinary map, the badge can ask for satellite broadcasts.
-It can use a position search or start a separate search in good reception.
-If the phone hears broadcasts from two GPS satellites in 15 seconds, it can listen for 60 seconds in total.
-The phone sends an early good position while it collects the broadcasts.
-The orbit allowance permits one extra minute per rolling hour. The phone keeps both budgets across app restarts.
-The phone needs 20% charge for orbit collection and 15% for a position search.
-Version 1.9.2 shows the orbit charge limit or the next available minute in the Assist notification.
-Check it after a separate orbit request or a manual request that includes orbits.
-Endurance uses the short requests and the orbits already on the badge.
+Version 1.11 downloads a worldwide [GPS forecast](https://github.com/badriram/open-extended-ephemeris) after pairing.
+Android schedules a daily refresh over Wi-Fi or mobile data. The two files total about 222 kB.
+Check **GPS forecast to** for the end of the cached week in local time.
+To send the current satellite orbits immediately, use **Sync clock** on the badge.
+The reply shows the number of orbits sent. The phone keeps the week across restarts.
+
+Each ordinary GPS search also listens for live satellite broadcasts.
+GPS stops at the usual position target or time limit. A clock sync uses the saved forecast alone.
+The badge calculates satellite position and clock corrections and supplies startup data to its receiver.
 
 **Replies** includes clock replies. **GPS starts** counts searches. **Fixes** counts positions sent.
 The time counter measures GPS request duration. After a search the phone releases GPS.
@@ -250,7 +250,7 @@ Use an independent observation to measure position accuracy.
 
 ## File format and privacy
 
-The app requests location and notification access. The short GPS test also uses the CPU wake permission. It operates offline. Each recording stays in private app storage. **Export** saves a copy at the location you select. Use the menu beside **Export** to delete the original. Android removes private files when you uninstall the app.
+The app requests location and notification access. The short GPS test also uses the CPU wake permission. For a paired badge, Android uses Internet access, network state and a persistent job to refresh the forecast. Each download uses the same public GitHub URLs for all locations. Each recording stays in private app storage. **Export** saves a copy at the location you select. Use the menu beside **Export** to delete the original. Android removes private files when you uninstall the app.
 
 Each file contains concatenated gzip members with UTF-8 JSON Lines. The app normally closes and syncs a member every ten seconds and at each mark. It reserves 64 MiB of free space. Each event includes `type`, `bootNs` (elapsed time at receipt) and `wallMs` (phone wall time). Keep the nanosecond integers at full precision.
 

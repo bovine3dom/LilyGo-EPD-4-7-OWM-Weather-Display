@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.railbadge.sidecar" android:versionCode="13" android:versionName="1.10.0">
+    package="org.railbadge.sidecar" android:versionCode="14" android:versionName="1.11.0">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
     <uses-feature android:name="android.hardware.location.gps" android:required="true" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -24,6 +27,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".OrbitJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <service android:name=".Assist" android:foregroundServiceType="location|connectedDevice"
             android:exported="false" android:stopWithTask="false" />
         <service android:name=".Recorder" android:foregroundServiceType="location"

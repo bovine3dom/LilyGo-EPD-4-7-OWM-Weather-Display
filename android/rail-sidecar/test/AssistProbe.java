@@ -106,25 +106,23 @@ public final class AssistProbe {
         }
         raw[2] = 15;raw[3] = (byte)(128 | 64 | 32 | 25);
         AssistPacket aid = AssistPacket.parse(raw);
-        assert aid.orbits && aid.raw && aid.extended && aid.duration == 15000 && aid.target == 25;
-        assert aid.supported(500, 65000) && !aid.supported(500, 65001);
-        assert AssistPacket.orbitPause(19, 1, 100, 0) == AssistPacket.LOW_BATTERY;
-        assert AssistPacket.orbitPause(32, 1, 99, 100) == AssistPacket.BUDGET;
-        assert AssistPacket.orbitPause(20, 1, 100, 100) == 0;
-        assert AssistPacket.orbitPause(32, -1, 100, 0) == AssistPacket.FAULT;
-        assert !aid.extend(0) && !aid.extend(1) && aid.extend(0x80000001);
+        assert aid.raw && aid.extended && aid.duration == 15000 && aid.target == 25;
+        assert aid.supported(500, 20000) && !aid.supported(500, 20001);
+        // Old firmware may request a 60-second probe. Only return the clock.
         AssistPacket seed = AssistPacket.parse(new byte[]{1,1,60,(byte)249,1,2,3,4});
-        assert seed.seed && seed.orbits && seed.raw && seed.duration == 15000 && !seed.manual;
-        assert !aid.seed && !AssistPacket.parse(new byte[]{1,1,0,25,1,2,3,4}).seed;
-        assert aid.collecting().length == 5 && aid.collecting()[0] == 0x29;
+        assert seed.kind == AssistPacket.SYNC && !seed.raw && !seed.forecast;
+        raw[3] = (byte)(128 | 64 | 23);
+        AssistPacket forecast = AssistPacket.parse(raw);
+        assert forecast.forecast && forecast.history && forecast.target == 25;
+        assert AssistPacket.parse(new byte[]{1,1,0,23,1,2,3,4}).forecast;
         raw[3] = (byte)(128 | 64 | 25);
         AssistPacket light = AssistPacket.parse(raw);
-        assert light.raw && !light.orbits && light.target == 25 && !light.extend(-1);
+        assert light.raw && !light.forecast && light.target == 25;
         assert !light.supported(10, 20001);
         assert aid.navigation(1, 4, 1, new byte[40]) == null;
         assert aid.navigation(1, 1, 1, new byte[39]) == null;
         assert aid.navigation(1, 1, 0, new byte[40]) == null;
-        assert !wide.raw && !wide.orbits && !manual.raw;
+        assert !wide.raw && !wide.forecast && !manual.raw;
         byte[][] sky = aid.sky(new int[]{0x084510, 0x001d22, 0x8e0352, 0x120f32, 0x200000, 0x872004}, 6);
         assert sky.length == 3 && sky[0][5] == 6 && sky[1][11] == 0x52 && sky[2][7] == (byte)0x87;
         assert aid.sky(new int[0], 0).length == 1;
@@ -133,8 +131,8 @@ public final class AssistProbe {
         assert !light.history && light.historical(1700000000000L,0,0,5,0,0) == null;
         raw[3] = (byte)(128 | 64 | 24);
         AssistPacket cache = AssistPacket.parse(raw);
-        assert cache.history && !cache.orbits && cache.target == 25 && cache.duration == 15000;
-        assert AssistPacket.parse(new byte[]{1,1,60,(byte)248,1,2,3,4}).history;
+        assert cache.history && !cache.forecast && cache.target == 25 && cache.duration == 15000;
+        assert !AssistPacket.parse(new byte[]{1,1,60,(byte)248,1,2,3,4}).history;
         assert cache.historical(0,0,0,10,0,0) == null;
         assert cache.historical(1700000000123L,0,0,Float.NaN,0,0) == null;
         byte[][] cachePair = cache.historical(1700000000123L, 45.1234567, -4.7654321, 300, 83.33f, 90);
@@ -145,6 +143,6 @@ public final class AssistProbe {
             for (byte[] part : cachePair) { System.out.write(part.length);System.out.write(part); }
             System.out.flush();
         } else if (args.length > 0) replay(aid);
-        else System.out.println("Request, reply, clock, signal frames and separate GPS budgets passed.");
+        else System.out.println("Request, reply, clock, signal frames, forecast negotiation and GPS budget passed.");
     }
 }
