@@ -154,9 +154,25 @@ The readings show digital levels at wake. A voltage measurement can identify int
 Keep the standard settings. The lowest pair was still 35 mA above the card-free wake reading.
 After wake, the map reader fetched terrain and tracks and the recorder verified the next write.
 
-The next [shared-supply comparison](#compare-the-shared-gps-supply-with-the-older-serial-test)
-can check the effect of switching the GPS and LoRa supply while the processor stays awake.
-This test keeps the UART configured. BOOT sleep releases its pins.
+### Shared supply with the processor awake, 15 December 2026
+
+The [serial test](#compare-the-shared-gps-supply-with-the-older-serial-test) on `db77898` used the same card.
+The frontlight stayed off. The frame counter stayed at 138 for all three phases.
+
+| GPS and LoRa supply | Mean power after settling | Approximate discharge current |
+| --- | ---: | ---: |
+| On | 367.2 mW | 89 mA |
+| Off | 442.2 mW | 108 mA |
+| On | 366.6 mW | 89 mA |
+
+The whole badge used **75.3 mW more** with the supply off.
+That build kept the UART and radio control pins configured during the test.
+Current can pass through signal pins to an unpowered device. The gauge measures the sum of all loads.
+The revised test releases the same pins as BOOT sleep and Endurance.
+
+On USB connection the panel cleared and changed pages. The log shows a manual clear.
+Boot ID `e74487d3` stayed the same. Uptime advanced from 899.049 to 1,229.051 seconds.
+The updated USB reader checks a complete command before it changes the display.
 
 ## Restart during the stationary test, 13 December 2026
 

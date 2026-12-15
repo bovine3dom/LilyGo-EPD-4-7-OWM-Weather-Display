@@ -434,17 +434,9 @@ void exportPower(){
             p.supply,p.gps,p.fix,p.light,p.panel,p.view,p.event,p.bench);if(!(++n%24))delay(1);
     });Serial.println("PWR1 end");
 }
-void benchTransition(badge::Bench::Phase old){
-    if(bench.phase==old)return;
-    if(old==badge::Bench::Off || bench.phase==badge::Bench::Off){
-        gpsPower(bench.phase!=badge::Bench::Off && !lowPower);
-        while(Serial1.available())Serial1.read();
-        nmea={};batch={};fixTicks={};rideEpochs={};baudAt=millis();
-    }
-    Serial.printf("BENCH phase=%d gps=%d\n",int(bench.phase),rail);
-}
-void stopBench(){auto old=bench.phase;bench.phase=badge::Bench::Idle;benchTransition(old);}
+void stopBench();
 #include "trial_device.inc"
+#include "radio_power_device.inc"
 #ifdef H752_ATLAS_PROFILE
 badge::card::SleepProbe sdSleep;
 bool sdSleepSafe(const h752::Sample& s){
@@ -492,6 +484,7 @@ void button(badge::Target);
 }
 void toggleReplay(uint32_t now);
 void changedView(){
+    if(view!=View::Menu && bench.phase!=badge::Bench::Idle)stopBench();
     aheadMap::forget();cadence.restart();
     if(view==View::Phone){
         if(replay.active())toggleReplay(millis());
@@ -507,12 +500,12 @@ void changedView(){
 }
 void peripheralsOff(){
     flightCardTick(millis(),!testOwns && rail && !lowPower && !tripped && bench.phase==badge::Bench::Idle,true);
-    gpsPower(false);Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);btst::Peripherals::releasePins();
+    gpsPower(false);releaseRadioPins();
     screen.setIdleTimeout(0);screen.powerOff();touch.sleep();
     analogWrite(11,0);ledcDetachPin(11);pinMode(11,OUTPUT);digitalWrite(11,LOW);
 }
 void peripheralsOn(){
-    btst::Peripherals::deselect();Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);gpsPower(!lowPower);
+    openRadioPort();gpsPower(!lowPower);
     touch.begin();analogWrite(11,light.duty());
     // The driver counts idle seconds separately from powerOff(). Pair the two manual rail transitions.
     screen.powerOn();screen.setIdleTimeout(5);ui.wake(frame);
@@ -951,8 +944,11 @@ void input(uint32_t now){
             sdSleep.report();
 #endif
             exportPower();break;
-        case 'B':if(!testOwns && trace && ready && battery.valid() && !tripped && battery.soc>=30 && bench.phase==badge::Bench::Idle){
-            selectView(View::Menu);bench.arm(now);Serial.println("BENCH armed: unplug USB within two minutes; leave menu open");}break;
+        case 'B':if(!testOwns && trace && ready && battery.valid() && !tripped && !lowPower && battery.soc>=30 &&
+                    !ecoActive && !replay.active() && rail && bench.phase==badge::Bench::Idle){
+            selectView(View::Menu);bench.arm(now);Serial.println("BENCH armed: unplug USB within two minutes; leave menu open");
+        }else Serial.println("BENCH busy");
+        break;
         case 'x':
 #ifdef H752_ATLAS_PROFILE
             sdSleep.armed=false;

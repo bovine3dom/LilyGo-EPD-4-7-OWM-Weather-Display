@@ -36,7 +36,7 @@ void enduranceReport(){
 }
 void ecoInkOn(){if(ecoParked){screen.powerOn();screen.setIdleTimeout(5);ui.resumeNap();ecoParked=false;}}
 bool ecoReceiver(bool on){
-    if(on){if(ecoPortOff){btst::Peripherals::deselect();Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);ecoPortOff=false;baudAt=millis();}
+    if(on){if(ecoPortOff){openRadioPort();ecoPortOff=false;}
         if(rail)return true;
         ecoRadioAt=millis();
         if(!gpsPower(true))return false;
@@ -55,7 +55,7 @@ bool ecoReceiver(bool on){
     ecoSession.retainedFix=rail && rxLink.verified && rxProbe.family==badge::ReceiverProbe::Casic &&
         baud==badge::ReceiverLink::Fast && nmea.measuredGga && nmea.used>=4 && now-nmea.lastGood<1500;
     if(rail){if(!gpsPower(false))return false;ecoRadioMs+=now-ecoRadioAt;}
-    Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);btst::Peripherals::releasePins();ecoPortOff=true;nmea={};batch={};fixTicks={};
+    releaseRadioPins();ecoPortOff=true;nmea={};batch={};fixTicks={};
     if(cardRide)cardRide->gap();
     if(trip.started && !trip.inGap)trip.pause(now); // no measured motion, dwell or blackout while the rail is off
     return true;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Run the actual H752 binding with a clock, wake sources and peripheral switches on the host.
 #include "../firmware/atlas_pro/src/endurance.h"
+#include "../firmware/atlas_pro/src/power_trace.h"
 #include "../firmware/atlas_pro/src/receiver_link.h"
 #include "../firmware/atlas_pro/src/receiver_aid.h"
 #include "../firmware/atlas_pro/src/gnss_probe.h"
@@ -26,7 +27,11 @@ int baud=9600;uint32_t baudAt=0;bool receiverBusy(){return busy;}
 struct {template<class... A>void printf(const char*,A...){}void println(const char*){}} Serial;
 namespace rtc {void wake(){}}
 namespace badge_eco::phone::radio {bool active=false;}
-namespace btst {struct Peripherals{static void deselect(){}static void releasePins(){}};}
+bool pinsReleased=false;
+namespace btst {struct Peripherals{
+    static void deselect(){pinsReleased=false;}
+    static void releasePins(){assert(!rail);pinsReleased=true;}
+};}
 namespace badge_eco {using ::badge::ReceiverLink;using ::badge::ReceiverProbe;}
 ::badge::ReceiverAid receiverAid;
 ::badge::ReceiverWindow rxWindow;::badge::ReceiverLink rxLink;::badge::ReceiverProbe rxProbe;
@@ -57,10 +62,10 @@ struct {enum {Open=1,Bore=2};struct Span {float lo=0,hi=1000000;unsigned kind=1;
 struct FakeRide {unsigned gaps=0;void gap(){++gaps;}} card,*cardRide=&card;
 bool cardEndurance(::badge::eco::Scene&,::badge::eco::Policy&,uint32_t){return false;}
 struct {struct S{int systems=1,over25=3,signal=5,listed=5,quality=1;};S sample(uint32_t){return {};}} sky;
-namespace badge_eco {namespace eco=::badge::eco;struct Bench{enum Phase{Idle,Test};};}
-struct {badge_eco::Bench::Phase phase=badge_eco::Bench::Idle;} bench;
+namespace badge_eco {namespace eco=::badge::eco;using ::badge::Bench;}
+::badge::Bench bench;bool failOff=false;
 ::badge::eco::Policy ecoPolicy;unsigned flushed=0,finishes=0,onCalls=0,shows=0;
-bool gpsPower(bool on){rail=on;onCalls+=on;receiverAid={};receiverAid.powered=ticks;return true;}
+bool gpsPower(bool on){if(!on && failOff)return false;rail=on;onCalls+=on;receiverAid={};receiverAid.powered=ticks;return true;}
 struct {bool measuredGga=false;int used=0;uint32_t lastGood=0;} nmea;
 struct {} batch,fixTicks;
 void recordRide(int){}struct{void finish(void(*)(int)){++finishes;}}rideEpochs;
@@ -76,6 +81,7 @@ int esp_light_sleep_start(){assert(ext && timerMs && ui.parked && !screen.on && 
     cause=hit?ESP_SLEEP_WAKEUP_EXT0:stray?0:ESP_SLEEP_WAKEUP_TIMER;return ESP_OK;}
 #define badge badge_eco
 #define ridebook ridebook_eco
+#include "../firmware/atlas_pro/src/radio_power_device.inc"
 #include "../firmware/atlas_pro/src/endurance_device.inc"
 #undef ridebook
 #undef badge
@@ -164,5 +170,22 @@ int main(){
         ticks+=m==3?400000:60000;ecoActive=m!=4;assert(ecoReceiver(true));
         assert(!receiverAid.hotPending);
     }
-    puts("Binding: snapshots, CASIC hot wake, powered receiver nap, SD flush, BOOT, USB and recovery passed.");
+    // The awake supply comparison uses the same UART and shared pin transitions.
+    using B=badge::Bench;
+    auto step=[](unsigned elapsed,bool usb=false){
+        auto old=bench.phase;ticks+=elapsed;bench.update(ticks,!usb,usb,true);benchTransition(old);
+    };
+    for(int cancel=0;cancel<3;++cancel){
+        trip.inGap=false;unsigned prev=finishes;
+        bench.arm(ticks);step(1);assert(bench.phase==B::On1 && Serial1.on && rail && !pinsReleased);
+        step(90000);assert(bench.phase==B::Off && !Serial1.on && !rail && pinsReleased);
+        assert(finishes==prev+1 && trip.inGap);
+        if(cancel==2)stopBench();
+        else step(90000,cancel==1);
+        assert(bench.phase==(cancel?B::Idle:B::On2) && Serial1.on && rail && !pinsReleased);
+        step(90000);assert(bench.phase==B::Idle);
+    }
+    failOff=true;bench.arm(ticks);step(1);step(90000);
+    assert(bench.phase==B::Idle && Serial1.on && rail && !pinsReleased);
+    puts("Binding: snapshots, CASIC hot wake, powered receiver nap, SD flush, BOOT, USB, bench and recovery passed.");
 }
