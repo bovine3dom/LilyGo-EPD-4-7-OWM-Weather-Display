@@ -253,7 +253,73 @@ At 08:56 UTC a 15-second phone search supplied four groups of simultaneous code 
 The phone reported zero fixes and zero live broadcast fragments. All four groups gave range differences with the forecast.
 The badge reported `ready=32 epochs=4 pairs=4 used=0`, `lost=0` and `predicted_pairs=4`.
 The bench test had no active timed railway path. The `used` counter counts updates to such a path.
-Measure time to first fix with repeated outdoor starts under similar reception conditions.
+See the [outdoor startup times](gnss-acquisition.md#cold-starts) with this forecast and fresh broadcast data.
+
+### Check the contribution of raw measurements
+
+At 09:11 UTC on 15 December, a second indoor search supplied five more groups with usable range differences.
+The two searches at 08:56 and 09:11 gave nine groups in total. Both returned a clock reply.
+All nine groups used forecast orbits. The badge had zero active timed paths.
+A timed path can come from automatic matching or a rider selection.
+
+Use one continuous recording and one known service per run of the [range replay](../tests/range_replay.py).
+Supply the [atlas and caches](europe-badge.md#build-the-flash-cache) for the service date.
+The reader uses the first position with speed and direction in each 30-second UTC interval.
+The badge's moving search checks the position and lists the possible services.
+The replay selects the first occurrence of the specified service number.
+Each comparison starts again from that one position. All cases share the same train and starting measurement.
+
+```sh
+sogotf --cpu shared --threads 1 --approx-execution-time 90 -- \
+  env PATH=/usr/lib/ccache/bin:$PATH JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=1 -XX:+UseSerialGC" \
+  python3 tests/check_europe_badge.py "$EDITION" --cache "$CACHE" --fast "$FAST" \
+  --ranges --journey "$LOG" 'IC 641' 2026-12-13T15:04:00Z 2026-12-13T19:07:00Z
+```
+
+The [test](../tests/rail_range_replay.h) withholds later positions from the train model.
+After 120 seconds it gives the model one of four inputs:
+
+1. Let the train model run on the initial measurement and the timetable.
+2. Use the strongest two GPS L1 signals with valid orbits at the first available epoch.
+3. Use all eligible GPS L1 signals at that epoch.
+4. Use all eligible epochs for 15 seconds. The usual range model reduces the weight of correlated epochs.
+
+The replay uses the Sidecar packet encoder, badge decoder and onboard range calculation.
+It uses only broadcast orbits received in the selected interval up to each raw callback.
+The continuous receiver can collect more broadcasts than Assist. The daily forecast gives Assist another source of orbits.
+Use the [link counters](#measure-an-assist-search) to measure delivery during real requests.
+
+Score each distribution against the first available reference from 150 to less than 180 seconds after the start.
+The default reference is a later phone position with a reported radius up to 25 m.
+For a separate receiver, add `--ride FILE` for each simultaneous badge boot.
+The reader uses local measurements and excludes positions supplied by the phone.
+Lower [energy scores](offline-flight.md#score-the-position-distribution) are better.
+The score includes uncertainty in the reference measurement. Report results from complete sets of four predictions.
+Nearby tests share part of the trip. A later phone position can share errors with earlier raw measurements.
+
+#### IC 641, 13 December 2026
+
+The replay used the 15:04–19:07 UTC train interval. The movement search used edition 19.
+The recording supplied 9,900 measurement epochs with at least two valid orbits.
+Each input included code times and available range rates. The range calculation removed the common clock error and drift.
+Each update used the same route branches, stop times and motion cells as the live map.
+
+| Input after two minutes | Mean energy, badge (m) | Median marker error, badge (m) | Mean energy, phone (m) | Median marker error, phone (m) |
+| --- | ---: | ---: | ---: | ---: |
+| Initial position and timetable only | 216.9 | 183.8 | 480.0 | 424.4 |
+| Two satellites, one epoch | 153.6 | 115.1 | 342.4 | 262.9 |
+| All satellites, one epoch | 142.7 | 110.8 | 287.1 | 176.0 |
+| All satellites over 15 s | 101.6 | 76.1 | 190.3 | 107.3 |
+
+The badge supplied later references for 32 moving starts. Of these, 22 had usable range bursts.
+All 22 matched the train and supplied four scores. One pair improved the score in 17 cases.
+The 15-second burst improved it in 18 cases. The badge fixes came from short intervals near the ends of the selected train leg.
+
+The phone supplied later references for 180 moving starts. Of these, 160 had range bursts and matched the train.
+The scorer obtained four complete results in 145 cases. The burst improved the score in 119 cases.
+Only one of these 145 bursts coincided with a complete loss of phone fixes.
+In that case, the distance from the marker to the later phone reference fell from 1,031 m to 703 m.
+Collect more cases during poor reception. Use a separate receiver for the reference when possible.
 
 ### Verify live broadcasts
 
