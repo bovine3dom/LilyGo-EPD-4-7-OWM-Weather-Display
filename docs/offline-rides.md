@@ -39,7 +39,9 @@ The Swiss timetable year changes on **13 December 2026**. Keep the two editions 
 
 ### A signal gap and a choice
 
-Touch the map footer to open the picker. It uses the dated log from this ride. The measured position, station events and pass evidence remain available in a tunnel or after intentional sleep. The screen identifies a list based on the last fix. Touch a row to select that train. The picker then shows only your train. GPS, timetable and tunnel observations update your position on its route. To change the train, select **Use automatic** and choose another row. You can also use **From / To**. **Reset trip** starts a new ride.
+Touch the map footer to open the picker. It uses the dated log from this ride. The measured position, station events and pass evidence remain available in a tunnel or after intentional sleep. The screen identifies a list based on the last fix. Touch a row to select that train. The picker then shows only your train. GPS, timetable and tunnel observations update your position on its route. Use **From / To** to select a different service.
+
+On the Europe badge, tap the map footer and select **Change trains** at each connection. This works for a selected train and for an automatic match. The badge starts a new search and keeps the trip clock, speeds, measured stops and GPS tracking. The original observation time stays with each fix. The flash pilot uses **Use automatic** to release a selection.
 
 In automatic mode, the [rail filter](rail-fusion.md#update-the-joint-distribution) compares the times of measured stops and passages with each eligible train. A consistent delay can explain the ride better than a single on-time observation. The picker ranks each retained train by the sum of its path weights. **Guess** identifies a unique best score. A guess keeps the other possible trains available.
 
@@ -70,7 +72,7 @@ The times in the table are minutes and seconds. Each interval includes its minim
 
 When you choose **Here**, a stationary fix at the boarding platform gives a lower limit on the departure time. For example, choose **+1h**. At 50 minutes after the scheduled departure, a stationary fix retains delays from 50 to 75 minutes. The median then gives a delay of 62 minutes and 30 seconds. A measured departure can move the train earlier.
 
-**Plan** on the map identifies a timetable estimate. The marker follows the scheduled route and waits at scheduled stops. The recorder uses measured positions for dwell times. A GPS fix supplies the time and position when reception returns. Tap the footer and **Use automatic** to release the selection.
+**Plan** on the map identifies a timetable estimate. The marker follows the scheduled route and waits at scheduled stops. The recorder uses measured positions for dwell times. A GPS fix supplies the time and position when reception returns. To resume automatic matching on the Europe badge, tap the footer and select **Change trains**.
 
 The [field directory](../firmware/atlas_pro/src/boarding.h) contains 325 stations with timetable calls. It gives priority to exact names, then prefixes, then other matches. Each group uses the longest-route order from *departures*. A search includes platforms within 350 m. It follows direct rides across timetable sections with dated links for passengers who stay on the train. It checks departures from four hours ago to two hours ahead. The selected delay sets the earliest possible arrival. The list shows up to 30 trains. The [builder](../tools/ridebook/boarding_index.py) uses the file `make_station_list/friendly_stations_with_distance.json` from *departures*. Run it again after a field timetable change.
 
@@ -90,7 +92,7 @@ These tests use the published **10 December 2026** timetable and synthetic one-s
 
 The **Matching trains** screen uses the same ride log as automatic identification. Each row gives the train number, the departure time at its origin, and the arrival time at its destination. For example, IR26 2319 shows **10:04 From Basel SBB** and **14:27 To Locarno** on the Gotthard map. The two times use the timetable clock for the service date. A time of **24:15** means 00:15 the next day. **Est.** gives the delay estimate from the ride log. **Mapped from** or **Mapped to** identifies a map boundary when the timetable leaves that end of the service uncertain.
 
-Touch a row to select that train. **More matches** opens the next group. Select **Use automatic** to clear your selection. All these controls work from the saved observations during a GPS gap.
+Touch a row to select that train. **More matches** opens the next group. On the Europe badge, select **Change trains** to start matching the next service. All these controls work from the saved observations during a GPS gap.
 
 The [endpoint builder](../tools/ridebook/picker_ends.py) reads the original GTFS calls before the map cut. It keeps the initial departure and final arrival separately. It checks the operating dates and the complete sequence of local calls. The badge checks the timetable checksum before it uses the result. To rebuild the index, run `python tools/ridebook/field_services.py CACHE` and then `python tools/ridebook/picker_ends.py CACHE` in the map build environment.
 
@@ -148,9 +150,9 @@ The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json
 
 ## Save a ride at a transfer
 
-Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** when you change trains. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Keep trip**, tap S3 or wait 15 seconds to keep the current ride.
+Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** at the end of the whole trip. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Cancel**, tap S3 or wait 15 seconds to keep the current ride.
 
-A successful save closes the open stop as partial. It saves the selected or identified train with the summary and clears the live counters, station state, train selection and candidates. The receiver and rail filter keep running. The next GPS fix starts the new clock. A reset on an empty trip leaves the archive unchanged. **Saved rides** shows up to eight summaries. After eight saves, the next save replaces the oldest. Use serial `j` and the [local exporter](../tools/ridebook/export_rides.py) to keep a longer history. Raw personal coordinates stay out of the summaries.
+A successful save closes the open stop as partial. It saves the summary and clears the live counters, station state, train selection and candidates. For a trip with changes, **Last:** identifies the final selected or unique service. The receiver and rail filter keep running. The next GPS fix starts the new clock. A reset on an empty trip leaves the archive unchanged. **Saved rides** shows up to eight summaries. After eight saves, the next save replaces the oldest. Use serial `j` and the [local exporter](../tools/ridebook/export_rides.py) to keep a longer history. Raw personal coordinates stay out of the summaries.
 
 A tap and release of BOOT puts the badge to sleep and keeps the open ride in RTC memory. The firmware uses the [RTC clock](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32s3/api-reference/system/system_time.html) to count the sleep interval as a gap. A power loss clears the open ride. Confirm a save before removing power to keep it in flash.
 

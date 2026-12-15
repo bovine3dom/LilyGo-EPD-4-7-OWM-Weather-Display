@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Record a day on the railway
 
-Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leave it awake for the sections you want to measure. A train selection records the rider’s stated service. At a transfer, **Reset trip** saves the summary and marks the start of the next ride. BOOT sleep pauses sampling. The next wake continues the log. The badge can record without USB, a network connection or an SD card.
+Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leave it awake for the sections you want to measure. A train selection records the rider’s stated service. At a transfer, tap the map footer and select **Change trains**. The trip clock continues. BOOT sleep pauses sampling. The next wake continues the log. The badge can record without USB, a network connection or an SD card.
 
 ## Collect a paired train recording
 
@@ -9,7 +9,8 @@ Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leav
    Check that **Raw epochs** increases after a minute with the screen locked.
    Use a charger for a long recording. The continuous receiver also keeps the phone's GPS cache ready.
 2. On the badge, select **Settings → Bluetooth → Sync clock**. Return to the live zoom map.
-   Use **Reset trip** at the start of each new train. Keep the same trip at midnight and at a border.
+   At each connection, tap the map footer and select **Change trains**. Keep the same trip at midnight and at borders.
+   At the end of the journey, select **Reset trip → Save and reset** to save one summary.
 3. Put both receivers beside the same window. Leave a small gap. Use automatic matching for the first few minutes.
    If necessary, choose the actual train. The recorder identifies a manual selection.
 4. Save the train number for each leg. If convenient, tap **Mark** on the phone at an actual departure,
@@ -81,7 +82,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 1 | Sampled receiver epoch: raw position, receiver time, accuracy, Doppler speed and course, measured track projection and its section. The prior chain, speed, delay and spread come from the timetable model *before* this epoch entered the ride recorder. From `c8067e3`, the European recorder saves each available epoch after SD verification while the queue has room. The fallback interval is 2.5 seconds or longer. The badge also saves each fix during a departure check and the accepted epochs near range requests. |
 | 2 | Receiver signal counts, fourth signal strength, solution quality and number used. Also contains the display estimate at that time. The badge records each accepted radio report when storage permits. It also samples at 10-second intervals or at a quality change. Flag 4 marks an accepted report. With flag 16, `chain` gives the change in median position along the same rail axis at the same tick. A negative value means backward. A type 2 position is a display output. |
 | 3 | Boot or arming marker. The `x` and `y` bytes hold the first eight ELF fingerprint bytes. |
-| 4 / 5 | Rider selection or return to automatic matching / completed trip reset. For type 4, flag 16 identifies a timed station input. In this case, `chain` gives Previous (0), Here (1) or Next (2). The fields `age_ms` and `delay_s` give the observation age at selection and the initial median delay. |
+| 4 / 5 | Rider selection or return to automatic matching / completed trip reset. For type 4, flag 32 marks **Change trains**. Flag 16 identifies a timed station input. In this case, `chain` gives Previous (0), Here (1) or Next (2). The fields `age_ms` and `delay_s` give the observation age at selection and the initial median delay. |
 | 6 | Measured station event. The station and UTC come from the recorder. Flag `16` marks departure. Flag `32` marks a platform sighting with no measured rail approach. The meter keeps the visit. The timetable uses the first measured departure for this stop. |
 | 7 / 8 | Up to three ranked service alternatives from the active table / nearby tables. `x` is the zero-based rank order and `y` is the fit score. The count includes all candidates. The badge saves a changed set at most every 12 seconds and a stable set at most once per minute when queried. |
 | 9 | [Receiver acquisition report](field-gnss.md#check-why-a-receiver-has-signals-but-no-position). One request per record. `receiver_tod_ms` holds receiver uptime where available, or `0xffffffff`. `age_ms` holds the size of the reply payload in bytes. |
