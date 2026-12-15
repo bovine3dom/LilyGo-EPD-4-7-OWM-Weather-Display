@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check actual European badge distributions against withheld Sidecar positions."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from math import hypot, isfinite
+import os
+from pathlib import Path
+from statistics import fmean
+import struct
+import subprocess
+import tempfile
+import zlib
+
+from decode_flight import ROW, slots
+from flight_report import HORIZONS, U32, stats, xy
+from phone_forecast import read_fixes
+from phone_gnss import badge_sessions, badge_time_ms, nearest, project
+from utc_windows import excluded, parse_with_windows
+
+
+def unpack(data, index, h):
+    """Validate the entire group before returning any probability mass."""
+    if (h.sigma_m != 1 or h.run > 192 or h.systems != (h.run + 3) // 4
+            or h.line not in (0, 1, 2) or (h.utc and h.receiver_tod_ms >= 1000)
+            or bool(h.flags & 4) != xy(h) or bool(h.run) != (bool(h.flags & 4) and not h.flags & 128)):
+        return None
+    points = []
+    for i in range(h.systems):
+        start = (index + i + 1) * ROW.size
+        raw = data[start:start+ROW.size]
+        r = next(slots(raw), None)
+        if (not r or r.kind != 25 or r.flags != 1 or r.boot != h.boot or r.ms != h.ms or r.utc != h.utc
+                or r.view != h.view or r.sigma_m != i or r.systems != h.systems or r.listed != min(4, h.run - i*4)):
+            return None
+        for j in range(r.listed):
+            x, y, w = struct.unpack_from('<fff', raw, 16+j*12)
+            branch = raw[64+j]
+            if not all(map(isfinite, (x, y, w))) or w <= 0 or branch >= (h.line or 6):
+                return None
+            points.append((x, y, w, branch))
+    if points and abs(sum(p[2] for p in points) - 1) > .00011:
+        return None
+    return points
+
+
+def service_weights(h, points):
+    keys = [(h.station, h.date), (h.measured_chain_or_unused_m, h.prior_chain_m & U32)]
+    return [dict(table=key >> 26, run=key & ((1 << 26)-1), day=day,
+                 marker=(h.course_deg == i), weight=sum(w for _, _, w, branch in points if branch == i))
+            for i, (key, day) in enumerate(keys[:h.line])]
+
+
+def phone_inputs(data):
+    # Also guard against a cache transfer in a later recording, or a reply
+    # which the badge received just before a phone log was interrupted.
+    shared = set()
+    for r in slots(data):
+        if r and r.utc:
+            if r.kind == 19 and r.flags & 8:
+                shared.add(r.utc*1000 + r.measured_chain_or_unused_m)
+            if r.kind == 1 and r.flags & 64 and r.receiver_tod_ms < 86400000:
+                shared.add(badge_time_ms(r))
+    return shared
+
+
+def compare(data, fixes, windows=()):
+    counts, matches, used = Counter(), [], set()
+    times, inputs = sorted(fixes), phone_inputs(data)
+    for i, h in enumerate(slots(data)):
+        if not h or h.kind != 24:
+            continue
+        counts['headers'] += 1
+        points = unpack(data, i, h)
+        if points is None:
+            counts['damaged'] += 1
+            continue
+        if not h.utc:
+            counts['undated'] += 1
+            continue
+        stamp = h.utc*1000 + h.receiver_tod_ms
+        if excluded(windows, stamp):
+            counts['excluded'] += 1
+            continue
+        if not points:
+            counts['invalid' if h.flags & 128 else 'no_marker'] += 1
+            continue
+        counts['partial' if h.flags & 2 else 'complete'] += 1
+        target = nearest(times, stamp)
+        if target is None or abs(target-stamp) > 750 or any(min(stamp, target) < b and max(stamp, target) >= a for a, b in windows):
+            counts['no_reference'] += 1
+            continue
+        f = fixes[target]
+        if f.get('shared') or target in inputs:
+            counts['shared'] += 1
+            continue
+        if target in used:
+            counts['duplicate_reference'] += 1
+            continue
+        used.add(target)
+        x, y = project(f['lon'], f['lat'])
+        age = h.age_ms
+        row = dict(utc_ms=stamp, target_ms=target, offset_ms=target-stamp,
+                   since_fix_ms=None if age == U32 else age, radius_m=f['accuracyM'],
+                   marker_error_m=hypot(h.x_m-x, h.y_m-y), partial=bool(h.flags & 2),
+                   manual=bool(h.flags & 1), timetable_only=bool(h.flags & 8),
+                   endurance=bool(h.flags & 32), platform=bool(h.flags & 64),
+                   candidates=h.candidates, routes=service_weights(h, points))
+        matches.append((row, x, y, points))
+    if matches:
+        score(matches)
+    return dict(records=dict(counts), paired=len(matches)), [m[0] for m in matches]
+
+
+def score(matches):
+    # Limit pipe buffers for multi-day recordings. The compiler sees only
+    # the scorer source. Coordinates stay in the local process pipes.
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / 'score'
+        subprocess.run(['g++', '-std=c++17', '-O2', Path(__file__).with_suffix('.cpp'), '-o', exe], check=True)
+        for start in range(0, len(matches), 256):
+            batch = matches[start:start+256]
+            request = []
+            for row, x, y, points in batch:
+                request.append(f"{len(points)} {x} {y} {row['radius_m']/1.5096}")
+                request.extend(f'{a} {b} {w}' for a, b, w, _ in points)
+            result = subprocess.run([exe], input='\n'.join(request)+'\n', text=True, stdout=subprocess.PIPE, check=True)
+            for (row, *_), line in zip(batch, result.stdout.splitlines(), strict=True):
+                row['energy_m'], row['raw_m'], row['spread_m'], row['predictive_spread_m'] = map(float, line.split())
+
+
+def summarize(rows):
+    groups = defaultdict(list)
+    for r in rows:
+        ms = r['since_fix_ms']
+        age = 'no fix yet' if ms is None else HORIZONS[sum(ms >= t for t in (10000, 60000, 300000, 1800000))]
+        source = 'manual' if r['manual'] else 'automatic' if r['routes'] else 'graph'
+        key = ('retained' if r['partial'] else 'complete', source, age)
+        groups[key].append(r)
+    return [dict(scope=scope, source=source, fix_age=age, n=len(g),
+                 mean_energy_m=round(fmean(r['energy_m'] for r in g), 2),
+                 mean_raw_m=round(fmean(r['raw_m'] for r in g), 2),
+                 marker_error_m=stats([r['marker_error_m'] for r in g]),
+                 phone_radius_m=stats([r['radius_m'] for r in g]),
+                 absolute_offset_ms=stats([abs(r['offset_ms']) for r in g]))
+            for (scope, source, age), g in sorted(groups.items())]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ride', type=Path, action='append', required=True, help='one FIELDLOG boot folder or .ride file; repeat per boot')
+    parser.add_argument('--phone', type=Path, action='append', default=[], help='Sidecar continuous export; repeat per file')
+    parser.add_argument('--pairs', type=Path, help='write private comparison rows to a new JSONL file')
+    args = parse_with_windows(parser)
+    try:
+        fixes = read_fixes(args.phone, args.exclude_utc, float('inf'))
+        report, rows = compare(badge_sessions(args.ride), fixes, args.exclude_utc)
+        if args.pairs:
+            with open(args.pairs, 'x', opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+                for r in rows:
+                    print(json.dumps(r, allow_nan=False), file=f)
+        print(json.dumps(dict(**report, scores=summarize(rows)), indent=2, allow_nan=False))
+    except (OSError, ValueError, KeyError, TypeError, zlib.error, subprocess.CalledProcessError) as error:
+        parser.exit(1, f'{error}\n')
+
+
+if __name__ == '__main__':
+    main()
