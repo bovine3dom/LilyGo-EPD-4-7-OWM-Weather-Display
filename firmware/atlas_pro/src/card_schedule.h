@@ -231,7 +231,7 @@ public:
         for(unsigned k=0;k<tables;++k){
             if((after && source!=k) || !covers(k,log[n-1]))continue;
             if(!select(k))return false;
-            auto status=search.query(card,*this,log,n,450,300,3600,answer,after);
+            auto status=search.query(card,*this,log,n,450,300,3600,answer,after,nullptr,nullptr,false,ride.possibleBoarding());
             if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
             if(status==sd::Status::TooDense){if(!result.n)result.status=status;break;}
             if(status!=sd::Status::Ok)continue;

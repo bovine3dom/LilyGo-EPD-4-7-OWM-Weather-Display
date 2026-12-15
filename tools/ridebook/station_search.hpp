@@ -40,6 +40,9 @@ struct Answer {
 class StationSearch {
   public:
     static constexpr unsigned History = 4, Keys = 256, Hits = 512;
+    // Rank a same-station connection ahead of a walk at equal delay.
+    // Units are seconds in the station candidate score.
+    static constexpr int32_t OtherStationCost = 300;
 
   private:
     struct Node {
@@ -62,24 +65,30 @@ class StationSearch {
     template <class Read>
     Status query(StationCard &card, Read &rd, const Observation *obs, unsigned n, unsigned radius,
                  unsigned early, unsigned late, Answer &out, const Match *after = nullptr,
-                 const Key *wanted = nullptr, Match *found = nullptr, bool onlyWanted = false) {
+                 const Key *wanted = nullptr, Match *found = nullptr, bool onlyWanted = false,
+                 bool possibleBoarding = false) {
         out = {};
         if (found)
             *found = {{}, INT32_MAX, false};
         if (!obs || !n || n > History || radius > 750 || early > 21600 || late > 21600)
             return Status::BadInput;
         unsigned order[History], ns = 0;
+        bool optional = possibleBoarding && n > 1 && obs[0].event == Event::Present;
+        bool skipFirst = false;
         for (unsigned j = 0; j < n; ++j) {
             if (j && obs[j].utc <= obs[j - 1].utc)
                 return Status::BadInput;
             auto status = card.locate(rd, obs[j], radius, areas[j]);
-            if (status != Status::Ok)
-                return status;
+            if (status != Status::Ok) {
+                if (j || !optional || status == Status::Invalid || status == Status::BadInput)
+                    return status;
+                skipFirst = true;
+            }
             order[j] = j;
         }
         if (onlyWanted && wanted) {
             seeds[ns++] = *wanted;
-        } else if (n > 1) {
+        } else if (n > 1 + unsigned(optional)) {
             // Start the bounded identity set at a quiet observation. Try another if a hub overflows.
             for (unsigned k = 1; k < n; ++k) {
                 unsigned at = k, cur = order[k];
@@ -92,6 +101,7 @@ class StationSearch {
             bool seeded = false;
             for (unsigned k = 0; k < n; ++k) {
                 unsigned j = order[k];
+                if (!j && optional) continue; // Seed only from required calls.
                 ns = 0;
                 auto status = card.visit(rd, areas[j], obs[j], early, late, [&](Hit h) {
                     auto it = std::lower_bound(seeds, seeds + ns, h.key, before);
@@ -118,6 +128,7 @@ class StationSearch {
         }
         unsigned previous = 0;
         for (unsigned j = 0; j < n; ++j) {
+            if (!j && skipFirst) continue;
             Node *curr = paths[j % 2];
             Node *prev = paths[1 - j % 2];
             unsigned used = 0;
@@ -128,7 +139,9 @@ class StationSearch {
                 if (j) {
                     auto it = std::lower_bound(prev, prev + previous, h.key,
                                                [](const Node &v, Key k) { return before(v.h.key, k); });
-                    int32_t best = INT32_MAX;
+                    // An interchange can include a walk. Charge for the walk once;
+                    // a service through both stations competes at its observed delay.
+                    int32_t best = j == 1 && optional ? OtherStationCost : INT32_MAX;
                     for (; it != prev + previous && same(it->h.key, h.key); ++it) {
                         if (!ordered(it->h, h, obs[j - 1].event, obs[j].event))
                             continue;
@@ -143,6 +156,9 @@ class StationSearch {
                 curr[used++] = {h, cost};
                 return true;
             });
+            if (!j && optional && (status == Status::TooDense || status == Status::OutsideDates ||
+                                   (status == Status::Ok && !used)))
+                continue;
             if (status != Status::Ok)
                 return status;
             if (!used)

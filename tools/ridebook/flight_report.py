@@ -117,7 +117,9 @@ class Choices:
             self.keys[r.x_m] = (r.line, r.run, r.date)
         elif r.kind == 4:
             p = self.snapshot
-            if not (r.flags & 1):
+            if r.flags & 32:
+                label = 'change_trains'
+            elif not (r.flags & 1):
                 label = 'return_to_automatic'
             # Type 8 UTC belongs to the underlying observation. Use the independent device ticks here.
             elif (p is None or elapsed(p, r) == 0 or elapsed(p, r) > 120000 or p.flags & 5 or

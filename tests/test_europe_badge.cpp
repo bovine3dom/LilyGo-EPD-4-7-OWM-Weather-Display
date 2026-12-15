@@ -412,7 +412,8 @@ static void keyboard(){
     auto m=mounts;
     assert(cardPosition(e,law,600000) && e.scheduleOnly && e.visible() && e.train.point.speed>0);
     assert(!hasFix && !cardRide->visits() && !cardRide->stops.n && mounts==m);
-    assert(cardRide->select(1) && !timedPath());
+    assert(cardRide->select(1,600000) && !timedPath());
+    assert(!cardRide->manual && !cardRide->hasWork() && !cardRide->stops.n && !hasFix);
     cardRide.reset();hasFix=true;sdOnly=cardPicker=false;
     puts("Touch: Paris to London before a first fix, no card reads while typing or projecting");
 }
@@ -561,9 +562,20 @@ static void exercise(){
         assert(mounts==opened && !opens && fb!=base);
     }
     auto& j=*cardRide;assert(j.visits()==1 && j.page.total>12 && j.stops.n==1 && j.stops.visits[0].observed_ms()==8000);
+    // Change an automatic service at the same platform. The graph already
+    // has the last measurement and can draw while the next lookup is pending.
+    auto m0=mounts;
+    assert(j.select(0,68000) && j.page.total>12 && !j.stops.transferred);
+    assert(!j.select(j.rows(),68000) && !j.stops.transferred);
+    assert(j.select(1,68001) && j.stops.transferred && !j.manual && !j.passage.ready());
+    assert(j.visits()==1 && !j.page.n && j.hasWork() && j.stops.n==1 && mounts==m0);
+    MapEstimate e;ridebook::PositionDensity law;
+    assert(cardPosition(e,law,68001) && e.visible() && e.density()==&law && field::norm(e.pose.p-snap.p)<1);
+    cardWork(68001);
+    assert(j.choice.presence && j.page.total>12 && j.stops.n==1);
     view=View::Trains;cardPicker=true;j.gap();
-    assert(!j.select(j.rows()-1));cardWork(90000);
-    assert(pickerEdition && j.page.skipped==12 && j.select(2));
+    assert(!j.select(j.rows()-1,90000));cardWork(90000);
+    assert(pickerEdition && j.page.skipped==12 && j.select(3,90500));
     assert(mapStops({},-1).stops[0].name && j.manual);
     cardWork(90500); // The selection can preload one onward curve.
     auto warm=mounts;
@@ -574,7 +586,9 @@ static void exercise(){
     for(int i=73;i<=76;++i)sample(i,4);
     assert(j.stops.visits[0].departure_seen && j.stops.visits[0].observed_ms()==18000 && !j.stops.visits[0].arrival_seen);
     replay.running=true;assert(!europeanTimes() && !europeanTrack());replay.running=false;
-    j.reset();assert(!j.stops.n && !j.manual && !j.list.n);sample(77,5,true);
+    assert(j.select(1,106100) && !j.manual && !j.hasWork() && !j.visits());
+    assert(j.stops.n==1 && j.stops.visits[0].observed_ms()==18000);
+    j.reset();assert(!j.stops.n && !j.manual && !j.list.n && !j.stops.transferred);sample(77,5,true);
     assert(!europeanTrack() && !europeanTimes());
     Page preview{};assert(previewAtlas(preview) && preview.scale==3 && !j.visits());
     auto m=mounts;assert(previewAtlas(preview) && mounts==m && !j.visits() && !europeanTimes());
@@ -964,11 +978,11 @@ static void international(){
     for(;;){
         while(i<journey.page.n && strcmp(journey.page.trains[i].label,"9015"))++i;
         if(i<journey.page.n || !journey.page.more())break;
-        assert(!journey.select(journey.page.n+1));
+        assert(!journey.select(journey.page.n+2,360000));
         atlas.beginFrame();assert(journey.tick(360000,atlas.rideFiles(),true));end();
         assert(!journey.error);i=0;
     }
-    assert(i<journey.page.n && journey.select(i+1) && journey.manual && journey.page.total==1);
+    assert(i<journey.page.n && journey.select(i+2,360000) && journey.manual && journey.page.total==1);
     auto before=mounts;char line[66];const char* title;
     auto t=journey.route(journey.pinned(),title,zones);journey.footer(line,zones,360000);
     assert(!strcmp(title,"9015") && !t.from.utc && !t.to.utc);
@@ -1178,12 +1192,14 @@ static void sparseTransfers(int day,std::initializer_list<BoardDirectory::Row> t
     unsigned coldLeads=0,trackedLeads=0;
     for(const auto& row:tickets){
         const int64_t start=row.pick.observed;
-        journey.reset();journey.bind(atlas.timetableId());history.resetTrip(tick(start));
         if(previous.position()){
+            assert(journey.select(1,tick(start)) && !journey.manual && !journey.passage.ready());
             previous.age=uint32_t(1000*start-previous.stamp());
             previous.utcMs=start*1000;previous.at=tick(start);
-            assert(!history.currentTrip(previous,tick(start)));
+            assert(history.currentTrip(previous,tick(start)) && !history.insert(previous));
             ++transfers;
+        }else{
+            journey.reset();journey.bind(atlas.timetableId());history.resetTrip(tick(start));
         }
         atlas.beginFrame();assert(journey.fromStation(atlas.rideFiles(),row.pick,start*1000,tick(start)));end();
         auto& path=journey.passage;assert(path.ready());
@@ -1283,7 +1299,7 @@ static void sparseTransfers(int day,std::initializer_list<BoardDirectory::Row> t
         printf("Transfer %s: %u phone positions, %d min offset, %u offset changes, first/top page/trials %u/%u/%u\n",
                row.train,positions-here,offset,changes,first,found,search);
     }
-    printf("Transfers to Dec %d: %u resets, %u frames, %u late fixes, %u gap frames, %u forecast bytes\n",day,transfers,frames,delayed,blackouts,bytes);
+    printf("Transfers to Dec %d: %u changes, %u frames, %u late fixes, %u gap frames, %u forecast bytes\n",day,transfers,frames,delayed,blackouts,bytes);
     assert(transfers==3 && blackouts && delayed && offset==0 && changes==1);
     assert(trackedLeads>=coldLeads);
     journey.reset();
@@ -1430,7 +1446,11 @@ static void boardingWithoutFix(){
         }
         assert(mounts==m);
         if(relation==R::Here)railContext(journey.passage,journey.choice,t);
-        assert(journey.select(1) && !journey.manual && !journey.passage.ready() && !journey.list.n);
+        assert(journey.select(1,t) && !journey.manual && !journey.passage.ready() && !journey.list.n);
+        // Delivery after the millis wrap must use the measurement side of the change.
+        sd::ReceiverEpoch late{4888030,235500,utc-30,t-30000,45,11,true,0,true};
+        journey.add(late);assert(!journey.hasWork());
+        late.ms=t+10000;late.utc=utc+10;journey.add(late);assert(journey.hasWork());
         return *row;
     };
     // Exercise both adjacent service dates. The sleeper starts on the previous day.
@@ -1513,32 +1533,46 @@ static void live(const std::string& assets){
             checkSnapshot(path,marker);
             std::swap(proposed.trains[0],proposed.trains[1]);
         }
-        assert(mounts==m && journey.select(1) && journey.manual && journey.list.total==1);
+        assert(mounts==m && journey.select(2,t) && journey.manual && journey.list.total==1);
         atlas.beginFrame();journey.tick(t+11000,atlas.rideFiles());end();
         assert(path.ready() && !path.competing() && path.position(marker,law,t+11000));
         for(unsigned j=0;j<law.n;++j)assert(ridebook::sameRun(law.paths[j].key,first));
     }
-    journey.reset();assert(!journey.visits() && !journey.list.n && !journey.manual);
+    // Two measured arrivals on the old service become a single platform
+    // presence on the next one. Both dwells still belong to the same trip.
+    t+=11000;
+    auto arrival=journey.stops.visits[1];
+    assert(journey.select(1,t) && !journey.manual && !journey.passage.ready());
+    assert(journey.visits()==1 && journey.hasWork() && !journey.page.n);
+    atlas.beginFrame();assert(journey.tick(t,atlas.rideFiles()));end();
+    assert(journey.choice.presence && journey.list.n && journey.stops.n==2);
+    assert(journey.stops.visits[1].arrival_seen && journey.stops.visits[1].observed_ms()==arrival.observed_ms());
+    journey.reset();assert(!journey.visits() && !journey.list.n && !journey.manual && !journey.stops.transferred);
     stop(5153100,-12600,stamp(12,5,feed.ukDay),false);auto m=mounts;
-    assert(journey.list.total==feed.london);journey.gap();
+    assert(journey.list.total==feed.london);
     for(unsigned i=0;i<200;++i){journey.footer(text,zones,t);assert(strlen(text)<=63 && !journey.hasWork());}
-    assert(journey.select(3) && journey.manual && m==mounts && journey.list.total==1 && journey.page.total==1);
-    assert(journey.select(1) && !journey.manual);
-    assert(!journey.select(journey.rows()-1) && journey.changingPage());
+    assert(journey.select(4,t) && journey.manual && m==mounts && journey.list.total==1 && journey.page.total==1);
+    assert(journey.select(1,t) && !journey.manual);
+    atlas.beginFrame();assert(journey.tick(t,atlas.rideFiles()));end();
+    assert(!journey.select(journey.rows()-1,t) && journey.changingPage());
     atlas.beginFrame();assert(journey.tick(t,atlas.rideFiles()));end();assert(journey.list.skipped==12);
-    assert(journey.select(4) && journey.manual);journey.footer(text,zones,t);
+    assert(journey.select(5,t) && journey.manual);journey.footer(text,zones,t);
     printf("London selected from page 2: %s\n",text);
     std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
     const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
     for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
     ridebook::Timetable tt;
     drawTrains(ink,tt,journey.list,2,journey.pinned(),journey.message(),true,false,false,{},
-        [](ridebook::RunKey k,const char*& name){return journey.route(k,name,zones);});
+        [](ridebook::RunKey k,const char*& name){return journey.route(k,name,zones);},true,true,true);
     preview::save(fb.data(),output,"london-picker");
     journey.bind("0000000000000000000000000000000000000000000000000000000000000000");
     assert(journey.list.n==1 && journey.manual && journey.visits()==1);
     journey.footer(text,zones,t);assert(strstr(text,"Selected: "));
-    assert(journey.select(1) && !journey.manual && !journey.list.n && journey.hasWork());
+    assert(journey.select(1,t) && !journey.manual && !journey.list.n && journey.hasWork());
+    drawTrains(ink,tt,journey.list,0,journey.pinned(),journey.message(),true,false,false,{},nullptr,true,true,true);
+    preview::save(fb.data(),output,"automatic-picker");
+    drawConfirm(ink,binding::trip,tt,t,nullptr,&journey.stops);
+    preview::save(fb.data(),output,"whole-trip");
     journey.reset();international();
 }
 static void drive(const std::vector<sd::ReceiverEpoch>& fixes){
@@ -1615,19 +1649,22 @@ static void movingStart(const std::vector<sd::ReceiverEpoch>& fixes,const CardTr
         auto& page=rolling.page;
         for(unsigned j=0;j<page.n;++j){
             auto& t=page.trains[j];assert(t.moving);
-            if(ridebook::sameRun(t.key(),target.key()))selected=j+1;
+            if(ridebook::sameRun(t.key(),target.key()))selected=j+2;
         }
         if(selected || !page.more())break;
-        assert(!rolling.select(page.n+1) && rolling.changingPage());
+        assert(!rolling.select(page.n+2,last.ms+15000) && rolling.changingPage());
         atlas.beginFrame();assert(rolling.tick(last.ms+15000,atlas.rideFiles(),true));end();
         assert(!rolling.error);
     }
-    assert(selected && rolling.select(selected) && rolling.manual);
+    assert(selected && rolling.select(selected,last.ms+15000) && rolling.manual);
     atlas.beginFrame();rolling.tick(last.ms+16000,atlas.rideFiles());end();
     MapEstimate marker;ridebook::PositionDensity law;
     assert(rolling.passage.position(marker,law,last.ms+16000) && marker.visible());
     assert(rolling.passage.active().anchor.fix.utc==last.utc && !rolling.visits());
-    assert(rolling.select(1) && !rolling.manual);
+    rolling.add(last); // queued on the old service before the transfer
+    assert(rolling.select(1,last.ms+17000) && !rolling.manual && !rolling.hasWork());
+    auto cached=last;cached.deferred=cached.phone=true;rolling.add(cached);
+    assert(!rolling.hasWork() && !rolling.page.n && !rolling.passage.ready());
     assert(!MovingSearch::usable(last,last));
     auto reverse=last;reverse.utc-=20;reverse.ms-=20000;
     assert(!MovingSearch::usable(reverse,last));
@@ -1676,16 +1713,18 @@ static void between(){
     constexpr int stops[][2]={{5252550,1336930}};
     uint32_t now=5000;int64_t start=stamp(10,30);
     for(auto& site:stops){
-        journey.reset();
-        for(unsigned i=0;i<9;++i){
-            journey.add({site[0],site[1],start+i,now,0,9});
-            atlas.beginFrame();journey.tick(now,atlas.rideFiles());end();now+=1000;
-        }
-        auto& page=journey.page;if(page.table || !page.n)continue;
+        auto platform=[&]{
+            journey.reset();now=5000;
+            for(unsigned i=0;i<9;++i){
+                journey.add({site[0],site[1],start+i,now,0,9});
+                atlas.beginFrame();journey.tick(now,atlas.rideFiles());end();now+=1000;
+            }
+        };
+        platform();auto& page=journey.page;if(page.table || !page.n)continue;
         auto count=page.n;
         for(unsigned i=0;i<count;++i){
-            if(journey.manual)assert(journey.select(1));
-            assert(journey.select(i+1) && journey.page.total==1);
+            if(i)platform();
+            assert(journey.select(i+2,now) && journey.page.total==1);
             atlas.beginFrame();auto files=atlas.rideFiles();journey.tick(now,files);end();
             auto& t=journey.choice;if(!journey.passage.ready() || t.next.utc-t.departure<120)continue;
             atlas.beginFrame();files=atlas.rideFiles();assert(lookup.begin(files));uint8_t ed[32],id[32],flags;

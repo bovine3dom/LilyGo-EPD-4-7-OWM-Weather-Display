@@ -49,7 +49,8 @@ badge::FlightRow flightBase(uint32_t now,uint8_t kind,uint32_t tod=UINT32_MAX){b
     if(kind==2)r.tod=rf.split();
     return r;}
 void flightAdd(badge::FlightRow r){if(!rideMedia.add(r))Serial.printf("RIDELOG stopped rows=%u\n",flight.next);}
-void flightEvent(uint32_t now,uint8_t kind){if(!rideMedia.room() || replay.active())return;auto r=flightBase(now,kind);
+void flightEvent(uint32_t now,uint8_t kind,uint8_t flags=0){if(!rideMedia.room() || replay.active())return;auto r=flightBase(now,kind);
+    r.flags|=flags;
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     if(kind==4 && (r.flags&1)){
         auto& ride=timedPath()?cardRide->passage.active().trip:trip;

@@ -386,6 +386,13 @@ static void ambiguousCard(Checked& c,const Timetable& tt){
              "A train name of up to 31 chars!",true,&stops);
     assert(c.says("25 s+") && c.says(stops.names[0]));
     drawConfirm(c,s,tt,s.lastAt,"A train name of up to 31 chars!",&stops);
+    assert(c.says("Cancel") && c.says("Save and reset") && c.says("Save the whole trip."));
+    for(auto selected:{RunKey{},key.key}){
+        drawTrains(c,tt,one,1,selected,"",true,false,false,{},nullptr,true,true,true);
+        assert(c.says("Change trains") && !c.says("Use automatic") && c.says("Back to map"));
+        assert(hit(View::Trains,270,344,1,one.rows(true)).i==1);
+        assert(hit(View::Trains,270,464,1,one.rows(true)).i==2);
+    }
     TrainList l;for(unsigned i=0;i<18;++i)l.offer(key,{});
     for(unsigned i=0;i<l.rows(false);++i)drawTrains(c,tt,l,i,{},"");
     assert(c.says("More matches") && c.says("Showing matches 1 to 16 of 18."));

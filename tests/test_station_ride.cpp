@@ -133,8 +133,39 @@ int main(int argc, char **argv) {
     A(-1, 36);
     for (int s = 0; s < 8; ++s)
         assert(!A(s, 0));
+    // A transfer while the stand is settling preserves the first seven
+    // seconds. An inbound arrival cannot become the next service's arrival.
+    {
+        auto next = ride;
+        int64_t start, last;
+        assert(next.changeTrains(start, last) && start == t && last == t + 7 && !next.size());
+        assert(next.measured({4700000, 800000, t + 8, tick + 8000, 0, 10}, [](auto) { return true; }));
+        assert(next.observations()[0].event == Event::Present && next.observations()[0].utc == t);
+    }
     assert(A(8, 0) && ride.size() == 1 && admissions == 1);
     assert(ride.observations()[0].utc == t && ride.observations()[0].event == Event::Arrival);
+    {
+        auto next = ride;
+        int64_t start, last;
+        assert(next.changeTrains(start, last) && next.size() == 1);
+        // At the second station, both through services and trains starting
+        // there are possible. The earlier platform still influences rank.
+        for (int s = 1140; s <= 1148; ++s)
+            next.measured({4701000, 802000, t + s, tick + uint32_t(s)*1000, 0, 10}, [](auto) { return true; });
+        assert(next.possibleBoarding() && next.size() == 2);
+        Answer choices;
+        assert(next.matches(card, search, rd, 200, 120, 600, choices) == Status::Ok);
+        assert(choices.total == 141 && choices.best[0].score >= StationSearch::OtherStationCost);
+        // The same connection with both calls on time gives the through
+        // service a lead. A walk is still possible.
+        Observation calls[] = {{4700000, 800000, t - 480, Event::Present},
+                               {4701000, 802000, t + 660, Event::Arrival}};
+        assert(search.query(card, rd, calls, 2, 200, 600, 600, choices, nullptr, nullptr, nullptr, false, true) == Status::Ok);
+        assert(choices.total == 141 && !choices.best[0].score && choices.best[1].score > 0);
+        calls[0].lat = 0;
+        assert(search.query(card, rd, calls, 2, 200, 600, 600, choices, nullptr, nullptr, nullptr, false, true) == Status::Ok);
+        assert(choices.total == 141 && choices.best[0].score == StationSearch::OtherStationCost);
+    }
     assert(!A(8, 20) && !A(4, 20)); // duplicate and out-of-order GNSS messages
     assert(!A(9, 0) && !A(10, 12) && !A(11, 14));
     for (int i = 1; i <= 5; ++i)
@@ -153,6 +184,15 @@ int main(int argc, char **argv) {
         assert(!B(s, 0));
     assert(B(1148, 0) && ride.size() == 2 && ride.observations()[1].event == Event::Arrival);
     assert(admissions == 2 && ride.observations()[1].utc == t + 1140);
+    {
+        auto next = ride;
+        int64_t start, last;
+        assert(next.changeTrains(start, last) && start == t + 1140 && last == t + 1148);
+        assert(next.size() == 1 && next.observations()[0].event == Event::Present);
+        assert(next.observations()[0].utc == last && next.observations()[0].lat == 4701000);
+        next.gap();
+        assert(!next.changeTrains(start, last) && !next.size());
+    }
     assert(matches() == Status::Ok && a.total == 1);
     Detail detail;
     assert(ride.suggestion(card, rd, detail) && detail.run.vehicle == 100 && a.best[0].at.delta == 480);

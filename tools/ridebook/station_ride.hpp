@@ -17,7 +17,7 @@ struct ReceiverEpoch {
 };
 class StationRide {
     enum Phase { Idle, Settling, AtStop, Ignored } phase = Idle;
-    bool timed = false, moved = false, held = false, eligibleArrival = false;
+    bool timed = false, moved = false, held = false, eligibleArrival = false, transfer = false;
     static constexpr uint32_t SpeedGap = 3500;
     uint32_t lastMs = 0, motionMs = 0, startMs = 0;
     StationMotion departure;
@@ -63,6 +63,29 @@ class StationRide {
   public:
     void reset() { *this = StationRide{}; }
     void gap() { gapMotion(); } // sleep or lost reception: keep the log and the last query
+    // The rider changed services. A measured stand still locates the rider,
+    // but its arrival time belongs to the previous service.
+    bool changeTrains(int64_t &start, int64_t &end) {
+        if ((phase != AtStop && phase != Settling) || departUtc) {
+            reset();
+            return false;
+        }
+        // Keep the stillness accumulator even if the tap precedes confirmation.
+        start = firstFix.utc;
+        end = lastStill.utc;
+        held = phase == AtStop;
+        transfer = true;
+        count = held ? 1 : 0;
+        if (held)
+            log[0] = lastStill; // Present, with the original receiver timestamp.
+        moved = eligibleArrival = cached = hasFooter = false;
+        ++version;
+        return true;
+    }
+    // The rider can walk to a different station for the next train.
+    bool possibleBoarding() const {
+        return transfer && count > 1 && log[0].event == Event::Present;
+    }
     unsigned size() const { return count; }
     // A continuous stretch of measured stillness. A gap starts a new stretch even at the same stop.
     bool standing(int64_t &start, int64_t &end) const {
@@ -167,6 +190,7 @@ class StationRide {
         float distance2 = phase == Idle ? 0 : squareDistance(pos, firstFix);
         if (distance2 > 150.f * 150.f) phase = Idle;
         if (phase == Idle) {
+            if (!count) transfer = false; // A new cluster replaced an unconfirmed stand.
             firstFix = lastStill = pos;
             stillEvidence = 0;
             startMs = f.ms;
@@ -206,7 +230,7 @@ class StationRide {
         if (!cached || owner != &card || media != card.generation() || cachedVersion != version ||
             radius != r || early != e || late != l) {
             hasFooter = false;
-            state = search.query(card, rd, log, count, r, e, l, answer);
+            state = search.query(card, rd, log, count, r, e, l, answer, nullptr, nullptr, nullptr, false, possibleBoarding());
             owner = &card;
             media = card.generation();
             cachedVersion = version;

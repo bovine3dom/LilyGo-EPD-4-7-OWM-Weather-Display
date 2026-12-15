@@ -248,6 +248,7 @@ class FlightReport(unittest.TestCase):
         for data in (s + pick(5000), pick(4000) + s, s + pick(200000), s[:-80] + pick(7000), s + row(5, 5500) + pick(6000)):
             self.assertEqual(report(data)['choices'], {'no_recent_blind_list': 1})
         self.assertEqual(report(s + pick(6000, flags=0))['choices'], {'return_to_automatic': 1})
+        self.assertEqual(report(s + pick(6000, flags=32))['choices'], {'change_trains': 1})
         stations = row(6, 1000, station=13) + row(6, 5000, station=13, flags=16)
         self.assertEqual(report(stations)['station_events'], {'arrivals': 1, 'departures': 1})
 

@@ -236,6 +236,12 @@ void rideStats(uint32_t folder,uint32_t file,uint32_t first){
     Serial.printf("RIDSTAT end ok=%u first=%u next=%u total=%u bad=%u lines=%u local=%u phone=%u first_fix=%u last_fix=%u\n",
         unsigned(ok),first,index,total,bad,shown,local,phone,firstFix,lastFix);
 }
+// The text inside the transfer button, in native panel order (rows 304..383).
+uint32_t transferInk(){
+    uint32_t v=0;
+    for(int x=30;x<510;++x)v=v*31+ridebook::record_crc(frame+(539-x)*120+38,10);
+    return v;
+}
 void run(const badge::UsbCommand& request){
     const int command=request.key;
     if(!ready || splash || testOwns || tripped || lowPower || !rail || replay.active() || ecoActive ||

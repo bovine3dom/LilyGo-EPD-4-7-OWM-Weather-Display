@@ -95,17 +95,18 @@ inline void scheduleClock(char (&out)[12],uint32_t seconds){
 template<class C> void drawTrains(C& c,const ridebook::Timetable& tt,const ridebook::TrainList& list,
                                  unsigned sheet,ridebook::RunKey selected,const char* context,bool fromMap=false,bool historical=false,bool typical=false,
                                  const ridebook::PickerEnds& ends=ridebook::PickerEnds{},ridebook::PickerRoute (*lookup)(ridebook::RunKey,const char*&)=nullptr,
-                                 bool complete=true,bool allowSearch=true){
+                                 bool complete=true,bool allowSearch=true,bool transfer=false){
     header(c,typical?"Usual trains":"Matching trains");char status[64];
     if(allowSearch){outline(c,Find);c.text(314,50,24,"From / To",426);}
     if(selected.run>=0)std::snprintf(status,sizeof(status),"Following your selected train.");
     else if(list.total)std::snprintf(status,sizeof(status),"%u timetable match%s%s",list.total,list.total==1?"":"es",historical?" at the last GPS fix.":" for this ride.");
     c.text(32,132,16,!complete?"Some nearby timetables are unavailable.":list.total?status:context);
-    bool manual=selected.run>=0;unsigned offset=1+unsigned(manual);
-    unsigned total=list.rows(manual),pick=sheet%total,first=pick/5*5;
+    bool manual=selected.run>=0;unsigned offset=1+unsigned(manual || transfer);
+    unsigned total=list.rows(manual || transfer),pick=sheet%total,first=pick/5*5;
     for(unsigned i=first;i<std::min(total,first+5);++i){
         int y=184+int(i-first)*120;char desc[64],next[64]={},estimate[24]={};const char* title;const char* state="";
         if(!i){title=fromMap?"Back to map":"Back to trip";std::snprintf(desc,sizeof(desc),"%s",manual?"Keep your selected train.":"Keep automatic identification.");}
+        else if(i<offset && transfer){title="Change trains";std::snprintf(desc,sizeof(desc),"Match the next train automatically. Keep this trip.");}
         else if(i<offset){title="Use automatic";std::snprintf(desc,sizeof(desc),"Follow the GPS and measured stops.");}
         else if(i==offset+list.n){title=list.more()?"More matches":"First matches";
             std::snprintf(desc,sizeof(desc),"Showing matches %u to %u of %u.",list.skipped+1,list.skipped+list.n,list.total);}
@@ -142,6 +143,7 @@ struct MeasuredStops {
     ridebook::Visit visits[Slots]{};
     char names[Slots][40]{};
     unsigned n=0,excess=0;
+    bool transferred=false;
 };
 template<class C> void drawConfirm(C& c,const ridebook::RideSession& trip,const ridebook::Timetable& tt,uint32_t now,
                                    const char* cardTrain=nullptr,const MeasuredStops* stops=nullptr){
@@ -153,13 +155,13 @@ template<class C> void drawConfirm(C& c,const ridebook::RideSession& trip,const 
     unsigned n=stops?stops->n+stops->excess:trip.meter.visit_count+trip.meter.excess_visits+unsigned(trip.meter.current_stop(open));
     std::snprintf(line,sizeof(line),"%s    %u station stop%s",elapsed,n,n==1?"":"s");
     c.text(32,236,24,started?line:"The next GPS fix starts the clock.");
-    c.text(32,284,24,"Keep the current GPS settings.");
+    if(started)c.text(32,284,24,stops?"Save the whole trip.":"Keep the current GPS settings.");
     c.box(32,379,476,1);c.text(32,414,16,"RIDE HISTORY");
     c.text(32,451,24,"The badge keeps the last eight rides.");
     c.text(32,503,24,"After eight, a save replaces");
     c.text(32,539,24,"the oldest ride.");
-    outline(c,Keep);outline(c,SaveButton);c.text(58,695,24,"Keep trip");c.text(290,695,24,"Save and reset");
-    foot(c,"Tap S3: keep this trip",started?"Hold S3 again to save and start a trip.":"Hold S3 again to start a trip.");
+    outline(c,Keep);outline(c,SaveButton);c.text(58,695,24,"Cancel");c.text(290,695,24,"Save and reset");
+    foot(c,"Tap S3: cancel",started?"Hold S3 again to save and start a trip.":"Hold S3 again to start a trip.");
 }
 inline void durationText(char (&b)[18],uint64_t ms){
     uint32_t s=uint32_t(std::min<uint64_t>(ms/1000,UINT32_MAX));

@@ -153,5 +153,5 @@ badge::ServiceLabels mapStops(ridebook::RunPlan plan,int call){
 void drawCardPicker(badge::CardInk& ink){
     auto& j=*cardRide;
     badge::drawTrains(ink,timetable,j.list,nav.sheet,j.pinned(),j.message(),badge::mapView(pickerParent),false,
-        j.page.n && j.page.trains[0].usual(),ends,[](ridebook::RunKey k,const char*& name){return cardRide->route(k,name,zones);},!j.error,sdOnly && !replay.active());
+        j.page.n && j.page.trains[0].usual(),ends,[](ridebook::RunKey k,const char*& name){return cardRide->route(k,name,zones);},!j.error,sdOnly && !replay.active(),true);
 }

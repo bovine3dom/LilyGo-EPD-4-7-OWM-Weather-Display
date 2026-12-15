@@ -691,8 +691,13 @@ template<class S> bool writeRide(S& store,const ridebook::RideMeter& end,badge::
     ridebook::Identity id{0,trip.startUtc,usual?0:s.date,usual?UINT32_MAX:uint32_t(s.run),timetable.tag,usual?name:timetable.label(s.run)};
     if(europeanTimes()){
         bool identified=cardRide->manual || cardRide->page.total==1;
-        std::snprintf(name,sizeof(name),"Usual %.25s",cardRide->choice.label);
-        id={0,trip.startUtc,0,UINT32_MAX,0,identified?(cardRide->choice.usual()?name:cardRide->choice.label):""};
+        const char* label=identified?cardRide->choice.label:"";
+        if(cardRide->stops.transferred && !identified)label="Trip with changes";
+        else if(identified && (cardRide->stops.transferred || cardRide->choice.usual())){
+            std::snprintf(name,sizeof(name),"%s%.25s",cardRide->stops.transferred?"Last: ":"Usual ",label);
+            label=name;
+        }
+        id={0,trip.startUtc,0,UINT32_MAX,0,label};
     }
     bool saved=ridebook::saveRide(store,end,id,trip.pendingSequence)==ridebook::Save::Ok;
     if(checkpoint){id.sequence=trip.pendingSequence;if(!checkpoint->capture(end,id))checkpoint->size=0;}
@@ -809,10 +814,17 @@ void junctionReport(uint32_t now){
 #ifdef H752_ATLAS_PROFILE
 #include "profile_atlas.inc"
 #endif
+void openTrainPicker(uint32_t now){
+    pickerParent=view;selectView(View::Trains);scanTrains(now,nav.sheet,true);
+    if(!cardPicker)picker.focusSuggestion(nav.sheet);
+}
 bool pickCardTrain(unsigned i,uint32_t now){
     bool wasPinned=cardRide->manual;
-    if(!cardRide->select(i))return false;
-    if(wasPinned!=cardRide->manual)flightEvent(now,4);
+    bool transfer=i==eur::CardJourney::ChangeRow;
+    if(transfer)rideEpochs.finish(recordRide);
+    if(!cardRide->select(i,now))return false;
+    if(transfer){strip.reset();flightEvent(now,4,32);}
+    else if(wasPinned!=cardRide->manual)flightEvent(now,4);
     return true;
 }
 void apply(badge::Act action,uint32_t now){
@@ -911,8 +923,7 @@ bool touchInput(uint32_t now){
         case Tap::Density:apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Paths:++nav.sheet;changedView();break;
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
-        case Tap::Picker:
-            pickerParent=view;selectView(View::Trains);scanTrains(now,nav.sheet,true);if(!cardPicker)picker.focusSuggestion(nav.sheet);break;
+        case Tap::Picker:openTrainPicker(now);break;
         case Tap::Menu:
             if(view==View::Phone || view==View::BatteryTest || (view==View::Sources && !splash))selectView(View::Settings);
             else selectView(view==View::Trains && badge::mapView(pickerParent)?pickerParent:View::Menu);
@@ -1067,6 +1078,19 @@ void input(uint32_t now){
 #endif
         case '#':case 'R':case 'H':
         case 'D':case 'F':case 'P':case 'I':case 'E':case 'T':case 'V':profile::run(request);break;
+        case 'G':{ // Exercise the real footer and row hit test only inside the isolated replay.
+            if(!sdOnly || !replay.active() || !cardRide || ui.occupied() || !screen.isIdle())break;
+            if(badge::mapView(view)){openTrainPicker(now);break;}
+            if(view!=View::Trains || !visibleCardPicker || visibleEdition!=pickerEdition || nav.sheet)break;
+            auto row=badge::hit(view,270,344,nav.sheet,cardRide->rows());
+            if(row.tap!=badge::Tap::Train || row.i!=eur::CardJourney::ChangeRow)break;
+            auto crc=profile::transferInk();auto elapsed=trip.elapsed(now);auto stops=cardRide->stops.n;
+            pickDisplayed(row.i,now);
+            Serial.printf("TRANSFER ink=%08lx map=%u auto=%u trip_ms=%lu kept=%u stops=%u fix=%u\n",
+                (unsigned long)crc,unsigned(view==pickerParent),unsigned(!cardRide->manual && cardRide->stops.transferred),
+                (unsigned long)elapsed,unsigned(trip.elapsed(now)==elapsed && cardRide->stops.n==stops),stops,unsigned(hasFix));
+            break;
+        }
 #endif
         case 'Z':
         case 'A':{

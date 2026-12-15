@@ -18,7 +18,8 @@ class CardJourney {
     TrainPage staging;
     CardTrain automatic;
     char edition[65]{};
-    bool retry=false,more=false,loadLeg=false,refreshOnClear=false;
+    bool retry=false,more=false,loadLeg=false;
+    uint32_t legAt=0;
     // A pick can come after the receiver went dark. Replay the original
     // measurements with their original ticks, including the boarding stop.
     sd::ReceiverEpoch recent[Slots];
@@ -145,21 +146,45 @@ public:
     }
     void condition(uint32_t now){passage.condition(radio,now);refreshWinner();}
     unsigned visits()const{return ride.size();}
-    unsigned rows()const{return list.rows(manual);}
+    static constexpr unsigned ChangeRow=1,FirstTrain=2;
+    unsigned rows()const{return list.rows(true);}
     bool hasWork()const{return count || more || loadLeg;}
     bool changingPage()const{return more;}
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
-    void reset(){
+private:
+    void clearService(){
         attempted=0;courseOnly=false;moving.reset();
-        radio={};edition[0]=0;head=count=first=kept=stops.n=stops.excess=0;loadLeg=retry=more=manual=error=refreshOnClear=false;passage.clear();ride.reset();choice={};staging={};publish();
+        head=count=0;loadLeg=retry=manual=error=false;more=ride.size()!=0;
+        radio={};passage.clear();choice={};staging={};publish();
+    }
+    void changeTrains(uint32_t now){
+        // The graph tracker, GPS recorder and whole-trip meter keep running.
+        // Only the current measured stand can also describe the new service.
+        legAt=now;stops.transferred=true;
+        int64_t start,last;
+        if(ride.changeTrains(start,last)){
+            while(kept && recent[first].utc<start){first=(first+1)%Slots;--kept;}
+            while(kept && recent[(first+kept-1)%Slots].utc>last)--kept;
+        }else first=kept=0;
+        clearService();
+    }
+    // A cached phone fix can arrive on the next train. The network already
+    // received it at its measurement time, before this service-specific queue.
+    bool previousLeg(const sd::ReceiverEpoch& obs)const{
+        return stops.transferred && int32_t(obs.ms-legAt)<0;
+    }
+public:
+    void reset(){
+        edition[0]=0;first=kept=stops.n=stops.excess=0;stops.transferred=false;
+        stretch=beforeStretch=0;ride.reset();clearService();
     }
     void bind(const char* id){
         if(id && strcmp(id,edition)){
             // Run ordinals belong to one file. Keep measured stops and look them up again.
             attempted=0;courseOnly=false;moving.reset();
             memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
-            if(manual){staging.table=UINT32_MAX;refreshOnClear=true;}
+            if(manual)staging.table=UINT32_MAX;
             else{choice={};more=ride.size()!=0;}
             publish();
         }
@@ -172,7 +197,7 @@ public:
         if(!p.observed || !p.delay.valid() || !utcMs || !search.begin(files) || !search.board(p.source,p.hit,t))return false;
         ridebook::StationHint h;
         h.relation=p.relation;h.call=p.call;h.delay=p.delay;h.observed=p.observed;h.utcMs=utcMs;h.at=now;
-        passage.clear();choice=t;manual=refreshOnClear=true;loadLeg=retry=more=error=false;
+        passage.clear();choice=t;manual=true;loadLeg=retry=more=error=false;
         staging={};staging.table=p.source;staging.status=sd::Status::Ok;
         publish();prepareLeg(files,true,&h);
         condition(now);
@@ -183,6 +208,7 @@ public:
     // observation. Retain the same dwell and departure evidence for the first SD query.
     bool buffering()const{return !*edition && !count;}
     void field(sd::ReceiverEpoch obs,const ridebook::Timetable& timetable,uint32_t place){
+        if(previousLeg(obs))return;
         remember(obs);
         bool changed=ride.measured(obs,[&](const sd::Observation&){return place!=0;});
         NearbyStop station;
@@ -191,6 +217,7 @@ public:
         measure(changed,station);
     }
     void add(sd::ReceiverEpoch obs){
+        if(previousLeg(obs))return;
         if(count==Slots){head=(head+1)%Slots;--count;ride.gap();}
         pending[(head+count++)%Slots]=obs;
     }
@@ -221,7 +248,7 @@ public:
             }
         }
         auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
-        auto pick=choice;if(manual)refreshOnClear=true;
+        auto pick=choice;
         auto find=[&](){
             if(paging && !ride.size() && choice.moving)
                 return moving.page(search,after?page.skipped+page.n:0,staging);
@@ -238,16 +265,13 @@ public:
         return true;
     }
     // Return true for a completed selection. The last row changes the window on the ranked list.
-    bool select(unsigned i){
-        unsigned offset=1+unsigned(manual);
+    bool select(unsigned i,uint32_t now){
         if(i>=rows())return false;
         if(!i)return true;
-        if(i<offset){
-            manual=false;choice=automatic;
-            if(refreshOnClear){staging={};choice={};more=ride.size()!=0;refreshOnClear=retry=false;}
-        }else if(manual)return true;
-        else if(i-offset<page.n){choice=page.trains[i-offset];manual=true;}
-        else{more=true;retry=false;return false;}
+        if(i==ChangeRow){changeTrains(now);return true;}
+        if(manual)return true;
+        if(i-FirstTrain>=page.n){more=true;retry=false;return false;}
+        choice=page.trains[i-FirstTrain];manual=true;
         publish();passage.clear();loadLeg=page.table==choice.source && page.total>0 && !page.skipped;
         return true;
     }
