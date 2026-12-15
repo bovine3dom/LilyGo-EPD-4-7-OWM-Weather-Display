@@ -131,6 +131,33 @@ The last two steps repeat the clock and original input settings.
 A guard trip or early wake restores the normal pin settings and keeps the completed samples in RAM.
 After 160 seconds the badge stays in ordinary BOOT sleep.
 
+### Pin results, 15 December 2026
+
+Build `db77898` took 16 readings in 160.254 seconds. BOOT sleep lasted 208.767 seconds.
+Each value below is the whole-badge discharge current at a timer wake.
+
+| Step | Pin settings | At 10 s | At 20 s |
+| ---: | --- | ---: | ---: |
+| 0 | Standard inputs | 43 mA | 42 mA |
+| 1 | CS driven high | 42 mA | 42 mA |
+| 2 | CS high, clock low | 42 mA | 42 mA |
+| 3 | Add MOSI pull-up | 43 mA | 43 mA |
+| 4 | Pull both data lines up | 43 mA | 43 mA |
+| 5 | Pull both data lines down | 40 mA | 40 mA |
+| 6 | Repeat step 2 | 42 mA | 42 mA |
+| 7 | Repeat step 0 | 42 mA | 42 mA |
+
+All 16 masks were `9`: CS and MISO high, SCK and MOSI low.
+The [board schematic, sheet 2](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf)
+shows a 10 kΩ pull-up (R16) on MISO. It marks the MOSI pull-up (R13) as NC.
+The readings show digital levels at wake. A voltage measurement can identify intermediate levels on the shared pins.
+Keep the standard settings. The lowest pair was still 35 mA above the card-free wake reading.
+After wake, the map reader fetched terrain and tracks and the recorder verified the next write.
+
+The next [shared-supply comparison](#compare-the-shared-gps-supply-with-the-older-serial-test)
+can check the effect of switching the GPS and LoRa supply while the processor stays awake.
+This test keeps the UART configured. BOOT sleep releases its pins.
+
 ## Restart during the stationary test, 13 December 2026
 
 At about 06:01:13 CET the badge restarted on USB power. The [stationary recording](offline-flight.md#stationary-results-13-december-2026) spans both boots. Reset code 4 identified a panic. The 17,572-byte core dump passed its CRC check. The ELF prefix in the log agreed with the installed application. The symbol rebuild from `6aa7df0` had the same code addresses and sizes. One code byte differed in the boarding screen.
