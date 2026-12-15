@@ -164,6 +164,21 @@ public:
     bool profileExtras=true;
     const CardTracks& profileTracks()const{return current.rails;}
     void profileClock(unsigned hz){if(!bus){readHz=hz;tried=false;}}
+    // Use the atlas' sector-limited read-only drive. The log writer stays unmounted.
+    template<class Read> bool profileRide(uint32_t folder,uint32_t segment,Read read){
+        if(!folder || !segment || bus || preparing)return false;
+        beginFrame();bool ok=false;auto start=millis();
+        if(connect()){
+            char path[48];snprintf(path,sizeof(path),"%sFIELDLOG/%08lX/%08lX.RID",drive,
+                (unsigned long)folder,(unsigned long)segment);
+            FIL f{};
+            if(f_open(&f,path,FA_READ)==FR_OK){
+                ok=read(f);
+                if(f_close(&f)!=FR_OK)ok=false;
+            }
+        }
+        release();activeMs+=millis()-start;return ok;
+    }
 #endif
     ChartBounds bounds{};bool known=false,detailed=false;
     uint32_t starts=0,activeMs=0,readBytes=0;

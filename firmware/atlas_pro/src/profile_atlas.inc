@@ -193,6 +193,58 @@ void shadeTrial(){
     }
     scrollSheet.forget();redraw=true;
 }
+// One bounded page of counters, with no position fields. The decimal
+// parameters are inert if the profile command is busy or unavailable.
+void rideStats(){
+    uint32_t started=millis(),folder=0,file=0,first=0;
+    auto digits=[&](uint32_t& v,unsigned n){
+        for(unsigned i=0;i<n;++i){
+            while(!Serial.available()){if(millis()-started>400)return false;delay(1);}
+            int c=Serial.read();if(c<'0' || c>'9')return false;
+            unsigned d=c-'0';if(v>(UINT32_MAX-d)/10)return false;
+            v=v*10+d;
+        }
+        return true;
+    };
+    if(!digits(folder,10) || !digits(file,5) || !digits(first,5) || !folder || !file ||
+       badge::phone::radio::active || h752::supply(h752::sample())!=h752::Supply::Usb){
+        Serial.println("RIDSTAT busy or invalid");return;
+    }
+    using Row=badge::FlightRow;
+    uint32_t total=0,index=first,bad=0,shown=0,local=0,phone=0,firstFix=0,lastFix=0;
+    bool ok=sdTerrain.profileRide(folder,file,[&](FIL& f){
+        auto size=f_size(&f);
+        if(!size || size>1024*1024 || size%sizeof(Row))return false;
+        total=size/sizeof(Row);
+        if(first>=total || f_lseek(&f,first*sizeof(Row))!=FR_OK || f_tell(&f)!=first*sizeof(Row))return false;
+        while(index<total && index-first<4096 && shown<96 && millis()-started<1800){
+            Row batch[16];UINT bytes=sizeof(Row)*std::min(16u,total-index),got=0;
+            if(f_read(&f,batch,bytes,&got)!=FR_OK || got!=bytes)return false;
+            for(unsigned i=0;i<bytes/sizeof(Row) && shown<96;++i,++index){
+                const Row& r=batch[i];
+                if(r.tag!=0x31474c52 || r.crc!=ridebook::record_crc((const uint8_t*)&r,offsetof(Row,crc))){++bad;continue;}
+                if(r.kind==1){
+                    if(r.flags&64)++phone;
+                    else{if(!local)firstFix=r.ms;lastFix=r.ms;++local;}
+                }else if(r.kind==19){
+                    if(r.flags&32)
+                        Serial.printf("RIDSTAT assist ms=%u id=%u flags=%u age=%u reason=%d parts=%d orbits=%d code=%d pairs=%d applied=%d sky=%u shadows=%u lost=%u\n",
+                            r.ms,r.tod,r.flags,r.age,r.quality,r.speed,r.planned,r.predicted,r.course,r.delay,r.spread,r.run,r.date);
+                    else Serial.printf("RIDSTAT assist ms=%u id=%u flags=%u age=%u reason=%d\n",r.ms,r.tod,r.flags,r.age,r.quality);
+                    ++shown;
+                }else if(r.kind==12){
+                    Serial.printf("RIDSTAT eco ms=%u event=%u fixes=%u first_s=%d sleep_ms=%d gps_ms=%d capacity=%d\n",
+                        r.ms,r.flags,r.tod,r.course,r.x,r.y,r.speed);++shown;
+                }else if(r.kind==21 && r.listed==254 && (r.flags==3 || r.flags==4)){
+                    Serial.printf("RIDSTAT start ms=%u hot=%u method=%d\n",r.ms,r.candidates,r.quality);++shown;
+                }
+            }
+        }
+        return index>first;
+    });
+    Serial.printf("RIDSTAT end ok=%u first=%u next=%u total=%u bad=%u lines=%u local=%u phone=%u first_fix=%u last_fix=%u\n",
+        unsigned(ok),first,index,total,bad,shown,local,phone,firstFix,lastFix);
+}
 void run(int command){
     if(!ready || splash || testOwns || tripped || lowPower || !rail || replay.active() || ecoActive ||
        bench.phase!=badge::Bench::Idle || ui.occupied() || receiverBusy() || h752::supply(battery)!=h752::Supply::Usb){
@@ -200,7 +252,8 @@ void run(int command){
     Serial.printf("PERF start cmd=%c core=%d cores=%u cpu=%u free=%u\n",command,xPortGetCoreID(),
         ESP.getChipCores(),getCpuFrequencyMhz(),ESP.getFreePsram());
     Serial.printf("PERF internal free=%u largest=%u\n",ESP.getFreeHeap(),ESP.getMaxAllocHeap());
-    if(command=='D'){
+    if(command=='#')rideStats();
+    else if(command=='D'){
         static unsigned seq=0;constexpr unsigned rates[]={4,10,16,20};
         mhz=rates[seq++%4];sdTerrain.profileClock(mhz*1000000);
         auto saved=badge::card::quickAtlas;badge::card::quickAtlas={};directory(false);badge::card::quickAtlas=saved;

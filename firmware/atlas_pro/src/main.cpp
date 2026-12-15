@@ -970,7 +970,7 @@ void input(uint32_t now){
 #ifdef H752_PAGE_CODECS
         case 'C':
 #endif
-        case 'R':case 'H':
+        case '#':case 'R':case 'H':
         case 'D':case 'F':case 'P':case 'I':case 'E':case 'T':case 'V':profile::run(command);break;
 #endif
         case 'Z':

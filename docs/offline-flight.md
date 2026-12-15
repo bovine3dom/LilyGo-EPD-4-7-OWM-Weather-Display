@@ -23,6 +23,19 @@ Send lowercase `l` over USB. On the `SDRIDE` line, `synced` counts records read 
 
 **Capacity check, 11 December 2026:** the outdoor interval used 145 records (11,600 bytes) in 7 min 11 s. The previous 6,024 records were already present. At the observed rate, eight hours would use about 0.74 MiB. A train with steady fixes can generate more. The installed writer verified 141 records on the card, went through a three-second timed sleep and reached 172 verified records in the same file after wake. The card reported **29,837 MiB free**, with zero write errors. A host test fed 86,400 records (three per second for eight hours) through the same buffer and fallback code.
 
+### Read counters with USB
+
+The USB profile can read a page of counters from the mounted atlas card.
+Use `l` to get the hexadecimal `folder` and `file` values before a reboot. Keep these values for later use.
+Send `#` followed by three zero-padded **decimal** numbers in one write.
+Use ten digits for the folder, five for the file and five for the first row.
+For example, Python can prepare the command with `f"#{int(folder,16):010d}{int(file,16):05d}{first:05d}"`.
+
+Start at row zero. Check `RIDSTAT end` for `ok=1`, the CRC error count `bad` and the number of printed lines.
+Repeat from `next` until it equals `total`. Each page covers up to 4,096 rows and 96 event lines.
+The report gives phone delivery decisions, range counts, receiver windows and the number of recorded position samples.
+The badge uses the read-only atlas drive. Position coordinates stay on the card.
+
 ### Low battery checkpoint
 
 At [5% charge](endurance.md#battery-reserve), the badge saves the last buffered GPS epoch and the pending log.
