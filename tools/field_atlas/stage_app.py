@@ -15,6 +15,30 @@ def sha(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
 
+def ensure_rollback(operations, previous, expected, ssh, rsync, host):
+    """The other laptop may have installed the running app. Copy only its rollback image."""
+    folder = f'.local/state/lilygo-flash/incoming/{previous}'
+    target = f'{folder}/firmware.bin'
+    check = f"printf '%s  %s\\n' {expected} {target} | sha256sum -c -"
+    # Check before transferring anything. A transport error, an inconsistent
+    # local history or a different image must stop the handoff.
+    probe = (f'if test -f {target}; then {check}; '
+             f'elif test -e {folder}/started; then exit 1; else exit 42; fi')
+    result = subprocess.run([*ssh, host, probe])
+    if result.returncode != 42:
+        result.check_returncode()
+        return
+    prior = operations / previous / 'firmware.bin'
+    if not prior.is_file() or sha(prior) != expected:
+        raise SystemExit('Missing verified rollback image on VM: ' + previous)
+    print('Copying verified rollback image to this laptop:', previous, flush=True)
+    subprocess.run([*ssh, host, f'umask 077; mkdir -p {folder} && test ! -e {folder}/started'], check=True)
+    # Publish atomically. Preserve any file created during a reconnect.
+    subprocess.run([*rsync, '--ignore-existing', '--partial-dir=.rsync-partial',
+                    str(prior), f'{host}:{folder}/'], check=True)
+    subprocess.run([*ssh, host, check], check=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('build',type=Path);p.add_argument('--previous',required=True)
     p.add_argument('--previous-sha',required=True);p.add_argument('--usb',required=True);p.add_argument('--rsync-path',default='rsync')
@@ -28,6 +52,7 @@ def main():
     if a.firmware_commit and not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})',a.firmware_commit):p.error('expected a full source commit ID')
     for value in (a.op,a.previous):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',value):p.error('invalid operation ID')
+    if a.previous==a.op:p.error('use a new operation ID')
     if not re.fullmatch(r'[a-f0-9]{64}',a.previous_sha):p.error('expected previous app SHA-256')
     base=Path.home()/'.cache/lily-field-atlas/operations'/a.op;base.mkdir(parents=True,mode=0o700,exist_ok=True)
     image=a.build/'firmware.bin';table=a.build/'partitions.bin';ota=Path.home()/'.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin'
@@ -50,12 +75,13 @@ def main():
         print('Local operation:',base)
         return
     ssh=['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=5','-p','2222'];host='127.0.0.1'
+    rsync=['rsync','-rt','--timeout=30','--rsync-path='+a.rsync_path,'-e',shlex.join(ssh)]
+    ensure_rollback(base.parent,a.previous,a.previous_sha,ssh,rsync,host)
     dest=f'.local/state/lilygo-flash/incoming/{a.op}'
     def remote(cmd):subprocess.run(ssh+[host,cmd],check=True)
     print('Operation:',a.op,flush=True)
     remote(f'mkdir -p -m 700 {dest} && test ! -f {dest}/started')
-    subprocess.run(['rsync','-rt','--partial','--append-verify','--timeout=30','--rsync-path='+a.rsync_path,'-e',shlex.join(ssh),
-                    *[base/f for f in files],f'{host}:{dest}/'],check=True)
+    subprocess.run([*rsync,'--partial','--append-verify',*[base/f for f in files],f'{host}:{dest}/'],check=True)
     remote(f'cd {dest} && sha256sum -c SHA256SUMS')
     if a.start:
         print('If SSH drops, inspect this operation on the laptop before another launch.',flush=True)
