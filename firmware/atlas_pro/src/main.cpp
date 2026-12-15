@@ -449,16 +449,7 @@ void exportPower(){
 }
 void stopBench();
 void selectView(View);
-constexpr uint32_t usbPullMask=USB_SERIAL_JTAG_PAD_PULL_OVERRIDE|USB_SERIAL_JTAG_DP_PULLUP;
-uint32_t detachUsbData(){
-    // HWCDC::flush waits indefinitely on a host that has stopped reading.
-    delay(25);
-    uint32_t pull=REG_READ(USB_SERIAL_JTAG_CONF0_REG)&usbPullMask;
-    REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,usbPullMask,USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
-    delay(25);
-    return pull;
-}
-void restoreUsbData(uint32_t pull){REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,usbPullMask,pull);}
+#include "usb_data_device.inc"
 #include "trial_device.inc"
 #include "radio_power_device.inc"
 #ifdef H752_ATLAS_PROFILE
