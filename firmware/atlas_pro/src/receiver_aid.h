@@ -11,7 +11,18 @@ struct ReceiverAid {
     using Nav=ridebook::pixel::Orbits;
     uint32_t powered=0,last=0,slot=0,issued=0;
     unsigned next=0,sent=0,broadcasts=0;
-    bool positioned=false;
+    bool positioned=false,hotPending=false,hotSent=false;
+    // Endurance retains the identity of the receiver it switched off. Give
+    // this L76K one hot restart just after power returns. Never reset a fix.
+    static constexpr uint32_t HotStartMs=150,HotDeadlineMs=1200,HotTrialMs=15000;
+    template<class Send> void hot(uint32_t now,bool fixed,bool idle,Send send){
+        if(!hotPending)return;
+        auto age=now-powered;
+        if(fixed || age>=HotDeadlineMs){hotPending=false;return;}
+        if(!idle || age<HotStartMs)return;
+        hotPending=false;
+        hotSent=send("$PCAS10,0*1C\r\n");
+    }
     struct Hint {double lat=0,lon=0;float uncertainty=0;};
     struct Responses {
         unsigned init=0,records=0,rejected=0,lastSv=0;
@@ -78,12 +89,15 @@ struct ReceiverAid {
     bool sending()const{return next>0 && next<=32;}
     template<class Send> void tick(const Nav& nav,uint32_t now,int64_t utcMs,Hint h,bool fixed,Send send){
         auto utc=utcMs/1000;
-        if(now-powered<1200 || utc<1577836800 || utc>INT32_MAX){next=0;return;}
+        if(now-powered<HotDeadlineMs || utc<1577836800 || utc>INT32_MAX){next=0;return;}
         auto& page=nav.forecast;
         if(!page.covers(utc)){next=0;return;}
         // Keep a receiver that already has a solution on its own broadcast
         // orbits, including a brief loss of lock in the same forecast slot.
         if(fixed){slot=page.reference;issued=page.start;next=0;return;}
+        // Preserve the live broadcast set during the initial hot search.
+        // Fall back to the same checked forecast if that search stalls.
+        if(hotSent && now-powered<HotTrialMs)return;
         if(page.reference!=slot || page.start!=issued){
             uint8_t b[66];positioned=initial(b,utcMs,h);
             slot=page.reference;issued=page.start;next=1;sent=broadcasts=0;
@@ -96,7 +110,9 @@ struct ReceiverAid {
             if(initial(b,utcMs,h)){positioned=true;send(b,sizeof b);last=now;}
             return;
         }
-        if(!sending() || now-last<25)return;
+        // Allow AID-INI to settle before the first record. Drain incoming
+        // NMEA and acknowledgement bytes in the normal loop throughout.
+        if(!sending() || now-last<(next==1?300u:25u))return;
         int64_t gps=utc-Frame::Origin;
         while(next<=32){
             auto sv=next++;auto& ch=nav.channels[sv-1];

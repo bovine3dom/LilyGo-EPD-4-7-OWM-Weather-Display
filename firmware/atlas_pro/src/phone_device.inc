@@ -134,7 +134,7 @@ void reportOrbits(){
 static uint32_t lastCheck=0,replyAt=0;
 static bool startupSync=false;
 static void aidReceiver(uint32_t now){
-#ifdef H752_ATLAS_PROFILE
+#if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
     if(skipStartupAid && now-receiverAid.powered<60000)return;
 #endif
     if(!aid || !gpsClock.known || !rail || lowPower || tripped || testOwns || replay.active() ||

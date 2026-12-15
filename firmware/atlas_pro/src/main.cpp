@@ -83,7 +83,7 @@ badge::Book book;field::Tracker<badge::Book> tracker(book);badge::Nmea nmea;badg
 badge::GnssSky sky;badge::ReceiverProbe rxProbe;badge::SkyLog* skyLog=nullptr;uint32_t lastPoll=0;int lastRxQuality=-1;
 badge::ReceiverLink rxLink;badge::ReceiverWindow rxWindow;
 badge::ReceiverAid receiverAid;
-#ifdef H752_ATLAS_PROFILE
+#if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
 // USB comparison only. Keep the receiver's backup state in both arms.
 static bool skipStartupAid=false;
 static constexpr uint32_t AcquisitionNapSeconds=15;
@@ -230,7 +230,7 @@ bool gpsPower(bool on){
     bool ok=h752::updateReg(h752::Expander,2,1,on?1:0) && h752::updateReg(h752::Expander,6,1,0);
     bool previous=rail;
     int input=h752::readReg(h752::Expander,0);rail=ok && input>=0 && (input&1);
-#ifdef H752_ATLAS_PROFILE
+#if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
     if(rail!=previous)skipStartupAid=false;
 #endif
     if(rail!=previous){radioTrack.interrupt();sky={};rxProbe.reset();nmea.height={};lastRxQuality=-1;
@@ -934,7 +934,6 @@ void input(uint32_t now){
 #ifdef H752_ATLAS_PROFILE
 #ifdef H752_ACQUIRE_BENCH
         case '!':acquisitionBench();return;
-#endif
         case 'n':case 'N':{
             if(view!=View::Rail || testOwns || replay.active() || lowPower || tripped || !rail ||
                bench.phase!=badge::Bench::Idle || badge::phone::radio::active ||
@@ -949,6 +948,7 @@ void input(uint32_t now){
                           !skipStartupAid,before,utc,receiverAid.powered,unsigned(millis()));
             return;
         }
+#endif
         // Exercise the real on-screen request from a connected test bench.
         // Keep the pairing, consent, charge and rolling phone budgets intact.
         case 'Y':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&

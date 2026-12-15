@@ -30,7 +30,9 @@ namespace btst {struct Peripherals{static void deselect(){}static void releasePi
 namespace badge_eco {using ::badge::ReceiverLink;using ::badge::ReceiverProbe;}
 ::badge::ReceiverAid receiverAid;
 ::badge::ReceiverWindow rxWindow;::badge::ReceiverLink rxLink;::badge::ReceiverProbe rxProbe;
-struct {bool on=true,pending=false;int available(){return pending;}void begin(int,int,int,int){on=true;}void end(){on=false;}void setRxBufferSize(unsigned){}} Serial1;
+struct {bool on=true,pending=false;unsigned restarts=0;
+    size_t print(const char* s){assert(on && rail && !pending && !strcmp(s,"$PCAS10,0*1C\r\n"));++restarts;return strlen(s);}
+    int available(){return pending;}void begin(int,int,int,int){on=true;}void end(){on=false;}void setRxBufferSize(unsigned){}} Serial1;
 struct {bool on=true;unsigned up=0;void setIdleTimeout(int){}void powerOff(){on=false;}void powerOn(){on=true;++up;}} screen;
 struct {bool parked=false,touch=true;bool occupied(){return false;}bool waiting(){return false;}void touchEnabled(bool on){touch=on;}
     bool tryNap(){assert(!parked);return parked=true;}void resumeNap(){assert(parked);parked=false;}bool clearIdle(){return true;}} ui;
@@ -58,7 +60,9 @@ struct {struct S{int systems=1,over25=3,signal=5,listed=5,quality=1;};S sample(u
 namespace badge_eco {namespace eco=::badge::eco;struct Bench{enum Phase{Idle,Test};};}
 struct {badge_eco::Bench::Phase phase=badge_eco::Bench::Idle;} bench;
 ::badge::eco::Policy ecoPolicy;unsigned flushed=0,finishes=0,onCalls=0,shows=0;
-bool gpsPower(bool on){rail=on;onCalls+=on;return true;}struct {} nmea,batch,fixTicks;
+bool gpsPower(bool on){rail=on;onCalls+=on;receiverAid={};receiverAid.powered=ticks;return true;}
+struct {bool measuredGga=false;int used=0;uint32_t lastGood=0;} nmea;
+struct {} batch,fixTicks;
 void recordRide(int){}struct{void finish(void(*)(int)){++finishes;}}rideEpochs;
 void flightCardTick(uint32_t,bool safe,bool force){assert(safe && force && rail);++flushed;}
 std::vector<::badge::FlightRow> logRows;::badge::FlightRow flightBase(uint32_t t,unsigned k){::badge::FlightRow r;r.ms=t;r.kind=k;return r;}
@@ -139,5 +143,22 @@ int main(){
     assert(ecoSession.poweredSleep==600 && !ecoSession.quietSamples);
     rxWindow.received(start+5000,{5,5,0,5,5,5000});ticks=start+5140;
     hit=true;enduranceCycle(ticks);assert(view==View::Terrain && !ecoActive && rail && Serial1.on);
-    puts("Binding: ink wake, powered receiver nap, SD flush, BOOT, USB and recovery from nap faults passed.");
+    // A verified, previously fixed CASIC receiver gets one hot restart
+    // after a planned Endurance gap. Check the real power-switch binding.
+    hit=false;ecoActive=true;view=View::Endurance;ecoPolicy={};ecoSession={};
+    nmea={true,6,ticks};rxLink.verified=true;rxProbe.family=::badge::ReceiverProbe::Casic;
+    assert(ecoReceiver(false));ticks+=60000;assert(ecoReceiver(true) && receiverAid.hotPending);
+    lastPower=ticks;ecoCheck=ticks+700;ecoPolicy.begin(ticks);redraw=false;rxWindow={};
+    ticks+=145;enduranceCycle(ticks);assert(Serial1.restarts==0);
+    ticks+=10;enduranceCycle(ticks);ticks+=100;enduranceCycle(ticks);
+    assert(Serial1.restarts==1 && ecoSession.hotStarts==1 && receiverAid.hotSent);
+    ecoEvent(ticks,3);auto result=logRows[logRows.size()-2];
+    assert(result.kind==21 && result.quality==1 && result.candidates==1 && result.listed==254);
+    for(unsigned m=0;m<5;++m){
+        ecoActive=true;rxLink.verified=m!=1;rxProbe.family=m==2?::badge::ReceiverProbe::Ublox : ::badge::ReceiverProbe::Casic;
+        nmea={m!=0,6,ticks};assert(ecoReceiver(false));
+        ticks+=m==3?400000:60000;ecoActive=m!=4;assert(ecoReceiver(true));
+        assert(!receiverAid.hotPending);
+    }
+    puts("Binding: snapshots, CASIC hot wake, powered receiver nap, SD flush, BOOT, USB and recovery passed.");
 }

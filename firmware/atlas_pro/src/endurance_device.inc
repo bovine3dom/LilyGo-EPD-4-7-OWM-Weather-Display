@@ -10,7 +10,8 @@ struct EcoSession {
     int lastError=0,lastWake=-1;
     uint32_t poweredSleep=0,snapshots=0,paintMs=0,quietSamples=0;
     int32_t quietSum=0,quietMin=INT32_MAX,quietMax=0;
-    bool quiet=false,rebuild=false;
+    uint32_t offAt=0,hotStarts=0;
+    bool quiet=false,rebuild=false,retainedFix=false;
     void sample(){
         if(!quiet)return;
         quiet=false;
@@ -30,18 +31,30 @@ void enduranceReport(){
     Serial.printf("ECO1 state=%s start_ms=%u elapsed_ms=%u sleep_ms=%u gps_ms=%u naps=%u failures=%u other_wakes=%u error=%d wake=%d\n",
                   e.state,e.start,ecoActive?now-e.start:e.elapsed,ecoSlept,ecoActive?ecoOnMs(now):e.radio,
                   ecoNaps,e.failures,e.otherWakes,e.lastError,e.lastWake);
-    Serial.printf("ECO2 powered_sleep_ms=%u snapshots=%u paint_ms=%u quiet_n=%u quiet_sum_mA=%d quiet_min_mA=%d quiet_max_mA=%d\n",
-                  e.poweredSleep,e.snapshots,e.paintMs,e.quietSamples,e.quietSum,e.quietSamples?e.quietMin:-1,e.quietMax);
+    Serial.printf("ECO2 powered_sleep_ms=%u snapshots=%u paint_ms=%u hot_starts=%u quiet_n=%u quiet_sum_mA=%d quiet_min_mA=%d quiet_max_mA=%d\n",
+                  e.poweredSleep,e.snapshots,e.paintMs,e.hotStarts,e.quietSamples,e.quietSum,e.quietSamples?e.quietMin:-1,e.quietMax);
 }
 void ecoInkOn(){if(ecoParked){screen.powerOn();screen.setIdleTimeout(5);ui.resumeNap();ecoParked=false;}}
 bool ecoReceiver(bool on){
     if(on){if(ecoPortOff){btst::Peripherals::deselect();Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);ecoPortOff=false;baudAt=millis();}
         if(rail)return true;
-        ecoRadioAt=millis();return gpsPower(true);}
+        ecoRadioAt=millis();
+        if(!gpsPower(true))return false;
+        // Only a planned, short interruption after a real local solution
+        // qualifies. BOOT, low battery and the normal map use normal startup.
+        receiverAid.hotPending=ecoActive && ecoSession.retainedFix &&
+            ecoRadioAt-ecoSession.offAt<=eco::Horizon+5000 && baud==badge::ReceiverLink::Fast;
+        ecoSession.retainedFix=false;
+        return true;
+    }
     if(ecoPortOff)return !rail;
     rideEpochs.finish(recordRide); // include a pending GGA even if its RMC did not arrive
     flightCardTick(millis(),rail && !tripped && !lowPower,true);
-    uint32_t now=millis();if(rail){if(!gpsPower(false))return false;ecoRadioMs+=now-ecoRadioAt;}
+    uint32_t now=millis();
+    ecoSession.offAt=now;
+    ecoSession.retainedFix=rail && rxLink.verified && rxProbe.family==badge::ReceiverProbe::Casic &&
+        baud==badge::ReceiverLink::Fast && nmea.measuredGga && nmea.used>=4 && now-nmea.lastGood<1500;
+    if(rail){if(!gpsPower(false))return false;ecoRadioMs+=now-ecoRadioAt;}
     Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);btst::Peripherals::releasePins();ecoPortOff=true;nmea={};batch={};fixTicks={};
     if(cardRide)cardRide->gap();
     if(trip.started && !trip.inGap)trip.pause(now); // no measured motion, dwell or blackout while the rail is off
@@ -55,7 +68,9 @@ void ecoEvent(uint32_t now,uint8_t event){
     // Pair totals with the following type 12 row. Use the existing flush.
     if(rideMedia.room(2)){
         auto& e=ecoSession;auto m=flightBase(now,21);
-        m.flags=event;m.station=e.snapshots;m.age=e.paintMs;m.tod=e.poweredSleep;
+        m.flags=event;m.listed=254;m.candidates=std::min(e.hotStarts,65535u);
+        m.quality=receiverAid.hotSent?(receiverAid.sent?2:1):0;
+        m.station=e.snapshots;m.age=e.paintMs;m.tod=e.poweredSleep;
         m.x=e.quietSamples;m.y=e.quietSum;m.chain=e.quietSamples?e.quietMin:-1;m.prior=e.quietSamples?e.quietMax:-1;
         flightAdd(m);
     }
@@ -141,6 +156,13 @@ bool enduranceCycle(uint32_t now){
         ecoSlept=ecoNaps=ecoRadioMs=0;ecoRadioAt=ecoCheck=now;ecoLast={};ecoSpread=NAN;
         ui.touchEnabled(false);touch.sleep();analogWrite(11,0);ledcDetachPin(11);pinMode(11,OUTPUT);digitalWrite(11,LOW);
         ecoEvent(now,1);redraw=true;
+    }
+    if(receiverAid.hotPending && rail && ecoPolicy.attempt){
+        receiverAid.hot(now,nmea.measuredGga,!receiverBusy() && !Serial1.available() &&
+            baud==badge::ReceiverLink::Fast && !badge::phone::radio::active,[](const char* command){
+                return Serial1.print(command)==strlen(command);
+            });
+        if(receiverAid.hotSent)++ecoSession.hotStarts;
     }
     if(redraw || retryPage || int32_t(now-ecoCheck)>=0){
         auto s=ecoScene(now);ecoSpread=s.sigma;auto p=ecoPolicy.plan(now,s);

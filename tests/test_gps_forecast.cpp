@@ -76,6 +76,25 @@ static void exercise(const ForecastPage& p){
     assert(hints==1 && withPosition==0 && ephemerides==e.n);
     for(unsigned t=3100;t<5000;t+=10)injector.tick(nav,t,utc*1000,h,false,count);
     assert(hints==2 && withPosition==1 && ephemerides==e.n && !injector.sending());
+
+    unsigned restarts=0;
+    auto restart=[&](const char* command){
+        assert(!strcmp(command,"$PCAS10,0*1C\r\n"));++restarts;return true;
+    };
+    injector={};injector.powered=UINT32_MAX-100;injector.hotPending=true;
+    injector.hot(48,false,true,restart);injector.hot(50,false,false,restart);assert(!restarts);
+    injector.hot(60,false,true,restart);injector.hot(500,false,true,restart);
+    assert(restarts==1 && injector.hotSent && !injector.hotPending);
+    injector.tick(nav,14898,utc*1000,h,false,count);assert(hints==2);
+    injector.tick(nav,14899,utc*1000,h,false,count);assert(hints==3 && withPosition==2);
+    injector.tick(nav,15198,utc*1000,h,false,count);assert(ephemerides==e.n);
+    injector.tick(nav,15199,utc*1000,h,false,count);assert(ephemerides==e.n+1);
+    injector.tick(nav,15224,utc*1000,h,true,count);assert(!injector.sending());
+    for(unsigned mode=0;mode<2;++mode){
+        injector={};injector.hotPending=true;
+        injector.hot(mode?1200:200,!mode,true,restart);
+        assert(!injector.hotPending && !injector.hotSent && restarts==1);
+    }
 }
 int main(){
     uint8_t request[8];q.bytes(request);assert(request[3]==(128|64|23) && request[2]==15);
