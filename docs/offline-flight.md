@@ -19,9 +19,26 @@ The badge creates `/FIELDLOG/<session>/00000001.RID` on the existing filesystem.
 
 The badge also copies records to internal flash until **24,000 slots remain**. It keeps those slots for a card failure. With a missing or full card, ordinary ride recording continues in flash; satellite packets can use all but the last 12,000 slots. The badge checks the card again after two minutes. It leaves about 16 MiB free on the card. Sudden power loss can cost the latest batch once flash mirroring ends.
 
-Send lowercase `l` over USB. On the `SDRIDE` line, `synced` counts records read back from the card during this boot. `pending` counts the rows in RAM. `flash_only` counts rows saved by the fallback. `failures` counts card errors. `lost_pending` counts accepted rows that the fallback could not save.
+Send lowercase `l` over USB. On the `SDRIDE` line, `synced` counts records read back from the card during this boot. `pending` counts the rows in RAM. `flash_only` counts rows saved by the fallback. `failures` counts card errors. `lost_pending` counts new rows lost when both the queue and flash are full. The queue retains accepted rows for the next card attempt.
 
 **Capacity check, 11 December 2026:** the outdoor interval used 145 records (11,600 bytes) in 7 min 11 s. The previous 6,024 records were already present. At the observed rate, eight hours would use about 0.74 MiB. A train with steady fixes can generate more. The installed writer verified 141 records on the card, went through a three-second timed sleep and reached 172 verified records in the same file after wake. The card reported **29,837 MiB free**, with zero write errors. A host test fed 86,400 records (three per second for eight hours) through the same buffer and fallback code.
+
+### Low battery checkpoint
+
+At [5% charge](endurance.md#battery-reserve), the badge saves the last buffered GPS epoch and the pending log.
+It also saves the current estimate and a copy of the trip summary in the same SD batch.
+The badge uses the normal card readback and flash fallback. The recording permission also applies to this save.
+With recording disabled, **History** holds the measured trip summary in internal storage.
+An estimate stays separate from a measured fix. A trip with only a rider selection can have an estimate before the first measurement.
+
+To read the saved summaries, give the exporter the files from the ride folder:
+
+```sh
+python3 tools/ridebook/export_rides.py --checkpoints /mnt/sdcard/FIELDLOG/*/*.RID
+```
+
+The exporter checks the row CRCs, fragment order and trip CRC.
+Match a summary to the estimate by boot ID and tick. A new attempt after a failed switch can add a later checkpoint.
 
 ## Use the observations
 
@@ -48,6 +65,8 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 19 | [Assist delivery](phone-assist.md#measure-an-assist-search). Join `receiver_tod_ms` to the phone request ID. The type 1 position has flag 64 when it comes from the phone. |
 | 20 | GPS L1 C/A broadcast from the phone. Each row holds one subframe. Use the same request ID as type 19. |
 | 21 | [Endurance totals](endurance.md#battery-target-and-snapshot-check-15-december-2026). Match the next type 12 row by boot, tick and event flag. `receiver_tod_ms` counts CPU sleep with GPS on. `station` counts snapshots. `age_ms` counts time to draw and submit them. `x` counts quiet wake samples. `y` is the sum of discharge readings in mA. `chain` and `prior` give minimum and maximum discharge, or −1 before the first sample. With `listed=254`, `candidates` counts hot restart commands up to 65,535. At window end, `quality` gives the startup method: 0 ordinary, 1 hot, 2 hot with fallback orbit records. |
+| 22 | Low battery shutdown attempt. The fields follow type 2 for the position estimate, spread, selected service and last fix age. `receiver_tod_ms` holds the battery percentage. |
+| 23 | TRP1 summary fragment after type 22. From byte 16, each row holds up to 54 bytes. `sigma_m` gives the zero-based part number, `systems` the part count and `listed` the byte count. |
 
 Type 19 stores the measurement UTC in seconds plus the milliseconds in `chain`. On a clock reply this is the phone clock.
 The tick gives delivery time. The age includes the time to process the reply.

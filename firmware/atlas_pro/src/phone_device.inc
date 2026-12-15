@@ -332,7 +332,7 @@ void tick(uint32_t now){
     }
     if(!panel.enabled || now-lastCheck<2000 || !sdOnly || !badge::mapView(view) || splash ||
        replay.active() || lowPower || tripped || receiverBusy() || testOwns || bench.phase!=badge::Bench::Idle ||
-       ui.occupied() || battery.soc<18 || !rail)return;
+       ui.occupied() || battery.soc<=badge::BatteryReserve::Critical || battery.soc>100 || !rail)return;
     lastCheck=now;
     // In Endurance share an existing retry window. Leave its nap deadlines intact.
     bool retry=ecoActive && ecoPolicy.attempt && ecoPolicy.misses && !ecoPolicy.got;

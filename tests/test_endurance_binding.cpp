@@ -84,12 +84,16 @@ int main(){
     // USB, or a receiver that is restoring its rate table, keeps normal navigation and input working.
     h752::src=h752::Supply::Usb;assert(!enduranceCycle(ticks) && !ecoActive && rail && !touch.asleep);
     h752::src=h752::Supply::Battery;busy=true;assert(!enduranceCycle(ticks));busy=false;
+    battery.soc=-1;assert(!enduranceCycle(ticks));
+    battery.soc=101;assert(!enduranceCycle(ticks));
+    battery.soc=15; // automatic transition keeps the normal Endurance receiver schedule
     ecoPolicy.observe(ticks,10,4,0,false);lastPower=ticks;
     assert(enduranceCycle(ticks) && ecoActive && naps==1 && !rail && onCalls==0 && flushed==1 && finishes==1 && trip.inGap && card.gaps==1);
     assert(!ext && !timerMs && !screen.on && !pwm && shows==1);
     badge_eco::phone::radio::active=true;
     lastPower=ticks;enduranceCycle(ticks);assert(naps==1);
     badge_eco::phone::radio::active=false;
+    battery.soc=6;
     redraw=true; // a refreshed rail graph on a power check
     lastPower=ticks;assert(enduranceCycle(ticks) && shows==1 && naps==2 && onCalls==0);
     assert(ecoSession.rebuild && !redraw && ecoParked);

@@ -47,7 +47,7 @@
 #include "line_motion.h"
 #include "rail_display.h"
 #include "power_trace.h"
-#include "../../common/h752_charge.h"
+#include "battery_reserve.h"
 #include "pcf_clock.h"
 #include "phone_screen.h"
 #include "phone_radio.h"
@@ -139,6 +139,8 @@ ridebook::PickerEnds ends;bool triedEnds=false;uint32_t junctionAt=0,junctionUtc
 bool splash=true,cardVisible=false,manualClear=false,refreshDue=false,retryPage=false;uint32_t cardAt=0,tripDrawAt=0;float fixCorrection=-1;badge::SpeedReading measuredSpeed;
 badge::RefreshBudget refresh;h752::BatteryClock batteryClock;h752::BatteryTime batteryTime;
 bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
+badge::BatteryReserve reserve;
+void recordRide(const badge::RideReading& r);
 badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop(const char* reason="view");void enduranceReport();
 h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 // Sample map work on the loop core. Keep serial I/O out of the paint path.
@@ -459,9 +461,6 @@ void powerCheck(){
     capturePower(battery,reading.clock.remaining);measureCardPower(reading.clock.remaining);batteryTime=batteryClock.update(reading,millis());
     Serial.printf("BAT time flow=%d min=%d approx=%d tte=%d ttf=%d\n",int(batteryTime.flow),batteryTime.minutes,
                   batteryTime.approximate,reading.clock.empty,reading.clock.full);
-    bool was=lowPower;
-    if(battery.soc>=0 && battery.soc<=14 && battery.ma>=0 && int16_t(battery.ma)<-20)lowPower=true;
-    if(battery.soc>=18 || ((battery.status&4) && battery.ma>=0 && int16_t(battery.ma)>150))lowPower=false;
     if(bench.phase!=badge::Bench::Idle){
         auto old=bench.phase;auto source=h752::supply(battery);
         bench.update(millis(),source==h752::Supply::Battery,source==h752::Supply::Usb,
@@ -469,7 +468,6 @@ void powerCheck(){
         benchTransition(old);
     }
     trialReading(battery,millis());
-    if(was!=lowPower){gpsPower(!lowPower);hasFix=false;motion={};tracker.reset();netTracker.reset();netTrack=false;netVotes=0;anchor={};live={};measuredSpeed={};redraw=true;}
 }
 #include "rtc_device.inc"
 namespace assist {
@@ -488,7 +486,7 @@ void changedView(){
         if(replay.active())toggleReplay(millis());
         assist::open();
     }else badge::phone::radio::stop();
-    if(view!=View::Endurance)enduranceStop();
+    if(view!=View::Endurance){reserve.automatic=false;enduranceStop();}
     if(view==View::Endurance)detached=false;
     ui.load(true);
     if(replay.active() && view==View::BatteryTest)toggleReplay(millis());
@@ -544,6 +542,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
             rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);ui.wake(frame);trialFault("Sleep test could not start.");redraw=true;return;}
     }
     capturePower(before,rem,1);cardPower.gap();
+    rideEpochs.finish(recordRide);
     if(cardRide)cardRide->gap();
     rideEpochs={};trip.pause(millis());int64_t start=esp_timer_get_time();peripheralsOff();
     Serial.printf("POWER light sleep boot=%08lx test=%d\n",(unsigned long)bootId,timerTest);
@@ -553,17 +552,21 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     uint32_t pull=REG_READ(USB_SERIAL_JTAG_CONF0_REG)&mask;
     REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
     delay(25); // present a real USB detach before the peripheral clock stops
-    bool watchdog=!battery.valid() || (battery.timer&0x30);
-    if(timerTest || watchdog)esp_sleep_enable_timer_wakeup(timerTest?std::min(seconds,20u)*1000000ULL:20000000ULL);
+    // Even an indefinite BOOT sleep must check the gauge before RAM loses power.
+    bool watchdog=!before.valid() || (before.timer&0x30);
     esp_err_t err=ESP_OK;esp_sleep_wakeup_cause_t cause=ESP_SLEEP_WAKEUP_UNDEFINED;
     bool napOk=true;
     while(!wakePressed && digitalRead(0)!=LOW){
+        int64_t interval=timerTest?std::min(seconds,20u)*1000000LL:watchdog?20000000LL:60000000LL;
         if(testNap){int64_t left=int64_t(btst::SleepMs)*1000-(esp_timer_get_time()-start);if(left<=0)break;
-            if(esp_sleep_enable_timer_wakeup(std::min<int64_t>(left,watchdog?20000000:60000000))!=ESP_OK){napOk=false;break;}}
+            interval=std::min(left,interval);}
+        err=esp_sleep_enable_timer_wakeup(interval);if(err!=ESP_OK){napOk=false;break;}
         err=esp_light_sleep_start();cause=esp_sleep_get_wakeup_cause();
         if(err!=ESP_OK || cause!=ESP_SLEEP_WAKEUP_TIMER || timerTest || rtc_gpio_get_level(GPIO_NUM_0)==0)break;
         // Service an enabled charger watchdog while the screens and the receiver stay off.
         auto check=h752::sample();h752::policy(check,tripped);
+        watchdog=!check.valid() || (check.timer&0x30);
+        if(reserve.wakeForPower(millis(),check,tripped)){napOk=false;break;}
         if(testNap){
             if(!trialSafe(check)){napOk=false;break;}
             uint32_t elapsed=(esp_timer_get_time()-start)/1000;
@@ -575,7 +578,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
         rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);
     }
     detachInterrupt(digitalPinToInterrupt(0));esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
-    if(timerTest || watchdog || testNap)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);
     REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,pull);
     int napCurrent=h752::readReg(h752::Gauge,12,2),napPins=h752::readReg(h752::Expander,0,2);
@@ -586,7 +589,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     // The light-sleep clock advances while the rail filter, its path and the timetable anchor stay in RAM.
     resumeCamera=hasFix && current>=0;
     auto after=h752::sample();rem=h752::readReg(h752::Gauge,0x10,2);
-    capturePower(after,rem,2);
+    capturePower(after,rem,2);lastPower=now-5000;
     if(!testNap && !resultRest && !replay.active() && rideMedia.room()){
         auto r=flightBase(now,13);r.age=std::min<uint64_t>(gap,UINT32_MAX);r.x=napCurrent<0?INT32_MIN:int16_t(napCurrent);r.y=napPins;
         r.speed=rem;r.flags=uint8_t(cause);flightAdd(r);
@@ -622,7 +625,7 @@ struct LiveBookmark {
     bool graph=awayFromGraph,table=awayFromTable;
     explicit LiveBookmark(uint32_t t):at(t){}
 }* bookmark=nullptr;
-template<class S> bool writeRide(S& store,const ridebook::RideMeter& end){
+template<class S> bool writeRide(S& store,const ridebook::RideMeter& end,badge::RideCheckpoint* checkpoint=nullptr){
     auto s=trip.reference();
     bool usual=timetable.plan(s).typical;char name[32];std::snprintf(name,sizeof(name),"Usual %.25s",timetable.label(s.run));
     ridebook::Identity id{0,trip.startUtc,usual?0:s.date,usual?UINT32_MAX:uint32_t(s.run),timetable.tag,usual?name:timetable.label(s.run)};
@@ -631,7 +634,9 @@ template<class S> bool writeRide(S& store,const ridebook::RideMeter& end){
         std::snprintf(name,sizeof(name),"Usual %.25s",cardRide->choice.label);
         id={0,trip.startUtc,0,UINT32_MAX,0,identified?(cardRide->choice.usual()?name:cardRide->choice.label):""};
     }
-    return ridebook::saveRide(store,end,id,trip.pendingSequence)==ridebook::Save::Ok;
+    bool saved=ridebook::saveRide(store,end,id,trip.pendingSequence)==ridebook::Save::Ok;
+    if(checkpoint){id.sequence=trip.pendingSequence;if(!checkpoint->capture(end,id))checkpoint->size=0;}
+    return saved;
 }
 bool archiveRide(const ridebook::RideMeter& end){
     if(replay.active())return bookmark && writeRide(bookmark->history,end);
@@ -676,25 +681,7 @@ void toggleReplay(uint32_t now){
     }
     Serial.printf("GPS source=%s; real clock and ride log preserved\n",replay.active()?"Walensee replay":"receiver");
 }
-void powerOff(){
-    if(view!=View::Power || offDrawn!=badge::OffPage::Battery)return;
-    battery=h752::sample();redraw=true;if(h752::supply(battery)!=h752::Supply::Battery)return;
-    if(replay.active()){toggleReplay(millis());if(replay.active())return;}
-    // Archive a copy. A cable change or write failure keeps the running ride intact.
-    auto copy=trip.meter;
-    if(trip.started && !copy.new_trip(millis(),archiveRide)){offAlert=badge::OffPage::SaveError;return;}
-    badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};badge::drawOff(ink);ui.park();screen.paint(frame);
-    Serial.println("POWER user confirmed battery shutdown");peripheralsOff();
-    bool sent=h752::switchOffBattery();  // sample both USB indicators again after the ink settles
-    if(sent){
-        for(int i=0;i<60;++i){delay(200);int pg=h752::readReg(h752::Charger,11),bus=h752::readReg(h752::Charger,17);
-            if(pg<0 || bus<0 || (pg&0xfc) || (bus&128))break;}
-        // Still executing: a cable arrived or the switch failed. Restore the original path.
-        h752::updateReg(h752::Charger,9,0x20,0);
-    }
-    peripheralsOn();battery=h752::sample();offAlert=badge::OffPage::SwitchError;
-    Serial.println("POWER still on; ride remains open");
-}
+#include "power_off_device.inc"
 void splitTrip(uint32_t now){
     bool had=trip.started;
     bool ok=trip.split(now,archiveRide);
@@ -1582,7 +1569,11 @@ void loop(){uint32_t now=millis();if(ready){
         if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
         if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
     }
-    if(now-lastPower>=(view==View::Power?1000u:5000u)){lastPower=now;powerCheck();if(!testOwns){rtc::update(millis());gnssReport(now);if(sleepCount)powerReport();}}
+    if(now-lastPower>=(view==View::Power?1000u:5000u)){
+        lastPower=now;powerCheck();
+        if(ready && reserveTick(millis()))return;
+        if(!testOwns){rtc::update(millis());gnssReport(now);if(sleepCount)powerReport();}
+    }
     if(ready){
         if(testOwns){trialUart(now);trialStep(now);}
         else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));

@@ -34,6 +34,7 @@ def run(tmp,edition=None):
     test('zones','test_world_clock.cpp',[APP/'zones.bin',APP/'zones_flash.bin'])
     test('endurance','test_endurance.cpp',[])
     test('endurance-binding','test_endurance_binding.cpp',[])
+    test('power-reserve','test_power_reserve.cpp',[])
     subprocess.run([sys.executable,'tests/test_endurance_report.py'],cwd=ROOT,check=True)
     test('leg-speed','test_leg_speed.cpp',[])
     test('rail-meets','test_rail_meets.cpp',[])

@@ -148,7 +148,7 @@ bool enduranceCycle(uint32_t now){
     if(ecoRestore && !testOwns && !lowPower && !tripped && bench.phase==badge::Bench::Idle && int32_t(now-ecoRetry)>=0){
         ecoRestore=!ecoReceiver(true);ecoRetry=millis()+30000;}
     bool eligible=!ecoRestore && view==View::Endurance && !splash && !replay.active() && !lowPower && !tripped && !testOwns &&
-        bench.phase==badge::Bench::Idle && h752::supply(battery)==h752::Supply::Battery && !(battery.fault&0x7f) && battery.soc>=18;
+        bench.phase==badge::Bench::Idle && h752::supply(battery)==h752::Supply::Battery && !(battery.fault&0x7f) && battery.soc>=0 && battery.soc<=100;
     if(!eligible){enduranceStop(h752::supply(battery)==h752::Supply::Usb?"usb":"guard");return false;}
     if(!ecoActive){if(receiverBusy() || ui.occupied())return false; // allow an existing receiver experiment to restore its rates
         ecoPolicy.ink={};ecoPolicy.attempt=ecoPolicy.tried=false;ecoPolicy.attemptFixes=ecoPolicy.misses=0;ecoActive=true;

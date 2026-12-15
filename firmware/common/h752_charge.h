@@ -44,9 +44,15 @@ inline Supply supply(const Sample& s){
     if(s.battery<0 || !(s.battery&8) || s.mv<2500 || s.mv>4500 || s.ma<0 || int16_t(s.ma)>0)return Supply::Unknown;
     return Supply::Battery;
 }
+// Only a healthy, discharging battery can trigger a reserve action.
+inline int batteryPercent(const Sample& s){
+    return supply(s)==Supply::Battery && !((s.latched|s.fault)&0x7f) &&
+        s.soc>=0 && s.soc<=100?s.soc:-1;
+}
 // A successful BATFET cut can remove I2C power before readback or even the final ACK.
-inline bool switchOffBattery(){
+inline bool switchOffBattery(int maxPercent=-1){
     auto s=sample();if(supply(s)!=Supply::Battery)return false;
+    if(maxPercent>=0 && (batteryPercent(s)<0 || s.soc>maxPercent))return false;
     return writeReg(Charger,9,uint8_t(s.batfet|0x20));
 }
 // Read-only standard commands from BQ27220 TRM sections 2.8–2.12. This is separate from charger control.

@@ -17,7 +17,7 @@ int16_t speed10(float v){return std::isfinite(v) && v>=0?int16_t(std::min(32767L
 badge::FlightRow flightBase(uint32_t now,uint8_t kind,uint32_t tod=UINT32_MAX){badge::FlightRow r;r.boot=bootId;r.ms=now;r.kind=kind;r.view=uint8_t(view);r.line=regions.active();
     auto k=trip.displayTrain();r.run=k.run<0?65535:k.run;r.date=k.date;r.candidates=trip.service.candidates;r.station=trip.place.id;
     r.flags=(trip.selected.run>=0?1:0)|(trip.service.confirmed?2:0)|(seat.atStation()?8:0);
-    if(europeanTimes() && (kind==1 || kind==2 || kind==4 || kind==11 || kind==18)){
+    if(europeanTimes() && (kind==1 || kind==2 || kind==4 || kind==11 || kind==18 || kind==badge::RideCheckpoint::Pose)){
         auto& j=*cardRide;auto& m=j.choice.match.at;
         bool selected=j.page.n && j.page.table<8 && (j.manual || j.page.total==1);
         // The planet table has more than 65535 runs. Keep its full key
@@ -86,7 +86,9 @@ void flightFix(const badge::RideReading& obs){
     flightAdd(r);}
 // Preserve only the prior coordinate. The next query reuses its CDF buffer.
 struct RadioOrigin {float chain=0;int dir=0;const ridebook::RailPortals* axis=nullptr;int line=0;};
-void flightPose(uint32_t now,uint8_t kind,uint32_t round,const RadioOrigin* before=nullptr){auto r=flightBase(now,kind);if(kind==11)r.tod=round;if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
+badge::FlightRow poseRecord(uint32_t now,uint8_t kind,uint32_t round,const RadioOrigin* before=nullptr){
+    auto r=flightBase(now,kind);if(kind==11 || kind==badge::RideCheckpoint::Pose)r.tod=round;
+    if(gpsClock.known)r.utc=uint32_t(time(nullptr));auto e=positionAt(now);
     if(e.visible()){r.x=lroundf(e.pose.p.x);r.y=lroundf(e.pose.p.y);r.predicted=speed10(e.pose.v);if(e.loc.s>=0)r.prior=lroundf(e.loc.s);}
     if(e.train.point.ok){r.flags|=32;r.planned=speed10(e.train.point.scheduleMps);r.spread=std::clamp(lroundf(e.train.positionSpread),0L,65534L);r.delay=std::clamp(e.train.point.delay,-32767,32767);}
     if(e.speedKnown)r.flags|=64;if(e.train.point.platform)r.flags|=128;
@@ -98,7 +100,11 @@ void flightPose(uint32_t now,uint8_t kind,uint32_t round,const RadioOrigin* befo
             r.chain=lroundf((f.chain-before->chain)*f.dir);r.flags|=16;
         }
     }
-    r.age=hasFix?now-lastFix:UINT32_MAX;flightAdd(r);}
+    r.age=hasFix?now-lastFix:UINT32_MAX;return r;
+}
+void flightPose(uint32_t now,uint8_t kind,uint32_t round,const RadioOrigin* before=nullptr){
+    flightAdd(poseRecord(now,kind,round,before));
+}
 void flightRF(uint32_t now,int quality,const RadioOrigin* accepted){
     if(!rideMedia.room() || replay.active())return;
     if(quality==lastLogQuality && now-logRfAt<10000 &&

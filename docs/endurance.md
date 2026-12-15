@@ -7,6 +7,18 @@ Open **Main menu → Endurance map**. Use live GPS and unplug USB. The terrain m
 
 Use the ordinary map for a continuous receiver survey or a detailed station dwell record. Endurance mode samples parts of a ride. The trip clock, selected train and forecast remain available across naps. The ride recorder marks gaps between receiver windows. It credits measured movement and dwell during the windows. The [SD recorder](offline-flight.md#record-to-the-sd-card) saves each pending batch before the receiver supply goes off.
 
+## Battery reserve
+
+- At **15%** on battery, the badge selects Endurance once. The receiver history, train choice and trip clock stay in RAM.
+- Tap **BOOT** for live terrain. This choice lasts until you connect USB or the gauge recovers to 18%.
+- Connect USB during automatic Endurance to return to the previous map. Manual Endurance stays on its preview page.
+- At **5%** on battery, the badge checks the gauge again. It saves the trip in **History** and closes the [ride log](offline-flight.md#record-to-the-sd-card). It then switches off. Connect USB to charge and start the badge. The next boot starts a fresh trip.
+- BOOT sleep also checks for 5% charge. The panel and GPS stay off during each periodic check.
+
+The badge checks both USB indicators after the save and again before battery isolation.
+A cable connection keeps the trip open. If a save or switch fails, the badge retains RAM in light sleep.
+It tries again after two minutes. Connect USB to resume the trip.
+
 ## When the badge wakes
 
 | Deadline | Input and action |
@@ -18,12 +30,12 @@ Use the ordinary map for a continuous receiver survey or a detailed station dwel
 
 A successful window needs three distinct usable receiver epochs and at least eight seconds of receiver time. A station or a surprising observation needs 20 seconds of sustained fixes. An unresolved moving train gets 22–48 seconds of fixes: the matcher needs a continuous 20-second, 400-metre trace to establish movement. These are starting values for field measurement.
 
-The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html). It retains PSRAM, the open ride and the panel's ink state. The display supply, touch controller, frontlight and receiver can all be off between updates. During acquisition the GPS stays powered. The CPU can sleep between complete [receiver bursts](opentrailpaper.md#sleep-during-acquisition). A separate power check runs within 60 seconds, or 20 seconds with the charger watchdog enabled. Battery charge of 18% or more and a healthy power path enable automatic naps. USB keeps the badge available for the console. An active receiver configuration test finishes before the first nap.
+The ESP32-S3 uses [timer and BOOT light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html). It retains PSRAM, the open ride and the panel's ink state. The display supply, touch controller, frontlight and receiver can all be off between updates. During acquisition the GPS stays powered. The CPU can sleep between complete [receiver bursts](opentrailpaper.md#sleep-during-acquisition). A separate power check runs within 60 seconds, or 20 seconds with the charger watchdog enabled. A healthy battery supply enables automatic naps. USB keeps the badge available for the console. An active receiver configuration test finishes before the first nap.
 
 ### Battery target and snapshot check, 15 December 2026
 
-The fully charged badge reported 1,498 mAh. At the 18% Endurance limit, the usable charge estimate is 1,228 mAh.
-A 72-hour run needs a mean discharge current of 17.1 mA or less.
+The fully charged badge reported 1,498 mAh. The 5% shutdown threshold leaves about 1,423 mAh for a trip from full charge.
+A 72-hour run needs a mean discharge current of 19.8 mA or less.
 The [earlier BOOT tests](field-power.md#overnight-discharge-12-december-2026) gave 4 mA and 40.5 mA under different conditions.
 Measure the idle load again with the current card and firmware.
 

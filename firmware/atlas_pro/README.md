@@ -47,6 +47,8 @@ The preceding image is **`coastmeter-20261210T153144Z-80ffbdd5`**. The laptop ve
 
 The laptop installed **`fieldride-20261210T151802Z-200b4a34`** on 10 December 2026 at 15:19 UTC. The flash tool verified the **6,423,312-byte** write. At startup the badge loaded **70,709 rail edges** and **22 local timetables**, detected touch, passed both font checks and acquired the Hauenstein line with live GPS. The gauge reported 80% and +393 mA on USB. See the [map, field dates and data credits](../../examples/field-atlas/switzerland/README.md).
 
+**[Battery reserve](../../docs/endurance.md#battery-reserve):** On battery, the badge selects Endurance at 15%. At 5%, it saves the ride and switches off. Connect USB to start charging.
+
 **BOOT pauses the ride. Power off saves and closes it.** A BOOT wake resumes the running program in RAM. GPS starts again, and the time asleep counts as a GPS gap. The **Power off** menu replaces the old font sample page. The font pixel checks still run at startup.
 
 ### Earlier field builds

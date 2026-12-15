@@ -66,7 +66,7 @@ Use the paired badge near the phone for the first test. The clock comes from the
   a large surprise, or a spread of at least 300 m. After ten minutes, any spread qualifies.
 - Endurance shares a receiver retry window after a miss. An accurate phone position can end that window
   on a trusted moving service. The phone measurement stays separate from the local receiver startup statistics.
-- A trusted tunnel prediction can defer a request. Automatic requests need at least 18% badge charge.
+- A trusted tunnel prediction can defer a request. Automatic requests can use an existing Endurance retry window down to 6% badge charge. The [5% reserve](endurance.md#battery-reserve) starts shutdown.
   After a position request gets a reply, the badge waits ten minutes from the end of the exchange.
   This accounts for changes in Bluetooth discovery time. A failed connection increases the interval
   to 20, 40 and then 80 minutes from the start of the attempt.
