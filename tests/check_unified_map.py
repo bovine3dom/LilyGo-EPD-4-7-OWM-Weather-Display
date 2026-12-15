@@ -56,6 +56,7 @@ def run(tmp,edition=None):
     test('wide-network','test_wide_network.cpp',[])
     test('offline-log','test_ride_flight.cpp',[])
     test('sd-layout','test_card_layout.cpp',[])
+    test('sd-sleep','test_sd_sleep.cpp',[])
     power=tmp/'sd-power.ride'
     test('ride-media','test_ride_media.cpp',[power])
     subprocess.run([sys.executable,'tests/test_sd_power_report.py',power],cwd=ROOT,check=True)

@@ -55,6 +55,9 @@
 #include "phone_cache.h"
 #include "trial_store.h"
 #include "trial_radios.h"
+#ifdef H752_ATLAS_PROFILE
+#include "sd_sleep_probe.h"
+#endif
 #include "card_terrain.h"
 #include "card_power.h"
 #include "card_journey.h"
@@ -441,6 +444,13 @@ void benchTransition(badge::Bench::Phase old){
 }
 void stopBench(){auto old=bench.phase;bench.phase=badge::Bench::Idle;benchTransition(old);}
 #include "trial_device.inc"
+#ifdef H752_ATLAS_PROFILE
+badge::card::SleepProbe sdSleep;
+bool sdSleepSafe(const h752::Sample& s){
+    return trialSafe(s) && !rail && !(h752::readReg(h752::Expander,0)&1) &&
+           rideMedia.synced && !rideMedia.pending && !rideMedia.errors;
+}
+#endif
 #include "next_camera_device.inc"
 int trialTraceTag(){return testOwns?32+int(trialRun.step):int(bench.phase);}
 badge::CardPower cardPower;
@@ -541,6 +551,10 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
             detachInterrupt(digitalPinToInterrupt(0));esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
             rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);ui.wake(frame);trialFault("Sleep test could not start.");redraw=true;return;}
     }
+#ifdef H752_ATLAS_PROFILE
+    bool compareSd=sdSleep.armed && !timerTest && !testNap && !resultRest && !reserve.retrying &&
+                   !replay.active() && !testOwns && rail && trialSafe(before);
+#endif
     capturePower(before,rem,1);cardPower.gap();
     rideEpochs.finish(recordRide);
     if(cardRide)cardRide->gap();
@@ -559,10 +573,16 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     // use EXT0 and the button level: the GPIO/RTC handover can cause an edge.
     detachInterrupt(digitalPinToInterrupt(0));
     bool napOk=!reserve.wakeForPower(millis(),before,tripped);
+#ifdef H752_ATLAS_PROFILE
+    sdSleep.begin(millis(),compareSd && sdSleepSafe(before));
+#endif
     while(napOk && !wakePressed && digitalRead(0)!=LOW){
         int64_t interval=timerTest?std::min(seconds,20u)*1000000LL:watchdog?20000000LL:60000000LL;
         if(testNap){int64_t left=int64_t(btst::SleepMs)*1000-(esp_timer_get_time()-start);if(left<=0)break;
             interval=std::min(left,interval);}
+#ifdef H752_ATLAS_PROFILE
+        if(sdSleep.active)interval=sdSleep.PeriodUs;
+#endif
         err=esp_sleep_enable_timer_wakeup(interval);if(err!=ESP_OK){napOk=false;break;}
         err=esp_light_sleep_start();cause=esp_sleep_get_wakeup_cause();
         if(err!=ESP_OK || cause!=ESP_SLEEP_WAKEUP_TIMER || timerTest || rtc_gpio_get_level(GPIO_NUM_0)==0)break;
@@ -570,6 +590,9 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
         auto check=h752::sample();h752::policy(check,tripped);
         watchdog=!check.valid() || (check.timer&0x30);
         if(reserve.wakeForPower(millis(),check,tripped)){napOk=false;break;}
+#ifdef H752_ATLAS_PROFILE
+        if(sdSleep.active)sdSleep.sample(millis(),sdSleepSafe(check),check.ma,check.avg,check.mv);
+#endif
         if(testNap){
             if(!trialSafe(check)){napOk=false;break;}
             uint32_t elapsed=(esp_timer_get_time()-start)/1000;
@@ -583,6 +606,9 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);
+#ifdef H752_ATLAS_PROFILE
+    sdSleep.stop("interrupted");
+#endif
     REG_SET_BITS(USB_SERIAL_JTAG_CONF0_REG,mask,pull);
     int napCurrent=h752::readReg(h752::Gauge,12,2),napPins=h752::readReg(h752::Expander,0,2);
     peripheralsOn();rtc::wake();
@@ -909,10 +935,25 @@ void input(uint32_t now){
                 unsigned(view),(unsigned long)screen.framesCompleted(),(unsigned long)u.inputs,(long)u.inkMs,(unsigned long)u.pageMs,(unsigned long)u.steps);}break;
         case 'i':selectView(view==View::Sources?View::Rail:View::Sources);break;
         case 'c':if(testOwns)break;manualClear=true;cardVisible=false;redraw=true;break;
-        case 'b':trialExport();printNap();enduranceReport();exportPower();break;
+#ifdef H752_ATLAS_PROFILE
+        case 'S':if(!testOwns && !lowPower && !tripped && !replay.active() && view==View::Rail &&
+                    rideMedia.synced && !rideMedia.errors && h752::supply(battery)==h752::Supply::Usb){
+            sdSleep.arm(now);Serial.println("SDPINS armed for next battery BOOT sleep");
+        }else Serial.println("SDPINS busy");
+        break;
+#endif
+        case 'b':trialExport();printNap();enduranceReport();
+#ifdef H752_ATLAS_PROFILE
+            sdSleep.report();
+#endif
+            exportPower();break;
         case 'B':if(!testOwns && trace && ready && battery.valid() && !tripped && battery.soc>=30 && bench.phase==badge::Bench::Idle){
             selectView(View::Menu);bench.arm(now);Serial.println("BENCH armed: unplug USB within two minutes; leave menu open");}break;
-        case 'x':stopBench();leaveTrial("Test paused. Resume when ready.");break;
+        case 'x':
+#ifdef H752_ATLAS_PROFILE
+            sdSleep.armed=false;
+#endif
+            stopBench();leaveTrial("Test paused. Resume when ready.");break;
         case 'p':selectView(View::Power);break; // open confirmation only
         case 'e':if(!testOwns)selectView(view==View::Endurance?View::Terrain:View::Endurance);break;
         case 'z':if(view==View::Endurance)selectView(View::Terrain);sleepNow(true);return; // three-second timer test; BOOT can also wake it

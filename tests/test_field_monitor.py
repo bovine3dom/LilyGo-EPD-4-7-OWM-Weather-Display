@@ -119,7 +119,7 @@ class Power(unittest.TestCase):
         # Preserve durable logs with a fresh empty ride trace after reboot, also for sleep-only tests.
         from unittest.mock import MagicMock
         tail="PWR1 begin boot=000031cd count=0\nPWR1 end\n"
-        for text in ("\n".join(rows+[nap,sleep])+"\n",nap+"\n",sleep+"\n","ECO1 state=usb naps=3\n",""):
+        for text in ("\n".join(rows+[nap,sleep])+"\n",nap+"\n",sleep+"\n","ECO1 state=usb naps=3\n","SDPINS state=complete samples=16 expected=16\n",""):
             sock=MagicMock();sock.__enter__.return_value=sock;sock.recv.side_effect=[b"\xff",b"unrelated serial noise\n"+text.encode(),tail.encode()]
             with patch("get_power_trace.socket.create_connection", return_value=sock):
                 self.assertEqual(get(4000),text+tail)

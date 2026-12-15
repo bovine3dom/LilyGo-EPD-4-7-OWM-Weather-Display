@@ -107,10 +107,29 @@ The first run averaged 39.9 mA from the change in charge.
 The second drop was one gauge step. Use a longer interval to measure that average.
 The [Endurance measurements](endurance.md#window-and-walking-test-15-december-2026) also gave 41–43 mA at quiet wakes with the card installed.
 
-The next build sends one byte of all ones with chip select high before it stops the SPI clock.
+Build `9723f9c` sends one byte of all ones with chip select high before it stops the SPI clock.
 [The card uses these clock pulses to release its data output](https://elm-chan.org/docs/mmc/mmc_e.html).
 [Some cards stay active until they receive the pulses](https://github.com/greiman/SdFat/issues/351).
-Repeat the first run to measure the effect on this card.
+The repeat with the card installed used 11 mAh in 960.292 s (41.2 mA).
+Both wake readings were 42 mA. The badge resumed from BOOT sleep and verified the next card write.
+The extra clocks had no measurable effect on sleep current.
+
+### Compare SPI pins during one battery sleep
+
+Use an `H752_ATLAS_PROFILE` build and the live rail map. Leave the card in the badge.
+
+1. With USB connected, send `l`. Check for `SDRIDE` with `result=verified` and zero failures.
+2. Send `S`. Check for `SDPINS armed`. To cancel, send `x`.
+3. Within 20 minutes, unplug USB. Wait ten seconds. Tap BOOT to sleep.
+4. After three minutes, tap BOOT to wake. Reconnect USB. Send `b` and read the `SDPINS` rows before a reset.
+
+The test uses the usual BOOT power checks. It takes two gauge readings per step, ten seconds apart.
+The card stays deselected and the radio supply stays off. Each step records the signed current,
+the rolling average and the pin levels at wake. The hexadecimal mask uses bits 3 to 0 for CS, SCK, MOSI and MISO.
+The steps compare the usual inputs, driven CS high, clock low and weak pulls on the data lines.
+The last two steps repeat the clock and original input settings.
+A guard trip or early wake restores the normal pin settings and keeps the completed samples in RAM.
+After 160 seconds the badge stays in ordinary BOOT sleep.
 
 ## Restart during the stationary test, 13 December 2026
 
