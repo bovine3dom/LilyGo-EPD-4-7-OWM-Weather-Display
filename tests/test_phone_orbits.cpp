@@ -22,7 +22,7 @@ static bool send(SignalStream& stream,unsigned sv,unsigned sub,unsigned issue,un
         w[2]=issue<<16;w[3]=(sv-1)*32;
         unsigned r=5154u<<19;w[7]=r>>24;w[8]=r&0xffffff;w[9]=(tow/16)<<8;
     }else{
-        w[4]=38;w[2]=sv*20;w[9]=issue<<16;
+        w[4]=38;w[2]=sv*20;w[6]=11;w[7]=56789;w[9]=issue<<16;
     }
     uint8_t bytes[40];
     bool inverse=true;
@@ -150,6 +150,10 @@ static void test(){
     nav.inspect(1234+7201000,stamp+7201000,[](unsigned,unsigned,unsigned,int){assert(false);});
     assert(nav.ready(stamp)==4 && nav.ready(stamp+7200000)==4 && nav.ready(stamp+7201000)==0);
     auto o=nav.channels[0].active;
+    Orbit reencoded;
+    auto aid=badge::ReceiverAid::live(nav.channels[0],1);
+    assert(aid.intact());aid.decode(reencoded);
+    assert(o.omega!=0 && reencoded.omega==o.omega);
     assert(!o.valid(week+1,tow) && diffNs(WeekNs-50)==-50);
     Epoch e;
     e.utcMs=stamp;

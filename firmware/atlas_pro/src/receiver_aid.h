@@ -62,7 +62,7 @@ struct ReceiverAid {
         Frame r;auto p=r.bytes+6;
         auto a=ch.activeWords[0],b=ch.activeWords[1],c=ch.activeWords[2];
         using O=ridebook::pixel::Orbit;
-        put(p+4,O::pair(b+7));put(p+8,O::pair(b+5));put(p+12,O::pair(c+7));
+        put(p+4,O::pair(b+7));put(p+8,O::pair(b+5));put(p+12,O::pair(c+6));
         put(p+16,O::pair(b+3));put(p+20,O::pair(c+4));put(p+24,O::pair(c+2));
         put(p+28,int32_t(O::sign(c[8],24)));put(p+32,b[3]>>8,2);
         put(p+34,int32_t(O::sign((c[9]>>2)&16383,14)),2);
