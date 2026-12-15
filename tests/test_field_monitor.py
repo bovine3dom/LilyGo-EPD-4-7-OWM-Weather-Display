@@ -10,7 +10,7 @@ from get_power_trace import get
 from trial_report import parse, deltas, render
 from contextlib import redirect_stdout
 from io import StringIO
-from power_report import Row, battery_runs, last_trace, report, wake_samples
+from power_report import Row, battery_runs, comparisons, last_trace, report, wake_samples
 
 PID = 223
 def listeners(port=4000, other=False):
@@ -57,6 +57,16 @@ class Power(unittest.TestCase):
         self.assertEqual(report([self.sample(0),self.sample(15000)])[0],{})
         a,b=self.sample(0)._replace(event=1), self.sample(900000)._replace(event=2,remaining=797)
         self.assertEqual(report([a,b])[3],[(900,12)])
+    def test_repeated_supply_comparisons(self):
+        def run(start, off):
+            return [self.sample(start+i*5000,2+i//18,off if 18<=i<36 else -90) for i in range(54)]
+        first, second = run(0, -85), run(300000, -70)
+        gap = self.sample(275000, p=0, usb=1)
+        self.assertEqual(list(comparisons(first[:36]+[gap]+second[18:])), [])
+        trials = list(comparisons(first+[gap]+second))
+        self.assertEqual([start for start, _, _ in trials], [0, 300000])
+        self.assertEqual([[p.mas/p.seconds for p in group] for _, _, group in trials],
+                         [[90, 85, 90], [90, 70, 90]])
     def test_single_step_sleep(self):
         a = self.sample(0xffffffff - 999)._replace(event=1, remaining=1499)
         b = self.sample(1075294, amps=-5)._replace(event=2, remaining=1498)

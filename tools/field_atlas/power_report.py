@@ -86,6 +86,7 @@ def last_trace(lines):
 class Use:
     seconds: float = 0
     mws: float = 0
+    mas: float = 0
     count: int = 0
     frames: int = 0
     paints: int = 0
@@ -93,9 +94,10 @@ class Use:
     bases: int = 0
     draw_ms: int = 0
 
-    def add(self, seconds, mw):
+    def add(self, seconds, mw, ma):
         self.seconds += seconds
         self.mws += seconds * mw
+        self.mas += seconds * ma
         self.count += 1
 
     def mean(self):
@@ -129,14 +131,30 @@ def report(rows):
         key = (b.gps, b.fix, b.light, view_name(b.view), action)
         mw = -(a.ma * a.mv + b.ma * b.mv) / 2000
         g = groups[key]
-        g.add(dt / 1000, mw)
+        ma = -(a.ma + b.ma) / 2
+        g.add(dt / 1000, mw, ma)
         for counter in ("frames", "paints", "clears", "bases", "draw_ms"):
             delta = (getattr(b, counter) - getattr(a, counter)) & 0xffffffff
             setattr(g, counter, getattr(g, counter) + delta)
         if (b.bench in (2, 3, 4) and ((a.ms-since) & 0xffffffff) >= 20000 and action == "still"
                 and b.view == 7 and b.gps == int(b.bench != 3)):
-            bench[(b.light, b.bench)].add(dt / 1000, mw)
+            bench[(b.light, b.bench)].add(dt / 1000, mw, ma)
     return groups, bench, skipped, sleeps
+
+
+def comparisons(rows):
+    """Keep separate runs in the same ring apart, including cancelled USB tests."""
+    run = []
+    for row in [*rows, None]:
+        if run and (row is None or row.bench not in (2, 3, 4) or row.bench < run[-1].bench):
+            _, bench, _, _ = report(run)
+            for light in sorted({k for k, _ in bench}):
+                phases = [bench[light, p] for p in (2, 3, 4)]
+                if min(g.seconds for g in phases) >= 30:
+                    yield run[0].ms, light, phases
+            run = []
+        if row is not None and row.bench in (2, 3, 4):
+            run.append(row)
 
 
 def main():
@@ -147,7 +165,7 @@ def main():
     if trace is None:
         parser.exit(2, "Send b to the badge. Supply a complete PWR1 dump.\n")
     boot, rows = trace
-    groups, bench, skipped, sleeps = report(rows)
+    groups, _, skipped, sleeps = report(rows)
     print(f"Boot {boot}; {len(rows)} samples. Battery discharge only.")
     for run in battery_runs(rows):
         mean = run['mean_mA']
@@ -163,11 +181,12 @@ def main():
     if seconds:
         total = sum(g.mws for g in groups.values())
         print(f"Usable battery intervals: {seconds:.1f} s, {total/seconds:.1f} mW mean, {total/3600:.3f} mWh.")
-    for k in sorted({k for k, _ in bench}):
-        all_three = [bench[(k, p)] for p in (2, 3, 4)]
-        if min(g.seconds for g in all_three) >= 30:
-            a, b, c = [g.mean() for g in all_three]
-            print(f"GPS + radio supply A/B/A at light {k}: {a:.1f} / {b:.1f} / {c:.1f} mW; estimated increment {(a+c)/2-b:.1f} mW.")
+    for start, k, phases in comparisons(rows):
+        a, b, c = [g.mean() for g in phases]
+        x, y, z = [g.mas / g.seconds for g in phases]
+        print(f"At {start/1000:.1f} s: GPS + radio supply A/B/A at light {k}: "
+              f"{a:.1f} / {b:.1f} / {c:.1f} mW; estimated increment {(a+c)/2-b:.1f} mW.")
+        print(f"Battery current: {x:.1f} / {y:.1f} / {z:.1f} mA; estimated increment {(x+z)/2-y:.1f} mA.")
     for line in wake_samples(rows):
         print(line)
     for seconds, ma in sleeps:
