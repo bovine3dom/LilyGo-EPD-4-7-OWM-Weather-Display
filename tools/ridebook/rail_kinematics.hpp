@@ -72,6 +72,15 @@ struct MotionPosterior:MotionLaw {
 struct RailCovariance {
     float xx=0,xv=0,vv=1;
     static constexpr float Tau=45;
+    // Correlation of the along-track error at this epoch with that
+    // after a gap. Newly accumulated process noise is independent.
+    float correlation(float gap,float cruiseSigma,float tau=Tau)const{
+        if(!(gap>0))return 1;
+        float variance=after(gap,cruiseSigma,tau).xx;
+        if(!(xx>0 && variance>0))return 0;
+        float shared=xx-tau*expm1f(-gap/tau)*xv;
+        return std::clamp(shared/sqrtf(xx*variance),0.f,1.f);
+    }
     RailCovariance after(float seconds,float cruiseSigma,float tau=Tau)const{
         if(!(seconds>0))return *this;
         float z=seconds/tau,u=-expm1f(-z),decay=1-u,travel=tau*u,variance=cruiseSigma*cruiseSigma;

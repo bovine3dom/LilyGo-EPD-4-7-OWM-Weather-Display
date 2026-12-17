@@ -277,7 +277,21 @@ private:
                 lateral2=std::min(lateral2,x*x+y*y);
             }
             float error=fix.sigmaM*fix.sigmaM+lateral2;
-            if(!unique || (error>resolution && lost<=factor.evidence)){
+            // A cached position can be the newest *fix* but still predate
+            // tunnel, terrain or range observations. Score its own epoch on
+            // those same trajectories. Re-gridding here would discard all
+            // later likelihoods except the short radio replay. Keep the
+            // reacquisition path when the observation needs new support.
+            const auto& joint=b.trip.joint;
+            bool retrospective=a.fix.utc && joint.fix==a.fix.utc && joint.find(b.trip.selected) &&
+                               int32_t(joint.at-fix.ms)>0;
+            if(!unique || ((retrospective || error>resolution) && lost<=factor.evidence)){
+                if(retrospective){
+                    auto tuning=b.fusion.tuning();
+                    float scatter=std::max(2.f,tuning.fraction*prior.estimate.point.speed);
+                    auto p=a.covariance(scatter).after((fix.ms-a.at)*.001f,scatter,tuning.seconds);
+                    factor.retain(p.correlation((joint.at-fix.ms)*.001f,scatter,tuning.seconds));
+                }
                 factor.apply(b.trip,a.fix.utc,fix.ms);
                 return result;
             }

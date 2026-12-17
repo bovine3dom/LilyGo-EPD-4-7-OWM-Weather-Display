@@ -115,6 +115,18 @@ static void tuning(){
     assert(contrast(rf.latest())>1 && contrast(rf.latest())<first);
     radio.power=0;
     assert(rf.sample(11000,0,1,0,0,0,0,0,radio) && contrast(rf.latest())==1);
+    // A precise old position cannot determine all subsequent movement.
+    auto motion=RailCovariance{100,0,1}.after(212,9);
+    auto shared=motion.correlation(1455,9);
+    assert(shared>0 && shared<motion.correlation(10,9) && motion.correlation(0,9)==1);
+    assert(motion.correlation(1455,12)<shared);
+    PositionFactor old(10);
+    assert(old.evaluate(d,train,[](float x){return (x-100)*(x-100);}));
+    float before=old.score.phase[0][0];
+    old.retain(shared);
+    assert(old.score.phase[0][0]<before && old.score.phase[0][0]>old.score.phase[1][0]);
+    RideSession s;s.pin(train);
+    assert(fabsf(old.apply(s,123,1000)-old.marginal)<1e-5f);
     pixel::RangeNoise ranges;
     float raw=ranges.weight(2);ranges.seconds*=2;
     assert(ranges.weight(2)<raw && raw<ranges.weight(20));

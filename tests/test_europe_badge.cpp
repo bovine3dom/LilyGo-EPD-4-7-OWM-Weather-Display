@@ -912,6 +912,29 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             assert(before>.3f && before<.7f && after>before+.1f && marker.train.point.chain<chain);
             passage.condition(rf,atExit);
             assert(passage.position(marker,law,atExit) && marker.train.reports==1 && prob()==after && mounts==starts);
+            // The phone position is newer than our last fix but older than
+            // the RF posterior. Preserve more than a replay ring of reports.
+            for(unsigned i=1;i<=70;++i){
+                auto now=atExit+5000*i;
+                assert(rf.sample(now,0,1,0,0,0,0));passage.condition(rf,now);
+            }
+            auto now=atExit+350000;
+            auto origin=branch.anchor.at;
+            auto measured=origin+80000;
+            auto pos=passage.forecast(measured);
+            sd::CurvePosition xy;
+            assert(pos.ok && pc.position(offline,leg,uint32_t(pos.chain*100),xy)==sd::PathStatus::Ok);
+            sd::ReceiverEpoch late{int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),
+                branch.anchor.fix.utc+80,measured,pos.speed*3.6f,3,true,0,true};
+            auto key=branch.trip.selected;
+            auto evidence=branch.trip.joint.find(key)->logGain();
+            passage.observe(late);
+            auto state=branch.trip.joint.find(key);
+            assert(state && state->reports==71 && state->logGain()!=evidence && branch.anchor.at==origin);
+            assert(branch.trip.joint.at==now && state->lastRf==now);
+            auto revised=state->logGain();
+            passage.observe(late);passage.condition(rf,now);
+            assert(state->reports==71 && state->logGain()==revised && mounts==starts);
         }
     }
     printf("Inferred: %s %s -> %s, %.1f km, %zu corridor checks, +5 min, zero further reads\n",

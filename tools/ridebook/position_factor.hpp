@@ -129,6 +129,13 @@ struct PositionFactor {
         for(int i=0;i<2;++i)if(!seen[i])std::fill_n(score.phase[i],MotionLaw::Cells,1.f);
         return std::isfinite(evidence) && evidence>0;
     }
+    // Moment approximation for a delayed report. Mix the measured
+    // trajectory law with the current one. This keeps the integrated
+    // likelihood for route choice while allowing later motion to vary.
+    void retain(float correlation){
+        for(auto& row:score.phase)for(auto& x:row)
+            x=correlation*x+(1-correlation)*marginal;
+    }
     float apply(RideSession& trip,uint32_t fix,uint32_t at)const{
         auto& joint=trip.joint;
         if(joint.fix!=fix)joint.n=0;
