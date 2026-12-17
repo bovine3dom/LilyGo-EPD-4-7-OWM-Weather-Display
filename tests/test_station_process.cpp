@@ -154,15 +154,32 @@ void test(int dir){
     assert(point.valid() && point.estimate.positionSpread==read(2400).positionSpread);
     auto future=model.ahead(tt,ride,{},tick+2400000,25000);
     assert(future.ok && future.chain==read(2425).point.chain);
-    // Even an exact report between stations describes the past once
-    // time passes. Repeated reads at one tick never add observations.
+    // Even an exact departure time leaves the actual running pace
+    // uncertain. A late report and a report at departure give the same
+    // distribution when every trajectory is still between those stops.
     for(auto r:{Relation::Previous,Relation::Next}){
         auto mid=pin(zero+600,r,{0,0,1,.5f});RailFusion filter;
         auto initial=filter.query(tt,mid,{},tick);
-        assert(initial.valid() && initial.estimate.positionSpread<.1f);
+        assert(initial.valid() && initial.estimate.positionSpread>500);
+        MotionNoise tune;tune.fraction=0;
+        RailFusion exact(tune);assert(exact.at(tt,mid,{},tick).positionSpread<.1f);
+        tune.fraction=.09f;RailFusion reduced(tune);
+        auto narrower=reduced.at(tt,mid,{},tick).positionSpread;
+        assert(narrower>0 && narrower<initial.estimate.positionSpread);
+        auto start=pin(zero,Relation::Here,mid.hint.delay);
+        RailFusion fromStart;
+        assert(initial.estimate.positionSpread==fromStart.at(tt,start,{},tick+600000).positionSpread);
+        auto onTime=pin(zero+600,r,DelayBand::choose(0));
+        RailFusion ordinary;
+        auto atReport=ordinary.at(tt,onTime,{},tick);
+        assert(atReport.positionSpread==point.estimate.positionSpread && !atReport.precise());
+        // The zero-delay atom controls departure time, never an exact
+        // position halfway through the run.
+        auto now=ordinary.query(tt,onTime,{},tick);
+        assert(now.valid() && now.density->atom(atReport.point.chain)<.01f);
         auto later=filter.query(tt,mid,{},tick+600000);
         auto width=later.estimate.positionSpread;
-        assert(later.valid() && width>500);
+        assert(later.valid() && width>initial.estimate.positionSpread);
         assert(filter.at(tt,mid,{},tick+600000).positionSpread==width);
         // A fresh actual position supersedes the moving forecast but
         // does not change train identity or pretend a stop was seen.
@@ -172,6 +189,18 @@ void test(int dir){
         auto fresh=filter.query(tt,mid,fix,fix.at);
         assert(fresh.valid() && fresh.estimate.positionSpread<7 && !fresh.estimate.scheduleOnly);
         assert(sameRun(mid.selected,key) && !mid.events.n && !mid.meter.visit_count);
+
+        // A rider reported A as previous or B as next just before B.
+        // Opening the picker takes time. Bound the report at its original
+        // instant, then let paths depart B normally.
+        auto near=pin(zero+3570,r,DelayBand::choose(0));
+        near.hint.utcMs+=30000;near.hint.at+=30000;
+        RailFusion arrival;
+        auto bracket=arrival.query(tt,near,{},tick);
+        assert(bracket.valid() && bracket.estimate.positionSpread>0);
+        for(float x:bracket.density->paths[0].x)assert((x-a)*dir<100000);
+        auto beyond=arrival.query(tt,near,{},tick+450000);
+        assert(beyond.valid() && (beyond.estimate.point.chain-a)*dir>100000);
     }
 }
 }

@@ -77,7 +77,18 @@ The initial timetable prior has half its probability on each side of the on-time
 
 The [joint replay](../tests/test_flash_skyline.cpp) checks a terrain observation followed by a simulated tunnel passage. Freeze the same 24 cells at the observation time. For each cell, multiply its terrain-only mass by its tunnel-only mass. Divide by the initial mass to count the prior once. Normalize the products. The largest absolute difference from the live cells was below 0.000001 for the partial and complete passage. Repeated queries kept the same median. The test also checks the reverse direction of travel.
 
-A rider selection fixes the service. **Here**, **Previous** and **Next** also give a position observation at a specific time. Each possible departure keeps its original delay. Start its running clock at the later of the observation and the departure. Use the same speed process as for a measured fix. In timetable seconds, the nominal running rate is one. The initial setting uses 18% speed scatter and a 45-second correlation time.
+A rider selection fixes the service. **Here** puts the rider at the platform at the report time.
+Start each running clock at the later of that time and the possible departure.
+**Previous** and **Next** identify the same interval between passenger calls.
+For these reports, accumulate running uncertainty from each possible departure.
+Even a departure exactly on time leaves the running speed uncertain.
+
+At the report time, find the fastest trajectory still short of the next passenger call.
+Rescale the ordered cell ranks to the compatible part of the prior.
+Keep this conditioning fixed as time advances. A rider can finish choosing the service after the train reaches the next stop.
+Later reception reports update the same cells. A measured fix can narrow the position again.
+The nominal running rate is one timetable second per second.
+The initial setting uses 18% speed scatter and a 45-second correlation time.
 
 The filter uses one ordered set of cells for release time and running pace. Let `C` be the covariance of cell coordinate and negative release delay. Let `V` be the added variance from the motion process. The rate adjustment adds `z × (sqrt(C² + V) − C)` seconds of progress at cell coordinate `z`. This approximation matches the variance increase for a common running interval. The running profile applies the speed limits and station waits. The [station replay](../tests/test_station_process.cpp) checks both directions, timer wrap, a fresh fix and the wait before a scheduled departure.
 

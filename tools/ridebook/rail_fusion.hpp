@@ -89,7 +89,7 @@ class RailFusion {
         const MeetService* meets=nullptr;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
-        float releaseCov=0,overrun=0,stopMass=1,holdScale=1,holdShape=2;
+        float releaseCov=0,throughRank=1,overrun=0,stopMass=1,holdScale=1,holdShape=2;
         float conflict=0,physicalLimit=INFINITY,drift=DelayState::Drift;
         LegSpeed alternative{0,0,0};
         float spread(const TunnelAnchor& a,uint32_t age)const{
@@ -187,6 +187,30 @@ class RailFusion {
                 float p=MotionLaw::normal(i),r=MotionLaw::normal(i+1);
                 float x=d.centre-d.quantile(1-p),y=d.centre-d.quantile(1-r);
                 m.releaseCov+=(r-p)*((2*a+b)*x+(a+2*b)*y)/6;
+            }
+            // A Previous/Next report brackets progress at the time the
+            // rider made it. Condition the prior once, before applying RF
+            // or projecting future frames, so fast paths cannot pass that
+            // call before the report. Timing points can lie inside the leg.
+            auto h=ride.hint;
+            if(d.valid() && h.relation!=Relation::Here && h.board<h.end && h.end<q.n){
+                unsigned next=h.board+1;
+                while(next<h.end && (q.flags(next)&2))++next;
+                if(h.observed)h.utcMs=int64_t(h.observed)*1000;
+                h.at=0;
+                Motion move(m,a,0,noise);
+                auto within=[&](float z){
+                    auto f=trajectory(q,m,h,a,0,false,z,move);
+                    return f.ok && (f.chain-q.stop(next).chain)*q.direction()<0;
+                };
+                float lo=MotionLaw::z(0),hi=MotionLaw::z(MotionLaw::Cells);
+                if(!within(hi) && within(lo)){
+                    for(int i=0;i<14;++i){
+                        float mid=(lo+hi)*.5f;
+                        if(within(mid))lo=mid;else hi=mid;
+                    }
+                    m.throughRank=MotionLaw::percentile(lo);
+                }
             }
             return m;
         }
@@ -317,14 +341,16 @@ class RailFusion {
             float ratio=hypotf(1,x)+fabsf(x);
             return x<0?1/ratio:ratio;
         }
-        // In timetable seconds the cruise speed is one. Start the same
-        // motion process at the later of observation and release. A rider
-        // waiting for a future train incurs no running error on the platform.
+        // In timetable seconds the cruise speed is one. A platform report
+        // anchors the position. Between calls only the release clock is
+        // known: include running error accumulated BEFORE the report.
         float runningRate(const StationHint& h,const RunPlan& q,uint32_t now,float z,float cov)const{
             if(!fraction || !z || h.board>=q.n)return 1;
             auto utc=h.clock(now);
             float run=(utc-1000*(q.dep(h.board)+h.lag))*.001f;
-            float age=std::min(run,(utc-(h.observed?int64_t(h.observed)*1000:h.utcMs))*.001f);
+            float age=run;
+            if(h.relation==Relation::Here)
+                age=std::min(run,(utc-(h.observed?int64_t(h.observed)*1000:h.utcMs))*.001f);
             if(!(age>0))return 1;
             float variance=RailCovariance{0,0,0}.after(age,fraction,tau).xx;
             // Var(-delay + z*b) = Var(delay) + 2*cov*b + b².
@@ -341,6 +367,7 @@ class RailFusion {
         if(m.meets)meet={m.meets->exposure,MotionLaw::percentile(z),0,m.meets->timing};
         if(!a.fix.utc){
             auto h=hint;
+            if(m.throughRank<1)z=MotionLaw{}.quantile(m.throughRank*MotionLaw::percentile(z));
             if(h.delay.valid())h.lag=h.delay.quantile(1-MotionLaw::percentile(z));
             else h.lag+=int(lroundf(SchedulePrior::quantile(1-MotionLaw::percentile(z))));
             // An early running path gains time on the way. A negative
