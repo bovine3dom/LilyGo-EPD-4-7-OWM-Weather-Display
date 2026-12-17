@@ -229,16 +229,23 @@ The output contains precise locations and times. Keep the binary capture and CSV
 
 ### Read named SD sessions over USB
 
-Use the [RAM reader](../tools/gnss_wire/ride_probe.c) with the H752-01, its powered SDHC card and the live field app. The host tests cover a fragmented file, directory checks, a damaged record and interrupted reads. The hardware test is pending. The reader resets the badge. Schedule the read between trips. Save the pending batch first. The reader needs the card supply on during boot.
+The [RAM reader](../tools/gnss_wire/ride_probe.c) copies selected ride logs from the H752-01 over USB. The reader runs in RAM. The field app stays in flash. The badge restarts after the copy.
 
-Build the reader with one or two eight-digit session IDs from `SDRIDE folder`. The reader expects each ID to match the boot in its records. It reads up to four 1 MiB segments per session. Use a card reader for longer sessions or a recovery folder.
+1. Between trips, select **Reset trip → Save and reset** to keep the open trip summary.
+2. Keep the SDHC card in the badge. Keep the badge awake and connected to USB. The card needs power during the restart.
+3. Send `l` over USB to save the pending batch. Check `SDRIDE` for `pending=0`, `failures=0` and `result=verified`.
+4. Copy the eight hexadecimal digits from `SDRIDE folder` before the restart. Each record must have the same boot ID as its folder.
+
+Build the reader with one or two session IDs. It reads up to four 1 MiB segments per session. For large sessions, read one session at a time. Use a card reader for longer sessions or a recovery folder.
 
 ```sh
 sogotf --wait --cpu shared --threads 1 --approx-execution-time 4 -- \
-  sh tools/gnss_wire/build.sh "$OUT" ride 8f996af5 1851eb31
+  sh tools/gnss_wire/build.sh "$OUT" ride 8f996af5
 ```
 
-With the rider's approval, run `python3 tools/gnss_wire/stage.py --run-ram "$OUT/probe.bin"`. The laptop checks the partition map and saves the 64 KiB panic partition to `private.core`. The RAM reader then sends the selected files over USB. The laptop checks every 80-byte record against its boot ID and CRC before saving each segment. Use the private session folder as the input to the local summary. Check the serial logger and live app after the read.
+With the rider's approval, run `python3 tools/gnss_wire/stage.py --run-ram "$OUT/probe.bin"`. The laptop checks the partition map and saves the 64 KiB panic partition to `private.core`. The RAM reader then sends the selected files over USB. The laptop checks every 80-byte record against its boot ID and CRC before saving each segment. Check `summary.json` in the laptop operation directory. Use the private session folder as the input to the local summary. Check the serial logger and live app after the read.
+
+The 17 December 2026 hardware test took 74 seconds, including the restart. The reader copied four segments with 50,219 records. All records passed the identity and CRC checks. The field app resumed recording in a new folder.
 
 ### Check a private export on the laptop
 
