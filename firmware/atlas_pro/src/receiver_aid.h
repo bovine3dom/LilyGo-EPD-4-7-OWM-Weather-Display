@@ -8,12 +8,12 @@ namespace badge {
 // epochs after each correction. An AID-INI acknowledgement only confirms
 // receipt. The independent calendar must agree before a receiver restart.
 struct ReceiverTime {
-    enum Action { None, Seed, Hot, Cold, Verified, Failed };
+    enum Action { None, Seed, Hot, Verified, Failed };
     struct Budget {
         uint32_t last=0;
         bool used=false;
         bool take(uint32_t now){
-            if(used && now-last<3600000)return false;
+            if(used && now-last<120000)return false;
             last=now;used=true;return true;
         }
     };
@@ -49,12 +49,12 @@ struct ReceiverTime {
         bad=coherent?bad+1:1;
         if(bad<3 || (stage && now-changed<6000))return None;
         bad=0;changed=now;
-        if(stage==3 || !trusted()){done=true;return Failed;}
-        if(!stage){stage=1;return Seed;}
-        if(stage==1 && !budget.take(now)){done=true;return Failed;}
-        waiting=true;
-        if(stage==1 && !alreadyHot){stage=2;return Hot;}
-        stage=3;return Cold;
+        // One hot restart per search preserves broadcast orbits. A later
+        // supply cycle can have a new clock error after another long nap.
+        if(stage==2 || !trusted()){done=true;return Failed;}
+        if(!stage){stage=alreadyHot?2:1;return Seed;}
+        if(!budget.take(now)){done=true;return Failed;}
+        waiting=true;stage=2;return Hot;
     }
 };
 

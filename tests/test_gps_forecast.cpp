@@ -28,23 +28,28 @@ static void backupClock(){
     assert(read(6000)==W::None && read(7000)==W::Seed && w.skew==19910000);
     assert(read(8000,-500)==W::Verified && !budget.used);
     w={};
-    for(int t=0;t<20000;t+=1000)assert(read(t,-66490000,false,false)!=(W::Seed));
+    for(int t=0;t<20000;t+=1000)assert(read(t,-66490000,false,false)!=W::Seed);
     assert(w.done && !budget.used);
     w={};
     assert(read(0)==W::None && read(1000)==W::None && read(2000)==W::Seed);
     assert(read(3000,0,true)==W::None && w.done && !budget.used);
     w={};
     for(int t=0;t<=30000;t+=1000){
-        auto expected=t==2000 || t==10000 || t==18000?W::Seed:t==8000?W::Hot:
-                      t==16000?W::Cold:t==24000?W::Failed:W::None;
+        auto expected=t==2000 || t==10000?W::Seed:t==8000?W::Hot:t==16000?W::Failed:W::None;
         assert(read(t)==expected);
     }
     assert(w.done && budget.used);
     w={};
     for(int t=40000;t<=50000;t+=1000){
-        auto a=read(t);assert(a!=W::Hot && a!=W::Cold);
+        assert(read(t)!=W::Hot);
     }
-    assert(w.done && budget.take(3700000));
+    assert(w.done && budget.take(160000));
+    // Endurance can start a hot search itself. Seed it at most once.
+    w={};
+    for(uint32_t t=1000;t<=10000;t+=1000){
+        auto a=w.check(budget,t,midnight+t,t,t+180000,false,true,true,[]{return true;});
+        assert(a==(t==3000?W::Seed:t==9000?W::Failed:W::None));
+    }
 }
 
 static void exercise(const ForecastPage& p){

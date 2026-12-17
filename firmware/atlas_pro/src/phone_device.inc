@@ -159,16 +159,16 @@ static void aidReceiver(uint32_t now){
                 return rtc::configured && rtc::read(p) && p.utc() && std::llabs(p.utc()-utcMs/1000)<=3;
             });
         if(action!=Watch::None){
-            Serial.printf("RXTIME stage=%u skew_ms=%ld action=%s init_ack=%u\n",clock.stage,long(clock.skew),
-                action==Watch::Seed?"seed":action==Watch::Hot?"hot":action==Watch::Cold?"cold":
+            Serial.printf("RXTIME stage=%u tod_diff_ms=%ld action=%s init_ack=%u\n",clock.stage,long(clock.skew),
+                action==Watch::Seed?"seed":action==Watch::Hot?"hot":
                 action==Watch::Verified?"verified":"failed",rxProbe.assistance.init);
             if(action==Watch::Seed){
                 uint8_t ini[66];badge::ReceiverAid::initial(ini,utcMs,h);Serial1.write(ini,sizeof ini);return;
             }
-            if(action==Watch::Hot || action==Watch::Cold){
+            if(action==Watch::Hot){
                 // Restart the receiver alone. Keep the UART settings and the
                 // journey. Reissue the cached forecast after the new epoch.
-                Serial1.print(action==Watch::Hot?"$PCAS10,0*1C\r\n":"$PCAS10,2*1E\r\n");
+                Serial1.print("$PCAS10,0*1C\r\n");
                 Serial1.flush(true);baudAt=now;rxLink.changed();rxWindow.reset(rxCounts());
                 receiverAid.slot=receiverAid.issued=receiverAid.next=0;
                 return;
