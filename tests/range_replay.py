@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Make blinded range trials from one continuous Sidecar recording."""
+import base64
 from bisect import bisect_left
 from math import isfinite
 import struct
@@ -27,6 +28,15 @@ def trials(seeds, targets, phone_times):
             yield (' '.join(map(str, (*seeds[t], u, *targets[u], int(quiet)))) + '\n').encode()
 
 
+def forecast(r):
+    """Zero-length signal frame followed by one archived forecast page."""
+    data = base64.b64decode(r['forecastCasic'], validate=True)
+    if not 1 <= r['records'] <= 32 or len(data) != 82 * r['records']:
+        raise ValueError('Incomplete GPS forecast')
+    return struct.pack('<IBIIB', r['bootNs'] // 1000000 & 0xffffffff, 0,
+                       r['issuedUtc'], r['forecastUtc'], r['records']) + data
+
+
 def experiment(path, start, end, wire, rides):
     lo, hi = instant(start), instant(end)
     if lo >= hi:
@@ -50,6 +60,10 @@ def experiment(path, start, end, wire, rides):
                     bins.add(t // 30000)
                     seeds[t] = (t, round(r['lat']*1e5), round(r['lon']*1e5),
                                 round(speed*100)*.036, radius, round(angle/2)*2)
+            elif r['type'] == 'assistReply' and 'forecastCasic' in r and r['wallMs'] < hi:
+                # A page received before boarding can still cover this ride.
+                # Preserve receipt order, including callbacks in the same second.
+                ticks.append(forecast(r))
             elif r['type'] == 'nav' and lo <= r['wallMs'] < hi and unpack(r):
                 inputs.append('nav {sv} {subId} {status} {data}'.format(**r))
                 ticks.extend([r['bootNs'] // 1000000] * 3)
@@ -75,6 +89,9 @@ def experiment(path, start, end, wire, rides):
     pos = 0
     with wire.open('wb') as out:
         for tick in ticks:
+            if isinstance(tick, bytes):
+                out.write(tick)
+                continue
             length = raw[pos] + 1
             out.write(struct.pack('<I', tick & 0xffffffff))
             out.write(raw[pos:pos+length])

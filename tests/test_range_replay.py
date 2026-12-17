@@ -1,15 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import base64
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from range_replay import experiment, trials
+from range_replay import experiment, forecast, trials
 from test_phone_gnss import block, slot
 from utc_windows import instant
 
 
 class RangeReplay(unittest.TestCase):
+    def test_forecast_at_receipt(self):
+        page = dict(type='assistReply', issuedUtc=1797396882, forecastUtc=1797501000,
+                    records=1, forecastCasic=base64.b64encode(bytes(82)).decode(),
+                    wallMs=1797501000500, bootNs=1234567890)
+        with tempfile.TemporaryDirectory() as work:
+            phone, wire = (Path(work) / p for p in ('phone.gz', 'signals'))
+            phone.write_bytes(block(page, dict(page, wallMs=1797511000000)))
+            with patch('range_replay.encoder'), patch('range_replay.subprocess.run') as run:
+                run.return_value.stdout = b''
+                experiment(phone, '2026-12-17T10:00:00Z', '2026-12-17T10:10:00Z', wire, [])
+            self.assertEqual(wire.read_bytes(),
+                             struct.pack('<IBIIB', 1234, 0, 1797396882, 1797501000, 1) + bytes(82))
+            with self.assertRaises(ValueError):
+                forecast(dict(page, records=2))
+
     def test_blind_window(self):
         seeds = {0: (0,), 30000: (30000,), 60000: (60000,)}
         targets = {149999: (1,), 150000: (2,), 209999: (3,), 240000: (4,)}

@@ -285,8 +285,10 @@ After 120 seconds it gives the model one of four inputs:
 4. Use all eligible epochs for 15 seconds. The usual range model reduces the weight of correlated epochs.
 
 The replay uses the Sidecar packet encoder, badge decoder and onboard range calculation.
-It uses only broadcast orbits received in the selected interval up to each raw callback.
-The continuous receiver can collect more broadcasts than Assist. The daily forecast gives Assist another source of orbits.
+It uses the broadcast orbits received in the selected interval up to each raw callback.
+It also reads the CASIC forecast pages in the recorded Assist replies, including a valid page from before boarding.
+A page becomes available at its reply. A valid broadcast orbit takes priority for that satellite.
+The continuous receiver can collect more broadcasts than Assist. The replay measures the value of the available signals.
 Use the [link counters](#measure-an-assist-search) to measure delivery during real requests.
 
 Score each distribution against the first available reference from 150 to less than 180 seconds after the start.

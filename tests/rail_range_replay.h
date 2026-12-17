@@ -21,6 +21,21 @@ static std::vector<Epoch> decode(const char* path){
         phone::SignalFrame f{};uint8_t header[5];
         assert(in.read(reinterpret_cast<char*>(header),5));
         f.at=phone::u32(header);unsigned n=header[4];
+        if(!n){
+            // The archive stores a full page. Use the same checksum, week,
+            // validity and publication rules as ForecastInbox.
+            uint8_t meta[9];assert(in.read(reinterpret_cast<char*>(meta),sizeof meta));
+            ridebook::pixel::ForecastPage page;page.start=phone::u32(meta);
+            auto utc=phone::u32(meta+4);
+            for(unsigned i=0;i<meta[8];++i){
+                ridebook::pixel::PredictedGps record;
+                assert(in.read(reinterpret_cast<char*>(record.bytes),sizeof record.bytes));
+                assert(page.add(record,utc));
+            }
+            assert(page.intact());
+            if(page.newerThan(stream.nav.forecast))stream.nav.forecast=page;
+            continue;
+        }
         assert(n<=sizeof f.bytes && in.read(reinterpret_cast<char*>(f.bytes),n));
         assert(phone::SignalFrame::valid(request,f.bytes,n));
         if(stream.take(f)!=phone::SignalStream::Codes)continue;
@@ -121,7 +136,9 @@ static int compare(const char* label,const char* wire){
             if(noFix)quiet[arm].add(results[arm],results[Baseline]);
         }
     }
-    printf("Local broadcasts: %zu epochs with orbits, %u moving seeds with a later reference, %u bursts, "
+    auto predicted=std::count_if(epochs.begin(),epochs.end(),[](auto& e){return e.all.predictions>0;});
+    printf("Forecast used for at least one satellite in %zu epochs\n",size_t(predicted));
+    printf("Available orbits: %zu epochs with orbits, %u moving seeds with a later reference, %u bursts, "
            "%u train matches, %u paired trials, %u burst epochs\n",
            epochs.size(),directed,burst,found,scores[Baseline].n,groups);
     auto report=[](Summary* s){
