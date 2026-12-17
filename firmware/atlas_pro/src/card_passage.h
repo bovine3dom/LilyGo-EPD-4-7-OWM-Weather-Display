@@ -492,10 +492,11 @@ public:
         if(page.n<2 || page.skipped || page.status!=sd::Status::Ok)return false;
         // Compare each row with its own resident window. A change in the
         // proposal order must preserve radio evidence, measured fixes and odds.
+        unsigned second=page.secondWindow();
         unsigned first=distinct && covers(page.trains[0],1)?1:0;
-        if(distinct && covers(page.trains[0],first) && covers(page.trains[1],first^1)){
+        if(distinct && covers(page.trains[0],first) && covers(page.trains[second],first^1)){
             services[first].train=page.trains[0];
-            services[first^1].train=page.trains[1];
+            services[first^1].train=page.trains[second];
             omitted=page.total>2;
             for(auto& branch:paths)for(unsigned j=0;j+1<branch.tt.stations;++j)
                 omitted|=branch.legs[j].paired();
@@ -503,9 +504,13 @@ public:
         }
         clear();omitted=page.total>2;
         if(!opened && !search.begin(files))return false;
-        for(unsigned i=0;i<2;++i){
-            if(count && ridebook::sameRun(page.trains[i].key(),services[0].train.key())){omitted=true;continue;}
-            if(load(files,search,page.trains[i],count,false,false))++count;
+        // Keep the original runner-up as fallback if either preferred
+        // service lacks route geometry on this card.
+        unsigned rows[]={0,second,1};
+        for(unsigned j=0;j<(second==1?2u:3u) && count<2;++j){
+            const auto& t=page.trains[rows[j]];
+            if(count && ridebook::sameRun(t.key(),services[0].train.key())){omitted=true;continue;}
+            if(load(files,search,t,count,false,false))++count;
             else omitted=true;
         }
         distinct=count==2;

@@ -1489,6 +1489,39 @@ static void boardingWithoutFix(){
     board("luzern","brienz",stamp(14,4,12),"LIX 2930");
     journey.reset();
 }
+// A synthetic southbound fix outside Clapham Junction. Two publishers
+// give different arrival times for one departure. Keep their row numbers
+// and weights while allocating the route windows to different services.
+static void sharedDeparture(){
+    if(feed.parisMinute!=december.parisMinute)return;
+    journey.reset();
+    float course=195*.017453293f;
+    sd::ReceiverEpoch fix{5146000,-17300,stamp(15,8,17)+15,60000,85,40,true,0,false,sinf(course),cosf(course)};
+    journey.add(fix);
+    atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
+    auto& p=journey.page;auto& paths=journey.passage;
+    assert(p.n>=3 && p.total>=p.n && p.secondWindow()==2);
+    auto& a=p.trains[0];auto& b=p.trains[1];auto& c=p.trains[2];
+    assert(a.source!=b.source && !strcmp(a.label,b.label) && strcmp(a.label,c.label));
+    assert(a.next.utc!=b.next.utc && a.departure==b.departure);
+    assert(paths.competing() && paths.incomplete() && ridebook::sameRun(paths.branch(0).trip.selected,a.key()));
+    assert(ridebook::sameRun(paths.branch(1).trip.selected,c.key()));
+    auto pair=p;pair.n=2;assert(pair.secondWindow()==1);
+    pair.n=3;pair.trains[1].departure+=60;assert(pair.secondWindow()==1);
+    auto rev=paths.revision();auto reads=mounts;
+    assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,p,false));
+    pair=p;std::swap(pair.trains[1],pair.trains[2]);
+    assert(pair.secondWindow()==1 && !paths.prepareCandidates(atlas.rideFiles(),lookup,pair,false));
+    assert(paths.revision()==rev && mounts==reads);
+    // The alternate publication can still be selected and must be
+    // exclusive, even when it came from a different table.
+    auto other=b.key();
+    assert(journey.select(CardJourney::FirstTrain+1,fix.ms+1000));
+    atlas.beginFrame();journey.tick(fix.ms+1500,atlas.rideFiles());end();
+    assert(journey.manual && journey.page.total==1 && paths.ready() && !paths.competing());
+    assert(ridebook::sameRun(paths.active().trip.selected,other));
+    journey.reset();
+}
 static void live(const std::string& assets){
     auto tree=data(assets+"/zones_flash.bin");std::vector<uint8_t> scratch(WorldZones::Scratch);
     assert(zones.begin(tree.data(),tree.size(),scratch.data(),[](uint8_t* d,size_t n,const uint8_t* b,size_t len){
@@ -1498,7 +1531,7 @@ static void live(const std::string& assets){
     binding::replayRide(assets);
     binding::singlePhoneFix();
     binding::exercise();
-    journey.bind(atlas.timetableId());uint32_t t=5000;
+    journey.bind(atlas.timetableId());sharedDeparture();uint32_t t=5000;
     auto sample=[&](int lat,int lon,int64_t utc,float v){
         journey.add({lat,lon,utc,t,v,8});atlas.beginFrame();auto update=journey.tick(t,atlas.rideFiles());end();t+=1000;return update;};
     auto stop=[&](int lat,int lon,int64_t utc,bool approach){

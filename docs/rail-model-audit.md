@@ -163,10 +163,42 @@ The clock then adds its drift and event variance.
 
 Commit the new weights on a successful first page. Paging preserves them.
 A trip reset or a new timetable edition clears them.
-The first two services can supply the two resident paths. The first search score supplies their initial odds.
+The two route windows use the best available service and a competitor. Their search scores supply the initial odds.
+For a moving search, prefer a different public departure in the second window.
+Two publishers can agree on the service, endpoints, times at the endpoints, call count, sequence,
+current and next station and current departure. Their arrival times can still differ.
+In this case, look for a different departure on the first page. Keep the second publication as a fallback.
+This allocation uses only the rows already in memory. Keep each key and score in the search and picker.
+The position distribution stays partial when other candidates remain.
 Each path then uses the original observations to calculate position.
 If the two services change order, the badge retains the evidence on each path while both windows cover the calls.
 A manual selection fixes the service. Only a measured visit adds to the dwell log.
+
+### Check a moving marker with missing speed
+
+Near Wimbledon on 17 December, the badge retained 256 keys.
+The forecast at 15:11:06 UTC held keys 67398809 and 987005. Both describe SW783900.
+A replay with the same card and first moving fix returned these keys in the first two places.
+The two records have the same 24 station names in order. At Earlsfield the arrival times differ by 30 seconds.
+With the new allocation the windows held SW783900 and SN523900. The first train stayed the same.
+The first Portsmouth Harbour service via Woking ranked seventh.
+
+At 15:11:01 the continuous phone recording put the rider within 30 m of Wimbledon at about 120 km/h.
+The phone reported 69 m accuracy. The badge's latest position observation was 163 seconds old.
+The badge projected a stopping train at about 53 km/h, 2.45 km from Wimbledon.
+The previous footer hid speed on every partial distribution.
+
+[MapEstimate](../firmware/atlas_pro/src/rail_display.h) can now show the displayed train's estimated speed,
+rounded to 5 km/h, while the shortlist is incomplete. Keep the uncertainty dot and the uncertain speed flag.
+The estimate describes the current train hypothesis. Use the independent phone trace to check that hypothesis.
+
+The [SD test](../tests/test_europe_badge.cpp) starts near Clapham Junction with one synthetic position.
+Check two distinct services, a refresh without card reads and a manual selection of the other publication.
+The two windows still cover only part of the list.
+
+Proposed test: compare the receiver speed with each service's speed and stopping pattern before allocating the windows.
+Account for the same speed in the direction model and the subsequent position update.
+Use held-out runs to measure the effect on service recall.
 
 ### Check the list against a delayed train
 

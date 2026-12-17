@@ -43,6 +43,26 @@ struct TrainPage {
     unsigned n=0,total=0,skipped=0,table=0;
     sd::Status status=sd::Status::NoStation;
     bool more()const{return n+skipped<total;}
+
+    // Allocate the two route windows, without merging feed keys or
+    // changing the picker or search weights. Two feeds can publish
+    // different arrival times for the same public departure.
+    unsigned secondWindow()const{
+        if(n<3 || !trains[0].moving)return 1;
+        const auto& a=trains[0];
+        if(!a.label[0] || !a.departure || !a.next.utc)return 1;
+        for(unsigned j=1;j<n;++j){
+            const auto& b=trains[j];
+            bool shared=b.moving && b.source!=a.source && b.run.count==a.run.count &&
+                b.match.at.seq==a.match.at.seq && b.departure==a.departure &&
+                b.from.utc==a.from.utc && b.to.utc==a.to.utc &&
+                !strcmp(b.label,a.label) && !strcmp(b.from.name,a.from.name) &&
+                !strcmp(b.to.name,a.to.name) && !strcmp(b.here.name,a.here.name) &&
+                !strcmp(b.next.name,a.next.name);
+            if(!shared)return j;
+        }
+        return 1;
+    }
 };
 
 // One search workspace, independent of the number of trains on the card. Allocate it in PSRAM.
