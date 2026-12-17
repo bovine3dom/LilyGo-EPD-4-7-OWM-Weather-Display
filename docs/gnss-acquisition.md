@@ -184,6 +184,27 @@ The hot test sent `PCAS10,0` about 150 ms after power returned.
 
 Use the [Endurance report](endurance.md#acquisition-naps) to check longer interruptions and battery use.
 
+### Check the L76K clock after sleep
+
+The badge calendar and the L76K have separate clocks. On 17 December 2026 the receiver clock
+lost several hours across supply interruptions. All 569 recorded NAV-SOL reports on that journey
+showed zero satellites in use. The badge calendar agreed with the phone.
+
+Compare the receiver GPS week and time of week in NAV-SOL with UTC from the badge calendar.
+For this recording, add 315964800 seconds to GPS time and subtract 18 leap seconds.
+The USB logger measured an error of −66,489 seconds after an ESP restart.
+The receiver acknowledged AID-INI and kept the old time. After a hot restart and a second
+AID-INI, NAV-SOL agreed with UTC to about 1.2 seconds. Check position acquisition separately.
+
+The [receiver monitor](../firmware/atlas_pro/src/receiver_aid.h) also works during a search
+without orbit forecasts. It checks three successive GGA reports with zero satellites in use.
+For an error of at least two minutes, it checks the system time against the configured PCF calendar.
+It sends a time hint. If the error persists, it can send one hot restart and repeat the hint.
+A hot restart keeps the stored orbits and receiver configuration. The monitor checks the new GGA time.
+
+Use `RXTIME` to see the action and the time difference. GGA gives only the time of day.
+The difference wraps at 12 hours. Use NAV-SOL for the full date and the signed error.
+
 ## Hardware and independent results
 
 - [LilyGO pin map](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/docs/pinmap.md) and [H752-01 schematic, page 2](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO/blob/H752-01/hardware/T5%20E-paper%20S3%20Pro%20V1.0%2024-12-24.pdf): GPS and LoRa share the switched supply. The UART uses GPIO 43 and 44. This unit speaks CASIC at 9,600 bit/s and reports URANUS5 V5.3.0.0. This identifies the L76K family among the two board options. Check the antenna orientation and backup supply on the actual module.
