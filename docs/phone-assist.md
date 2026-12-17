@@ -10,6 +10,51 @@ Android can stop the service. Check the notification after a restart or an updat
 The [Android service time limits](https://developer.android.com/develop/background-work/services/fgs/timeout)
 apply to other service types. Assist uses [location and connected device](https://developer.android.com/develop/background-work/services/fgs/service-types).
 
+## Automatic searches in version 1.12
+
+For daily use, start **Assist** alone. Each position request checks the Android GPS cache.
+The GPS listeners run only during a search. The phone releases them at the end of the search.
+The badge can start Bluetooth 6 to 10 seconds before a predicted tunnel exit.
+It uses the exit in the direction of travel, the estimated speed and the position spread.
+Good reception on the badge can also permit a request in a mapped tunnel.
+
+The phone reserves time before it starts GPS. On a normal stop it charges the elapsed milliseconds, with a minimum of one second per start.
+It keeps the charge for one hour after the end of the charged interval.
+The phone keeps each reservation through an app restart on the same phone boot.
+An update converts each active block from the previous version to a 15-second charge.
+
+Automatic searches normally get 15 seconds. The phone allows for later searches before the next charge expires.
+A fast fix or a skipped search can leave up to ten extra seconds.
+At 15 seconds, the phone checks for a recent lock on at least two GPS L1 C/A signals.
+The latest count must equal the highest count in the search.
+If the phone still needs two usable transmit times, it can use the extra seconds.
+A position with a reported radius of 25 m or less ends the search immediately.
+The badge and phone negotiate this feature with duration 25 and raw profile 23 or 24.
+An earlier version on either device keeps the 15-second automatic limit.
+
+The [outbox](../android/rail-sidecar/src/org/railbadge/sidecar/SignalOutbox.java) keeps up to 32 unacknowledged observations in RAM during Assist.
+It keeps positions and groups of two or more simultaneous GPS codes. Sky surveys and broadcast fragments use the live link only.
+A later automatic search uses spare Bluetooth capacity after current measurements and the forecast.
+Each search can retry up to eight groups within 33 writes. A retry sends a complete group with a new request ID.
+The original UTC and elapsed age place the measurement on its trip. The badge checks the trip boundary and the measurement UTC.
+It keeps 256 applied code times across Bluetooth connections. The nearest time sets the weight for correlated measurements.
+Stopping Assist clears the phone outbox. Check `assistEnd.pending` and `assistEnd.dropped` for queue pressure.
+Use `assistReply.reservedMs`, `extendedSearch` and `assistRetry` to check a recording.
+
+### Eurostar replay, 17 December 2026
+
+A budget replay kept the 57 recorded search starts and the original early stops.
+The new rule extended one search. The total search time increased from about 681 to 691 seconds.
+The longest reduction from a scheduled 15-second window was 77 milliseconds.
+
+The search that qualified for an extension ended at about 10:07:26 UTC.
+The continuous phone recording showed a second GPS code lock about 0.7 seconds before the deadline.
+The preceding hour allowed a ten-second extension. Two pairs had usable transmit times at 10:07:30 and 10:07:31.
+A replay used the saved orbit forecast, the badge reception history and the phone packet precision.
+Against 19 later phone positions from 10:20:24 to 10:21:13 UTC, those two pairs reduced mean marker error from 3,970 m to 487 m.
+Mean energy score fell from 3,414 m to 905 m. These positions cover one short interval after one outage.
+The continuous recording kept the receiver warm. Use **Requests only** to measure acquisition with normal power management.
+
 ## Measure an Assist search
 
 Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist) in Rail Sidecar 1.9.
@@ -72,11 +117,11 @@ Use the paired badge near the phone for the first test. The clock comes from the
   to 20, 40 and then 80 minutes from the start of the attempt.
 - The phone first checks the GPS provider cache. A good fix up to five seconds old can answer a position request immediately.
   Version 1.10 also sends older cached positions as separate [historical observations](#use-a-cached-position).
-  A new GPS search needs 15% phone charge. Automatic requests get up to 15 seconds.
+  A new GPS search needs 15% phone charge. Automatic requests use the [search budget](#automatic-searches-in-version-112).
   **Request GPS fix** on the Bluetooth page gets up to 45 seconds and skips the ten-minute interval.
   At 25 m or better the phone replies immediately. With the extended link it keeps the best radius until the deadline.
   Legacy links use a 60 m maximum radius.
-  The phone reserves six 15-second blocks per rolling hour. It returns unused whole blocks after an early stop.
+  The phone allows 90 seconds of GPS per rolling hour. It returns unused time after an early stop.
 - The phone sends UTC, the time zone key and an optional position with age, accuracy, speed and bearing.
   Each exchange has a random request ID. The badge calculates measurement UTC from the phone clock and age.
   A late position updates the rail estimate. Only a new epoch advances the measured trip clock.
@@ -166,7 +211,7 @@ It replaces the previous file only after these checks. A failed transfer keeps t
 The phone uses the same public URLs for all riders. **Forget** cancels the scheduled jobs.
 
 The phone listens for [live GPS broadcasts](https://gssc.esa.int/navipedia/index.php/GPS_Navigation_Message) during ordinary searches.
-Allow up to 15 seconds per automatic search and 45 seconds per manual search.
+Allow up to 25 seconds per automatic search and 45 seconds per manual search.
 The total allowance is 90 seconds per rolling hour. Orbit collection uses this same listening time.
 **Sync clock** sends a cached forecast with the phone GPS idle.
 A cold start on an ordinary map can request one such sync.
@@ -186,7 +231,8 @@ Measured signals have priority. A partial set leaves the previous set intact.
 | `20–22` hex | A [GPS L1 C/A message](https://developer.android.com/reference/android/location/GnssNavigationMessage) in three parts. The badge checks subframe, issue, health and age. |
 | `23–24` | Measurement age, approximate UTC and one row per satellite. Each row has [transmit time](https://developer.android.com/reference/android/location/GnssMeasurement#getReceivedSvTimeNanos()), time offset, uncertainty, C/N₀, range rate and rate uncertainty. |
 | `25–26` | A sky report from all constellations. Count each satellite once. Keep an explicit empty report separate from a missing report. |
-| `27–29` | Earlier versions: provisional reply and extended collection. |
+| `27` | Retry header, 16 bytes: request ID, satellite count, 32-bit age in milliseconds, UTC seconds and milliseconds. Follow with `24` rows. |
+| `27–29` | Earlier versions: 15-byte provisional header and extended collection. |
 | `2A–2B` | Cached GPS sample. Header: UTC seconds, milliseconds, 32-bit age in ms. Body: latitude, longitude, radius, speed and bearing. |
 | `2C` | Start of the forecast week and selection time in UTC seconds, then the record count. |
 | `2D–32` | Six fragments of a CASIC GPS ephemeris for a small MTU. |
@@ -826,8 +872,8 @@ Measure how often it improves broadcast collection before using it as the defaul
    Measure discovery time, missed requests and charge on both devices.
 4. After connection, check the ride session and request number. Ask for evidence since the most recent accepted epoch.
    Give the phone the time budget and desired accuracy. Keep display work independent of GPS and Bluetooth.
-5. Return useful [cached positions](https://developer.android.com/reference/android/location/LocationManager#getLastKnownLocation(java.lang.String)) first. Use a small history of [passive observations](https://developer.android.com/reference/android/location/LocationManager#PASSIVE_PROVIDER) if the test shows a benefit. Distinguish GPS, network and fused providers. Keep earlier observations out of the measured dwell counter.
-6. If the badge still needs evidence, request GPS for up to 15 seconds. Release early on a useful observation. Apply the limit on the phone even after a disconnect. Stop the radio on the badge after a reply or timeout. Ordinary [ESP32-S3 light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html) can then resume.
+5. Return useful [cached positions](https://developer.android.com/reference/android/location/LocationManager#getLastKnownLocation(java.lang.String)) first. Keep the measurement time and source. Keep earlier observations out of the measured dwell counter.
+6. If the badge still needs evidence, use the [automatic search budget](#automatic-searches-in-version-112). Release early on a useful observation. Apply the limit on the phone even after a disconnect. Stop the radio on the badge after a reply or timeout. Ordinary [ESP32-S3 light sleep](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/sleep_modes.html) can then resume.
 7. On a miss, lengthen the retry interval. Stop automatic requests when the phone is unavailable or either device needs its battery reserve. The badge continues its normal offline estimate.
 
 Use one observation planner for all maps. The phone enforces the same battery budget across mode changes.
@@ -838,7 +884,7 @@ Use one observation planner for all maps. The phone enforces the same battery bu
 - On the [Endurance map](endurance.md), use a phone request in place of a local search when recent local reception was poor.
   Leave the badge receiver off during that request. Use the local planner alone when the phone is unavailable.
 
-If the cache is stale, allow 15 seconds for the phone.
+If the cache is stale, start with a 15-second search.
 The [indoor trial](#indoor-test-14-december-2026) found its first usable pairs after 11–14 seconds.
 Send the best available evidence once. Use the resulting position spread to schedule the next search.
 If the phone is absent, apply the local retry policy and increase the delay between Bluetooth searches.

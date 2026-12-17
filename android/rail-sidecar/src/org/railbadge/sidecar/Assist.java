@@ -294,7 +294,7 @@ public final class Assist extends Service {
     }
     private boolean book(long[] starts) {
         SharedPreferences.Editor e = prefs(this).edit().putInt("boot", boot);
-        e.putInt("charges", starts.length);
+        e.putInt("chargesMs", starts.length);
         for (int i = 0; i < starts.length; ++i) e.putLong("charge" + i, starts[i]);
         return e.commit();
     }
@@ -308,8 +308,8 @@ public final class Assist extends Service {
         boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
         if (boot < 0) return false;
         boolean same = store.getInt("boot", -1) == boot;
-        int count = same ? store.getInt("charges", -1) : 0;
-        if (count > AssistPacket.Budget.LIMIT) return false;
+        int count = same ? store.getInt("chargesMs", -1) : 0;
+        if (count > AssistPacket.Budget.MAX_ENTRIES) return false;
         long[] starts = new long[count < 0 ? 6 : count];
         for (int i = 0; i < starts.length; ++i)
             starts[i] = store.getLong((count < 0 ? "gps" : "charge") + i, -1);
@@ -423,7 +423,7 @@ public final class Assist extends Service {
             Recorder.beginBurst(request.id, listeningAt + window);
             ++windows;
             reason = AssistPacket.NO_FIX;
-            detail = budget.duration / 1000;
+            detail = (budget.duration + 999) / 1000;
             update("Looking for a fix · up to " + detail + " s");
             main.postDelayed(endGPS, request.adaptive ? Math.min(window, AssistPacket.SLOT) : window);
         } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(best); }
@@ -440,7 +440,7 @@ public final class Assist extends Service {
             gpsMs += used;
             if (reason == AssistPacket.NO_FIX) detail = (int)((used+500)/1000);
             // Keep the original reservation on a crash, error or incomplete write.
-            if (budget != null && used <= budget.duration - 1000 && reason != AssistPacket.FAULT)
+            if (budget != null && used < budget.duration && reason != AssistPacket.FAULT)
                 book(budget.book(used));
         }
         budget = null;

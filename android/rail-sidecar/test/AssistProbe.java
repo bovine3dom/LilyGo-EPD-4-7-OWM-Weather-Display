@@ -76,7 +76,8 @@ public final class AssistProbe {
         AssistPacket.Budget test = new AssistPacket.Budget(manual, 30000, old);
         assert test.duration == 45000 && test.retryMs == 0;
         assert new AssistPacket.Budget(p, 30000, old).retryMs == 571000;
-        assert (test.book(0)[1] & 255) == 1 && (test.book(15001)[1] & 255) == 16;
+        assert AssistPacket.Budget.cost(test.book(0)[1]) == 1000;
+        assert AssistPacket.Budget.cost(test.book(15001)[1]) == 15001;
         long[] reserved = test.book(45000);
         AssistPacket.Budget last = new AssistPacket.Budget(manual, 85000, reserved);
         assert last.duration == 30000;
@@ -92,8 +93,24 @@ public final class AssistProbe {
         assert first.duration == 15000;
         assert new AssistPacket.Budget(adaptive, 600000, first.book(3200)).duration == 25000;
         assert new AssistPacket.Budget(adaptive, 600000, first.book(14700)).duration == 15000;
-        assert new AssistPacket.Budget(adaptive, 600000, first.book(9001)).duration == 20000;
+        assert new AssistPacket.Budget(adaptive, 600000, first.book(9001)).duration == 20999;
         assert new AssistPacket.Budget(adaptive, 1200000, first.book(15000)).duration == 25000;
+        // A 20 ms late timer on four successive ordinary searches costs
+        // 80 ms, even if the phone reserved extra time on each one.
+        long[] late = {};
+        for (int i = 0; i < 5; ++i) {
+            long t = i == 0 ? 0 : 1200000L + (i-1)*601000L;
+            AssistPacket.Budget plan = new AssistPacket.Budget(adaptive, t, late);
+            late = plan.book(15020);
+        }
+        assert new AssistPacket.Budget(adaptive, 3604000, late).duration == 14920;
+        // A series of immediate manual retries cannot grow the ledger forever.
+        long[] rapid = {};
+        for (int i = 0; i < 100; ++i) {
+            AssistPacket.Budget plan = new AssistPacket.Budget(manual, i * 500L, rapid);
+            rapid = plan.book(1);
+        }
+        assert rapid.length == AssistPacket.Budget.MAX_ENTRIES;
         AssistPacket.Acquisition progress = new AssistPacket.Acquisition();
         assert !progress.extend(15000);
         progress.observe(13000, 1, 0);assert !progress.extend(15000);
@@ -109,8 +126,8 @@ public final class AssistProbe {
             AssistPacket.Budget plan = new AssistPacket.Budget(i % 5 == 0 ? manual : adaptive, now, ledger);
             ledger = plan.book(i % 4 == 0 ? plan.duration : random.nextInt(25000));
             long total = 0;
-            for (long e : ledger) total += e & 255;
-            assert total <= 90;
+            for (long e : ledger) total += AssistPacket.Budget.cost(e);
+            assert total <= 90000;
         }
         // One session across midnight, starting after 30 days of phone uptime.
         long begin = 30L * 24 * 3600000;

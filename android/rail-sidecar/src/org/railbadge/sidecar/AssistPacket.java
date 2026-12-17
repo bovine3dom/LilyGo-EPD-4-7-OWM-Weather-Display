@@ -155,19 +155,21 @@ final class AssistPacket {
     }
 
     // One entry per search. Pack the elapsed start tick above the number
-    // of whole seconds charged. Keep a charge until its end is an hour old.
+    // of milliseconds charged. Keep a charge until its end is an hour old.
     static final class Budget {
-        static final int LIMIT = 90, GAP = 600_000;
+        private static final int LIMIT = 90_000, GAP = 600_000, MIN = 1000;
+        static final int MAX_ENTRIES = LIMIT / MIN;
         private final long[] active;
         private final long start;
         final long retryMs;
         final int duration;
 
-        static long charge(long startMs, int seconds) {
-            return (startMs << 8) | seconds;
+        private static long charge(long startMs, int ms) {
+            return (startMs << 16) | ms;
         }
+        static int cost(long entry) { return (int)(entry & 65535); }
         static long[] upgrade(long[] slots) {
-            return Arrays.stream(slots).filter(t -> t >= 0).map(t -> charge(t, 15)).toArray();
+            return Arrays.stream(slots).filter(t -> t >= 0).map(t -> charge(t, SLOT)).toArray();
         }
         Budget(AssistPacket request, long now, long[] entries) {
             start = now;
@@ -175,24 +177,26 @@ final class AssistPacket {
             long wait = 0, expiry = Long.MAX_VALUE;
             long[] keep = new long[entries.length];
             for (long entry : entries) {
-                long t = entry >>> 8;
-                int seconds = (int)(entry & 255);
-                long left = t + seconds * 1000L + 3_600_000 - now;
+                long t = entry >>> 16;
+                int ms = cost(entry);
+                long left = t + ms + 3_600_000L - now;
                 if (left <= 0) continue;
                 keep[n++] = entry;
-                free -= seconds;
+                free -= ms;
                 expiry = Math.min(expiry, left);
                 if (!request.manual) wait = Math.max(wait, t + GAP - now);
             }
             active = Arrays.copyOf(keep, n);
-            if (free <= 0) wait = Math.max(wait, expiry);
+            if (free < MIN) wait = Math.max(wait, expiry);
             retryMs = wait;
-            int available = free * 1000;
+            int available = free;
             if (request.adaptive) {
                 // Reserve ordinary searches due before the next refund.
                 // Short fixes and skipped searches can fund a longer try.
                 int future = n == 0 ? 5 : (int)((expiry - 1) / (GAP + SLOT));
                 available = Math.min(available, Math.max(SLOT, available - future * SLOT));
+                // Leave fractions of a one-second measurement interval in the bank.
+                if (available > SLOT && available < SLOT + MIN) available = SLOT;
             }
             duration = wait == 0 ? Math.min(available, request.duration) : 0;
         }
@@ -200,8 +204,8 @@ final class AssistPacket {
         long[] book(long ms) {
             if (duration == 0) return active.clone();
             long[] ledger = Arrays.copyOf(active, active.length + 1);
-            int seconds = (int)((Math.min(duration, Math.max(1, ms)) + 999) / 1000);
-            ledger[active.length] = charge(start, seconds);
+            // One second minimum bounds the ledger for rapid manual retries.
+            ledger[active.length] = charge(start, (int)Math.min(duration, Math.max(MIN, ms)));
             return ledger;
         }
     }

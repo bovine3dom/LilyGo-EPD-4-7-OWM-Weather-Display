@@ -26,10 +26,15 @@ Each position request checks the phone GPS cache.
 Version 1.10 sends older cached positions with their measurement times to a compatible badge.
 This includes the last GPS position from before you started Assist.
 A cached observation can help the badge during a GPS pause. The notification counts these transfers as **historical**.
-The badge uses each observation once. An automatic position search can use up to 15 seconds of GPS.
-Automatic position searches start at least ten minutes apart.
+For daily use, start **Assist** alone. GPS runs only during a search. Automatic searches start at least ten minutes apart.
+Each search normally lasts up to 15 seconds. A good fix ends it early.
+With version 1.12 and a compatible badge, saved time can give a developing satellite pair up to ten extra seconds.
 **Request GPS fix** can start immediately. It uses up to 45 seconds.
-Both modes share a limit of 90 seconds per rolling hour. Each started 15-second block counts once.
+Both modes share a limit of 90 seconds per rolling hour. The phone measures the search time in milliseconds. Each start costs at least one second.
+
+If Bluetooth stops during a transfer, Assist keeps up to 32 unsent positions or groups of simultaneous GPS measurements in memory.
+It can send them during the next automatic search. The badge uses the original measurement time.
+Stopping Assist clears the queue. Use **Requests only** to keep a separate file for analysis.
 
 Version 1.11 downloads a worldwide [GPS forecast](https://github.com/badriram/open-extended-ephemeris) after pairing.
 Android schedules a daily refresh over Wi-Fi or mobile data. The two files total about 222 kB.

@@ -182,7 +182,7 @@ public final class MainActivity extends Activity {
                         .setMessage("Share time, GPS fixes and satellite measurements with your paired badge. "
                                 + "GPS searches can use 90 seconds per hour. "
                                 + "A daily GPS forecast uses about 222 kB over Wi-Fi or mobile data. "
-                                + "A search lasts up to 15 seconds, or 45 seconds on request. "
+                                + "Automatic searches can use up to 25 seconds each. Manual searches can use up to 45 seconds. "
                                 + (Recorder.live == null ? "Use the notification to stop."
                                         : "Recording continues and includes the badge exchanges."))
                         .setPositiveButton("Start Assist", (d, i) -> requestAssist())
