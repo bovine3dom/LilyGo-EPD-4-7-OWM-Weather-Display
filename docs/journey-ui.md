@@ -40,6 +40,63 @@ Carry position evidence across leg boundaries. Apply a delayed fix at its measur
 Keep the old train's motion and delay with its leg. A measured platform stop can help identify the next train.
 Count the visit once, even when the rider changes trains at the same platform.
 
+## Show the same call on the map and in Trip details
+
+Open the calls for the active leg from **Trip details**. Also offer the calls from the current service in the picker.
+Keep the whole footer as one touch target. **Back** returns to the previous screen. **Home** returns to the last map.
+Keep **Probability** in the main menu.
+Use [optional phone observations](phone-assist.md#proposed-network-location-and-curves) in the same estimate as the badge receiver.
+
+[Station calls sketch](../examples/field-atlas/europe/plan-calls.png) · [Endurance sketch](../examples/field-atlas/europe/plan-endurance.png)
+
+These sketches use the 540 × 960 panel and the timetable for IR26 2319. The observations and forecasts are examples.
+
+### Station calls
+
+- Open at the current interval. Show past and future passenger calls from the first station to the last.
+  Track each visit by service date, run and sequence. A loop can visit the same station twice.
+- Put arrival above departure. Show the published times beside the journey times.
+  Use plain times for observed events, `~` for estimates and a dash for a missing event.
+  A partial observation of a stop can give only one event. Leave the other event open.
+- Draw the train on the line between calls. Use the marker's distance along the displayed route as the fraction of that interval.
+  At a stop, keep the train on the station dot through the dwell.
+  For uncertain progress, show the range on the line. Show separate ranges for distinct peaks.
+- Keep the page in place while the rider reads earlier or later calls. Offer a jump back to the train.
+  When the automatic match changes, offer the new service without moving the reader to a different list.
+- Use each station's local time. Mark a change of time zone or date between rows. Calculate durations in UTC.
+
+Read the visible rows with [RideLookup::readCall](../firmware/atlas_pro/src/card_schedule.h).
+Skip passing points in the list. Keep them in the motion model.
+The [active route window](../firmware/atlas_pro/src/card_passage.h) can cover only part of the service.
+Read the schedule independently of this window. Show the schedule alone beyond forecast coverage.
+
+### Train footer
+
+Use the active leg's next call: `IR26 2319 > Airolo    ~13:03 / 13:04   ~+2m`.
+Show the predicted arrival first and the predicted departure second. The delay refers to arrival.
+At the platform, emphasise departure and its delay until the train leaves. Show only arrival at the terminus.
+Preserve times and delay when shortening a long station name. Keep the candidate count for an unresolved service.
+
+Use the same [weighted trajectories](rail-fusion.md) for all three views.
+For each trajectory, find the times of arrival and release at each call.
+Apply the dwell and departure rules on that trajectory. Then take the weighted median for each event.
+A long dwell can absorb an arrival delay. A missed observation stays distinct from a measured stop.
+**Previous** and **Next** identify the interval at report time. Even with **0m**, the running pace stays uncertain.
+
+### Endurance map
+
+Replace the live clock with the snapshot time and the next planned map time.
+For example: a moon, `12:58`, an arrow and `Next map 13:08`. Keep the BOOT shortcut visible.
+The [power planner](endurance.md#when-the-badge-wakes) also wakes for short receiver and battery checks.
+The page can update early for the first position. Use the actual display deadline. Keep the panel still between updates.
+
+Keep the solid marker at the snapshot position. Try two hollow diamonds at five minutes and at the next update.
+Use a dashed line along the predicted railway. Keep the present probability band distinct.
+Combine overlapping time marks during a dwell. Give station names priority.
+Where routes diverge, show separate likely sections or omit the forecast overlay.
+Keep the snapshot readable with an uncertain clock, a missing position or a USB connection.
+Use elapsed time for the deadline. Identify a clock change across a border.
+
 ## Trip details and history
 
 - **Start journey** sets the start time, including before the first fix. Keep earlier recorder data outside the journey.
@@ -108,6 +165,10 @@ A local ferry leg stays in History even when the service is unavailable online.
 ## Acceptance checks
 
 - Replay the example above with a Channel Tunnel GPS gap. Verify one journey, correct local times and a continuous UTC timeline.
+- Compare the call list, footer and map at a long dwell. Check the arrival delay, time gained and departure delay.
+- Scroll across a repeated stop, a route window boundary, midnight and a time zone change. Keep the selected row in view.
+- Check **Previous** with **0m** halfway through a long run. A position measurement should narrow the initial band.
+- Count Endurance redraws with the forecast overlay. Check the extra first fix, a platform wait, a fork and BOOT.
 - Walk beside a railway and cross water. Verify that matching resumes only on request.
 - Save nine journeys, restart during a later save and rebuild the index. Replay the first journey.
 - Seek across a transfer with a late phone fix. Verify the original leg assignment and an unchanged live trip.

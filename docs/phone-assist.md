@@ -55,6 +55,48 @@ Against 19 later phone positions from 10:20:24 to 10:21:13 UTC, those two pairs 
 Mean energy score fell from 3,414 m to 905 m. These positions cover one short interval after one outage.
 The continuous recording kept the receiver warm. Use **Requests only** to measure acquisition with normal power management.
 
+## Proposed: network location and curves
+
+Test both inputs in **Requests only** before changing the badge protocol.
+Keep the [GPS budget](#automatic-searches-in-version-112), recording controls and offline operation.
+Log the source, monotonic measurement time, UTC, uncertainty and delivery time.
+Use the same observation once, even when a cache returns it in several requests.
+
+### Try network location first
+
+1. At each existing Assist request, check the last known location from Android's
+   [network provider](https://developer.android.com/reference/android/location/LocationManager#NETWORK_PROVIDER).
+   A cache read starts no new search. The provider can use mobile towers and Wi-Fi.
+   Availability depends on the phone, settings and coverage.
+2. In a separate opt-in trial, request one current network position within the same window.
+   Cancel at the existing deadline. Measure the extra energy and network use.
+   Keep the location estimate and its accuracy. Leave access point and cell IDs on the phone.
+3. Compare network positions with later independent evidence. Include busy stations, open line and tunnels.
+   Initialise a separate error scale, outlier probability and correlation time for this provider.
+   A train's own Wi-Fi can move. Several observations can share one position error.
+4. Apply each result at its measurement time. Compare all candidate tracks at that time.
+   A kilometre-scale observation can distinguish two corridors even when several tracks fit.
+
+[Google Location Accuracy](https://support.google.com/android/answer/15157297?hl=en) can use several sensors.
+The [fused provider](https://developers.google.com/android/reference/com/google/android/gms/location/FusedLocationProviderClient)
+can also reuse GPS. Treat fused and GPS positions as correlated.
+Measure the benefit of the network provider separately first. Keep automatic operation independent of Google Play services.
+
+### Test a bend in the railway
+
+The [compass](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position) gives the phone's orientation.
+A rider can face either way. A [gyroscope](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
+can measure the turn while the phone stays fixed relative to the train.
+
+- Record short, time-aligned bursts of rotation rate, gravity and acceleration during existing searches.
+- Project rotation onto the local vertical. Compare the signed turn with the integral of route curvature times speed over the interval.
+  Average the curvature over a carriage length. Test left and right branches and parallel straight tracks.
+- Increase error for handling, vibration and gyro bias. Test acceleration and vibration as weak evidence for a stop or departure.
+  Keep a separate model for a walk or ferry. Use the rail model for distance.
+- Replay each source separately and together. Hold back entire journeys. Compare [energy score](offline-flight.md#score-a-frozen-european-forecast),
+  route recall, extra bytes and battery use. Include the fraction of searches with a useful bend.
+  If short bursts miss most bends, measure a low-rate batched trial before considering longer sessions.
+
 ## Measure an Assist search
 
 Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist) in Rail Sidecar 1.9.
