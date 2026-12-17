@@ -51,6 +51,16 @@ inline uint32_t shelter(const Scene& s,float spread){
     float fast=std::max(22.f,s.mps+2*std::max(3.f,s.speedSigma));
     return ms(metres/fast-8); // start listening before the first plausible portal
 }
+// A phone search has a much longer cooldown than a local receiver retry.
+// Allow time to establish Bluetooth just before the expected exit. Use
+// the direction of travel so a broad band at the entrance cannot trigger it.
+inline bool phoneOpening(const Scene& s){
+    if(!s.model || !s.trusted || !s.tunnel.bore || s.open || s.goodSky)return true;
+    if(s.platform || !(s.mps>0) || (s.dir!=1 && s.dir!=-1))return false;
+    float remaining=s.dir>0?s.tunnel.hi-s.chain:s.chain-s.tunnel.lo;
+    constexpr float connectSeconds=6,earlySeconds=4;
+    return remaining<=connectSeconds*s.mps+std::min(earlySeconds*s.mps,std::max(0.f,s.sigma));
+}
 // Sample the frozen timetable trajectory. Bisect the next call or phase change to within one second.
 template<class Preview> uint32_t phaseDue(int call,bool platform,Preview predict){
     uint32_t last=0;

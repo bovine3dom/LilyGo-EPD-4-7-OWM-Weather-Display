@@ -15,7 +15,7 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, forecast, history;
+    final boolean manual, extended, raw, forecast, history, adaptive;
     // Raw profile 24 adds separate dated observations. A 1.9 phone
     // interprets this as a 24 m early-stop target and keeps its normal link.
     static final int FORECAST_PROFILE = 23, HISTORY_PROFILE = 24, HISTORY_TIME = 0x2a, HISTORY_POSITION = 0x2b;
@@ -26,12 +26,13 @@ final class AssistPacket {
         id = input.getInt(4);
         // Only the explicit 45-second request supports detailed failure replies.
         manual = kind == POSITION && input.get(2) == 45;
-        duration = manual ? 45_000 : Math.min(input.get(2) & 255, 15) * 1000;
         extended = kind == POSITION && (input.get(3) & 128) != 0;
         raw = extended && (input.get(3) & 64) != 0;
         int profile = input.get(3) & (raw ? 31 : 127);
         forecast = (raw || kind == SYNC) && profile == FORECAST_PROFILE;
         history = raw && (profile == HISTORY_PROFILE || forecast);
+        adaptive = history && input.get(2) == 25;
+        duration = manual ? 45_000 : adaptive ? 25_000 : Math.min(input.get(2) & 255, 15) * 1000;
         target = history ? 25 : profile;
     }
 
@@ -144,35 +145,72 @@ final class AssistPacket {
         return packets;
     }
 
-    // Six 15 s reservations, oldest first. Count a slice until its END is
-    // an hour old. Store the full reservation before starting the receiver.
+    // One entry per search. Pack the elapsed start tick above the number
+    // of whole seconds charged. Keep a charge until its end is an hour old.
     static final class Budget {
-        private final long[] previous;
+        static final int LIMIT = 90, GAP = 600_000;
+        private final long[] active;
         private final long start;
         final long retryMs;
         final int duration;
 
-        Budget(AssistPacket request, long now, long[] starts) {
-            if (starts.length != 6) throw new IllegalArgumentException();
-            previous = starts.clone();
+        static long charge(long startMs, int seconds) {
+            return (startMs << 8) | seconds;
+        }
+        static long[] upgrade(long[] slots) {
+            return Arrays.stream(slots).filter(t -> t >= 0).map(t -> charge(t, 15)).toArray();
+        }
+        Budget(AssistPacket request, long now, long[] entries) {
             start = now;
-            int free = 0;
-            long wait = 0;
-            for (long t : starts) {
-                if (t < 0 || now - t >= 3_600_000 + SLOT) ++free;
-                else if (!request.manual) wait = Math.max(wait, t + 600_000 - now);
+            int n = 0, free = LIMIT;
+            long wait = 0, expiry = Long.MAX_VALUE;
+            long[] keep = new long[entries.length];
+            for (long entry : entries) {
+                long t = entry >>> 8;
+                int seconds = (int)(entry & 255);
+                long left = t + seconds * 1000L + 3_600_000 - now;
+                if (left <= 0) continue;
+                keep[n++] = entry;
+                free -= seconds;
+                expiry = Math.min(expiry, left);
+                if (!request.manual) wait = Math.max(wait, t + GAP - now);
             }
-            if (free == 0) wait = Math.max(wait, starts[0] + 3_600_000 + SLOT - now);
+            active = Arrays.copyOf(keep, n);
+            if (free <= 0) wait = Math.max(wait, expiry);
             retryMs = wait;
-            duration = wait == 0 ? Math.min(free * SLOT, request.duration) : 0;
+            int available = free * 1000;
+            if (request.adaptive) {
+                // Reserve ordinary searches due before the next refund.
+                // Short fixes and skipped searches can fund a longer try.
+                int future = n == 0 ? 5 : (int)((expiry - 1) / (GAP + SLOT));
+                available = Math.min(available, Math.max(SLOT, available - future * SLOT));
+            }
+            duration = wait == 0 ? Math.min(available, request.duration) : 0;
         }
 
         long[] book(long ms) {
-            int n = (int)((Math.min(duration, Math.max(1, ms)) + SLOT - 1) / SLOT);
-            long[] times = new long[6];
-            System.arraycopy(previous, n, times, 0, times.length - n);
-            for (int i = 0; i < n; ++i) times[times.length - n + i] = start + i * SLOT;
-            return times;
+            if (duration == 0) return active.clone();
+            long[] ledger = Arrays.copyOf(active, active.length + 1);
+            int seconds = (int)((Math.min(duration, Math.max(1, ms)) + 999) / 1000);
+            ledger[active.length] = charge(start, seconds);
+            return ledger;
+        }
+    }
+
+    // Code lock precedes a decoded transmit time. Give a developing
+    // pair a chance to resolve even when there is no position solution.
+    static final class Acquisition {
+        private long lastPair = -1;
+        private int peak, latest;
+        private boolean timed;
+        void observe(long now, int locks, int codes) {
+            latest = locks;
+            if (locks >= 2) lastPair = now;
+            timed |= codes >= 2;
+            peak = Math.max(peak, locks);
+        }
+        boolean extend(long now) {
+            return lastPair >= 0 && now - lastPair <= 2500 && latest >= 2 && !timed && latest == peak;
         }
     }
 }

@@ -141,7 +141,7 @@ static void exercise(const ForecastPage& p){
 }
 int main(){
     backupClock();
-    uint8_t request[8];q.bytes(request);assert(request[3]==(128|64|23) && request[2]==15);
+    uint8_t request[8];q.bytes(request);assert(request[3]==(128|64|23) && request[2]==25);
     Request sync=q;sync.kind=Sync;sync.raw=false;sync.bytes(request);assert(request[2]==0 && request[3]==23);
     ForecastPage last;unsigned records=0;
     for(unsigned slot=0;slot<84;++slot){

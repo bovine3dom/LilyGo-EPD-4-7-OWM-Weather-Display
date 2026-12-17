@@ -62,7 +62,7 @@ public final class AssistProbe {
         byte[] miss = manual.miss(0x67748580L * 1000 + 128, "Europe/Paris", AssistPacket.BUDGET, 1439);
         assert miss.length == 18 && miss[0] == 16 && miss[15] == 3 && miss[16] == (byte)159 && miss[17] == 5;
         assert p.miss(0x67748580L * 1000, "UTC", AssistPacket.NO_FIX, 15).length == 15;
-        long[] times = {-1,-1,-1,-1,-1,-1};
+        long[] times = {};
         for (int i = 0; i < 6; ++i) {
             long now = i * 600000L;
             AssistPacket.Budget plan = new AssistPacket.Budget(p, now, times);
@@ -72,27 +72,49 @@ public final class AssistProbe {
         }
         assert new AssistPacket.Budget(p, 3600000, times).retryMs == 15000;
         assert new AssistPacket.Budget(p, 3615000, times).duration == 15000;
-        // A 1.3 search used one slot. A manual retry uses up to three more
-        // immediately. Cancelled or fast searches return the unused slots.
-        long[] old = {-1,-1,-1,-1,-1,1000};
+        long[] old = AssistPacket.Budget.upgrade(new long[]{-1,-1,-1,-1,-1,1000});
         AssistPacket.Budget test = new AssistPacket.Budget(manual, 30000, old);
         assert test.duration == 45000 && test.retryMs == 0;
         assert new AssistPacket.Budget(p, 30000, old).retryMs == 571000;
-        assert Arrays.equals(test.book(0), new long[]{-1,-1,-1,-1,1000,30000});
-        assert Arrays.equals(test.book(15001), new long[]{-1,-1,-1,1000,30000,45000});
+        assert (test.book(0)[1] & 255) == 1 && (test.book(15001)[1] & 255) == 16;
         long[] reserved = test.book(45000);
-        assert Arrays.equals(reserved, new long[]{-1,-1,1000,30000,45000,60000});
         AssistPacket.Budget last = new AssistPacket.Budget(manual, 85000, reserved);
         assert last.duration == 30000;
         long[] full = last.book(last.duration);
         assert new AssistPacket.Budget(manual, 120000, full).retryMs == 3496000;
         assert new AssistPacket.Budget(manual, 3615999, full).duration == 0;
         assert new AssistPacket.Budget(manual, 3616000, full).duration == 15000;
-        assert new AssistPacket.Budget(manual, 3660000, full).duration == 45000;
+        assert new AssistPacket.Budget(manual, 3675000, full).duration == 45000;
+        // New badges allow a conditional extension. Old requests retain their ceiling.
+        AssistPacket adaptive = AssistPacket.parse(new byte[]{1,2,25,(byte)(192|24),1,2,3,4});
+        assert adaptive.adaptive && adaptive.duration == 25000 && !adaptive.manual && !p.adaptive;
+        AssistPacket.Budget first = new AssistPacket.Budget(adaptive, 0, new long[0]);
+        assert first.duration == 15000;
+        assert new AssistPacket.Budget(adaptive, 600000, first.book(3200)).duration == 25000;
+        assert new AssistPacket.Budget(adaptive, 600000, first.book(14700)).duration == 15000;
+        assert new AssistPacket.Budget(adaptive, 600000, first.book(9001)).duration == 20000;
+        assert new AssistPacket.Budget(adaptive, 1200000, first.book(15000)).duration == 25000;
+        AssistPacket.Acquisition progress = new AssistPacket.Acquisition();
+        assert !progress.extend(15000);
+        progress.observe(13000, 1, 0);assert !progress.extend(15000);
+        progress.observe(14000, 3, 0);assert progress.extend(15000) && !progress.extend(18000);
+        progress.observe(14500, 3, 2);assert !progress.extend(15000);
+        // Long, mixed sessions keep the cap even after disconnects,
+        // immediate replies, crashes and manual requests.
+        long[] ledger = {};
+        long now = 30L * 24 * 3600000;
+        java.util.Random random = new java.util.Random(12);
+        for (int i = 0; i < 4000; i++) {
+            now += random.nextInt(660000);
+            AssistPacket.Budget plan = new AssistPacket.Budget(i % 5 == 0 ? manual : adaptive, now, ledger);
+            ledger = plan.book(i % 4 == 0 ? plan.duration : random.nextInt(25000));
+            long total = 0;
+            for (long e : ledger) total += e & 255;
+            assert total <= 90;
+        }
         // One session across midnight, starting after 30 days of phone uptime.
-        // Keep the hourly budget at both former expiry and the end of a long trip.
         long begin = 30L * 24 * 3600000;
-        Arrays.fill(times, -1);
+        times = new long[0];
         for (int i = 0; i <= 30 * 6; ++i) {
             long t = begin + i * 600000L;
             AssistPacket.Budget plan = new AssistPacket.Budget(p, t, times);

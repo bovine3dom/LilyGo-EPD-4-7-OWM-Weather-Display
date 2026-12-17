@@ -24,6 +24,11 @@ static void opportunities(){
     Policy p;auto s=track();assert(!p.plan(700,s).gps);p.observe(1000,10,4,0,false);
     auto dry=p.plan(101000,s);s.chain=12000;s.tunnel={1000,32000,true};auto sheltered=p.plan(101000,s);
     assert(sheltered.why==Bore && sheltered.gps>dry.gps && sheltered.gps<=200000);
+    auto portal=s;portal.sigma=20000;
+    assert(!phoneOpening(portal));portal.chain=1050;assert(!phoneOpening(portal));
+    portal.chain=31800;assert(phoneOpening(portal));portal.dir=-1;assert(!phoneOpening(portal));
+    portal.chain=1100;assert(phoneOpening(portal));portal.platform=true;assert(!phoneOpening(portal));
+    portal.goodSky=true;assert(phoneOpening(portal));
     assert(!p.plan(301000,s).gps);s.dir=-1;s.chain=1400;assert(shelter(s,25)<8000);s.chain=1050;assert(!shelter(s,25));
     s.chain=12000;s.trusted=false;assert(!shelter(s,25));s.trusted=true;s.tunnel.bore=false;assert(!shelter(s,25));
     s.tunnel.bore=true;s.dir=1;assert(!shelter(s,20000));s.sigma=450;

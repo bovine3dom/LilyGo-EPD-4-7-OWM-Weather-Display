@@ -102,7 +102,10 @@ static void test(){
     assert(q.timeout(11100,0,0,false)==12000 && q.timeout(12000,0,11000,true)==36000);
     auto f=frame(0x20,1);
     Request enabled=q;enabled.history=true;enabled.bytes(b);
-    assert(b[3]==(128|64|24));
+    assert(b[3]==(128|64|24) && b[2]==25 && enabled.adaptive());
+    assert(enabled.timeout(13000,1000,12000,true)==46000);
+    auto manual=enabled;manual.manual=true;manual.bytes(b);
+    assert(b[2]==45 && !manual.adaptive() && manual.timeout(13000,1000,12000,true)==66000);
     auto header0=frame(0x2a);put(header0.bytes+5,1700000000);put(header0.bytes+11,600000);
     auto body=frame(0x2b);body.bytes[13]=0x20;body.bytes[14]=0x41;
     assert(SignalFrame::valid(enabled,header0.bytes,15) && !SignalFrame::valid(q,header0.bytes,15));

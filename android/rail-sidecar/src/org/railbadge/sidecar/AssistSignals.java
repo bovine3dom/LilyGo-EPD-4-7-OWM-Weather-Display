@@ -18,6 +18,7 @@ final class AssistSignals {
     private long lastTime = Long.MIN_VALUE, lastSky = -5000;
     private int queued;
     int heard, writes, skipped;
+    final AssistPacket.Acquisition progress = new AssistPacket.Acquisition();
 
     AssistSignals(LocationManager gps, AssistPacket request, Runnable pump) {
         this.gps = gps;
@@ -86,20 +87,22 @@ final class AssistSignals {
             long at = clock.hasElapsedRealtimeNanos() ? clock.getElapsedRealtimeNanos()/1000000 : now;
             if (at > now || now-at > 5000) at = now; // Some HALs repeat the first elapsed time.
             byte[][] parts = new byte[33][];
-            int n = 0, mask = 0;
+            int n = 0, mask = 0, locks = 0;
             for (GnssMeasurement m : e.getMeasurements()) {
                 int sv = m.getSvid(), state = m.getState();
                 if (m.getConstellationType() != GnssStatus.CONSTELLATION_GPS || sv < 1 || sv > 32
                         || !m.hasCarrierFrequencyHz() || Math.abs(m.getCarrierFrequencyHz()-1575420000) > 1000000
                         || !m.hasCodeType() || !"C".equals(m.getCodeType())
-                        || (state & GnssMeasurement.STATE_CODE_LOCK) == 0
-                        || (state & (GnssMeasurement.STATE_TOW_DECODED | GnssMeasurement.STATE_TOW_KNOWN)) == 0
+                        || (state & GnssMeasurement.STATE_CODE_LOCK) == 0) continue;
+                locks |= 1 << (sv-1);
+                if ((state & (GnssMeasurement.STATE_TOW_DECODED | GnssMeasurement.STATE_TOW_KNOWN)) == 0
                         || (state & GnssMeasurement.STATE_MSEC_AMBIGUOUS) != 0 || (mask & (1 << (sv-1))) != 0) continue;
                 byte[] p = request.code(sv, m.getReceivedSvTimeNanos(), m.getTimeOffsetNanos(),
                         m.getReceivedSvTimeUncertaintyNanos(), m.getCn0DbHz(),
                         m.getPseudorangeRateMetersPerSecond(), m.getPseudorangeRateUncertaintyMetersPerSecond());
                 if (p != null) { parts[++n] = p; mask |= 1 << (sv-1); }
             }
+            progress.observe(at, Integer.bitCount(locks), n);
             if (n == 0) return;
             parts[0] = request.header(n, System.currentTimeMillis() - (now-at));
             add(at, Arrays.copyOf(parts, n+1));

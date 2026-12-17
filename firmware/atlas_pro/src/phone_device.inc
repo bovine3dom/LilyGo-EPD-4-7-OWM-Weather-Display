@@ -374,7 +374,7 @@ void tick(uint32_t now){
     }
     if(!planner.due(now,loss,true,retry))return;
     auto scene=ecoScene(now);
-    if(scene.model && scene.trusted && scene.tunnel.bore && !scene.open)return;
+    if(!eco::phoneOpening(scene))return;
     bool useful=!scene.visible || !scene.model || !std::isfinite(scene.sigma) ||
         scene.sigma>=300 || ecoPolicy.surprising(now);
     if(planner.due(now,loss,useful,retry)){planner.start(now);launch(Locate);}

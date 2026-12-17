@@ -44,6 +44,7 @@ public final class Assist extends Service {
     private OrbitForecast.Transfer forecast;
     private int mtu = 23;
     private int window;
+    private boolean extendedSearch;
     private boolean scanning, stopping, askedBond;
     private int association, replies, fixes, windows, cachedSent;
     private final java.util.HashSet<Long> cachedTimes = new java.util.HashSet<>();
@@ -51,7 +52,19 @@ public final class Assist extends Service {
     private long connectedAt, listeningAt, gpsMs;
     private String address;
     private final Runnable timeout = () -> finish("Badge timed out");
-    private final Runnable endGPS = () -> respond(best);
+    private final Runnable endGPS = this::deadline;
+    private void deadline() {
+        long now = SystemClock.elapsedRealtime();
+        if (listener == null) return;
+        long remaining = listeningAt + window - now;
+        if (remaining > 0 && (extendedSearch || (request.adaptive && window > AssistPacket.SLOT
+                && signals.progress.extend(now)))) {
+            extendedSearch = true;
+            main.postDelayed(endGPS, remaining);
+            return;
+        }
+        respond(best);
+    }
     private final Runnable mtuTimeout = this::beginReply;
 
     static SharedPreferences prefs(Context c) {
@@ -277,7 +290,8 @@ public final class Assist extends Service {
     }
     private boolean book(long[] starts) {
         SharedPreferences.Editor e = prefs(this).edit().putInt("boot", boot);
-        for (int i = 0; i < starts.length; ++i) e.putLong("gps" + i, starts[i]);
+        e.putInt("charges", starts.length);
+        for (int i = 0; i < starts.length; ++i) e.putLong("charge" + i, starts[i]);
         return e.commit();
     }
     private int retryMinute(long waitMs) {
@@ -290,8 +304,12 @@ public final class Assist extends Service {
         boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
         if (boot < 0) return false;
         boolean same = store.getInt("boot", -1) == boot;
-        long[] starts = new long[6];
-        for (int i = 0; i < starts.length; ++i) starts[i] = same ? store.getLong("gps" + i, -1) : -1;
+        int count = same ? store.getInt("charges", -1) : 0;
+        if (count > AssistPacket.Budget.LIMIT) return false;
+        long[] starts = new long[count < 0 ? 6 : count];
+        for (int i = 0; i < starts.length; ++i)
+            starts[i] = store.getLong((count < 0 ? "gps" : "charge") + i, -1);
+        if (count < 0) starts = AssistPacket.Budget.upgrade(starts);
         AssistPacket.Budget plan = new AssistPacket.Budget(request, SystemClock.elapsedRealtime(), starts);
         if (plan.retryMs > 0) {
             detail = retryMinute(plan.retryMs);
@@ -353,7 +371,7 @@ public final class Assist extends Service {
             if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
             if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
             if (!reserveGPS()) { respond(best);return; }
-            window = budget.duration;
+            window = budget.duration;extendedSearch = false;
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, window + 7000L);
             wake.acquire(window + 9000L);
@@ -396,7 +414,7 @@ public final class Assist extends Service {
             reason = AssistPacket.NO_FIX;
             detail = budget.duration / 1000;
             update("Looking for a fix · up to " + detail + " s");
-            main.postDelayed(endGPS, window);
+            main.postDelayed(endGPS, request.adaptive ? Math.min(window, AssistPacket.SLOT) : window);
         } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(best); }
     }
     private void releaseGPS() {
@@ -411,7 +429,7 @@ public final class Assist extends Service {
             gpsMs += used;
             if (reason == AssistPacket.NO_FIX) detail = (int)((used+500)/1000);
             // Keep the original reservation on a crash, error or incomplete write.
-            if (budget != null && used <= budget.duration - AssistPacket.SLOT && reason != AssistPacket.FAULT)
+            if (budget != null && used <= budget.duration - 1000 && reason != AssistPacket.FAULT)
                 book(budget.book(used));
         }
         budget = null;
@@ -471,7 +489,8 @@ public final class Assist extends Service {
             Events.Row sent = event("assistReply").v("utcMs", utc)
                     .v("clock", Base64.encodeToString(clock, Base64.NO_WRAP))
                     .v("reason", best == null ? reason : 0).v("detail", best == null ? detail : 0);
-            if (searchStart != 0) sent.v("startNs", searchStart).v("endNs", searchEnd);
+            if (searchStart != 0) sent.v("startNs", searchStart).v("endNs", searchEnd)
+                    .v("reservedMs", window).v("extendedSearch", extendedSearch);
             if (best != null) sent.v("fixNs", best.getElapsedRealtimeNanos()).v("cached", cachedBest)
                     .v("accuracyM", best.getAccuracy()).v("position", Base64.encodeToString(second, Base64.NO_WRAP));
             if (signals != null) sent.v("writes", signals.writes).v("skipped", signals.skipped)

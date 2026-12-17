@@ -29,17 +29,21 @@ struct Request {
     // Profile 24 advertises a dated cache pair. Older apps interpret it
     // as a 24 m stop target. The original raw profile uses 25.
     static constexpr uint8_t HistoryProfile=24,ForecastProfile=23;
+    // The automatic duration byte also negotiates long-age code frames.
+    // Older phones clamp it to 15 seconds and keep the original encoding.
+    bool adaptive()const{return kind==Locate && raw && history && !manual;}
+    unsigned seconds()const{return kind!=Locate?0:manual?45:adaptive()?25:15;}
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
         if(kind==Pair)return 100000;
         if(raw && kind==Locate && readAt && int32_t(now-readAt)>=0)
-            return uint32_t(readAt-start)+(manual?55000u:25000u);
+            return uint32_t(readAt-start)+(seconds()+10)*1000u;
         if(!manual)return kind==Sync?30000:connected?36000:12000;
         // Allow for discovery on a locked phone before its GPS starts.
         if(!readAt || int32_t(now-readAt)<0)return 40000;
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind;out[2]=kind==Locate?(manual?45:15):0;out[3]=forecast?ForecastProfile:raw && history?HistoryProfile:25;
+        out[0]=1;out[1]=kind;out[2]=seconds();out[3]=forecast?ForecastProfile:raw && history?HistoryProfile:25;
         if(kind==Locate)out[3]|=128|(raw?64:0);
         for(int i=0;i<4;i++)out[4+i]=uint8_t(id>>(8*i));
     }
