@@ -24,7 +24,8 @@ def encoder(directory):
     java = ROOT / 'android/rail-sidecar'
     subprocess.run(['javac', '--release', '11', '-d', directory,
                     java / 'src/org/railbadge/sidecar/AssistPacket.java',
-                    java / 'test/AssistProbe.java'], check=True)
+                    java / 'src/org/railbadge/sidecar/SignalOutbox.java',
+                    java / 'test/OutboxProbe.java', java / 'test/AssistProbe.java'], check=True)
     return ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
 
 
@@ -33,6 +34,8 @@ def compare(paths, directory):
     subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
                     str(ROOT / 'tests/test_phone_orbits.cpp'), '-o', reader], check=True)
     bridge = encoder(directory)
+    retry = subprocess.run([*bridge[:-2], 'org.railbadge.sidecar.OutboxProbe'], check=True, stdout=subprocess.PIPE)
+    subprocess.run([reader, 'retry'], input=retry.stdout, check=True)
     dated = subprocess.run([*bridge[:-1], 'history'], check=True, stdout=subprocess.PIPE)
     subprocess.run([reader, 'history'], input=dated.stdout, check=True)
     reference = Broadcasts()

@@ -118,7 +118,7 @@ inline void gatt(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
         if(ok && queue && requestedAt && !reply.utcMs && w.len && w.value[0]>=0x2c)
             ok=queue->forecast.write(request,w.value,w.len);
         else if(ok && queue && requestedAt && !reply.utcMs && SignalFrame::valid(request,w.value,w.len))
-            queue->push(w.value,w.len,millis());
+            ok=queue->push(w.value,w.len,millis());
         else if(ok)ok=reply.take(request,w.value,w.len,millis());
         if(w.need_rsp)check(esp_ble_gatts_send_response(iface,w.conn_id,w.trans_id,ok?ESP_GATT_OK:ESP_GATT_INVALID_PDU,nullptr));
         if(ok && reply.complete)done=true;

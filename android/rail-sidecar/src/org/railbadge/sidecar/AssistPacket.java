@@ -116,6 +116,15 @@ final class AssistPacket {
         return start(14, 0x23).put((byte)count).putShort((short)0)
                 .putInt((int)(utc / 1000)).putShort((short)(utc % 1000)).array();
     }
+    // Preserve the original UTC and code bytes across BLE requests.
+    byte[] retry(byte[] frame, long ageMs) {
+        if (frame[0] == 0x23)
+            return start(16, 0x27).put(frame[5]).putInt((int)ageMs).put(frame, 8, 6).array();
+        byte[] copy = frame.clone();
+        ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putInt(1, id);
+        if (copy[0] == HISTORY_TIME) dateHistory(copy, ageMs);
+        return copy;
+    }
     // Logarithmic standard errors. Round up to avoid excess precision.
     private static byte scale(double x) {
         return (byte)Math.min(255, Math.ceil(8 * Math.log1p(x) / Math.log(2)));

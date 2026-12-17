@@ -12,6 +12,7 @@ struct Assistance {
     SignalQueue queue;
     SignalStream stream;
     PhoneFusion fusion;
+    CodeHistory codes;
     Historical old;
     bool dirty=false,forecastDirty=false;
     unsigned predictedPairs=0;
@@ -69,7 +70,7 @@ struct Assistance {
             auto event=stream.take(f);
             switch(event){
             case SignalStream::Codes:
-                if(n<64 && stream.epoch.n>=2){
+                if(n<64 && stream.epoch.n>=2 && history.currentTrip(f.at-stream.epoch.at,f.at)){
                     auto& s=samples[n++];s.e=stream.epoch;s.used=false;
                 }
                 break;
@@ -95,17 +96,15 @@ struct Assistance {
             auto same=[&](const Reply& r){return r.complete && r.radius &&
                 (std::llabs(s.e.utcMs-(r.utcMs-r.age))<750 ||
                  std::abs(int32_t(s.e.at-(r.at-r.age)))<750);};
-            if(s.used || (final && same(radio::reply)))continue;
-            if(!fusion.panel.prepare(s.e,stream.nav))continue;
+            if(s.used || history.contains(s.e.utcMs) || (final && same(radio::reply)))continue;
+            float gap=codes.gap(s.e.utcMs);
+            if(gap==0 || !fusion.panel.prepare(s.e,stream.nav))continue;
             s.used=true;++pairs;predictedPairs+=fusion.panel.predictions>0;
             if(!timedPath())continue;
-            float gap=-1;
-            for(unsigned i=0;i<n;++i)if(samples[i].used && &samples[i]!=&s){
-                float dt=std::llabs(samples[i].e.utcMs-s.e.utcMs)*.001f;
-                gap=gap<0?dt:std::min(dt,gap);
-            }
             auto start=micros();
-            if(fusion.ranges(cardRide->passage,s.e.at,gap)){cardRide->refreshWinner();++used;}
+            if(fusion.ranges(cardRide->passage,s.e.at,gap)){
+                codes.applied(s.e.utcMs);cardRide->refreshWinner();++used;
+            }
             peakUs=std::max(peakUs,uint32_t(micros()-start));
             if(!final)return; // At most one geometry pass per display tick.
         }

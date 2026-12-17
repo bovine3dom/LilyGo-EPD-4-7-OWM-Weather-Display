@@ -153,6 +153,20 @@ class PhoneForecast(unittest.TestCase):
         self.assertTrue(link.shared(dict(elapsedNs=7)))
         self.assertEqual(link.counts['gps_starts'], 0)
 
+    def test_retries_keep_original_time_out_of_forecast_targets(self):
+        link = AssistLog()
+        for fix in [True, False]:
+            link.observe(dict(type='assistRetry', bootNs=700000000000, id=1, utcMs=100123,
+                              position=fix, sampleMs=5000+int(fix)))
+        link.observe(dict(type='assistReply', bootNs=700000000001, id=1, utcMs=800000,
+                          kind=2, extendedSearch=True))
+        self.assertTrue(link.shared(dict(elapsedNs=5000999999)))
+        self.assertTrue(link.shared(dict(elapsedNs=5001000002)))
+        self.assertFalse(link.shared(dict(elapsedNs=5002000000)))
+        self.assertIn((1, 100123), link.history)
+        for k in ('retried_positions', 'retried_epochs', 'extended_searches'):
+            self.assertEqual(link.counts[k], 1)
+
     def test_signal_delivery_and_early_position_are_one_exchange(self):
         link = AssistLog()
         link.observe(dict(type='assistRequest', kind=2, seed=True, bootNs=0))

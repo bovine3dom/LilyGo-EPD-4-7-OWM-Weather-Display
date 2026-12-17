@@ -3,7 +3,6 @@ package org.railbadge.sidecar;
 
 import android.location.*;
 import android.os.SystemClock;
-import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.concurrent.Executor;
 
@@ -13,59 +12,21 @@ final class AssistSignals {
     private final LocationManager gps;
     private final AssistPacket request;
     private final Runnable pump;
-    private final ArrayDeque<Group> queue = new ArrayDeque<>();
+    final SignalOutbox outbox;
     private boolean active;
     private long lastTime = Long.MIN_VALUE, lastSky = -5000;
-    private int queued;
-    int heard, writes, skipped;
+    int heard;
     final AssistPacket.Acquisition progress = new AssistPacket.Acquisition();
 
-    AssistSignals(LocationManager gps, AssistPacket request, Runnable pump) {
+    AssistSignals(LocationManager gps, AssistPacket request, Runnable pump, SignalOutbox.Pending pending) {
+        outbox = new SignalOutbox(request, pending);
         this.gps = gps;
         this.request = request;
         this.pump = pump;
     }
 
-    private static final class Group {
-        final byte[][] parts;
-        final long at;
-        int next;
-        Group(long at, byte[][] parts) { this.at = at;this.parts = parts; }
-    }
-
-    // Keep an epoch or an LNAV subframe intact. Reserve headroom for
-    // broadcasts, which the phone only repeats every 30 seconds.
     private void add(long at, byte[][] parts) {
-        if (queued + parts.length > (at < 0 ? 56 : 32)) { ++skipped;return; }
-        queue.add(new Group(at, parts));
-        queued += parts.length;
-        pump.run();
-    }
-    void priorityAt(long at, byte[][] parts) {
-        // Finish the in-flight group before sending the next observation.
-        Group current = queue.peek();
-        if (current != null && current.next > 0) queue.remove();
-        queue.addFirst(new Group(at, parts));
-        if (current != null && current.next > 0) queue.addFirst(current);
-        queued += parts.length;
-        pump.run();
-    }
-    byte[] take() {
-        Group g = queue.peek();
-        if (g == null) return null;
-        byte[] frame = g.parts[g.next++];
-        if (g.next == 1 && g.at >= 0) {
-            long age = Math.max(0, SystemClock.elapsedRealtime() - g.at);
-            if (frame[0] == AssistPacket.HISTORY_TIME) AssistPacket.dateHistory(frame, age);
-            else {
-                age = Math.min(65535, age);
-                frame[6] = (byte)age;
-                frame[7] = (byte)(age >>> 8);
-            }
-        }
-        if (g.next == g.parts.length) queue.remove();
-        --queued;++writes;
-        return frame;
+        if (outbox.add(at, parts)) pump.run();
     }
 
     private final GnssNavigationMessage.Callback nav = new GnssNavigationMessage.Callback() {

@@ -9,6 +9,7 @@ class AssistLog:
         self.windows = []
         self.active = None
         self.sent = set()
+        self.retried_ms = set()
         self.replies = {}
         self.early = {}
         self.history = set()
@@ -28,6 +29,11 @@ class AssistLog:
                 self.counts['orbit_requests'] += 1
             else:
                 self.counts['position_requests' if row['kind'] == 2 else 'clock_requests'] += 1
+        elif kind == 'assistRetry':
+            self.retried_ms.add(row['sampleMs'])
+            if row['position']:
+                self.history.add((row['id'], row['utcMs']))
+            self.counts['retried_positions' if row['position'] else 'retried_epochs'] += 1
         elif kind == 'assistHistory':
             self.sent.add(row['fixNs'])
             self.history.add((row['id'], row['utcMs']))
@@ -44,6 +50,8 @@ class AssistLog:
             self.counts['orbit_extensions'] += 1
         elif kind == 'assistReply':
             self.counts['replies'] += 1
+            if row.get('extendedSearch'):
+                self.counts['extended_searches'] += 1
             if 'writes' in row:
                 self.counts['signal_frames'] += row['writes']
                 self.counts['skipped_groups'] += row['skipped']
@@ -91,7 +99,8 @@ class AssistLog:
     def shared(self, fix):
         # Even an unsent Android fix can use the codes behind a badge vote.
         t = fix.get('elapsedNs', fix.get('bootNs'))
-        return t is not None and (t in self.sent or any(a <= t <= b for a, b in self.exposed.values()))
+        return t is not None and (t in self.sent or t // 1000000 in self.retried_ms or
+                                  any(a <= t <= b for a, b in self.exposed.values()))
 
     def summary(self):
         previous = None

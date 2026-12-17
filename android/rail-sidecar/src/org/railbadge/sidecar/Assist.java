@@ -11,6 +11,8 @@ import android.location.*;
 import android.os.*;
 import android.provider.Settings;
 import android.util.Base64;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Collections;
 import java.util.TimeZone;
 import java.time.Instant;
@@ -40,6 +42,7 @@ public final class Assist extends Service {
     private AssistPacket request;
     private byte[] second;
     private AssistSignals signals;
+    private final SignalOutbox.Pending pending = new SignalOutbox.Pending();
     private boolean signalWrite, ending, waitingMtu;
     private OrbitForecast.Transfer forecast;
     private int mtu = 23;
@@ -259,6 +262,7 @@ public final class Assist extends Service {
             if (link != g || c != data || stopping) return;
             if (result != BluetoothGatt.GATT_SUCCESS) { finish("Badge rejected reply");return; }
             if (signalWrite) {
+                if (signals != null) signals.outbox.ack();
                 if (cacheWrite) { ++cachedSent;cacheWrite = false; }
                 signalWrite = false;pump();return;
             }
@@ -336,16 +340,20 @@ public final class Assist extends Service {
                 && request.supported(fix.getAccuracy(), now - fix.getElapsedRealtimeMillis())
                 && fix.getTime() >= 1577836800000L && fix.getTime() < 2147483647000L;
     }
+    private byte[][] asHistory(Location fix) {
+        return request.historical(fix.getTime(), fix.getLatitude(), fix.getLongitude(), fix.getAccuracy(),
+                fix.hasSpeed() ? fix.getSpeed() : Float.NaN, fix.hasBearing() ? fix.getBearing() : Float.NaN);
+    }
     private void historical(Location fix, long now) {
         if (!request.history || fix == null || fix.isMock() || !fix.hasAccuracy()
                 || fix.getElapsedRealtimeMillis() > now || cachedTimes.contains(fix.getTime())) return;
-        byte[][] pair = request.historical(fix.getTime(), fix.getLatitude(), fix.getLongitude(), fix.getAccuracy(),
-                fix.hasSpeed() ? fix.getSpeed() : Float.NaN, fix.hasBearing() ? fix.getBearing() : Float.NaN);
+        byte[][] pair = asHistory(fix);
         if (pair == null) return;
         cachedTimes.add(fix.getTime());
         Recorder.link(event("assistHistory").v("utcMs", fix.getTime()).v("fixNs", fix.getElapsedRealtimeNanos())
                 .v("ageMs", now - fix.getElapsedRealtimeMillis()).v("position", Base64.encodeToString(pair[1], Base64.NO_WRAP)));
-        signals.priorityAt(fix.getElapsedRealtimeMillis(), pair);
+        signals.outbox.priorityAt(fix.getElapsedRealtimeMillis(), pair);
+        pump();
     }
     private void locate() {
         reason = AssistPacket.FAULT;
@@ -355,7 +363,7 @@ public final class Assist extends Service {
             int charge = getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
             // Constructing the write queue leaves all GNSS listeners off.
             // A cache hit can still reach the badge during a budget pause.
-            if (request.raw) signals = new AssistSignals(gps, request, this::pump);
+            if (request.raw) signals = new AssistSignals(gps, request, this::pump, pending);
             Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             long now = SystemClock.elapsedRealtime();
             boolean fresh = usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000;
@@ -366,7 +374,10 @@ public final class Assist extends Service {
             }
             if (fresh) {
                 best = cached;cachedBest = true;
-                if (immediate) { respond(best);return; }
+                if (immediate) {
+                    pending.forgetFix(cached.getElapsedRealtimeMillis());
+                    respond(best);return;
+                }
             }
             if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
             if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
@@ -446,13 +457,28 @@ public final class Assist extends Service {
     }
     private void pump() {
         if (signalWrite || link == null || stopping) return;
-        byte[] p = signals == null ? null : signals.take();
+        long now = SystemClock.elapsedRealtime();
+        SignalOutbox out = signals == null ? null : signals.outbox;
+        byte[] p = out == null ? null : out.take(now, false);
         // Keep measured observations ahead of the optional forecast. A slow
         // default-MTU connection must leave time for the final position.
         if (p == null && forecast != null) {
             if (ending && best != null && SystemClock.elapsedRealtime() - best.getElapsedRealtimeMillis()
                     > request.duration + 4200L) forecast = null;
             else p = forecast.next(mtu);
+        }
+        // Use spare writes during a search. Finish any started group
+        // before the final clock and position, even on an early fix.
+        if (p == null && out != null && listener != null && !ending) {
+            p = out.take(now, true);
+            if (p != null) {
+                boolean fix = p[0] == AssistPacket.HISTORY_TIME;
+                ByteBuffer b = ByteBuffer.wrap(p).order(ByteOrder.LITTLE_ENDIAN);
+                int offset = fix ? 5 : 10;
+                long utc = b.getInt(offset) * 1000L + b.getShort(offset + 4);
+                Recorder.link(event("assistRetry").v("position", fix).v("utcMs", utc)
+                        .v("sampleMs", now - b.getInt(fix ? 11 : 6)));
+            }
         }
         if (p != null) {
             signalWrite = true;cacheWrite = p[0] == AssistPacket.HISTORY_POSITION;
@@ -493,7 +519,8 @@ public final class Assist extends Service {
                     .v("reservedMs", window).v("extendedSearch", extendedSearch);
             if (best != null) sent.v("fixNs", best.getElapsedRealtimeNanos()).v("cached", cachedBest)
                     .v("accuracyM", best.getAccuracy()).v("position", Base64.encodeToString(second, Base64.NO_WRAP));
-            if (signals != null) sent.v("writes", signals.writes).v("skipped", signals.skipped)
+            if (signals != null) sent.v("writes", signals.outbox.writes).v("skipped", signals.outbox.skipped)
+                    .v("retries", signals.outbox.retries)
                     .v("navSV", Integer.bitCount(signals.heard));
             if (forecast != null) {
                 sent.v("forecastUtc", forecast.utc).v("issuedUtc", forecast.issued())
@@ -517,8 +544,13 @@ public final class Assist extends Service {
     private void release() {
         main.removeCallbacks(timeout);main.removeCallbacks(checkBond);
         releaseGPS();stopScan();
+        if (signals != null) {
+            signals.outbox.disconnect();
+            if (!replied && best != null) pending.keepFix(best.getElapsedRealtimeMillis(), asHistory(best));
+        }
         if (!pairing && request != null)
-            Recorder.link(event("assistEnd").v("ack", replied));
+            Recorder.link(event("assistEnd").v("ack", replied).v("pending", pending.size())
+                    .v("dropped", pending.dropped));
         main.removeCallbacks(mtuTimeout);
         signals = null; forecast = null; mtu = 23;
         ending = signalWrite = cacheWrite = waitingMtu = false;

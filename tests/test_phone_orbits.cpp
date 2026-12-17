@@ -187,7 +187,7 @@ static void test(){
     e.utcMs+=100000;assert(!panel.prepare(e,nav));
     assert(!send(s,3,1,7,1) && nav.ready(stamp)==3);
     SignalQueue queue;queue.reset();
-    for(unsigned i=0;i<130;++i)queue.push(f.bytes,20,i);
+    for(unsigned i=0;i<130;++i)assert(queue.push(f.bytes,20,i)==(i<128));
     assert(queue.losses==2);
     for(unsigned i=0;i<128;++i)assert(queue.pop(f) && f.at==i);
     assert(!queue.pop(f));
@@ -195,6 +195,37 @@ static void test(){
 int main(int argc,char** argv){
     test();
     if(argc==1)return 0;
+    if(!strcmp(argv[1],"retry")){
+        Request live=q;live.history=true;
+        SignalStream stream;
+        for(unsigned j=0;j<3;++j){
+            SignalFrame f{10000+j*20,{}};int n=getchar();
+            assert(n>0 && n<=20 && fread(f.bytes,1,n,stdin)==unsigned(n));
+            assert(SignalFrame::valid(live,f.bytes,n));
+            if(!j){
+                assert(!SignalFrame::valid(q,f.bytes,n) && !SignalFrame::valid(live,f.bytes,n-1));
+                auto wrong=live;++wrong.id;assert(!SignalFrame::valid(wrong,f.bytes,n));
+                auto stale=f;put(stale.bytes+6,0x80000000u);
+                assert(!SignalFrame::valid(live,stale.bytes,n));
+            }
+            assert(stream.take(f)==(j==2?SignalStream::Codes:SignalStream::None));
+        }
+        auto& e=stream.epoch;
+        assert(getchar()==EOF && e.utcMs==1700000000123LL && int32_t(e.at)==-611332);
+        assert(e.n==2 && e.rows[0].sv==12 && e.rows[0].txNs==123456789012345LL);
+        assert(e.rows[1].sv==24 && e.rows[1].txNs==123456787654321LL);
+        PhoneHistory h;
+        assert(h.currentTrip(10040-e.at,10040));
+        h.resetTrip(100);assert(!h.currentTrip(10040-e.at,10040));
+        h.resetTrip(e.at-5);assert(h.currentTrip(10040-e.at,10040));
+        CodeHistory codes;assert(codes.gap(e.utcMs)<0);
+        codes.applied(e.utcMs);
+        assert(codes.gap(e.utcMs)==0 && codes.gap(e.utcMs-1000)==1);
+        codes.applied(e.utcMs+2500);
+        assert(codes.gap(e.utcMs)==0 && codes.gap(e.utcMs+2000)==.5f);
+        puts("Retried pair: 621332 ms, original UTC and codes, new nonce, duplicate and trip checks passed");
+        return 0;
+    }
     if(!strcmp(argv[1],"history")){
         Request live=q;live.history=true;
         Historical old;

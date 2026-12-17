@@ -113,15 +113,18 @@ struct PhoneHistory {
     int64_t stamps[16]{};unsigned next=0;
     bool split=false;uint32_t start=0;
     void resetTrip(uint32_t now){start=now;split=true;}
-    bool currentTrip(const Reply& r,uint32_t now)const{
+    bool currentTrip(uint32_t age,uint32_t now)const{
         // Ordered millis differences are defined within half the tick
         // range. Preserve the full UTC in the journal beyond that range.
-        auto age=r.ageAt(now);
         return age<=INT32_MAX && (!split || age<=uint32_t(now-start));
     }
+    bool currentTrip(const Reply& r,uint32_t now)const{return currentTrip(r.ageAt(now),now);}
+    bool contains(int64_t utcMs)const{
+        for(auto stamp:stamps)if(stamp==utcMs)return true;
+        return false;
+    }
     bool insert(const Reply& r){
-        if(!r.position())return false;
-        for(auto stamp:stamps)if(stamp==r.stamp())return false;
+        if(!r.position() || contains(r.stamp()))return false;
         stamps[next++%16]=r.stamp();return true;
     }
 };

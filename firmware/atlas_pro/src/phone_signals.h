@@ -13,6 +13,7 @@ struct SignalFrame {
     static bool valid(Request req,const uint8_t* p,unsigned n){
         if(!req.raw || req.kind!=Locate || n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x2b)return false;
         if(*p>=0x2a)return req.history && n==(*p==0x2a?15:18);
+        if(*p==0x27)return req.adaptive() && n==16 && u32(p+6)<=INT32_MAX;
         constexpr uint8_t sizes[]={20,20,20,14,20,8,20};
         return *p<=0x26 && n==sizes[*p-0x20];
     }
@@ -43,13 +44,12 @@ public:
     std::atomic<unsigned> losses{0};
     ForecastInbox forecast;
     void reset(){head=tail=losses=0;forecast.reset();}
-    void push(const uint8_t* p,unsigned n,uint32_t now){
+    bool push(const uint8_t* p,unsigned n,uint32_t now){
         auto t=tail.load();
-        // A missing fragment invalidates the rest of the stream. Retain the
-        // final position channel and report the loss on the serial log.
-        if(losses.load() || t-head.load()==Limit){++losses;return;}
+        // Reject the write so a lost fragment stays in the phone outbox.
+        if(losses.load() || t-head.load()==Limit){++losses;return false;}
         auto& f=frames[t%Limit];
-        f.at=now;memset(f.bytes,0,sizeof f.bytes);memcpy(f.bytes,p,n);tail=t+1;
+        f.at=now;memset(f.bytes,0,sizeof f.bytes);memcpy(f.bytes,p,n);tail=t+1;return true;
     }
     bool pop(SignalFrame& f){
         auto h=head.load();
@@ -63,6 +63,25 @@ struct Sky {
     Ray rays[128];
     unsigned n=0,seen=0,good=0,gl=0;
     uint32_t at=0;
+};
+
+// The last acknowledgement can be lost after a complete epoch arrived.
+// Use measurement time for both duplicate detection and correlation,
+// including the first retry after the Bluetooth controller restarts.
+struct CodeHistory {
+    static constexpr unsigned Limit=256;
+    int64_t stamps[Limit]{};
+    unsigned next=0;
+    float gap(int64_t utcMs)const{
+        int64_t nearest=INT64_MAX;
+        for(auto t:stamps)if(t){
+            int64_t dt=std::llabs(t-utcMs);
+            if(!dt)return 0;
+            nearest=std::min(nearest,dt);
+        }
+        return nearest==INT64_MAX?-1.f:nearest*.001f;
+    }
+    void applied(int64_t utcMs){stamps[next++%Limit]=utcMs;}
 };
 
 struct SignalStream {
@@ -103,9 +122,13 @@ struct SignalStream {
             return nav.receive(x,p[18],p[19],block,f.at)?Orbit:Broadcast;
         }
         case 0x23:
-            if(!x || x>Epoch::Limit || !PcfClock::valid(u32(p+8)) || u16(p+12)>=1000)break;
-            epoch.at=f.at-u16(p+6);epoch.utcMs=1000LL*u32(p+8)+u16(p+12);
+        case 0x27:{
+            auto utc=p+(op==0x27?10:8);
+            uint32_t age=op==0x27?u32(p+6):u16(p+6);
+            if(!x || x>Epoch::Limit || age>INT32_MAX || !PcfClock::valid(u32(utc)) || u16(utc+4)>=1000)break;
+            epoch.at=f.at-age;epoch.utcMs=1000LL*u32(utc)+u16(utc+4);
             epoch.n=0;remain=x;break;
+        }
         case 0x24:{
             if(!remain || !x || x>32){remain=0;break;}
             auto& m=epoch.rows[epoch.n++];
