@@ -1526,6 +1526,7 @@ static void live(const std::string& assets){
         assert(path.branch(0).anchor.fix.utc && path.branch(1).anchor.fix.utc);
         MapEstimate marker;ridebook::PositionDensity law;
         assert(path.position(marker,law,t) && law.partial && marker.hollow() && marker.queried);
+        assert(!marker.speedKnown && marker.estimatedKmh()>=0);
         checkSnapshot(path,marker);
         assert(std::isfinite(marker.train.positionSpread) && marker.train.nearby>=0 && marker.train.nearby<=1.00001f);
         assert(!journey.page.trains[1].departure); // retain the terminal arrival

@@ -45,7 +45,13 @@ public:
     int estimatedKmh()const{
         if(!visible() || train.pastEnd)return -1;
         if(speedKnown && pose.v>=0 && std::isfinite(pose.v))return int(lroundf(pose.v*3.6f));
-        if(posterior->partial || !(train.meanSpeed>=0) || !std::isfinite(train.meanSpeed))return -1;
+        // A truncated shortlist still has a speed conditional on the
+        // displayed train. Keep it approximate and the marker hollow.
+        if(posterior->partial){
+            auto& f=train.point;
+            return f.ok && f.speed>=0 && std::isfinite(f.speed)?5*int(lroundf(f.speed*(3.6f/5))):-1;
+        }
+        if(!(train.meanSpeed>=0) || !std::isfinite(train.meanSpeed))return -1;
         if(train.point.platform && posterior->atom(train.point.chain)>.5f)return 0;
         return 5*int(lroundf(train.meanSpeed*(3.6f/5)));
     }

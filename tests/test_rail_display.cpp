@@ -221,7 +221,13 @@ int main(){edges();unscheduled();confidenceInk();World w;w.fix(1000,2500,10000,1
         assert(e.estimatedKmh()==-1);
         e.train.meanSpeed=19.5f;
         assert(e.estimatedKmh()==70);
-        law.partial=true;assert(e.estimatedKmh()==-1);law.partial=false;
+        // Incomplete service search: report the speed on the displayed
+        // path, not a mean over an arbitrary subset of trains.
+        law.partial=true;e.train.point.speed=14.7f;
+        assert(e.estimatedKmh()==55 && !e.speedKnown);
+        e.train.meanSpeed=NAN;assert(e.estimatedKmh()==55);
+        e.train.point.speed=NAN;assert(e.estimatedKmh()==-1);
+        e.train.point.speed=25;law.partial=false;
         e.speedKnown=true;assert(e.estimatedKmh()==90);
         e.train.pastEnd=true;assert(e.estimatedKmh()==-1);}
     FlightEnergy job;FlightRow sample;sample.kind=18;MapEstimate dwell;
