@@ -137,7 +137,7 @@ static void aidReceiver(uint32_t now){
 #if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
     if(skipStartupAid && now-receiverAid.powered<60000)return;
 #endif
-    if(!aid || !gpsClock.known || !rail || lowPower || tripped || testOwns || replay.active() ||
+    if(!gpsClock.known || !rail || lowPower || tripped || testOwns || replay.active() ||
        bench.phase!=badge::Bench::Idle || receiverBusy() || rxProbe.family!=badge::ReceiverProbe::Casic ||
        !rxLink.verified || baud!=badge::ReceiverLink::Fast || now-nmea.lastGood>3000 || Serial1.available())return;
     badge::ReceiverAid::Hint h;
@@ -148,8 +148,36 @@ static void aidReceiver(uint32_t now){
         h.lon=badge::card::RailChart::longitude(receiverCentre);
         h.uncertainty=hypotf(std::max(100.f,lastRadius),.10f*(now-lastFix));
     }
+    using Watch=badge::ReceiverTime;
+    static Watch::Budget budget; // Retain across Endurance supply cycles.
+    auto& clock=receiverAid.clock;
+    auto utcMs=badge::clockUs()/1000;
+    if(!receiverAid.sending() && now-receiverAid.powered>=1200){
+        auto action=clock.check(budget,now,utcMs,nmea.ggaAt(),nmea.ggaUtcMs,
+            nmea.measuredGga || nmea.fixes,nmea.quality==0 && nmea.used==0,receiverAid.hotSent,[&](){
+                badge::PcfClock p;
+                return rtc::configured && rtc::read(p) && p.utc() && std::llabs(p.utc()-utcMs/1000)<=3;
+            });
+        if(action!=Watch::None){
+            Serial.printf("RXTIME stage=%u skew_ms=%ld action=%s init_ack=%u\n",clock.stage,long(clock.skew),
+                action==Watch::Seed?"seed":action==Watch::Hot?"hot":action==Watch::Cold?"cold":
+                action==Watch::Verified?"verified":"failed",rxProbe.assistance.init);
+            if(action==Watch::Seed){
+                uint8_t ini[66];badge::ReceiverAid::initial(ini,utcMs,h);Serial1.write(ini,sizeof ini);return;
+            }
+            if(action==Watch::Hot || action==Watch::Cold){
+                // Restart the receiver alone. Keep the UART settings and the
+                // journey. Reissue the cached forecast after the new epoch.
+                Serial1.print(action==Watch::Hot?"$PCAS10,0*1C\r\n":"$PCAS10,2*1E\r\n");
+                Serial1.flush(true);baudAt=now;rxLink.changed();rxWindow.reset(rxCounts());
+                receiverAid.slot=receiverAid.issued=receiverAid.next=0;
+                return;
+            }
+        }
+    }
+    if(!aid || clock.waiting)return;
     bool busy=receiverAid.sending();
-    receiverAid.tick(aid->stream.nav,now,badge::clockUs()/1000,h,nmea.measuredGga,
+    receiverAid.tick(aid->stream.nav,now,utcMs,h,nmea.measuredGga,
         [](const uint8_t* b,size_t n){
             if(n==82)rxProbe.assistance.sending(b[74]);
             Serial1.write(b,n);

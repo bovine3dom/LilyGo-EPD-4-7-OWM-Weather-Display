@@ -9,6 +9,44 @@ using namespace ridebook::pixel;
 using Aid=badge::ReceiverAid;
 static constexpr Request q{Locate,0x10203040,false,true,true,true};
 
+static void backupClock(){
+    using W=badge::ReceiverTime;
+    W::Budget budget;
+    W w;
+    // The badge calendar crosses midnight. The receiver trails it by
+    // 18 h 28 min. Time of day alone gives the equivalent positive skew.
+    constexpr int64_t midnight=1797465600000LL;
+    auto read=[&](uint32_t t,int skew=-66490000,bool lock=false,bool trusted=true){
+        auto at=uint32_t(UINT32_MAX-4500+t);
+        auto utc=midnight-1500+t;
+        return w.check(budget,at+40,utc+40,at,uint32_t((utc+skew)%86400000),
+                       lock,!lock,false,[=](){return trusted;});
+    };
+    for(int t=0;t<5000;t+=1000)assert(read(t,-1000)==W::None);
+    assert(read(5000)==W::None);
+    for(int i=0;i<20;++i)assert(read(5000)==W::None);
+    assert(read(6000)==W::None && read(7000)==W::Seed && w.skew==19910000);
+    assert(read(8000,-500)==W::Verified && !budget.used);
+    w={};
+    for(int t=0;t<20000;t+=1000)assert(read(t,-66490000,false,false)!=(W::Seed));
+    assert(w.done && !budget.used);
+    w={};
+    assert(read(0)==W::None && read(1000)==W::None && read(2000)==W::Seed);
+    assert(read(3000,0,true)==W::None && w.done && !budget.used);
+    w={};
+    for(int t=0;t<=30000;t+=1000){
+        auto expected=t==2000 || t==10000 || t==18000?W::Seed:t==8000?W::Hot:
+                      t==16000?W::Cold:t==24000?W::Failed:W::None;
+        assert(read(t)==expected);
+    }
+    assert(w.done && budget.used);
+    w={};
+    for(int t=40000;t<=50000;t+=1000){
+        auto a=read(t);assert(a!=W::Hot && a!=W::Cold);
+    }
+    assert(w.done && budget.take(3700000));
+}
+
 static void exercise(const ForecastPage& p){
     const int64_t utc=p.reference;
     assert(p.intact() && !p.covers(utc+604800) && !p.covers(utc+7201));
@@ -97,6 +135,7 @@ static void exercise(const ForecastPage& p){
     }
 }
 int main(){
+    backupClock();
     uint8_t request[8];q.bytes(request);assert(request[3]==(128|64|23) && request[2]==15);
     Request sync=q;sync.kind=Sync;sync.raw=false;sync.bytes(request);assert(request[2]==0 && request[3]==23);
     ForecastPage last;unsigned records=0;

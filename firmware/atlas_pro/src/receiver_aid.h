@@ -4,11 +4,66 @@
 #include <algorithm>
 
 namespace badge {
+// A sleeping L76K can retain a plausible but slow time. Check actual GGA
+// epochs after each correction. An AID-INI acknowledgement only confirms
+// receipt. The independent calendar must agree before a receiver restart.
+struct ReceiverTime {
+    enum Action { None, Seed, Hot, Cold, Verified, Failed };
+    struct Budget {
+        uint32_t last=0;
+        bool used=false;
+        bool take(uint32_t now){
+            if(used && now-last<3600000)return false;
+            last=now;used=true;return true;
+        }
+    };
+    uint32_t seen=0,changed=0,sample=0;
+    int32_t skew=0;
+    unsigned bad=0,stage=0;
+    bool waiting=false,done=false;
+    static int32_t delta(uint32_t tod,int64_t utcMs){
+        return int32_t((tod+129600000-utcMs%86400000)%86400000)-43200000;
+    }
+    template<class Trusted>
+    Action check(Budget& budget,uint32_t now,int64_t utcMs,uint32_t at,uint32_t tod,
+                 bool fixed,bool searching,bool alreadyHot,Trusted trusted){
+        if(done)return None;
+        if(fixed){done=true;waiting=false;return None;}
+        if(!searching || now-at>1500){bad=0;return None;}
+        if(at==seen)return None;
+        seen=at;
+        // A cold receiver can emit a GGA with an empty time field.
+        if(waiting){
+            if(at-changed<1500)return None;
+            waiting=false;changed=now;return Seed;
+        }
+        if(tod>=86400000 || utcMs<1577836800000LL || utcMs>=2147483648000LL){bad=0;return None;}
+        auto d=delta(tod,utcMs-(now-at));
+        bool coherent=at-sample>=500 && at-sample<=3500 && std::abs(d-skew)<1500;
+        sample=at;skew=d;
+        if(std::abs(d)<120000){
+            bad=0;
+            if(stage && std::abs(d)<5000){done=true;return Verified;}
+            return None;
+        }
+        bad=coherent?bad+1:1;
+        if(bad<3 || (stage && now-changed<6000))return None;
+        bad=0;changed=now;
+        if(stage==3 || !trusted()){done=true;return Failed;}
+        if(!stage){stage=1;return Seed;}
+        if(stage==1 && !budget.take(now)){done=true;return Failed;}
+        waiting=true;
+        if(stage==1 && !alreadyHot){stage=2;return Hot;}
+        stage=3;return Cold;
+    }
+};
+
 // Volatile L76K assistance only. The caller verifies the receiver family and
 // UART rate. Feed at most one frame per tick so reception and UI work continue.
 struct ReceiverAid {
     using Frame=ridebook::pixel::PredictedGps;
     using Nav=ridebook::pixel::Orbits;
+    ReceiverTime clock;
     uint32_t powered=0,last=0,slot=0,issued=0;
     unsigned next=0,sent=0,broadcasts=0;
     bool positioned=false,hotPending=false,hotSent=false;
