@@ -107,6 +107,27 @@ void test(int dir){
         assert(learned.density->atom(x)>.5f && learned.density->atom(x)<1);
         assert(!s.events.n && !s.meter.visit_count);
     }
+    // One stop time can have several stopping points. Consecutive
+    // projections of a waiting train retain each point in both directions.
+    {
+        RideSession s;s.pin(key);s.started=true;
+        float centre=tt.anchors[1].chain;
+        TunnelAnchor before{{zero+3300,centre-dir*1400,dir,0,6,20},tick,0,0,20,6};
+        auto n=fieldMotion();
+        RailFusion live(n);
+        auto at=live.query(tt,s,before,tick);
+        assert(at.valid() && at.estimate.positionSpread<7);
+        auto q=live.query(tt,s,before,tick+270000);
+        assert(q.valid() && q.estimate.point.platform && q.estimate.point.atStation==2);
+        auto path=q.density->paths[0];
+        assert(path.atStop>.5f && path.sigma>20 && fabsf(path.chain-centre)<1);
+        auto next=live.query(tt,s,before,tick+300000);
+        assert(next.valid() && next.estimate.point.platform && next.estimate.point.speed==0);
+        for(int i=8;i<=16;++i)assert(path.x[i]==next.density->paths[0].x[i]);
+        n.stopSigma=0;live.reset(n);
+        assert(live.query(tt,s,before,tick+270000).density->atom(centre)>.5f);
+        assert(!s.events.n && !s.meter.visit_count);
+    }
     auto ride=pin(zero-1800,Relation::Here,DelayBand::choose(0));
     RailFusion model;
     auto read=[&](uint32_t seconds){

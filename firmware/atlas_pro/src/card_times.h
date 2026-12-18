@@ -35,14 +35,22 @@ public:
         auto q=path.active().plan();chain=f.chain;
         // Use the displayed median to find the interval. A trajectory's
         // next field refers to the following stop during a platform wait.
+        // A dwell has an uncertain stopping point. Use the call identity,
+        // with chain distance to disambiguate repeat visits on a loop.
+        int last=-1;
         for(unsigned i=0;i<q.n;++i){
             if(q.flags(i)&2)continue;
-            if((q.stop(i).chain-chain)*f.dir>=0){next=i;break;}
-            previous=i;
+            if(f.platform){
+                if(q.stop(i).id==f.atStation && (next<0 || fabsf(q.stop(i).chain-chain)<fabsf(q.stop(next).chain-chain))){
+                    next=i;previous=last;
+                }
+            }else if((q.stop(i).chain-chain)*f.dir>=0){next=i;previous=last;break;}
+            last=i;
         }
+        if(next<0)previous=last;
         if(next<0)next=previous;
         if(next<0){count=0;return;}
-        platform=f.platform && fabsf(q.stop(next).chain-chain)<1;
+        platform=f.platform && f.atStation==q.stop(next).id;
         auto current=path.leader().key();
         if(count==q.n && version==path.revision() && first==path.firstCall() &&
            ridebook::sameRun(key,current) && now-updated<10000)return;

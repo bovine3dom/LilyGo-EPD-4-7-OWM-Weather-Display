@@ -61,7 +61,7 @@ struct MotionNoise {
     SignalStrip signals{};const MeetService* meets=nullptr;
     SpeedMemory memory{};
     float clearanceScale=1;
-    float observedStand=0;
+    float observedStand=0,stopSigma=0;
     MotionResponse response{};
     ClockNoise clock{};
     ViewNoise view{};
@@ -77,6 +77,7 @@ constexpr MotionNoise fieldMotion(){
     n.response.standWeight=1;
     n.response.rateSigma=.54f;
     n.response.platformM=100;
+    n.stopSigma=30;
     return n;
 }
 // One conditional distribution per dated train and departure phase.
@@ -86,6 +87,7 @@ class RailFusion {
     MotionNoise noise;
     struct Mode {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
+        TrackTable platforms{};
         const MeetService* meets=nullptr;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
@@ -314,11 +316,12 @@ class RailFusion {
     // braking, waiting and departure. All paths use the actual UTC.
     struct Motion {
         float rate=0,correlated=0,independent=0;
-        float fraction=0,tau=0;
+        float fraction=0,tau=0,stopSigma=0;
         bool relative=false;
         SpeedMemory memory;
         Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise):memory(noise.memory){
             if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
+            stopSigma=noise.stopSigma;
             memory.speed=std::min(memory.pace,memory.speed*noise.response.speedMemory(a.mps));
             float age=(now-a.at)*.001f,cruise=std::max(2.f,noise.fraction*noise.response.scatter(a.mps)*m.cruise);
             if(std::isfinite(m.pace))cruise=hypotf(cruise,.5f*fabsf(m.pace-m.cruise)*std::max(0.f,1-age/180));
@@ -361,6 +364,29 @@ class RailFusion {
             return std::clamp(1+gain/run,.02f,3.f);
         }
     };
+    // A public call fixes the time of a stop, but its coordinate can be
+    // many car lengths from the antenna. Give each trajectory a persistent
+    // stopping point. Warp both approach and release by the same amount;
+    // a stopped path stays still. Taper to zero at the last measured fix.
+    static float platformShift(const RunPlan& q,const Mode& m,const TunnelAnchor& a,
+                               const Forecast& f,float z,float sigma){
+        if(!(sigma>0) || !z || f.next<0)return 0;
+        float range=10*sigma,weight=0;
+        int previous=f.next-1;
+        while(previous>=0 && (q.flags(previous)&2))--previous;
+        for(int i:{previous,f.next}){
+            if(i<0 || unsigned(i)>=q.n)continue;
+            float centre=q.stop(i).chain,d=fabsf(f.chain-centre);
+            if(d>=range)continue;
+            // Keep the explicit cross-track distribution on mapped platforms.
+            if(m.platforms.at(centre).count())continue;
+            float reach=std::min(range,fabsf(a.measured()-centre));
+            if(i)reach=std::min(reach,.5f*fabsf(q.stop(i-1).chain-centre));
+            if(unsigned(i+1)<q.n)reach=std::min(reach,.5f*fabsf(q.stop(i+1).chain-centre));
+            weight=std::max(weight,(reach-d)/range);
+        }
+        return f.dir*z*sigma*weight;
+    }
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
                                uint32_t now,bool alternate,float z,const Motion& move,CallTimes* events=nullptr){
         MeetHold meet;
@@ -411,6 +437,7 @@ class RailFusion {
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
             if(first==a.fix.chain)first-=f.dir*a.extent;
+            f.chain+=platformShift(q,m,a,f,z,move.stopSigma);
             if(!f.platform)f.chain=a.reachable(now,f.dir,waitHere,plain?m.physicalLimit:m.entryLimit).limit(f.chain);
             f.chain=std::clamp(f.chain,std::min(first,last),std::max(first,last));
         }
@@ -486,7 +513,7 @@ public:
                 break;
             }
             if(j==rf.n)return;
-            auto m=prior(key,q,ride,a,noise,tt.tag);
+            auto m=prior(key,q,ride,a,noise,tt.tag);m.platforms=tt.tracks;
             auto x=post.get(key,m.departure.alternative());if(!x)return;
             added=std::max(added,rf.n-j);
             for(;j<rf.n;++j){
@@ -566,7 +593,7 @@ public:
             if(ref.run<0 && !partial)for(unsigned j=0;j<n;++j)bestRank=std::min(bestRank,ride.ranked(c.keys[j],c.rank[j]));
             for(unsigned j=0;j<n;++j){
                 auto key=ref.run>=0 || partial?display:c.keys[j];
-                auto& m=modes[j];m=prior(key,tt.plan(key),ride,a,noise,tt.tag);
+                auto& m=modes[j];m=prior(key,tt.plan(key),ride,a,noise,tt.tag);m.platforms=tt.tracks;
                 float diff=ref.run>=0 || partial?0:float(ride.ranked(key,c.rank[j]))-float(bestRank);
                 m.weight=expf(-diff/600.f);
             }
@@ -593,13 +620,13 @@ public:
                     envelope.reports=state.reports;envelope.views=state.views;
                     envelope.shift=(state.reports || state.views)?float(f.delay-path(0).delay):0;
                     envelope.measuredLag=m.lag.at?m.lag.seconds:NAN;
-                    envelope.pastEnd=f.next==int(q.n)-1 && f.platform && fabsf(f.chain-q.stop(q.n-1).chain)<1 &&
+                    envelope.pastEnd=f.next==int(q.n)-1 && f.platform && f.atStation==q.stop(q.n-1).id &&
                         !start && int64_t(a.fix.utc)+(now-a.at)/1000>q.arr(q.n-1)+f.delay+120;
                 }
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
                 float previousLag=0,lag1=0,lag2=0;
                 bool bounded=start || m.meets,extraHold=false;
-                bool wasStopped=false,wasPlatform=false;
+                bool wasStopped=false,wasPlatform=false;uint32_t prevStation=0;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);
                     auto sample=path(z);if(!sample.ok)sample=f;
@@ -614,7 +641,7 @@ public:
                             lag1+=law.mass(i-1)*(previousLag+lag)*.5f;
                             lag2+=law.mass(i-1)*(previousLag*previousLag+previousLag*lag+lag*lag)/3;
                         }
-                        if(wasPlatform && sample.platform && x[i]==x[i-1]){
+                        if(wasPlatform && sample.platform && prevStation==sample.atStation){
                             platformMass+=law.mass(i-1);
                             if(a.fix.utc && x[i]==a.measured())heldStation=sample.atStation;
                         }
@@ -623,7 +650,7 @@ public:
                         v2+=w*((previous*previous+previous*v+v*v)/3+(sample.blend?move.independent:0));
                         stopped+=w*.5f*(int(wasStopped)+int(v<.5f));
                     }
-                    previous=v;previousLag=lag;wasStopped=v<.5f;wasPlatform=sample.platform;
+                    previous=v;previousLag=lag;wasStopped=v<.5f;wasPlatform=sample.platform;prevStation=sample.atStation;
                 }
                 posterior.project(m.key,x,law,weight,f.dir,f.platform,alt,platformMass);
                 float spread=start?0:m.spread(a,now-a.at);
