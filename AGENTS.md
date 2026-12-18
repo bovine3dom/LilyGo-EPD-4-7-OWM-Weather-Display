@@ -3,6 +3,10 @@ Before asking the user to press RST, start a foreground USB watcher that checks 
 
 Make unsigned commits as you work.
 
+## Position accuracy
+
+Always use both the [mean energy score](docs/offline-flight.md#score-the-position-distribution) of the full predicted distributions and their calibration to judge accuracy. Compare versions at the same times against the same withheld observations. Include receiver uncertainty. Report observed coverage at several probability levels and by time since the last fix. Report missing and partial forecasts separately. Use marker errors only as secondary diagnostics. Reserve whole journeys for validation after tuning.
+
 ## Position evidence
 
 Keep as much evidence as possible, including weak, partial and conflicting observations. Preserve the source, measurement time and uncertainty. If storage limits require compression, retain the effect on the estimate and document the loss.
