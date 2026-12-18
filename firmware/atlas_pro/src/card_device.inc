@@ -24,15 +24,26 @@ bool europeanTimes(){
 bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
     if(cardRide && cardRide->connection.active)return cardRide->connection.position(e,d,now);
-    if(timedPath() && cardRide->passage.position(e,d,now,cardNet.get()))return true;
+    e={};
+    bool dated=timedPath() && cardRide->passage.position(e,d,now,cardNet.get());
     if(europeanTimes() && cardRide->manual){
-        e={};e.source="route-unresolved";return false;
+        if(!dated){e={};e.source="route-unresolved";}
+        return dated;
     }
-    if(!cardNet || !e.network(d,*cardNet,now*.001f,"card-track"))return false;
-    e.axes.sweep=[](const void* ctx,field::Axis a,float s,field::TraceSpan& span){
-        return static_cast<const eur::Network*>(ctx)->sweep(a,s,span);
-    };
-    return true;
+    if(!dated){
+        e={};
+        if(cardNet && e.network(d,*cardNet,now*.001f,"card-track")){
+            e.axes.sweep=[](const void* ctx,field::Axis a,float s,field::TraceSpan& span){
+                return static_cast<const eur::Network*>(ctx)->sweep(a,s,span);
+            };
+        }
+    }
+    if(!sdOnly || !cardRide)return e.visible();
+    // An unlisted train has its own rail projection. Only a pin ties a
+    // different alignment to a particular service.
+    for(unsigned i=e.axes.localBegin;i<e.axes.localEnd;++i)d.paths[i].key={};
+    return cardRide->connection.position(e,d,now,cardNet?cardNet->modeMass(false):1,
+                                                 cardNet?cardNet->modeMass(true):0);
 }
 bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now){
     if(!timedPath())return false;
@@ -50,7 +61,8 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
     return true;
 }
 bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){
-    if(cardRide && cardRide->connection.active)return false;
+    if(cardRide && (cardRide->connection.active || (sdOnly && !cardRide->manual &&
+            cardRide->connection.located && (!cardNet || cardNet->modeMass(false)>.5f))))return false;
     if(timedPath() && cardRide->passage.diverted()){
         auto& p=cardRide->passage;
         return cardNet && cardNet->predict((now+lookMs)*.001f,ahead,p.goal(p.forecast(now)));
@@ -66,7 +78,7 @@ uint64_t cameraRoute(){
 void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,uint32_t delivered=0){
     if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
     if(sdOnly && allocateJourney()){
-        cardRide->connection.observe(r);
+        if(cardRide->currentLeg(r.tick))cardRide->connection.observe(r);
         if(cardRide->connection.active){
             if(r.fromPhone)cardRide->ranges.solution(int64_t(r.utc)*1000+r.tod%1000);
             return;
@@ -99,10 +111,9 @@ bool cardProvider(const badge::ProviderLocation& p,uint32_t now){
     auto& j=*cardRide;auto s=j.providers.add(p);
     if(!s || !(s->power>0))return false;
     auto raw=eur::RailChart::point(s->fix.lon,s->fix.lat);
-    if(j.connection.active){
-        badge::RideReading r{};r.raw=raw;r.tick=p.tick;r.sigma=s->effectiveSigma();r.kmh=NAN;
-        j.connection.observe(r,true);
-    }else{
+    badge::RideReading r{};r.raw=raw;r.tick=p.tick;r.sigma=s->effectiveSigma();r.kmh=NAN;
+    j.connection.observe(r,true);
+    if(!j.connection.active){
         j.providers.condition(j.passage);j.refreshWinner();
         // Keep the untimed network available for a cold start or diversion.
         // On a warm graph, score the resident tracks without moving the GPS clock.

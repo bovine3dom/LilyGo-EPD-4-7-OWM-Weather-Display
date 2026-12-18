@@ -5,16 +5,16 @@
 #include "ride_fix.h"
 
 namespace badge::card {
-// While the rider explicitly leaves rail, the state is a point in the map
-// plane. A walk, bus ride or ferry can take any direction. Use the same
-// posterior and station marginal as the rail display's pedestrian branch.
+// Conditional on travel away from the mapped railway. Keep this law
+// warm during automatic matching. Between trains gives it all the mass.
 struct Connection {
     struct Noise {
-        float motionMps=2,velocitySeconds=8,sharedMetres=6,providerTail=4;
+        float motionMps=.52f,velocitySeconds=24,sharedMetres=6,providerTail=4;
+        float turning=.32f,wander=1.6f,unknownMps=2;
     } noise;
     // Only receiver records can seed the measured graph on resumption.
     RideReading latest{};
-    bool active=false,located=false,haveReading=false;
+    bool active=false,located=false,haveReading=false,speedKnown=false;
     uint32_t boundary=0,epoch=0;
     uint64_t completed=0;
     field::V centre{},velocity{};
@@ -23,14 +23,14 @@ struct Connection {
     void toggle(uint32_t now){
         if(active)completed+=uint32_t(now-boundary);
         active=!active;boundary=now;
-        if(active){
-            located=haveReading;velocity={};
-            if(located){centre=latest.raw;variance=latest.sigma*latest.sigma;epoch=latest.tick;}
-        }
+        // A mode change imposes identity, not a new receiver observation.
+        // Keep the fused centre (including provider and range evidence).
+        if(active){velocity={};speedKnown=false;}
     }
     float growth(float seconds)const{
-        float speed=noise.motionMps+field::norm(velocity)*(1-expf(-seconds/noise.velocitySeconds));
-        return speed*seconds;
+        float speed=speedKnown?noise.motionMps+noise.turning*field::norm(velocity)*
+            (1-expf(-seconds/noise.velocitySeconds)):noise.unknownMps;
+        return hypotf(noise.wander*sqrtf(seconds),speed*seconds);
     }
     field::V expected(float dt)const{
         return centre+velocity*(noise.velocitySeconds*(1-expf(-dt/noise.velocitySeconds)));
@@ -40,7 +40,6 @@ struct Connection {
         // A delayed sample from the train belongs to the preceding leg.
         if(active && int32_t(r.tick-boundary)<0)return;
         if(!provider && (!haveReading || int32_t(r.tick-latest.tick)>=0)){latest=r;haveReading=true;}
-        if(!active){located=haveReading;return;}
         int32_t delta=located?int32_t(r.tick-epoch):0;
         float dt=fabsf(float(delta))*.001f;
         float drift=growth(dt),obs=r.sigma*r.sigma;
@@ -62,7 +61,10 @@ struct Connection {
         }
         if(!located || delta>=0){
             if(provider)velocity=velocity*expf(-dt/noise.velocitySeconds);
-            else velocity=std::isfinite(r.kmh) && r.kmh>0?r.course*(r.kmh/3.6f):field::V{};
+            else{
+                speedKnown=std::isfinite(r.kmh) && r.kmh>=0;
+                velocity=speedKnown?r.course*(r.kmh/3.6f):field::V{};
+            }
             epoch=r.tick;located=true;
         }
     }
@@ -72,7 +74,7 @@ struct Connection {
     // Keep motion growth tied to the last observed position, even during
     // a sequence of one-second range updates.
     template<class Vote> bool condition(uint32_t at,unsigned signals,Vote vote){
-        if(!active || !located || int32_t(at-boundary)<0)return false;
+        if(!located || (active && int32_t(at-boundary)<0))return false;
         int32_t delta=int32_t(at-epoch);
         float dt=fabsf(float(delta))*.001f,drift=growth(dt);
         auto prior=delta>=0?expected(dt):centre-(expected(dt)-centre);
@@ -93,11 +95,16 @@ struct Connection {
         variance=std::max(0.f,float(variance+gain*gain*(wide-projected)));
         return true;
     }
-    bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now)const{
-        if(!active || !located)return false;
+    bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,float area=1,float rail=0)const{
+        if(!located){if(active)e={};return e.visible();}
         float dt=std::max(0.f,int32_t(now-epoch)*.001f);
-        e.station(d,expected(dt),hypotf(sqrtf(variance),noise.sharedMetres),growth(dt));
-        e.source="between trains";return e.visible();
+        float sigma=hypotf(sqrtf(variance),noise.sharedMetres);
+        if(!active && e.visible())e.includeArea(d,expected(dt),hypotf(sigma,growth(dt)),area,rail);
+        else{
+            e={};e.station(d,expected(dt),sigma,growth(dt));
+            e.source=active?"between trains":"unassigned";
+        }
+        return e.visible();
     }
 };
 }

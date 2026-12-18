@@ -158,7 +158,7 @@ public:
     ProviderBank providers;
     RangeBank ranges;
     bool useRange(){
-        if(!ranges.condition(passage,connection))return false;
+        if(!ranges.condition(passage,connection,manual))return false;
         refreshWinner();return true;
     }
     bool currentLeg(uint32_t tick)const{return !stops.transferred || int32_t(tick-legAt)>=0;}
@@ -351,10 +351,13 @@ public:
         if(page.status==sd::Status::OutsideDates)return "Outside timetable dates.";
         return "No train fits these stops yet.";
     }
-    void footer(char (&out)[66],const WorldZones& zones,uint32_t now){
+    void footer(char (&out)[66],const WorldZones& zones,uint32_t now,bool unassigned=false){
         if(connection.active){std::snprintf(out,sizeof(out),"Between trains  /  Resume matching");return;}
         if(manual && page.status!=sd::Status::Ok && !passage.ready()){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
+        if(!manual && (unassigned || passage.diverted())){
+            std::snprintf(out,sizeof(out),"%u possible",page.total);return;
+        }
         char lead[30]={},clock[24]={},delta[26]={};
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);
         const auto& t=choice;

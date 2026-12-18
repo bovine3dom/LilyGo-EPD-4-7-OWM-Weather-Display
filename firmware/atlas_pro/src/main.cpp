@@ -319,7 +319,7 @@ MapEstimate positionAt(uint32_t now){
     MapEstimate e;
     if(lowPower)return e;
     if(sdOnly){
-        if(timedPath() || (cardRide && cardRide->connection.active) ||
+        if(timedPath() || (cardRide && cardRide->connection.located) ||
            ((hasFix || (cardRide && cardRide->providers.available())) && europeanTrack()))cardPosition(e,evidence.density,now);
         return e;
     }
@@ -1239,10 +1239,9 @@ void input(uint32_t now){
             }
             break;}
         case 'l':if(ready && !testOwns){
-#ifdef H752_ATLAS_PROFILE
-            if(rail && !tripped && !lowPower && !replay.active() && !receiverBusy() && bench.phase==badge::Bench::Idle)
+            if(rail && !tripped && !lowPower && !replay.active() && !receiverBusy() &&
+               bench.phase==badge::Bench::Idle && h752::supply(battery)==h752::Supply::Usb)
                 flightCardTick(millis(),true,true);
-#endif
             flightStatus(false);
         }break;
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
@@ -1602,7 +1601,7 @@ void show(uint32_t now){
     auto p=solution.pose;auto loc=solution.loc;auto model=solution.train.point;
     bool cardTimes=europeanTimes();unsigned cardRevision=cardTimes?cardRide->revision+1:0;
     if(redraw || cardRevision!=printedRide || trip.revision!=stripVersion || now-stripAt>=1000){
-        if(cardTimes)cardRide->footer(tripLine,zones,modelNow);
+        if(cardTimes)cardRide->footer(tripLine,zones,modelNow,solution.axes.onFoot);
         else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
         stripAt=now;stripVersion=trip.revision;
     }
@@ -1746,7 +1745,7 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
     char height[8]={};
     if((hasFix || solution.scheduleOnly) && !lowPower){
         float h=NAN;
-        if(timedPath() && solution.axes.graph==&cardRide->passage && solution.visible())
+        if(timedPath() && solution.axes.graph==&cardRide->passage && solution.train.point.ok)
             h=cardRide->passage.height(solution.loc.s);
         else if(!solution.axes.trace && regional && loc.s>=0 && (!gap?loc.lateral2<=50*50:
             (model.ok && now-anchor.at<=1800000) || (motion.line==regions.active() && now-motion.at<=120000)))

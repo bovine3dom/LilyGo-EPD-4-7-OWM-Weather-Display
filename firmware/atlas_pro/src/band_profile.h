@@ -8,7 +8,7 @@ namespace badge {
 // on separate axes, including when both use zero for their predicted position.
 struct BandProfiles {
     unsigned count=1;
-    uint8_t first[field::BeamSize]{},group[field::BeamSize]{};
+    uint8_t first[MapAxes::Slots]{},group[MapAxes::Slots]{};
     BandProfiles()=default;
     BandProfiles(const ridebook::PositionDensity& d,const MapAxes* axes){
         if(!axes || !axes->trace)return;

@@ -16,7 +16,8 @@ struct PositionEvidence {
         int dir=1;
         float left=NAN;
         float offset(float chain)const{return (chain-zero)*dir;}
-    } axis[field::BeamSize];
+    } axis[MapAxes::Slots];
+    unsigned area=MapAxes::Slots;bool onFoot=false;
     int dir=1;
     float centre=-1;
     bool clockOnly=false;
@@ -34,20 +35,21 @@ struct PositionEvidence {
         else if(queried && p.ok && p.chain==marker)bank.describe(tt,trip,anchor,now,d);
         else d.clear();
         profiles=BandProfiles(d,axes);
+        area=axes?axes->area:MapAxes::Slots;onFoot=axes && axes->onFoot;
         dir=p.dir?p.dir:anchor.fix.dir?anchor.fix.dir:1;
         if(!d.n)return;
-        if(axes && axes->trace && (!p.ok || axes->localEnd)){
+        if(axes && axes->trace && (!p.ok || axes->localEnd || area<d.n)){
             // Each graph branch measures displacement from its own prediction.
             // Put zero under the marker. Project the branch's origin onto
             // the marker heading, then measure travel along that railway.
             centre=p.ok?marker:std::isfinite(axes->graphCentre)?axes->graphCentre:d.paths[0].chain;dir=1;
             auto main=axes->at(0,centre);
-            axis[0]={centre,1,0};
-            for(unsigned k=1;k<profiles.count;++k){
+            if(onFoot)main.p=axes->station;
+            for(unsigned k=0;k<profiles.count;++k){
                 unsigned j=profiles.first[k];
-                float at=axes->localEnd?d.paths[j].chain:0;
+                float at=k==0?centre:axes->localEnd?d.paths[j].chain:0;
                 auto pose=axes->at(j,at);
-                int sign=field::dot(main.d,pose.d)<0?-1:1;
+                int sign=axes->plane(j)?1:field::dot(main.d,pose.d)<0?-1:1;
                 auto delta=pose.p-main.p;
                 axis[k]={at-sign*field::dot(delta,main.d),sign,main.d.x*delta.y-main.d.y*delta.x};
             }
@@ -95,14 +97,14 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
         ink.line(146,24,"%+.0f m from %s",(s.centre-q.stop(nearest).chain)*s.dir,tt.name(q.stop(nearest).id));
     }else{
         ink.line(120,16,"Map: %s",s.source);
-        ink.line(146,24,"%s",d.n?"Rail position":"Waiting for a route estimate");
+        ink.line(146,24,"%s",s.onFoot?"Unassigned":d.n?"Rail position":"Waiting for a route estimate");
     }
     if(d.n){
         // One row per distinct railway, in the same order as the path list.
         // Share the horizontal and vertical scales, including small alternatives.
         float span=s.span(),width=span/59;
         unsigned lanes=s.profiles.count;
-        float peaks[field::BeamSize]{},sum=0,bins[119];
+        float peaks[MapAxes::Slots]{},sum=0,bins[119];
         for(unsigned k=0;k<lanes;++k){
             float top=0;
             for(int i=-59;i<=59;++i){
@@ -135,10 +137,12 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
             float pct=100*p.mass/d.total;
             char weight[12];std::snprintf(weight,sizeof(weight),"%.1f%%",pct);
             const char* share=pct>0 && pct<.1f?"<0.1%":pct>99.9f && d.n>1?">99.9%":weight;
-            if(lanes>1)ink.line(y,24,"%6s  [%u] %.9s",share,lane+1,label(p.key));
-            else ink.line(y,24,"%6s  %.13s",share,label(p.key));
+            const char* name=j==s.area?"Area":label(p.key);
+            if(lanes>1)ink.line(y,24,"%6s  [%u] %.9s",share,lane+1,name);
+            else ink.line(y,24,"%6s  %.13s",share,name);
             char phase[12];int stop=std::clamp(int(lroundf(100*p.atStop)),0,100);
-            if(std::isfinite(s.axis[lane].left)){
+            if(j==s.area)c.text(296,y,24,"area");
+            else if(std::isfinite(s.axis[lane].left)){
                 // Local track hypotheses have no timetable dwell state.
                 float left=s.axis[lane].left;
                 if(fabsf(left)>=.5f){

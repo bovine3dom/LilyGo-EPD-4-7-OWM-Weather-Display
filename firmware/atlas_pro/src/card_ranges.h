@@ -19,7 +19,11 @@ class RangeBank {
     Observation channels[Channels];
     unsigned head=0,count=0,tail=0,used=0,next=0;
     unsigned generation=UINT32_MAX,blocked=0;
-    phone::CodeHistory applied;
+    // A timetable reload invalidates rail geometry only. Keep the
+    // independent plane cursor so that an epoch conditions each branch
+    // once, including pairs received before the first matching service.
+    phone::CodeHistory applied,areaApplied;
+    unsigned areaNext=0;
     // Playback can cross both a card read boundary and a display frame.
     Observation partial[phone::RangeRecord::Epoch::Limit];
     Piece group;
@@ -28,14 +32,17 @@ public:
     phone::PhoneFusion filter;
     unsigned evicted=0;
     void clear(){
-        head=count=tail=used=next=evicted=0;generation=UINT32_MAX;group.count=0;applied={};blocked=0;
+        head=count=tail=used=next=areaNext=evicted=0;generation=UINT32_MAX;group.count=0;
+        applied={};areaApplied={};blocked=0;
     }
     bool keep(int64_t stamp,uint32_t at,uint32_t nearest,const Observation* rows,unsigned n){
         if(n<2 || n>phone::RangeRecord::Epoch::Limit || !nearest || !applied.gap(stamp))return false;
         for(unsigned i=0;i<count;++i)if(entry(i).stamp==stamp)return false;
         while(count==Slots || used+n>Channels){
             used-=entry(0).n;head=(head+1)%Slots;--count;
-            if(next)--next;else ++evicted;
+            if(!next && !areaNext)++evicted;
+            if(next)--next;
+            if(areaNext)--areaNext;
         }
         entry(count++)={stamp,at,nearest,tail,n};
         for(unsigned i=0;i<n;++i){channels[tail]=rows[i];tail=(tail+1)%Channels;}
@@ -58,28 +65,37 @@ public:
             auto& e=entry(i);e.nearest=uint32_t(std::min<int64_t>(e.nearest,std::llabs(e.stamp-stamp)));
         }
     }
-    bool condition(CardPassage& path,Connection& connection){
-        if(!count || (connection.active?!connection.located:!path.ready()))return false;
+    bool condition(CardPassage& path,Connection& connection,bool pinned){
+        if(!count)return false;
         if(generation!=path.generation()){
             next=0;generation=path.generation();applied={};blocked=0;
         }
-        if(next>=count || (blocked && blocked==path.revision()))return false;
-        auto& e=entry(next);auto& panel=filter.panel;
-        float gap=applied.gap(e.stamp);
-        if(!e.nearest || !gap){++next;return false;}
+        bool train=!connection.active && path.ready() && next<count && (!blocked || blocked!=path.revision());
+        bool area=!pinned && connection.located && areaNext<count;
+        if(!train && !area)return false;
+        auto& e=entry(train?next:areaNext);auto& panel=filter.panel;
+        if(train && next!=areaNext)area=false;
+        if(!e.nearest){next+=train;areaNext+=area;return false;}
         panel.n=panel.predictions=0;ridebook::pixel::RangePanel::Reference ref;
         for(unsigned i=0;i<e.n;++i)panel.add(channels[(e.start+i)%Channels],ref);
-        if(panel.n<2){++next;return false;}
-        if(connection.active){
-            float weight=panel.noise.weight(gap,e.nearest);
-            if(!connection.condition(e.at,panel.n,[&](field::V p){
+        if(panel.n<2){next+=train;areaNext+=area;return false;}
+        bool usedArea=false;
+        if(area){
+            ++areaNext;
+            float weight=panel.noise.weight(areaApplied.gap(e.stamp),e.nearest);
+            usedArea=weight>0 && connection.condition(e.at,panel.n,[&](field::V p){
                 auto site=ridebook::pixel::ecef(RailChart::latitude(p),RailChart::longitude(p),filter.unknownM);
                 // The rider can face and move in any direction. Use the
                 // code differences and integrate the shared height error.
                 return exp(-weight*panel.cost(site,{},filter.unknownSigma,{},false));
-            })){++next;return false;}
-        }else if(!filter.ranges(path,e.at,gap,e.nearest)){
-            blocked=path.revision();return false;
+            });
+            if(usedArea)areaApplied.applied(e.stamp);
+        }
+        if(!train)return usedArea;
+        float gap=applied.gap(e.stamp);
+        if(!gap){++next;return usedArea;}
+        if(!filter.ranges(path,e.at,gap,e.nearest)){
+            blocked=path.revision();return usedArea;
         }
         applied.applied(e.stamp);++next;blocked=0;return true;
     }

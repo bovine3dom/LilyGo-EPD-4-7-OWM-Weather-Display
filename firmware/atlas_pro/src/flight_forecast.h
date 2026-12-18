@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "flight_energy.h"
-#include "connection_cloud.h"
 namespace badge {
 // A snapshot is an estimator output. Keep the two full service keys, the
 // displayed point and the weighted map positions from this exact query.
@@ -41,16 +40,20 @@ struct FlightForecast {
         // Its service key is the same as the first scheduled alignment.
         if(h.line>0 && e.axes.localEnd)h.sigma=2;
         bool walking=h.line==-1 && e.axes.onFoot;
+        bool area=!walking && e.axes.area<d.n;
         if(walking)h.sigma=3;
+        if(area)h.sigma+=3; // layouts 4/5: automatic with an area branch
         auto branch=[&](unsigned j){
+            if(area && e.axes.plane(j))return 255;
             return h.line<=0?int(j):e.axes.local(j)?int(h.line):e.axes.origin[j].id;
         };
-        if(h.line>0)h.course=branch(0);
+        if(h.line>0 || area)h.course=branch(e.axes.onFoot?e.axes.area:0);
         unsigned n=0;float sum=0;
         auto emit=[&](unsigned j,float x,float y,float weight){
             if(n>=Capacity || !(weight>0) || !std::isfinite(x) || !std::isfinite(y))return false;
             int id=branch(j);
-            if(id<0 || id>=(h.line>0?h.line+int(h.sigma==2):field::BeamSize))return false;
+            if(!(area && e.axes.plane(j)) &&
+               (id<0 || id>=(h.line>0?h.line+int(h.sigma==2 || h.sigma==5):field::BeamSize)))return false;
             unsigned slot=n%PerRow;
             auto& r=out[1+n/PerRow];
             if(!slot){
@@ -61,11 +64,8 @@ struct FlightForecast {
             std::memcpy(bytes+16+slot*sizeof(v),v,sizeof(v));bytes[64+slot]=uint8_t(id);
             ++r.listed;++n;sum+=weight;return true;
         };
-        bool complete=walking?connectionCloud(e.train.positionSpread,[&](float x,float y,float p){
-            return emit(0,e.axes.station.x+x,e.axes.station.y+y,p);
-        }):e.axes.trace && !e.axes.onFoot && d.n<=field::BeamSize && ridebook::energyPoints(d,
-            [&](unsigned j,float s){return e.axes.at(j,s).p;},
-            [&](unsigned j,float s){return forecastTracks(e,j,s);},emit);
+        bool complete=(e.axes.trace || e.axes.area==0) && forecastPoints(e,
+            [&](unsigned j,float s){return e.axes.at(j,s).p;},emit);
         if(!complete || !(fabsf(sum-1)<.0001f)){
             h.flags|=128;return 1;
         }

@@ -197,7 +197,8 @@ static void unscheduled(){
     MapEstimate foot;foot.station(law,{250,10},12,0);
     assert(foot.visible() && foot.axes.onFoot && foot.hollow());
     job.start(sample,foot,{250,10},4,unused);
-    assert(job.step() && !(job.row.flags&16));
+    while(!job.step()){}
+    assert(job.row.speed==144 && (job.row.flags&16));
     assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,noTimetable,&foot.axes)==2);
 }
 int main(){edges();unscheduled();confidenceInk();World w;w.fix(1000,2500,10000,18);assert(!w.ink(1000).visible());

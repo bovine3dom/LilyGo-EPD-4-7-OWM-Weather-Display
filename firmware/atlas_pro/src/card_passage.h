@@ -631,8 +631,13 @@ public:
         float lateral=d.nearest;
         if(count==2){
             auto e=apply(1);
-            lateral=std::min(lateral,e.nearest);
-            if(bootstrap && distinct)return;
+            lateral=fminf(lateral,e.nearest);
+            // The search compared listed services. It has yet to compare
+            // their union with an unlisted train on the local railway.
+            if(bootstrap && distinct){
+                if(!late)alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+                return;
+            }
             if(!distinct && std::isfinite(d.nearest) && std::isfinite(e.nearest))odds.segment(elapsed,model);
             // Either compare the two integrated observations or, on a cold
             // start, the two route projections. Never multiply both scores.
@@ -643,7 +648,7 @@ public:
         // A pin fixes the service, not which rails it takes. Compare
         // geometry at measurement time, not distance from the old marker.
         // Leave the two dated clocks intact for a subsequent rejoin.
-        if(!distinct && !late)
+        if(!late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
         if(lag.n)replayReception();
     }

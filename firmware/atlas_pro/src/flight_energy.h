@@ -2,6 +2,7 @@
 #pragma once
 #include "ride_flight.h"
 #include "rail_display.h"
+#include "connection_cloud.h"
 #include "../../../tools/ridebook/energy_score.hpp"
 namespace badge {
 inline ridebook::TrackLaw forecastTracks(const MapEstimate& e,unsigned i,float s){
@@ -10,6 +11,23 @@ inline ridebook::TrackLaw forecastTracks(const MapEstimate& e,unsigned i,float s
     if(!a.trace || !a.other(i))return e.density()->platforms(s);
     if(a.otherStop.count() && a.otherStop.chain()==s)return {a.otherStop,a.otherFix};
     return {a.otherTracks.at(s),a.otherFix};
+}
+// One projection for the live score and the recorded distribution.
+template<class Project,class Emit> bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
+    auto& d=*e.density();
+    unsigned rails=std::min(d.n,e.axes.area),used=0;
+    if(rails>field::BeamSize || !ridebook::energyPoints(d,project,
+        [&](unsigned i,float s){return forecastTracks(e,i,s);},
+        [&](unsigned i,float x,float y,float w){++used;return emit(i,x,y,w);},32,rails))return false;
+    if(rails==d.n)return true;
+    if(rails+1!=d.n)return false;
+    auto& a=d.paths[rails];
+    auto point=[&](float x,float y,float p){
+        return emit(rails,e.axes.station.x+x,e.axes.station.y+y,p*(a.mass/d.total));
+    };
+    if(used+144<=192)return connectionCloud(a.sigma,point);
+    if(used+36<=192)return connectionCloud<6>(a.sigma,point);
+    return connectionCloud<4>(a.sigma,point);
 }
 // Type 18. Freeze map points before the receiver update. The pointers
 // in MapEstimate can change as soon as the application accepts the fix.
@@ -29,11 +47,13 @@ public:
         row.planned=std::min(e.train.reports,32767u);
         row.predicted=std::min(e.train.views,32767u);
         row.speed=-1;
-        if(!e.visible() || e.axes.onFoot || !(sigma>0 && sigma<255))return;
+        if(!e.visible() || e.density()->partial || !(sigma>0 && sigma<255))return;
         row.sigma=lroundf(sigma);
-        if(cloud.freezeTracks(*e.density(),[&](unsigned i,float s){
+        if(cloud.freezePoints([&](auto emit){
+            return forecastPoints(e,[&](unsigned i,float s){
                 return e.axes.trace?e.axes.at(i,s).p:project(s);
-            },[&](unsigned i,float s){return forecastTracks(e,i,s);}))row.speed=cloud.size();
+            },emit);
+        }))row.speed=cloud.size();
     }
     bool step(){
         if(!pending)return false;

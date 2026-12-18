@@ -62,9 +62,13 @@ def coverage(rows):
 
 def unpack(data, index, h):
     """Validate the entire group before returning any probability mass."""
-    local = h.sigma_m == 2
+    local = h.sigma_m in (2, 5)
     walking = h.sigma_m == 3
-    if (h.sigma_m not in (1, 2, 3) or (local and (h.line < 1 or h.course_deg not in range(h.line+1)))
+    area = h.sigma_m in (4, 5)
+    if (h.sigma_m not in (1, 2, 3, 4, 5) or (local and h.line < 1)
+            or (area and (h.line < 0 or h.flags & 1 or not h.run and not h.flags & 128))
+            or ((local or area) and h.course_deg not in range(h.line + local or 6)
+                and not (area and h.course_deg == 255))
             or (walking and (h.line != -1 or h.run != 144)) or (h.line == -1 and h.run and not walking)
             or h.run > 192 or h.systems != (h.run + 3) // 4
             or h.line not in (-1, 0, 1, 2) or (h.utc and h.receiver_tod_ms >= 1000)
@@ -81,9 +85,13 @@ def unpack(data, index, h):
         for j in range(r.listed):
             x, y, w = struct.unpack_from('<fff', raw, 16+j*12)
             branch = raw[64+j]
-            if not all(map(isfinite, (x, y, w))) or w <= 0 or branch >= (1 if walking else h.line + local or 6):
+            if (not all(map(isfinite, (x, y, w))) or w <= 0
+                    or branch >= (1 if walking else h.line + local or 6) and not (area and branch == 255)):
                 return None
             points.append((x, y, w, branch))
+    if area and points and (sum(p[3] == 255 for p in points) not in (16, 36, 144)
+                            or not any(p[3] == h.course_deg for p in points)):
+        return None
     if points and abs(sum(p[2] for p in points) - 1) > .00011:
         return None
     return points
@@ -94,11 +102,11 @@ def service_weights(h, points):
         return []
     keys = [(h.station, h.date), (h.measured_chain_or_unused_m, h.prior_chain_m & U32)]
     keys = keys[:h.line]
-    if h.sigma_m == 2:
+    if h.sigma_m in (2, 5):
         keys.append(keys[0])
     return [dict(table=key >> 26, run=key & ((1 << 26)-1), day=day,
                  marker=(h.course_deg == i), weight=sum(w for _, _, w, branch in points if branch == i),
-                 local_rail=i == h.line)
+                 local_rail=i == h.line, unlisted=i == h.line and not h.flags & 1)
             for i, (key, day) in enumerate(keys)]
 
 
@@ -161,7 +169,8 @@ def compare(data, fixes, windows=(), *, connections=False):
                    omitted_rail_mass=None if h.spread_m == 65535 else h.spread_m/65534,
                    manual=bool(h.flags & 1), timetable_only=bool(h.flags & 8),
                    endurance=bool(h.flags & 32), platform=bool(h.flags & 64),
-                   connection=connections, candidates=h.candidates, routes=service_weights(h, points))
+                   connection=connections, candidates=h.candidates, routes=service_weights(h, points),
+                   area_mass=sum(w for _, _, w, branch in points if branch == 255))
         row['radial_rank'] = radial_rank(points, h.x_m, h.y_m, row['marker_error_m'], row['radius_m']/R68)
         matches.append((row, x, y, points))
     if matches:

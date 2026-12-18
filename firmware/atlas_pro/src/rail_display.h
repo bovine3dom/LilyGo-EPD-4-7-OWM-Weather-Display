@@ -26,7 +26,12 @@ struct MapAxes {
     float otherCentre=NAN; // same fraction of the current leg on the second route
     int line=0;
     field::V station{};
-    bool onFoot=false;
+    // The final path can be the east/west marginal of an isotropic
+    // unassigned position. It has no rail origin, platform or service.
+    static constexpr unsigned Slots=field::BeamSize+1;
+    unsigned area=Slots;
+    bool onFoot=false; // the marker belongs to this conditional
+    bool plane(unsigned i)const{return i==area;}
     // A selected train can take rails outside its timetable geometry.
     // Keep these axes distinct, even if an edge and a route share an ID.
     unsigned localBegin=0,localEnd=0;
@@ -35,9 +40,11 @@ struct MapAxes {
     bool local(unsigned i)const{return i>=localBegin && i<localEnd;}
     bool other(unsigned i)const{return origin[i].id!=origin[localBegin?0:localEnd].id;}
     field::Pose at(unsigned i,float s,float* reached=nullptr)const{
+        if(plane(i)){if(reached)*reached=s;return {station+field::V{s,0},{1,0},0,-1,field::Free};}
         return local(i)?localTrace(localGraph,origin[i],s,reached):trace(graph,origin[i],s,reached);
     }
     bool same(unsigned i,unsigned j)const{
+        if(plane(i) || plane(j))return i==j;
         if(local(i)!=local(j))return false;
         auto a=origin[i],b=origin[j];return a.id==b.id && a.s==b.s && a.dir==b.dir;
     }
@@ -238,6 +245,35 @@ public:
             addMoments(d,j,variance,train.nearby);
         train.positionSpread=sqrtf(variance);
     }
+    // Preserve all railway phases on their own axes. Append the plane
+    // marginal without sorting so that every projector keeps its index.
+    // As with alternative railways, use the winning conditional median.
+    void includeArea(ridebook::PositionDensity& d,field::V centre,float spread,float area,float rail){
+        static_assert(ridebook::PositionDensity::Limit>=MapAxes::Slots);
+        if(!visible() || !(spread>0 && area>0 && rail>0) || d.n>field::BeamSize)return;
+        for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=rail/d.total;
+        d.total=rail+area;
+        d.omittedMass*=rail;
+        axes.station=centre;axes.area=d.n;
+        auto& p=d.paths[d.n++];p={};p.mass=area;p.sigma=spread;
+        for(int i=0;i<=d.N;++i)p.x[i]=spread*ridebook::MotionLaw::z(i);
+        p.low=p.x[0];p.high=p.x[d.N];
+        if(area>rail){
+            axes.onFoot=true;
+            if(train.point.ok)axes.graphCentre=train.point.chain;
+            train={};loc={};speedKnown=scheduleOnly=false;stationUnresolved=true;
+            source="unassigned";pose={centre,{},0,-1,field::Free};
+            float variance=area*spread*spread,nearby=0;
+            for(unsigned j=0;j<axes.area;++j)addMoments(d,j,variance,nearby);
+            train.trackProbability=area;train.positionSpread=sqrtf(variance);
+            train.nearby=nearby+area*(-expm1f(-.5f*625/(spread*spread)));
+        }else{
+            float s=train.positionSpread;
+            auto delta=centre-pose.p;
+            train.positionSpread=sqrtf(rail*s*s+area*(spread*spread+field::dot(delta,delta)));
+            train.nearby*=rail;train.trackProbability*=rail;
+        }
+    }
     // A verified walk away from a platform is a two-dimensional measurement.
     // The profile is one marginal of the isotropic station position law.
     void station(ridebook::PositionDensity& d,field::V sample,float sigma,float age){
@@ -245,7 +281,7 @@ public:
         d.clear();float spread=hypotf(sigma,age);
         ridebook::RailFusion::unassisted(d,0,0,0,{spread*spread,0,0},1,-INFINITY,INFINITY);
         if(!d.n)return;
-        posterior=&d;axes.onFoot=true;axes.station=sample;
+        posterior=&d;axes.onFoot=true;axes.area=0;axes.station=sample;
         pose={sample+field::V{d.median(),0},{},0,-1,field::Free};
         source="station";stationUnresolved=true;train.positionSpread=d.spread(d.median());
     }

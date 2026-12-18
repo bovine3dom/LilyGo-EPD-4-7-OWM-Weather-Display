@@ -39,21 +39,28 @@ static unsigned checkSnapshot(CardPassage& path,const MapEstimate& e){
     assert(head.x==lroundf(e.pose.p.x) && head.y==lroundf(e.pose.p.y));
     assert(bool(head.flags&2)==e.density()->partial && bool(head.flags&8)==e.scheduleOnly);
     assert(unsigned(h.line)==(e.queried?path.branches():0u));
-    float mass[field::BeamSize]{},total=0;
+    float mass[MapAxes::Slots]{},total=0;
+    bool area=e.axes.area<e.density()->n;
     for(unsigned i=1;i<n;++i){
         auto& r=rows[i];auto bytes=reinterpret_cast<const uint8_t*>(&r);
         assert(r.kind==25 && r.sigma==i-1 && r.groups==head.groups && r.listed>0 && r.listed<=4);
         for(unsigned j=0;j<r.listed;++j){
             float v[3];memcpy(v,bytes+16+j*sizeof v,sizeof v);
-            assert(std::isfinite(v[0]) && std::isfinite(v[1]) && v[2]>0 && bytes[64+j]<field::BeamSize);
-            mass[bytes[64+j]]+=v[2];total+=v[2];
+            unsigned id=bytes[64+j];
+            if(id==255 && area)id=field::BeamSize;
+            else assert(id<field::BeamSize);
+            assert(std::isfinite(v[0]) && std::isfinite(v[1]) && v[2]>0);
+            mass[id]+=v[2];total+=v[2];
         }
     }
     assert(fabsf(total-1)<.0001f);
-    auto id=[&](unsigned j)->unsigned{return !h.line?j:e.axes.local(j)?h.line:e.axes.origin[j].id;};
+    auto id=[&](unsigned j)->unsigned{
+        return e.axes.plane(j)?field::BeamSize:!h.line?j:e.axes.local(j)?h.line:e.axes.origin[j].id;
+    };
     if(h.line){
-        assert(head.sigma==(e.axes.localEnd?2:1));
-        assert(h.station==uint32_t(path.branch(0).trip.selected.run) && unsigned(head.course)==id(0));
+        assert(head.sigma==(e.axes.localEnd?2:1)+(area?3:0));
+        assert(h.station==uint32_t(path.branch(0).trip.selected.run));
+        assert(unsigned(head.course)==(e.axes.onFoot?255:id(0)));
         if(h.line==2)assert(h.chain==path.branch(1).trip.selected.run);
     }
     for(unsigned i=0;i<e.density()->n;++i)
@@ -691,8 +698,8 @@ static void replayRide(const std::string& assets){
     cardRide.reset();cardNet.reset();trip={};
 }
 // The first Pixel exchange delivered a 38 m radius observation 2.2 s old.
-// Repeat that timing at public test locations. Only a railway posterior
-// may supply the marker. In both cases the measured camera centre survives.
+// Repeat that timing on a station and by the sea. Both need a posterior.
+// In both cases the measured camera centre survives.
 static void singlePhoneFix(){
     sdOnly=hasFix=true;view=View::Phone;
     for(bool station:{false,true}){
@@ -709,8 +716,16 @@ static void singlePhoneFix(){
         RideEpochs epochs;epochs.push(r,record);epochs.finish(record);assert(readings==1);
         cardWork(62202);assert(europeanTrack() && cardNet && !cardNet->due(62202));
         MapEstimate e;ridebook::PositionDensity law;
-        assert(cardPosition(e,law,63810)==station && e.visible()==station);
-        if(station){
+        assert(cardPosition(e,law,63810) && e.visible());
+        checkSnapshot(cardRide->passage,e);
+        assert(e.axes.area<law.n);
+        if(!station){
+            assert(e.axes.onFoot && field::norm(e.pose.p-receiverCentre)<1);
+            assert(!e.train.point.ok && !cardRide->manual);
+        }else{
+            // The local graph supports a train without a timetable.
+            assert(!e.axes.onFoot && e.axes.trace && law.n>1);
+            assert(!timedPath() && !e.train.point.ok && law.paths[0].key.run<0);
             assert(field::norm(e.pose.p-receiverCentre)<65 && e.density()==&law);
             // A selected train with an unreadable route may never acquire
             // an unrelated marker or a camera prediction from the graph.
@@ -1207,6 +1222,19 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                 net.sample++;net.utcMs+=1000;
                 auto correlated=j.providers.add(net);
                 assert(correlated && correlated->power>0 && correlated->power<sample->power*.01f);
+                // An unmatched rider can use code differences before
+                // boarding. Reloading the timetable must not move this
+                // branch by applying those same numbers twice.
+                j.reset();
+                RideReading seedArea{};seedArea.raw=RailChart::point(cached.lon,cached.lat);
+                seedArea.tick=tick;seedArea.sigma=350;seedArea.kmh=NAN;
+                j.connection.observe(seedArea,true);
+                assert(j.ranges.keep(part.utcMs,tick,UINT32_MAX,pair,2));
+                assert(j.useRange() && !j.useRange());
+                auto afterArea=j.connection.centre;
+                assert(field::norm(afterArea-seedArea.raw)>1 && !j.connection.haveReading);
+                j.passage.clear();assert(!j.useRange() && field::norm(afterArea-j.connection.centre)==0);
+                j.reset();
                 // Between trains we have a horizontal prior from a network
                 // report. The same two codes supply a difference, never a
                 // GPS position or a fabricated boarding event.

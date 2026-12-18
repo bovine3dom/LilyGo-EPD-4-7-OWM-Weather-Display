@@ -32,7 +32,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     auto other=[&](unsigned i){return graph && axes->other(i);};
     for(unsigned k=0;k<profiles.count;++k){
         unsigned i=profiles.first[k];
-        if(graph && axes->local(i))continue;
+        if(axes && (axes->plane(i) || axes->local(i)))continue;
         auto add=[&](ridebook::PlatformTracks t){
             float s=t.chain(),mass=profiles.mass(d,k,s,s,true);
             if(!(mass>0) || stopCount==Max)return;
@@ -104,6 +104,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     if(graph){
         for(unsigned k=profiles.count;k--;){
             unsigned i=profiles.first[k];
+            if(axes->plane(i))continue;
             field::TraceSpan span;
             // Visit the union once. Keep disjoint stop and run intervals
             // separate, even when they are many screen widths apart.
@@ -126,12 +127,13 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
                 }
             }
         }
-    }else if(foot){
+    }
+    if(axes && axes->area<d.n && ribbonWidth(railMass(profiles.lane(axes->area),0)/peak)){
         // 68% and 95% contours of an isotropic pedestrian fix, in map metres.
         west=north=0;east=540;south=MapRows;
         auto centre=page.pixel(axes->station);
         for(float quantile:{1.51f,2.448f}){
-            float r=d.paths[0].sigma*quantile/pixel;
+            float r=d.paths[axes->area].sigma*quantile/pixel;
             if(r>field::norm(centre-field::V{270,450})+600)continue;
             for(int pass=0;pass<2;++pass){
                 auto last=centre+field::V{r,0};

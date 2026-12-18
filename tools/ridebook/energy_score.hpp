@@ -34,9 +34,9 @@ struct EnergyScore {
 // station atoms on each route's own track table. The caller decides how to
 // label an incomplete shortlist; its retained paths still have useful mass.
 template<class Project,class Platforms,class Emit>
-bool energyPoints(const PositionDensity& d,Project project,Platforms platforms,Emit emit,unsigned subdivisions=32){
+bool energyPoints(const PositionDensity& d,Project project,Platforms platforms,Emit emit,unsigned subdivisions=32,unsigned paths=PositionDensity::Limit){
     if(!(d.total>0) || !std::isfinite(d.total))return false;
-    for(unsigned j=0;j<d.n;++j){
+    for(unsigned j=0;j<std::min(paths,d.n);++j){
         const auto& p=d.paths[j];
         for(int i=0;i<d.N;){
             float a=p.x[i],b=p.x[i+1];
@@ -78,15 +78,17 @@ public:
         points[n++]={x,y,weight};sum+=weight;return true;
     }
     unsigned size()const{return n;}
-    template<class Project,class Platforms>
-    bool freezeTracks(const PositionDensity& d,Project project,Platforms platforms,unsigned subdivisions=32){
+    template<class Generate> bool freezePoints(Generate generate){
         n=0;sum=0;
-        if(d.partial || subdivisions>Capacity)return false;
-        bool ok=energyPoints(d,project,platforms,[&](unsigned,float x,float y,float w){
-            return add(x,y,w);
-        },subdivisions);
+        bool ok=generate([&](unsigned,float x,float y,float w){return add(x,y,w);});
         if(!ok || !(fabsf(sum-1)<.0001f)){n=0;sum=0;return false;}
         return true;
+    }
+    template<class Project,class Platforms>
+    bool freezeTracks(const PositionDensity& d,Project project,Platforms platforms,unsigned subdivisions=32){
+        return freezePoints([&](auto emit){
+            return !d.partial && subdivisions<=Capacity && energyPoints(d,project,platforms,emit,subdivisions);
+        });
     }
     template<class Project>
     bool freeze(const PositionDensity& d,Project project,unsigned subdivisions=32){
