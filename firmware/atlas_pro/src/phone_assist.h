@@ -143,9 +143,9 @@ struct PhoneHistory {
 };
 struct Planner {
     bool restricted=false;uint32_t since=0,misses=0;
-    bool due(uint32_t now,uint32_t loss,bool useful,bool retry)const{
-        if(restricted && now-since<(600000u<<std::min(misses,3u)))return false;
-        return retry || loss>=600000 || (useful && loss>=60000);
+    uint32_t remaining(uint32_t now)const{
+        uint32_t wait=600000u<<std::min(misses,3u),age=now-since;
+        return restricted && age<wait?wait-age:0;
     }
     void start(uint32_t now){restricted=true;since=now;}
     void result(bool heard,uint32_t now){

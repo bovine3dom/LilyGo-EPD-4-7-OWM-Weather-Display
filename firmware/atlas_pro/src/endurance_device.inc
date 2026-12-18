@@ -91,8 +91,8 @@ void enduranceStop(const char* reason){
     else if(ecoPortOff){Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);ecoPortOff=false;baudAt=millis();}
     touch.begin();ui.touchEnabled(true);analogWrite(11,light.duty());redraw=true;
 }
-eco::Scene ecoScene(uint32_t now){
-    eco::Scene s;auto e=positionAt(now);auto& f=e.train.point;s.mpp=displayed.scale;
+eco::Scene ecoScene(uint32_t now,const MapEstimate& e){
+    eco::Scene s;auto& f=e.train.point;s.mpp=displayed.scale;
     s.visible=e.visible();s.station=seat.atStation() || (trip.place.id && !trip.inGap && now-trip.lastAt<=3500) || (anchor.station && now-anchor.at<60000);s.line=regions.active();auto train=trip.displayTrain();s.run=train.run;s.date=train.date;
     int measured=hasFix?measuredSpeed.kmh(now):-1;
     s.mps=e.visible() && (e.speedKnown || measured>=0 || f.ok)?std::max(0.f,e.pose.v):0;
@@ -105,6 +105,7 @@ eco::Scene ecoScene(uint32_t now){
         s.weakSky=ridebook::reception(rf.systems,rf.listed,rf.signal,rf.over25,rf.quality)==ridebook::RFLevel::Weak;}
     return s;
 }
+eco::Scene ecoScene(uint32_t now){return ecoScene(now,positionAt(now));}
 // EXT0 owns BOOT during a nap. A digital edge while the pin changes function
 // cannot distinguish a button press from the GPIO/RTC handover.
 void ecoNap(uint32_t deadline){

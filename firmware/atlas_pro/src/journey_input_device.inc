@@ -15,6 +15,7 @@ void phoneObservation(const badge::NavFix& f,uint32_t measured,uint32_t now,bool
         // Keep its actual age for search, power and motion decisions.
         if(newest){receiverCentre=reading.raw;if(!replay.active())lastRadius=f.sigma;sawCentre=hasFix=true;lastFix=reading.tick;}
         flightFix(reading);
+        if(newest)checkPrediction(reading);
         cardObserve(reading,false,true,now);
     }
     redraw=true;

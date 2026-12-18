@@ -37,7 +37,7 @@ int16_t speed10(float v){return std::isfinite(v) && v>=0?int16_t(std::min(32767L
 badge::FlightRow flightBase(uint32_t now,uint8_t kind,uint32_t tod=UINT32_MAX){badge::FlightRow r;r.boot=bootId;r.ms=now;r.kind=kind;r.view=uint8_t(view);r.line=regions.active();
     auto k=trip.displayTrain();r.run=k.run<0?65535:k.run;r.date=k.date;r.candidates=trip.service.candidates;r.station=trip.place.id;
     r.flags=(trip.selected.run>=0?1:0)|(trip.service.confirmed?2:0)|(seat.atStation()?8:0);
-    if(europeanTimes() && (kind==1 || kind==2 || kind==4 || kind==11 || kind==18 || kind==badge::RideCheckpoint::Pose)){
+    if(europeanTimes() && (kind==1 || kind==2 || kind==4 || kind==11 || kind==18 || kind==badge::FlightRow::AssistDecision || kind==badge::RideCheckpoint::Pose)){
         auto& j=*cardRide;auto& m=j.choice.match.at;
         bool selected=j.page.n && j.page.table<8 && (j.manual || j.page.total==1);
         // The planet table has more than 65535 runs. Keep its full key

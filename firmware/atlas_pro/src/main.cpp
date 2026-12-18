@@ -54,6 +54,7 @@
 #include "phone_screen.h"
 #include "phone_radio.h"
 #include "phone_fusion.h"
+#include "assist_map.h"
 #include "phone_cache.h"
 #include "trial_store.h"
 #include "trial_radios.h"
@@ -890,6 +891,7 @@ void connectionMode(uint32_t now){
     now=rideNow(now);
     rideEpochs.finish(recordRide);trip.connection(now,gpsClock.known?rideUtc(now):0);
     auto& j=*cardRide;j.changeMode(now);
+    if(!replay.active())ecoPolicy.shock=0;
     if(cardNet)cardNet->reset();
     strip.reset();aheadMap::forget();detached=false;
     // Resume with the last actual observation at its original time. Keep
@@ -905,6 +907,7 @@ bool pickCardTrain(unsigned i,uint32_t now){
     if(transfer && cardRide->connection.active){connectionMode(now);return true;}
     if(transfer)rideEpochs.finish(recordRide);
     if(!cardRide->select(i,now))return false;
+    if(!replay.active())ecoPolicy.shock=0;
     if(transfer){strip.reset();flightEvent(now,4,32);}
     else if(wasPinned!=cardRide->manual)flightEvent(now,4);
     return true;
@@ -1268,12 +1271,27 @@ void input(uint32_t now){
             Serial.printf("BENCH ready_storage=%u heap_free=%u psram_free=%u\n",trialStore.room(),ESP.getFreeHeap(),ESP.getFreePsram());break;
     }
 }
+// Only the state that preceded this measurement can predict it. A late
+// cache sample still enters fusion, even when its old prior is unavailable.
+void checkPrediction(const badge::RideReading& r){
+    if(replay.active() || !cardRide || !cardRide->currentLeg(r.tick) ||
+       (ecoPolicy.measured && int32_t(r.tick-ecoPolicy.fixAt)<0))return;
+    if(timedPath()){
+        auto& b=cardRide->passage.active();auto& j=b.trip;
+        if((b.anchor.fix.utc && int32_t(r.tick-b.anchor.at)<0) ||
+           (j.joint.at && int32_t(r.tick-j.joint.at)<0) ||
+           (j.fromCall() && int32_t(r.tick-j.hint.at)<0))return;
+    }
+    auto prior=positionAt(r.tick);
+    ecoPolicy.note(r.tick,badge::phone::surprise(prior,r.raw,r.sigma,r.kmh/3.6f));
+}
 void recordRide(const badge::RideReading& r){
     flightFix(r);int line=regions.active();bool surprise=false;
     if(sdOnly){
+        checkPrediction(r);
         if(!cardRide || !cardRide->connection.active)r.record(timetable,trip,line,nullptr);
         cardObserve(r,false);
-        if(!replay.active())ecoPolicy.observe(r.tick,r.sigma,line,-1,false,!r.fromPhone);
+        if(!replay.active())ecoPolicy.observe(r.tick,r.sigma,line,-1,NAN,!r.fromPhone);
         return;
     }
     // Score the incoming measurement against the forecast made WITHOUT it. The recorder, anchor

@@ -57,17 +57,16 @@ static void link(){
     assert(checked.take(cache,report,16,100) && checked.checked==2 && !checked.position());
     checked.delivery(row,cache,false);assert(row.flags==65 && row.candidates==2);
     Reply clock;assert(clock.take(cache,report,15,100) && !clock.checked);
-    Planner p;assert(!p.due(50000,50000,true,false) && p.due(60000,60000,true,false));
-    assert(!p.due(70000,70000,false,false) && p.due(70000,70000,false,true));
+    Planner p;assert(!p.remaining(50000));
     p.start(UINT32_MAX-200000);p.result(false,UINT32_MAX-188000);
-    assert(!p.due(999998,1200000,true,true) && p.due(1000000,1200000,true,false));
+    assert(p.remaining(999998)==1 && !p.remaining(1000000));
     // Discovery took 11 s. The next connection could take less than one.
     // Wait ten minutes from the reply, even for an Endurance retry.
     p.start(1000000);p.result(true,1028000);
-    assert(!p.due(1600000,600000,true,true) && !p.due(1627999,620000,true,false));
-    assert(p.due(1628000,620000,false,false));
+    assert(p.remaining(1600000)==28000 && p.remaining(1627999)==1);
+    assert(!p.remaining(1628000));
     p.start(UINT32_MAX-30000);p.result(true,UINT32_MAX-1000);
-    assert(!p.due(598998,600000,true,true) && p.due(598999,600000,true,false));
+    assert(p.remaining(598998)==1 && !p.remaining(598999));
 }
 int main(){
     link();

@@ -83,13 +83,24 @@ void route(Scene& s,uint32_t now,bool resolved,const Map& map,Bank& bank,const T
     s.phaseIn=phaseDue(s.call,s.platform,[&](uint32_t dt){return bank.ahead(tt,ride,anchor,now,dt);});
 }
 struct Policy {
-    Ink ink;bool measured=false,shocked=false,attempt=false,tried=false,got=false,missedBore=false,timedStart=false;int missedLine=-2;
+    Ink ink;float shock=0;bool measured=false,attempt=false,tried=false,got=false,missedBore=false,timedStart=false;int missedLine=-2;
     uint32_t fixAt=0,shockAt=0,began=0,ended=0,lastEpoch=0,streakAt=0,attemptFixes=0,streak=0,misses=0;
     float fixSigma=60,fixChain=-1,streakInfo=0;int fixLine=-2;uint32_t firstMs=0,leadMs=0;
     bool weakRetry=false,assisted=false;uint32_t weakSince=0,checkedAt=0;
     void begin(uint32_t now,bool powered=true){attempt=true;timedStart=powered;began=now;got=weakRetry=assisted=false;firstMs=attemptFixes=streak=0;streakInfo=0;}
-    void observe(uint32_t t,float sigma,int line,float chain,bool surprise,bool local=true){
-        if(surprise){shocked=true;shockAt=t;}
+    // The conflict is diagnostic evidence for a new check, never a second
+    // update of the position. Several correlated fixes cannot multiply it.
+    float surpriseLevel(uint32_t now)const{
+        return shock>0?shock*expf(-float(now-shockAt)/120000.f):0;
+    }
+    void note(uint32_t t,float value){
+        if(!std::isfinite(value) || (shock>0 && int32_t(t-shockAt)<0))return;
+        float old=surpriseLevel(t);
+        shock=std::max(value,old*expf(-float(t-shockAt)/30000.f));
+        shockAt=t;
+    }
+    void observe(uint32_t t,float sigma,int line,float chain,float surprise,bool local=true){
+        note(t,surprise);
         if(!std::isfinite(sigma) || sigma<=0 || (measured && int32_t(t-fixAt)<=0))return;
         measured=true;fixAt=t;fixSigma=sigma;fixLine=line;fixChain=chain;
         // A phone position updates the estimate, but says nothing about
@@ -103,7 +114,7 @@ struct Policy {
             streakInfo+=2500.f/(2500.f+sigma*sigma);
             got=true;lastEpoch=t;++streak;++attemptFixes;}
     }
-    bool surprising(uint32_t now)const{return shocked && now-shockAt<90000;}
+    bool surprising(uint32_t now)const{return surpriseLevel(now)>.47f;}
     enum Outcome {Listening,Useful,Miss};
     Outcome outcome(uint32_t now,const Scene& s){
         const uint32_t age=now-began;

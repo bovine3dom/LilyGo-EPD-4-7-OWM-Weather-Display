@@ -106,12 +106,14 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,ui
 }
 // Use the original measurement tick for every branch. A network location
 // supplies neither a receiver epoch nor a new standing/dwell observation.
-bool cardProvider(const badge::ProviderLocation& p,uint32_t now){
+bool cardProvider(const badge::ProviderLocation& p,uint32_t now,
+                  void (*before)(const badge::RideReading&)=nullptr){
     if(!sdOnly || now-p.tick>INT32_MAX || !allocateJourney() || !cardRide->currentLeg(p.tick))return false;
     auto& j=*cardRide;auto s=j.providers.add(p);
     if(!s || !(s->power>0))return false;
     auto raw=eur::RailChart::point(s->fix.lon,s->fix.lat);
     badge::RideReading r{};r.raw=raw;r.tick=p.tick;r.sigma=s->effectiveSigma();r.kmh=NAN;
+    if(before)before(r);
     j.connection.observe(r,true);
     if(!j.connection.active){
         j.providers.condition(j.passage);j.refreshWinner();

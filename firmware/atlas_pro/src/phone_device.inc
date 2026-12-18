@@ -2,9 +2,10 @@
 // Only the application task may start the controller or add an observation.
 namespace assist {
 using namespace badge::phone;
-static Planner planner;
+static Requests planner;
 static PhoneHistory history;
-void tripReset(uint32_t now){history.resetTrip(now);}
+static bool newSample=false;
+void tripReset(uint32_t now){history.resetTrip(now);ecoPolicy.shock=0;}
 void receive(const Reply&,uint32_t,bool historical=false);
 // PSRAM survives controller teardown and light sleep. New orbits can
 // complete raw epochs from an earlier request on the same leg.
@@ -90,7 +91,8 @@ struct Assistance {
                     bool current=history.currentTrip(r,now);
                     if(rideMedia.room(1,badge::RawFlight::Reserve))
                         flightAdd(p.record(bootId,now,radio::request.id,current));
-                    bool accepted=current && cardProvider(p,now);
+                    bool accepted=current && cardProvider(p,now,checkPrediction);
+                    newSample|=accepted;
                     Serial.printf("PHONE network radius=%.2f age_ms=%u cached=%d accepted=%d\n",
                                   p.radius,r.ageAt(now),p.cached,accepted);
                 }
@@ -248,6 +250,8 @@ bool save(unsigned pref){
 }
 void launch(Kind kind){
     if(radio::active)return;
+    newSample=false;
+    if(kind==Locate || kind==CheckCache)planner.start(kind,millis());
     const bool eligible=sdOnly && kind!=Pair;
     if(eligible){loadCache();allocate();}
     bool need=eligible && kind!=CheckCache && aid && (kind==Sync || !gpsClock.known ||
@@ -257,7 +261,7 @@ void launch(Kind kind){
     if(eligible)startupSync=true;
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
        !radio::start(kind,false,kind==Locate && view==View::Phone,signals?&signals->queue:nullptr,need)){
-        if(kind==Locate)planner.result(false,millis());
+        if(kind==Locate || kind==CheckCache)planner.result(kind,millis(),false,false);
         state(Error);return;
     }
     automatic=view!=View::Phone;advertised=false;replyAt=0;state(Search);
@@ -270,7 +274,7 @@ void button(badge::Target target){
     if(target.i!=panel.edition)return; // A tap on an older frame cannot accept new digits.
     if(radio::active && (target.tap==Tap::PhoneFix || target.tap==Tap::PhoneAuto))return;
     if(target.tap==Tap::PhoneFix){
-        if(panel.linked && panel.enabled && panel.controls()){planner.start(millis());launch(Locate);}
+        if(panel.linked && panel.enabled && panel.controls())launch(Locate);
         return;
     }
     if(target.tap==Tap::PhoneAuto){
@@ -324,6 +328,7 @@ void receive(const Reply& r,uint32_t now,bool historical){
         rtc::update(now);
     }
     bool useful=sdOnly && history.currentTrip(r,now) && history.insert(r);
+    newSample|=useful;
     bool newest=useful && r.advances(hasFix,lastFix);
     bool forward=newest && !historical;
     Serial.printf("PHONE %s radius=%.2f age_ms=%u accepted=%d reason=%u detail=%u delayed=%u\n",
@@ -344,6 +349,22 @@ void receive(const Reply& r,uint32_t now,bool historical){
     if(f.hasSpeed)f.speed=r.speed*.01f;
     if(f.hasCourse)f.course=r.bearing*2;
     phoneObservation(f,r.tick(),now,historical);
+}
+// Store the values *before* opening the link. Retain every request and
+// sample the wait decisions once a minute, below raw evidence priority.
+void decisionLog(uint32_t now,uint32_t age,const Decision& d,bool retry){
+    static uint32_t last=0;
+    if(d.action==Decision::Wait && last && now-last<60000)return;
+    if(!rideMedia.room(1,badge::RawFlight::Reserve))return;
+    last=now;
+    auto r=flightBase(now,badge::FlightRow::AssistDecision);
+    if(gpsClock.known)r.utc=uint32_t(time(nullptr));
+    r.flags=unsigned(d.action)|(retry?4:0)|(ecoActive?8:0);
+    r.age=age;r.chain=d.gpsWait;r.prior=d.cheapWait;
+    r.x=lroundf(d.gps*10);r.y=lroundf(d.cheap*10);
+    r.speed=lroundf(d.surprise*1000);r.planned=lroundf(d.call*1000);r.predicted=lroundf(d.opening*1000);
+    r.spread=std::min(65534L,lroundf(d.risk));r.delay=std::min(32767L,lroundf(d.opportunity*10));
+    flightAdd(r);
 }
 void tick(uint32_t now){
     aidReceiver(now);
@@ -383,9 +404,9 @@ void tick(uint32_t now){
         if(radio::request.raw){aid->finish();saveCache();}
         else if(radio::request.forecast && aid->count)aid->range(true);
         if(radio::request.raw || radio::request.forecast)reportOrbits();
-        if(kind==Locate)planner.result(ok,millis());
-        else if(ok)planner.misses=0;
         const auto& r=radio::reply;
+        if(kind==Locate || kind==CheckCache)
+            planner.result(kind,millis(),ok,kind==Locate?r.position():newSample,r.checked);
         if(ok){state(Received);receive(r,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
@@ -409,11 +430,16 @@ void tick(uint32_t now){
        (!aid || !aid->stream.nav.forecast.covers(time(nullptr)))){
         launch(Sync);return;
     }
-    if(!planner.due(now,loss,true,retry))return;
-    auto scene=ecoScene(now);
-    if(!eco::phoneOpening(scene))return;
-    bool useful=!scene.visible || !scene.model || !std::isfinite(scene.sigma) ||
-        scene.sigma>=300 || ecoPolicy.surprising(now);
-    if(planner.due(now,loss,useful,retry)){planner.start(now);launch(Locate);}
+    // Reuse a single real map query. Skip expensive geometry while
+    // both links cool down, except for the periodic diagnostic sample.
+    static uint32_t reviewed=0;
+    if(planner.gps.remaining(now) && planner.checkWait(now) && now-reviewed<60000)return;
+    reviewed=now;
+    auto estimate=positionAt(now);
+    auto scene=ecoScene(now,estimate);
+    auto d=planner.decide(now,loss,scene,prediction(estimate),ecoPolicy.surpriseLevel(now),retry);
+    decisionLog(now,loss,d,retry);
+    if(d.action==Decision::Search)launch(Locate);
+    else if(d.action==Decision::Check)launch(CheckCache);
 }
 }
