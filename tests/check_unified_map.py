@@ -63,6 +63,7 @@ def run(tmp,edition=None):
     test('usb-battery','test_usb_battery.cpp',[])
     power=tmp/'sd-power.ride'
     test('ride-media','test_ride_media.cpp',[power])
+    test('journey-archive','test_journey_archive.cpp',[],['-Itests/atlas_history'])
     subprocess.run([sys.executable,'tests/test_sd_power_report.py',power],cwd=ROOT,check=True)
     test('gnss','test_gnss_health.cpp',[])
     test('sky-arc','test_sky_arc.cpp',[])

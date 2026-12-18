@@ -7,18 +7,22 @@ For the installed controls, use the [recording checklist](offline-flight.md#coll
 
 Update this table with each change. Record the test and the installed build separately.
 
+Installed Europe build: `5db7694`. The badge returned to the live receiver after the Walensee check.
+USB command `X` reads the settled panel image. Use `tools/field_atlas/read_panel.py --port PORT FILE.png`.
+Treat panel images as private journey data.
+
 | Feature | Implementation | Verification |
 | --- | --- | --- |
 | Change trains, keep the journey | Europe train picker | Installed |
 | Reset without saving | **Reset only** replaces **Cancel**. Use Back or tap S3 to cancel. | Host touch, bounds and journal tests passed. |
-| Station calls in Trip details | **Trip details → Calls** lists each passenger call. Use Earlier, Now and Later. Estimates cover the active route window. | Host: 53 calls, platform times, Paris and London. Check loops and progress ranges. |
-| Next arrival and departure in the footer | Shares projected events with Calls. At the platform, the delay refers to departure. | Host: measured arrival, estimated departure, terminus and long name. |
-| Endurance header | Snapshot and next display times, Endurance only | Host midnight and label checks passed. Check BOOT on glass. |
+| Station calls in Trip details | **Trip details → Calls** lists each passenger call. Use Earlier, Now and Later. Estimates cover the active route window. | Badge: 53 calls, progress and page controls. Host: Paris and London. Check loops and progress ranges. |
+| Next arrival and departure in the footer | Shares projected events with Calls. At the platform, the delay refers to departure. | Badge: both estimates and delay. Host: measured arrival, terminus and long name. |
+| Endurance header | Snapshot and next display times, Endurance only | Badge: USB and BOOT. Host: midnight. Check a battery nap. |
 | Endurance times on the map | Hollow diamonds and times on a single supported route. | Host tests for separated positions and a dwell passed. Check a real trip. |
 | SD history beyond eight rides | The Europe build writes a file per save on the SD card. The old flash summaries follow the new rides. | Host: 14 saves, a deleted file, a short write and a failed readback. |
-| Replay a saved journey | **Replay** shows recorded positions and weighted points. The player runs beside the live recorder. Import and **Recalculate** remain open. | Host: seek across log files, missing data and controls. Check a new save on hardware. |
-| Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: cache repeats, GPS misses and mock providers. |
-| Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: signed turns, tilted phone and gaps. |
+| Replay a saved journey | **Replay** shows recorded positions and weighted points. The player runs beside the live recorder. A host tool indexes old recordings. **Recalculate** remains open. | Host: 2335 actual snapshots, seeks, gaps and controls. Check a new save on hardware. |
+| Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: repeats, mocks, GPS misses, held-out energy and coverage. |
+| Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: signed turns, tilt, gaps and GPS course across north. |
 | Between trains | Planned: suspend matching for a walk or ferry. | Walk beside a railway and resume matching. |
 | Journey timeline and Träwelling | Planned: leg boundaries, review and optional private drafts. | Test offline edits and duplicate prevention. |
 
@@ -144,7 +148,23 @@ Keep playback separate from live recording and check-ins. Restore the live map o
 | **As recorded** | Draw the saved marker, probability band and service at each snapshot. Show gaps in coverage. |
 | **Recalculate** | Feed the original observations and rider actions through the current estimator in delivery order. Compare the result with the original estimate. |
 
-### Import recordings from the current badge
+### Import a flash summary for replay
+
+Save the output of USB command `j` in a private text file. Use the original **FIELDLOG** folders in recording order.
+Select the flash sequence and the matching type 5 boundary. Count the boundaries from 1, including **Reset only**.
+Check the dates against the recording. Select a free SD file number in decimal.
+
+```sh
+python3 tools/ridebook/import_journey.py /private/FIELDLOG/0123ABCD \
+  --summaries /private/serial.txt --sequence 14 --split 1 --number 1 --output /private/staged
+```
+
+This example creates `/private/staged/RAILTRIP/00000001.TRJ`.
+Copy the file to the same relative path on the card. Keep the eight-digit file name and the original **FIELDLOG** folders.
+The header contains the original summary. Each reference identifies a file, an offset and a forecast checksum.
+The flash summary stays in the list. The SD copy has the **Replay** button.
+
+### Recalculate a recording
 
 Start with the original `FIELDLOG` folders and [Sidecar recordings](../android/rail-sidecar/README.md#read-the-files).
 Read the [recorder events](offline-flight.md#use-the-observations) in file order.

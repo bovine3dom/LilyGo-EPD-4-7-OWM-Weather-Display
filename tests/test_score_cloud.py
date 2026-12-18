@@ -3,6 +3,7 @@ from math import exp, log, sqrt
 from pathlib import Path
 import subprocess
 import tempfile
+import struct
 import unittest
 import zlib
 
@@ -11,6 +12,8 @@ from decode_flight import ROW, slots
 from phone_forecast import read_fixes
 from score_cloud import compare, coverage, radial_rank, unpack, summarize
 from score_corridor import gaps
+from import_journey import make_index, summary, REF, HEADER
+from export_rides import decode
 
 T = 1797000000
 MS = T * 1000 + 350
@@ -33,6 +36,26 @@ class CloudTest(unittest.TestCase):
         cls.head, cls.points = slots(cls.data)
         cls.fix = dict(type='fix', bootNs=1234, elapsedNs=1234, utcMs=MS, lat=47.1, lon=9,
                        mock=False, accuracyM=300)
+
+    def test_history_import_links_the_original_snapshot(self):
+        raw = bytearray(64)
+        struct.pack_into('<4sHBBIQ', raw, 0, b'TRP1', 64, 0, 0, 14, T)
+        struct.pack_into('<I', raw, 60, zlib.crc32(raw[:60]))
+        self.assertEqual(summary(['TRP1 '+raw.hex(), 'TRP1 end'], 14), raw)
+        stop = changed(self.head, kind=5, flags=0)
+        data = stop + self.data + stop + self.data
+        index = make_index(raw, 3, [(7, 9, data)], 2, 42)
+        self.assertEqual(index[:4], b'RTJ1')
+        self.assertEqual(len(index), HEADER+16)
+        self.assertEqual(zlib.crc32(index[:HEADER-4]), struct.unpack_from('<I', index, HEADER-4)[0])
+        self.assertEqual(decode(index[24:88], {})['sequence'], 3)
+        self.assertEqual(REF.unpack_from(index, HEADER), (7, 9, ROW.size, self.head.crc))
+        with self.assertRaises(ValueError):
+            make_index(raw, 3, [(7, 9, data)], 3, 42)
+        with self.assertRaises(ValueError):
+            make_index(raw, 3, [(7, 9, self.data+changed(self.head, kind=5, flags=64))], 1, 42)
+        with self.assertRaises(ValueError):
+            make_index(raw, 3, [(7, 9, self.data[:-1]+bytes([self.data[-1]^1])+stop)], 1, 42)
 
     def test_receiver_disks(self):
         # A point at the centre gives a Rayleigh distance after receiver noise.

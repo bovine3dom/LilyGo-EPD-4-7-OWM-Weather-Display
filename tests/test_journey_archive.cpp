@@ -19,7 +19,20 @@ static void batch(Index& track,unsigned file,unsigned start,unsigned n){
         track.batch(7,file,unsigned(out.tellp()),rows,2);out.write((char*)rows,sizeof(rows));
     }
 }
-int main(){
+static void imported(const char* root){
+    fs::current_path(root);Header h;Snapshot s;unsigned count;
+    assert(Files::get(".",0,h,count) && count && h.frames);
+    unsigned visible=0,partial=0,points=0;
+    for(unsigned i=0;i<h.frames;++i){
+        assert(Files::frame(".",h,i,s));
+        visible+=bool(s.h.flags&4);partial+=bool(s.h.flags&2);
+        s.each([&](float,float,float){++points;});
+    }
+    assert(visible==h.visible);
+    printf("RTJ1: %u frames, %u positions, %u partial, %u weighted samples\n",h.frames,visible,partial,points);
+}
+int main(int argc,char** argv){
+    if(argc==2){imported(argv[1]);return 0;}
     auto old=fs::current_path();char temp[]="/tmp/ride-XXXXXX";assert(mkdtemp(temp));fs::current_path(temp);
     fs::create_directories("FIELDLOG/00000007");Header h;unsigned count;
     assert(Files::get(".",0,h,count) && !count);
