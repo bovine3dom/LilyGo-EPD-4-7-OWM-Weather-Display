@@ -197,7 +197,8 @@ The other fields describe the complete recording.
 2. Use Home to switch between the menu and the map. Open **Trip details → Calls** or **Position evidence** as usual.
 3. Open **Replay controls** in the main menu. Select 1×, 5×, 30×, 120× or 600×. Playback starts at 30×.
 4. Use **Next fix** or **Next train** to advance to a measurement or an explicit train selection.
-   The badge processes the intervening observations. Card access and calculations can limit the speed.
+   The controls show the replay clock as the badge processes the intervening observations. Tap **Pause** to stop the search early.
+   When the badge reaches the observation, it returns to the map if the controls are open.
 5. Tap **Pause** to inspect one instant across all screens. **Map** returns to the map. **Play** continues the ride.
 6. Tap **Stop** to return to the live receiver. At the end, use **Restart** to repeat the ride.
 

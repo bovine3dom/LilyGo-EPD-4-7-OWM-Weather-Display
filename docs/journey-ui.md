@@ -7,9 +7,15 @@ For the installed controls, use the [recording checklist](offline-flight.md#coll
 
 Update this table with each change. Record the test and the installed build separately.
 
-Installed Europe build: `1bd258c`. The badge replayed Nice to Shanklin from the SD card and returned to live GPS.
-It processed 234 position inputs, 7,617 sky reports, 771 sets of satellite directions and 10 rider actions.
-All five train selections matched the original services. The Eurostar calls showed the local UTC offsets for Paris and London.
+Installed Europe build: `40f2d88`. The first visible frame was at Nice-Ville at 19:00 local time on 16 December.
+Playback stopped at the scheduled Shanklin arrival at 18:31 local time on 17 December. Elapsed time was 24 h 31 min.
+The badge processed 234 position inputs, 6,847 sky reports, 645 sets of satellite directions and 10 rider actions.
+It restored all five train selections and returned to live GPS. These counts include observations before the first frame.
+The final Calls page showed Shanklin, scheduled at 18:31 and estimated at 18:30. Trip details reported zero measured moving time.
+The overnight **Next train** search took 127 seconds in this test. The controls showed progress throughout the search.
+
+For comparison, build `1bd258c` replayed the full recording. It processed 7,617 sky reports and 771 sets of satellite directions.
+The Eurostar calls showed the local UTC offsets for Paris and London.
 USB command `X` reads the settled panel image. Use `tools/field_atlas/read_panel.py --port PORT FILE.png`.
 Treat panel images as private journey data.
 
@@ -23,6 +29,7 @@ Treat panel images as private journey data.
 | Endurance times on the map | Hollow diamonds and times on a single supported route. | Host tests for separated positions and a dwell passed. Check a real trip. |
 | SD history beyond eight rides | The Europe build writes a file per save on the SD card. The old flash summaries follow the new rides. | Host: 14 saves, a deleted file, a short write and a failed readback. |
 | Replay a saved journey | [Replay](offline-rides.md#replay-a-ride) feeds historical inputs to the regular journey engine. | Badge: SD import, pause, maps, evidence, calls, Next train through all five services, end and return to live GPS. |
+| Station names and replay limits | The [station lookup](../firmware/atlas_pro/src/journey_stations.h) uses the first and last rail legs. | Host: five rates, clock wrap, changes, transfers, a late phone observation and a sleep across arrival. Badge: Nice-Ville to Shanklin, 24 h 31 min. |
 | Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | [Home test](phone-assist.md#first-home-trial-18-december-2026): four distinct measurement times. Check calibration on a train. |
 | Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Home test: the three-second intervals separated opposite turns. Check handling and turns on a train. |
 | Between trains | Suspend matching. Keep the journey open. Save connection time separately. | Badge: start and resume during replay. Host: walk beside a railway, gap, resume, start on foot and save. Check a real crossing. |
@@ -145,6 +152,28 @@ The Walensee demo and [saved journeys](offline-rides.md#replay-a-ride) share the
 The [input reader](../firmware/atlas_pro/src/journey_input.h) reads the original observations and rider actions in delivery order.
 A separate clock controls the speed. Pause it to compare the same instant across screens.
 Keep the saved marker and probability samples for comparison. Add direct jumps to station calls in a later version.
+
+### Station limits and statistics
+
+The recorder keeps the first and last identified rail legs. A correction replaces the selection on the same leg.
+**Change trains** or **Between trains** closes the leg. The first train can start before boarding.
+The last train can continue after the rider leaves. Use passenger calls on the dated run and the recorded call index.
+For an older selection, use the public departure before the tap. Use the last arrival up to the leg boundary.
+A recorded station visit supplies the observed time when available. Mark timetable times with `~`.
+
+The limits control the screen and replay meter. The estimator receives the original input stream in time order.
+Process earlier inputs behind the loading indicator. Keep the route estimate and reset the replay meter at the first station.
+Stop before the first input after arrival, even when **Next train** crosses a sleep interval.
+The start and end names stay outside the positioning model.
+
+For the next screen, show the legs and transfers between these limits. Let the rider correct boarding and arrival separately.
+Keep the original event, the correction time and the effective call. Retain the complete recording for comparison.
+Show the observed duration and coverage of each speed sample set. Sparse GPS can miss most of the train ride.
+Compute journey statistics for the reviewed interval. Keep measured stops separate from the timetable calls.
+
+Test a change six seconds before the scheduled arrival. Use the tap time, nearby positions and calls to rank possible stops.
+Keep the approaching station and the previous station available for review. Apply corrections to the timeline and statistics.
+In a replay of the original evidence, supply each rider action at its recorded time.
 
 ### Import a flash summary for replay
 
