@@ -149,9 +149,9 @@ struct Assistance {
             s.used=true;codes.applied(e.utcMs);
             if(!ready || !s.nearest)continue;
             ++pairs;predictedPairs+=fusion.panel.predictions>0;
-            if(!allocateJourney() || cardRide->connection.active || !cardRide->currentLeg(e.at))continue;
+            if(!allocateJourney() || !cardRide->currentLeg(e.at))continue;
             auto start=micros();
-            if(cardRide->ranges.keep(e.utcMs,e.at,s.nearest,resolved,e.n) && timedPath() && cardRide->useRange())++used;
+            if(cardRide->ranges.keep(e.utcMs,e.at,s.nearest,resolved,e.n) && cardRide->useRange())++used;
             peakUs=std::max(peakUs,uint32_t(micros()-start));
             if(!final)return;
         }

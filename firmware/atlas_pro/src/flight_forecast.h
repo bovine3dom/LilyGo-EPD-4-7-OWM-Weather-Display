@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "flight_energy.h"
+#include "connection_cloud.h"
 namespace badge {
 // A snapshot is an estimator output. Keep the two full service keys, the
 // displayed point and the weighted map positions from this exact query.
@@ -38,16 +39,18 @@ struct FlightForecast {
         if(e.train.point.ok)h.delay=std::clamp(e.train.point.delay,-32767,32767);
         // Layout 2 has one additional alignment on the local network.
         // Its service key is the same as the first scheduled alignment.
-        if(h.line && e.axes.localEnd)h.sigma=2;
+        if(h.line>0 && e.axes.localEnd)h.sigma=2;
+        bool walking=h.line==-1 && e.axes.onFoot;
+        if(walking)h.sigma=3;
         auto branch=[&](unsigned j){
-            return !h.line?int(j):e.axes.local(j)?int(h.line):e.axes.origin[j].id;
+            return h.line<=0?int(j):e.axes.local(j)?int(h.line):e.axes.origin[j].id;
         };
-        if(h.line)h.course=branch(0);
+        if(h.line>0)h.course=branch(0);
         unsigned n=0;float sum=0;
         auto emit=[&](unsigned j,float x,float y,float weight){
             if(n>=Capacity || !(weight>0) || !std::isfinite(x) || !std::isfinite(y))return false;
             int id=branch(j);
-            if(id<0 || id>=(h.line?h.line+int(h.sigma==2):field::BeamSize))return false;
+            if(id<0 || id>=(h.line>0?h.line+int(h.sigma==2):field::BeamSize))return false;
             unsigned slot=n%PerRow;
             auto& r=out[1+n/PerRow];
             if(!slot){
@@ -58,9 +61,12 @@ struct FlightForecast {
             std::memcpy(bytes+16+slot*sizeof(v),v,sizeof(v));bytes[64+slot]=uint8_t(id);
             ++r.listed;++n;sum+=weight;return true;
         };
-        if(!e.axes.trace || e.axes.onFoot || d.n>field::BeamSize || !ridebook::energyPoints(d,
+        bool complete=walking?connectionCloud(e.train.positionSpread,[&](float x,float y,float p){
+            return emit(0,e.axes.station.x+x,e.axes.station.y+y,p);
+        }):e.axes.trace && !e.axes.onFoot && d.n<=field::BeamSize && ridebook::energyPoints(d,
             [&](unsigned j,float s){return e.axes.at(j,s).p;},
-            [&](unsigned j,float s){return forecastTracks(e,j,s);},emit) || !(fabsf(sum-1)<.0001f)){
+            [&](unsigned j,float s){return forecastTracks(e,j,s);},emit);
+        if(!complete || !(fabsf(sum-1)<.0001f)){
             h.flags|=128;return 1;
         }
         h.run=n;h.groups=(n+PerRow-1)/PerRow;

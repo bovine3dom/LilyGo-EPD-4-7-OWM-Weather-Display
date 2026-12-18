@@ -67,7 +67,10 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,ui
     if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
     if(sdOnly && allocateJourney()){
         cardRide->connection.observe(r);
-        if(cardRide->connection.active)return;
+        if(cardRide->connection.active){
+            if(r.fromPhone)cardRide->ranges.solution(int64_t(r.utc)*1000+r.tod%1000);
+            return;
+        }
     }
     bool old=awayFromGraph;
     awayFromTable=sdOnly || r.loc.s<0;
@@ -146,9 +149,9 @@ bool previewZoom(badge::Page& page,unsigned i){
 }
 void cardWork(uint32_t now,bool savedReplay=false){
     if((!hasFix && !(cardRide && (cardRide->manual || cardRide->providers.available()))) || touchMap || ui.occupied())return;
-    if(cardRide && cardRide->connection.active)return;
-    if(timedPath() && cardRide->useRange())
+    if(cardRide && cardRide->useRange())
         Serial.printf("PHONE range resumed generation=%u evicted=%u\n",cardRide->passage.generation(),cardRide->ranges.evicted);
+    if(cardRide && cardRide->connection.active)return;
     uint32_t started=millis();
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(savedReplay?started:now);
     bool lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();

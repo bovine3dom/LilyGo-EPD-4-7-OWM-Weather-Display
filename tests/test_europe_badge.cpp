@@ -677,6 +677,14 @@ static void replayRide(const std::string& assets){
     auto lastTick=j.connection.latest.tick;
     assert(cardProvider(network,walk.tick+13000) && j.connection.latest.tick==lastTick);
     assert(!j.visits() && j.stops.n==6 && mounts==m);
+    assert(j.connection.haveReading && j.connection.latest.tick==walk.tick && j.connection.epoch==lastTick+3000);
+    // One differential range can localise the rider along one axis.
+    // The width on the unconstrained axis and the growth clock survive.
+    auto priorWidth=j.connection.variance;
+    auto c=j.connection.centre;auto origin=j.connection.epoch;
+    assert(j.connection.condition(origin,2,[&](field::V p){return expf(-.01f*(p.x-c.x-15)*(p.x-c.x-15));}));
+    assert(j.connection.centre.x>c.x && j.connection.variance>=priorWidth && j.connection.epoch==origin);
+    assert(j.connection.latest.tick==walk.tick);
     assert(j.select(1,t+100000) && !j.connection.active && j.connection.elapsed(t+200000)==100000 && !j.visits());
     assert(!j.providers.available() && !cardProvider(network,t+100001));
     sdOnly=replay.running=awayFromTable=awayFromGraph=false;hasFix=true;
@@ -1199,6 +1207,19 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                 net.sample++;net.utcMs+=1000;
                 auto correlated=j.providers.add(net);
                 assert(correlated && correlated->power>0 && correlated->power<sample->power*.01f);
+                // Between trains we have a horizontal prior from a network
+                // report. The same two codes supply a difference, never a
+                // GPS position or a fabricated boarding event.
+                j.changeMode(tick-5000);
+                assert(j.ranges.keep(part.utcMs,tick,UINT32_MAX,pair,2));
+                assert(!j.useRange()); // still waiting for the plane prior
+                RideReading r{};r.raw=RailChart::point(cached.lon,cached.lat);
+                r.tick=tick;r.sigma=350;r.kmh=NAN;
+                j.connection.observe(r,true);
+                assert(j.useRange() && !j.useRange() && !j.connection.haveReading);
+                assert(j.connection.variance>=r.sigma*r.sigma && field::norm(j.connection.centre-r.raw)>1);
+                assert(!j.passage.ready() && !j.visits());
+                j.changeMode(tick+1000);assert(!j.useRange());
             }
             ridebook::PositionDensity expected;
             for(int mode=0;mode<4;++mode){

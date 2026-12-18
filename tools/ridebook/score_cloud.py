@@ -63,9 +63,11 @@ def coverage(rows):
 def unpack(data, index, h):
     """Validate the entire group before returning any probability mass."""
     local = h.sigma_m == 2
-    if (h.sigma_m not in (1, 2) or (local and (not h.line or h.course_deg not in range(h.line+1)))
+    walking = h.sigma_m == 3
+    if (h.sigma_m not in (1, 2, 3) or (local and (h.line < 1 or h.course_deg not in range(h.line+1)))
+            or (walking and (h.line != -1 or h.run != 144)) or (h.line == -1 and h.run and not walking)
             or h.run > 192 or h.systems != (h.run + 3) // 4
-            or h.line not in (-1, 0, 1, 2) or (h.line == -1 and h.run) or (h.utc and h.receiver_tod_ms >= 1000)
+            or h.line not in (-1, 0, 1, 2) or (h.utc and h.receiver_tod_ms >= 1000)
             or bool(h.flags & 4) != xy(h) or bool(h.run) != (bool(h.flags & 4) and not h.flags & 128)):
         return None
     points = []
@@ -79,7 +81,7 @@ def unpack(data, index, h):
         for j in range(r.listed):
             x, y, w = struct.unpack_from('<fff', raw, 16+j*12)
             branch = raw[64+j]
-            if not all(map(isfinite, (x, y, w))) or w <= 0 or branch >= (h.line + local or 6):
+            if not all(map(isfinite, (x, y, w))) or w <= 0 or branch >= (1 if walking else h.line + local or 6):
                 return None
             points.append((x, y, w, branch))
     if points and abs(sum(p[2] for p in points) - 1) > .00011:
@@ -88,6 +90,8 @@ def unpack(data, index, h):
 
 
 def service_weights(h, points):
+    if h.line < 1:
+        return []
     keys = [(h.station, h.date), (h.measured_chain_or_unused_m, h.prior_chain_m & U32)]
     keys = keys[:h.line]
     if h.sigma_m == 2:
@@ -104,14 +108,15 @@ def phone_inputs(data):
     shared = set()
     for r in slots(data):
         if r and r.utc:
-            if r.kind == 19 and r.flags & 8:
+            if (r.kind == 19 and r.flags & 8 or r.kind == 26 and r.flags & 2
+                    or r.kind == 27 and r.flags == 1):
                 shared.add(r.utc*1000 + r.measured_chain_or_unused_m)
             if r.kind == 1 and r.flags & 64 and r.receiver_tod_ms < 86400000:
                 shared.add(badge_time_ms(r))
     return shared
 
 
-def compare(data, fixes, windows=()):
+def compare(data, fixes, windows=(), *, connections=False):
     counts, matches, used = Counter(), [], set()
     times, inputs = sorted(fixes), phone_inputs(data)
     for i, h in enumerate(slots(data)):
@@ -122,8 +127,8 @@ def compare(data, fixes, windows=()):
         if points is None:
             counts['damaged'] += 1
             continue
-        if h.line == -1:
-            counts['connection'] += 1
+        if (h.line == -1) != connections:
+            counts['rail' if connections else 'connection'] += 1
             continue
         if not h.utc:
             counts['undated'] += 1
@@ -156,7 +161,7 @@ def compare(data, fixes, windows=()):
                    omitted_rail_mass=None if h.spread_m == 65535 else h.spread_m/65534,
                    manual=bool(h.flags & 1), timetable_only=bool(h.flags & 8),
                    endurance=bool(h.flags & 32), platform=bool(h.flags & 64),
-                   candidates=h.candidates, routes=service_weights(h, points))
+                   connection=connections, candidates=h.candidates, routes=service_weights(h, points))
         row['radial_rank'] = radial_rank(points, h.x_m, h.y_m, row['marker_error_m'], row['radius_m']/R68)
         matches.append((row, x, y, points))
     if matches:
@@ -186,7 +191,7 @@ def summarize(rows):
     for r in rows:
         ms = r['since_fix_ms']
         age = 'no fix yet' if ms is None else HORIZONS[sum(ms >= t for t in (10000, 60000, 300000, 1800000))]
-        source = 'manual' if r['manual'] else 'automatic' if r['routes'] else 'graph'
+        source = 'connection' if r.get('connection') else 'manual' if r['manual'] else 'automatic' if r['routes'] else 'graph'
         local_leads = any(t['marker'] and t['local_rail'] for t in r['routes'])
         key = ('retained' if r['partial'] else 'complete', source, local_leads, age)
         groups[key].append(r)
@@ -206,10 +211,11 @@ def main():
     parser.add_argument('--ride', type=Path, action='append', required=True, help='one FIELDLOG boot folder or .ride file; repeat per boot')
     parser.add_argument('--phone', type=Path, action='append', default=[], help='Sidecar continuous export; repeat per file')
     parser.add_argument('--pairs', type=Path, help='write private comparison rows to a new JSONL file')
+    parser.add_argument('--connections', action='store_true', help='score only explicit Between trains intervals')
     args = parse_with_windows(parser)
     try:
         fixes = read_fixes(args.phone, args.exclude_utc, float('inf'))
-        report, rows = compare(badge_sessions(args.ride), fixes, args.exclude_utc)
+        report, rows = compare(badge_sessions(args.ride), fixes, args.exclude_utc, connections=args.connections)
         if args.pairs:
             with open(args.pairs, 'x', opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
                 for r in rows:

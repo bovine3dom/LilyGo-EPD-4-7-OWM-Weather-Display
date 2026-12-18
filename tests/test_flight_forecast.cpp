@@ -6,12 +6,22 @@ using namespace badge;
 
 // Two simultaneous station dwells at the same chainage on separate routes.
 // A forecast that uses the first route's platforms twice collapses to zero.
-int main(){
+int main(int argc,char**){
     FlightRow h,rows[FlightForecast::Rows];
     h.boot=901;h.ms=15000;h.utc=1797000000;h.tod=350;h.age=130000;h.line=2;
     h.station=71234;h.date=20798;h.chain=(1<<26)+91234;h.prior=20799;h.candidates=2;
     h.flags=16;
     ridebook::PositionDensity law;
+    if(argc>1){
+        MapEstimate walk;walk.station(law,{0,0},30,40);h.line=-1;
+        auto n=FlightForecast::encode(rows,h,&walk);
+        assert(n==37 && rows[0].run==144 && rows[0].sigma==3);
+        for(unsigned i=0;i<n;++i){
+            rows[i].crc=ridebook::record_crc((uint8_t*)&rows[i],76);
+            assert(std::fwrite(rows+i,sizeof(FlightRow),1,stdout)==1);
+        }
+        return 0;
+    }
     law.add({},100,0,.75f,true);law.add({},100,0,.25f,true);
     ridebook::RailEstimate estimate;estimate.point={true,true,100,0,1};
     MapEstimate e;

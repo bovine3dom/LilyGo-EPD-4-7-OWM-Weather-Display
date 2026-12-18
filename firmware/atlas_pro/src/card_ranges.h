@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "phone_fusion.h"
+#include "connection.h"
 #include "range_record.h"
 
 namespace badge::card {
@@ -57,8 +58,8 @@ public:
             auto& e=entry(i);e.nearest=uint32_t(std::min<int64_t>(e.nearest,std::llabs(e.stamp-stamp)));
         }
     }
-    bool condition(CardPassage& path){
-        if(!count || !path.ready())return false;
+    bool condition(CardPassage& path,Connection& connection){
+        if(!count || (connection.active?!connection.located:!path.ready()))return false;
         if(generation!=path.generation()){
             next=0;generation=path.generation();applied={};blocked=0;
         }
@@ -69,7 +70,15 @@ public:
         panel.n=panel.predictions=0;ridebook::pixel::RangePanel::Reference ref;
         for(unsigned i=0;i<e.n;++i)panel.add(channels[(e.start+i)%Channels],ref);
         if(panel.n<2){++next;return false;}
-        if(!filter.ranges(path,e.at,gap,e.nearest)){
+        if(connection.active){
+            float weight=panel.noise.weight(gap,e.nearest);
+            if(!connection.condition(e.at,panel.n,[&](field::V p){
+                auto site=ridebook::pixel::ecef(RailChart::latitude(p),RailChart::longitude(p),filter.unknownM);
+                // The rider can face and move in any direction. Use the
+                // code differences and integrate the shared height error.
+                return exp(-weight*panel.cost(site,{},filter.unknownSigma,{},false));
+            })){++next;return false;}
+        }else if(!filter.ranges(path,e.at,gap,e.nearest)){
             blocked=path.revision();return false;
         }
         applied.applied(e.stamp);++next;blocked=0;return true;

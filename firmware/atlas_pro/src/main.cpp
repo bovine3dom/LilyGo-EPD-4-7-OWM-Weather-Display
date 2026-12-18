@@ -893,7 +893,7 @@ void connectionMode(uint32_t now){
     strip.reset();aheadMap::forget();detached=false;
     // Resume with the last actual observation at its original time. Keep
     // connection samples outside station matching and measured rail dwell.
-    if(!j.connection.active && j.connection.located)
+    if(!j.connection.active && j.connection.haveReading)
         cardObserve(j.connection.latest,false,true,now);
     flightEvent(now,4,j.connection.active?64:96);
 }

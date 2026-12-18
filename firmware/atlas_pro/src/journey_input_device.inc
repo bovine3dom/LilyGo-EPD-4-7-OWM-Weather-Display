@@ -147,7 +147,7 @@ void pump(uint32_t real){
             }
             return;
         case Input::Channel:
-            if(cardRide && !cardRide->connection.active && cardRide->currentLeg(e.channel.at) &&
+            if(cardRide && cardRide->currentLeg(e.channel.at) &&
                cardRide->ranges.take(e.channel))cardRide->useRange();
             return;
         case Input::Provider:cardProvider(e.provider,e.when);return;

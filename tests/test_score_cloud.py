@@ -33,6 +33,7 @@ class CloudTest(unittest.TestCase):
                             '-I', Path(__file__).with_name('atlas_fake'), '-I', Path(__file__).with_name('h752_fake'),
                             Path(__file__).with_name('test_flight_forecast.cpp'), '-o', exe], check=True)
             cls.data = subprocess.check_output([exe])
+            cls.walk = subprocess.check_output([exe, 'connection'])
         cls.head, cls.points = slots(cls.data)
         cls.fix = dict(type='fix', bootNs=1234, elapsedNs=1234, utcMs=MS, lat=47.1, lon=9,
                        mock=False, accuracyM=300)
@@ -96,6 +97,21 @@ class CloudTest(unittest.TestCase):
         self.assertEqual(report['records'], dict(headers=1, connection=1))
         self.assertFalse(pairs)
 
+    def test_connection_has_its_own_two_dimensional_score(self):
+        head = next(slots(self.walk))
+        points = unpack(self.walk, 0, head)
+        self.assertEqual(len(points), 144)
+        for k in (0, 1):
+            self.assertAlmostEqual(sum(p[k]*p[2] for p in points), 0, places=5)
+            self.assertAlmostEqual(sum(p[k]**2*p[2] for p in points), 2500, delta=.01)
+        self.assertFalse(compare(self.walk, {MS: self.fix})[1])
+        report, pairs = compare(self.walk + self.data, {MS: self.fix}, connections=True)
+        self.assertEqual(report['records'], dict(headers=2, complete=1, rail=1))
+        self.assertEqual(summarize(pairs)[0]['source'], 'connection')
+        self.assertFalse(pairs[0]['routes'])
+        self.assertIsNone(unpack(self.walk, 0, head._replace(line=1)))
+        self.assertIsNone(unpack(self.walk[:-ROW.size], 0, head))
+
     def test_badge_to_reference(self):
         data = self.data + changed(self.head, flags=self.head.flags | 2, utc=T+15, spread_m=32767) + changed(self.points, utc=T+15)
         report, pairs = compare(data, {MS: self.fix, MS+15001: self.fix})
@@ -143,6 +159,8 @@ class CloudTest(unittest.TestCase):
                 fixes = read_fixes([path], (), float('inf'))
                 self.assertEqual(compare(self.data, fixes)[0]['records']['shared'], 1)
         for reply in [slot(15, 19, utc=T, flags=11, measured_chain_or_unused_m=350),
+                      slot(15, 26, utc=T, flags=3, measured_chain_or_unused_m=350),
+                      slot(15, 27, utc=T, flags=1, measured_chain_or_unused_m=350),
                       slot(15, 1, utc=T, flags=64, receiver_tod_ms=350)]:
             self.assertEqual(compare(self.data + reply, {MS: self.fix})[0]['records']['shared'], 1)
         self.assertEqual(compare(self.data, {MS: self.fix}, [(MS, MS+1)])[0]['records']['excluded'], 1)

@@ -158,7 +158,7 @@ public:
     ProviderBank providers;
     RangeBank ranges;
     bool useRange(){
-        if(connection.active || !ranges.condition(passage))return false;
+        if(!ranges.condition(passage,connection))return false;
         refreshWinner();return true;
     }
     bool currentLeg(uint32_t tick)const{return !stops.transferred || int32_t(tick-legAt)>=0;}

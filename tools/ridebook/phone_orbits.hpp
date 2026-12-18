@@ -277,7 +277,7 @@ public:
     bool prepare(const Epoch& epoch,const Orbits& nav){
         return prepare(epoch,nav,[](unsigned,const RangeObservation&){});
     }
-    double cost(XYZ site,XYZ velocity={},float heightSigma=0,XYZ speedError={})const{
+    double cost(XYZ site,XYZ velocity={},float heightSigma=0,XYZ speedError={},bool useRate=true)const{
         Fit code,drift;
         auto up=site*(heightSigma/site.norm());
         for(unsigned i=0;i<n;++i){
@@ -285,7 +285,7 @@ public:
             double distance=geometric(site,o.xyz);
             auto ray=(o.xyz-site)*(1/distance);
             code.add(o.range-distance,o.precision,ray.dot(up));
-            if(o.ratePrecision>0){
+            if(useRate && o.ratePrecision>0){
                 double rate=ray.dot(o.velocity-velocity);
                 drift.add(o.rate-rate,o.ratePrecision,ray.dot(speedError));
             }
