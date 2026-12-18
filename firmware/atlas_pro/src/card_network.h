@@ -83,7 +83,7 @@ class Network {
     using Bank=field::Tracker<LocalRails,true>;
     static constexpr unsigned Slots=80;
     LocalRails rails;Bank tracker{rails};
-    struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;};
+    struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;};
     Entry history[Slots];unsigned head=0,count=0;
     std::optional<field::Fix> beforeLoad;
     Entry& entry(unsigned i){return history[(head+i)%Slots];}
@@ -92,12 +92,25 @@ class Network {
         if(!start && beforeLoad){tracker.earlier(rails.project(*beforeLoad));beforeLoad.reset();}
         for(unsigned i=start;i<count;++i){
             auto& e=entry(i);e.prior.emplace(tracker);
-            tracker.update(rails.project(e.fix),i && entry(i-1).phone!=e.phone);
+            auto fix=rails.project(e.fix);
+            tracker.update(fix,i && entry(i-1).phone!=e.phone);
+            // Use the support at the fix time, never distance to a later
+            // extrapolation or a held component from the previous fix.
+            field::Component c;
+            if(tracker.component(fix.t,0,c) && c.age==0)
+                e.residual=field::norm(c.mean.p-fix.p);
         }
     }
 public:
     void reset(){head=count=0;failed=dirty=false;beforeLoad.reset();rails.forget();tracker.reset();}
-    void observe(field::Fix fix,bool phone=false){
+    float residual(int64_t stamp,bool phone)const{
+        for(unsigned i=count;i>0;--i){
+            auto& e=history[(head+i-1)%Slots];
+            if(e.key==stamp && e.phone==phone)return e.residual;
+        }
+        return NAN;
+    }
+    void observe(field::Fix fix,bool phone=false,int64_t stamp=0){
         unsigned i=count;
         while(i && entry(i-1).fix.t>fix.t)--i;
         if(!i && count==Slots){
@@ -119,8 +132,9 @@ public:
         }
         for(unsigned j=count;j>i;--j){
             entry(j).fix=entry(j-1).fix;entry(j).phone=entry(j-1).phone;
+            entry(j).key=entry(j-1).key;entry(j).residual=entry(j-1).residual;
         }
-        entry(i).fix=fix;entry(i).phone=phone;++count;
+        entry(i).fix=fix;entry(i).phone=phone;entry(i).key=stamp;entry(i).residual=NAN;++count;
         bool reload=dirty;
         dirty=!rails.covers(entry(count-1).fix.p);
         if(!dirty){

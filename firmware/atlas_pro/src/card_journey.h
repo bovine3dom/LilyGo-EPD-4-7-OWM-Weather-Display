@@ -223,10 +223,14 @@ public:
     }
     // The caller supplies one short, exclusive read session. A failed transfer keeps the previous
     // published page and pending epoch together. Hold the ranking steady while the rider reads it.
-    bool tick(uint32_t now,RideFiles files,bool picking=false){
+    bool tick(uint32_t now,RideFiles files,bool picking=false,const Network* network=nullptr){
         if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
         if(loadLeg && !more){prepareLeg(files);condition(now);}
         if(!count && !more)return false;
+        if(!more && network){
+            auto& r=pending[head];
+            r.networkM=network->residual(r.stamp(),r.phone);
+        }
         if(!more && pending[head].deferred){
             // A late sample changes the probability law, never the number
             // of seconds measured on a platform or in the trip journal.
@@ -296,7 +300,14 @@ public:
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
         char lead[30]={},clock[16]={},delta[26]={};bool utc;
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);
-        const auto& t=choice;auto f=passage.forecast(now);
+        const auto& t=choice;
+        if(passage.diverted()){
+            // A departure is still selected, but its clock describes a
+            // different alignment. Show the destination, not a false ETA.
+            std::snprintf(out,sizeof(out),"%.18s > %.39s",t.label,t.to.name);
+            return;
+        }
+        auto f=passage.forecast(now);
         auto next=f.ok?passage.stop(f.next):nullptr;
         const auto& to=next?*next:t.next.utc?t.next:t.here;
         auto sec=local(to,zones,utc);

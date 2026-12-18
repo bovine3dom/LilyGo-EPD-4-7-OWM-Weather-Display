@@ -34,12 +34,18 @@ struct FlightForecast {
         h.speed=std::min(e.train.reports,32767u);h.planned=std::min(e.train.views,32767u);
         if(e.speedKnown)h.predicted=std::clamp(lroundf(e.pose.v*10),0L,32767L);
         if(e.train.point.ok)h.delay=std::clamp(e.train.point.delay,-32767,32767);
-        if(h.line)h.course=e.axes.origin[0].id;
+        // Layout 2 has one additional alignment on the local network.
+        // Its service key is the same as the first scheduled alignment.
+        if(h.line && e.axes.localEnd)h.sigma=2;
+        auto branch=[&](unsigned j){
+            return !h.line?int(j):e.axes.local(j)?int(h.line):e.axes.origin[j].id;
+        };
+        if(h.line)h.course=branch(0);
         unsigned n=0;float sum=0;
         auto emit=[&](unsigned j,float x,float y,float weight){
             if(n>=Capacity || !(weight>0) || !std::isfinite(x) || !std::isfinite(y))return false;
-            int id=h.line?e.axes.origin[j].id:int(j);
-            if(id<0 || id>=(h.line?h.line:field::BeamSize))return false;
+            int id=branch(j);
+            if(id<0 || id>=(h.line?h.line+int(h.sigma==2):field::BeamSize))return false;
             unsigned slot=n%PerRow;
             auto& r=out[1+n/PerRow];
             if(!slot){

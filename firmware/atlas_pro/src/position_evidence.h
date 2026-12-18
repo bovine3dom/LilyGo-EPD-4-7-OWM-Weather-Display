@@ -29,25 +29,27 @@ struct PositionEvidence {
               const ridebook::PositionDensity* reported=nullptr,const MapAxes* axes=nullptr){
         estimate=e;source=origin;hint[0]=0;clockOnly=planOnly;centre=marker;anchor={};
         auto& d=density;auto& p=e.point;
-        if(queried)anchor=ridebook::measuredAnchor(tt,trip,live,now);
+        if(queried && !(axes && axes->local(0)))anchor=ridebook::measuredAnchor(tt,trip,live,now);
         if(reported){if(reported!=&d)d=*reported;}
         else if(queried && p.ok && p.chain==marker)bank.describe(tt,trip,anchor,now,d);
         else d.clear();
         profiles=BandProfiles(d,axes);
         dir=p.dir?p.dir:anchor.fix.dir?anchor.fix.dir:1;
         if(!d.n)return;
-        if(axes && axes->trace && !p.ok){
+        if(axes && axes->trace && (!p.ok || axes->localEnd)){
             // Each graph branch measures displacement from its own prediction.
             // Put zero under the marker. Project the branch's origin onto
             // the marker heading, then measure travel along that railway.
-            centre=std::isfinite(axes->graphCentre)?axes->graphCentre:d.paths[0].chain;dir=1;
+            centre=p.ok?marker:std::isfinite(axes->graphCentre)?axes->graphCentre:d.paths[0].chain;dir=1;
             auto main=axes->at(0,centre);
             axis[0]={centre,1,0};
             for(unsigned k=1;k<profiles.count;++k){
-                auto pose=axes->at(profiles.first[k],0);
+                unsigned j=profiles.first[k];
+                float at=axes->localEnd?d.paths[j].chain:0;
+                auto pose=axes->at(j,at);
                 int sign=field::dot(main.d,pose.d)<0?-1:1;
                 auto delta=pose.p-main.p;
-                axis[k]={-sign*field::dot(delta,main.d),sign,main.d.x*delta.y-main.d.y*delta.x};
+                axis[k]={at-sign*field::dot(delta,main.d),sign,main.d.x*delta.y-main.d.y*delta.x};
             }
         }else{
             // The marker is the conditional median on the preferred route.

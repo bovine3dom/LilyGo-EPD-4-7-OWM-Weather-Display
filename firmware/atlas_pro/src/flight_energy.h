@@ -6,7 +6,8 @@
 namespace badge {
 inline ridebook::TrackLaw forecastTracks(const MapEstimate& e,unsigned i,float s){
     auto& a=e.axes;
-    if(!a.trace || a.origin[i].id==a.origin[0].id)return e.density()->platforms(s);
+    if(a.local(i))return {{},{}};
+    if(!a.trace || !a.other(i))return e.density()->platforms(s);
     if(a.otherStop.count() && a.otherStop.chain()==s)return {a.otherStop,a.otherFix};
     return {a.otherTracks.at(s),a.otherFix};
 }

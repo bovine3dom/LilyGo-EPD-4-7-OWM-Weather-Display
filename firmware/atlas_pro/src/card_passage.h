@@ -2,6 +2,7 @@
 #pragma once
 #include "card_schedule.h"
 #include "card_chart.h"
+#include "card_network.h"
 #include "card_context.h"
 #include "ride_fix.h"
 #include "rail_display.h"
@@ -16,12 +17,23 @@ struct BranchNoise {
     float stationSeconds=600,passagePower=1;
     float positionPower=1,radioPower=1,skyPower=1;
     float strip=40,scale=30,decorrelation=12,coldPower=.5f;
+    ridebook::AlignmentNoise alignment;
+    float newSegment=.01f;
 };
 class RouteOdds {
-    float logOdds=0;
+    float logOdds=0,initial=.5f;
     int64_t last=0;
 public:
-    void start(float first){logOdds=std::log(first/(1-first));last=0;}
+    void start(float first){initial=first;logOdds=std::log(first/(1-first));last=0;}
+    // Alternative curves describe entire legs. A later section can
+    // follow either survey, even when the previous section was certain.
+    // Apply this transition once per new measurement, never per frame.
+    void segment(float seconds,const BranchNoise& model){
+        if(!(seconds>0 && model.newSegment>0 && model.alignment.memoryS>0))return;
+        float k=model.newSegment*-expm1f(-seconds/model.alignment.memoryS);
+        float a=(1-k)*primary()+k*initial,b=(1-k)*probability(1)+k*(1-initial);
+        logOdds=logf(a)-logf(b);
+    }
     // Preserve the likelihood history even when either displayed mass
     // rounds to zero. Opposite observations must recover the same odds.
     float probability(unsigned slot)const{
@@ -95,6 +107,8 @@ private:
     ContextCard context;
     sd::RouteProfile::Scratch scratch;
     BranchNoise model;
+    ridebook::AlignmentOdds alignment;
+    ridebook::PositionDensity localLaw; // scratch in PSRAM, off the UI task stack
     bool distinct=false,omitted=false;
     const Service& service(unsigned k)const{return services[distinct?k:0];}
     RouteOdds odds;
@@ -330,12 +344,14 @@ public:
     void positionNoise(ridebook::PositionNoise model){noise=model;}
     void branchNoise(BranchNoise tuning){model=tuning;}
     void clear(){
-        ++version;count=0;last=0;distinct=omitted=false;
+        ++version;count=0;last=0;distinct=omitted=false;alignment={};
         cursor=0;std::fill_n(measured,History,0);
         for(auto& s:services)s.route.remove();
         zoneCheck=0;
     }
     bool competing()const{return distinct;}
+    float localProbability()const{return alignment.probability();}
+    bool diverted()const{return localProbability()>.5f;}
     bool incomplete()const{return omitted || (count==2 && bool(paths[0].anchor.fix.utc)!=bool(paths[1].anchor.fix.utc));}
     const CardTrain& leader()const{return service(preferred()).train;}
     unsigned revision()const{
@@ -545,21 +561,30 @@ public:
         if(paths[0].trip.fromCall() && paths[0].trip.hint.replacesPosition(fix.utc))return;
         float power=noise.power(gap)*(fix.phone?noise.phonePower:1.f);
         bool late=last && (fix.utc<=last || int32_t(fix.ms-lastAt)<0);
+        float elapsed=last && !late?float(fix.utc-last):0;
         if(!late){last=fix.utc;lastAt=fix.ms;}
         auto apply=[&](unsigned k){
             if(!paths[k].tt.covers(uint32_t(fix.utc)))return Evidence{};
             return late?delayed(k,fix,power):update(k,fix,power);
         };
         auto d=apply(0);
+        float lateral=d.nearest;
         if(count==2){
             auto e=apply(1);
+            lateral=std::min(lateral,e.nearest);
             if(bootstrap && distinct)return;
+            if(!distinct && std::isfinite(d.nearest) && std::isfinite(e.nearest))odds.segment(elapsed,model);
             // Either compare the two integrated observations or, on a cold
             // start, the two route projections. Never multiply both scores.
             if(std::isfinite(d.logMass) && std::isfinite(e.logMass))
                 odds.updateLogOdds(model.positionPower*(d.logMass-e.logMass));
             else odds.observe(fix.utc,d.nearest,e.nearest,fix.sigmaM,model);
         }
+        // A pin fixes the service, not which rails it takes. Compare
+        // geometry at measurement time, not distance from the old marker.
+        // Leave the two dated clocks intact for a subsequent rejoin.
+        if(!distinct && !late)
+            alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
     }
     void condition(const ridebook::RailRadio& rf,uint32_t now){
         // The same samples update phase, position and the odds between
@@ -590,11 +615,16 @@ public:
         auto xy=from+delta*(float(leg.startCm()+cm-first.cm)/(next.cm-first.cm));
         return {xy,delta*(1/std::max(.01f,field::norm(delta))),0,axis.id,field::Coasting};
     }
-    bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
+    bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,const Network* network=nullptr){
         if(!ready())return false;
         unsigned k=preferred();auto& b=paths[k];
         auto q=b.query(now);
-        if(!q.valid())return false;
+        if(!q.valid()){
+            if(!diverted() || !network || !e.network(d,*network,now*.001f,"local rail"))return false;
+            for(unsigned j=0;j<d.n;++j)d.paths[j].key=b.trip.selected;
+            d.partial=true;e.stationUnresolved=true;
+            return true;
+        }
         // The median is conditional on the more likely physical alignment.
         // Preserve the actual phase cells, including all atoms at platforms.
         auto& law=*q.density;
@@ -635,31 +665,11 @@ public:
                 float w=odds.probability(k),secondWeight=odds.probability(k^1);
                 for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=w/d.total;
                 float variance=w*e.train.positionSpread*e.train.positionSpread,nearby=w*e.train.nearby;
-                float east=cosf(RailChart::latitude(e.pose.p)*.017453293f)/.680720869f;
-                auto delta=[&](float chain){
-                    auto v=trace({int(k^1),1,0},chain).p-e.pose.p;
-                    v.x*=east;return v;
-                };
                 for(unsigned j=0;j<alt.n;++j){
                     e.axes.origin[d.n]={int(k^1),1,0};
                     e.axes.cover[d.n]=&paths[k^1].profile.portals();
                     auto& p=d.paths[d.n++];p=alt.paths[j];p.mass*=secondWeight/alt.total;
-                    // Integrate the alternate cells in map metres. A station
-                    // atom uses its actual point. A cell uses its chord.
-                    auto a=delta(p.x[0]);
-                    for(int i=0;i<d.N;++i){
-                        auto b=p.x[i+1]==p.x[i]?a:delta(p.x[i+1]);
-                        float mass=p.mass*p.law.mass(i);
-                        variance+=mass*(field::dot(a,a)+field::dot(a,b)+field::dot(b,b))/3;
-                        auto v=b-a;float l2=field::dot(v,v),offset=field::dot(a,v);
-                        float outside=field::dot(a,a)-25*25;
-                        if(l2==0)nearby+=outside<=0?mass:0;
-                        else if(float disc=offset*offset-l2*outside;disc>0){
-                            float r=sqrtf(disc);
-                            nearby+=mass*std::max(0.f,std::min(1.f,(r-offset)/l2)-std::max(0.f,(-r-offset)/l2));
-                        }
-                        a=b;
-                    }
+                    e.addMoments(d,d.n-1,variance,nearby);
                 }
                 d.total=1;d.partial|=alt.partial;
                 e.train.trackProbability*=w;
@@ -667,6 +677,17 @@ public:
                 e.train.meanSpeed=w*e.train.meanSpeed+secondWeight*other.estimate.meanSpeed;
                 e.speedKnown=e.train.speedKnown=e.speedKnown && other.estimate.speedKnown &&
                     fabsf(e.pose.v-other.estimate.point.speed)<=std::max(6.f,.30f*e.pose.v);
+            }else d.partial=true;
+        }
+        // Keep smaller odds in the filter. Bound extra map work to
+        // changes above the forecast mass tolerance (one in 10000).
+        if(localProbability()>=.0001f){
+            MapEstimate local;
+            if(network && local.network(localLaw,*network,now*.001f,"local rail",{},field::UnassistedSeconds,
+                                         field::BeamSize-d.n)){
+                e.includeLocal(d,local,alignment.probability(false),localProbability());
+            }else if(diverted()){
+                e={};e.source="route-unresolved";return false;
             }else d.partial=true;
         }
         if(d.partial){e.stationUnresolved=true;e.speedKnown=e.train.speedKnown=false;}

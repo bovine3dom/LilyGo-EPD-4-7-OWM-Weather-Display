@@ -29,9 +29,10 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     constexpr unsigned Max=2*(ridebook::Timetable::MaxStations+1);
     Stop stops[Max];unsigned stopCount=0;
     float pixel=page.scale,peak=0;
-    auto other=[&](unsigned i){return graph && axes->origin[i].id!=axes->origin[0].id;};
+    auto other=[&](unsigned i){return graph && axes->other(i);};
     for(unsigned k=0;k<profiles.count;++k){
         unsigned i=profiles.first[k];
+        if(graph && axes->local(i))continue;
         auto add=[&](ridebook::PlatformTracks t){
             float s=t.chain(),mass=profiles.mass(d,k,s,s,true);
             if(!(mass>0) || stopCount==Max)return;

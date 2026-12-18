@@ -83,7 +83,7 @@ The common model paths start in [tools/ridebook](../tools/ridebook).
 | Phone sky | `phone_fusion.h`, `phone_device.inc`, `flash_skyline.h` | Tune the phone reception law separately. Use the same portal exposure and terrain contrast. An explicitly untracked direction has a small negative weight when other satellites have reception. |
 | Terrain shadows | `flash_skyline_device.inc`, `card_skyline.h`, `rail_view.hpp` | Freeze the live cells while reading horizons. One panel supplies a bounded directional contrast. Tune strength, spatial and temporal correlation, portal blur and loss of resolution with cell width. |
 | Graph before train acquisition | `card_network.h`, [tracker.hpp](../tools/field_atlas/tracker.hpp), `rail_display.h::network` | Use `TrackNoise` to tune heading, velocity error, acceleration and continuity. Add the predecessor probabilities on each directed edge. Include the variance between histories. During a gap use the rail motion covariance. Each component has its own axis. |
-| Marker, evidence and band | `main.cpp::positionAt`, `rail_display.h`, `position_evidence.h`, `band_profile.h` | A visible marker requires positive posterior mass. The timed position must equal the route median. A missing pinned route leaves the marker unresolved. Centre, speed confidence and redraw cadence are display decisions. |
+| Marker, evidence and band | `main.cpp::positionAt`, `rail_display.h`, `position_evidence.h`, `band_profile.h` | A visible marker requires positive posterior mass. The timed position must equal the route median. A service with missing geometry stays unresolved. A measured [diversion](#follow-a-diversion-on-the-same-train) can add support on the local railway. Centre, speed confidence and redraw cadence are display decisions. |
 | Camera and power | `card_device.inc::cardAhead`, `cardEndurance` | Read a future projection for framing and wake planning. A partial set blocks a confident route sleep decision. Camera and wake choices supply zero location observations. |
 
 ## Integrate a GPS fix along the railway
@@ -108,6 +108,61 @@ A reference calculation at two-metre spacing gave 0.001600 and 0.001497 respecti
 The [evidence test](../tests/test_evidence_contract.cpp) compares the formula with a numerical integral.
 It also moves a cell boundary across the peak and checks the total evidence.
 
+## Follow a diversion on the same train
+
+A selection fixes the train identity. Its inferred geometry can still be wrong.
+Use the railway graph already loaded for the measurement. Keep the train, service date and timetable clocks.
+For one service with one or two resident alignments, add a local railway alternative.
+
+1. Match the graph residual to the same receiver and measurement time. Measure it before extrapolation.
+2. Compare that residual with the smallest lateral distance to the service alignments.
+   Use the entire stored leg, including sections far from the predicted position.
+3. Update [the alignment odds](../tools/ridebook/position_factor.hpp) once per new measurement.
+   A dwell, a page draw or a gap alone leaves these odds unchanged.
+4. Keep each conditional distribution on its own rails. Combine the masses before drawing the band or saving a forecast.
+   Use the median on the preferred railway. Show the destination while the local railway leads.
+5. On a return to a planned path, use the surviving service clock and the new observation.
+   An explicit train change clears the old alignment evidence.
+
+For a lateral distance `d`, use the integrated kernel `L(d) = (1 + d² / (tail × V))^(-3/2)`.
+`V` includes the observed variance and the map variance. Use the best planned distance for the set.
+The alternative has a search penalty `sqrt(V / (V + searchM²))`.
+Raise the ratio of these likelihoods to the measurement power. Include the receiver correlation and source weight once.
+Use this ratio for the choice of alignment family. Within each family, retain the conditional paths.
+The initial trial uses a diversion prior of 0.001, a 1,500 m search scale and 600 s memory.
+The transition towards the prior uses the time between observations.
+
+Two inferred routes can share long sections. A train can follow parts of both.
+For a new position, mix a fraction `newSegment × (1 − exp(−elapsed / memoryS))` of the original route prior
+into the conditional route weights. The initial setting for `newSegment` is 0.01.
+This permits recovery even after many fixes on an earlier section. Preserve the odds between different services.
+
+The six display slots include all timetable phases. Use the remaining slots for the strongest local tracks.
+Mark a truncated set partial. Keep local probabilities below 0.0001 in the estimator between observations.
+Omit their display axes and renormalise the displayed law. This bounds the omitted mass for that step.
+The [SD test](../tests/test_europe_badge.cpp) checks the selected key, camera, ribbon, recorded mass, receiver gap and return.
+
+### Night train replay, 17 December
+
+On service 5772 the 00:55:29 UTC phone position had 8 m estimated uncertainty on the badge.
+It lay about 19 km from both inferred routes. The graph placed it about 4 m from a railway.
+At 02:50:43 a new observation favoured a planned alignment again.
+
+Replay the 74 badge position records between Marseille and Paris against the same timetable edition.
+Use the withheld phone positions at the original forecast times. Both host runs use position records alone.
+The original badge also used other evidence. Distances are in map metres.
+
+| 00:45–02:45 UTC, 122 comparisons | Median marker error | Maximum marker error |
+| --- | ---: | ---: |
+| Recorded badge | 49,380 m | 70,205 m |
+| Host: original alignment policy | 50,122 m | 70,606 m |
+| Host: section transitions and local railway | 1,697 m | 21,521 m |
+
+The local railway led at 110 of these times. This is a retrospective check on one journey.
+The reference and input positions share a phone receiver.
+The graph can stop at an unresolved junction or at the end of its movement horizon.
+Test a wider route search across the next junction and score the full distribution on other journeys.
+
 ## What remains discrete
 
 Keep these distinctions when changing a threshold:
@@ -117,7 +172,7 @@ Keep these distinctions when changing a threshold:
 * **Candidate generation.** The [moving search](#start-with-one-moving-fix) uses a measured course or two positions 8–35 s apart. Its speed, distance, time and read limits can miss a credible service. Station search uses a 450 m area, a limited time window, a publisher preference and confirmed visits. A missing proposal gets zero posterior mass. Measure proposal recall separately from the score conditional on a correct train.
 * **Resident space.** Keep two geometries: either two trains or two routes for one train. Keep all the picker rows available from the index. Mark omitted routes or trains as a partial set. The weights on that set are conditional. Each window holds up to 48 calls and 4,097 vertices per branch. Reloading a window can lose older evidence.
 * **Resolution.** The curve search expands to 750 m. It coalesces nearby crossings and uses a 90% dominance test for re-gridding. The service projection previously had another 400 m rejection. A broad observation can still score existing cells outside the search radius. A new grid can lose a competing mode. The motion prior uses finite quantiles and a reachable rail envelope.
-* **Graph acquisition.** The graph has six candidates, a 64-visit exploration budget and a six-fix history on a card tile change. Remote tracks use heading, distance and confirmation gates. A graph-only coast has a 70 s horizon. The graph supplies a separate fallback distribution until a usable timetable path exists.
+* **Graph acquisition.** The graph has six candidates, a 64-visit exploration budget and a six-fix history on a card tile change. Remote tracks use heading, distance and confirmation gates. A graph-only coast has a 70 s horizon. It can also supply the local alignment of a dated service.
 * **Observation history.** The journey retains 80 measurements. A new branch can replay up to 48 sky reports from five minutes. Active paths carry their accumulated likelihoods. The skyline task samples at most 32 sites per branch. It skips very small cell masses, coalesces sites within 60 m and needs a usable contrast. Charging, sleep, timeouts and the SD read budget affect the sampling process.
 * **Model approximations.** The call classifier, stop journal, pace history and geometry search retain decision rules. Traffic restrictions and speed-sheet errors share ordered motion quantiles. The model approximates their correlation. The graph and the service search still have separate proposal rules. Treat the full system as a bounded filter with a partial hypothesis set.
 

@@ -46,12 +46,14 @@ static unsigned checkSnapshot(CardPassage& path,const MapEstimate& e){
         }
     }
     assert(fabsf(total-1)<.0001f);
+    auto id=[&](unsigned j)->unsigned{return !h.line?j:e.axes.local(j)?h.line:e.axes.origin[j].id;};
     if(h.line){
-        assert(h.station==uint32_t(path.branch(0).trip.selected.run) && head.course==e.axes.origin[0].id);
+        assert(head.sigma==(e.axes.localEnd?2:1));
+        assert(h.station==uint32_t(path.branch(0).trip.selected.run) && unsigned(head.course)==id(0));
         if(h.line==2)assert(h.chain==path.branch(1).trip.selected.run);
     }
     for(unsigned i=0;i<e.density()->n;++i)
-        mass[h.line?e.axes.origin[i].id:i]-=e.density()->paths[i].mass/e.density()->total;
+        mass[id(i)]-=e.density()->paths[i].mass/e.density()->total;
     for(float left:mass)assert(fabsf(left)<.0001f);
     return n*sizeof(FlightRow);
 }
@@ -940,6 +942,55 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
     printf("Inferred: %s %s -> %s, %.1f km, %zu corridor checks, +5 min, zero further reads\n",
            t.label,t.here.name,t.next.name,len*.00001,via.size());
 }
+// Test both timetable curves against a third railway on the local map.
+static void diversion(const CardTrain& service){
+    if(feed.parisMinute!=december.parisMinute)return;
+    auto& j=*binding::cardRide;
+    j.reset();j.bind(atlas.timetableId());j.manual=true;j.choice=service;
+    j.page.trains[0]=service;j.page.total=j.page.n=1;j.page.status=sd::Status::Ok;
+    auto& path=j.passage;
+    atlas.beginFrame();path.prepare(atlas.rideFiles(),lookup,service,true);end();
+    binding::cardNet.reset();binding::sdOnly=true;
+    auto fix=[&](int hour,int minute,field::V p,float bearing,float v,bool detour){
+        auto when=stamp(hour,minute,16);
+        uint32_t now=1000*(when-service.departure);
+        float angle=bearing*.017453293f;
+        RideReading r{uint32_t(1000*(when%86400)),now,uint32_t(when),-1,v,10,p,{},false,{sinf(angle),cosf(angle)}};
+        r.latE5=lround(RailChart::latitude(p)*100000);r.lonE5=lround(RailChart::longitude(p)*100000);
+        r.fromPhone=true;binding::receiverCentre=p;
+        binding::cardObserve(r,false);binding::cardWork(now);
+        assert(path.diverted()==detour && j.manual && j.page.total==1 && ridebook::sameRun(j.pinned(),service.key()));
+        MapEstimate e;ridebook::PositionDensity law;
+        assert(binding::cardPosition(e,law,now) && e.visible() && e.axes.local(0)==detour);
+        assert(field::norm(e.pose.p-p)<100 && e.train.point.ok!=detour);
+        assert(!j.stops.n && !j.visits());
+        checkSnapshot(path,e);
+        if(!detour)return;
+        auto reads=mounts;float w=path.localProbability(),kept=0;
+        assert(w>.99f && law.n>path.branches() && law.n<=field::BeamSize);
+        for(unsigned k=0;k<law.n;++k){
+            assert(ridebook::sameRun(law.paths[k].key,service.key()));
+            if(e.axes.local(k))kept+=law.paths[k].mass;
+        }
+        assert(fabsf(kept-w)<.00001f);
+        assert(field::norm(e.axes.at(0,e.axes.graphCentre).p-e.pose.p)<.1f);
+        std::vector<uint8_t> base(field::Plane),fb(field::Plane);
+        auto camera=followPage(e.pose,e.pose.p,false,nullptr);
+        auto wrong=[](float){assert(false);return field::Pose{};};
+        assert(drawRibbon(fb.data(),base.data(),camera,{},false,MapRows,law,0,wrong,&e.axes)>0);
+        field::Pose ahead;
+        if(binding::cardAhead(ahead,now))assert(field::norm(ahead.p-p)<2000);
+        MapEstimate later;
+        assert(binding::cardPosition(later,law,now+300000) && later.axes.local(0));
+        assert(path.localProbability()==w && mounts==reads);
+    };
+    fix(0,45,{-313730,-146110},4,65,false);
+    fix(0,55,{-296180,-139060},90,115,true);
+    fix(2,50,{-300850,22540},12,55,false);
+    j.reset();binding::cardNet.reset();
+    binding::sdOnly=binding::awayFromTable=binding::awayFromGraph=false;
+    assert(!path.localProbability());
+}
 // Test real service dates and endpoints, including observations after midnight on the previous service day.
 // The simulated receiver supplies UTC, never station-local timestamps.
 static void international(){
@@ -966,6 +1017,7 @@ static void international(){
     auto sleeper=find({nice,marseille},"5772");
     assert(sleeper.next.utc==paris.utc && !strcmp(sleeper.next.name,"Paris Austerlitz"));
     inferredPassage(sleeper,730,970,{{44043690,4894080}});
+    diversion(sleeper);
     auto arrived=find({nice,marseille,paris},"5772");
     assert(!arrived.next.utc && sd::same(arrived.match.at.key,sleeper.match.at.key));
     auto nord=stamp(8,feed.parisMinute,16),london=stamp(10,30,16);
@@ -2083,6 +2135,9 @@ int main(int argc,char** argv){
     odds.observe(181,0,750,8);odds.observe(182,NAN,0,8);odds.observe(1200,12,16,8);
     assert(odds.primary()==w);
     odds.observe(1210,8,750,8);odds.observe(1216,6,750,8);assert(odds.primary()>.9f);
+    odds.start(.6f);odds.updateLogOdds(-200);
+    odds.segment(600,{});assert(odds.primary()>0 && odds.primary()<.01f);
+    odds.updateLogOdds(15);assert(odds.primary()>.99f);
     assert(argc>=4 && argc<=7);root=argv[1];output=argv[2];assert(book.beginUI());
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}

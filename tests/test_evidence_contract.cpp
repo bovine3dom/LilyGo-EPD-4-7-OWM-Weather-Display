@@ -188,7 +188,27 @@ static void passages(){
     timing.change=1;assert(timing.repeatOdds(600)==0);
     timing.clock.disruption=0;assert(timing.likelihood(3660,30)==0);
 }
+static void alignment(){
+    AlignmentNoise model;PositionNoise pos;
+    auto first=[&](float scheduled,float nearby,float sigma,float power=1.f){
+        AlignmentOdds o;o.observe(1000,scheduled,nearby,sigma,power,pos,model);return o;
+    };
+    assert(!first(30000,NAN,8).stamp); // no supported local railway
+    assert(first(20000,8,10).probability()>first(20000,8,2500).probability());
+    assert(first(20000,8,10).probability()>first(20000,8,10,.5f).probability());
+    assert(first(20000,30,10).probability()<first(20000,8,10).probability());
+    auto o=first(10,4,10);
+    assert(o.probability()>0 && o.probability()<model.prior);
+    o.observe(601000,18700,5,8,1,pos,model);
+    assert(o.probability()>.99f && o.probability(false)>0);
+    float after=o.logOdds;
+    for(int t:{1000,601000})o.observe(t,0,20,5,1,pos,model);
+    assert(o.logOdds==after);
+    o.observe(1201000,5,6,8,1,pos,model);
+    assert(o.probability()<.01f);
+    model.power=0;assert(!first(20000,8,10).stamp);
+}
 int main(){
-    recovery();weak();product();tuning();railIntegral();passages();
+    recovery();weak();product();tuning();railIntegral();passages();alignment();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }

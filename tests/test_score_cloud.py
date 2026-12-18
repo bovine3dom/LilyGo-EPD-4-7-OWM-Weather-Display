@@ -47,6 +47,18 @@ class CloudTest(unittest.TestCase):
         self.assertTrue(r['routes'][0]['marker'])
         self.assertEqual(pairs[1]['offset_ms'], 1)
 
+    def test_detour_keeps_service(self):
+        head = changed(self.head, line=1, course_deg=1, sigma_m=2)
+        report, pairs = compare(head + self.data[80:], {MS: self.fix})
+        self.assertEqual(report['records']['complete'], 1)
+        routes = pairs[0]['routes']
+        self.assertEqual([x['run'] for x in routes], [71234, 71234])
+        self.assertEqual([x['local_rail'] for x in routes], [False, True])
+        self.assertTrue(routes[1]['marker'])
+        self.assertEqual(routes[1]['weight'], .25)
+        legacy = changed(self.head, line=1)
+        self.assertEqual(compare(legacy + self.data[80:], {})[0]['records']['damaged'], 1)
+
     def test_shared_and_breaks(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'session.jsonl.gz'

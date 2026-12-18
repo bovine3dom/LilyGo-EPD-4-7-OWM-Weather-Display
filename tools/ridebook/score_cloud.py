@@ -22,7 +22,9 @@ from utc_windows import excluded, parse_with_windows
 
 def unpack(data, index, h):
     """Validate the entire group before returning any probability mass."""
-    if (h.sigma_m != 1 or h.run > 192 or h.systems != (h.run + 3) // 4
+    local = h.sigma_m == 2
+    if (h.sigma_m not in (1, 2) or (local and (not h.line or h.course_deg not in range(h.line+1)))
+            or h.run > 192 or h.systems != (h.run + 3) // 4
             or h.line not in (0, 1, 2) or (h.utc and h.receiver_tod_ms >= 1000)
             or bool(h.flags & 4) != xy(h) or bool(h.run) != (bool(h.flags & 4) and not h.flags & 128)):
         return None
@@ -37,7 +39,7 @@ def unpack(data, index, h):
         for j in range(r.listed):
             x, y, w = struct.unpack_from('<fff', raw, 16+j*12)
             branch = raw[64+j]
-            if not all(map(isfinite, (x, y, w))) or w <= 0 or branch >= (h.line or 6):
+            if not all(map(isfinite, (x, y, w))) or w <= 0 or branch >= (h.line + local or 6):
                 return None
             points.append((x, y, w, branch))
     if points and abs(sum(p[2] for p in points) - 1) > .00011:
@@ -47,9 +49,13 @@ def unpack(data, index, h):
 
 def service_weights(h, points):
     keys = [(h.station, h.date), (h.measured_chain_or_unused_m, h.prior_chain_m & U32)]
+    keys = keys[:h.line]
+    if h.sigma_m == 2:
+        keys.append(keys[0])
     return [dict(table=key >> 26, run=key & ((1 << 26)-1), day=day,
-                 marker=(h.course_deg == i), weight=sum(w for _, _, w, branch in points if branch == i))
-            for i, (key, day) in enumerate(keys[:h.line])]
+                 marker=(h.course_deg == i), weight=sum(w for _, _, w, branch in points if branch == i),
+                 local_rail=i == h.line)
+            for i, (key, day) in enumerate(keys)]
 
 
 def phone_inputs(data):

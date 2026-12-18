@@ -24,8 +24,18 @@ struct MapAxes {
     int line=0;
     field::V station{};
     bool onFoot=false;
-    field::Pose at(unsigned i,float s,float* reached=nullptr)const{return trace(graph,origin[i],s,reached);}
+    // A selected train can take rails outside its timetable geometry.
+    // Keep these axes distinct, even if an edge and a route share an ID.
+    unsigned localBegin=0,localEnd=0;
+    const void* localGraph=nullptr;
+    decltype(trace) localTrace=nullptr;
+    bool local(unsigned i)const{return i>=localBegin && i<localEnd;}
+    bool other(unsigned i)const{return origin[i].id!=origin[localBegin?0:localEnd].id;}
+    field::Pose at(unsigned i,float s,float* reached=nullptr)const{
+        return local(i)?localTrace(localGraph,origin[i],s,reached):trace(graph,origin[i],s,reached);
+    }
     bool same(unsigned i,unsigned j)const{
+        if(local(i)!=local(j))return false;
         auto a=origin[i],b=origin[j];return a.id==b.id && a.s==b.s && a.dir==b.dir;
     }
 };
@@ -93,7 +103,8 @@ public:
         return true;
     }
     template<class Graph> bool network(ridebook::PositionDensity& d,const Graph& g,float t,const char* name,
-                                       field::TravelLimit limit={},float horizon=field::UnassistedSeconds){
+                                       field::TravelLimit limit={},float horizon=field::UnassistedSeconds,
+                                       unsigned slots=field::BeamSize){
         d.clear();
         axes.graph=&g;
         axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
@@ -101,6 +112,7 @@ public:
         for(int i=0;i<field::BeamSize;++i){
             field::Component c;
             if(!g.component(t,i,c,limit))continue;
+            if(d.n==slots){d.partial=true;break;}
             float weight=expf(-c.cost);
             if(!(weight>0))continue;
             // Each path is parameterised by displacement about its own prediction.
@@ -158,6 +170,64 @@ public:
         speedKnown=pose.state==field::Coasting || (pose.state==field::Tracked && pose.v>0);
         source=pose.state==field::Stale?"held":name;
         return true;
+    }
+    // Integrate each cell's chord in ground metres relative to the
+    // displayed point. At a platform both endpoints coincide.
+    void addMoments(const ridebook::PositionDensity& d,unsigned j,float& variance,float& nearby)const{
+        auto& p=d.paths[j];
+        float east=cosf((47.1f+pose.p.y/111132.f)*.017453293f)/.680720869f;
+        auto delta=[&](float x){
+            auto v=axes.at(j,x).p-pose.p;v.x*=east;return v;
+        };
+        auto a=delta(p.x[0]);
+        for(int i=0;i<d.N;++i){
+            auto b=p.x[i+1]==p.x[i]?a:delta(p.x[i+1]);
+            float mass=p.mass*p.law.mass(i);
+            variance+=mass*(field::dot(a,a)+field::dot(a,b)+field::dot(b,b))/3;
+            auto v=b-a;float l2=field::dot(v,v),offset=field::dot(a,v);
+            float outside=field::dot(a,a)-25*25;
+            if(l2==0)nearby+=outside<=0?mass:0;
+            else if(float disc=offset*offset-l2*outside;disc>0){
+                float r=sqrtf(disc);
+                nearby+=mass*std::max(0.f,std::min(1.f,(r-offset)/l2)-std::max(0.f,(-r-offset)/l2));
+            }
+            a=b;
+        }
+    }
+    // Mix two conditional distributions of the same train. Keep the
+    // winning conditional median on its own track. Map, evidence and
+    // recorder all consume the resulting cells and the same projectors.
+    void includeLocal(ridebook::PositionDensity& d,const MapEstimate& local,float planMass,float localMass){
+        const auto& g=*local.density();
+        bool detour=localMass>planMass;
+        unsigned first=detour?g.n:0;
+        axes.localBegin=detour?0:d.n;axes.localEnd=axes.localBegin+g.n;
+        axes.localGraph=local.axes.graph;axes.localTrace=local.axes.trace;
+        auto key=d.paths[0].key;
+        for(unsigned j=d.n;j-->0;){
+            auto& p=d.paths[first+j];
+            if(first){
+                p=d.paths[j];axes.origin[first+j]=axes.origin[j];axes.cover[first+j]=axes.cover[j];
+            }
+            p.mass=planMass*(p.mass/d.total);
+        }
+        for(unsigned j=0;j<g.n;++j){
+            unsigned i=axes.localBegin+j;
+            axes.origin[i]=local.axes.origin[j];axes.cover[i]=nullptr;
+            auto& p=d.paths[i];p=g.paths[j];p.key=key;p.mass=localMass*(p.mass/g.total);
+        }
+        d.n+=g.n;d.total=1;d.partial|=g.partial;
+        if(detour){
+            pose=local.pose;loc=local.loc;train=local.train;speedKnown=local.speedKnown;
+            source="local rail";scheduleOnly=false;axes.graphCentre=local.axes.graphCentre;
+            stationUnresolved=pose.state==field::Stale;
+        }
+        float w=detour?localMass:planMass;
+        train.trackProbability*=w;train.nearby*=w;
+        float variance=w*train.positionSpread*train.positionSpread;
+        for(unsigned j=0;j<d.n;++j)if(axes.local(j)!=detour)
+            addMoments(d,j,variance,train.nearby);
+        train.positionSpread=sqrtf(variance);
     }
     // A verified walk away from a platform is a two-dimensional measurement.
     // The profile is one marginal of the isotropic station position law.

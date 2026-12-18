@@ -23,7 +23,7 @@ bool europeanTimes(){
 }
 bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
-    if(timedPath() && cardRide->passage.position(e,d,now))return true;
+    if(timedPath() && cardRide->passage.position(e,d,now,cardNet.get()))return true;
     if(europeanTimes() && cardRide->manual){
         e={};e.source="route-unresolved";return false;
     }
@@ -49,11 +49,12 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
     return true;
 }
 bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){
+    if(timedPath() && cardRide->passage.diverted())return cardNet && cardNet->predict((now+lookMs)*.001f,ahead);
     if(timedPath() && cardRide->passage.ahead(ahead,now,lookMs))return true;
     return !(europeanTimes() && cardRide->manual) && cardNet && cardNet->predict(now*.001f+lookMs*.001f,ahead);
 }
 uint64_t cameraRoute(){
-    if(!timedPath())return UINT64_MAX;
+    if(!timedPath() || cardRide->passage.diverted())return UINT64_MAX;
     auto k=cardRide->passage.leader().key();
     return (uint64_t(k.date)<<32)|uint32_t(k.run);
 }
@@ -69,7 +70,8 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,ui
         // A cached sample can precede boot. Convert the tick difference
         // first so it appears before the newest graph epoch at t >= 0.
         float t=deferred?float(int64_t(delivered)-uint32_t(delivered-r.tick))*.001f:r.tick*.001f;
-        if(cardNet)cardNet->observe({t,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f},r.fromPhone);
+        if(cardNet)cardNet->observe({t,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f},r.fromPhone,
+                                    int64_t(r.utc)*1000+r.tod%1000);
     }
     if(!awayFromTable && !cardRide && !trip.place.id)return;
     if(!allocateJourney())return;
@@ -130,7 +132,7 @@ void cardWork(uint32_t now){
     if(lookup){
         auto& j=*cardRide;j.bind(sdTerrain.timetableId());unsigned before=sdTerrain.starts;
         if(view==View::Trains && cardPicker && j.changingPage())ui.load(true);
-        if(j.tick(now,sdTerrain.rideFiles(),view==View::Trains && cardPicker)){
+        if(j.tick(now,sdTerrain.rideFiles(),view==View::Trains && cardPicker,cardNet.get())){
             if(j.error)sdTerrain.invalidate();
             Serial.printf("SDTIMES visits=%u matches=%u shown=%u source=%u status=%s mount=%u elapsed_ms=%u\n",
                 j.visits(),j.page.total,j.page.n,j.page.table,j.error?"read-error":eur::sd::message(j.page.status),sdTerrain.starts-before,unsigned(millis()-now));

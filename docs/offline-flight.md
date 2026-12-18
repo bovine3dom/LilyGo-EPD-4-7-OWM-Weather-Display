@@ -420,7 +420,9 @@ Use the private pairs file for branch weights, target times, marker errors and s
 Compare complete and partial forecasts separately. A partial law gives probabilities conditional on the retained routes.
 The counts cover saved observations. Use missing markers and unpaired forecasts to check coverage.
 
-**Format.** Type 24 has `sigma_m=1`. The time is `utc*1000 + receiver_tod_ms` in UTC milliseconds.
+**Format.** Type 24 uses `sigma_m=1` for standard forecasts.
+Layout 2 (`sigma_m=2`) adds a [local railway](rail-model-audit.md#follow-a-diversion-on-the-same-train) for the same service.
+The time is `utc*1000 + receiver_tod_ms` in UTC milliseconds.
 A zero UTC means the clock needs an anchor. The tick remains available.
 Flags 1, 2, 4 and 8 identify manual selection, partial support, visible marker and schedule-only motion.
 Flags 16, 32, 64 and 128 identify receiver power, Endurance, platform and projection failure.
@@ -428,6 +430,8 @@ The fields `x_m`, `y_m`, `age_ms`, `predicted_dmps` and `delay_s` describe the e
 The fields `measured_dmps` and `scheduled_dmps` count radio and terrain reports.
 `line` counts resident timed branches. Zero with a visible marker identifies a graph forecast.
 `course_deg` gives the branch of the marker on timed routes.
+In layout 2, branch number `line` groups the local tracks under the first service key.
+The scorer marks this branch with `local_rail`. Sum the masses with the same key for the train probability.
 Read the two packed run keys and service days from (`station`, `date`) and (`chain`, `prior`).
 Bits 26 and above of a run key identify the timetable file. The low 26 bits identify the run.
 `run` counts points and `systems` counts following rows.

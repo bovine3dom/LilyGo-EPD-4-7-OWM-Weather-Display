@@ -32,6 +32,41 @@ struct PositionNoise {
     }
 };
 
+// A train identity need not determine its physical route. Compare the
+// union of supplied alignments with a local railway outside that set.
+// These are conditional alternatives for ONE measurement, not another
+// independent fix. Store log odds so later observations can undo a miss.
+struct AlignmentNoise {
+    float prior=.001f;         // prior probability of another alignment
+    float memoryS=600;         // persistence between observed epochs
+    float searchM=1500;        // spatial penalty for searching the network
+    float power=1;
+};
+struct AlignmentOdds {
+    int64_t stamp=0;
+    float logOdds=0;
+    float probability(bool local=true)const{
+        if(!stamp)return local?0.f:1.f;
+        float u=expf(-fabsf(logOdds));
+        return ((logOdds>=0)==local?1:u)/(1+u);
+    }
+    void observe(int64_t ms,float planned,float network,float sigma,float power,
+                 const PositionNoise& pos,const AlignmentNoise& model){
+        if(ms<=stamp || !(planned>=0 && network>=0 && sigma>=0 && power>0 && model.power>0) ||
+           !std::isfinite(planned+network+sigma) || !(model.prior>0 && model.prior<1))return;
+        // Marginalise the along-track coordinate of the heavy-tailed
+        // spatial kernel. A broad fix makes a small lateral error weak.
+        float v=sigma*sigma+pos.mapM*pos.mapM;
+        auto penalty=[&](float d){return 1.5f*log1pf(d*d/(pos.tail*v));};
+        float change=stamp && model.memoryS>0?-expm1f(-.001f*(ms-stamp)/model.memoryS):1.f;
+        float a=(1-change)*probability()+change*model.prior;
+        float b=(1-change)*probability(false)+change*(1-model.prior);
+        float gain=penalty(planned)-penalty(network)-.5f*log1pf(model.searchM*model.searchM/v);
+        logOdds=logf(a)-logf(b)+power*model.power*gain;
+        stamp=ms;
+    }
+};
+
 // One horizontal observation on a dated run. Integrate the likelihood on
 // the actual position cells, including loops, zero-width platform atoms,
 // both departure phases and the open/tunnel history already in their CDFs.
