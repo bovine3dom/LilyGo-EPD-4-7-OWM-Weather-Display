@@ -44,7 +44,7 @@ template<class C> void header(C& c,const char* title,bool back=true){
 template<class C> void foot(C& c,const char* first,const char* second){
     c.box(32,846,476,2);c.text(32,866,24,first);c.text(32,912,16,second);
 }
-template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=false){
+template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=false,bool savedReplay=false){
     bool settings=focus>=Choice::Phone;
     if(settings)header(c,"Settings");else{
     header(c,"Main menu",false);outline(c,Less,focus==Choice::Dim?5:2);outline(c,More,focus==Choice::Bright?5:2);
@@ -54,8 +54,8 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
     for(unsigned i=0;i<3;++i){HitRect r{390+int(i)*15,72,11,7};if(i<light)c.box(r.x,r.y,r.w,r.h);else outline(c,r,1);}
     c.text(32,122,16,"MAPS");c.text(32,379,16,"RIDE");c.text(32,638,16,"TOOLS");
     }
-    const char* names[]={"Zoom map","Overview map","Terrain map","Endurance map","Trip details","Matching trains","Saved rides","Reset trip",
-                         "Position evidence","Settings","Power off","","","Bluetooth","Date & time","Walensee replay","Battery test","Sources"};
+    const char* names[]={"Zoom map","Overview map","Terrain map","Endurance map","Trip details","Matching trains",savedReplay?"Replay controls":"Saved rides","Reset trip",
+                         "Position evidence","Settings","Power off","","","Bluetooth","Date & time",savedReplay?"Stop replay":"Walensee replay","Battery test","Sources"};
     static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Count));
     unsigned end=unsigned(settings?Choice::Count:Choice::Dim);
     for(unsigned i=settings?unsigned(Choice::Phone):0;i<end;++i){

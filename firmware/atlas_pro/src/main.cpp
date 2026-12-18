@@ -65,6 +65,7 @@
 #include "card_power.h"
 #include "card_calls.h"
 #include "journey_tape.h"
+#include "journey_choice.h"
 #include "journey_playback.h"
 #include "card_network.h"
 #include "trial_map.h"
@@ -401,6 +402,7 @@ void toggleDensity(){
 #include "receiver_lab_device.inc"
 #endif
 void gnssReport(uint32_t now){
+    if(saved::tape){saved::status();now=rideNow(now);}
     RadioOrigin prior;
     if(hasFix){auto p=netTrack?netTracker.predict(now*.001f):tracker.predict(now*.001f);
         Serial.printf("MATCH state=%d nearest_m=%.1f correction_m=%.1f graph=%s\n",int(p.state),netTrack?netTracker.nearestMetres:tracker.nearestMetres,fixCorrection,netTrack?"CH":"pilot");}
@@ -517,7 +519,8 @@ void button(badge::Target);
 }
 void toggleReplay(uint32_t now);
 void changedView(){
-    if(view!=View::History && view!=View::Playback)saved::browser.reset();
+    if(view==View::History && saved::tape)nav.enter(View::Playback);
+    if(view!=View::History)saved::browser.reset();
     if(view!=View::Menu && bench.phase!=badge::Bench::Idle)stopBench();
     aheadMap::forget();cadence.restart();
     if(view==View::Phone){
@@ -555,6 +558,7 @@ void peripheralsOn(){
 }
 void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     if(!ready || esp_sleep_enable_ext0_wakeup(GPIO_NUM_0,0)!=ESP_OK)return;
+    if(saved::tape){toggleReplay(millis());selectView(nav.lastMap);}
     badge::phone::radio::stop();rtc::update(millis());ui.load(true);leaveTrial("Test paused for sleep.");stopBench();
     btst::Nap nap;bool full=testNap && trialHead.valid() && !trialHead.closed && trialNext==btst::Steps;
     if(testNap && !trialSafe(h752::sample())){esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);trialFault("Check battery power before sleep.");redraw=true;return;}
@@ -677,7 +681,7 @@ eur::CallSheet calls;
 void openCalls(uint32_t now,int move=0){
     if(!europeanTimes())return;
     ui.load(true);
-    sdTerrain.beginFrame();bool ok=calls.load(*cardRide,sdTerrain.rideFiles(),now,move);sdTerrain.finish(relief);
+    sdTerrain.beginFrame();bool ok=calls.load(*cardRide,sdTerrain.rideFiles(),rideNow(now),move);sdTerrain.finish(relief);
     Serial.printf("CALLS ok=%u start=%u count=%u\n",ok,calls.offset(),calls.count());
     selectView(View::Calls);
 }
@@ -750,6 +754,7 @@ void toggleReplay(uint32_t now){
     if(!replay.active()){
         auto mem=ps_malloc(sizeof(LiveBookmark));if(!mem)return;
         rideEpochs.finish(recordRide);
+        flushJourney();
         bookmark=new(mem) LiveBookmark(now);
         if(!switchLine(-1)){bookmark->~LiveBookmark();free(bookmark);bookmark=nullptr;return;}
         if(sdOnly){
@@ -757,13 +762,14 @@ void toggleReplay(uint32_t now){
             if(!allocateJourney()){
                 cardRide=std::move(bookmark->savedRide);bookmark->~LiveBookmark();free(bookmark);bookmark=nullptr;return;
             }
-            bookmark->savedRide->gap();bookmark->savedNet=std::move(cardNet);
-            awayFromGraph=awayFromTable=sawCentre=false;
+            if(bookmark->savedRide)bookmark->savedRide->gap();
+            bookmark->savedNet=std::move(cardNet);
+            awayFromGraph=awayFromTable=sawCentre=false;receiverCentre={};lastFix=0;
         }
         bookmark->ride.pause(now);clearSource(now);replay.start(now);
     }else{
         if(!bookmark || !switchLine(bookmark->line))return;
-        replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;trip.wake(now,now-b.at);
+        saved::tape.reset();replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;trip.wake(now,now-b.at);
         new(&tracker) decltype(tracker)(b.filter);new(&netTracker) decltype(netTracker)(b.net);
         anchor=b.tunnel;motion=b.lineMotion;live=b.location;measuredSpeed=b.speed;gpsClock=b.clock;zone=b.tz;sightings=b.historyFixes;seat=b.railSeat;
         if(sdOnly){
@@ -774,8 +780,34 @@ void toggleReplay(uint32_t now){
     }
     Serial.printf("GPS source=%s; real clock and ride log preserved\n",replay.active()?"Walensee replay":"receiver");
 }
+void startSaved(uint32_t now){
+    if(!sdOnly || replay.active() || view!=View::History || !saved::playable())return;
+    auto mem=ps_malloc(sizeof(badge::history::Tape));if(!mem)return;
+    badge::MapBuf<badge::history::Tape> t(new(mem) badge::history::Tape);
+    if(!t->open(saved::browser->h.sources))return;
+    ui.load(true);toggleReplay(now);if(!replay.active())return;
+    saved::tape=std::move(t);
+    Serial.println("GPS source=saved inputs");
+    selectView(nav.lastMap);
+}
+void playControl(badge::Target target,uint32_t now){
+    if(!saved::tape)return;
+    auto& t=*saved::tape;auto& c=t.clock;
+    if(target.tap==badge::Tap::Player && target.i==2){
+        toggleReplay(now);selectView(nav.lastMap);return;
+    }
+    if(target.tap==badge::Tap::Player && !target.i){selectView(nav.lastMap);return;}
+    if(target.tap==badge::Tap::Menu){selectView(View::Menu);return;}
+    if(target.tap==badge::Tap::Player && (c.finished || c.error)){
+        clearSource(now);cardRide->reset();cardNet.reset();receiverCentre={};lastFix=0;
+        awayFromGraph=awayFromTable=sawCentre=false;t.restart();
+    }else badge::history::playKey(c,target);
+    saved::status();redraw=true;
+    if(c.skip)selectView(nav.lastMap);
+}
 #include "power_off_device.inc"
 void splitTrip(uint32_t now,bool save=true){
+    now=rideNow(now);
     rideEpochs.finish(recordRide);
     flushJourney();
     bool had=trip.started || (!replay.active() && saved::index.visible);
@@ -849,6 +881,7 @@ void openTrainPicker(uint32_t now){
     if(!cardPicker)picker.focusSuggestion(nav.sheet);
 }
 void connectionMode(uint32_t now){
+    now=rideNow(now);
     rideEpochs.finish(recordRide);trip.pause(now);trip.changeLine();
     auto& j=*cardRide;j.changeMode(now);
     if(cardNet)cardNet->reset();
@@ -860,6 +893,7 @@ void connectionMode(uint32_t now){
     flightEvent(now,4,j.connection.active?64:96);
 }
 bool pickCardTrain(unsigned i,uint32_t now){
+    now=rideNow(now);
     bool wasPinned=cardRide->manual;
     bool transfer=i==eur::CardJourney::ChangeRow;
     if(transfer && cardRide->connection.active){connectionMode(now);return true;}
@@ -950,11 +984,7 @@ bool touchInput(uint32_t now){
         if(setting && gpsClock.known && view!=View::SetClock)rtc::pending=true;
         if(!replay.active())rtc::update(now);return true;
     }
-    if(view==View::Playback && saved::browser){
-        if(a.target.tap==badge::Tap::Player || a.target.tap==badge::Tap::Seek)saved::browser->player.input(a.target);
-        else{auto page=saved::browser->shown;selectView(View::History);nav.sheet=page;}
-        return true;
-    }
+    if(view==View::Playback && saved::tape){playControl(a.target,now);return true;}
     if(view==View::Calls){
         if(a.target.tap==badge::Tap::CallPage)openCalls(now,int(a.target.i)-1);
         else selectView(View::Trip);
@@ -975,11 +1005,7 @@ bool touchInput(uint32_t now){
         case Tap::Density:apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Paths:++nav.sheet;changedView();break;
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
-        case Tap::ReplayRide:
-            if(view==View::History && !replay.active() && saved::playable()){
-                saved::browser->player.start(saved::browser->h.frames);selectView(View::Playback);
-            }
-            break;
+        case Tap::ReplayRide:startSaved(now);break;
         case Tap::Connection:
             if(cardRide && cardPicker && visibleCardPicker && visibleEdition==pickerEdition && !cardRide->connection.active){
                 connectionMode(now);selectView(pickerParent);
@@ -1067,6 +1093,11 @@ void input(uint32_t now){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'r':if(!testOwns)selectView(View::Trip);break;
         case 'M':if(!testOwns)selectView(View::History);break;
+        case 'O':if(!testOwns && ready && h752::supply(battery)==h752::Supply::Usb){
+            if(view==View::History)startSaved(now);
+            else if(view==View::Playback)playControl({badge::Tap::Seek,6},now);
+            else if(saved::tape)playControl({badge::Tap::Player,1},now);
+        }break;
         case badge::UsbCommand::Import:
             if(ready && sdOnly && !testOwns && !replay.active() && view==View::History && h752::supply(battery)==h752::Supply::Usb){
                 ui.load(true);saved::import(request.first/100,request.first%100,request.file,request.value);
@@ -1423,10 +1454,12 @@ void throughTick(uint32_t now){
     throughAt=now;seat={};motion={};live={};anchor={};radioTrack={};railFusion.reset();strip.reset();
     probe={};contender={};junctionCount=-1;pendingLine=-3;lineVotes=0;redraw=true;
 }
+#include "journey_input_device.inc"
 void gps(uint32_t now){
     badge::NavFix r;
     if(replay.active()){
         while(Serial1.available())Serial1.read();
+        if(saved::tape){saved::pump(now);return;}
         if(replay.ended(now)){
             if(!trip.split(now,archiveRide) || !switchLine(-1))return;
             if(sdOnly){cardRide->reset();cardNet.reset();awayFromGraph=awayFromTable=sawCentre=false;}
@@ -1483,6 +1516,7 @@ void present(uint32_t now,bool settle){
             if(i>=baseRow && i-baseRow<picker.list.n){auto r=picker.row(picker.list.items[i-baseRow].key.run);if(r)visiblePicks[j]=r->train;}}}
 }
 void show(uint32_t now){
+    const auto modelNow=rideNow(now);
     if(splash || view==View::Sources){
         if(!cardVisible){
             ui.load(false);
@@ -1498,13 +1532,12 @@ void show(uint32_t now){
     if(!badge::mapView(view)){
         if(view==View::Trains && !cardPicker && !ui.occupied() && picker.due(trip,sightings,now)){
             ui.load(false);scanTrains(now,nav.sheet);redraw=true;}
-        if(!redraw && view==View::Playback && saved::browser && !ui.occupied())redraw=saved::browser->player.due(now);
-        if(!redraw && ((view!=View::Trip && view!=View::Calls && view!=View::Evidence) || now-tripDrawAt<1000))return;
+        if(!redraw && ((view!=View::Trip && view!=View::Calls && view!=View::Evidence && view!=View::Playback) || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(badge::searchView(view))stationSearch.paint(ink,view,nav.sheet);
-        else if(view==View::Calls && cardRide)calls.paint(ink,*cardRide,zones,now);
+        else if(view==View::Calls && cardRide)calls.paint(ink,*cardRide,zones,modelNow);
         else if(view==View::Phone)assist::panel.paint(ink);
-        else if(badge::menuView(view))badge::drawMenu(ink,nav.focus,light.level,replay.active());
+        else if(badge::menuView(view))badge::drawMenu(ink,nav.focus,light.level,replay.active(),bool(saved::tape));
         else if(view==View::Trains && cardPicker)drawCardPicker(ink);
         else if(view==View::Trains){
             badge::drawTrains(ink,timetable,picker.list,nav.sheet,picker.pinned,
@@ -1513,24 +1546,24 @@ void show(uint32_t now){
                 [](ridebook::RunKey k,const char*& name){auto r=picker.ink(k);name=r.title;return r.route;},picker.complete,!replay.active());
         }
         else if(view==View::Evidence){
-            auto s=positionAt(now);inspectPosition(s,now);
+            auto s=positionAt(modelNow);inspectPosition(s,modelNow);
             auto* b=s.queried && s.axes.trace && timedPath()?&cardRide->passage.active():nullptr;
-            badge::drawEvidence(ink,evidence,b?b->trip:trip,b?b->tt:timetable,now,nav.sheet,densityEnabled,b?cardRide->radio.count():radioTrack.count(),nmea.used,nmea.view);
+            badge::drawEvidence(ink,evidence,b?b->trip:trip,b?b->tt:timetable,modelNow,nav.sheet,densityEnabled,b?cardRide->radio.count():radioTrack.count(),nmea.used,nmea.view);
             if(redraw)Serial.printf("BELIEF page paths=%u source=%s\n",evidence.density.n,evidence.source);
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
         else if(view==View::Confirm){
             bool card=europeanTimes();
-            badge::drawConfirm(ink,trip,timetable,now,card?cardRide->choice.label:nullptr,card?&cardRide->stops:nullptr);
+            badge::drawConfirm(ink,trip,timetable,modelNow,card?cardRide->choice.label:nullptr,card?&cardRide->stops:nullptr);
         }
-        else if(view==View::Playback && saved::browser)saved::browser->paint(ink);
+        else if(view==View::Playback && saved::tape)saved::controls(ink);
         else if(view==View::History && sdOnly && !replay.active())saved::history(ink,nav.sheet);
         else if(view==View::History){ridebook::SavedRide ride;
             if(replay.active())ridebook::readHistory(bookmark->history,nav.sheet,ride);
             else{badge::Store store(false);ridebook::readHistory(store,nav.sheet,ride);}badge::drawSaved(ink,ride,timetable);}
         else if(europeanTimes()){
-            char line[66];cardRide->footer(line,zones,now);
-            badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet,line,cardRide->connection.active?"Between trains":cardRide->choice.label,cardRide->manual,&cardRide->stops,cardRide->hasCalls());
+            char line[66];cardRide->footer(line,zones,modelNow);
+            badge::drawTrip(ink,trip,timetable,modelNow,nav.notice,nav.sheet,line,cardRide->connection.active?"Between trains":cardRide->choice.label,cardRide->manual,&cardRide->stops,cardRide->hasCalls());
         }else badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet);
         if(redraw || memcmp(frame,base,field::Plane)){
             present(now);memcpy(base,frame,field::Plane);
@@ -1539,19 +1572,19 @@ void show(uint32_t now){
     }
     cadence.begin();
     auto sample=[&](uint32_t at){
-        uint32_t start=micros();auto result=positionAt(at);cadence.span(cadence.model,start);return result;
+        uint32_t start=micros();auto result=positionAt(rideNow(at));cadence.span(cadence.model,start);return result;
     };
     uint32_t snapshot=now;
-    auto solution=sample(now);bool waiting=!solution.visible(),gap=now-lastFix>3000,regional=regions.active()>=0;
+    auto solution=sample(now);bool waiting=!solution.visible(),gap=modelNow-lastFix>3000,regional=regions.active()>=0;
     auto p=solution.pose;auto loc=solution.loc;auto model=solution.train.point;
     bool cardTimes=europeanTimes();unsigned cardRevision=cardTimes?cardRide->revision+1:0;
     if(redraw || cardRevision!=printedRide || trip.revision!=stripVersion || now-stripAt>=1000){
-        if(cardTimes)cardRide->footer(tripLine,zones,now);
+        if(cardTimes)cardRide->footer(tripLine,zones,modelNow);
         else strip.format(tripLine,trip,timetable,now,model.ok?&model:nullptr,junctionCount);
         stripAt=now;stripVersion=trip.revision;
     }
     if(redraw || now-clockAt>=750){
-        auto utc=replay.active()?time_t(replay.utc(now)):time(nullptr);
+        auto utc=rideUtc(now);
         int local=timedPath()?cardRide->passage.localZone(zones,zone,utc,solution,!hasFix || gap):zone.display();
         gpsClock.format(clockLine,utc,local<0?0:zones.offset(local,utc));clockAt=now;
     }
@@ -1572,7 +1605,7 @@ void show(uint32_t now){
             if(view==View::Overview || waiting)camera={int32_t(lroundf(at.x)),int32_t(lroundf(at.y)),
                 view==View::Overview?220.f:terrain?40.f:4.f,0,1,0,0,0,0};
             else{
-                field::Pose ahead;bool ok=cardAhead(ahead,now);
+                field::Pose ahead;bool ok=cardAhead(ahead,modelNow);
                 camera=badge::followPage(p,ok?ahead.p:p.p,terrain,vectorBase && camera.scale<100?&displayed:nullptr);
                 if(sdOnly && crossing && !reframe && !printedWaiting && view!=View::Endurance)
                     aheadMap::turn(now,p.p,camera);
@@ -1630,7 +1663,7 @@ void show(uint32_t now){
         }
         work.drawMs+=millis()-renderStart;vectorBase=true;
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
-        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(waiting && view!=View::Endurance)book.flag(base,hasFix?"Finding railway":"Finding GPS");
+        if(replay.active())book.flag(base,saved::tape?saved::flag():"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(waiting && view!=View::Endurance)book.flag(base,hasFix?"Finding railway":"Finding GPS");
         current=0;redraw=false;
         if(!chartGesture.moving())Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
             displayed.scale,(unsigned long)screen.framesCompleted());
@@ -1646,11 +1679,12 @@ void show(uint32_t now){
     }
     if(ecoActive)ecoPaintAt=snapshot;
     markerLayer(now,solution,changed || ecoActive,manual);
-    if(!changed && !manual && !waiting && view!=View::Endurance)aheadMap::consider(now,p);
+    if(!changed && !manual && !waiting && view!=View::Endurance && !saved::tape)aheadMap::consider(now,p);
 }
 void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manual){
     auto& p=solution.pose;auto& loc=solution.loc;auto& model=solution.train.point;
-    bool waiting=!solution.visible(),regional=regions.active()>=0,gap=now-lastFix>3000;
+    auto modelNow=rideNow(now);
+    bool waiting=!solution.visible(),regional=regions.active()>=0,gap=modelNow-lastFix>3000;
     // The marker restores the most recent probability layer, even between density updates.
     // Keep the cartography intact for browsing and for the next update.
     int rows=badge::MapRows-(twoRows?badge::TripRows:0);
@@ -1681,7 +1715,7 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
     int mx=hide?-40:int(lroundf(uv.y)),my=hide?-40:539-int(lroundf(uv.x));
     bool moved=marker->move(mx,my,heading,solution.hollow());
     // The speed instrument reports a fresh receiver speed, including at a fork where the marker waits.
-    int speed=!lowPower && hasFix?measuredSpeed.kmh(now):-1;
+    int speed=!lowPower && hasFix?measuredSpeed.kmh(modelNow):-1;
     bool estimated=false;
     if(!lowPower && speed<0){speed=solution.estimatedKmh();estimated=speed>=0;}
     char text[37];h752::footer(text,speed,battery.soc,batteryTime,false,estimated);
@@ -1694,7 +1728,7 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
         else if(!solution.axes.trace && regional && loc.s>=0 && (!gap?loc.lateral2<=50*50:
             (model.ok && now-anchor.at<=1800000) || (motion.line==regions.active() && now-motion.at<=120000)))
             h=railHeight.at(regions.active(),loc.s);
-        nmea.height.format(height,now,h);
+        nmea.height.format(height,modelNow,h);
     }
     bool heightChanged=strcmp(height,paintedHeight)!=0;
     if(heightChanged){book.height(frame,height,twoRows);strcpy(paintedHeight,height);}
@@ -1702,7 +1736,7 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
     if(clockChanged){book.clock(frame,view==View::Endurance?"":clockLine,twoRows);strcpy(paintedClock,clockLine);}
     if(view==View::Endurance && (changed || clockChanged || refreshBand)){
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
-        badge::eco::Snapshot shot{gpsClock,replay.active()?time_t(replay.utc(now)):time(nullptr),zone.display(),zones,
+        badge::eco::Snapshot shot{gpsClock,rideUtc(now),zone.display(),zones,
             ecoActive?badge::eco::left(ecoPolicy.ink.interval,now-ecoPaintAt):0};
         shot.header(ink,ecoActive,h752::supply(battery)==h752::Supply::Usb);
         if(ecoActive && !hide && timedPath() && !cardRide->passage.diverted() && !cardRide->passage.incomplete()
@@ -1828,11 +1862,11 @@ void loop(){uint32_t now=millis();
         if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
         if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
         if(testOwns){trialUart(now);trialStep(now);}
-        else{gps(now);rideEpochs.drain(now,recordRide);trip.idle(rideEpochs.observedThrough(now));
+        else{gps(now);auto tick=rideNow(now);rideEpochs.drain(tick,recordRide);trip.idle(rideEpochs.observedThrough(tick));
             if(!sdOnly){throughTick(now);if(!ui.waiting())junctionVote(now);}}
         now=millis();bool cardSafe=!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting();
         if(cardSafe){flightVerifyTick();cardWork(now);}
-        else if(sdOnly && replay.active() && !testOwns && !lowPower && !tripped && !ui.waiting())cardWork(now);
+        else if(sdOnly && replay.active() && !testOwns && !lowPower && !tripped && !ui.waiting())cardWork(rideNow(now),bool(saved::tape));
         if(view==View::Trains && cardPicker && cardRide->changingPage() && now-cardPageAt>5000){
             cardRide->cancelPage();redraw=true;
         }

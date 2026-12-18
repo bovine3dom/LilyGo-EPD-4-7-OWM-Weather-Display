@@ -22,7 +22,7 @@ struct HitPage {
         case Tap::Train:return trainRow(t.i);
         case Tap::Connection:return ConnectionButton;
         case Tap::Density:return DensityButton;case Tap::Paths:return PathList;
-        case Tap::Seek:return SeekBar;
+        case Tap::Seek:return playbackKey(t.i);
         case Tap::Player:case Tap::CallPage:return callButton(t.i);
         case Tap::ReplayRide:case Tap::Calls:case Tap::Find:case Tap::Any:return Find;
         case Tap::Key:return keyRect(view,t.i);

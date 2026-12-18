@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "journey_files.h"
+#include "journey_input.h"
 
 namespace badge::history {
 // RID rows remain on the card. Only the section of a file belonging to
@@ -22,12 +23,49 @@ public:
                 for(unsigned i=0;i<n/sizeof(FlightRow);++i){
                     auto& r=buffer[i];if(!Snapshot::valid(r))return false;
                     at+=sizeof(FlightRow);
-                    if(!consume(r,at-sizeof(FlightRow)))return true;
+                    if(!consume(r,at-sizeof(FlightRow))){if(at==end)at=0;return true;}
                 }
             }
             at=0;return true;
         };
         bool ok=run();return f_close(&f)==FR_OK && ok;
+    }
+};
+class Tape {
+    static constexpr unsigned Capacity=256;
+    Reader reader;
+    Input queue[Capacity];Inputs decoder;
+    Sources sources;
+    unsigned next=0,end=0,span=0;
+    uint32_t file=0,offset=0;
+public:
+    Timeline clock;
+    unsigned fixes=0,reports=0,actions=0,unresolved=0;
+    bool open(const Sources& s){
+        if(!s.valid())return false;
+        sources=s;restart();return true;
+    }
+    void restart(){
+        auto speed=clock.rate;clock={};clock.rate=speed;
+        decoder={};next=end=span=file=offset=0;fixes=reports=actions=unresolved=0;
+    }
+    bool empty()const{return next==end;}
+    bool ended()const{return empty() && span>=sources.count;}
+    const Input& peek()const{return queue[next];}
+    void consume(){++next;}
+    bool fill(const char* drive){
+        if(!empty() || ended())return true;
+        next=end=0;
+        while(span<sources.count && end<Capacity){
+            auto s=sources.spans[span];
+            if(!file){file=s.first;offset=s.begin;}
+            if(!reader.read(drive,s.folder,file,offset,file==s.last?s.end:0,[&](const FlightRow& r,uint32_t){
+                if(decoder.read(r,queue[end]))++end;
+                return end<Capacity;
+            }))return false;
+            if(!offset){if(file==s.last){file=0;++span;}else ++file;}
+        }
+        return true;
     }
 };
 // Import uses the actual NVS record and the original SD files. The USB

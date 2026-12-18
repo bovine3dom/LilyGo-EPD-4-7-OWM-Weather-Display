@@ -13,6 +13,7 @@ namespace badge::card {
 // complete result, including during GPS gaps. A prediction never becomes a station visit.
 class CardJourney {
     friend class CallSheet;
+    friend class RecordedChoice;
     static constexpr unsigned Slots=80;
     sd::ReceiverEpoch pending[Slots];unsigned head=0,count=0;
     sd::StationRide ride;
@@ -221,17 +222,22 @@ public:
     bool board(BoardDirectory& d,RideFiles files,unsigned from,uint32_t utc,ridebook::Relation r,unsigned button){
         return d.scan(search,files,from,utc,r,button);
     }
+private:
+    bool pin(RideFiles files,const CardTrain& t,uint32_t now,const ridebook::StationHint* hint){
+        if(connection.active)changeMode(now);
+        passage.clear();choice=t;manual=true;loadLeg=retry=more=error=false;
+        staging={};staging.table=t.source;staging.status=sd::Status::Ok;
+        publish();prepareLeg(files,true,hint);
+        condition(now);
+        return true;
+    }
+public:
     bool fromStation(RideFiles files,const BoardPick& p,int64_t utcMs,uint32_t now){
         CardTrain t;
         if(!p.observed || !p.delay.valid() || !utcMs || !search.begin(files) || !search.board(p.source,p.hit,t))return false;
-        if(connection.active)changeMode(now);
         ridebook::StationHint h;
         h.relation=p.relation;h.call=p.call;h.delay=p.delay;h.observed=p.observed;h.utcMs=utcMs;h.at=now;
-        passage.clear();choice=t;manual=true;loadLeg=retry=more=error=false;
-        staging={};staging.table=p.source;staging.status=sd::Status::Ok;
-        publish();prepareLeg(files,true,&h);
-        condition(now);
-        return true;
+        return pin(files,t,now,&h);
     }
     void gap(){ride.gap();radio.interrupt();}
     // Before the first card lookup, the flash station index can admit a real platform

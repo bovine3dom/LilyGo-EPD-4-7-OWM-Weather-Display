@@ -7,6 +7,7 @@
 #include "../firmware/atlas_pro/src/position_evidence.h"
 #include "../firmware/atlas_pro/src/card_calls.h"
 #include "../firmware/atlas_pro/src/journey_playback.h"
+#include "../firmware/atlas_pro/src/journey_choice.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../firmware/atlas_pro/src/phone_fusion.h"
 #include "../firmware/atlas_pro/src/phone_assist.h"
@@ -439,8 +440,45 @@ static void keyboard(){
     m=mounts;
     sheet.paint(ink,*cardRide,zones,600000);preview::save(fb.data(),output,"calls-london");
     assert(mounts==m && cardRide->times.at(1).arrival && !cardRide->times.at(1).departure);
+    auto chosenRun=cardRide->choice;
     assert(cardRide->select(1,600000) && !timedPath());
     assert(!cardRide->manual && !cardRide->hasWork() && !cardRide->stops.n && !hasFix);
+    // Reopen the explicitly selected service from a clean journey.
+    // The full station interval must survive, even without any GPS history.
+    assert(sheet.count()==2);
+    auto& files=sdTerrain;auto& j=*cardRide;
+    auto runBefore=std::string(files.timetableId());assert(!runBefore.empty());
+    auto one=[&](const history::Input& e,bool expect=true){
+        j.reset();j.bind(files.timetableId());
+        files.beginFrame();bool partial=false;
+        bool ok=RecordedChoice::apply(j,files.rideFiles(),e,partial);
+        files.finish(relief);
+        assert(ok==expect && !partial && j.manual==expect);
+        if(ok)assert(j.choice.match.at.key.run==e.choice.run && j.choice.source==e.choice.table);
+        return ok;
+    };
+    history::Input a{};a.kind=history::Input::Rider;a.flags=17;a.when=600000;
+    a.utc=stamp(8,feed.parisMinute-2,16);a.age=0;
+    auto edition=ridebook::record_crc((const uint8_t*)runBefore.data(),64);
+    a.choice.edition=edition;a.choice.relation=int(ridebook::Relation::Here);a.choice.sequence=0;
+    a.choice.until=150;a.choice.left=16384;
+    a.choice.run=chosenRun.match.at.key.run;a.choice.day=chosenRun.match.at.key.day;
+    a.choice.table=chosenRun.source;a.choice.sequence=chosenRun.match.at.seq;
+    one(a);assert(j.passage.ready() && j.passage.active().trip.hint.delay.hi==150);
+    a.choice.edition^=1;one(a,false);
+    // Optionally check service selections from a private archive on the same edition.
+    if(auto path=std::getenv("LILY_TEST_PICKS")){
+        std::ifstream in(path);assert(in);
+        unsigned flags,source,run,day,tick,utc,age,count=0;int delay,relation;
+        while(in>>flags>>source>>run>>day>>tick>>utc>>age>>delay>>relation){
+            history::Input row{};row.kind=history::Input::Rider;row.flags=flags;row.when=tick;row.utc=utc;row.age=age;
+            auto& k=row.choice;k.table=source;k.run=run;k.day=day;k.delay=delay;k.relation=relation;
+            one(row);++count;
+            assert(j.passage.ready() && (!(flags&16) || j.passage.active().trip.fromCall()));
+            printf("Recorded selection: %s (%u calls)\n",j.choice.label,j.choice.run.count);
+        }
+        assert(count);
+    }
     cardRide.reset();hasFix=true;sdOnly=cardPicker=false;
     puts("Touch: Paris to London before a first fix, no card reads while typing or projecting");
 }
@@ -511,27 +549,16 @@ static void replayRide(const std::string& assets){
                 drawEvidence(ink,evidence,trip,timetable,now,0,true,0,parser.used,parser.view);
                 preview::save(fb.data(),output,sec?"evidence-running":"evidence-parallel");
                 if(sec){
-                    badge::history::Playback player;
-                    FlightRow h,rows[FlightForecast::Rows];h.utc=rx.utc(now);h.ms=now;
-                    FlightForecast::routes(h,j.passage,&e);
-                    auto n=FlightForecast::encode(rows,h,&e);assert(n>1);
-                    player.start(100);assert(player.running && player.needsRead());
-                    player.sample.h=rows[0];std::copy_n(rows+1,n-1,player.sample.points);
-                    player.complete(true,now);
-                    auto rev=j.passage.revision();
-                    player.paint(ink,true,[](CardInk& a,const Page& p,const ServiceLabels& safe){
-                        auto labels=safe;LabelFrames rects;labels.protect=&rects;
-                        sdTerrain.beginFrame();sdTerrain.draw(relief,a,p,false,labels);sdTerrain.finish(relief);
-                        assert(rects.n && !rects.touches(safe.marker) && !rects.touches({0,0,540,112}) && !rects.touches({0,752,540,208}));
-                    });
-                    assert(j.passage.revision()==rev && !player.needsRead());
+                    history::Timeline clock;clock.start(1000,now);clock.stamp=rx.utc(now);clock.datedAt=now;
+                    auto press=[&](HitRect box){return hit(View::Playback,box.x+box.w/2,box.y+box.h/2,0,0);};
+                    for(unsigned k=0;k<7;++k){
+                        auto t=press(playbackKey(k));assert(t.tap==Tap::Seek && t.i==k);
+                        history::playKey(clock,t);if(k<5)assert(clock.rate==k);
+                    }
+                    assert(clock.skip==history::Timeline::NextTrain);
+                    history::playKey(clock,press(callButton(1)));assert(clock.paused && !clock.skip);
+                    history::controls(ink,clock,234,7539,10,1);
                     preview::save(fb.data(),output,"playback");
-                    assert(!player.due(now+999) && player.due(now+1000) && player.cursor==1);
-                    player.input({Tap::Seek,479});assert(!player.running && player.cursor==99);
-                    player.input({Tap::Player,1});assert(player.running && !player.cursor);
-                    player.input({Tap::Player,2});assert(!player.running && player.cursor==1);
-                    player.input({Tap::Player,0});assert(!player.running && !player.cursor);
-                    player.complete(false,now);assert(player.needsRead() && !player.running);
                 }
             }
             if(sec==360){

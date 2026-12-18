@@ -296,20 +296,7 @@ void receive(const Reply& r,uint32_t now,bool historical){
     f.hasSpeed=r.speed!=65535;f.hasCourse=r.bearing!=255;
     if(f.hasSpeed)f.speed=r.speed*.01f;
     if(f.hasCourse)f.course=r.bearing*2;
-    if(forward)observeFix(f,r.tick(),true);
-    else{
-        auto reading=badge::rideReading(f,r.tick(),book.project(f.lon,f.lat),{},regions.active());
-        reading.fromPhone=true;
-        if(f.hasCourse){
-            float angle=f.course*(PI/180);reading.course={sinf(angle),cosf(angle)};
-        }
-        // A cold badge can acquire a rail prior from a cached position.
-        // Keep its actual age for search, power and motion decisions.
-        if(newest){receiverCentre=reading.raw;lastRadius=f.sigma;sawCentre=hasFix=true;lastFix=reading.tick;}
-        flightFix(reading);
-        cardObserve(reading,false,true,now);
-    }
-    redraw=true;
+    phoneObservation(f,r.tick(),now,historical);
 }
 void tick(uint32_t now){
     aidReceiver(now);

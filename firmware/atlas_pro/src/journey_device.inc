@@ -3,6 +3,24 @@
 namespace saved {
 using namespace badge::history;
 Index index;
+badge::MapBuf<Tape> tape;
+void status(){
+    if(!tape)return;
+    auto& t=*tape;auto& c=t.clock;
+    Serial.printf("INPUT tick=%u utc=%u rate=%u fixes=%u sky=%u actions=%u unresolved=%u pause=%d skip=%d end=%d error=%d\n",
+        unsigned(c.tick),unsigned(c.utc()),c.speeds[c.rate],t.fixes,t.reports,t.actions,t.unresolved,c.paused,c.skip,c.finished,c.error);
+}
+void controls(badge::CardInk& ink){
+    auto& t=*tape;badge::history::controls(ink,t.clock,t.fixes,t.reports,t.actions,t.unresolved);
+}
+const char* flag(){
+    auto& c=tape->clock;
+    if(c.error)return "Read error";
+    if(c.finished)return "Replay end";
+    if(c.paused)return "Paused";
+    if(c.skip)return "Seeking";
+    static char text[16];snprintf(text,sizeof(text),"Replay %ux",c.speeds[c.rate]);return text;
+}
 void verified(uint32_t folder,uint32_t file,uint32_t offset,const badge::FlightRow* rows,unsigned n){
     index.batch(folder,file,offset,rows,n);
 }
@@ -34,10 +52,9 @@ void import(unsigned slot,unsigned split,uint32_t folder,uint32_t crc){
 struct Browser {
     Header h;
     ridebook::SavedRide ride;
-    Playback player;
     unsigned shown=UINT32_MAX;
     bool card=false;
-    bool playable()const{return card && ride.ok && h.visible;}
+    bool playable()const{return card && ride.ok && h.sources.valid();}
     // S3 and the footer advance through the stops, then through the rides.
     // Keep the eight old flash records accessible after the card journeys.
     void read(unsigned page){
@@ -59,15 +76,6 @@ struct Browser {
         ride.count=entries+legacy;ride.rank=rank+1;
         Serial.printf("JOURNEY rank=%u total=%u card=%u frames=%u\n",ride.rank,ride.count,card,card?unsigned(h.frames):0);
     }
-    void paint(badge::CardInk& ink){
-        bool ok=!player.needsRead() || rideCard.volume(0,[&](const char* drive){
-            return Files::frame(drive,h,player.cursor,player.sample);
-        });
-        player.complete(ok,millis());
-        player.paint(ink,ok,[](badge::CardInk& c,const badge::Page& p,const badge::ServiceLabels& safe){
-            sdTerrain.beginFrame();sdTerrain.draw(relief,c,p,false,safe);sdTerrain.finish(relief);
-        });
-    }
 };
 badge::MapBuf<Browser> browser;
 bool playable(){return browser && browser->playable();}
@@ -77,4 +85,9 @@ void history(badge::CardInk& ink,unsigned page){
     browser->read(page);
     badge::drawSaved(ink,browser->ride,timetable,browser->card?browser->h.names:nullptr,playable());
 }
+}
+uint32_t rideNow(uint32_t real){return saved::tape?saved::tape->clock.tick:real;}
+time_t rideUtc(uint32_t real){
+    if(saved::tape)return saved::tape->clock.utc();
+    return replay.active()?time_t(replay.utc(real)):time(nullptr);
 }

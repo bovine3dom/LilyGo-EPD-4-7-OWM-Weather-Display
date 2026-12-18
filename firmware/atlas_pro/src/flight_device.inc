@@ -54,9 +54,17 @@ void flightEvent(uint32_t now,uint8_t kind,uint8_t flags=0){if(!rideMedia.room()
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     if(kind==4 && (r.flags&1)){
         auto& ride=timedPath()?cardRide->passage.active().trip:trip;
+        if(europeanTimes() && cardRide->manual && sdTerrain.timetableId()){
+            r.tod=cardRide->choice.match.at.seq;
+            // Bind the file-local service key to this timetable edition.
+            auto id=ridebook::record_crc((const uint8_t*)sdTerrain.timetableId(),64);
+            r.course=int16_t(id>>16);r.spread=uint16_t(id);
+        }
         if(ride.fromCall() && ride.hint.observed && r.utc>=ride.hint.observed){
             r.flags|=16;r.chain=int(ride.hint.relation);r.delay=ride.hint.lag;
             r.age=1000u*(r.utc-ride.hint.observed);
+            r.x=ride.hint.call;r.y=ride.hint.delay.lo;r.prior=ride.hint.delay.hi;
+            r.speed=ride.hint.delay.centre;r.planned=lroundf(32767*ride.hint.delay.left);
         }
     }
     if(kind==3){auto desc=esp_ota_get_app_description();if(desc){memcpy(&r.x,desc->app_elf_sha256,4);memcpy(&r.y,desc->app_elf_sha256+4,4);}}

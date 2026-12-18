@@ -123,10 +123,11 @@ bool previewZoom(badge::Page& page,unsigned i){
     if(!sdTerrain.known || !sdTerrain.bounds.contains(c))return false;
     page={int32_t(lroundf(c.x)),int32_t(lroundf(c.y)),at.scale,.6f,.8f,0,0,0,0};return true;
 }
-void cardWork(uint32_t now){
+void cardWork(uint32_t now,bool savedReplay=false){
     if((!hasFix && !(cardRide && cardRide->manual)) || touchMap || ui.occupied())return;
     if(cardRide && cardRide->connection.active)return;
-    bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(now);
+    uint32_t started=millis();
+    bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(savedReplay?started:now);
     bool lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();
     bool network=cardNet && europeanTrack() && cardNet->due(now);
     if(!probe && !lookup && !network)return;
@@ -145,10 +146,10 @@ void cardWork(uint32_t now){
     if(lookup){
         auto& j=*cardRide;j.bind(sdTerrain.timetableId());unsigned before=sdTerrain.starts;
         if(view==View::Trains && cardPicker && j.changingPage())ui.load(true);
-        if(j.tick(now,sdTerrain.rideFiles(),view==View::Trains && cardPicker,cardNet.get())){
+        if(j.tick(now,sdTerrain.rideFiles(),!savedReplay && view==View::Trains && cardPicker,cardNet.get())){
             if(j.error)sdTerrain.invalidate();
             Serial.printf("SDTIMES visits=%u matches=%u shown=%u source=%u status=%s mount=%u elapsed_ms=%u\n",
-                j.visits(),j.page.total,j.page.n,j.page.table,j.error?"read-error":eur::sd::message(j.page.status),sdTerrain.starts-before,unsigned(millis()-now));
+                j.visits(),j.page.total,j.page.n,j.page.table,j.error?"read-error":eur::sd::message(j.page.status),sdTerrain.starts-before,unsigned(millis()-started));
             if(view==View::Trains && cardPicker){nav.sheet=0;++pickerEdition;redraw=true;}
             if(view==View::Trip)redraw=true;
         }
