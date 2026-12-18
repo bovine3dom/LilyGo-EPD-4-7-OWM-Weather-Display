@@ -152,8 +152,13 @@ The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json
 
 Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** at the end of the whole trip. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Reset only** to start a new trip and skip the summary. Both choices keep the GPS position and the recorder settings. Use the back arrow, tap S3 or wait 15 seconds to keep the current ride.
 
-For a walk or ferry, follow the [paired recording checklist](offline-flight.md#collect-a-paired-train-recording).
-See the [journey UI plan](journey-ui.md) for the timeline, replay modes and Träwelling check-ins.
+For a walk or ferry, tap the map footer. Select **Between trains**.
+The badge keeps the trip clock and GPS recorder running. The position can move away from the railway.
+Trip details shows the connection time separately. Rail speed and station dwell resume on the next rail leg.
+Tap the footer and select **Resume matching** or select the next train with **From / To**.
+For a direct change at a station, use **Change trains**.
+
+See the [journey UI plan](journey-ui.md) for the timeline and Träwelling check-ins.
 
 A successful save closes the open stop as partial. It saves the summary and clears the live counters, station state, train selection and candidates. For a trip with changes, **Last:** identifies the final selected or unique service. The receiver and rail filter keep running. The next GPS fix starts the new clock. A reset on an empty trip leaves the archive unchanged.
 
@@ -164,17 +169,24 @@ New journeys appear first. The eight flash slots hold older summaries and emerge
 Serial `j` and the [local exporter](../tools/ridebook/export_rides.py) read the flash slots.
 
 Each save creates a file in `RAILTRIP`. The badge verifies a temporary file before it publishes the `.TRJ` file.
-The 4096-byte header contains the summary, measured stop names and a checksum.
+The 4096-byte header contains the summary, measured stop names, connection time, recorder file boundaries and a checksum.
 Each 16-byte entry gives the recorder folder, file, byte offset and checksum of a forecast.
 Keep **both** `RAILTRIP` and `FIELDLOG` together when you copy a card. Treat these folders as private location data.
 
-Tap **Replay** on a ride with indexed forecasts. The top line shows UTC.
-Each step shows one recorded snapshot, usually about 15 seconds of journey time.
-The ring shows the recorded marker. The squares show the saved weighted positions.
-Tap the progress bar to seek. Use **Previous**, **Pause** and **Next** to inspect individual snapshots.
-Back returns to the ride. Home returns to the live map.
-Live recording continues during playback. A gap in the snapshots can produce a jump in the displayed time.
-Older summaries need an import from the original logs to support replay.
+### Replay a ride
+
+1. Open a card entry in **Saved rides**. Tap **Replay** to open the last map.
+2. Use Home to switch between the menu and the map. Open **Trip details → Calls** or **Position evidence** as usual.
+3. Open **Replay controls** in the main menu. Select 1×, 5×, 30×, 120× or 600×. Playback starts at 30×.
+4. Use **Next fix** or **Next train** to advance to a measurement or an explicit train selection.
+   The badge processes the intervening observations. Card access and calculations can limit the speed.
+5. Tap **Pause** to inspect one instant across all screens. **Map** returns to the map. **Play** continues the ride.
+6. Tap **Stop** to return to the live receiver. At the end, use **Restart** to repeat the ride.
+
+The controls show UTC. Map clocks use the time zone at the replay position.
+The badge keeps the live trip in RAM and pauses live sampling during replay.
+It uses a separate trip, rail filter and clock for playback. The original ride stays on the card.
+Keep the matching timetable edition with older files. See [Import a flash summary](journey-ui.md#import-a-flash-summary-for-replay).
 
 A tap and release of BOOT puts the badge to sleep and keeps the open ride in RTC memory. The firmware uses the [RTC clock](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32s3/api-reference/system/system_time.html) to count the sleep interval as a gap. A power loss clears the open ride. Confirm a save before removing power to keep the journey.
 

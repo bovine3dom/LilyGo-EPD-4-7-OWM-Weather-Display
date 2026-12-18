@@ -7,7 +7,7 @@ For the installed controls, use the [recording checklist](offline-flight.md#coll
 
 Update this table with each change. Record the test and the installed build separately.
 
-Installed Europe build: `5db7694`. The badge returned to the live receiver after the Walensee check.
+Europe replay check: `2bd442d`. The badge returned to the live receiver after the Nice sleeper check.
 USB command `X` reads the settled panel image. Use `tools/field_atlas/read_panel.py --port PORT FILE.png`.
 Treat panel images as private journey data.
 
@@ -20,10 +20,10 @@ Treat panel images as private journey data.
 | Endurance header | Snapshot and next display times, Endurance only | Badge: USB and BOOT. Host: midnight. Check a battery nap. |
 | Endurance times on the map | Hollow diamonds and times on a single supported route. | Host tests for separated positions and a dwell passed. Check a real trip. |
 | SD history beyond eight rides | The Europe build writes a file per save on the SD card. The old flash summaries follow the new rides. | Host: 14 saves, a deleted file, a short write and a failed readback. |
-| Replay a saved journey | **Replay** shows recorded positions and weighted points. The player runs beside the live recorder. A host tool indexes old recordings. **Recalculate** remains open. | Host: 2335 actual snapshots, seeks, gaps and controls. Check a new save on hardware. |
+| Replay a saved journey | [Replay](offline-rides.md#replay-a-ride) feeds historical inputs to the regular journey engine. | Badge: SD import, first train, pause, maps, evidence, calls and return to live GPS. Host: five original service selections. |
 | Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: repeats, mocks, GPS misses, held-out energy and coverage. |
 | Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: signed turns, tilt, gaps and GPS course across north. |
-| Between trains | Planned: suspend matching for a walk or ferry. | Walk beside a railway and resume matching. |
+| Between trains | Suspend matching. Keep the journey open. Save connection time separately. | Host: walk beside a railway, gap, resume, start on foot and save. Check a real crossing. |
 | Journey timeline and Träwelling | Planned: leg boundaries, review and optional private drafts. | Test offline edits and duplicate prevention. |
 
 ## One journey, many legs
@@ -47,8 +47,8 @@ Offer both actions for an automatic match and for a train the rider selected.
 | Rider action | Result |
 | --- | --- |
 | **Change trains** | End the current rail leg. Start automatic matching immediately. Return to the same map. |
-| **Between trains** | End the rail leg. Start a connection. Keep the clock and GPS recorder running. Show **Resume train matching** in the footer. |
-| **Resume train matching** | End the connection. Start a rail leg at the current position. Resume automatic matching. Keep **From / To** available. |
+| **Between trains** | End the rail leg. Start a connection. Keep the clock and GPS recorder running. Show **Resume matching** in the footer. |
+| **Resume matching** | End the connection. Start a rail leg at the current position. Resume automatic matching. Keep **From / To** available. |
 
 **Change trains** already works on the Europe badge. Leaving the picker with automatic matching active still permits a train guess.
 **Between trains** gives the estimator an explicit rider observation. Keep that state through sleep until the rider resumes or finishes the journey.
@@ -139,20 +139,27 @@ Recover the last verified event after a restart. Support index rebuilds from the
 
 ## Replay any saved journey
 
-Use the Walensee demo as a sample journey in the same player.
-Support play, pause, speed changes, seeking and jumps to a leg or stop.
-Keep playback separate from live recording and check-ins. Restore the live map on exit.
-
-| Mode | Data and purpose |
-| --- | --- |
-| **As recorded** | Draw the saved marker, probability band and service at each snapshot. Show gaps in coverage. |
-| **Recalculate** | Feed the original observations and rider actions through the current estimator in delivery order. Compare the result with the original estimate. |
+The Walensee demo and [saved journeys](offline-rides.md#replay-a-ride) share the regular maps and trip screens.
+The [input reader](../firmware/atlas_pro/src/journey_input.h) reads the original observations and rider actions in delivery order.
+A separate clock controls the speed. Pause it to compare the same instant across screens.
+Keep the saved marker and probability samples for comparison. Add direct jumps to station calls in a later version.
 
 ### Import a flash summary for replay
 
 Save the output of USB command `j` in a private text file. Use the original **FIELDLOG** folders in recording order.
 Select the flash sequence and the matching type 5 boundary. Count the boundaries from 1, including **Reset only**.
-Check the dates against the recording. Select a free SD file number in decimal.
+Check the dates against the recording.
+
+For a single session on the badge, connect USB and open **Saved rides**. Generate the import command on the host:
+
+```sh
+python3 tools/ridebook/import_journey.py /private/FIELDLOG/0123ABCD \
+  --summaries /private/serial.txt --sequence 14 --split 1 --usb-request
+```
+
+Send the resulting `!j` line to the badge. Wait for `IMPORT verified=1`.
+The badge checks the flash summary and all recorder bytes through the chosen split before it publishes the file.
+For a card adapter, select a free SD file number in decimal.
 
 ```sh
 python3 tools/ridebook/import_journey.py /private/FIELDLOG/0123ABCD \
@@ -172,11 +179,14 @@ Use type 5 for trip boundaries and type 4 with flag 32 for train changes.
 Type 13 gives the sleep interval. Let the rider identify a walk or ferry during that interval.
 Show phone coverage separately when the badge slept.
 
-Use [types 24 and 25](offline-flight.md#score-a-frozen-european-forecast) for **As recorded**.
+Use [types 24 and 25](offline-flight.md#score-a-frozen-european-forecast) for comparison.
 The badge samples forecasts about every 15 seconds when the receiver has power and the queue has space.
-These snapshots support an approximate replay. Exact screen frames and some estimator inputs are absent.
+The player reads badge and phone fixes, reception counts, badge channel directions, phone clock replies, rider choices and wake events.
+It recalculates tunnel and terrain evidence from the original measurements. A cached fix enters at delivery with its measurement age.
+Old phone exchanges contain counts for raw range votes and phone sky reports. These counts cannot reproduce the individual measurements.
+Keep the separate phone reference private for validation.
 
-For **Recalculate**, preserve the firmware version and matching atlas and timetable editions.
+Preserve the firmware version and matching atlas and timetable editions.
 Keep service dates, rider selections, measurement times, receipt times, sources and uncertainties.
 Keep predictions separate from observations. Replay the phone evidence that reached the badge at the original delivery time.
 Use the remaining phone fixes for comparison.

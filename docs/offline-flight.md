@@ -14,9 +14,9 @@ Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leav
    Use automatic matching for the first few minutes. If necessary, select the actual train.
 4. For a direct connection, tap the map footer and select **Change trains**. This starts matching immediately.
    Keep the same trip at midnight and at borders.
-5. For a walk or ferry, tap **BOOT** on the normal map to put the badge to sleep. Keep the phone recording.
-   On the next platform, wake the badge with **BOOT**. Tap the map footer and select **Change trains**.
-   The badge records the sleep interval on wake. The phone supplies the trace where GPS is available.
+5. For a walk or ferry, tap the footer and select **Between trains**. Keep the phone recording.
+   On the next platform, tap the footer and select **Resume matching**. The trip clock continues.
+   For a long rest, use **BOOT** to sleep. The badge records the sleep interval on wake.
 6. Save the train number for each leg. If convenient, tap **Mark** on the phone at an actual departure,
    a tunnel entrance or exit, a change of travel mode or an unexpected stop. Note the event and mark number.
    A mark supplies an independent time when both receivers lose their positions.
@@ -108,6 +108,18 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 23 | TRP1 summary fragment after type 22. From byte 16, each row holds up to 54 bytes. `sigma_m` gives the zero-based part number, `systems` the part count and `listed` the byte count. |
 | 24 | [Frozen forecast](#score-a-frozen-european-forecast): marker, UTC milliseconds, service keys, retained point count and coverage flags. |
 | 25 | Up to four weighted map positions from the preceding type 24. Each position has its own branch number. |
+
+### Replay inputs
+
+For type 4, bit 64 starts **Between trains**. Bits 64 and 32 together resume matching.
+Bit 1 identifies an explicit service selection. The full key uses the source table, `station` and `date`.
+With a stored call sequence in `receiver_tod_ms`, the high and low halves of the timetable CRC use `course_deg` and `spread_m`.
+For a station selection, `x` contains the call offset. The lower, central and exclusive upper delay limits use `y`, `measured_dmps` and `prior_chain_m`.
+Divide `scheduled_dmps` by 32767 to get the probability below the central value.
+Earlier files use `0xffffffff` for the sequence. Resolve the service window from the timetable and the original rider observation.
+
+For type 1, bit 128 indicates a fix during a connection. Type 24 uses line −1 during a connection.
+The rail score counts these headers separately under `connection`. Keep the type 1 observations for replay.
 
 Type 19 stores the measurement UTC in seconds plus the milliseconds in `chain`. On a clock reply this is the phone clock.
 The tick gives delivery time. The age includes the time to process the reply.
