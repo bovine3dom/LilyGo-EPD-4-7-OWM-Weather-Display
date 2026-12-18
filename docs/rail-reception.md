@@ -272,11 +272,11 @@ All trials supplied a position distribution. A distribution can consist entirely
 | IC 641, badge, complete | 4 | 546.63 → 546.63 | 50 / 50 / 75 / 75 | 50 / 50 / 75 / 75 |
 | IC 641, badge, partial | 28 | 1025.31 → 1021.90 | 21.4 / 25 / 32.1 / 35.7 | 21.4 / 25 / 32.1 / 35.7 |
 
-On the development sleeper, the railway was absent from 22 of 312 forecasts before the change.
-All 312 forecasts now include a railway. The mean score fell from 553.82 to 424.58 m.
+On the development sleeper, the area led in 22 of 312 forecasts before the change.
+A railway now leads in all 312 forecasts. The mean score fell from 553.82 to 424.58 m.
 More tracks competed for the six slots. Partial searches increased from 102 to 129.
 
-On the separate IC 641 ride, both versions retained a railway at all starts.
+On the separate IC 641 ride, a railway led at all starts in both versions.
 The phone score changed from 835.45 to 834.91 m. The 90% disk covered only 46.1% of the 180 references.
 The badge score changed from 965.47 to 962.49 m. Coverage at 90% was 37.5% for 32 references.
 Trials overlap within each ride. The long forecasts for an unlisted train still give too much confidence.
