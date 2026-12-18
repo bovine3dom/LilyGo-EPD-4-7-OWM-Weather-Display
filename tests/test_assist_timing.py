@@ -5,7 +5,7 @@ from io import BytesIO, StringIO
 import json
 from types import SimpleNamespace
 import unittest
-from assist_timing import ARMS, diagnose, observations, recorded_replies, scenarios, summarize
+from assist_timing import ARMS, compare, diagnose, observations, recorded_replies, scenarios, summarize
 
 
 def trace(*rows):
@@ -77,6 +77,22 @@ class Timing(unittest.TestCase):
         self.assertIn('previous requests=12 positions=8 checks=0', text)
         self.assertIn('value requests=12 positions=8 checks=6', text)
         self.assertIn('phone complete station targets 2 legs 1', text)
+
+    def test_compare_matches_pairs_and_uses_original_age(self):
+        before = ['Policy 0 0 1 0 12345 0 1 3 400000 0 45 .95', 'Cost 0 1 3 2 1']
+        after = ['Policy 0 0 1 0 12345 0 1 3 10000 1 23 .42', 'Cost 0 1 3 2 2']
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize(compare([(before, after)]*2, 'value'), comparison='value')
+        text = output.getvalue()
+        self.assertIn('after requests=6 positions=4 checks=4', text)
+        self.assertIn('phone partial 300-599s targets 2 legs 1', text)
+        self.assertIn('45.00', text)
+        self.assertIn('23.00', text)
+        with self.assertRaises(ValueError):
+            summarize(compare([(before, [after[0].replace('12345', '67890')])], 'value'))
+        with self.assertRaises(ValueError):
+            summarize(compare([(before, after)], 'as-due'))
 
     def test_recorded_cooldown_starts_at_delivery_and_counts_each_time_once(self):
         def event(flags, sec):

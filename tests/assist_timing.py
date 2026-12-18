@@ -179,7 +179,32 @@ def overlap(replies, times):
     return counts
 
 
-def summarize(lines, replies=None):
+def compare(pairs, policy):
+    """Pair two builds on identical references and the same request rule."""
+    mode = 'Policy' if policy in ARM_NAMES['Policy'] else 'Budget'
+    index = ARM_NAMES[mode].index(policy)
+    for i, pair in enumerate(pairs):
+        if i:
+            yield 'Scenario'
+        for build, stream in enumerate(pair):
+            found = False
+            for line in stream:
+                row = line.split()
+                if not row:
+                    continue
+                if row[0] == 'Cost' and int(row[2]) == index:
+                    row[2] = str(build)
+                elif row[0] == mode and int(row[3]) == index:
+                    found = True
+                    row[0], row[3] = 'Compare', str(build)
+                else:
+                    continue
+                yield ' '.join(row)
+            if not found:
+                raise ValueError(f'No {mode} references in pair {i+1}, build {build}')
+
+
+def summarize(lines, replies=None, comparison=None):
     # Match each reference across all arms. Attribute overlapping windows to
     # the closest predicted arrival, with the earlier call as a tie breaker.
     observations = defaultdict(dict)
@@ -198,7 +223,7 @@ def summarize(lines, replies=None):
             costs[arm, 'requests'] += requests
             costs[arm, 'positions'] += hits
             costs[arm, 'held'] += held
-        names = ARM_NAMES.get(tokens[0])
+        names = ('before', 'after') if tokens[0] == 'Compare' else ARM_NAMES.get(tokens[0])
         if not names:
             continue
         if labels and names != labels:
@@ -246,7 +271,7 @@ def summarize(lines, replies=None):
         print('Replays of the same observations:', scenario+1)
     if costs:
         for i, label in enumerate(labels):
-            extra = 'checks' if labels[0] == 'previous' else 'held'
+            extra = 'checks' if labels[0] == 'previous' or comparison in ARM_NAMES['Policy'] else 'held'
             print(label, f'requests={costs[i, "requests"]}', f'positions={costs[i, "positions"]}',
                   f'{extra}={costs[i, "held"]}')
     for (receiver, scope, group), rows in sorted(groups.items()):
@@ -282,6 +307,11 @@ if __name__ == '__main__':
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
     make.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')
     make.set_defaults(run=extract)
+    pair = cmd.add_parser('compare', help='Compare two builds with the same full-leg request rule')
+    pair.add_argument('--pair', nargs=2, metavar=('BEFORE', 'AFTER'), action='append',
+                      required=True, type=argparse.FileType('r'))
+    pair.add_argument('--arm', choices=ARM_NAMES['Policy'] + ARM_NAMES['Budget'], default='value')
+    pair.set_defaults(run=lambda args: summarize(compare(args.pair, args.arm), comparison=args.arm))
     detail = cmd.add_parser('diagnose', help='Group one policy by fix age, stop and forecast phase')
     detail.add_argument('files', nargs='+', type=argparse.FileType('r'))
     detail.add_argument('--arm', default='value')
