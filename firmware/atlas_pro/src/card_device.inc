@@ -89,6 +89,27 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,ui
     if(!awayFromTable && cardRide->buffering())cardRide->field(epoch,timetable,trip.place.id);
     else cardRide->add(epoch);
 }
+// Use the original measurement tick for every branch. A network location
+// supplies neither a receiver epoch nor a new standing/dwell observation.
+bool cardProvider(const badge::ProviderLocation& p,uint32_t now){
+    if(!sdOnly || now-p.tick>INT32_MAX || !allocateJourney() || !cardRide->currentLeg(p.tick))return false;
+    auto& j=*cardRide;auto s=j.providers.add(p);
+    if(!s || !(s->power>0))return false;
+    auto raw=eur::RailChart::point(s->fix.lon,s->fix.lat);
+    if(j.connection.active){
+        badge::RideReading r{};r.raw=raw;r.tick=p.tick;r.sigma=s->effectiveSigma();r.kmh=NAN;
+        j.connection.observe(r,true);
+    }else{
+        j.providers.condition(j.passage);j.refreshWinner();
+        // Keep the untimed network available for a cold start or diversion.
+        // On a warm graph, score the resident tracks without moving the GPS clock.
+        if(!hasFix){receiverCentre=raw;awayFromGraph=awayFromTable=true;}
+        if(!cardNet){auto mem=ps_malloc(sizeof(eur::Network));if(mem)cardNet.reset(new(mem) eur::Network);}
+        float t=float(int64_t(now)-uint32_t(now-p.tick))*.001f;
+        if(cardNet)cardNet->observe({t,raw,{},s->effectiveSigma(),false,-1},true,0,true);
+    }
+    return true;
+}
 // USB diagnostic: keep both test stops in a separate reader. Only the detached camera can change.
 bool previewAtlas(badge::Page& page){
     auto start=millis();auto before=sdTerrain.starts,bytes=sdTerrain.readBytes;
@@ -124,7 +145,7 @@ bool previewZoom(badge::Page& page,unsigned i){
     page={int32_t(lroundf(c.x)),int32_t(lroundf(c.y)),at.scale,.6f,.8f,0,0,0,0};return true;
 }
 void cardWork(uint32_t now,bool savedReplay=false){
-    if((!hasFix && !(cardRide && cardRide->manual)) || touchMap || ui.occupied())return;
+    if((!hasFix && !(cardRide && (cardRide->manual || cardRide->providers.available()))) || touchMap || ui.occupied())return;
     if(cardRide && cardRide->connection.active)return;
     uint32_t started=millis();
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(savedReplay?started:now);

@@ -140,18 +140,28 @@ class Network {
     mutable ridebook::RailFan<LocalRails> fan{rails};
     mutable ridebook::PositionDensity preview;
     bool blocked=false;
-    struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;};
+    struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;bool provider=false;};
     Entry history[Slots];unsigned head=0,count=0;
     std::optional<field::Fix> beforeLoad;
     Entry& entry(unsigned i){return history[(head+i)%Slots];}
+    const Entry& entry(unsigned i)const{return history[(head+i)%Slots];}
     bool dirty=false,failed=false;uint32_t attempted=0;
+    unsigned anchor()const{
+        unsigned i=count;
+        while(i && entry(i-1).provider)--i;
+        return (i?i:count)-1;
+    }
     void replay(unsigned start){
         fan.clear();blocked=false;
+        bool measured=false;
+        for(unsigned j=0;j<start;++j)measured|=!entry(j).provider;
         if(!start && beforeLoad){tracker.earlier(rails.project(*beforeLoad));beforeLoad.reset();}
         for(unsigned i=start;i<count;++i){
             auto& e=entry(i);e.prior.emplace(tracker);
             auto fix=rails.project(e.fix);
-            tracker.update(fix,i && entry(i-1).phone!=e.phone);
+            if(e.provider && measured){tracker.earlier(fix,true);continue;}
+            measured|=!e.provider;
+            tracker.update(fix,i && (entry(i-1).phone!=e.phone || entry(i-1).provider!=e.provider));
             // Use the support at the fix time, never distance to a later
             // extrapolation or a held component from the previous fix.
             field::Component c;
@@ -168,7 +178,7 @@ public:
         }
         return NAN;
     }
-    void observe(field::Fix fix,bool phone=false,int64_t stamp=0){
+    void observe(field::Fix fix,bool phone=false,int64_t stamp=0,bool provider=false){
         unsigned i=count;
         while(i && entry(i-1).fix.t>fix.t)--i;
         if(!i && count==Slots){
@@ -190,11 +200,11 @@ public:
         }
         for(unsigned j=count;j>i;--j){
             entry(j).fix=entry(j-1).fix;entry(j).phone=entry(j-1).phone;
-            entry(j).key=entry(j-1).key;entry(j).residual=entry(j-1).residual;
+            entry(j).key=entry(j-1).key;entry(j).residual=entry(j-1).residual;entry(j).provider=entry(j-1).provider;
         }
-        entry(i).fix=fix;entry(i).phone=phone;entry(i).key=stamp;entry(i).residual=NAN;++count;
+        entry(i).fix=fix;entry(i).phone=phone;entry(i).key=stamp;entry(i).residual=NAN;entry(i).provider=provider;++count;
         bool reload=dirty;
-        dirty=!rails.covers(entry(count-1).fix.p);
+        dirty=!rails.covers(entry(anchor()).fix.p);
         if(!dirty){
             if(reload){tracker.reset();i=0;}
             replay(i);
@@ -213,7 +223,7 @@ public:
             if(!blocked)fan.clear();
             return !blocked;
         }
-        auto f=entry(count-1).fix;tracker.reset();attempted=now;
+        auto f=entry(anchor()).fix;tracker.reset();attempted=now;
         failed=!rails.load(tracks,f.p,f.velocity);if(failed)return false;
         replay(0);dirty=false;return true;
     }

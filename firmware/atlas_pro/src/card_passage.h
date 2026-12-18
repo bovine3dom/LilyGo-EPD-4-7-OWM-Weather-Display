@@ -220,9 +220,11 @@ private:
     // anchor, integrate backward displacement along each railway with growing
     // along-track variance. A lateral discrepancy still tests the route.
     Evidence delayed(unsigned index,const sd::ReceiverEpoch& fix,float power){
-        auto& b=paths[index];auto& anchor=b.anchor;
+        auto& b=paths[index];auto anchor=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,fix.ms);
         if(!anchor.fix.utc && !b.trip.fromCall())return update(index,fix,power);
-        auto at=anchor.fix.utc && int32_t(fix.ms-anchor.at)<0?anchor.at:fix.ms;
+        auto& h=b.trip.hint;
+        auto origin=anchor.fix.utc?anchor.at:h.at+uint32_t(int64_t(h.observed)*1000-h.utcMs);
+        auto at=int32_t(fix.ms-origin)<0?origin:fix.ms;
         auto q=b.query(at);auto speeds=b.fusion.velocities();
         if(!q.valid() || !speeds)return {};
         float lag=(at-fix.ms)*.001f;
@@ -395,6 +397,7 @@ public:
             if(w>0)b.fusion.events(b.tt,b.trip,b.anchor,now,[&](float mass){return next(mass*w);});
         }
     }
+    unsigned generation()const{return version;}
     unsigned revision()const{
         unsigned r=version;
         for(unsigned i=0;i<count;++i)r=31*r+paths[i].trip.revision;
@@ -584,6 +587,19 @@ public:
             b.trip.pin(h.key,h);b.fusion.reset();
         }
         return true;
+    }
+    // A provider location scores existing trajectories. It has no Doppler
+    // and cannot set the trip clock, create a station event or move a GPS anchor.
+    bool provider(const sd::ReceiverEpoch& fix,float power){
+        if(!count || !(power>0))return false;
+        for(unsigned k=0;k<count;++k)
+            if(!paths[k].anchor.fix.utc && !paths[k].trip.fromCall())return false;
+        auto a=delayed(0,fix,power);
+        if(count==1)return std::isfinite(a.logMass);
+        auto b=delayed(1,fix,power);
+        if(std::isfinite(a.logMass) && std::isfinite(b.logMass))
+            odds.updateLogOdds(model.positionPower*(a.logMass-b.logMass));
+        return std::isfinite(a.logMass) || std::isfinite(b.logMass);
     }
     void observe(const sd::ReceiverEpoch& fix,bool bootstrap=false){
         if(!count || fix.utc<=0 || fix.utc>UINT32_MAX || fix.fraction>=1000 ||

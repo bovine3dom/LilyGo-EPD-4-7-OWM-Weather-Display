@@ -319,7 +319,8 @@ MapEstimate positionAt(uint32_t now){
     MapEstimate e;
     if(lowPower)return e;
     if(sdOnly){
-        if(timedPath() || (cardRide && cardRide->connection.active) || (hasFix && europeanTrack()))cardPosition(e,evidence.density,now);
+        if(timedPath() || (cardRide && cardRide->connection.active) ||
+           ((hasFix || (cardRide && cardRide->providers.available())) && europeanTrack()))cardPosition(e,evidence.density,now);
         return e;
     }
     const int line=regions.active();
@@ -1620,7 +1621,7 @@ void show(uint32_t now){
         camera=sdTerrain.bounds.overview(waiting?field::Pose{}:p,vectorBase && !redraw?&displayed:nullptr);
         reframe|=camera.scale!=displayed.scale || camera.x!=displayed.x || camera.y!=displayed.y ||
                  camera.ux!=displayed.ux || camera.uy!=displayed.uy;
-    }else if(!lowPower && ((timedPath() && !waiting) || (hasFix && sawCentre && (sdOnly || europeanTrack() || timedPath())))){
+    }else if(!lowPower && (((sdOnly || timedPath()) && !waiting) || (hasFix && sawCentre && (sdOnly || europeanTrack() || timedPath())))){
         auto at=waiting?receiverCentre:p.p;auto uv=camera.pixel(at);
         bool crossing=badge::followMargin(uv)<0;
         if(redraw || reframe || waiting!=printedWaiting || crossing){

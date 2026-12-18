@@ -46,6 +46,13 @@ static void chronology(){
     assert(e.phoneRadius==radius && e.x==10 && e.y==45 && !e.choice.run);
     clock.advance(4001,true);assert(!clock.due(e));
     clock.advance(5001,false);assert(clock.due(e) && clock.utc()==100001);
+    ProviderLocation p{99801012,uint32_t(7500-200000),131,510123456,-30012345,1250,true};
+    auto row=p.record(1,7500,888,true);
+    assert(read.read(row,e) && e.kind==Input::Provider && !e.utc && e.when==7500);
+    assert(e.provider.sample==131 && e.provider.tick==p.tick && e.provider.utcMs==p.utcMs && e.provider.cached);
+    assert(e.provider.radius==p.radius && e.provider.lat==p.lat && e.provider.lon==p.lon);
+    assert(!read.read(p.record(1,7600,889,false),e));
+    row.chain=1000;assert(!read.read(row,e));row.chain=0;row.prior=0;assert(!read.read(row,e));
     r.ms=27000;r.kind=13;r.utc=0;r.age=19000;
     assert(read.read(r,e) && !clock.due(e));clock.advance(6001,false);
     assert(clock.due(e) && clock.tick==27000 && clock.utc()==100021);

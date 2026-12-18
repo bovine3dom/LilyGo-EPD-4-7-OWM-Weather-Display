@@ -146,6 +146,7 @@ void pump(uint32_t real){
                 trip.pause(e.when-age);trip.wake(e.when,age);
             }
             return;
+        case Input::Provider:cardProvider(e.provider,e.when);return;
         case Input::Directions:directions(e);return;
         case Input::Clock:break;
         case Input::Kinds:return;

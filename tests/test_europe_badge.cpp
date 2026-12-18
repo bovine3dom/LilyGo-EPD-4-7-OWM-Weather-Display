@@ -664,7 +664,21 @@ static void replayRide(const std::string& assets){
     assert(cardPosition(pedestrian,off,walk.tick+30000) && pedestrian.train.positionSpread>spread);
     char footer[66];j.footer(footer,zones,walk.tick);assert(!strcmp(footer,"Between trains  /  Resume matching"));
     assert(j.connection.elapsed(t+85000)==85000);
+    // A provider location can refine the walk. A retry from the cache,
+    // even with a revised UTC, has zero extra effect.
+    ProviderLocation network{1800000000314LL,walk.tick+3000,7564,
+        int32_t(lround(RailChart::latitude(walk.raw)*1e7)),int32_t(lround(RailChart::longitude(walk.raw)*1e7))+9000,120,false};
+    auto centre=j.connection.centre;
+    assert(cardProvider(network,walk.tick+5000));
+    assert(j.connection.centre.x>centre.x && j.connection.centre.x<centre.x+15 && j.connection.velocity.x>0);
+    network.cached=true;network.utcMs+=300;
+    assert(!cardProvider(network,walk.tick+12000));
+    network.sample+=4000;network.utcMs+=4000;network.tick-=1000;
+    auto lastTick=j.connection.latest.tick;
+    assert(cardProvider(network,walk.tick+13000) && j.connection.latest.tick==lastTick);
+    assert(!j.visits() && j.stops.n==6 && mounts==m);
     assert(j.select(1,t+100000) && !j.connection.active && j.connection.elapsed(t+200000)==100000 && !j.visits());
+    assert(!j.providers.available() && !cardProvider(network,t+100001));
     sdOnly=replay.running=awayFromTable=awayFromGraph=false;hasFix=true;
     cardRide.reset();cardNet.reset();trip={};
 }
@@ -1060,8 +1074,9 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             assert(j.passage.openTrack(when,{})<.01f);
             assert(!j.passage.openTrack(measured.at-1,{}));
             policy.fixAt++;assert(binding::cardEndurance(s,policy,when) && policy.fixChain<0);
-            // A subsequent report with no contrast must give the same
-            // fine grid as the same cached fix delivered without a report.
+            // The broad running prior can reach a portal even in mid-tunnel.
+            // Compare each delayed fix with its measurement-order control,
+            // both with a neutral report and with genuine contrast.
             auto tick=when-30000;
             auto p=j.passage.forecast(tick);
             sd::CurvePosition xy;
@@ -1069,21 +1084,23 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             sd::ReceiverEpoch late{int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),
                 measured.fix.utc+(tick-measured.at)/1000,tick,p.speed*3.6f,3,true,0,true};
             ridebook::PositionDensity expected;
-            for(int mode=0;mode<3;++mode){
+            for(int mode=0;mode<4;++mode){
                 if(mode){
                     j.reset();j.manual=true;
                     atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();starts=mounts;
                     auto& b=j.passage.active();b.anchor=measured;b.trip.started=true;
+                    if(mode==2)j.passage.observe(late);
                     ridebook::RadioNoise tune;tune.power=mode==1?0:1;
                     assert(j.radio.sample(when,0,1,0,0,0,0,0,tune));
                     j.condition(when);
                     auto state=b.trip.joint.find(b.trip.selected);
-                    assert(state && state->reports==1 && !state->constrained);
+                    assert(state && state->reports==1);
+                    if(mode==1)assert(!state->constrained);
                 }
-                j.passage.observe(late);
+                if(mode!=2)j.passage.observe(late);
                 assert(j.passage.active().anchor.at==tick);
                 assert(binding::cardPosition(marker,law,when));
-                if(!mode)expected=law;
+                if(!(mode%2))expected=law;
                 assert(law.n && law.n==expected.n && law.total==expected.total);
                 for(unsigned k=0;k<law.n;++k){
                     auto &a=law.paths[k],&b=expected.paths[k];assert(a.mass==b.mass);
@@ -1143,6 +1160,29 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             auto seed=branch.anchor;
             sd::ReceiverEpoch cached{int32_t(lround(point.latE6*.1)),int32_t(lround(point.lonE6*.1)),
                 seed.fix.utc+(tick-seed.at)/1000,tick,p.speed*3.6f,3,true,0,true};
+            // A cached provider observation predates train selection.
+            // Reweight only once per geometry, and once again on a rebuild.
+            {
+                auto& j=*binding::cardRide;j.reset();
+                ProviderLocation net{cached.stamp(),tick,999,cached.lat*100,cached.lon*100,300,true};
+                auto sample=j.providers.add(net);assert(sample && sample->power>0 && sample->power<1);
+                assert(!j.providers.add(net));
+                for(int rebuild=0;rebuild<2;++rebuild){
+                    j.passage.clear();atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();
+                    auto& b=j.passage.active();
+                    j.providers.condition(j.passage);assert(!b.anchor.fix.utc);
+                    b.anchor=seed;b.trip.started=true;
+                    assert(j.passage.position(marker,law,tick));float prior=marker.train.positionSpread;
+                    j.providers.condition(j.passage);
+                    auto revision=j.passage.revision();
+                    assert(j.passage.position(marker,law,tick) && marker.train.positionSpread<prior);
+                    assert(b.anchor.at==seed.at && !j.visits());
+                    j.providers.condition(j.passage);assert(j.passage.revision()==revision);
+                }
+                net.sample++;net.utcMs+=1000;
+                auto correlated=j.providers.add(net);
+                assert(correlated && correlated->power>0 && correlated->power<sample->power*.01f);
+            }
             ridebook::PositionDensity expected;
             for(int mode=0;mode<4;++mode){
                 auto& j=*binding::cardRide;j.reset();j.manual=true;

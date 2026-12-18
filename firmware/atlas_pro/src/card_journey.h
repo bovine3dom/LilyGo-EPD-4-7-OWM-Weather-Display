@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_times.h"
+#include "card_provider.h"
 #include "connection.h"
 #include "card_motion.h"
 #include "card_boarding.h"
@@ -64,7 +65,7 @@ class CardJourney {
             recent[(first+i)%Slots]=recent[(first+i-1)%Slots];--i;
         }
         recent[(first+i)%Slots]=r;
-        passage.observe(r);refreshWinner();
+        passage.observe(r);providers.condition(passage);refreshWinner();
     }
     void prepareLeg(RideFiles files,bool opened=false,const ridebook::StationHint* start=nullptr){
         loadLeg=false;
@@ -77,7 +78,7 @@ class CardJourney {
         if(!passage.ready())return;
         if(start)passage.seed(*start);
         for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots],bootstrap);
-        refreshWinner();
+        providers.condition(passage);refreshWinner();
     }
     uint32_t retryAt=0;
     int64_t stretch=0;
@@ -153,6 +154,8 @@ class CardJourney {
 public:
     CardPassage passage;
     Connection connection;
+    ProviderBank providers;
+    bool currentLeg(uint32_t tick)const{return !stops.transferred || int32_t(tick-legAt)>=0;}
     void changeMode(uint32_t now){
         connection.toggle(now);
         legAt=now;stops.transferred=true;
@@ -194,7 +197,7 @@ private:
     void clearService(){
         attempted=0;courseOnly=false;moving.reset();
         head=count=0;loadLeg=retry=manual=error=false;more=ride.size()!=0;
-        radio.clear();phoneRadio.clear();passage.clear();choice={};staging={};publish();
+        radio.clear();phoneRadio.clear();providers.clear();passage.clear();choice={};staging={};publish();
     }
     void changeTrains(uint32_t now){
         // The graph tracker, GPS recorder and whole-trip meter keep running.
@@ -210,7 +213,7 @@ private:
     // A cached phone fix can arrive on the next train. The network already
     // received it at its measurement time, before this service-specific queue.
     bool previousLeg(const sd::ReceiverEpoch& obs)const{
-        return stops.transferred && int32_t(obs.ms-legAt)<0;
+        return !currentLeg(obs.ms);
     }
 public:
     void reset(){

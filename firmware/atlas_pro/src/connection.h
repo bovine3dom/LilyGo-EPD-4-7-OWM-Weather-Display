@@ -9,7 +9,7 @@ namespace badge::card {
 // posterior and station marginal as the rail display's pedestrian branch.
 struct Connection {
     struct Noise {
-        float motionMps=2,velocitySeconds=8,sharedMetres=6;
+        float motionMps=2,velocitySeconds=8,sharedMetres=6,providerTail=4;
     } noise;
     RideReading latest{};
     bool active=false,located=false;
@@ -30,7 +30,7 @@ struct Connection {
     field::V expected(float dt)const{
         return centre+velocity*(noise.velocitySeconds*(1-expf(-dt/noise.velocitySeconds)));
     }
-    void observe(const RideReading& r){
+    void observe(const RideReading& r,bool provider=false){
         if(!std::isfinite(r.raw.x) || !std::isfinite(r.raw.y) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
         int32_t delta=located?int32_t(r.tick-latest.tick):0;
         if(!active){if(!located || delta>=0){latest=r;located=true;}return;}
@@ -43,13 +43,21 @@ struct Connection {
             auto prior=delta>0?expected(dt):centre;
             if(delta>=0)variance+=drift*drift;
             else obs+=drift*drift;
-            float gain=variance/(variance+obs+noise.sharedMetres*noise.sharedMetres);
-            centre=prior+(r.raw-prior)*gain;
-            variance*=1-gain;
+            auto error=r.raw-prior;
+            float total=variance+obs+noise.sharedMetres*noise.sharedMetres;
+            float gain=variance/total;
+            // A moved access point can give a confident but distant result.
+            // Retain a mixture of the prior and the ordinary update, including
+            // the extra variance when the two disagree.
+            float square=field::dot(error,error);
+            float trust=provider?1/(1+square/(noise.providerTail*total)):1;
+            centre=prior+error*(trust*gain);
+            variance=variance*(1-trust*gain)+.5f*trust*(1-trust)*gain*gain*square;
         }
         if(!located || delta>=0){
+            if(provider)velocity=velocity*expf(-dt/noise.velocitySeconds);
+            else velocity=std::isfinite(r.kmh) && r.kmh>0?r.course*(r.kmh/3.6f):field::V{};
             latest=r;located=true;
-            velocity=std::isfinite(r.kmh) && r.kmh>0?r.course*(r.kmh/3.6f):field::V{};
         }
     }
     bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now)const{

@@ -66,8 +66,20 @@ struct Assistance {
         SignalFrame f;
         while(queue.pop(f)){
             auto op=f.bytes[0];
-            if(old.take(f))receive(old.fix,millis(),true);
-            if(op==0x2a || op==0x2b)continue;
+            if(old.take(f)){
+                auto now=millis();auto& r=old.fix;
+                if(!old.network)receive(r,now,true);
+                else if(!replay.active()){
+                    badge::ProviderLocation p{r.stamp(),r.tick(),old.sample,r.lat,r.lon,r.radius,old.cached};
+                    bool current=history.currentTrip(r,now);
+                    if(rideMedia.room(1,badge::RawFlight::Reserve))
+                        flightAdd(p.record(bootId,now,radio::request.id,current));
+                    bool accepted=current && cardProvider(p,now);
+                    Serial.printf("PHONE network radius=%.2f age_ms=%u cached=%d accepted=%d\n",
+                                  p.radius,r.ageAt(now),p.cached,accepted);
+                }
+            }
+            if(op>=0x28 && op<=0x2b)continue;
             auto event=stream.take(f);
             switch(event){
             case SignalStream::Codes:

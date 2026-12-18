@@ -139,10 +139,13 @@ public:
         nearest=-1;nearestMetres=-1;cursor={};before.epoch=retainedAt=-1;retainedCount=0;}
     // The sample predates the replay buffer. Condition the oldest
     // checkpoint instead of discarding its entire measurement history.
-    void earlier(Fix fix){
-        if(!started || fix.t>=lastReceived){update(fix,true);return;}
+    // A weak external location may also follow the newest receiver fix.
+    // Project in either direction and score the existing beam. Preserve
+    // the anchor time, velocity, standing state and graph search window.
+    void earlier(Fix fix,bool external=false){
+        if(!started || (!external && fix.t>=lastReceived)){update(fix,true);return;}
         auto adjust=[&](auto& beam,int size,float t){
-            if(!size || t<fix.t)return;
+            if(!size || (!external && t<fix.t))return;
             float dt=t-fix.t,dv=dt*noise.acceleration;
             float sigma=std::max(fix.sigma,3.f);
             for(int i=0;i<size;++i){
