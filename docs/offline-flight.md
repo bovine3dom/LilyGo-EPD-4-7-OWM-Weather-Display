@@ -27,7 +27,8 @@ Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leav
 Use continuous recording for a reference. Use **Requests only** on a separate leg to test normal acquisition.
 A continuous recording can let Assist answer from the cache before a range search starts.
 Keep entire trips separate for tuning and validation. Keep connections, walks and ferries for replay.
-Exclude those intervals from train scores. The [journey UI plan](journey-ui.md) describes the proposed **Between trains** mode.
+Exclude those intervals from train scores. **Between trains** pauses matching and marks the interval for replay.
+In automatic mode the badge can still follow a walk. It continues to look for trains in this mode.
 
 ## Storage and consent
 
@@ -473,7 +474,16 @@ Layout 2 (`sigma_m=2`) adds a [local railway](rail-model-audit.md#follow-a-diver
 Layout 3 (`sigma_m=3`, `line=-1`) records 144 weighted points from **Between trains**.
 The [quadrature](../firmware/atlas_pro/src/connection_cloud.h) preserves the two marginal variances and total mass.
 Add `--connections` to the `score_cloud.py` command to score these intervals separately.
-The default command scores railway intervals. Earlier connection records contain only the marker.
+The default command scores automatic and pinned intervals. Earlier connection records contain only the marker.
+
+Layouts 4 and 5 add an area hypothesis to automatic matching. Branch 255 holds its map positions.
+The area uses 144, 36 or 16 points according to the space left after the rail branches.
+Each grid keeps both marginal variances and its share of total probability.
+The scorer reports this share as `area_mass`. A value above 0.5 selects the area marker.
+Layout 5 also has local rail branch `line`. This train can be absent from the timetable.
+The scorer sets `unlisted` and leaves its service key empty.
+A manual selection uses layouts 1 or 2. A recorded walk with **Between trains** uses layout 3.
+
 The time is `utc*1000 + receiver_tod_ms` in UTC milliseconds.
 A zero UTC means the clock needs an anchor. The tick remains available.
 Flags 1, 2, 4 and 8 identify manual selection, partial support, visible marker and schedule-only motion.
@@ -483,8 +493,8 @@ In type 24, divide `spread_m` by 65,534 to get `omitted_rail_mass`. A value of 6
 This fraction measures known loss at graph limits and at the branch budget. A partial timetable can cause other losses.
 The recorded points describe the retained paths within each alignment.
 The fields `measured_dmps` and `scheduled_dmps` count radio and terrain reports.
-`line` counts resident timed branches. Zero with a visible marker identifies a graph forecast.
-`course_deg` gives the branch of the marker on timed routes.
+For rail and automatic forecasts, `line` counts resident timed branches. Zero identifies the graph or area alone.
+`course_deg` gives the marker branch on timed routes and in layouts 4 and 5.
 In layout 2, branch number `line` groups the local tracks under the first service key.
 The scorer marks this branch with `local_rail`. Sum the masses with the same key for the train probability.
 Read the two packed run keys and service days from (`station`, `date`) and (`chain`, `prior`).

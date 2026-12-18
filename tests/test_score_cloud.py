@@ -34,6 +34,7 @@ class CloudTest(unittest.TestCase):
                             Path(__file__).with_name('test_flight_forecast.cpp'), '-o', exe], check=True)
             cls.data = subprocess.check_output([exe])
             cls.walk = subprocess.check_output([exe, 'connection'])
+            cls.mixed = subprocess.check_output([exe, 'automatic', 'unlisted'])
         cls.head, cls.points = slots(cls.data)
         cls.fix = dict(type='fix', bootNs=1234, elapsedNs=1234, utcMs=MS, lat=47.1, lon=9,
                        mock=False, accuracyM=300)
@@ -111,6 +112,28 @@ class CloudTest(unittest.TestCase):
         self.assertFalse(pairs[0]['routes'])
         self.assertIsNone(unpack(self.walk, 0, head._replace(line=1)))
         self.assertIsNone(unpack(self.walk[:-ROW.size], 0, head))
+
+    def test_automatic_area_keeps_unlisted_rail_mass(self):
+        head = next(slots(self.mixed))
+        points = unpack(self.mixed, 0, head)
+        self.assertEqual(len(points), 146)
+        area = [(x, y, w/.6) for x, y, w, branch in points if branch == 255]
+        for k, centre in enumerate((60, 80)):
+            self.assertAlmostEqual(sum(p[k]*p[2] for p in area), centre, places=4)
+            self.assertAlmostEqual(sum((p[k]-centre)**2*p[2] for p in area), 2500, delta=.01)
+        self.assertIsNone(unpack(self.mixed, 0, head._replace(flags=head.flags | 1)))
+        self.assertIsNone(unpack(self.mixed, 0, head._replace(sigma_m=4)))
+        report, pairs = compare(self.mixed, {MS: self.fix})
+        self.assertEqual(report['paired'], 1)
+        row = pairs[0]
+        self.assertAlmostEqual(row['area_mass'], .6, places=5)
+        planned, unlisted = row['routes']
+        self.assertFalse(planned['marker'] or unlisted['marker'])
+        self.assertAlmostEqual(planned['weight'], .3)
+        self.assertAlmostEqual(unlisted['weight'], .1)
+        self.assertTrue(unlisted['unlisted'])
+        self.assertIsNone(unlisted['run'])
+        self.assertEqual(summarize(pairs)[0]['source'], 'unassigned')
 
     def test_badge_to_reference(self):
         data = self.data + changed(self.head, flags=self.head.flags | 2, utc=T+15, spread_m=32767) + changed(self.points, utc=T+15)

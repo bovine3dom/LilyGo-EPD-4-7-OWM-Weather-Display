@@ -104,10 +104,14 @@ def service_weights(h, points):
     keys = keys[:h.line]
     if h.sigma_m in (2, 5):
         keys.append(keys[0])
-    return [dict(table=key >> 26, run=key & ((1 << 26)-1), day=day,
-                 marker=(h.course_deg == i), weight=sum(w for _, _, w, branch in points if branch == i),
-                 local_rail=i == h.line, unlisted=i == h.line and not h.flags & 1)
-            for i, (key, day) in enumerate(keys)]
+    rows = []
+    for i, (key, day) in enumerate(keys):
+        unlisted = i == h.line and h.sigma_m == 5
+        rows.append(dict(table=None if unlisted else key >> 26,
+                         run=None if unlisted else key & ((1 << 26)-1), day=None if unlisted else day,
+                         marker=h.course_deg == i, weight=sum(w for _, _, w, branch in points if branch == i),
+                         local_rail=i == h.line, unlisted=unlisted))
+    return rows
 
 
 def phone_inputs(data):
@@ -200,7 +204,8 @@ def summarize(rows):
     for r in rows:
         ms = r['since_fix_ms']
         age = 'no fix yet' if ms is None else HORIZONS[sum(ms >= t for t in (10000, 60000, 300000, 1800000))]
-        source = 'connection' if r.get('connection') else 'manual' if r['manual'] else 'automatic' if r['routes'] else 'graph'
+        source = ('connection' if r.get('connection') else 'manual' if r['manual'] else
+                  'unassigned' if r.get('area_mass', 0) > .5 else 'automatic' if r['routes'] else 'graph')
         local_leads = any(t['marker'] and t['local_rail'] for t in r['routes'])
         key = ('retained' if r['partial'] else 'complete', source, local_leads, age)
         groups[key].append(r)

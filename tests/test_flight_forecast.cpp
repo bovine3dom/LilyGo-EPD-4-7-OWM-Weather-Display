@@ -12,6 +12,28 @@ int main(int argc,char**){
     h.station=71234;h.date=20798;h.chain=(1<<26)+91234;h.prior=20799;h.candidates=2;
     h.flags=16;
     ridebook::PositionDensity law;
+    if(argc==3){
+        // A service, an unlisted railway and an independent plane.
+        law.add({},10,0,.75f,true);law.add({},20,0,.25f,false);
+        ridebook::RailEstimate estimate;estimate.point={true,true,10,0,1};
+        MapEstimate mixed;
+        assert(mixed.service(estimate,&law,true,false,true,[](float s,int,float,field::State){
+            return field::Pose{{s,0},{1,0},0,-1,field::Tracked};
+        }));
+        mixed.axes.trace=mixed.axes.localTrace=[](const void*,field::Axis,float s,float*){
+            return field::Pose{{s,0},{1,0},0,-1,field::Tracked};
+        };
+        mixed.axes.origin[0]={0,1,0};
+        mixed.axes.localBegin=1;mixed.axes.localEnd=2;
+        mixed.includeArea(law,{60,80},50,.6f,.4f);h.line=1;
+        auto n=FlightForecast::encode(rows,h,&mixed);
+        assert(n>1 && rows[0].sigma==5 && rows[0].course==255 && rows[0].run==146);
+        for(unsigned i=0;i<n;++i){
+            rows[i].crc=ridebook::record_crc((uint8_t*)&rows[i],76);
+            assert(std::fwrite(rows+i,sizeof(FlightRow),1,stdout)==1);
+        }
+        return 0;
+    }
     if(argc>1){
         MapEstimate walk;walk.station(law,{0,0},30,40);h.line=-1;
         auto n=FlightForecast::encode(rows,h,&walk);
