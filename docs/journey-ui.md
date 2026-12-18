@@ -7,7 +7,9 @@ For the installed controls, use the [recording checklist](offline-flight.md#coll
 
 Update this table with each change. Record the test and the installed build separately.
 
-Europe replay check: `2bd442d`. The badge returned to the live receiver after the Nice sleeper check.
+Installed Europe build: `1bd258c`. The badge replayed Nice to Shanklin from the SD card and returned to live GPS.
+It processed 234 position inputs, 7,617 sky reports, 771 sets of satellite directions and 10 rider actions.
+All five train selections matched the original services. The Eurostar calls showed the local UTC offsets for Paris and London.
 USB command `X` reads the settled panel image. Use `tools/field_atlas/read_panel.py --port PORT FILE.png`.
 Treat panel images as private journey data.
 
@@ -20,10 +22,10 @@ Treat panel images as private journey data.
 | Endurance header | Snapshot and next display times, Endurance only | Badge: USB and BOOT. Host: midnight. Check a battery nap. |
 | Endurance times on the map | Hollow diamonds and times on a single supported route. | Host tests for separated positions and a dwell passed. Check a real trip. |
 | SD history beyond eight rides | The Europe build writes a file per save on the SD card. The old flash summaries follow the new rides. | Host: 14 saves, a deleted file, a short write and a failed readback. |
-| Replay a saved journey | [Replay](offline-rides.md#replay-a-ride) feeds historical inputs to the regular journey engine. | Badge: SD import, first train, pause, maps, evidence, calls and return to live GPS. Host: five original service selections. |
-| Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: repeats, mocks, GPS misses, held-out energy and coverage. |
-| Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: signed turns, tilt, gaps and GPS course across north. |
-| Between trains | Suspend matching. Keep the journey open. Save connection time separately. | Host: walk beside a railway, gap, resume, start on foot and save. Check a real crossing. |
+| Replay a saved journey | [Replay](offline-rides.md#replay-a-ride) feeds historical inputs to the regular journey engine. | Badge: SD import, pause, maps, evidence, calls, Next train through all five services, end and return to live GPS. |
+| Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | [Home test](phone-assist.md#first-home-trial-18-december-2026): four distinct measurement times. Check calibration on a train. |
+| Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Home test: the three-second intervals separated opposite turns. Check handling and turns on a train. |
+| Between trains | Suspend matching. Keep the journey open. Save connection time separately. | Badge: start and resume during replay. Host: walk beside a railway, gap, resume, start on foot and save. Check a real crossing. |
 | Journey timeline and Träwelling | Planned: leg boundaries, review and optional private drafts. | Test offline edits and duplicate prevention. |
 
 ## One journey, many legs
