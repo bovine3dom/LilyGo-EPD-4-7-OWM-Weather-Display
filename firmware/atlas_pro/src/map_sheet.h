@@ -133,7 +133,7 @@ struct LabelFrames {
 };
 struct ServiceLabels {
     const ridebook::Timetable* tt=nullptr;ridebook::RunPlan plan{};int focus=0;MapStop stops[4]{};LabelFrames* protect=nullptr;
-    HitRect marker{};int header=0;
+    HitRect marker{};int header=0,bottom=MapRows-TripRows;
     template<class F> void visit(F label)const{
         for(const auto& s:stops)if(s.name && *s.name)
             label(s.xy,ServiceStop,255u,(const uint8_t*)s.name,std::min<size_t>(39,strlen(s.name)));
@@ -154,10 +154,10 @@ inline int nextMapCall(const ridebook::RunPlan& q,float chain,int prediction){
 }
 // Place the service calls first. The ordinary map supplies settlements, stations and summits.
 // Keep accepted text and symbols separate so another label can use a gap between them.
-template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed,bool sparseTowns=false,HitRect marker={},int header=0){
+template<class List,class Placed> void sheetLabels(List list,CardInk& c,const Page& p,bool detached,SheetStats& out,Placed placed,bool sparseTowns=false,HitRect marker={},int header=0,int bottom=MapRows-TripRows){
     SheetInk ink{c};HitRect occupied[3+2*64];Point peaks[64];const uint8_t* shown[64]{};uint8_t lengths[64]{};unsigned used=0;
     occupied[used++]={4,4,125,28};occupied[used++]=Spinner;if(detached)occupied[used++]=Locate;
-    constexpr int safe=MapRows-TripRows-3;bool country=p.scale>=160;
+    const int safe=bottom-3;bool country=p.scale>=160;
     auto clear=[&](HitRect r){
         if(r.x<3 || r.y<header+3 || r.x+r.w>537 || r.y+r.h>safe)return false;
         for(unsigned i=0;i<used;++i)if(overlaps(r,occupied[i]))return false;

@@ -6,7 +6,8 @@ bool saveBeforeOff(bool emergency){
     uint32_t now=millis();auto copy=trip.meter;
     bool safe=rail && !tripped && !testOwns && bench.phase==badge::Bench::Idle;
     if(!emergency || !rideMedia.recording()){
-        if(trip.started && !copy.new_trip(now,archiveRide))return false;
+        flushJourney();
+        if(!archiveWithoutFix(now) || (trip.started && !copy.new_trip(now,archiveRide)))return false;
         flightCardTick(now,safe,true);return !rideMedia.pending;
     }
     badge::RideCheckpoint checkpoint;

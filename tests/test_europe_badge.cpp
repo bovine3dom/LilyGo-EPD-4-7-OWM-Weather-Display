@@ -6,6 +6,7 @@
 #include "../firmware/atlas_pro/src/flight_forecast.h"
 #include "../firmware/atlas_pro/src/position_evidence.h"
 #include "../firmware/atlas_pro/src/card_calls.h"
+#include "../firmware/atlas_pro/src/journey_playback.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../firmware/atlas_pro/src/phone_fusion.h"
 #include "../firmware/atlas_pro/src/phone_assist.h"
@@ -509,6 +510,29 @@ static void replayRide(const std::string& assets){
                 for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
                 drawEvidence(ink,evidence,trip,timetable,now,0,true,0,parser.used,parser.view);
                 preview::save(fb.data(),output,sec?"evidence-running":"evidence-parallel");
+                if(sec){
+                    badge::history::Playback player;
+                    FlightRow h,rows[FlightForecast::Rows];h.utc=rx.utc(now);h.ms=now;
+                    FlightForecast::routes(h,j.passage,&e);
+                    auto n=FlightForecast::encode(rows,h,&e);assert(n>1);
+                    player.start(100);assert(player.running && player.needsRead());
+                    player.sample.h=rows[0];std::copy_n(rows+1,n-1,player.sample.points);
+                    player.complete(true,now);
+                    auto rev=j.passage.revision();
+                    player.paint(ink,true,[](CardInk& a,const Page& p,const ServiceLabels& safe){
+                        auto labels=safe;LabelFrames rects;labels.protect=&rects;
+                        sdTerrain.beginFrame();sdTerrain.draw(relief,a,p,false,labels);sdTerrain.finish(relief);
+                        assert(rects.n && !rects.touches(safe.marker) && !rects.touches({0,0,540,112}) && !rects.touches({0,752,540,208}));
+                    });
+                    assert(j.passage.revision()==rev && !player.needsRead());
+                    preview::save(fb.data(),output,"playback");
+                    assert(!player.due(now+999) && player.due(now+1000) && player.cursor==1);
+                    player.input({Tap::Seek,479});assert(!player.running && player.cursor==99);
+                    player.input({Tap::Player,1});assert(player.running && !player.cursor);
+                    player.input({Tap::Player,2});assert(!player.running && player.cursor==1);
+                    player.input({Tap::Player,0});assert(!player.running && !player.cursor);
+                    player.complete(false,now);assert(player.needsRead() && !player.running);
+                }
             }
             if(sec==360){
                 CallSheet sheet;

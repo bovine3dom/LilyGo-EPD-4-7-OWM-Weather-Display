@@ -36,6 +36,7 @@ public:
     void load(bool user){Guard g(mutex);if(!parked)pulse->load(millis(),user);}
     UiTiming timing(){Guard g(mutex);return pulse->timing();}
     bool occupied(){Guard g(mutex);return pulse->occupied();}
+    bool settled(uint8_t* dst,View view){Guard g(mutex);return !parked && pulse->settled(dst,view);}
     bool waiting(){Guard g(mutex);return pulse->waiting();}
     UiAction take(){Guard g(mutex);return pulse->take(millis());}
     bool motion(Contacts& c){Guard g(mutex);return pulse->motion(c);}

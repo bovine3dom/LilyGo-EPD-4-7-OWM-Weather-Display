@@ -18,7 +18,7 @@ struct RideDisk {
         case GET_SECTOR_COUNT:if(p){*(DWORD*)p=d.vol.count;return RES_OK;}break;case GET_SECTOR_SIZE:if(p){*(WORD*)p=512;return RES_OK;}break;
         case GET_BLOCK_SIZE:if(p){*(DWORD*)p=1;return RES_OK;}break;}return RES_PARERR;}
 };
-// Mount only during a flush on the main task. The read-only atlas, LoRa and ride writer take separate turns on SPI.
+// Mount only on the main task. The read-only atlas, LoRa and ride writer take separate turns on SPI.
 class RideCard {
     using Row=FlightRow;static constexpr unsigned CS=12,Lora=46,Segment=1024*1024;
     uint32_t volId=0,volStart=0,volCount=0,session=0,seq=0,fileBytes=0;
@@ -35,9 +35,7 @@ class RideCard {
                 for(unsigned j=0;j<128;j++){unsigned cl=page*128+j;if(cl>=2 && cl<fs.n_fatent && !(u32(bytes+j*4)&0xfffffff))++free;}}}
         freeMiB=(cb*free)>>20;return cb*free>=keep || issue("space-reserve");
     }
-    bool batch(BYTE proxy,const char* drive,FATFS& fs,uint32_t boot,const Row* rows,unsigned n){
-        if(fs.fs_type!=FS_FAT32 || fs.volbase!=0 || fs.n_fatent<65527 || !fs.csize)return issue("filesystem");
-        if(!enough(proxy,fs,n*sizeof(Row)))return false;
+    bool batch(const char* drive,uint32_t boot,const Row* rows,unsigned n){
         char path[80];FRESULT rc;
         if(!session){snprintf(path,sizeof(path),"%s/FIELDLOG",drive);FILINFO st{};rc=f_stat(path,&st);
             if(rc==FR_NO_FILE){if((rc=f_mkdir(path))!=FR_OK)return issue("log-dir",rc);}
@@ -71,7 +69,11 @@ public:
     void (*onFlush)(const char*)=nullptr;
     const char* reason="waiting";int result=0;unsigned freeMiB=0,lastMs=0,starts=0,activeMs=0;bool exact=false;
     uint32_t folder()const{return session;}uint32_t file()const{return seq;}uint32_t size()const{return fileBytes;}
-    bool commit(uint32_t boot,const Row* rows,unsigned n){if(!rows || !n || n>256)return issue("batch");uint32_t start=millis();
+    void (*verified)(uint32_t,uint32_t,uint32_t,const Row*,unsigned)=nullptr;
+    // Use the same partition guard and free space reserve for the journey archive.
+    // A failed history read must leave the recorder's append position intact.
+    template<class Use> bool volume(unsigned upcoming,Use use){
+        uint32_t start=millis();
         digitalWrite(Lora,HIGH);pinMode(Lora,OUTPUT);digitalWrite(CS,HIGH);pinMode(CS,OUTPUT);SPI.begin(14,21,13);
         BYTE raw=sdcard_init(CS,&SPI,4000000),proxy=0xff;char drive[]="0:";bool mounted=false;auto& d=RideDisk::self();FATFS fs{};
         auto work=[&](){if(raw==0xff || disk_initialize(raw)&(STA_NOINIT|STA_NODISK|STA_PROTECT))return issue("card-unavailable");
@@ -85,13 +87,23 @@ public:
             static const ff_diskio_impl_t ops={RideDisk::status,RideDisk::status,RideDisk::read,RideDisk::write,RideDisk::ioctl};
             d={raw,v};ff_diskio_register(proxy,&ops);drive[0]=char('0'+proxy);mounted=true;auto rc=f_mount(&fs,drive,1);
             if(rc!=FR_OK)return issue("mount",rc);
-            if(!batch(proxy,drive,fs,boot,rows,n))return false;
-            if(onFlush)onFlush(drive);
-            return true;};
+            if(fs.fs_type!=FS_FAT32 || fs.volbase!=0 || fs.n_fatent<65527 || !fs.csize)return issue("filesystem");
+            if(upcoming && !enough(proxy,fs,upcoming))return false;
+            return use(drive);};
         bool ok=work();if(mounted){f_mount(nullptr,drive,0);ff_diskio_unregister(proxy);}d.raw=0xff;
         if(raw!=0xff)sdcard_uninit(raw);digitalWrite(CS,HIGH);digitalWrite(Lora,HIGH);SPI.end();lastMs=millis()-start;
-        ++starts;activeMs+=lastMs;
-        if(!ok)session=seq=fileBytes=0;return ok;
+        ++starts;activeMs+=lastMs;return ok;
+    }
+    bool commit(uint32_t boot,const Row* rows,unsigned n){
+        if(!rows || !n || n>256)return issue("batch");
+        bool ok=volume(n*sizeof(Row),[&](const char* drive){
+            if(!batch(drive,boot,rows,n))return false;
+            if(verified)verified(session,seq,fileBytes-n*sizeof(Row),rows,n);
+            if(onFlush)onFlush(drive);
+            return true;
+        });
+        if(!ok)session=seq=fileBytes=0;
+        return ok;
     }
 };
 }

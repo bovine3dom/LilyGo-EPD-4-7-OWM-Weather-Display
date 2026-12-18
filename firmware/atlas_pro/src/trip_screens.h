@@ -178,7 +178,7 @@ template<class C> void metrics(C& c,uint64_t elapsed,uint64_t moving,uint64_t mi
     for(int i=0;i<3;++i){char v[12]="--";if(q[i]>=0)std::snprintf(v,sizeof(v),"%d",q[i]);
         c.text(col[i],448,16,labels[i]);c.text(col[i],476,32,v,col[i]+140);}
 }
-template<class C,class Get> void dwellList(C& c,const ridebook::Timetable& tt,unsigned n,unsigned sheet,Get visit,const char* empty,unsigned excess=0,const MeasuredStops* stops=nullptr){
+template<class C,class Get> void dwellList(C& c,const ridebook::Timetable& tt,unsigned n,unsigned sheet,Get visit,const char* empty,unsigned excess=0,const MeasuredStops* stops=nullptr,const char (*names)[40]=nullptr){
     sheet%=ridebook::sheetsFor(n);const unsigned offset=sheet*ridebook::VisitRows;
     char title[60]="STATION STOPS";if(n>ridebook::VisitRows)std::snprintf(title,sizeof(title),"STATION STOPS    %u / %u",sheet+1,ridebook::sheetsFor(n));
     if(excess){auto len=std::strlen(title);std::snprintf(title+len,sizeof(title)-len,"    %u beyond list",excess);}
@@ -190,7 +190,7 @@ template<class C,class Get> void dwellList(C& c,const ridebook::Timetable& tt,un
         bool part=!v.arrival_seen || !v.departure_seen;partial|=part;
         std::snprintf(value,sizeof(value),"%s%s",d,part?"+":"");
         int x=508-12*int(std::strlen(value)),y=611+41*i;
-        const char* station=stops?stops->names[n-1-offset-i]:tt.name(v.station);
+        const char* station=names?names[n-1-offset-i]:stops?stops->names[n-1-offset-i]:tt.name(v.station);
         c.text(32,y,std::strlen(station)*12>unsigned(x-48)?16:24,station,x-16);c.text(x,y,24,value);
     }
     if(partial)c.text(32,818,16,"+  observed part of a stop");
@@ -260,8 +260,9 @@ template<class C> void drawTrip(C& c,const ridebook::RideSession& trip,const rid
                        notice==Notice::Empty?"New trip ready.":trip.inGap?"GPS gap. Waiting for a fix.":"Tap BOOT for sleep.";
     foot(c,n>ridebook::VisitRows?"Tap S3: menu   Hold S3: more stops":"Tap S3: main menu",status);
 }
-template<class C> void drawSaved(C& c,const ridebook::SavedRide& ride,const ridebook::Timetable& tt){
+template<class C> void drawSaved(C& c,const ridebook::SavedRide& ride,const ridebook::Timetable& tt,const char (*names)[40]=nullptr,bool playable=false){
     header(c,"Saved rides");
+    if(playable){outline(c,Find);c.text(332,50,24,"Replay",426);}
     if(!ride.ok || !ride.count){
         c.text(32,168,32,ride.ok?"No saved rides yet":"History unavailable");
         c.text(32,228,24,ride.ok?"Use Reset trip to save a ride.":"Your current trip stays open.");
@@ -276,7 +277,7 @@ template<class C> void drawSaved(C& c,const ridebook::SavedRide& ride,const ride
     c.text(32,215,16,line);uint64_t elapsed=ridebook::u32(p+36),observed=ridebook::u32(p+40);
     int q[3];for(int i=0;i<3;++i){auto v=ridebook::u16(p+52+2*i);q[i]=v==UINT16_MAX?-1:int(v);}
     metrics(c,elapsed*1000,uint64_t(ridebook::u32(p+44))*1000,(elapsed-std::min(elapsed,observed))*1000,q);
-    dwellList(c,tt,ride.visits(),ride.sheet,[&](unsigned i){return ride.visit(i);},"No measured station stops.",ridebook::u16(p+58));
+    dwellList(c,tt,ride.visits(),ride.sheet,[&](unsigned i){return ride.visit(i);},"No measured station stops.",ridebook::u16(p+58),nullptr,names);
     foot(c,"Tap S3: next    Hold S3: menu","Newest rides and stops appear first.");
 }
 }

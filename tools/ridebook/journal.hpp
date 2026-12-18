@@ -14,7 +14,7 @@ struct SavedRide {
     Visit visit(unsigned i)const{auto p=bytes+60+bytes[7]+i*13;uint64_t t=uint64_t(u32(p+4))*1000;
         return {u32(p),t,t+uint64_t(u32(p+8))*1000,bool(p[12]&1),bool(p[12]&2)};}
 };
-template<class Store> void readHistory(Store& store,unsigned page,SavedRide& out){
+template<class Store> void readHistory(Store& store,unsigned page,SavedRide& out,bool byRide=false){
     struct Entry{uint32_t seq;unsigned slot,sheets;};Entry list[SavedSlots];unsigned n=0,total=0;
     out.ok=false;out.count=0;
     for(unsigned i=0;i<SavedSlots;++i){
@@ -26,7 +26,9 @@ template<class Store> void readHistory(Store& store,unsigned page,SavedRide& out
     if(!n){out.ok=true;return;}
     for(unsigned a=1;a<n;++a){Entry next=list[a];unsigned j=a;
         while(j && list[j-1].seq<next.seq){list[j]=list[j-1];--j;}list[j]=next;}
-    page%=total;unsigned i=0;while(page>=list[i].sheets)page-=list[i++].sheets;
+    unsigned i=0;
+    if(byRide){i=page%n;page=0;}
+    else{page%=total;while(page>=list[i].sheets)page-=list[i++].sheets;}
     int len=store.read(list[i].slot,out.bytes,sizeof(out.bytes));
     if(len<=0 || !valid_record(out.bytes,len) || u32(out.bytes+8)!=list[i].seq)return;
     out.count=n;out.rank=i+1;out.sheet=page;out.ok=true;

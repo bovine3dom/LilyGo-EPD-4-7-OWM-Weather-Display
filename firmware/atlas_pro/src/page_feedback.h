@@ -21,8 +21,9 @@ struct HitPage {
         case Tap::Row: return menuRow(t.i);
         case Tap::Train:return trainRow(t.i);
         case Tap::Density:return DensityButton;case Tap::Paths:return PathList;
-        case Tap::CallPage:return callButton(t.i);
-        case Tap::Calls:case Tap::Find:case Tap::Any:return Find;
+        case Tap::Seek:return SeekBar;
+        case Tap::Player:case Tap::CallPage:return callButton(t.i);
+        case Tap::ReplayRide:case Tap::Calls:case Tap::Find:case Tap::Any:return Find;
         case Tap::Key:return keyRect(view,t.i);
         case Tap::Result:return resultRow(view,t.i);
         case Tap::Relation:return relationRect(t.i);
@@ -133,6 +134,10 @@ public:
     bool waiting()const{return mode==Queued || (mode==Editing && action.edits);}
     bool occupied()const{return gesture.pressed() || raw || down || waiting();}
     bool maintenanceOK()const{return !occupied() && mode==Quiet && !muted;}
+    bool settled(uint8_t* dst,View view)const{
+        if(!visible || page.view!=view || !maintenanceOK() || clearing || !panel.isIdle())return false;
+        std::memcpy(dst,clean,Bytes);return true;
+    }
     void beginClear(){clearing=true;}
     void endClear(){clearing=false;send();} // The waveform reset the driver's pending target. Replay the latest ink.
     void mute(bool v){muted=v;}

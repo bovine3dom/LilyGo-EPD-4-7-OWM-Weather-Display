@@ -144,7 +144,7 @@ An ordinary station has a 250 m entry radius. A large interchange has a 385 m ra
 - **Trip time:** keep elapsed time, receiver coverage, moving time and missing time separately. Two real position fixes can supply coverage through an interval of up to 6.5 seconds. A longer interval counts as a GPS gap.
 - **Speed:** accumulate intervals between measured speeds up to 3.5 seconds apart in 2 km/h bins. Report moving p50, p90 and p95. The first is the median; the p95 bin describes the speed reached or exceeded for about the fastest 5% of observed moving time. The moving threshold is 5 km/h. A faster polling loop adds zero evidence between receiver fixes.
 - **Station dwell:** confirm a stop after eight seconds of low measured speed (2 km/h or less). When speed is missing, require at least four real fixes over 16 seconds, within a 14 m group, with position error at most 25 m. The recorder can then count the interval from the first fix in that group. A series of measured rolling speeds takes precedence over a repeated coordinate. The [motion check](../tools/ridebook/station_still.hpp) uses a sequence of speeds of at least 5 km/h for both arrivals and departures. Two readings give approach evidence when at least one reaches 10.8 km/h. For a fast departure, also require a change of position of at least 12 m. This change must reach 1.5 times the combined position error. At lower speeds, require at least 10 seconds of motion and 20 m of position change. The distance must also reach 2.5 times the combined position error. Both departure checks compare the distance with the measured speed and the elapsed time. Use the first moving fix for the departure time. During a reception gap, the measured dwell ends at the last supported fix. A partial visit shows a lower bound, such as **25 s+**.
-- **Storage:** the fixed meter holds the speed bins and 48 visit records. It counts excess visits. The [summary record](../tools/ridebook/ride_record.hpp) takes 64 bytes + 13 per visit + up to 31 bytes for the optional service label. Ten station visits with the label `IR35 2363` take **203 bytes**. The record includes a length, sequence number and CRC for recovery after a partial write. The firmware stores the eight most recent saved summaries in a private NVS namespace. Each confirmed split commits one record and checks a readback. A failed save keeps the current ride open.
+- **Storage:** the fixed meter holds the speed bins and 48 visit records. It counts excess visits. The [summary record](../tools/ridebook/ride_record.hpp) takes 64 bytes + 13 per visit + up to 31 bytes for the optional service label. Ten station visits with the label `IR35 2363` take **203 bytes**. The record includes a length, sequence number and CRC for recovery after a partial write. The Europe build stores new summaries on the SD card. A failed save keeps the current ride open.
 
 The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json) starts near Thalwil, after the Zürich departure. Its signal generator sets three stop lengths independently of the timetable. The C++ recorder receives only station geometry and one-Hz position and speed samples. It measures **83 s at Thalwil, 47 s at Wädenswil and 112 s at Pfäffikon SZ**. Twenty missing fixes leave 21 seconds between good fixes; those seconds are marked missing. The two remaining train candidates at Pfäffikon SZ fit these observations. The ride has all three dwell measurements and an unknown service delay. The [13 December sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2027.json) also runs across the new edition's data.
 
@@ -153,11 +153,30 @@ The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json
 Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** at the end of the whole trip. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Reset only** to start a new trip and skip the summary. Both choices keep the GPS position and the recorder settings. Use the back arrow, tap S3 or wait 15 seconds to keep the current ride.
 
 For a walk or ferry, follow the [paired recording checklist](offline-flight.md#collect-a-paired-train-recording).
-See the [journey UI plan](journey-ui.md) for the proposed timeline, SD archive, replay and Träwelling check-ins.
+See the [journey UI plan](journey-ui.md) for the timeline, replay modes and Träwelling check-ins.
 
-A successful save closes the open stop as partial. It saves the summary and clears the live counters, station state, train selection and candidates. For a trip with changes, **Last:** identifies the final selected or unique service. The receiver and rail filter keep running. The next GPS fix starts the new clock. A reset on an empty trip leaves the archive unchanged. **Saved rides** shows up to eight summaries. After eight saves, the next save replaces the oldest. Use serial `j` and the [local exporter](../tools/ridebook/export_rides.py) to keep a longer history. Raw personal coordinates stay out of the summaries.
+A successful save closes the open stop as partial. It saves the summary and clears the live counters, station state, train selection and candidates. For a trip with changes, **Last:** identifies the final selected or unique service. The receiver and rail filter keep running. The next GPS fix starts the new clock. A reset on an empty trip leaves the archive unchanged.
 
-A tap and release of BOOT puts the badge to sleep and keeps the open ride in RTC memory. The firmware uses the [RTC clock](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32s3/api-reference/system/system_time.html) to count the sleep interval as a gap. A power loss clears the open ride. Confirm a save before removing power to keep it in flash.
+### Saved rides on the Europe badge
+
+Open **Saved rides**. Tap the footer or S3 to advance through stops and then rides.
+New journeys appear first. The eight flash slots hold older summaries and emergency records.
+Serial `j` and the [local exporter](../tools/ridebook/export_rides.py) read the flash slots.
+
+Each save creates a file in `RAILTRIP`. The badge verifies a temporary file before it publishes the `.TRJ` file.
+The 4096-byte header contains the summary, measured stop names and a checksum.
+Each 16-byte entry gives the recorder folder, file, byte offset and checksum of a forecast.
+Keep **both** `RAILTRIP` and `FIELDLOG` together when you copy a card. Treat these folders as private location data.
+
+Tap **Replay** on a ride with indexed forecasts. The top line shows UTC.
+Each step shows one recorded snapshot, usually about 15 seconds of journey time.
+The ring shows the recorded marker. The squares show the saved weighted positions.
+Tap the progress bar to seek. Use **Previous**, **Pause** and **Next** to inspect individual snapshots.
+Back returns to the ride. Home returns to the live map.
+Live recording continues during playback. A gap in the snapshots can produce a jump in the displayed time.
+Older summaries need an import from the original logs to support replay.
+
+A tap and release of BOOT puts the badge to sleep and keeps the open ride in RTC memory. The firmware uses the [RTC clock](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32s3/api-reference/system/system_time.html) to count the sleep interval as a gap. A power loss clears the open ride. Confirm a save before removing power to keep the journey.
 
 ## Field checks
 

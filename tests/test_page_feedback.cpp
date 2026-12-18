@@ -32,6 +32,9 @@ static void stalled(const std::string& dest){
     Face faces[3];const char* ascii[]={"FONT","F024","F032"},*latin[]={"UX16","UX24","UX32"};
     for(int i=0;i<3;++i)faces[i]={book.diagnostic(ascii[i]).p,book.diagnostic(latin[i]).p};
     CardInk ink{b.page.data(),{faces[0],faces[1],faces[2]}};drawMenu(ink,Choice::Rail);b.publish();auto menu=b.page;
+    Pixels copy;assert(b.ui.settled(copy.data(),View::Menu) && copy==b.panel.pixels);
+    assert(!b.ui.settled(copy.data(),View::Trip));
+    b.panel.idle=false;assert(!b.ui.settled(copy.data(),View::Menu));b.panel.idle=true;
     constexpr unsigned item=unsigned(Choice::Terrain);auto row=menuRow(item);
     b.ui.load(0,false); // The application already started a redraw when the finger arrived.
     std::promise<void> blocked,flashed;auto gate=flashed.get_future();auto started=blocked.get_future();

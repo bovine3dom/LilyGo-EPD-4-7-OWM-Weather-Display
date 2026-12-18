@@ -15,8 +15,8 @@ Update this table with each change. Record the test and the installed build sepa
 | Next arrival and departure in the footer | Shares projected events with Calls. At the platform, the delay refers to departure. | Host: measured arrival, estimated departure, terminus and long name. |
 | Endurance header | Snapshot and next display times, Endurance only | Host midnight and label checks passed. Check BOOT on glass. |
 | Endurance times on the map | Hollow diamonds and times on a single supported route. | Host tests for separated positions and a dwell passed. Check a real trip. |
-| SD history beyond eight rides | Eight summaries in flash. SD recorder sessions contain the raw observations. | Save nine journeys and reopen the first. |
-| Replay a saved journey | Walensee sample only. Plan **As recorded** first, then **Recalculate**. | Seek across a transfer and restore the live map. |
+| SD history beyond eight rides | The Europe build writes a file per save on the SD card. The old flash summaries follow the new rides. | Host: 14 saves, a deleted file, a short write and a failed readback. |
+| Replay a saved journey | **Replay** shows recorded positions and weighted points. The player runs beside the live recorder. Import and **Recalculate** remain open. | Host: seek across log files, missing data and controls. Check a new save on hardware. |
 | Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: cache repeats, GPS misses and mock providers. |
 | Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: signed turns, tilted phone and gaps. |
 | Between trains | Planned: suspend matching for a walk or ferry. | Walk beside a railway and resume matching. |
@@ -128,8 +128,7 @@ Use elapsed time for the deadline. Identify a clock change across a border.
   Keep the journey open if the save fails. Replace the separate reset screen and duplicate cancel button.
 - **History** lists journeys by date, origin and destination. Open a journey to inspect its legs or replay it.
 
-Use the 32 GB SD card for the archive. The current [eight summaries in flash](offline-rides.md#save-a-whole-trip)
-can serve as a recent list. Keep a small index so opening History reads only the visible page.
+The Europe firmware uses the [SD archive](offline-rides.md#save-a-whole-trip). Flash holds older summaries and emergency records. Keep a small index so opening History reads only the visible page.
 Give each journey and leg a stable ID. A journey can span several [recorder sessions](offline-flight.md#export-after-the-ride).
 One session can also contain several journeys. Save boundaries and corrections as events.
 Recover the last verified event after a restart. Support index rebuilds from the journal.

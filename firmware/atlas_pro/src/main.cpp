@@ -64,6 +64,8 @@
 #include "card_terrain.h"
 #include "card_power.h"
 #include "card_calls.h"
+#include "journey_files.h"
+#include "journey_playback.h"
 #include "card_network.h"
 #include "trial_map.h"
 #include "trial_schedule.h"
@@ -394,6 +396,7 @@ void toggleDensity(){
     Serial.printf("BELIEF band=%u saved=%u\n",unsigned(densityEnabled),unsigned(saved));
 }
 #include "flight_device.inc"
+#include "journey_device.inc"
 #ifdef H752_GNSS_LAB
 #include "receiver_lab_device.inc"
 #endif
@@ -514,6 +517,7 @@ void button(badge::Target);
 }
 void toggleReplay(uint32_t now);
 void changedView(){
+    if(view!=View::History && view!=View::Playback)saved::browser.reset();
     if(view!=View::Menu && bench.phase!=badge::Bench::Idle)stopBench();
     aheadMap::forget();cadence.restart();
     if(view==View::Phone){
@@ -694,7 +698,7 @@ struct LiveBookmark {
     bool graph=awayFromGraph,table=awayFromTable;
     explicit LiveBookmark(uint32_t t):at(t){}
 }* bookmark=nullptr;
-template<class S> bool writeRide(S& store,const ridebook::RideMeter& end,badge::RideCheckpoint* checkpoint=nullptr){
+template<class Use> bool withRideIdentity(Use use){
     auto s=trip.reference();
     bool usual=timetable.plan(s).typical;char name[32];std::snprintf(name,sizeof(name),"Usual %.25s",timetable.label(s.run));
     ridebook::Identity id{0,trip.startUtc,usual?0:s.date,usual?UINT32_MAX:uint32_t(s.run),timetable.tag,usual?name:timetable.label(s.run)};
@@ -708,13 +712,27 @@ template<class S> bool writeRide(S& store,const ridebook::RideMeter& end,badge::
         }
         id={0,trip.startUtc,0,UINT32_MAX,0,label};
     }
-    bool saved=ridebook::saveRide(store,end,id,trip.pendingSequence)==ridebook::Save::Ok;
-    if(checkpoint){id.sequence=trip.pendingSequence;if(!checkpoint->capture(end,id))checkpoint->size=0;}
-    return saved;
+    return use(id);
+}
+template<class S> bool writeRide(S& store,const ridebook::RideMeter& end,badge::RideCheckpoint* checkpoint=nullptr){
+    return withRideIdentity([&](ridebook::Identity id){
+        bool ok=ridebook::saveRide(store,end,id,trip.pendingSequence)==ridebook::Save::Ok;
+        if(checkpoint){id.sequence=trip.pendingSequence;if(!checkpoint->capture(end,id))checkpoint->size=0;}
+        return ok;
+    });
+}
+void flushJourney(){
+    if(sdOnly && !replay.active())flightCardTick(millis(),rail && !tripped && !testOwns && bench.phase==badge::Bench::Idle,true);
 }
 bool archiveRide(const ridebook::RideMeter& end){
     if(replay.active())return bookmark && writeRide(bookmark->history,end);
+    if(sdOnly)return withRideIdentity([&](ridebook::Identity id){return saved::save(end,id);});
     badge::Store store(true);return writeRide(store,end);
+}
+bool archiveWithoutFix(uint32_t now){
+    if(!sdOnly || replay.active() || trip.started || !saved::index.visible)return true;
+    ridebook::RideMeter empty;empty.elapsed_ms=now-saved::index.startTick;
+    return archiveRide(empty);
 }
 void clearSource(uint32_t now){
     aheadMap::forget();
@@ -759,9 +777,11 @@ void toggleReplay(uint32_t now){
 #include "power_off_device.inc"
 void splitTrip(uint32_t now,bool save=true){
     rideEpochs.finish(recordRide);
-    bool had=trip.started;
-    bool ok=trip.split(now,[&](const ridebook::RideMeter& end){return !save || archiveRide(end);});
-    if(ok){if(cardRide && (sdOnly || !replay.active()))cardRide->reset();
+    flushJourney();
+    bool had=trip.started || (!replay.active() && saved::index.visible);
+    bool ok=(!save || archiveWithoutFix(now)) && trip.split(now,[&](const ridebook::RideMeter& end){return !save || archiveRide(end);});
+    if(ok){if(!replay.active())saved::index.reset();
+        if(cardRide && (sdOnly || !replay.active()))cardRide->reset();
         if(!replay.active())assist::tripReset(now);
         flightEvent(now,5,save?0:64);rideEpochs={};probe={};anchor={};radioTrack={};railFusion.reset();strip.reset();
         sightings.split(now);picker={};contender={};junctionAt=0;junctionUtc=sightings.last.utc;junctionCount=-1;motion={};seat={};}
@@ -918,6 +938,11 @@ bool touchInput(uint32_t now){
         if(setting && gpsClock.known && view!=View::SetClock)rtc::pending=true;
         if(!replay.active())rtc::update(now);return true;
     }
+    if(view==View::Playback && saved::browser){
+        if(a.target.tap==badge::Tap::Player || a.target.tap==badge::Tap::Seek)saved::browser->player.input(a.target);
+        else{auto page=saved::browser->shown;selectView(View::History);nav.sheet=page;}
+        return true;
+    }
     if(view==View::Calls){
         if(a.target.tap==badge::Tap::CallPage)openCalls(now,int(a.target.i)-1);
         else selectView(View::Trip);
@@ -938,6 +963,11 @@ bool touchInput(uint32_t now){
         case Tap::Density:apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Paths:++nav.sheet;changedView();break;
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
+        case Tap::ReplayRide:
+            if(view==View::History && !replay.active() && saved::playable()){
+                saved::browser->player.start(saved::browser->h.frames);selectView(View::Playback);
+            }
+            break;
         case Tap::Calls:openCalls(now);break;
         case Tap::Picker:openTrainPicker(now);break;
         case Tap::Menu:
@@ -970,6 +1000,25 @@ void checkCard(uint32_t now){
 #if defined(H752_ATLAS_PROFILE) && defined(H752_ACQUIRE_BENCH)
 void acquisitionBench(unsigned mode);
 #endif
+// USB layout check. Copy the last accepted panel image under the UI lock,
+// then release the lock before encoding any data for the serial console.
+void exportPanel(){
+    badge::MapBuf<uint8_t> pixels(static_cast<uint8_t*>(ps_malloc(field::Plane)));
+    if(!pixels || !ui.settled(pixels.get(),view)){Serial.println("INK busy");return;}
+    Serial.printf("INK view=%u bytes=%u crc=%08lx\n",unsigned(view),unsigned(field::Plane),
+                  (unsigned long)ridebook::record_crc(pixels.get(),field::Plane));
+    static constexpr char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<field::Plane;){
+        char row[210];unsigned at=i,n=0;
+        auto put=[&](uint8_t v){row[n++]=hex[v>>4];row[n++]=hex[v&15];};
+        while(i<field::Plane && n<200){
+            auto v=pixels.get()[i++];put(v);
+            if(!v){unsigned run=1;while(i<field::Plane && !pixels.get()[i] && run<255){++i;++run;}put(run);}
+        }
+        row[n]=0;Serial.printf("INK %u %s\n",at,row);
+    }
+    Serial.println("INK end");
+}
 void input(uint32_t now){
     if(boot.sample(digitalRead(0)==LOW,now)){
 #ifdef H752_ATLAS_PROFILE
@@ -1000,6 +1049,8 @@ void input(uint32_t now){
     switch(command){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'r':if(!testOwns)selectView(View::Trip);break;
+        case 'M':if(!testOwns)selectView(View::History);break;
+        case 'X':if(ready && !testOwns && h752::supply(battery)==h752::Supply::Usb)exportPanel();break;
         case 'W':if(!testOwns && replay.active())openCalls(now);break;
         case 'u':if(!testOwns)selectView(View::Evidence);break;
         case 'U':if(!testOwns){toggleDensity();selectView(nav.lastMap);}break;
@@ -1381,6 +1432,7 @@ badge::HitPage hitPage(){
     badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;
     p.allowSearch=!replay.active() && (sdOnly || !cardPicker);
     if(badge::searchView(view))p.rows=stationSearch.count(view);
+    if(view==View::History)p.rows=!replay.active() && saved::playable();
     if(view==View::Trip)p.rows=europeanTimes() && cardRide->hasCalls();
     if(view==View::Calls)p.rows=calls.buttons();
     if(view==View::Phone)p.rows=assist::panel.edition;
@@ -1423,6 +1475,7 @@ void show(uint32_t now){
     if(!badge::mapView(view)){
         if(view==View::Trains && !cardPicker && !ui.occupied() && picker.due(trip,sightings,now)){
             ui.load(false);scanTrains(now,nav.sheet);redraw=true;}
+        if(!redraw && view==View::Playback && saved::browser && !ui.occupied())redraw=saved::browser->player.due(now);
         if(!redraw && ((view!=View::Trip && view!=View::Calls && view!=View::Evidence) || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(badge::searchView(view))stationSearch.paint(ink,view,nav.sheet);
@@ -1447,6 +1500,8 @@ void show(uint32_t now){
             bool card=europeanTimes();
             badge::drawConfirm(ink,trip,timetable,now,card?cardRide->choice.label:nullptr,card?&cardRide->stops:nullptr);
         }
+        else if(view==View::Playback && saved::browser)saved::browser->paint(ink);
+        else if(view==View::History && sdOnly && !replay.active())saved::history(ink,nav.sheet);
         else if(view==View::History){ridebook::SavedRide ride;
             if(replay.active())ridebook::readHistory(bookmark->history,nav.sheet,ride);
             else{badge::Store store(false);ridebook::readHistory(store,nav.sheet,ride);}badge::drawSaved(ink,ride,timetable);}
@@ -1726,6 +1781,7 @@ void setup(){
     screen.clear();refresh.reset(millis());bootRadioStage("after-clear");
     if(!ui.begin()){Serial.println("ATLAS input allocation failed");return;}
     ui.load(false);loadTrial();bool armed=flight.resume();
+    if(sdOnly)rideCard.verified=saved::verified;
     rideMedia.start(bootId,(badge::FlightRow*)ps_malloc(decltype(rideMedia)::Slots*sizeof(badge::FlightRow)),armed);
     assist::loadCache();
     if(armed)flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");

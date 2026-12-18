@@ -59,6 +59,8 @@ struct Card {
 RideMedia<Flash,Card> rideMedia(flash,card);FlightRow rows[256];
 void flightCardTick(uint32_t now,bool safe,bool force){rideMedia.tick(now,safe,force);}
 void flightCardStatus(){}
+void flushJourney(){flightCardTick(ticks,true,true);}
+bool archiveWithoutFix(uint32_t now){assert(now==ticks);return true;}
 FlightRow poseRecord(uint32_t tick,unsigned kind,unsigned pct){
     assert(!replay.demo && !rideEpochs.queued && !phone::radio::active);
     FlightRow r;r.boot=7;r.ms=tick;r.kind=kind;r.tod=pct;r.station=85001;return r;

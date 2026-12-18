@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// g++ -std=c++17 -Itests/atlas_history tests/test_journey_archive.cpp -o /tmp/journeys && /tmp/journeys
+#include <cstdlib>
+#include <cstdint>
+#include <fstream>
+static void* ps_malloc(size_t n){return malloc(n);}
+static uint32_t esp_random(){static uint32_t next=67;return ++next;}
+#include "../firmware/atlas_pro/src/journey_files.h"
+using namespace badge;
+using namespace badge::history;
+static void batch(Index& track,unsigned file,unsigned start,unsigned n){
+    char path[44];snprintf(path,sizeof(path),"FIELDLOG/00000007/%08X.RID",file);
+    std::ofstream out(path,std::ios::binary);
+    for(unsigned i=start;i<start+n;++i){
+        FlightRow rows[2];auto& r=rows[0];r.kind=r.Forecast;r.flags=4;r.boot=7;r.ms=i*15000;r.x=i;r.y=-int(i);r.groups=1;r.run=1;
+        auto& p=rows[1];p.kind=p.Points;p.boot=r.boot;p.ms=r.ms;p.sigma=0;p.groups=1;p.listed=1;
+        float dots[]={float(i),-float(i),1.f};memcpy((uint8_t*)&p+16,dots,sizeof(dots));
+        for(auto& row:rows)row.crc=ridebook::record_crc((uint8_t*)&row,76);
+        track.batch(7,file,unsigned(out.tellp()),rows,2);out.write((char*)rows,sizeof(rows));
+    }
+}
+int main(){
+    auto old=fs::current_path();char temp[]="/tmp/ride-XXXXXX";assert(mkdtemp(temp));fs::current_path(temp);
+    fs::create_directories("FIELDLOG/00000007");Header h;unsigned count;
+    assert(Files::get(".",0,h,count) && !count);
+    Index track;batch(track,1,1,250);batch(track,2,251,50);
+    assert(track.visible==300 && track.size()==300);
+    MeasuredStops stops;stops.n=1;strcpy(stops.names[0],"Lausanne");stops.visits[0]={123,4000,34000,true,false};
+    ridebook::RideMeter end;end.elapsed_ms=40000;
+    auto save=[&](unsigned i){return Files::save(".",track,end,{0,1800000000+i,0,UINT32_MAX,0,"Train"},stops,i,h);};
+    assert(save(1));track.reset();assert(!track.visible && !track.size());
+    shortWrite=true;assert(!save(2));shortWrite=false;badRead=true;assert(!save(2));badRead=false;
+    badRename=true;assert(!save(2));badRename=false;
+    for(unsigned i=2;i<=14;++i)assert(save(i));
+    assert(Files::get(".",0,h,count) && count==14 && !h.frames);
+    // Deleting an exported file leaves a gap. All older rides still open.
+    fs::remove("RAILTRIP/00000003.TRJ");
+    assert(Files::get(".",12,h,count) && count==13 && h.sequence==1 && h.frames==300);
+    ridebook::SavedRide ride;memcpy(ride.bytes,h.summary,sizeof(ride.bytes));
+    assert(!strcmp(h.names[0],"Lausanne") && ride.visit(0).observed_ms()==30000 && !ride.visit(0).departure_seen);
+    Snapshot s;
+    for(unsigned i:{299,0,255,256,249,250}){
+        assert(Files::frame(".",h,i,s) && s.h.x==int(i+1));unsigned n=0;
+        s.each([&](float x,float y,float p){++n;assert(x==i+1 && y==-x && p==1);});assert(n==1);
+    }
+    assert(!Files::frame(".",h,300,s));
+    fs::resize_file("FIELDLOG/00000007/00000002.RID",sizeof(FlightRow));
+    assert(!Files::frame(".",h,250,s) && Files::frame(".",h,249,s));
+    badRead=true;assert(!Files::get(".",12,h,count));badRead=false;
+    assert(hit(View::History,342,59,0,1).tap==Tap::ReplayRide && hit(View::History,342,59,0,0).tap==Tap::None);
+    assert(hit(View::Playback,270,905,0,0).tap==Tap::Player && hit(View::Playback,270,822,0,0).tap==Tap::Seek);
+    fs::current_path(old);fs::remove_all(temp);puts("14 journeys, torn writes, missing ID, stop names, replay seeks, corrupt snapshots and touch controls passed");
+}
