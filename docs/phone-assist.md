@@ -10,6 +10,8 @@ Android can stop the service. Check the notification after a restart or an updat
 The [Android service time limits](https://developer.android.com/develop/background-work/services/fgs/timeout)
 apply to other service types. Assist uses [location and connected device](https://developer.android.com/develop/background-work/services/fgs/service-types).
 
+See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
+
 ## Automatic searches in version 1.12
 
 For daily use, start **Assist** alone. Each position request checks the Android GPS cache.
