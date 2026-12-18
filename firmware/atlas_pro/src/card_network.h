@@ -38,12 +38,16 @@ class LocalRails:private RailChart {
     bool add(const field::tiles::Edge& e){
         auto a=insert(e.a),b=insert(e.b);if(a==Nodes || b==Nodes || n==Links)return false;
         if(field::norm(node(a)-node(b))<.1f)return true;
-        if(half){
-            bool duplicate=false;
-            incident(a,[&](int i){duplicate|=links[i].a==a && links[i].b==b;});
-            if(duplicate)return true;
-        }
         auto flags=uint16_t(((e.flags&7)>1?2:0)|((e.flags&8)?1:0)|((e.flags&32)?4:0));
+        // Two ways can describe the same physical edge with different
+        // tags. Count its heading once, including across window seams.
+        for(unsigned j=vertex[a].first;j;){
+            auto& prev=links[j-1];
+            if(prev.a==a && prev.b==b){
+                prev.flags=((flags|prev.flags)&1)|(flags&prev.flags);return true;
+            }
+            j=prev.a==a?prev.nextA:prev.nextB;
+        }
         links[n]={uint16_t(a),uint16_t(b),vertex[a].first,vertex[b].first,flags};
         vertex[a].first=vertex[b].first=uint16_t(++n);
         return true;
@@ -196,12 +200,15 @@ public:
             replay(i);
         }
     }
+    bool fetchingAnchor()const{return dirty;}
     bool due(uint32_t now)const{
-        return dirty?(!failed || now-attempted>=30000):(!blocked && fan.pending()>=0 && rails.room());
+        if(dirty)return !failed || now-attempted>=30000;
+        return fan.pending()>=0 && rails.room() && (!blocked || now-attempted>=30000);
     }
     bool refresh(uint32_t now,MapBytes tracks){
         if(!due(now))return false;
         if(!dirty){
+            attempted=now;
             blocked=!rails.extend(tracks,fan.pending());
             if(!blocked)fan.clear();
             return !blocked;
@@ -215,10 +222,10 @@ public:
         out.mean=rails.chart(out.mean);return true;
     }
     bool distribution(float t,unsigned slots,ridebook::RailGoal goal,ridebook::PositionDensity& d,
-                      field::Axis* origin,field::Pose& pose)const{
+                      field::Axis* origin,field::Pose& pose,float* marker=nullptr)const{
         if(!count || dirty)return false;
         if(goal.known)goal.next=rails.ground(goal.next);
-        if(!fan.project(tracker,t,slots,goal,d,origin,pose))return false;
+        if(!fan.project(tracker,t,slots,goal,d,origin,pose,marker))return false;
         pose=rails.chart(pose);return true;
     }
     bool relative(field::Axis a,field::Axis b,float& zero,int& sign)const{

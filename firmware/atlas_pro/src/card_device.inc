@@ -129,8 +129,11 @@ void cardWork(uint32_t now){
         network=cardNet && europeanTrack() && cardNet->due(now);
         lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();
     }
-    if(network && cardNet->refresh(now,sdTerrain.trackFile())){
-        if(!detached && badge::mapView(view))redraw=true;
+    if(network){
+        // A speculative track read can finish under a stationary camera.
+        // The next position query picks up the extended rails.
+        bool anchor=cardNet->fetchingAnchor();
+        if(cardNet->refresh(now,sdTerrain.trackFile()) && anchor && !detached && badge::mapView(view))redraw=true;
     }
     if(lookup){
         auto& j=*cardRide;j.bind(sdTerrain.timetableId());unsigned before=sdTerrain.starts;

@@ -1877,8 +1877,32 @@ static void between(){
     }
     assert(false && "Expected a qualified planet leg");
 }
+static void connectedWindow(field::V pos){
+    static LocalRails graph;
+    atlas.beginFrame();auto file=atlas.trackFile();
+    assert(graph.load(file,pos,{}));
+    // Follow an actual crossing of the initial crop. A missing SD read
+    // must keep the original graph and the old receiver edge IDs intact.
+    int boundary=-1,incoming=-1;
+    graph.nearby(graph.ground(pos),10000,[&](int edge){
+        auto e=graph.edge(edge);
+        for(int i:{e.a,e.b})if(!graph.loaded(i)){boundary=i;incoming=edge;}
+    });
+    assert(boundary>=0 && graph.room());
+    auto old=graph.edge(incoming);
+    assert(!graph.extend({},boundary) && !graph.loaded(boundary));
+    assert(graph.extend(file,boundary) && graph.loaded(boundary));
+    assert(graph.edge(incoming).a==old.a && graph.edge(incoming).b==old.b);
+    unsigned copies=0;
+    graph.incident(boundary,[&](int edge){
+        auto e=graph.edge(edge);
+        copies+=e.a==old.a && e.b==old.b;
+    });
+    assert(copies==1 && !graph.extend(file,boundary));end();
+}
 static void local(){
     Network net;auto pos=book.project(-.1411,50.8288);
+    connectedWindow(pos);
     net.observe({1,pos,{},9,true,0});atlas.beginFrame();
     assert(net.due(1000) && net.refresh(1000,atlas.trackFile()));end();
     field::Pose snap;assert(net.predict(1,snap));assert(field::norm(snap.p-pos)<55);

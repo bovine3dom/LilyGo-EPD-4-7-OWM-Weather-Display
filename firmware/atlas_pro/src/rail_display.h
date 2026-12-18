@@ -113,7 +113,7 @@ public:
         axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
             return static_cast<const Graph*>(ctx)->trace(a,s,reached);};
         if constexpr(std::is_same_v<Graph,card::Network>){
-            if(!g.distribution(t,slots,goal,d,axes.origin,pose))return false;
+            if(!g.distribution(t,slots,goal,d,axes.origin,pose,&axes.graphCentre))return false;
         }else for(int i=0;i<field::BeamSize;++i){
             field::Component c;
             if(!g.component(t,i,c,limit))continue;
@@ -152,7 +152,8 @@ public:
         auto primary=[&](unsigned j){return axes.same(0,j);};
         float weight=0;
         for(unsigned j=0;j<d.n;++j)if(primary(j))weight+=d.paths[j].mass;
-        float centre=axes.graphCentre=d.medianOf(primary,weight);
+        if constexpr(!std::is_same_v<Graph,card::Network>)axes.graphCentre=d.medianOf(primary,weight);
+        float centre=axes.graphCentre;
         auto median=axes.at(0,centre);
         pose.p=median.p;pose.d=median.d;pose.edge=median.edge;
         float nearby=0,variance=0;
@@ -174,7 +175,7 @@ public:
         if(d.partial)stationUnresolved=true;
         // GGA can continue to locate a moving train after Doppler drops out.
         speedKnown=pose.state==field::Coasting || (pose.state==field::Tracked && pose.v>0);
-        source=pose.state==field::Stale?"held":name;
+        source=pose.state==field::Stale && !std::is_same_v<Graph,card::Network>?"held":name;
         return true;
     }
     // Integrate each cell's chord in ground metres relative to the
