@@ -135,6 +135,37 @@ class CloudTest(unittest.TestCase):
         self.assertIsNone(unlisted['run'])
         self.assertEqual(summarize(pairs)[0]['source'], 'unassigned')
 
+    def test_packed_grids_match_earlier_recordings(self):
+        def recording(layout, line, points):
+            count = (len(points)+3)//4
+            result = changed(self.head, sigma_m=layout, course_deg=255 if line >= 0 else 0,
+                             line=line, run=len(points), systems=count)
+            for i in range(count):
+                group = points[4*i:4*i+4]
+                row = bytearray(changed(self.points, sigma_m=i, systems=count, listed=len(group)))
+                for j, (x, y, w, branch) in enumerate(group):
+                    struct.pack_into('<fff', row, 16+12*j, x, y, w)
+                    row[64+j] = branch
+                struct.pack_into('<I', row, 76, zlib.crc32(row[:76]))
+                result += row
+            return unpack(result, 0, next(slots(result)))
+
+        for layout, line, rail_count, side in [(3, -1, 0, 12), (4, 0, 0, 12), (4, 0, 48, 12),
+                                                (5, 1, 49, 6), (5, 1, 156, 6), (5, 1, 157, 4), (5, 1, 176, 4)]:
+            with self.subTest(layout=layout, rails=rail_count):
+                mass, branch = (.4 if rail_count else 1.), (0 if line < 0 else 255)
+                rail = [(i, 1, .6/rail_count, int(layout == 5)) for i in range(rail_count)]
+                weights = [(i+1)*2/(side*(side+1)) for i in range(side)]
+                compact = [(i, -i, p*mass, branch) for i, p in enumerate(weights)]
+                full = [(i, -j, p*q*mass, branch) for i, p in enumerate(weights) for j, q in enumerate(weights)]
+                old = recording(layout, line, rail+full)
+                new = recording(layout+3, line, rail+compact)
+                self.assertEqual(len(old), rail_count + side**2)
+                for a, b in zip(old, new, strict=True):
+                    self.assertEqual((a[0], a[1], a[3]), (b[0], b[1], b[3]))
+                    self.assertAlmostEqual(a[2], b[2])
+                self.assertIsNone(recording(layout+3, line, rail+compact[:-1]))
+
     def test_badge_to_reference(self):
         data = self.data + changed(self.head, flags=self.head.flags | 2, utc=T+15, spread_m=32767) + changed(self.points, utc=T+15)
         report, pairs = compare(data, {MS: self.fix, MS+15001: self.fix})
