@@ -170,6 +170,63 @@ The results give mixed evidence for the schedule. Measure the extra information 
 | IC / badge | complete | 600s+ | 106 | 362.14 · 67/100/100/100 | 363.19 · 66/98.1/100/100 |
 | IC / phone | complete | 600s+ | 708 | 3242.90 · 29.2/55.2/66.2/73 | 3181.19 · 30.5/55.8/66.5/73.3 |
 
+### Find the cause of station misses
+
+In the outage replay, use `diagnose` for one arm. The age is time since that arm's last delivered measurement, measured from its original timestamp.
+Use the probability of a platform dwell across all paths. The `wait` group has at least 80% at a stop.
+The `run` group has at most 20%. The `mixed` group contains the other forecasts.
+A stop at a signal can belong to the run group.
+
+These rows use the current policy and the same five runs. All station forecasts were complete.
+The three missing NS samples and all partial NS forecasts were away from the station group.
+The station group uses the reference position for selection. Use the full-trip scores above to assess changes.
+
+| Journey / receiver | Age or group | Samples | Score (m) · coverage (%) | Outside 90% |
+|---|---|---:|---|---:|
+| NS / phone | &lt;60s | 100 | 46.16 · 62.0/87.0/90.0/93.0 | 10 |
+| IC / badge | &lt;60s | 87 | 57.30 · 19.5/35.6/49.4/59.8 | 44 |
+| IC / phone | &lt;60s | 159 | 69.05 · 46.5/67.9/71.1/80.5 | 46 |
+| NS / phone | 60-299s | 450 | 137.55 · 44.9/73.6/81.6/86.2 | 83 |
+| IC / badge | 60-299s | 286 | 63.92 · 24.5/60.5/69.9/71.3 | 86 |
+| IC / phone | 60-299s | 490 | 787.10 · 22.2/46.9/61.4/68.2 | 189 |
+| NS / phone | 300-599s | 558 | 190.44 · 57.0/81.4/90.5/93.5 | 53 |
+| IC / badge | 300-599s | 136 | 160.61 · 50.7/97.8/100.0/100.0 | 0 |
+| IC / phone | 300-599s | 464 | 3804.70 · 17.5/38.8/43.1/46.6 | 264 |
+| NS / phone | 600s+ | 77 | 372.12 · 37.7/80.5/98.7/98.7 | 1 |
+| IC / badge | 600s+ | 36 | 91.90 · 8.3/100.0/100.0/100.0 | 0 |
+| IC / phone | 600s+ | 352 | 1703.90 · 28.4/50.3/69.9/82.7 | 106 |
+| NS / phone | run | 409 | 321.70 · 36.7/70.2/80.9/86.8 | 78 |
+| IC / badge | run | 62 | 175.98 · 37.1/79.0/100.0/100.0 | 0 |
+| IC / phone | run | 620 | 3439.77 · 12.1/31.5/39.7/44.5 | 374 |
+| NS / phone | mixed | 434 | 126.28 · 63.1/89.4/97.0/98.8 | 13 |
+| IC / badge | mixed | 216 | 132.42 · 31.5/96.3/98.1/100.0 | 4 |
+| IC / phone | mixed | 490 | 1233.96 · 51.6/86.3/91.6/91.8 | 41 |
+| NS / phone | wait | 342 | 44.01 · 54.7/75.7/83.6/86.3 | 56 |
+| IC / badge | wait | 267 | 33.35 · 25.5/43.4/52.8/56.2 | 126 |
+| IC / phone | wait | 355 | 69.05 · 10.1/21.7/46.5/68.5 | 190 |
+
+Two IC calls account for 92.3% of the sum of station scores against the phone, and 40.0% of the full phone score sum.
+Savona had 505 samples with a mean score of 3,761.99 m. Finale Ligure had 235 with a mean score of 2,767.19 m.
+These waits are two events. Omitting Savona gives a mean station score of 898 m and 90% coverage of 60.0%.
+Omitting Finale Ligure gives 1,717 m and 59.9%. Omitting both gives 292 m and 62.5%.
+
+* The IC phone run group had 374 station misses. Of these, 306 had a reference speed below 1 m/s.
+  In the Savona run with 180 s initial cooldown, a phone fix arrived near 17:02 UTC.
+  Platform mass fell from 88.5% to less than 0.1% over 135 s. The phone still measured a stationary train.
+  Test a distribution of remaining wait times that includes extended holds from the first observation.
+* Of 190 misses in the IC phone wait group, 167 were ahead in the local direction of travel.
+  For independent IC badge observations, 104 of 126 were ahead. These observations cluster at a few calls.
+  Test a persistent carriage offset separately from uncertainty about departure.
+* Only four of 605 IC phone station misses lay more than 100 m and three receiver standard deviations from every retained timetable curve.
+  A nearby curve establishes geometric compatibility. Several tracks can still fit.
+
+For the diagnostic, project each forecast point and the reference onto the tangent at the displayed position and its perpendicular.
+Integrate the receiver noise into each one-dimensional rank.
+Among radial misses, count ranks below 5% as behind and above 95% as ahead. Count either tail on the perpendicular as side.
+A curved track can give both types of miss. The `far` count uses distance to the timetable curves.
+The last two columns of the diagnostic report count phone speeds below 1 m/s and at least 5 m/s among misses.
+The replay keeps all of these reference measurements separate from the estimator.
+
 ### Reproduce the comparison
 
 Follow the [timing replay instructions](assist-timing.md#reproduce-the-test).
@@ -178,6 +235,9 @@ Use the five `--budget` runs and the `as-due` row for the second table.
 For the third table use `0fc33cc` or later. Add `--policy` to each `--budget` run.
 Supply all five output files to `report` for each journey.
 Use `ede0051` for the first schedule experiment that allowed station priority to advance GPS.
+Generate fresh outputs for the signed diagnostics. Pass the five policy outputs to
+`python3 tests/assist_timing.py diagnose FILE...`. Use `--arm arr-90` with a single live timing replay.
+Each diagnostic uses the selected arm's completion flag. The comparison tables use the common completion flag across arms.
 
 ## Read the decisions
 
