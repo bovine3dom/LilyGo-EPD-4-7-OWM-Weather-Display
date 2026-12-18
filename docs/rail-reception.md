@@ -179,3 +179,104 @@ A single pair reduced the mean score by 37% relative to the new position-only co
 The full burst had the lowest mean score. Its 90% disk covered 16 of 22 references.
 All 22 bursts also had a phone fix in the original recording. The experiment withheld those fixes.
 Use another journey to evaluate real searches in poor reception, network locations and walking intervals.
+
+## Automatic matching during a transfer
+
+An automatic guess can be wrong. The [mobility factor](../tools/ridebook/position_factor.hpp)
+compares two explanations of the observed distance to mapped rail. A train stays close to the track.
+A person on a platform can also stand close to it. A large observation error reduces the contrast.
+Speed contributes a separate term. The motion model gives a walking pace more support in the second case.
+Each new measurement advances the transition clock. The six-second correlation scale reduces repeated evidence.
+
+Within the rail share, the [local graph](../firmware/atlas_pro/src/card_network.h) can support an unlisted train.
+The nearest physical rail supplies the lateral measurement. The last marker supplies zero measurements.
+All resident tracks can compete for the six slots. The search uses the cost of the weakest retained proposal
+to skip geometry that cannot enter the beam. A new measurement can change the set of six.
+A manual selection associates all rail mass with that train, including a possible diversion.
+**Between trains** assigns all mass to the area and pauses matching.
+
+The [map](../firmware/atlas_pro/src/rail_display.h) retains the area as a separate path.
+The marker uses the conditional median of the leading mode. The area rings show its conditional 68% and 95% limits.
+The evidence page and [recording](offline-flight.md#score-the-position-distribution) retain the weights of both modes.
+A code pair can condition the area before the service search finishes. Each rail reconstruction has its own cursor.
+Reopening a timetable keeps the area cursor in place.
+
+### Withhold badge positions
+
+Use one SD segment and an interval in UTC. The end time is exclusive.
+
+```sh
+python3 tests/check_europe_badge.py "$EDITION" --cache "$CACHE" \
+  --mobility "$RID" "$START" "$END"
+```
+
+The [host replay](../tests/mobility_replay.h) supplies the first 90 seconds of each 180-second block.
+It withholds all observations in the second half. It uses only local GPS from the input half.
+It scores the same later receiver observations in automatic and **Between trains** modes.
+The receiver variance enters both the energy score and the coverage calculation.
+The age is the time since the last supplied fix. Coverage columns give 50%, 80%, 90% and 95% disks.
+
+**18 December 2026 development walk.** The badge recorded 5,661 local fixes in 5,763 seconds.
+The single gap contained 102 missing seconds. Sidecar 1.13 recorded requests only.
+All six requests in its file preceded the walk. The phone supplied zero independent walking references.
+Adjacent badge observations can share errors. Use a separate walk for validation.
+
+The previous automatic matcher returned 75 partial forecasts and missed 82 targets.
+The revised matcher supplied all 157 forecasts. All 75 paired targets remained partial.
+A partial forecast retains the resident trains and the area. Other services can exist outside memory.
+
+| Age (s) | Paired partial | Score (m), before → after | Coverage before (%) | Coverage after (%) |
+|---|---:|---|---|---|
+| 5 | 15 | 370.43 → 5.34 | 0 / 0 / 0 / 0 | 100 / 100 / 100 / 100 |
+| 15 | 15 | 380.85 → 8.56 | 0 / 0 / 0 / 0 | 86.7 / 100 / 100 / 100 |
+| 30 | 15 | 395.66 → 14.30 | 0 / 0 / 0 / 6.7 | 80 / 100 / 100 / 100 |
+| 60 | 15 | 421.60 → 29.62 | 0 / 6.7 / 26.7 / 26.7 | 80 / 93.3 / 100 / 100 |
+| 90 | 15 | 436.79 → 47.64 | 6.7 / 26.7 / 26.7 / 26.7 | 66.7 / 93.3 / 93.3 / 100 |
+| All | 75 | 401.07 → 21.09 | 1.3 / 6.7 / 10.7 / 12 | 82.7 / 97.3 / 98.7 / 100 |
+
+| Age (s) | New complete | Score (m) | Coverage (%) |
+|---|---:|---:|---|
+| 5 | 17 | 4.48 | 100 / 100 / 100 / 100 |
+| 15 | 17 | 8.70 | 82.4 / 88.2 / 94.1 / 100 |
+| 30 | 16 | 17.27 | 62.5 / 75 / 93.8 / 93.8 |
+| 60 | 16 | 35.25 | 56.3 / 75 / 75 / 81.3 |
+| 90 | 16 | 56.37 | 56.3 / 75 / 81.3 / 87.5 |
+| All | 82 | 23.98 | 72.0 / 82.9 / 89.0 / 92.7 |
+
+Across all 157 targets, automatic mode scored 22.60 m with coverage 77.1 / 89.8 / 93.6 / 96.2.
+**Between trains** supplied 157 complete forecasts in each version.
+Its score changed from 49.49 to 22.56 m. Coverage changed from 100 at all four levels to 73.9 / 89.8 / 93.0 / 96.2.
+The short forecasts remain too wide. At 60 and 90 seconds, the complete automatic forecasts cover too few observations.
+
+One indoor gap gave a separate check of the network provider. The next local fix came 126 s after the previous fix.
+A simulation with the last badge fix scored 57.98 m. With the current network report it scored 60.58 m.
+With both cached and current network reports it scored 62.87 m. All three 50% disks contained the observation.
+Keep the provider settings fixed until more trials are available.
+
+### Hide the timetable
+
+This test isolates the effect of early track admission. Both runs included the same area model before the final walking adjustment.
+Start each trial with one phone observation of position, speed and direction. Keep the timetable closed.
+Advance the SD graph every 5 s. Withhold all later observations. Score the first eligible reference at 150 to 180 s.
+Include the reference uncertainty. Count a pair as partial if either search had a partial result.
+All trials supplied a position distribution. A distribution can consist entirely of the area.
+
+| Ride and reference | Pairs | Mean score (m), before → after | Coverage before (%) | Coverage after (%) |
+|---|---:|---|---|---|
+| Sleeper, phone, complete | 183 | 455.58 → 333.94 | 70.5 / 80.3 / 81.4 / 84.7 | 74.3 / 85.8 / 86.3 / 88.0 |
+| Sleeper, phone, partial | 129 | 693.18 → 553.16 | 47.3 / 64.3 / 69.8 / 74.4 | 50.4 / 68.2 / 74.4 / 79.1 |
+| Waterloo leg, phone, complete | 3 | 353.91 → 353.94 | 33.3 / 33.3 / 33.3 / 33.3 | 33.3 / 33.3 / 33.3 / 33.3 |
+| Waterloo leg, phone, partial | 17 | 759.93 → 759.93 | 47.1 / 52.9 / 64.7 / 64.7 | 47.1 / 52.9 / 64.7 / 64.7 |
+| IC 641, phone, complete | 93 | 810.71 → 810.71 | 15.1 / 29.0 / 38.7 / 44.1 | 15.1 / 29.0 / 38.7 / 44.1 |
+| IC 641, phone, partial | 87 | 861.90 → 860.78 | 24.1 / 40.2 / 54.0 / 63.2 | 24.1 / 40.2 / 54.0 / 63.2 |
+| IC 641, badge, complete | 4 | 546.63 → 546.63 | 50 / 50 / 75 / 75 | 50 / 50 / 75 / 75 |
+| IC 641, badge, partial | 28 | 1025.31 → 1021.90 | 21.4 / 25 / 32.1 / 35.7 | 21.4 / 25 / 32.1 / 35.7 |
+
+On the development sleeper, the railway was absent from 22 of 312 forecasts before the change.
+All 312 forecasts now include a railway. The mean score fell from 553.82 to 424.58 m.
+More tracks competed for the six slots. Partial searches increased from 102 to 129.
+
+On the separate IC 641 ride, both versions retained a railway at all starts.
+The phone score changed from 835.45 to 834.91 m. The 90% disk covered only 46.1% of the 180 references.
+The badge score changed from 965.47 to 962.49 m. Coverage at 90% was 37.5% for 32 references.
+Trials overlap within each ride. The long forecasts for an unlisted train still give too much confidence.
