@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "card_passage.h"
+#include "card_times.h"
 #include "card_motion.h"
 #include "card_boarding.h"
 #include "trip_screens.h"
@@ -11,6 +11,7 @@ namespace badge::card {
 // Work only on measured, coalesced receiver epochs. The panel and the picker use the last
 // complete result, including during GPS gaps. A prediction never becomes a station visit.
 class CardJourney {
+    friend class CallSheet;
     static constexpr unsigned Slots=80;
     sd::ReceiverEpoch pending[Slots];unsigned head=0,count=0;
     sd::StationRide ride;
@@ -89,6 +90,11 @@ class CardJourney {
             auto name=*station.name?station.name:page.n?choice.here.name:"Station stop";
             std::snprintf(stops.names[at],sizeof(stops.names[at]),"%.39s",name);
             stops.visits[at]={0,0,0,event.event==sd::Event::Arrival,false};
+            observed[at]={};
+            if(page.n && page.status==sd::Status::Ok && (manual || page.total==1)){
+                auto& o=observed[at];o.key=choice.key();o.seq=choice.match.at.seq;
+                if(stops.visits[at].arrival_seen)o.times.arrival=event.utc;
+            }
             stretch=event.utc;beforeStretch=0;
         }
         if(!stops.n || stops.excess)return;
@@ -98,7 +104,13 @@ class CardJourney {
             if(stretch!=first){
                 stretch=first;beforeStretch=visit.observed_ms();visit.arrival_seen=false;
             }
-        }else if(changed && departure){last=event.utc;visit.departure_seen=true;}
+        }else if(changed && departure){last=event.utc;visit.departure_seen=true;
+            auto& o=observed[stops.n-1];
+            if(page.n && page.status==sd::Status::Ok && (manual || page.total==1) && (o.key.run<0 ||
+               (ridebook::sameRun(o.key,choice.key()) && o.seq==choice.match.at.seq))){
+                o.key=choice.key();o.seq=choice.match.at.seq;o.times.departure=last;
+            }
+        }
         else return;
         if(last>=stretch)visit.last_ms=beforeStretch+1000*(last-stretch);
     }
@@ -129,6 +141,15 @@ class CardJourney {
     }
 public:
     CardPassage passage;
+    ProjectedCalls times;
+    struct ObservedCall {ridebook::RunKey key;unsigned seq=0;ridebook::CallTimes times;};
+    ObservedCall observed[MeasuredStops::Slots];
+    ridebook::CallTimes measured(ridebook::RunKey key,unsigned seq)const{
+        for(unsigned j=stops.n;j>0;--j){auto& o=observed[j-1];
+            if(o.seq==seq && ridebook::sameRun(o.key,key))return o.times;}
+        return {};
+    }
+    bool hasCalls()const{return page.n && page.status==sd::Status::Ok && choice.run.count>=2;}
     ridebook::RailRadio radio;
     MeasuredStops stops;
     TrainPage page;
@@ -183,6 +204,7 @@ public:
         if(id && strcmp(id,edition)){
             // Run ordinals belong to one file. Keep measured stops and look them up again.
             attempted=0;courseOnly=false;moving.reset();
+            for(auto& o:observed)o={};
             memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
             if(manual)staging.table=UINT32_MAX;
             else{choice={};more=ride.size()!=0;}
@@ -298,7 +320,7 @@ public:
     void footer(char (&out)[66],const WorldZones& zones,uint32_t now){
         if(manual && page.status!=sd::Status::Ok && !passage.ready()){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
-        char lead[30]={},clock[16]={},delta[26]={};bool utc;
+        char lead[30]={},clock[24]={},delta[26]={};
         if(!manual && page.total>1)std::snprintf(lead,sizeof(lead),"%u possible: ",page.total);
         const auto& t=choice;
         if(passage.diverted()){
@@ -307,19 +329,36 @@ public:
             std::snprintf(out,sizeof(out),"%.18s > %.39s",t.label,t.to.name);
             return;
         }
-        auto f=passage.forecast(now);
-        auto next=f.ok?passage.stop(f.next):nullptr;
-        const auto& to=next?*next:t.next.utc?t.next:t.here;
-        auto sec=local(to,zones,utc);
-        std::snprintf(clock,sizeof(clock),"%s%02u:%02u%s",to.approximate?"~":"",sec/3600,sec/60%60,utc?" UTC":"");
-        // Standing on a platform at 08:58 says nothing about a train's delay at 09:00.
-        if(next)mapDelay(delta,f.delay,"~");
-        else if(!t.presence)mapDelay(delta,t.match.at.delta,"");
+        times.update(passage,now);
+        auto next=passage.stop(times.next);
+        auto to=next?*next:t.next.utc?t.next:t.here;
+        unsigned seq=times.first+times.next;
+        int64_t arr=to.utc,dep=t.nextDeparture;
+        ridebook::CallTimes actual{},est{};
+        if(next){
+            dep=seq+1<t.run.count?passage.call(times.next).departure:0;
+            if(!seq)arr=0;
+            actual=measured(t.key(),seq);est=times.at(seq);
+        }
+        auto time=[&](int64_t plan,uint32_t predicted,uint32_t seen){
+            if(!plan)return;
+            to.utc=seen?seen:predicted?predicted:plan;
+            bool utc;auto sec=local(to,zones,utc);
+            auto n=strlen(clock);
+            std::snprintf(clock+n,sizeof(clock)-n,"%s%s%02u:%02u%s",n?" / ":"",!seen && (predicted || to.approximate)?"~":"",
+                          sec/3600,sec/60%60,utc?"Z":"");
+        };
+        time(arr,est.arrival,actual.arrival);time(dep,est.departure,actual.departure);
+        bool leaving=dep && (times.platform || !arr);
+        int64_t plan=leaving?dep:arr;
+        auto seen=leaving?actual.departure:actual.arrival,eta=leaving?est.departure:est.arrival;
+        if(plan && (seen || eta))mapDelay(delta,int((seen?seen:eta)-plan),seen?"":"~");
+        else if(!next && !t.presence)mapDelay(delta,t.match.at.delta,"");
         const char* type=t.usual()?"Usual ":"";
         int room=63-int(strlen(lead)+strlen(type)+strlen(clock)+strlen(delta))-7;
-        int label=std::min({18,int(strlen(t.label)),room/2});
+        room=std::max(room,0);int label=std::min({18,int(strlen(t.label)),room/2});
         char line[160];
-        std::snprintf(line,sizeof(line),"%s%s%.*s %s %.*s  %s  %s",lead,type,label,t.label,t.next.utc?">":"@",
+        std::snprintf(line,sizeof(line),"%s%s%.*s %s %.*s  %s  %s",lead,type,label,t.label,times.platform || !t.next.utc?"@":">",
                       room-label,to.name,clock,delta);
         std::snprintf(out,sizeof(out),"%.63s",line);
     }

@@ -21,7 +21,8 @@ struct HitPage {
         case Tap::Row: return menuRow(t.i);
         case Tap::Train:return trainRow(t.i);
         case Tap::Density:return DensityButton;case Tap::Paths:return PathList;
-        case Tap::Find:case Tap::Any:return Find;
+        case Tap::CallPage:return callButton(t.i);
+        case Tap::Calls:case Tap::Find:case Tap::Any:return Find;
         case Tap::Key:return keyRect(view,t.i);
         case Tap::Result:return resultRow(view,t.i);
         case Tap::Relation:return relationRect(t.i);

@@ -11,8 +11,8 @@ Update this table with each change. Record the test and the installed build sepa
 | --- | --- | --- |
 | Change trains, keep the journey | Europe train picker | Installed |
 | Reset without saving | **Reset only** replaces **Cancel**. Use Back or tap S3 to cancel. | Host touch, bounds and journal tests passed. |
-| Station calls in Trip details | Sketch: every public call, scheduled and estimated events, progress and past calls | Check a loop, a long dwell and a zone change. |
-| Next arrival and departure in the footer | Planned: share the call times with Trip details. | Check the terminal and a long name. |
+| Station calls in Trip details | **Trip details → Calls** lists each passenger call. Use Earlier, Now and Later. Estimates cover the active route window. | Host: 53 calls, platform times, Paris and London. Check loops and progress ranges. |
+| Next arrival and departure in the footer | Shares projected events with Calls. At the platform, the delay refers to departure. | Host: measured arrival, estimated departure, terminus and long name. |
 | Endurance header | Snapshot and next display times, Endurance only | Host midnight and label checks passed. Check BOOT on glass. |
 | Endurance times on the map | Hollow diamonds and times on a single supported route. | Host tests for separated positions and a dwell passed. Check a real trip. |
 | SD history beyond eight rides | Eight summaries in flash. SD recorder sessions contain the raw observations. | Save nine journeys and reopen the first. |

@@ -5,7 +5,7 @@
 #include "../firmware/atlas_pro/src/rail_ribbon.h"
 #include "../firmware/atlas_pro/src/flight_forecast.h"
 #include "../firmware/atlas_pro/src/position_evidence.h"
-#include "../firmware/atlas_pro/src/card_journey.h"
+#include "../firmware/atlas_pro/src/card_calls.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../firmware/atlas_pro/src/phone_fusion.h"
 #include "../firmware/atlas_pro/src/phone_assist.h"
@@ -432,6 +432,12 @@ static void keyboard(){
     auto m=mounts;
     assert(cardPosition(e,law,600000) && e.scheduleOnly && e.visible() && e.train.point.speed>0);
     assert(!hasFix && !cardRide->visits() && !cardRide->stops.n && mounts==m);
+    CallSheet sheet;
+    sdTerrain.beginFrame();assert(sheet.load(*cardRide,sdTerrain.rideFiles(),600000,0));sdTerrain.finish(relief);
+    assert(sheet.count()==2 && sheet.buttons()==2);
+    m=mounts;
+    sheet.paint(ink,*cardRide,zones,600000);preview::save(fb.data(),output,"calls-london");
+    assert(mounts==m && cardRide->times.at(1).arrival && !cardRide->times.at(1).departure);
     assert(cardRide->select(1,600000) && !timedPath());
     assert(!cardRide->manual && !cardRide->hasWork() && !cardRide->stops.n && !hasFix);
     cardRide.reset();hasFix=true;sdOnly=cardPicker=false;
@@ -503,6 +509,29 @@ static void replayRide(const std::string& assets){
                 for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
                 drawEvidence(ink,evidence,trip,timetable,now,0,true,0,parser.used,parser.view);
                 preview::save(fb.data(),output,sec?"evidence-running":"evidence-parallel");
+            }
+            if(sec==360){
+                CallSheet sheet;
+                auto load=[&](int direction){
+                    sdTerrain.beginFrame();assert(sheet.load(j,sdTerrain.rideFiles(),now,direction));sdTerrain.finish(relief);
+                };
+                load(0);assert(sheet.count()>7 && sheet.offset()>0);
+                assert(hit(View::Trip,345,50,0,j.hasCalls()).tap==Tap::Calls);
+                assert(hit(View::Calls,266,898,0,sheet.buttons()).tap==Tap::CallPage);
+                std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
+                const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
+                for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
+                auto m=mounts;
+                sheet.paint(ink,j,zones,now);preview::save(fb.data(),output,"station-calls");
+                char line[66];j.footer(line,zones,now);assert(strstr(line," / ") && strlen(line)<=63);
+                assert(mounts==m);
+                auto k=j.times.first+j.times.next;
+                auto pair=j.times.at(k);assert(pair.arrival && pair.departure>=pair.arrival);
+                assert(pair.departure>=j.passage.call(j.times.next).departure);
+                while(sheet.buttons()&1)load(-1);
+                assert(!sheet.offset());
+                while(sheet.buttons()&4)load(1);
+                assert(sheet.offset()+7==sheet.count());
             }
             if(sec==112)last=e.pose.p;
             if(sec==132)coast=field::norm(e.pose.p-last);
@@ -638,7 +667,11 @@ static void exercise(){
     for(int s=-1;s<=8;++s)send(4329620,540659,stamp(20,30,15)+s,s<0?8:0,false);
     assert(cardRide->visits()==2 && cardRide->page.total==1 && !strcmp(cardRide->choice.label,"5772"));
     assert(cardRide->choice.next.utc==stamp(5,55,16) && cardRide->stops.n==2);
-    char desc[66];cardRide->footer(desc,zones,uint32_t(stamp(20,30,15)+8-departure+180)*1000);assert(strstr(desc,"06:55"));
+    char desc[66];cardRide->footer(desc,zones,uint32_t(stamp(20,30,15)+8-departure+180)*1000);
+    // The local timetable remains 06:55. At an observed stop the footer
+    // now shows that platform's release rather than tomorrow's arrival.
+    auto& next=cardRide->choice.next;char shown[6];GpsClock{true}.format(shown,next.utc,zones.offset(zones.locate(next.lat*1e-5,next.lon*1e-5),next.utc));
+    assert(!strcmp(shown,"06:55") && strstr(desc,"5772 @ Marseille Blancarde  21:30 / ~21:32"));
     printf("Flash -> SD with zero SD starts at origin: %s\n",desc);
     cardRide->reset();assert(cardRide->buffering() && !cardRide->visits());
 }

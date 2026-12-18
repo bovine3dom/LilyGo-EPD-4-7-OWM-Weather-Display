@@ -63,7 +63,7 @@
 #endif
 #include "card_terrain.h"
 #include "card_power.h"
-#include "card_journey.h"
+#include "card_calls.h"
 #include "card_network.h"
 #include "trial_map.h"
 #include "trial_schedule.h"
@@ -669,6 +669,14 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     Serial.printf("POWER resumed cause=%d err=%d gap_ms=%llu\n",int(cause),int(err),(unsigned long long)gap);powerReport();
 }
 void selectView(View next){nav.enter(next);changedView();}
+eur::CallSheet calls;
+void openCalls(uint32_t now,int move=0){
+    if(!europeanTimes())return;
+    ui.load(true);
+    sdTerrain.beginFrame();bool ok=calls.load(*cardRide,sdTerrain.rideFiles(),now,move);sdTerrain.finish(relief);
+    Serial.printf("CALLS ok=%u start=%u count=%u\n",ok,calls.offset(),calls.count());
+    selectView(View::Calls);
+}
 struct DemoHistory {
     uint16_t lengths[ridebook::SavedSlots]{};uint8_t rows[ridebook::SavedSlots][ridebook::MaxRecord];
     int read(unsigned slot,uint8_t* b,size_t cap){if(slot>=ridebook::SavedSlots || cap<lengths[slot])return -1;memcpy(b,rows[slot],lengths[slot]);return lengths[slot];}
@@ -910,6 +918,11 @@ bool touchInput(uint32_t now){
         if(setting && gpsClock.known && view!=View::SetClock)rtc::pending=true;
         if(!replay.active())rtc::update(now);return true;
     }
+    if(view==View::Calls){
+        if(a.target.tap==badge::Tap::CallPage)openCalls(now,int(a.target.i)-1);
+        else selectView(View::Trip);
+        return true;
+    }
     if(a.kind==badge::UiAction::S3){
         if(view==View::Trains && a.duration<badge::Navigation::Hold){nav.sheet=a.target.i;changedView();}
         else if(view==View::Trains && a.target.tap==badge::Tap::Train)pickDisplayed(a.target.i,now);
@@ -925,6 +938,7 @@ bool touchInput(uint32_t now){
         case Tap::Density:apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Paths:++nav.sheet;changedView();break;
         case Tap::Follow:detached=manualDirty=false;redraw=true;Serial.println("MAP follow");break;
+        case Tap::Calls:openCalls(now);break;
         case Tap::Picker:openTrainPicker(now);break;
         case Tap::Menu:
             if(view==View::Phone || view==View::BatteryTest || (view==View::Sources && !splash))selectView(View::Settings);
@@ -985,6 +999,8 @@ void input(uint32_t now){
 #endif
     switch(command){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
+        case 'r':if(!testOwns)selectView(View::Trip);break;
+        case 'W':if(!testOwns && replay.active())openCalls(now);break;
         case 'u':if(!testOwns)selectView(View::Evidence);break;
         case 'U':if(!testOwns){toggleDensity();selectView(nav.lastMap);}break;
         case 'o':selectView(view==View::Overview?View::Rail:View::Overview);break;
@@ -1365,6 +1381,8 @@ badge::HitPage hitPage(){
     badge::HitPage p;p.view=splash?View::Sources:view;p.focus=nav.focus;p.sheet=nav.sheet;p.edition=pickerEdition;
     p.allowSearch=!replay.active() && (sdOnly || !cardPicker);
     if(badge::searchView(view))p.rows=stationSearch.count(view);
+    if(view==View::Trip)p.rows=europeanTimes() && cardRide->hasCalls();
+    if(view==View::Calls)p.rows=calls.buttons();
     if(view==View::Phone)p.rows=assist::panel.edition;
     if(view==View::Evidence)p.rows=evidence.density.n;
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
@@ -1405,9 +1423,10 @@ void show(uint32_t now){
     if(!badge::mapView(view)){
         if(view==View::Trains && !cardPicker && !ui.occupied() && picker.due(trip,sightings,now)){
             ui.load(false);scanTrains(now,nav.sheet);redraw=true;}
-        if(!redraw && ((view!=View::Trip && view!=View::Evidence) || now-tripDrawAt<1000))return;
+        if(!redraw && ((view!=View::Trip && view!=View::Calls && view!=View::Evidence) || now-tripDrawAt<1000))return;
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(badge::searchView(view))stationSearch.paint(ink,view,nav.sheet);
+        else if(view==View::Calls && cardRide)calls.paint(ink,*cardRide,zones,now);
         else if(view==View::Phone)assist::panel.paint(ink);
         else if(badge::menuView(view))badge::drawMenu(ink,nav.focus,light.level,replay.active());
         else if(view==View::Trains && cardPicker)drawCardPicker(ink);
@@ -1433,7 +1452,7 @@ void show(uint32_t now){
             else{badge::Store store(false);ridebook::readHistory(store,nav.sheet,ride);}badge::drawSaved(ink,ride,timetable);}
         else if(europeanTimes()){
             char line[66];cardRide->footer(line,zones,now);
-            badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet,line,cardRide->choice.label,cardRide->manual,&cardRide->stops);
+            badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet,line,cardRide->choice.label,cardRide->manual,&cardRide->stops,cardRide->hasCalls());
         }else badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet);
         if(redraw || memcmp(frame,base,field::Plane)){
             present(now);memcpy(base,frame,field::Plane);

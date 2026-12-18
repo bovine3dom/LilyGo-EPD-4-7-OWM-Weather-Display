@@ -196,8 +196,9 @@ template<class C,class Get> void dwellList(C& c,const ridebook::Timetable& tt,un
     if(partial)c.text(32,818,16,"+  observed part of a stop");
 }
 template<class C> void drawTrip(C& c,const ridebook::RideSession& trip,const ridebook::Timetable& tt,
-                                uint32_t now,Notice notice,unsigned sheet=0,const char* cardLine=nullptr,const char* cardTrain=nullptr,bool cardManual=false,const MeasuredStops* stops=nullptr){
+                                uint32_t now,Notice notice,unsigned sheet=0,const char* cardLine=nullptr,const char* cardTrain=nullptr,bool cardManual=false,const MeasuredStops* stops=nullptr,bool calls=false){
     const auto& m=trip.meter;header(c,"Trip details");
+    if(calls){outline(c,Find);c.text(338,50,24,"Calls",426);}
     bool typical=trip.reference().run>=0?tt.plan(trip.reference()).typical:tt.typical(trip.lastUtc);
     c.text(32,122,16,cardLine?(cardManual?"SELECTED TRAIN":"MEASURED STOPS"):typical?"USUAL PATTERN":trip.selected.run>=0?"SELECTED TRAIN":trip.service.run>=0 && !trip.service.confirmed?"LIKELY TRAIN":"TRAIN");char line[76]={},live[60]={},leg[66]={},matches[36];
     const char* name="";const char* detail=line;

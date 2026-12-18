@@ -2,7 +2,7 @@
 #pragma once
 #include <cstdint>
 namespace badge {
-enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance,Board,Alight,Departures,SetClock,Evidence,Settings,Phone};
+enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance,Board,Alight,Departures,SetClock,Evidence,Settings,Phone,Calls};
 enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Evidence,Settings,Power,Dim,Bright,Phone,Clock,Replay,BatteryTest,Sources,Count};
 enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff,ToggleReplay,ToggleDensity};
 enum class Notice {None,Saved,Empty,Failed};

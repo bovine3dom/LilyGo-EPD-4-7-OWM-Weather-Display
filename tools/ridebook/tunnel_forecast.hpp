@@ -42,10 +42,13 @@ inline bool onRun(const RunPlan& q,const TunnelAnchor& a){
     int dir=last>first?1:-1;
     return (!a.fix.dir || a.fix.dir==dir) && dir*(a.fix.chain-first)>=-85 && dir*(a.fix.chain-last)<=85;
 }
+// UTC events traversed by one sample from the motion distribution. Zero
+// means the event precedes the anchor or falls outside the route window.
+struct CallTimes {uint32_t arrival=0,departure=0;};
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
                               int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false,MeetHold meet={},
-                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={},SpeedMemory memory={}){
+                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={},SpeedMemory memory={},CallTimes* events=nullptr){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -62,6 +65,9 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         if(!onRun(q,a))return out;
         s=q.stop(0).chain+dir*std::clamp(dir*(s-q.stop(0).chain),0.f,dir*(q.stop(end).chain-q.stop(0).chain));
     }
+    // For a call sheet, continue the same path to the end of the window.
+    // Keep the rate, delays and observation age from the original query.
+    if(events)t=INFINITY;
     int i=start;bool platform=waiting;
     for(unsigned j=0;start<0 && j<q.n;++j){
         if(a.mps<1 && !(q.flags(j)&2) && (a.station==q.stop(j).id || (!a.station && fabsf(s-q.stop(j).chain)<=65))){
@@ -112,6 +118,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                 remaining+=meet.extra(i,float(origin-q.dep(i))+used+remaining);
             if(t<used+remaining){arrival(i+1,used+remaining+q.profile(i,rate).duration);return out;}
             used+=remaining;platform=false;
+            if(events)events[i].departure=uint32_t(origin+lroundf(used));
         }
         float span=dir*(q.stop(i+1).chain-q.stop(i).chain),distance=dir*(q.stop(i+1).chain-s);
         auto runtime=q.arr(i+1)-q.dep(i);
@@ -177,6 +184,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             arrival(i+1,used+dur,leg.finish);return out;
         }
         through=leg.finish;used+=dur;s=q.stop(i+1).chain;platform=!(q.flags(i+1)&2);
+        if(events && platform)events[i+1].arrival=uint32_t(origin+lroundf(used));
     }
     return {};
 }

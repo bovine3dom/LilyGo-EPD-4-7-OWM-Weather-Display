@@ -354,6 +354,19 @@ public:
     bool diverted()const{return localProbability()>.5f;}
     bool incomplete()const{return omitted || (count==2 && bool(paths[0].anchor.fix.utc)!=bool(paths[1].anchor.fix.utc));}
     const CardTrain& leader()const{return service(preferred()).train;}
+    unsigned firstCall()const{return service(preferred()).first;}
+    const ridebook::DatedCall& call(unsigned i)const{return service(preferred()).calls[i];}
+    template<class Next> void events(uint32_t now,Next next){
+        if(!ready() || diverted())return;
+        unsigned active=preferred();
+        for(unsigned i=0;i<count;++i){
+            if(i!=active && (distinct || service(i).first!=service(active).first ||
+                paths[i].tt.stations!=paths[active].tt.stations))continue;
+            auto& b=paths[i];
+            float w=distinct?1.f:i?1-primaryWeight():primaryWeight();
+            if(w>0)b.fusion.events(b.tt,b.trip,b.anchor,now,[&](float mass){return next(mass*w);});
+        }
+    }
     unsigned revision()const{
         unsigned r=version;
         for(unsigned i=0;i<count;++i)r=31*r+paths[i].trip.revision;
@@ -435,7 +448,7 @@ private:
             do{
                 if(!s.first || t.match.at.seq-s.first>=Legs)return 0;
                 --s.first;uint32_t station;
-                if(!search.readCall(t,int(s.first)-t.match.at.seq,stops[0],calls[0],station))return 0;
+                if(!search.readCall(t,int(s.first)-t.match.at.seq,stops[0],calls[0],station) || !stops[0].mapped())return 0;
             }while(calls[0].flags&2);
         }
         MapBytes f;auto& layer=files.refs->curves[source];
@@ -447,7 +460,7 @@ private:
         unsigned used=0,branches=1,length=0;
         for(unsigned i=0;i<=Legs && s.first+i<t.run.count;++i){
             uint32_t station;
-            if(!search.readCall(t,int(s.first+i)-t.match.at.seq,stops[i],calls[i],station))break;
+            if(!search.readCall(t,int(s.first+i)-t.match.at.seq,stops[i],calls[i],station) || !stops[i].mapped())break;
             auto xy=RailChart::point(stops[i].lon,stops[i].lat);
             ridebook::Anchor at{station,0,xy.x,xy.y};
             if(i){

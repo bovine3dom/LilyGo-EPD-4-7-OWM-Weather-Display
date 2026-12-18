@@ -23,7 +23,7 @@ struct StopName {
     bool mapped()const{return lat || lon;}
 };
 struct CardTrain {
-    sd::Match match{};sd::Run run{};int64_t departure=0;
+    sd::Match match{};sd::Run run{};int64_t departure=0,nextDeparture=0;
     StopName from,to,here,next;
     char label[32]{};
     bool approximate=false,presence=false,moving=false;
@@ -139,6 +139,7 @@ private:
             if((c.flags&15)==5)continue;
             out.approximate=c.flags&16;
             out.departure=departure;
+            if(j+1<run.count)out.nextDeparture=zero+c.dep;
             return stop(c,zero+c.arr,out.next);
         }
         return true;
@@ -203,7 +204,7 @@ public:
         sd::Call c;
         if(t.source>=tables || i>=t.run.count || !select(t.source) || !card.call(*this,t.run,i,c))return false;
         int64_t zero=card.dayZero(t.match.at.key.day);
-        if(zero+c.arr<=0 || zero+c.dep>UINT32_MAX || c.arr>c.dep || !stop(c,zero+c.arr,name) || !name.mapped())return false;
+        if(zero+c.arr<=0 || zero+c.dep>UINT32_MAX || c.arr>c.dep || !stop(c,zero+c.arr,name))return false;
         uint8_t flags=(c.flags&15)==5?2:(c.flags&10)?4:0;
         station=c.site+1;
         row={uint32_t(name.utc),uint32_t(zero+c.dep),flags,name.name};

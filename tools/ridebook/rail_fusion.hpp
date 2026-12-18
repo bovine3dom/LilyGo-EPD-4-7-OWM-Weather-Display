@@ -362,7 +362,7 @@ class RailFusion {
         }
     };
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
-                               uint32_t now,bool alternate,float z,const Motion& move){
+                               uint32_t now,bool alternate,float z,const Motion& move,CallTimes* events=nullptr){
         MeetHold meet;
         if(m.meets)meet={m.meets->exposure,MotionLaw::percentile(z),0,m.meets->timing};
         if(!a.fix.utc){
@@ -377,7 +377,7 @@ class RailFusion {
                 float elapsed=(h.clock(now)-1000*q.dep(h.board))*.001f-h.lag;
                 rate-=h.lag/std::max(120.f,elapsed);h.lag=0;
             }
-            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate,false,false,meet);
+            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate,false,false,meet,-1,nullptr,NAN,{},{},events);
         }
         // The fix locates the train now. Only the additional uncertainty
         // from motion follows the conditional clock. Use the same quantile
@@ -394,19 +394,19 @@ class RailFusion {
         Forecast f;
         if(stop>=0){
             if(hold>0)lag=std::max(lag,float(a.fix.utc-q.dep(stop))+hold);
-            f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true,false,meet);
+            f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true,false,meet,-1,nullptr,NAN,{},{},events);
         }else if(waitHere && m.stay>=0){
             // The arrival time is uncertain. Draw the remaining dwell
             // and the clearance time on this same motion quantile.
             float p=std::max(.00001f,MotionLaw::percentile(z));
             float release=float(a.fix.utc-q.dep(m.departure.call))+(1-p)*m.stay-90*logf(p);
             if(hold>0)release=std::max(release,float(a.fix.utc-q.dep(m.departure.call))+hold);
-            f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true,false,meet);
+            f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true,false,meet,-1,nullptr,NAN,{},{},events);
         }else{
             bool open=m.traffic.slow>0 && !waitHere;
             auto phase=open?m.traffic.phase(z):TrafficPhase{};
             if(hold>phase.seconds)phase={hold,true};
-            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,plain?&m.alternative:&m.reference,plain?NAN:m.target,phase,move.memory);
+            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,plain?&m.alternative:&m.reference,plain?NAN:m.target,phase,move.memory,events);
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
@@ -522,6 +522,23 @@ public:
         auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law(other).median(),Motion(m,a,now+ms,noise));
         if(ride.displayTrain().run<0)p.next=-1;
         return p;
+    }
+    // Project the same conditional timing cells used by at(). The caller
+    // combines alternative physical routes for the same public service.
+    template<class Next> void events(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,
+                                     uint32_t now,Next next){
+        if(!at(tt,ride,live,now).point.ok || winner>=n)return;
+        auto a=measuredAnchor(tt,ride,live,now);auto& m=modes[winner];auto q=tt.plan(m.key);
+        PhasePosterior base;auto& state=conditional(ride,m,a,base);Motion move(m,a,now,noise);
+        for(unsigned alt=0;alt<2;++alt){
+            auto& law=state.law(alt);float w=state.probability(alt);
+            for(int i=0;w>0 && i<MotionLaw::Cells;++i){
+                float mass=w*law.mass(i);if(!(mass>0))continue;
+                auto row=next(mass);if(!row)return;
+                std::fill_n(row,q.n,CallTimes{});
+                trajectory(q,m,hint,a,now,alt,.5f*(MotionLaw::z(i)+MotionLaw::z(i+1)),move,row);
+            }
+        }
     }
     RailQuery query(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now){
         auto e=at(tt,ride,live,now);
