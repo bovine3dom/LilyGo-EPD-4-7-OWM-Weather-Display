@@ -11,6 +11,7 @@ class AssistLog:
         self.sent = set()
         self.retried_ms = set()
         self.replies = {}
+        self.checks = set()
         self.early = {}
         self.history = set()
         self.exposed = {}
@@ -25,7 +26,10 @@ class AssistLog:
                 # Keep an interrupted burst out of independent labels even
                 # if its final receipt is missing. Tighten this at the reply.
                 self.exposed[row['id']] = (t, t + 70_000_000_000)
-            if row.get('seed'):
+            if row.get('check'):
+                self.checks.add(row['id'])
+                self.counts['cache_checks'] += 1
+            elif row.get('seed'):
                 self.counts['orbit_requests'] += 1
             else:
                 self.counts['position_requests' if row['kind'] == 2 else 'clock_requests'] += 1
@@ -34,7 +38,13 @@ class AssistLog:
             if row['position']:
                 self.history.add((row['id'], row['utcMs']))
             self.counts['retried_positions' if row['position'] else 'retried_epochs'] += 1
+        elif kind == 'assistNetwork':
+            self.counts['network_cached' if row['cached'] else 'network_current'] += 1
+            if row['id'] in self.checks:
+                self.counts['check_network_reports'] += 1
         elif kind == 'assistHistory':
+            if row['id'] in self.checks:
+                self.counts['check_gps_reports'] += 1
             self.sent.add(row['fixNs'])
             self.history.add((row['id'], row['utcMs']))
             self.counts['historical_positions'] += 1
@@ -65,6 +75,8 @@ class AssistLog:
                 self.counts['positions'] += 1
                 self.counts['from_cache'] += bool(row.get('cached'))
             if 'startNs' in row:
+                if row['id'] in self.checks:
+                    self.counts['unexpected_check_starts'] += 1
                 self.counts['gps_starts'] += 1
                 self.counts['gps_ms'] += (row['endNs'] - row['startNs']) // 1000000
                 # Assist times the actual location request. Its raw listener
@@ -149,6 +161,9 @@ class AssistLog:
             if r.flags & 16:
                 accepted.add(ident)
         result = dict(delivered=len(delivered), positions_forwarded=len(accepted))
+        if self.checks:
+            result.update(checks_delivered=len(delivered & self.checks),
+                          check_gps_forwarded=sum(ident in self.checks for ident, _ in used))
         if self.history:
             result.update(history_delivered=len(history), history_forwarded=len(used))
         if signals:

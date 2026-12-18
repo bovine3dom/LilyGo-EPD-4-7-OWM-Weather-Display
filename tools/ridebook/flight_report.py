@@ -283,8 +283,28 @@ def energy_summary(rows):
     return out
 
 
+def assist_summary(decisions):
+    # Wait decisions are sampled. Both channels can be cooling down.
+    out = {}
+    for action, name in enumerate(('wait', 'check', 'gps')):
+        rows = [r for r in decisions if r.flags & 3 == action]
+        if not rows:
+            continue
+        out[name] = dict(n=len(rows), endurance=sum(bool(r.flags & 8) for r in rows),
+                         gps_blocked=sum(r.measured_chain_or_unused_m > 0 for r in rows),
+                         check_blocked=sum(r.prior_chain_m > 0 for r in rows),
+                         positive_gps_blocked=sum(r.x_m > 0 and r.measured_chain_or_unused_m > 0 for r in rows),
+                         positive_check_blocked=sum(r.y_m > 0 and r.prior_chain_m > 0 for r in rows),
+                         mean_gps_value_m=fmean(r.x_m for r in rows)/10,
+                         mean_check_value_m=fmean(r.y_m for r in rows)/10,
+                         peak_surprise=max(r.measured_dmps for r in rows)/1000,
+                         peak_call=max(r.scheduled_dmps for r in rows)/1000)
+    return out
+
+
 def report(data):
     kinds, boots = Counter(), set()
+    decisions = []
     gps = Counter(dict.fromkeys(('epochs', 'dated', 'doppler', 'aligned', 'without_projection', 'repeated_epochs'), 0))
     ages = [Errors() for _ in HORIZONS]
     radio, choices = Radio(), Choices()
@@ -304,6 +324,9 @@ def report(data):
         kinds[r.kind] += 1
         boot = r.boot
         boots.add(boot)
+        if r.kind == 29:
+            decisions.append(r)
+            continue
         if r.kind == 18:
             scores.append(r)
             continue
@@ -354,7 +377,7 @@ def report(data):
                 radio_updates=dict(accepted=accepted_rf, absolute_shift_m=stats([abs(x) for x in shifts]),
                                    back_over_25m=sum(x < -25 for x in shifts), max_back_m=max([0]+[-x for x in shifts])),
                 observed_zero_span_s=stats(radio.durations), station_events=dict(arrivals=arrivals, departures=departures),
-                live_energy=energy_summary(scores), choices=dict(choices.rank), prior_errors={k: v.result() for k, v in zip(HORIZONS, ages)},
+                assist=assist_summary(decisions), live_energy=energy_summary(scores), choices=dict(choices.rank), prior_errors={k: v.result() for k, v in zip(HORIZONS, ages)},
                 gap_returns=dict(prior_age_s=stats(horizons), without_marker=no_marker,
                                  marker_to_next_raw_fix_m=stats(distances), time_between_points_s=stats(separations)))
 
@@ -379,6 +402,9 @@ def display(out):
                   f"absolute speed error {error(e['abs_speed_mps'], 'm/s')}.")
     if not seen:
         print('No same-epoch timetable forecasts to score.')
+    for action, group in out['assist'].items():
+        print(f"Assist {action}: {group['n']} records. Positive value during cooldown: "
+              f"GPS {group['positive_gps_blocked']}, check {group['positive_check_blocked']}.")
     e = out['live_energy']
     if e['n']:
         print(f"Live 2D energy score: {e['mean_energy_m']:.1f} m over {e['n']} returns "

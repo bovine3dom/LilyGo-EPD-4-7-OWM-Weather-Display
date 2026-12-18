@@ -33,6 +33,19 @@ def rf(t, state, **kw):
 
 
 class FlightReport(unittest.TestCase):
+    def test_assist_decision_limits(self):
+        data = (row(29, 1000, x_m=250, y_m=-120, measured_chain_or_unused_m=5000, prior_chain_m=2000,
+                    measured_dmps=785, scheduled_dmps=500) +
+                row(29, 3000, flags=1, x_m=100, y_m=22, measured_chain_or_unused_m=3000, prior_chain_m=0) +
+                row(29, 6000, flags=2|4|8, x_m=-52, y_m=12, measured_chain_or_unused_m=0, prior_chain_m=600000))
+        out = report(data)['assist']
+        self.assertEqual(out['wait']['positive_gps_blocked'], 1)
+        self.assertEqual(out['wait']['positive_check_blocked'], 0)
+        self.assertEqual(out['wait']['peak_surprise'], .785)
+        self.assertEqual(out['check']['mean_check_value_m'], 2.2)
+        self.assertEqual(out['gps']['endurance'], 1)
+        self.assertEqual(out['gps']['positive_check_blocked'], 1)
+
     def test_rf_updates_use_the_same_tick_and_rail_axis(self):
         data = (rf(10000, 'lost fix', flags=4) +
                 rf(15000, 'zero', flags=20, measured_chain_or_unused_m=-130) +

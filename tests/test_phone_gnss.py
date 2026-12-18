@@ -141,6 +141,23 @@ class PhoneForecast(unittest.TestCase):
             self.assertEqual(counts[key], 1)
         self.assertNotIn('orbit_extensions', counts)
 
+    def test_cache_check_is_separate_from_gps_and_clock(self):
+        link = AssistLog()
+        link.observe(dict(type='assistRequest', id=9, kind=1, bootNs=1))
+        link.observe(dict(type='assistRequest', id=10, kind=1, check=True, bootNs=2))
+        link.observe(dict(type='assistNetwork', id=10, bootNs=3, cached=False))
+        link.observe(dict(type='assistHistory', bootNs=4, id=10, utcMs=500000, fixNs=1))
+        link.observe(dict(type='assistReply', id=10, kind=1, utcMs=600000, bootNs=5))
+        counts = link.summary()['exchanges']
+        for k in ('clock_requests', 'cache_checks', 'check_network_reports', 'check_gps_reports'):
+            self.assertEqual(counts[k], 1)
+        self.assertNotIn('gps_starts', counts)
+        old = slot(500, 19, flags=64|3|8|16, receiver_tod_ms=10, age_ms=100100)
+        clock = slot(600, 19, flags=65, receiver_tod_ms=10, age_ms=100, candidates=2)
+        got = link.deliveries(slots(old + clock))
+        self.assertEqual((got['checks_delivered'], got['check_gps_forwarded']), (1, 1))
+        self.assertTrue(link.shared(dict(elapsedNs=1)))
+
     def test_history_is_separate_from_search_and_reference(self):
         link = AssistLog()
         link.observe(dict(type='assistHistory', bootNs=9, id=1, utcMs=100123, fixNs=7))
