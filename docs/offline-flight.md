@@ -108,8 +108,30 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 23 | TRP1 summary fragment after type 22. From byte 16, each row holds up to 54 bytes. `sigma_m` gives the zero-based part number, `systems` the part count and `listed` the byte count. |
 | 24 | [Frozen forecast](#score-a-frozen-european-forecast): marker, UTC milliseconds, service keys, retained point count and coverage flags. |
 | 25 | Up to four weighted map positions from the preceding type 24. Each position has its own branch number. |
+| 26 | Android network position. The request ID uses the same field as type 19. |
+| 27 | Phone GPS code group. The header includes measurement time, delivery time, request ID and number of satellites. |
+| 28 | Phone measurement and satellite state at transmission. Each satellite uses two rows. |
 
 ### Replay inputs
+
+Types 26 and 27 store UTC seconds in `utc` and the millisecond part in `chain`.
+Subtract `age_ms` from the arrival tick `ms` to get the measurement tick. Playback keeps the arrival time and the age.
+These rows leave the replay clock unchanged.
+
+For type 26, flag 1 means a cache read. Flag 2 places the measurement in the current trip.
+The `station` field holds the low 32 bits of Android elapsed milliseconds.
+Read longitude and latitude in E7 from `x` and `y`. Read `prior` as a binary32 radius in metres.
+
+For type 27, flags 1, 2 and 3 mean eligible, same phone solution and insufficient signals or orbits.
+The `station` field gives the separation from the nearest known phone solution in milliseconds. 0xffffffff means unknown.
+The `systems` field counts satellites. For each satellite, concatenate bytes 16–67 of its two type 28 rows.
+The `sigma_m` field counts fragments from zero across the group. The `listed` field identifies the satellite.
+The [decoder](../firmware/atlas_pro/src/range_record.h) checks the sequence. Use complete groups with flag 1 for playback.
+Read the 104 bytes as little-endian `<q5fI8diI`. The first seven fields give transmit time in ns, offset in ns,
+uncertainty in ns, signal strength, range rate, rate uncertainty and satellite number.
+The eight doubles give satellite XYZ (m), velocity XYZ (m/s), clock correction (m) and clock drift (m/s).
+The last fields give forecast age in seconds and the accuracy index. Index 16 means broadcast and 17 means unresolved.
+Playback recalculates the weights from these measurements. The original satellite states keep later orbit downloads out of earlier predictions.
 
 For type 4, bit 64 starts **Between trains**. Bits 64 and 32 together resume matching.
 Bit 1 identifies an explicit service selection. The full key uses the source table, `station` and `date`.
@@ -139,7 +161,7 @@ For this summary, read the fields in this order:
 | Stored fields | Counts or units |
 | --- | --- |
 | `measured_dmps`, `scheduled_dmps` | Broadcast subframes, satellites with valid orbits at reply time |
-| `predicted_dmps`, `course_deg`, `delay_s` | Epochs with two code times, epochs with matching orbits, applied range updates |
+| `predicted_dmps`, `course_deg`, `delay_s` | Received code epochs, eligible epochs with matching orbits, immediate range updates during the exchange |
 | `spread_m`, `run` | Sky reports, applied terrain updates |
 | `station`, `date` | Longest range vote in µs, lost queue frames |
 
@@ -446,6 +468,10 @@ Use the energy score to check the full spatial distribution. See the [night trai
 
 **Format.** Type 24 uses `sigma_m=1` for standard forecasts.
 Layout 2 (`sigma_m=2`) adds a [local railway](rail-model-audit.md#follow-a-diversion-on-the-same-train) for the same service.
+Layout 3 (`sigma_m=3`, `line=-1`) records 144 weighted points from **Between trains**.
+The [quadrature](../firmware/atlas_pro/src/connection_cloud.h) preserves the two marginal variances and total mass.
+Add `--connections` to the `score_cloud.py` command to score these intervals separately.
+The default command scores railway intervals. Earlier connection records contain only the marker.
 The time is `utc*1000 + receiver_tod_ms` in UTC milliseconds.
 A zero UTC means the clock needs an anchor. The tick remains available.
 Flags 1, 2, 4 and 8 identify manual selection, partial support, visible marker and schedule-only motion.

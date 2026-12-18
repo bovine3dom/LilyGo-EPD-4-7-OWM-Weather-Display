@@ -55,6 +55,32 @@ Against 19 later phone positions from 10:20:24 to 10:21:13 UTC, those two pairs 
 Mean energy score fell from 3,414 m to 905 m. These positions cover one short interval after one outage.
 The continuous recording kept the receiver warm. Use **Requests only** to measure acquisition with normal power management.
 
+## Network sharing in version 1.14
+
+Install the APK and start Assist. Select **Share network location with the badge**.
+The badge sets bit 5 of request byte 3 to accept this source.
+The phone checks the network cache on position requests, including during a GPS budget pause.
+It can also request one current network position during a GPS search.
+This uses the existing deadline. Clock sync uses zero position requests.
+
+The authenticated writes use types `0x28` and `0x29`. Both carry the request ID.
+The first contains UTC seconds, milliseconds, age, the low 32 bits of Android elapsed milliseconds and the cache flag.
+The second carries latitude and longitude in E7 and the 68% radius in the GPS packet format.
+The badge uses elapsed time for age. It checks the original sample token across retries.
+Look for `PHONE network` on USB. The GPS counter counts GPS fixes only.
+
+[ProviderBank](../firmware/atlas_pro/src/card_provider.h) retains 32 positions per leg in delivery order.
+A new route geometry receives each retained observation once. An existing geometry keeps its accumulated likelihoods.
+Start with 1.5 times the Android per-axis deviation and add 35 m in quadrature.
+Use a maximum likelihood power of 0.4. Multiply it by `1 − exp(−gap / 180 s)` for the nearest previous network sample.
+These initial settings require a moving trial. The trial below only measured timing at home.
+
+On a timed route, integrate the heavy-tailed likelihood over each motion cell at the measurement time.
+Compare the marginal likelihoods for the two resident routes. A network position leaves the GPS anchor and dwell counter intact.
+Before a match, the graph can start from a network observation. With GPS available it scores the existing track alternatives.
+In **Between trains**, use the horizontal position and its uncertainty. A distant disagreement reduces trust in a network estimate.
+A location in the phone cache can predate the trip. The [ride file](offline-flight.md#replay-inputs) keeps the trip boundary.
+
 ## Phone observation trial in version 1.13
 
 In [Record with Assist](../android/rail-sidecar/README.md#record-with-assist), choose **Requests only**.
@@ -62,7 +88,7 @@ Select **Network location** and **Phone motion** for the test. Tap **Record**.
 Use **Continuous GPS** for a separate reference trip. The optional sensors use the same short Assist windows in both modes.
 A position request reads the network cache even when a GPS budget pause applies.
 A clock request leaves both optional sources idle. The app cancels a pending current lookup when a search ends.
-The extra observations stay in the phone recording. The badge keeps its original GPS budget and packets.
+Version 1.13 keeps both extra sources in the phone recording. Version 1.14 also offers the separate sharing option above.
 
 Run `python3 tools/ridebook/phone_gnss.py /private/rail-test-requests.jsonl.gz`. Check `search_sensors`:
 
@@ -94,7 +120,7 @@ It skips GPS references shared with the badge. It also checks for excluded trave
   Turn the phone in your hand during a straight section to test handling errors.
 
 The two phone providers can share errors. Use the results to select hypotheses for a full replay.
-Compare paired energy scores and calibration on held-out trips before using either source on the badge.
+Use paired energy scores and calibration on held-out trips to evaluate each source.
 
 ### First home trial, 18 December 2026
 
@@ -360,7 +386,12 @@ With SD ride recording active, the [cache writer](../firmware/atlas_pro/src/phon
 It alternates between `FIELDLOG/GPS0.EPH` and `FIELDLOG/GPS1.EPH`. This shares the card power cycle with the log.
 At startup, the badge checks the CRC, orbit records and dates. It uses the newest valid slot.
 The phone keeps all 84 slots for offline use.
-The badge can retry a buffered measurement when the last subframe arrives in the same request.
+The badge retains up to 64 raw epochs across requests in PSRAM. A later orbit can complete an earlier pair.
+The [range bank](../firmware/atlas_pro/src/card_ranges.h) retains up to 64 complete epochs or 384 channels per leg.
+It waits for a service and position prior, then scores the original measurements on the route.
+A route rebuild uses each retained group once. An existing route keeps the effects of earlier groups.
+A full buffer replaces its oldest group. Check `expired`, `evicted` and `unrecorded` on USB.
+The [ride file](offline-flight.md#replay-inputs) retains the original inputs for a later replay.
 The [orbit calculation](../tools/ridebook/phone_orbits.hpp) uses satellite time and Earth rotation.
 It removes one receiver clock error and one drift for each simultaneous group.
 One GPS signal alone gives zero range contrast. Two give one difference. Three give two.
@@ -370,9 +401,17 @@ The [rail update](../firmware/atlas_pro/src/phone_fusion.h) uses the current tim
 It integrates each range likelihood over each cell. The branch odds receive the same marginal likelihood.
 The receiver uses GPS L1 C/A for ranges. Signals from all systems contribute to tunnel reception and terrain contrasts.
 An explicitly listed satellite with zero strength gives weak evidence of a shadow when other satellites have reception.
-The code reduces the weight of correlated samples. It skips a code epoch near a known phone position.
+The code reduces the weight of correlated samples.
+For a known phone solution at a separation of t seconds, multiply the range power by `1 − exp(−0.5 (t / 0.75)²)`.
+An exact repeat contributes zero additional weight. A network location has a separate error model.
 A later position can still share errors with earlier updates. Check this dependence with independent observations.
 For a time before the active anchor, the estimator uses the earlier position and speed range of each motion cell.
+
+In **Between trains**, a GPS or network position supplies the horizontal prior.
+Score the code differences on 144 points in the plane. Integrate the common height error.
+A pair can move the centre in one direction. Keep the larger horizontal variance for the circular approximation.
+Keep at least the prior width for two signals. Keep the growth clock tied to the last position.
+Range rates remain available in the file. The train model uses them with a known track direction.
 
 ### Verify the forecast link
 
@@ -445,6 +484,9 @@ The score includes uncertainty in the reference measurement. Report results from
 Nearby tests share part of the trip. A later phone position can share errors with earlier raw measurements.
 
 #### IC 641, 13 December 2026
+
+See the [paired calibration results](rail-reception.md#calibrate-running-speed-after-a-measured-position) for the current model.
+The following table gives the earlier control.
 
 The replay used the 15:04–19:07 UTC train interval. The movement search used edition 19.
 The recording supplied 9,900 measurement epochs with at least two valid orbits.

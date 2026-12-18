@@ -160,4 +160,22 @@ Report a trial as partial if any arm had an incomplete distribution.
 
 These trials share a ride and overlapping intervals. Only one complete trial had a burst without a phone position.
 The two-satellite arm simulates restricted reception by selecting the strongest usable pair.
-Reserve another journey for the next tuning cycle.
+
+### Check with the other receiver
+
+Repeat the IC 641 test with later positions from the badge receiver. Use the same frozen phone measurements.
+Of 32 moving starts with a badge reference, 22 had a usable burst. All 22 matched.
+There were 22 complete forecasts, zero partial forecasts and zero missing forecasts after matching.
+The age was 150–180 s in each case. Most references came from short intervals near the ends of the leg.
+
+| Input | Mean score (m), before → after | Before coverage (%) | After coverage (%) |
+|---|---:|---|---|
+| Position only | 216.84 → 213.12 | 27.3 / 45.5 / 63.6 / 72.7 | 31.8 / 59.1 / 77.3 / 77.3 |
+| Two satellites once | 153.57 → 134.35 | 31.8 / 45.5 / 68.2 / 72.7 | 40.9 / 63.6 / 81.8 / 86.4 |
+| All once | 142.60 → 125.85 | 36.4 / 54.5 / 68.2 / 72.7 | 40.9 / 63.6 / 81.8 / 81.8 |
+| All for 15 s | 101.53 → 90.06 | 36.4 / 50 / 68.2 / 72.7 | 31.8 / 59.1 / 72.7 / 81.8 |
+
+A single pair reduced the mean score by 37% relative to the new position-only control.
+The full burst had the lowest mean score. Its 90% disk covered 16 of 22 references.
+All 22 bursts also had a phone fix in the original recording. The experiment withheld those fixes.
+Use another journey to evaluate real searches in poor reception, network locations and walking intervals.

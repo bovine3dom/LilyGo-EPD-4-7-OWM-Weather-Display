@@ -15,6 +15,9 @@ The app supports Android 14 or later. Assist and recording work offline.
 ## Start Assist
 
 1. Tap **Start Assist** on the phone. Allow precise location while you use the app.
+   With version 1.14, select **Share network location with the badge** to include Wi-Fi and cell tower positions.
+   This option starts clear. Assist keeps your choice for the next start. **Forget** clears it.
+   The phone can send an older position from its cache. A current lookup can use mobile data.
 2. To check the link, tap **Sync clock** on the badge. Check the reply count on the phone.
 3. To test reception, tap **Request GPS fix** on the badge. Use a place with a view of the sky.
 4. Return to the map. You can lock the phone. The notification has a **Stop** button.
@@ -73,7 +76,9 @@ Version 1.13 adds two optional sources for the phone log. Each recording starts 
 - **Phone motion** samples the gyroscope, gravity sensor and accelerometer during Assist searches.
   You can use the phone normally. For comparison, keep it still for some searches.
 
-Both options use the existing Assist windows, including with **Continuous GPS**. The badge receives its usual GPS packets.
+Both options use the existing Assist windows, including with **Continuous GPS**.
+The recording options control the private phone file. Choose network sharing separately when you start Assist.
+You can share network positions with the badge while the phone recorder is off.
 The [phone log reader](../../docs/phone-assist.md#phone-observation-trial-in-version-113) reports the extra samples separately.
 
 Lock the screen. Tap **Stop & save** to close the file and keep Assist active.
@@ -216,7 +221,7 @@ For `--ride`, you can also supply one session folder with `.RID` files from the 
 
 The first pass uses GPS L1 only. It requires code lock, known or decoded time of week, unambiguous milliseconds and a plausible transit time. It keeps one signal per satellite. The original file retains all constellations and frequencies.
 
-Use the same badge predictions for each replay. Compare three cases: badge alone, badge with phone fixes, and badge with raw ranges. For the range replay, obtain satellite positions and clock corrections for the time of transmission. Apply propagation corrections. Use the [range factor](../../tools/ridebook/range_factor.py) to remove the common receiver clock error and score the rail positions once per observation. Test on held-out badge fixes after gaps and on marked events. Compare along-track error and probability interval coverage. The phone fixes share errors with its raw measurements. Use independent checks for the final score.
+Use the same badge predictions for each replay. Compare three cases: badge alone, badge with phone fixes, and badge with raw ranges. For the range replay, obtain satellite positions and clock corrections for the time of transmission. Apply propagation corrections. Use the [range factor](../../tools/ridebook/range_factor.py) to remove the common receiver clock error and score the rail positions once per observation. Test on held-out badge fixes after gaps and on marked events. Compare the [mean energy score and calibration](../../docs/rail-reception.md#calibrate-running-speed-after-a-measured-position) of the distributions. The phone fixes share errors with its raw measurements. Use independent checks for the final score.
 
 ### Replay GPS ranges from the phone alone
 
