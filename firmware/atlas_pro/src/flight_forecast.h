@@ -41,8 +41,9 @@ struct FlightForecast {
         if(h.line>0 && e.axes.localEnd)h.sigma=2;
         bool walking=h.line==-1 && e.axes.onFoot;
         bool area=!walking && e.axes.area<d.n;
-        if(walking)h.sigma=3;
-        if(area)h.sigma+=3; // layouts 4/5: automatic with an area branch
+        // Layouts 6–8 pack the same grids as 3–5 into paired marginals.
+        if(walking)h.sigma=6;
+        if(area)h.sigma+=6;
         auto branch=[&](unsigned j){
             if(area && e.axes.plane(j))return 255;
             return h.line<=0?int(j):e.axes.local(j)?int(h.line):e.axes.origin[j].id;
@@ -53,7 +54,7 @@ struct FlightForecast {
             if(n>=Capacity || !(weight>0) || !std::isfinite(x) || !std::isfinite(y))return false;
             int id=branch(j);
             if(!(area && e.axes.plane(j)) &&
-               (id<0 || id>=(h.line>0?h.line+int(h.sigma==2 || h.sigma==5):field::BeamSize)))return false;
+               (id<0 || id>=(h.line>0?h.line+int(h.sigma==2 || h.sigma==8):field::BeamSize)))return false;
             unsigned slot=n%PerRow;
             auto& r=out[1+n/PerRow];
             if(!slot){
@@ -64,7 +65,7 @@ struct FlightForecast {
             std::memcpy(bytes+16+slot*sizeof(v),v,sizeof(v));bytes[64+slot]=uint8_t(id);
             ++r.listed;++n;sum+=weight;return true;
         };
-        bool complete=(e.axes.trace || e.axes.area==0) && forecastPoints(e,
+        bool complete=(e.axes.trace || e.axes.area==0) && forecastPoints<true>(e,
             [&](unsigned j,float s){return e.axes.at(j,s).p;},emit);
         if(!complete || !(fabsf(sum-1)<.0001f)){
             h.flags|=128;return 1;

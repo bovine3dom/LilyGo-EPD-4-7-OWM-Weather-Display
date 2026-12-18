@@ -39,7 +39,37 @@ def phone_samples(path, start, end):
             yield (' '.join(map(str, fields))+'\n').encode()
 
 
-def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=()):
+def mobility_samples(path, start, end):
+    """Alternate 90 s of badge input and 90 s of withheld reference positions."""
+    sys.path.insert(0, str(ROOT / 'tools/ridebook'))
+    from decode_flight import slots
+    from utc_windows import instant
+    lo, hi = instant(start) // 1000, instant(end) // 1000
+    if lo >= hi:
+        raise ValueError('The end time must follow the start time')
+    boot = last = prior = None
+    for r in slots(Path(path).read_bytes()):
+        if r is None:
+            raise ValueError('Bad CRC in the recording')
+        if r.kind != 1 or r.flags & 64 or not lo <= r.utc < hi:
+            continue
+        if boot is not None and (r.boot != boot or r.utc < prior):
+            raise ValueError('Select one boot with increasing UTC')
+        if r.utc == prior:
+            continue
+        boot, prior = r.boot, r.utc
+        if (r.utc-lo) % 180 < 90:
+            age = 0
+            last = r.utc
+        elif last is not None and r.utc-last in (5, 15, 30, 60, 90) and r.sigma_m:
+            age = r.utc-last
+        else:
+            continue
+        fields = (r.ms, r.utc, r.receiver_tod_ms, r.x_m, r.y_m, r.sigma_m, r.measured_dmps, r.course_deg, age)
+        yield (' '.join(map(str, fields))+'\n').encode()
+
+
+def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=(), mobility=None):
     from compress_zones import build
     import make_ui
     from test_evidence_contract import check as check_evidence
@@ -62,7 +92,10 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
         env['LILY_TEST_FAST'] = str(fast.resolve())
     command = [exe, edition.resolve(), tmp, tmp, cache.resolve() if cache else '']
     payload = None
-    if journey:
+    if mobility:
+        command.append('--mobility')
+        payload = b''.join(mobility_samples(*mobility))
+    elif journey:
         path, label, start, end = journey
         command.append(label)
         if ranges:
@@ -83,6 +116,8 @@ if __name__ == '__main__':
     parser.add_argument('--fast', type=Path, help='Directory that contains the optional FIELDATLAS/fast tree')
     parser.add_argument('--journey', nargs=4, metavar=('LOG', 'TRAIN', 'START', 'END'),
                         help='Score the moving shortlist on one Rail Sidecar recording in [START, END)')
+    parser.add_argument('--mobility', nargs=3, metavar=('RID', 'START', 'END'),
+                        help='Withhold badge GPS in alternating blocks in [START, END)')
     parser.add_argument('--ranges', action='store_true', help='Compare raw ranges with a fixed train and a withheld target')
     parser.add_argument('--ride', type=Path, action='append', default=[],
                         help='Use local badge fixes as targets for --ranges. Repeat for separate boots.')
@@ -91,10 +126,10 @@ if __name__ == '__main__':
         parser.error('Supply a known train and recording with --journey')
     if args.ride and not args.ranges:
         parser.error('Use --ride with --ranges')
-    if args.preview_dir and args.journey:
-        parser.error('Choose a map preview or a journey replay')
+    if sum(map(bool, (args.preview_dir, args.journey, args.mobility))) > 1:
+        parser.error('Choose a map preview, journey replay or mobility replay')
     with tempfile.TemporaryDirectory() as d:
-        check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride)
+        check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride, args.mobility)
         if args.preview_dir:
             from PIL import Image
             args.preview_dir.mkdir(exist_ok=True, parents=True)

@@ -62,14 +62,16 @@ def coverage(rows):
 
 def unpack(data, index, h):
     """Validate the entire group before returning any probability mass."""
-    local = h.sigma_m in (2, 5)
-    walking = h.sigma_m == 3
-    area = h.sigma_m in (4, 5)
-    if (h.sigma_m not in (1, 2, 3, 4, 5) or (local and h.line < 1)
+    packed = 6 <= h.sigma_m <= 8
+    layout = h.sigma_m - 3 if packed else h.sigma_m
+    local = layout in (2, 5)
+    walking = layout == 3
+    area = layout in (4, 5)
+    if (layout not in (1, 2, 3, 4, 5) or (local and h.line < 1)
             or (area and (h.line < 0 or h.flags & 1 or not h.run and not h.flags & 128))
             or ((local or area) and h.course_deg not in range(h.line + local or 6)
                 and not (area and h.course_deg == 255))
-            or (walking and (h.line != -1 or h.run != 144)) or (h.line == -1 and h.run and not walking)
+            or (walking and (h.line != -1 or h.run != (12 if packed else 144))) or (h.line == -1 and h.run and not walking)
             or h.run > 192 or h.systems != (h.run + 3) // 4
             or h.line not in (-1, 0, 1, 2) or (h.utc and h.receiver_tod_ms >= 1000)
             or bool(h.flags & 4) != xy(h) or bool(h.run) != (bool(h.flags & 4) and not h.flags & 128)):
@@ -89,6 +91,16 @@ def unpack(data, index, h):
                     or branch >= (1 if walking else h.line + local or 6) and not (area and branch == 255)):
                 return None
             points.append((x, y, w, branch))
+    if packed and points:
+        branch = 0 if walking else 255
+        grid = [p for p in points if p[3] == branch]
+        rails = len(points)-len(grid)
+        side = 12 if rails <= 48 else 6 if rails <= 156 else 4
+        if rails > 176 or len(grid) != side or points[rails:] != grid:
+            return None
+        mass = fsum(p[2] for p in grid)
+        points = points[:rails] + [(x, y, px*py/mass, branch)
+                                  for x, _, px, _ in grid for _, y, py, _ in grid]
     if area and points and (sum(p[3] == 255 for p in points) not in (16, 36, 144)
                             or not any(p[3] == h.course_deg for p in points)):
         return None
@@ -102,11 +114,11 @@ def service_weights(h, points):
         return []
     keys = [(h.station, h.date), (h.measured_chain_or_unused_m, h.prior_chain_m & U32)]
     keys = keys[:h.line]
-    if h.sigma_m in (2, 5):
+    if h.sigma_m in (2, 5, 8):
         keys.append(keys[0])
     rows = []
     for i, (key, day) in enumerate(keys):
-        unlisted = i == h.line and h.sigma_m == 5
+        unlisted = i == h.line and h.sigma_m in (5, 8)
         rows.append(dict(table=None if unlisted else key >> 26,
                          run=None if unlisted else key & ((1 << 26)-1), day=None if unlisted else day,
                          marker=h.course_deg == i, weight=sum(w for _, _, w, branch in points if branch == i),

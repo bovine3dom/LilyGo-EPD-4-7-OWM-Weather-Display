@@ -13,7 +13,7 @@ inline ridebook::TrackLaw forecastTracks(const MapEstimate& e,unsigned i,float s
     return {a.otherTracks.at(s),a.otherFix};
 }
 // One projection for the live score and the recorded distribution.
-template<class Project,class Emit> bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
+template<bool Packed=false,class Project,class Emit> bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
     auto& d=*e.density();
     unsigned rails=std::min(d.n,e.axes.area),used=0;
     if(rails>field::BeamSize || !ridebook::energyPoints(d,project,
@@ -25,9 +25,9 @@ template<class Project,class Emit> bool forecastPoints(const MapEstimate& e,Proj
     auto point=[&](float x,float y,float p){
         return emit(rails,e.axes.station.x+x,e.axes.station.y+y,p*(a.mass/d.total));
     };
-    if(used+144<=192)return connectionCloud(a.sigma,point);
-    if(used+36<=192)return connectionCloud<6>(a.sigma,point);
-    return connectionCloud<4>(a.sigma,point);
+    if(used+144<=192)return connectionCloud<12,Packed>(a.sigma,point);
+    if(used+36<=192)return connectionCloud<6,Packed>(a.sigma,point);
+    return used+16<=192 && connectionCloud<4,Packed>(a.sigma,point);
 }
 // Type 18. Freeze map points before the receiver update. The pointers
 // in MapEstimate can change as soon as the application accepts the fix.

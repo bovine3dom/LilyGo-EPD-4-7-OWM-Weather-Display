@@ -58,7 +58,7 @@ static unsigned checkSnapshot(CardPassage& path,const MapEstimate& e){
         return e.axes.plane(j)?field::BeamSize:!h.line?j:e.axes.local(j)?h.line:e.axes.origin[j].id;
     };
     if(h.line){
-        assert(head.sigma==(e.axes.localEnd?2:1)+(area?3:0));
+        assert(head.sigma==(e.axes.localEnd?2:1)+(area?6:0));
         assert(h.station==uint32_t(path.branch(0).trip.selected.run));
         assert(unsigned(head.course)==(e.axes.onFoot?255:id(0)));
         if(h.line==2)assert(h.chain==path.branch(1).trip.selected.run);
@@ -593,7 +593,12 @@ static void replayRide(const std::string& assets){
                 if(sec)assert(j.list.total>1 && e.axes.graph==&j.passage && e.train.point.ok);
                 PositionEvidence evidence;ridebook::RailFusion empty;
                 evidence.read(timetable,trip,empty,{},now,e.train,e.source,e.loc.s,false,false,&law,&e.axes);
-                if(!sec)assert(law.n==2 && evidence.profiles.count==2);
+                if(!sec){
+                    // Two nearby tracks lead. The resident graph can also
+                    // retain weaker projections outside the old strip.
+                    assert(law.n>=2 && law.n<=field::BeamSize && evidence.profiles.count==law.n);
+                    assert(law.paths[0].mass+law.paths[1].mass>.9f*law.total);
+                }else assert(evidence.span()<10000);
                 float sum=0;
                 for(unsigned k=0;k<evidence.profiles.count;++k)for(int col=-59;col<=59;++col)
                     sum+=evidence.column(k,col,evidence.span()/59);
@@ -2533,6 +2538,7 @@ static int recordedSearches(const char* label){
     return 0;
 }
 #include "rail_range_replay.h"
+#include "mobility_replay.h"
 int main(int argc,char** argv){
     assert(std::abs(range_replay::disk(1.509592,0)-.68)<1e-5);
     assert(range_replay::disk(1,1)<range_replay::disk(1,0));
@@ -2554,6 +2560,7 @@ int main(int argc,char** argv){
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
     if(argc==7)return range_replay::compare(argv[5],argv[6]);
+    if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();
     if(argc==6)return recordedSearches(argv[5]);
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();

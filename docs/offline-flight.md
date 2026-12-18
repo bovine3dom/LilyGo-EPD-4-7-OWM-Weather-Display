@@ -482,7 +482,13 @@ Each grid keeps both marginal variances and its share of total probability.
 The scorer reports this share as `area_mass`. A value above 0.5 selects the area marker.
 Layout 5 also has local rail branch `line`. This train can be absent from the timetable.
 The scorer sets `unlisted` and leaves its service key empty.
-A manual selection uses layouts 1 or 2. A recorded walk with **Between trains** uses layout 3.
+A manual selection uses layouts 1 or 2.
+
+Layouts 6, 7 and 8 store the same laws as layouts 3, 4 and 5.
+Each grid entry stores one east coordinate, one north coordinate and their common marginal weight.
+The grid entries follow the rails. Multiply each east weight by each north weight. Divide by the total area mass.
+This gives the weight of each point in the full grid. A 144-point walk uses four rows including its header.
+The smaller record leaves room for receiver observations in the SD queue.
 
 The time is `utc*1000 + receiver_tod_ms` in UTC milliseconds.
 A zero UTC means the clock needs an anchor. The tick remains available.
@@ -494,12 +500,12 @@ This fraction measures known loss at graph limits and at the branch budget. A pa
 The recorded points describe the retained paths within each alignment.
 The fields `measured_dmps` and `scheduled_dmps` count radio and terrain reports.
 For rail and automatic forecasts, `line` counts resident timed branches. Zero identifies the graph or area alone.
-`course_deg` gives the marker branch on timed routes and in layouts 4 and 5.
+`course_deg` gives the marker branch on timed routes and in layouts 4, 5, 7 and 8.
 In layout 2, branch number `line` groups the local tracks under the first service key.
 The scorer marks this branch with `local_rail`. Sum the masses with the same key for the train probability.
 Read the two packed run keys and service days from (`station`, `date`) and (`chain`, `prior`).
 Bits 26 and above of a run key identify the timetable file. The low 26 bits identify the run.
-`run` counts points and `systems` counts following rows.
+`run` counts stored entries and `systems` counts following rows.
 
 Type 25 uses `flags=1`, the same boot, tick, UTC second and view, and a zero-based fragment index in `sigma_m`.
 `systems` repeats the row count. `listed` counts points in this row.

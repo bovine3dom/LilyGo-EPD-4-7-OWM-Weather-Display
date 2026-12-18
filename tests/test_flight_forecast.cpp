@@ -27,7 +27,7 @@ int main(int argc,char**){
         mixed.axes.localBegin=1;mixed.axes.localEnd=2;
         mixed.includeArea(law,{60,80},50,.6f,.4f);h.line=1;
         auto n=FlightForecast::encode(rows,h,&mixed);
-        assert(n>1 && rows[0].sigma==5 && rows[0].course==255 && rows[0].run==146);
+        assert(n>1 && rows[0].sigma==8 && rows[0].course==255 && rows[0].run==14);
         for(unsigned i=0;i<n;++i){
             rows[i].crc=ridebook::record_crc((uint8_t*)&rows[i],76);
             assert(std::fwrite(rows+i,sizeof(FlightRow),1,stdout)==1);
@@ -37,7 +37,7 @@ int main(int argc,char**){
     if(argc>1){
         MapEstimate walk;walk.station(law,{0,0},30,40);h.line=-1;
         auto n=FlightForecast::encode(rows,h,&walk);
-        assert(n==37 && rows[0].run==144 && rows[0].sigma==3);
+        assert(n==4 && rows[0].run==12 && rows[0].sigma==6);
         for(unsigned i=0;i<n;++i){
             rows[i].crc=ridebook::record_crc((uint8_t*)&rows[i],76);
             assert(std::fwrite(rows+i,sizeof(FlightRow),1,stdout)==1);
