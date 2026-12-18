@@ -17,7 +17,7 @@ struct Fix {
             bearing>=0?sinf(a):0,bearing>=0?cosf(a):0};
     }
 };
-struct Target {Time utc;field::V xy;float sigma;bool badge;};
+struct Target {Time utc;field::V xy;float sigma;bool badge;float speed=-1;};
 struct Data {
     std::vector<Fix> phone;
     std::vector<Target> targets;
@@ -30,7 +30,7 @@ struct Data {
                 Fix f;assert(kind=='P' && (std::cin>>f.utc>>f.delivered>>f.lat>>f.lon>>f.radius>>f.speed>>f.bearing));
                 // Split before scheduling. No reference can seed a trial, set
                 // a deadline or satisfy a request in any arm.
-                if(f.utc%15000<1000)targets.push_back({f.utc,book.project(f.lon*1.e-7,f.lat*1.e-7),f.radius/1.5096f,false});
+                if(f.utc%15000<1000)targets.push_back({f.utc,book.project(f.lon*1.e-7,f.lat*1.e-7),f.radius/1.5096f,false,f.speed});
                 else phone.push_back(f);
             }
         }
@@ -132,7 +132,36 @@ static void select(const Trial& t){
     bool partial=false;atlas.beginFrame();assert(RecordedChoice::apply(j,atlas.rideFiles(),in,partial) && !partial);end();
     deliver(*t.seed,t.decision);
 }
-static void score(const Target& ref){
+// Diagnostics only. The reference never enters the router or the filter.
+// Distance to the nearest point of any resident timetable curve, including
+// the second alignment. Clip the chords at the actual ends of each leg.
+static float routeDistance(CardPassage& passage,field::V ref){
+    float east=phone::eastScale(ref),best=INFINITY;
+    auto offset=[&](sd::CurveVertex p){
+        auto v=RailChart::fine(p.x,p.y)-ref;v.x*=east;return v;
+    };
+    for(unsigned k=0;k<passage.branches();++k){
+        auto& b=passage.branch(k);
+        for(unsigned j=0;j+1<b.tt.stations;++j){
+            auto& leg=b.legs[j];
+            auto first=leg.chord(0),last=leg.chord(leg.lengthCm());
+            if(!first || !last)continue;
+            for(auto p=first;p<=last;++p){
+                auto a=offset(p[0]),d=offset(p[1])-a;
+                auto lo=std::max(leg.startCm(),p[0].cm);
+                auto hi=std::min(leg.startCm()+leg.lengthCm(),p[1].cm);
+                if(hi<=lo)continue;
+                float length=p[1].cm-p[0].cm;
+                float t=std::clamp(-field::dot(a,d)/std::max(1.e-9f,field::dot(d,d)),
+                                   (lo-p[0].cm)/length,(hi-p[0].cm)/length);
+                auto delta=a+d*t;
+                best=std::min(best,field::dot(delta,delta));
+            }
+        }
+    }
+    return sqrtf(best);
+}
+static void score(const Target& ref,int station){
     ridebook::PositionDensity law;MapEstimate e;uint32_t now=ref.utc;
     for(unsigned k=0;;++k){
         assert(k<100);binding::cardPosition(e,law,now);
@@ -142,14 +171,28 @@ static void score(const Target& ref){
     if(!e.visible()){puts(" missing");return;}
     ridebook::EnergyCloud<FlightForecast::Capacity> cloud;double rank=0,total=0;
     double radius=field::norm(e.pose.p-ref.xy)/ref.sigma;
+    // Signed ranks use a common pair of axes for ALL forecast points.
+    // The local tangent is a map projection, not distance around a curve.
+    auto u=e.pose.d;auto length=field::norm(u);
+    u=u*(length>0?1/length:NAN);
+    double along=0,across=0;
+    auto cdf=[&](double z){return .5*std::erfc(-z/(std::sqrt(2.)*ref.sigma));};
     bool good=forecastPoints(e,[&](unsigned j,float s){return e.axes.at(j,s).p;},
         [&](unsigned,float x,float y,float p){
             rank+=p*range_replay::disk(radius,hypot(x-e.pose.p.x,y-e.pose.p.y)/ref.sigma);total+=p;
+            double dx=ref.xy.x-x,dy=ref.xy.y-y;
+            along+=p*cdf(dx*u.x+dy*u.y);
+            across+=p*cdf(dy*u.x-dx*u.y);
             return cloud.add(x,y,p);
         });
     if(!good){puts(" invalid");return;}
     auto value=cloud.score(ref.xy.x,ref.xy.y,ref.sigma);assert(value.valid() && fabs(total-1)<.00011);
-    printf(" %d %.5f %.8f\n",law.partial,value.observed,rank/total);
+    auto& passage=binding::cardRide->passage;
+    float waiting=0;
+    for(unsigned j=0;j<law.n;++j)waiting+=law.paths[j].atStop*law.paths[j].mass/law.total;
+    printf(" %d %.5f %.8f %d %.5f %.5f %.3f %.3f %.3f %.4f\n",
+           law.partial,value.observed,rank/total,station,along/total,across/total,waiting,
+           ref.speed,routeDistance(passage,ref.xy),ref.sigma);
 }
 static void evaluate(unsigned leg,const Trial& t,const Data& d,Time until,int warmup){
     auto start=t.arrive-90000,finish=std::min(until,t.arrive+240000);
@@ -173,7 +216,7 @@ static void evaluate(unsigned leg,const Trial& t,const Data& d,Time until,int wa
             printf("Score %u %u %u %d %lld %lld %d %d %lld",leg,t.seq,arm,r.badge,
                    (long long)r.utc,(long long)(r.utc-t.arrive),field::norm(delta)<=500.f,sent,
                    (long long)(r.utc-(sent?fix:t.seed)->utc));
-            score(r);
+            score(r,int(t.seq));
         }
         ++arm;
     }
@@ -234,12 +277,12 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     auto it=d.lower(l.begin);
     if(it==d.phone.end() || it->delivered>=l.until)return false;
     Trial t;t.seed=&*it;t.decision=it->delivered;t.train=l.train;
-    std::vector<field::V> stops;
+    std::vector<std::pair<unsigned,field::V>> stops;
     atlas.beginFrame();assert(lookup.begin(atlas.rideFiles()));
     for(unsigned j=0;j<t.train.run.count;++j){
         StopName stop;ridebook::DatedCall c;uint32_t id;
         assert(lookup.readCall(t.train,int(j)-t.train.match.at.seq,stop,c,id));
-        if(!(c.flags&2) && stop.mapped())stops.push_back(RailChart::point(stop.lon,stop.lat));
+        if(!(c.flags&2) && stop.mapped())stops.emplace_back(j,RailChart::point(stop.lon,stop.lat));
     }
     end();
     int arm=0;
@@ -279,14 +322,15 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 due=now+(policies && arm==1?policy.next(now):600000);at=0;
             }
             while(target!=d.targets.end() && target->utc==now){
-                auto& r=*target++;float nearest=INFINITY;
-                for(auto site:stops){
+                auto& r=*target++;float nearest=INFINITY;int station=-1;
+                for(auto [seq,site]:stops){
                     auto delta=r.xy-site;delta.x*=cosf(RailChart::latitude(site)*.01745329252f)/.680720869f;
-                    nearest=std::min(nearest,field::norm(delta));
+                    float distance=field::norm(delta);
+                    if(distance<nearest){nearest=distance;station=int(seq);}
                 }
                 printf("%s %u 0 %d %d %lld 0 %d %u %lld",policies?"Policy":"Budget",leg,arm,r.badge,(long long)now,
                        nearest<=500,hits,(long long)(now-last));
-                score(r);
+                score(r,station);
             }
             now=std::min(due,at?at+15000:l.until);
             if(target!=d.targets.end())now=std::min(now,target->utc);

@@ -5,7 +5,7 @@ from io import BytesIO, StringIO
 import json
 from types import SimpleNamespace
 import unittest
-from assist_timing import ARMS, observations, recorded_replies, scenarios, summarize
+from assist_timing import ARMS, diagnose, observations, recorded_replies, scenarios, summarize
 
 
 def trace(*rows):
@@ -36,6 +36,23 @@ class Timing(unittest.TestCase):
         self.assertIn('phone partial approach', text)
         self.assertIn('20.00', text)
         self.assertNotIn('phone complete', text)
+
+    def test_signed_tails_use_the_selected_observation_age(self):
+        rows = ['Score 0 1 3 0 80000 150000 0 0 420000 0 300 .4 1 .5 .5 .1 0 50 12',
+                'Score 0 2 3 0 80000 -10000 1 1 32000 0 124 .99 2 .02 .98 .8 0 102 10',
+                'Score 0 2 3 0 90000 0 1 1 42000 0 2 .50 2 .01 .5 .9 7 100 20',
+                'Score 0 2 3 1 90000 0 1 1 42000 1 17 .97 2 .99 .5 .1 -1 250 100',
+                'Score 0 2 3 0 100000 10000 1 1 52000 missing']
+        out = StringIO()
+        with redirect_stdout(out):
+            diagnose([rows], 'arr-90')
+        text = out.getvalue()
+        self.assertIn("('phone', 'missing'): 1", text)
+        self.assertIn('phone complete station/<60s 2 63.00 50.0/50.0/50.0/50.0 1 1 0 1 1 1 0', text)
+        self.assertIn('badge partial station/run 1 17.00 0.0/0.0/0.0/0.0 1 0 1 0 0 0 0', text)
+        self.assertNotIn('call/0.1', text)
+        with self.assertRaises(ValueError):
+            diagnose([rows], 'value')
 
     def test_budget_has_separate_receivers_and_counts(self):
         rows = [f'Budget 0 0 {i} {badge} 12345 0 0 1 800000 0 42 0.6'

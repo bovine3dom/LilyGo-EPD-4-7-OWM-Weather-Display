@@ -88,6 +88,68 @@ def extract(args):
 
 
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
+ARM_NAMES = {'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value')}
+
+
+def diagnose(files, arm):
+    """Describe one policy. Group by its own measurement age and station probability."""
+    groups = defaultdict(list)
+    missing = Counter()
+    for stream in files:
+        chosen = {}
+        for line in stream:
+            t = line.split()
+            if not t or t[0] not in ARM_NAMES:
+                continue
+            names = ARM_NAMES[t[0]]
+            if arm not in names:
+                raise ValueError(f'Use one of {names} with {t[0]}')
+            leg, call, i, badge, utc, offset, near, _, age = map(int, t[1:10])
+            if names[i] != arm:
+                continue
+            key, order = (badge, utc), (abs(offset), leg, call)
+            if key in chosen and order == chosen[key][0]:
+                raise ValueError('Duplicate score')
+            if key not in chosen or order < chosen[key][0]:
+                chosen[key] = order, near, age, t[10:]
+        if not chosen:
+            raise ValueError('No references')
+        for (badge, _), ((_, leg, _), near, age, row) in chosen.items():
+            receiver = 'badge' if badge else 'phone'
+            if len(row) == 1:
+                missing[receiver, row[0]] += 1
+                continue
+            if len(row) != 10:
+                raise ValueError('Run the replay with directional diagnostics')
+            partial, es, rank, seq, along, cross, wait, speed, distance, sigma = map(float, row)
+            scope = 'partial' if partial else 'complete'
+            where = 'station' if near else 'away'
+            band = '<60s' if age < 60000 else '60-299s' if age < 300000 else '300-599s' if age < 600000 else '600s+'
+            phase = 'wait' if wait >= .8 else 'run' if wait <= .2 else 'mixed'
+            geometry = 'unmapped' if not isfinite(distance) else 'far' if distance > max(100, 3*sigma) else 'near'
+            buckets = ['all', band, where, f'{where}/{band}', f'{where}/{phase}', f'curve/{geometry}']
+            if near:
+                buckets.append(f'call/{leg}.{int(seq)}')
+            for group in buckets:
+                groups[receiver, scope, group].append((es, rank, along, cross, geometry, speed))
+    print('Arm:', arm, 'Missing:', dict(missing))
+    print('receiver scope group n mean_ES_m coverage_50/80/90/95 outside90 behind ahead side far stopped moving')
+    for key, rows in sorted(groups.items()):
+        cover = '/'.join(f'{100*fmean(r[1] <= p for r in rows):.1f}' for p in (.50, .80, .90, .95))
+        # Count directional failures only among radial misses. A point can
+        # be in the tails of both projections, or in neither tail.
+        tail = Counter()
+        for _, rank, along, cross, geometry, speed in rows:
+            if rank > .90:
+                tail['outside'] += 1
+                tail['behind'] += along < .05
+                tail['ahead'] += along > .95
+                tail['side'] += cross < .05 or cross > .95
+                tail['far'] += geometry == 'far'
+                tail['stopped'] += 0 <= speed < 1
+                tail['moving'] += speed >= 5
+        print(*key, len(rows), f'{fmean(r[0] for r in rows):.2f}', cover,
+              *(tail[k] for k in ('outside', 'behind', 'ahead', 'side', 'far', 'stopped', 'moving')))
 
 
 def recorded_replies(rows):
@@ -136,8 +198,7 @@ def summarize(lines, replies=None):
             costs[arm, 'requests'] += requests
             costs[arm, 'positions'] += hits
             costs[arm, 'held'] += held
-        names = {'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'),
-                 'Policy': ('previous', 'value')}.get(tokens[0])
+        names = ARM_NAMES.get(tokens[0])
         if not names:
             continue
         if labels and names != labels:
@@ -221,6 +282,10 @@ if __name__ == '__main__':
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
     make.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')
     make.set_defaults(run=extract)
+    detail = cmd.add_parser('diagnose', help='Group one policy by fix age, stop and forecast phase')
+    detail.add_argument('files', nargs='+', type=argparse.FileType('r'))
+    detail.add_argument('--arm', default='value')
+    detail.set_defaults(run=lambda args: diagnose(args.files, args.arm))
     report = cmd.add_parser('report')
     report.add_argument('files', nargs='+', type=argparse.FileType('r'))
     report.add_argument('--replies', type=Path, help='Compare station times to actual replies in a .ride file')
