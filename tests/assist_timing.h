@@ -84,25 +84,25 @@ struct Trial {
     CardTrain train;
     // Set the incoming leg, as for a selected service on the card. Only the
     // previous public call and the run identity are assumed known here.
-    bool init(const Leg& leg,unsigned previous,unsigned call,const Data& d){
+    bool init(const Leg& leg,unsigned previous,unsigned call,const Data& d,bool live){
         auto files=atlas.rideFiles();sd::Hit h=leg.train.match.at;h.seq=previous;
         if(!lookup.begin(files) || !lookup.board(leg.train.source,h,train))return false;
         StopName stop;ridebook::DatedCall plan;uint32_t id;
         if(!lookup.readCall(train,call-previous,stop,plan,id) || !stop.mapped())return false;
         seq=call;site=RailChart::point(stop.lon,stop.lat);
-        // Make one prospective decision per call. Try at each whole minute
-        // from eight to three minutes before the public arrival. Freeze the
-        // first supported forecast, even if the actual train later runs late.
-        for(int lead=480;lead>=180;lead-=60){
-            decision=1000*(Time(plan.arrival)-lead);
-            if(decision<leg.begin || decision>=leg.until)continue;
+        // Try once a minute, starting eight minutes before the public call.
+        // The live variant keeps looking during delays. Freeze the first
+        // supported forecast; later observations cannot revise the trial.
+        Time last=live?leg.until:std::min(leg.until,Time(plan.arrival-179)*1000);
+        for(decision=Time(plan.arrival-480)*1000;decision<last;decision+=60000){
+            if(decision<leg.begin)continue;
             seed=d.recent(decision);if(!seed || seed->utc<leg.begin)continue;
             static CardPassage path;static ProjectedCalls clock;
             path.clear();path.prepare(files,lookup,train,true);
             if(!path.ready())return false;
             path.observe(seed->epoch());clock.update(path,uint32_t(decision));
             auto p=clock.at(call);arrive=1000*Time(p.arrival);depart=std::max(arrive,1000*Time(p.departure));
-            if(arrive>=decision+150000 && arrive<leg.until)return true;
+            if(arrive>=decision+150000 && (!live || arrive<=decision+480000) && arrive<leg.until)return true;
         }
         return false;
     }
@@ -177,10 +177,72 @@ static void evaluate(unsigned leg,const Trial& t,const Data& d,Time until,int wa
         ++arm;
     }
 }
+// Outage stress test. The next window can move only on the basis of
+// observations already delivered. Deferring a search moves the cooldown
+// for every subsequent search, even if the phone returns no position.
+static Time reserve(Time due,int lead){
+    auto& j=*binding::cardRide;
+    if(!lead || !j.passage.ready())return due;
+    j.times.update(j.passage,uint32_t(due));
+    for(unsigned i=0;i<j.times.count;++i){
+        Time eta=1000*Time(j.times.at(j.times.first+i).arrival);
+        if(eta<=due)continue;
+        Time wait=eta-lead-due;
+        return wait>0 && wait<=120000?due+wait:due;
+    }
+    return due;
+}
+static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first){
+    // The common seed represents a local fix. The phone is available for
+    // its first request after a specified residual cooldown.
+    auto it=d.lower(l.begin);
+    if(it==d.phone.end() || it->delivered>=l.until)return false;
+    Trial t;t.seed=&*it;t.decision=it->delivered;t.train=l.train;
+    std::vector<field::V> stops;
+    atlas.beginFrame();assert(lookup.begin(atlas.rideFiles()));
+    for(unsigned j=0;j<t.train.run.count;++j){
+        StopName stop;ridebook::DatedCall c;uint32_t id;
+        assert(lookup.readCall(t.train,int(j)-t.train.match.at.seq,stop,c,id));
+        if(!(c.flags&2) && stop.mapped())stops.push_back(RailChart::point(stop.lon,stop.lat));
+    }
+    end();
+    int arm=0;
+    for(int lead:{0,90000,30000}){
+        select(t);
+        Time last=t.seed->utc,due=t.decision+first,at=0;
+        unsigned requests=0,hits=0,held=0;
+        // The deadlines run through gaps in both reference streams.
+        auto target=std::lower_bound(d.targets.begin(),d.targets.end(),t.decision,
+            [](auto& r,Time now){return r.utc<now;});
+        for(Time now=t.decision;now<l.until;){
+            if(now==due){at=reserve(now,lead);held+=at>due;due=l.until;}
+            if(at && now==at+15000){
+                ++requests;
+                if(auto fix=d.search(at,warmup)){deliver(*fix,now);last=fix->utc;++hits;}
+                due=now+600000;at=0;
+            }
+            while(target!=d.targets.end() && target->utc==now){
+                auto& r=*target++;float nearest=INFINITY;
+                for(auto site:stops){
+                    auto delta=r.xy-site;delta.x*=cosf(RailChart::latitude(site)*.01745329252f)/.680720869f;
+                    nearest=std::min(nearest,field::norm(delta));
+                }
+                printf("Budget %u 0 %d %d %lld 0 %d %u %lld",leg,arm,r.badge,(long long)now,
+                       nearest<=500,hits,(long long)(now-last));
+                score(r);
+            }
+            now=std::min(due,at?at+15000:l.until);
+            if(target!=d.targets.end())now=std::min(now,target->utc);
+        }
+        printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,held);++arm;
+    }
+    return true;
+}
 static int run(){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
-    int warmup;unsigned count;assert(std::cin>>warmup>>count && warmup>=0 && warmup<15000 && count);
+    int warmup,first;unsigned count;
+    assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
     Data d;d.read();unsigned total=0;
@@ -189,12 +251,13 @@ static int run(){
         if(!found){printf("Absent %u\n",i);continue;}
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
+        if(first>0){total+=sequence(i,l,d,warmup,first);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));
             if(c.flags&2){end();continue;}
             bool inWindow=Time(c.arrival)*1000>=l.begin && Time(c.arrival)*1000<l.until+480000;
-            Trial t;bool ok=inWindow && t.init(l,prior,j,d);prior=j;end();
+            Trial t;bool ok=inWindow && t.init(l,prior,j,d,first==-1);prior=j;end();
             if(!inWindow)continue;
             if(!ok){printf("Skipped %u %u\n",i,j);continue;}
             ++total;evaluate(i,t,d,l.until,warmup);

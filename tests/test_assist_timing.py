@@ -36,6 +36,19 @@ class Timing(unittest.TestCase):
         self.assertIn('20.00', text)
         self.assertNotIn('phone complete', text)
 
+    def test_budget_has_separate_receivers_and_counts(self):
+        rows = [f'Budget 0 0 {i} {badge} 12345 0 0 1 800000 0 42 0.6'
+                for badge in (0, 1) for i in range(3)]
+        rows += ['Cost 0 1 6 4 1', 'Cost 1 1 5 4 2']
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize(rows)
+        text = output.getvalue()
+        self.assertIn('hold-90 requests=11 positions=8 held=3', text)
+        self.assertIn('badge complete all targets 1 legs 1', text)
+        self.assertIn('phone complete 600s+ targets 1 legs 1', text)
+        self.assertNotIn('approach', text)
+
     def test_failure_is_separate_from_a_missed_search(self):
         output = StringIO()
         with redirect_stdout(output):

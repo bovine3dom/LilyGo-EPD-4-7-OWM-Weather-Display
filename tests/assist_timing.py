@@ -32,8 +32,10 @@ def observations(stream):
         seen.add(utc)
         # Android elapsed time is independent of handset wall clock changes.
         delivered = utc + max(0, (r['bootNs'] - r['elapsedNs'] + 999999) // 1000000)
+        speed, angle = r.get('speedMps'), r.get('bearingDeg')
         yield (utc, delivered, round(r['lat']*1e7), round(r['lon']*1e7), radius,
-               r.get('speedMps', -1), r.get('bearingDeg', -1))
+               speed if speed is not None and isfinite(speed) else -1,
+               angle if angle is not None and isfinite(angle) and 0 <= angle <= 360 else -1)
 
 
 def extract(args):
@@ -57,7 +59,7 @@ def extract(args):
             windows.append((1000*r.utc, hi, -3-r.line, r.station, r.date, '-'))
         else:
             windows.append((lo, hi, -1, 0, 0, name))
-    print(args.warmup * 1000, len(windows))
+    print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
 
@@ -87,18 +89,30 @@ def summarize(lines):
     # Match each reference across all arms. Attribute overlapping windows to
     # the closest predicted arrival, with the earlier call as a tie breaker.
     observations = defaultdict(dict)
-    counts = Counter()
+    counts, costs = Counter(), Counter()
+    labels, scenario = None, 0
     for line in lines:
         tokens = line.split()
         if not tokens:
             continue
+        if tokens[0] == 'Scenario':
+            scenario += 1
         if tokens[0] in ('Leg', 'Skipped', 'Call', 'Absent'):
             counts[tokens[0]] += 1
-        if tokens[0] != 'Score':
+        if tokens[0] == 'Cost':
+            _, arm, requests, hits, held = map(int, tokens[1:])
+            costs[arm, 'requests'] += requests
+            costs[arm, 'positions'] += hits
+            costs[arm, 'held'] += held
+        if tokens[0] not in ('Score', 'Budget'):
             continue
+        names = ARMS if tokens[0] == 'Score' else ('as-due', 'hold-90', 'hold-30')
+        if labels and names != labels:
+            raise ValueError('Compare the same policies in each leg')
+        labels = names
         leg, call, arm, badge, utc, offset, near, sent, age = map(int, tokens[1:10])
         outcome = None if len(tokens) == 11 else (int(tokens[10]), float(tokens[11]), float(tokens[12]))
-        item = observations[badge, utc].setdefault((abs(offset), leg, call, offset, near), {})
+        item = observations[scenario, badge, utc].setdefault((abs(offset), leg, call, offset, near), {})
         if arm in item:
             raise ValueError('Duplicate score')
         item[arm] = (age, sent, outcome)
@@ -106,14 +120,14 @@ def summarize(lines):
         raise ValueError('No references')
     groups = defaultdict(list)
     misses = Counter()
-    for (badge, utc), candidates in observations.items():
+    for (_, badge, _), candidates in observations.items():
         key = min(candidates)
         _, leg, call, offset, near = key
         arms = candidates[key]
-        if len(arms) != len(ARMS):
+        if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
         receiver = 'badge' if badge else 'phone'
-        absent = [ARMS[i] for i, (_, _, outcome) in arms.items() if outcome is None]
+        absent = [labels[i] for i, (_, _, outcome) in arms.items() if outcome is None]
         if absent:
             misses[receiver, 'any'] += 1
             misses.update((receiver, arm) for arm in absent)
@@ -122,18 +136,32 @@ def summarize(lines):
         age = arms[0][0]
         band = '<300s' if age < 300000 else '300-599s' if age < 600000 else '600s+'
         phase = 'approach' if offset < 0 else 'first-minute' if offset < 60000 else 'later'
-        for group in ('all', 'station' if near else 'away', band, phase, f'leg-{leg}'):
+        for group in ('all', 'station' if near else 'away', band, f'leg-{leg}'):
             groups[receiver, scope, group].append(((leg, call), arms))
+        if labels == ARMS:
+            groups[receiver, scope, phase].append(((leg, call), arms))
     print('Trials:', dict(counts), 'Missing:', dict(misses))
+    if scenario:
+        print('Replays of the same observations:', scenario+1)
+    if costs:
+        for i, label in enumerate(labels):
+            print(label, *(f'{k}={costs[i, k]}' for k in ('requests', 'positions', 'held')))
     for (receiver, scope, group), rows in sorted(groups.items()):
-        print(receiver, scope, group, 'targets', len(rows), 'calls', len(set(k for k, _ in rows)))
-        for i, name in enumerate(ARMS):
+        print(receiver, scope, group, 'targets', len(rows), 'calls' if labels == ARMS else 'legs',
+              len(set(k for k, _ in rows)))
+        for i, name in enumerate(labels):
             values = [arms[i] for _, arms in rows]
             scores = [value[2][1] for value in values]
             ranks = [value[2][2] for value in values]
             coverage = [100*fmean(r <= p for r in ranks) for p in (.50, .80, .90, .95)]
-            hits = len({k for k, arms in rows if arms[i][1]})
-            print(f'  {name:8} {hits:3} {fmean(scores):8.2f}', *(f'{p:5.1f}' for p in coverage))
+            print(f'  {name:8} {fmean(scores):8.2f}', *(f'{p:5.1f}' for p in coverage))
+
+
+def scenarios(files):
+    for i, stream in enumerate(files):
+        if i:
+            yield 'Scenario'
+        yield from stream
 
 
 if __name__ == '__main__':
@@ -145,9 +173,13 @@ if __name__ == '__main__':
     make.add_argument('--choices', type=Path, help='Use @pin for a recorded selection within a leg')
     make.add_argument('--reference', type=Path, action='append', default=[])
     make.add_argument('--warmup', type=int, default=5, choices=range(15))
+    mode = make.add_mutually_exclusive_group()
+    mode.add_argument('--budget', type=int, default=0, choices=(60, 180, 300, 420, 540),
+                      help='Run full legs, with this many seconds until the first search')
+    mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
     make.set_defaults(run=extract)
     report = cmd.add_parser('report')
-    report.add_argument('file', type=argparse.FileType('r'))
-    report.set_defaults(run=lambda args: summarize(args.file))
+    report.add_argument('files', nargs='+', type=argparse.FileType('r'))
+    report.set_defaults(run=lambda args: summarize(scenarios(args.files)))
     args = parser.parse_args()
     args.run(args)
