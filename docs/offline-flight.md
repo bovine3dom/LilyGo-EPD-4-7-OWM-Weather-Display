@@ -418,7 +418,19 @@ Check the time offsets: 500 ms at 300 km/h corresponds to 42 m.
 The [energy score](#score-the-position-distribution) uses the reported phone radius divided by 1.5096 as the per-axis error.
 Use the private pairs file for branch weights, target times, marker errors and score components.
 Compare complete and partial forecasts separately. A partial law gives probabilities conditional on the retained routes.
-The counts cover saved observations. Use missing markers and unpaired forecasts to check coverage.
+Count missing markers and unpaired forecasts separately.
+
+**Calibration.** Read `coverage_pct` with the mean energy score for each source and age of the last fix.
+The scorer groups forecasts with `local_leads=true` separately. In this case the marker follows a local railway for a dated train.
+For example, the 90% disk should contain approximately 90% of the withheld phone observations.
+A lower percentage indicates overconfidence at this level. Check the 50%, 80% and 95% disks too.
+
+Each pair has a `radial_rank`. Centre a disk on the predicted marker. Set its radius to the distance to the phone observation.
+The rank is the predicted probability of a phone report inside this disk.
+The calculation uses all weighted rail points and the same receiver error as the energy score.
+A rank of 0.83 puts the observation inside the 90% disk and outside the 80% disk.
+This test measures distance from the marker. Two tracks at the same distance can give the same rank.
+Use the energy score to check the full spatial distribution. See the [night train replay](rail-model-audit.md#night-train-replay-17-december).
 
 **Format.** Type 24 uses `sigma_m=1` for standard forecasts.
 Layout 2 (`sigma_m=2`) adds a [local railway](rail-model-audit.md#follow-a-diversion-on-the-same-train) for the same service.

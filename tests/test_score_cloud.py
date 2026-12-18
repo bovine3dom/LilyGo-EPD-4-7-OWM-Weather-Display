@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
+from math import exp, log, sqrt
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,7 +9,7 @@ import zlib
 from test_phone_gnss import START, STOP, block, slot
 from decode_flight import ROW, slots
 from phone_forecast import read_fixes
-from score_cloud import compare, unpack, summarize
+from score_cloud import compare, coverage, radial_rank, unpack, summarize
 
 T = 1797000000
 MS = T * 1000 + 350
@@ -32,11 +33,28 @@ class CloudTest(unittest.TestCase):
         cls.fix = dict(type='fix', bootNs=1234, elapsedNs=1234, utcMs=MS, lat=47.1, lon=9,
                        mock=False, accuracyM=300)
 
+    def test_receiver_disks(self):
+        # A point at the centre gives a Rayleigh distance after receiver noise.
+        for p in (0, .1, .5, .8, .9, .95, .99999):
+            radius = 30*sqrt(-2*log(1-p))
+            self.assertAlmostEqual(radial_rank([(4, 7, 1, 0)], 4, 7, radius, 30), p, places=10)
+        # At radius = offset = sigma the Rice CDF is (1 - I0(1)/e)/2.
+        expected = (1-1.2660658777520084*exp(-1))/2
+        for x, y in ((5, 0), (0, -5), (3, 4)):
+            self.assertAlmostEqual(radial_rank([(x, y, 1, 0)], 0, 0, 5, 5), expected, places=10)
+        split = [(0, 0, .6, 0), (1e5, 0, .4, 1)]
+        self.assertAlmostEqual(radial_rank(split, 0, 0, 500, 10), .6)
+        self.assertAlmostEqual(radial_rank(split, 0, 0, 1e5, 10), .8, places=4)
+        self.assertEqual(coverage([{'radial_rank': (i+.5)/100} for i in range(100)]),
+                         {'50': 50., '80': 80., '90': 90., '95': 95.})
+
     def test_badge_to_reference(self):
         data = self.data + changed(self.head, flags=self.head.flags | 2, utc=T+15) + changed(self.points, utc=T+15)
         report, pairs = compare(data, {MS: self.fix, MS+15001: self.fix})
         self.assertEqual(report['records'], dict(headers=2, partial=1, complete=1))
-        self.assertEqual(len(summarize(pairs)), 2)
+        groups = summarize(pairs)
+        self.assertEqual(len(groups), 2)
+        self.assertTrue(all(g['coverage_pct']['50'] == 100 for g in groups))
         r = pairs[0]
         self.assertEqual((r['utc_ms'], r['marker_error_m'], r['since_fix_ms']), (MS, 0, 130000))
         self.assertEqual(r['raw_m'], 6.25)  # 25% on a second railway, 100 m away
@@ -56,6 +74,10 @@ class CloudTest(unittest.TestCase):
         self.assertEqual([x['local_rail'] for x in routes], [False, True])
         self.assertTrue(routes[1]['marker'])
         self.assertEqual(routes[1]['weight'], .25)
+        other = changed(self.head, line=1, course_deg=0, sigma_m=2)
+        _, planned = compare(other + self.data[80:], {MS: self.fix})
+        groups = summarize(pairs + planned)
+        self.assertEqual([(g['local_leads'], g['n']) for g in groups], [(False, 1), (True, 1)])
         legacy = changed(self.head, line=1)
         self.assertEqual(compare(legacy + self.data[80:], {})[0]['records']['damaged'], 1)
 

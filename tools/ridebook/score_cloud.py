@@ -4,7 +4,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
-from math import hypot, isfinite
+from math import cos, erf, exp, fsum, hypot, isfinite, pi, sin, sqrt
 import os
 from pathlib import Path
 from statistics import fmean
@@ -18,6 +18,46 @@ from flight_report import HORIZONS, U32, stats, xy
 from phone_forecast import read_fixes
 from phone_gnss import badge_sessions, badge_time_ms, nearest, project
 from utc_windows import excluded, parse_with_windows
+
+
+R68 = 1.5096  # Same isotropic receiver model as the energy score.
+LEVELS = (50, 80, 90, 95)
+# Integrate the upper half of the disk in strips, z = limit * sin(angle).
+# The substitution removes the vertical tangent at the edge of the disk.
+_STEP = pi / 64
+_STRIPS = tuple((sin((i+.5)*_STEP), cos((i+.5)*_STEP)) for i in range(32))
+
+
+def radial_rank(points, centre_x, centre_y, error, sigma):
+    """Probability of a phone report at least as close to the marker as this one."""
+    # For each point, rotate the horizontal axis towards the marker.
+    # Given the vertical error z, the horizontal interval has half-width x.
+    # Integrate its Gaussian probability. Nine sigmas bound the discarded
+    # tail below floating point precision. Distances are in units of sigma.
+    radius = error / sigma
+    limit = min(radius, 9.)
+    strips = []
+    for s, c in _STRIPS:
+        z = limit*s
+        width = sqrt(max(0., radius*radius - z*z))
+        weight = _STEP * limit*c * exp(-.5*z*z) / sqrt(2*pi)
+        strips.append((width, weight))
+
+    def inside(d):
+        if radius-d >= 9:
+            return 1.
+        if d-radius >= 9:
+            return 0.
+        return fsum(w * (erf((x-d)/sqrt(2)) + erf((x+d)/sqrt(2))) for x, w in strips)
+
+    p = fsum(w * inside(hypot(a-centre_x, b-centre_y)/sigma) for a, b, w, _ in points)
+    return min(1., max(0., p / fsum(w for _, _, w, _ in points)))
+
+
+def coverage(rows):
+    """Observed percentage inside each nominal predictive disk."""
+    return {str(level): round(100 * fmean(r['radial_rank'] <= level/100 for r in rows), 2)
+            for level in LEVELS}
 
 
 def unpack(data, index, h):
@@ -113,6 +153,7 @@ def compare(data, fixes, windows=()):
                    manual=bool(h.flags & 1), timetable_only=bool(h.flags & 8),
                    endurance=bool(h.flags & 32), platform=bool(h.flags & 64),
                    candidates=h.candidates, routes=service_weights(h, points))
+        row['radial_rank'] = radial_rank(points, h.x_m, h.y_m, row['marker_error_m'], row['radius_m']/R68)
         matches.append((row, x, y, points))
     if matches:
         score(matches)
@@ -129,7 +170,7 @@ def score(matches):
             batch = matches[start:start+256]
             request = []
             for row, x, y, points in batch:
-                request.append(f"{len(points)} {x} {y} {row['radius_m']/1.5096}")
+                request.append(f"{len(points)} {x} {y} {row['radius_m']/R68}")
                 request.extend(f'{a} {b} {w}' for a, b, w, _ in points)
             result = subprocess.run([exe], input='\n'.join(request)+'\n', text=True, stdout=subprocess.PIPE, check=True)
             for (row, *_), line in zip(batch, result.stdout.splitlines(), strict=True):
@@ -142,15 +183,17 @@ def summarize(rows):
         ms = r['since_fix_ms']
         age = 'no fix yet' if ms is None else HORIZONS[sum(ms >= t for t in (10000, 60000, 300000, 1800000))]
         source = 'manual' if r['manual'] else 'automatic' if r['routes'] else 'graph'
-        key = ('retained' if r['partial'] else 'complete', source, age)
+        local_leads = any(t['marker'] and t['local_rail'] for t in r['routes'])
+        key = ('retained' if r['partial'] else 'complete', source, local_leads, age)
         groups[key].append(r)
-    return [dict(scope=scope, source=source, fix_age=age, n=len(g),
+    return [dict(scope=scope, source=source, local_leads=local_leads, fix_age=age, n=len(g),
                  mean_energy_m=round(fmean(r['energy_m'] for r in g), 2),
+                 coverage_pct=coverage(g),
                  mean_raw_m=round(fmean(r['raw_m'] for r in g), 2),
                  marker_error_m=stats([r['marker_error_m'] for r in g]),
                  phone_radius_m=stats([r['radius_m'] for r in g]),
                  absolute_offset_ms=stats([abs(r['offset_ms']) for r in g]))
-            for (scope, source, age), g in sorted(groups.items())]
+            for (scope, source, local_leads, age), g in sorted(groups.items())]
 
 
 def main():
