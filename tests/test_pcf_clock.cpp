@@ -48,6 +48,15 @@ static void link(){
     assert(row.flags==(2|4) && row.quality==Budget && row.candidates==1439 && row.x==INT32_MIN);
     Reply legacy;assert(legacy.take(manual,report,15,100) && legacy.complete && legacy.reason==None);
     Reply invalid;report[15]=255;assert(!invalid.take(manual,report,18,100));
+    Request cache{CheckCache,q.id,false,false,true,false,true};cache.bytes(b);
+    assert(b[0]==1 && b[1]==Sync && !b[2] && b[3]==22 && !cache.adaptive());
+    Reply checked;
+    assert(!checked.take(cache,c,15,100)); // GPS reply forbidden
+    report[15]=3;assert(!checked.take(cache,report,16,100));
+    report[15]=2;assert(!checked.take(q,report,16,100));
+    assert(checked.take(cache,report,16,100) && checked.checked==2 && !checked.position());
+    checked.delivery(row,cache,false);assert(row.flags==65 && row.candidates==2);
+    Reply clock;assert(clock.take(cache,report,15,100) && !clock.checked);
     Planner p;assert(!p.due(50000,50000,true,false) && p.due(60000,60000,true,false));
     assert(!p.due(70000,70000,false,false) && p.due(70000,70000,false,true));
     p.start(UINT32_MAX-200000);p.result(false,UINT32_MAX-188000);

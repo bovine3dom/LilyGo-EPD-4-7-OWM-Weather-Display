@@ -15,7 +15,9 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, forecast, history, adaptive, network;
+    final boolean manual, extended, raw, forecast, history, adaptive, network, check;
+    // A check is a zero-duration SYNC. Earlier apps send only the clock.
+    static final int CHECK_PROFILE = 22;
     static final int NETWORK_TIME = 0x28, NETWORK_POSITION = 0x29;
     // Raw profile 24 adds separate dated observations. A 1.9 phone
     // interprets this as a 24 m early-stop target and keeps its normal link.
@@ -27,13 +29,14 @@ final class AssistPacket {
         id = input.getInt(4);
         // Only the explicit 45-second request supports detailed failure replies.
         manual = kind == POSITION && input.get(2) == 45;
-        extended = kind == POSITION && (input.get(3) & 128) != 0;
-        raw = extended && (input.get(3) & 64) != 0;
+        check = kind == SYNC && input.get(2) == 0 && input.get(3) == CHECK_PROFILE;
+        extended = check || (kind == POSITION && (input.get(3) & 128) != 0);
+        raw = kind == POSITION && extended && (input.get(3) & 64) != 0;
         int profile = input.get(3) & (raw ? 31 : 127);
         forecast = (raw || kind == SYNC) && profile == FORECAST_PROFILE;
-        history = raw && (profile == HISTORY_PROFILE || forecast);
+        history = check || (raw && (profile == HISTORY_PROFILE || forecast));
         adaptive = history && input.get(2) == 25;
-        network = history && (input.get(3) & 32) != 0;
+        network = check || (history && (input.get(3) & 32) != 0);
         duration = manual ? 45_000 : adaptive ? 25_000 : Math.min(input.get(2) & 255, 15) * 1000;
         target = history ? 25 : profile;
     }
@@ -55,6 +58,13 @@ final class AssistPacket {
                 .putInt(key).array();
     }
 
+    byte[] checked(long utcMs, String zone, boolean sharing) {
+        if (!check) throw new IllegalStateException();
+        byte[] frame = Arrays.copyOf(clock(utcMs, zone, false), 16);
+        frame[15] = (byte)(sharing ? 2 : 1);
+        return frame;
+    }
+
     byte[] miss(long utcMs, String zone, int reason, int detail) {
         byte[] frame = clock(utcMs, zone, false);
         if (!manual) return frame;
@@ -71,7 +81,12 @@ final class AssistPacket {
     }
 
     byte[] location(double lat, double lon, float accuracy, float speed, float bearing, long age) {
-        if (kind != POSITION || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)
+        if (kind != POSITION) return null;
+        return encode(lat, lon, accuracy, speed, bearing, age);
+    }
+
+    private byte[] encode(double lat, double lon, float accuracy, float speed, float bearing, long age) {
+        if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)
                 || !supported(accuracy, age)) return null;
         // Upper half of IEEE binary32 (bfloat16). Round a radius up, retaining
         // sub-metre detail without a range/saturation boundary at town scale.
@@ -88,7 +103,7 @@ final class AssistPacket {
     // clock. The queue inserts elapsed age just before the first write.
     byte[][] historical(long utcMs, double lat, double lon, float accuracy, float speed, float bearing) {
         if (!history || utcMs < 1577836800000L || utcMs >= 2147483647000L) return null;
-        byte[] pos = location(lat, lon, accuracy, speed, bearing, 0);
+        byte[] pos = encode(lat, lon, accuracy, speed, bearing, 0);
         if (pos == null) return null;
         byte[] header = start(15, HISTORY_TIME).putInt((int)(utcMs / 1000))
                 .putShort((short)(utcMs % 1000)).putInt(0).array();

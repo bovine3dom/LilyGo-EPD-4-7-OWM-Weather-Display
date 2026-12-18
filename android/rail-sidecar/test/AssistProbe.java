@@ -28,6 +28,20 @@ public final class AssistProbe {
         out.flush();
     }
     public static void main(String[] args) throws java.io.IOException {
+        byte[] sync = {1, 1, 0, 22, 52, 18, (byte)205, (byte)171};
+        AssistPacket check = AssistPacket.parse(sync);
+        assert check.kind == AssistPacket.SYNC && check.check && check.duration == 0;
+        assert check.history && check.network && !check.raw && !check.forecast && !check.adaptive;
+        assert new AssistPacket.Budget(check, 0, new long[0]).duration == 0;
+        assert check.location(0,0,50,0,0,0) == null;
+        assert check.historical(1700000000000L, 45, 0, 400, 0, 0)[1][0] == 0x2b;
+        assert check.network(1700000000000L, 100, true, 45, 0, 400)[1][0] == 0x29;
+        assert check.checked(1700000000000L, "UTC", true)[15] == 2;
+        assert check.checked(1700000000000L, "UTC", false)[15] == 1;
+        sync[2] = 15;
+        assert !AssistPacket.parse(sync).check;
+        sync[2] = 0;sync[3] = 23;
+        assert !AssistPacket.parse(sync).check && AssistPacket.parse(sync).forecast;
         byte[] raw = {1, 2, 15, 25, 52, 18, (byte)205, (byte)171};
         AssistPacket p = AssistPacket.parse(raw);
         assert p.id == 0xabcd1234 && p.duration == 15000 && p.target == 25;

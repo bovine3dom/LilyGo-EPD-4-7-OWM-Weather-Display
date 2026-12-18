@@ -9,7 +9,9 @@
 
 namespace badge::phone {
 // Each transfer fits a default ATT MTU. The request id belongs to one radio window.
-enum Kind : uint8_t {Pair=0, Sync=1, Locate=2};
+// CheckCache is local. On the wire it is a zero-duration SYNC. An older
+// phone sends a clock, so even a mixed installation cannot trigger GPS.
+enum Kind : uint8_t {Pair=0, Sync=1, Locate=2, CheckCache=3};
 enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Located, ClockOnly, SearchingGPS, Miss, Coarse, Limited, Reserve, Disabled, Unavailable, Stale, Local, Received};
 // Manual requests announce the longer window and support detailed outcomes.
 // A 1.3 phone clamps the duration to 15 s and returns the original clock frame.
@@ -29,13 +31,14 @@ struct Request {
     Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,history=false,forecast=false,network=false;
     // Profile 24 advertises a dated cache pair. Older apps interpret it
     // as a 24 m stop target. The original raw profile uses 25.
-    static constexpr uint8_t HistoryProfile=24,ForecastProfile=23;
+    static constexpr uint8_t HistoryProfile=24,ForecastProfile=23,CheckProfile=22;
     // The automatic duration byte also negotiates long-age code frames.
     // Older phones clamp it to 15 seconds and keep the original encoding.
     bool adaptive()const{return kind==Locate && raw && history && !manual;}
     unsigned seconds()const{return kind!=Locate?0:manual?45:adaptive()?25:15;}
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
         if(kind==Pair)return 100000;
+        if(kind==CheckCache)return connected?16000:9000;
         if(raw && kind==Locate && readAt && int32_t(now-readAt)>=0)
             return uint32_t(readAt-start)+(seconds()+10)*1000u;
         if(!manual)return kind==Sync?30000:connected?36000:12000;
@@ -44,7 +47,8 @@ struct Request {
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind;out[2]=seconds();out[3]=forecast?ForecastProfile:raw && history?HistoryProfile:25;
+        out[0]=1;out[1]=kind==CheckCache?Sync:kind;out[2]=seconds();
+        out[3]=kind==CheckCache?CheckProfile:forecast?ForecastProfile:raw && history?HistoryProfile:25;
         // Sidecar 1.13 masks the raw profile to five bits. Bit 5 adds
         // a distinct provider source and leaves both search budgets intact.
         if(kind==Locate)out[3]|=128|(raw?64:0)|(network && raw && history?32:0);
@@ -59,13 +63,16 @@ struct Reply {
     uint8_t bearing=255;
     Reason reason=None;uint16_t detail=0;
     bool complete=false;
+    uint8_t checked=0; // 0: legacy clock, 1: GPS cache, 2: network sharing enabled
     // The clock is sampled just before transmission. An optional fix has its
     // own elapsed age relative to this time. Never date a cached fix as new.
     bool take(Request req,const uint8_t* p,unsigned n,uint32_t now){
         if(complete || n<5 || u32(p+1)!=req.id)return false;
         bool report=req.manual && req.kind==Locate && n==18 && p[0]==0x10;
-        if(!utcMs && (report || (n==15 && (p[0]==0x10 || (req.kind==Locate && p[0]==0x11))))){
+        bool check=req.kind==CheckCache && n==16 && p[0]==0x10 && (p[15]==1 || p[15]==2);
+        if(!utcMs && (check || report || (n==15 && (p[0]==0x10 || (req.kind==Locate && p[0]==0x11))))){
             if(!PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
+            if(check)checked=p[15];
             if(report){
                 if(!p[15] || p[15]>TooOld || (p[15]==Budget && u16(p+16)>=1440))return false;
                 reason=Reason(p[15]);detail=u16(p+16);
@@ -92,10 +99,11 @@ struct Reply {
     // Type 19 joins one Android exchange to its delivery decision. Keep
     // the full request nonce and radius even when no new motion epoch follows.
     template<class Row> void delivery(Row& row,Request req,bool accepted)const{
-        row.flags=unsigned(req.kind)|(req.manual?4:0)|(radius?8:0)|(accepted?16:0);
+        // Low bits 3 are reserved for a historical position.
+        row.flags=(req.kind==CheckCache?65u:unsigned(req.kind))|(req.manual?4:0)|(radius?8:0)|(accepted?16:0);
         row.tod=req.id;row.utc=(utcMs-age)/1000;row.chain=(utcMs-age)%1000;
         row.age=ageAt(row.ms);
-        row.quality=reason;row.candidates=detail;
+        row.quality=reason;row.candidates=req.kind==CheckCache?checked:detail;
         if(radius){
             row.x=lon;row.y=lat;
             static_assert(sizeof(row.prior)==sizeof(radius));

@@ -122,6 +122,11 @@ static void test(){
     old.fix.age=UINT32_MAX-1;assert(old.fix.ageAt(2000)==UINT32_MAX);
     assert(SignalFrame::valid(q,f.bytes,20) && !SignalFrame::valid(q,f.bytes,19));
     assert(!SignalFrame::valid({Sync,q.id,false,true},f.bytes,20));
+    Request check{CheckCache,q.id,false,false,true,false,true};
+    assert(!SignalFrame::valid(check,f.bytes,20));
+    assert(SignalFrame::valid(check,frame(0x2a).bytes,15));
+    assert(SignalFrame::valid(check,frame(0x29).bytes,18));
+    assert(!SignalFrame::valid(check,frame(0x27).bytes,16));
     assert(!SignalFrame::valid({Locate,q.id+1,false,true},f.bytes,20));
     assert(!SignalFrame::valid({Locate,q.id},f.bytes,20));
     SignalStream s;

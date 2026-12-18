@@ -11,7 +11,9 @@ struct SignalFrame {
     uint32_t at;
     uint8_t bytes[20];
     static bool valid(Request req,const uint8_t* p,unsigned n){
-        if(!req.raw || req.kind!=Locate || n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x2b)return false;
+        if(n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x2b)return false;
+        if(req.kind==CheckCache){if(*p<0x28)return false;}
+        else if(!req.raw || req.kind!=Locate)return false;
         if(*p>=0x2a)return req.history && n==(*p==0x2a?15:18);
         if(*p>=0x28)return req.history && req.network && (*p==0x28?(n==20 && p[19]<=1):n==18);
         if(*p==0x27)return req.adaptive() && n==16 && u32(p+6)<=INT32_MAX;

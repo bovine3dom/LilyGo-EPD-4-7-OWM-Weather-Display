@@ -250,9 +250,9 @@ void launch(Kind kind){
     if(radio::active)return;
     const bool eligible=sdOnly && kind!=Pair;
     if(eligible){loadCache();allocate();}
-    bool need=eligible && aid && (kind==Sync || !gpsClock.known ||
+    bool need=eligible && kind!=CheckCache && aid && (kind==Sync || !gpsClock.known ||
         !aid->stream.nav.forecast.covers(time(nullptr)+3000));
-    auto signals=eligible && aid && (kind==Locate || need)?aid.get():nullptr;
+    auto signals=eligible && aid && (kind==Locate || kind==CheckCache || need)?aid.get():nullptr;
     if(signals)signals->begin();
     if(eligible)startupSync=true;
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
@@ -363,8 +363,10 @@ void tick(uint32_t now){
             state(Bonding);
         }
         if(radio::request.forecast && !radio::request.raw)aid->forecasts();
-        if(radio::request.raw){
-            aid->drain();aid->range(false);now=millis();
+        if(radio::request.raw || radio::request.history){
+            aid->drain();
+            if(radio::request.raw)aid->range(false);
+            now=millis();
         }
         bool complete=radio::done;
         if(complete && !replyAt)replyAt=now;
@@ -377,6 +379,7 @@ void tick(uint32_t now){
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop();
         if(radio::request.forecast)aid->forecasts();
+        if(kind==CheckCache && radio::request.history)aid->drain();
         if(radio::request.raw){aid->finish();saveCache();}
         else if(radio::request.forecast && aid->count)aid->range(true);
         if(radio::request.raw || radio::request.forecast)reportOrbits();

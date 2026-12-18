@@ -242,7 +242,7 @@ public final class Assist extends Service {
                 reason = detail = 0;
                 if (request.forecast) forecast = OrbitJob.transfer(request.id);
                 Recorder.link(event("assistRequest").v("manual", request.manual)
-                        .v("windowMs", request.duration).v("targetM", request.target)
+                        .v("windowMs", request.duration).v("targetM", request.target).v("check", request.check)
                         .v("extended", request.extended).v("rawLink", request.raw).v("history", request.history)
                         .v("forecast", request.forecast).v("records", forecast == null ? 0 : forecast.count));
             }
@@ -295,6 +295,7 @@ public final class Assist extends Service {
         main.removeCallbacks(mtuTimeout);
         waitingMtu = false;
         if (link == null || request == null || stopping) return;
+        if (request.check) { checkLocations(); return; }
         if (request.kind == AssistPacket.POSITION) { locate(); if (!ending && listener != null) pump(); }
         else respond(null);
     }
@@ -373,6 +374,39 @@ public final class Assist extends Service {
         Recorder.link(event("assistNetwork").v("utcMs", f.getTime()).v("sampleMs", at)
                 .v("ageMs", now-at).v("cached", cached).v("accuracyM", f.getAccuracy()));
         pump();
+    }
+    // Separate from locate(): a check has no GPS reservation, GPS listener,
+    // motion burst, forecast download or extension. All fixes are dated.
+    private final Runnable finishCheck = () -> {
+        if (request != null && request.check) respond(null);
+    };
+    private void checkLocations() {
+        signals = new AssistSignals(gps, request, this::pump, pending);
+        shareNetwork = prefs(this).getBoolean(SHARE_NETWORK, false);
+        try {
+            Location f = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+            historical(f, SystemClock.elapsedRealtime());
+        } catch (RuntimeException ignored) { /* Network and clock still work. */ }
+        if (link == null) return;
+        if (shareNetwork) {
+            long id = Integer.toUnsignedLong(request.id);
+            Recorder.networkReport(SearchSensors.cache(id, gps, f -> networkPosition(f, true)));
+            if (link == null) return;
+            int charge = getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if (charge >= 15) {
+                // The provider can answer synchronously. Finish on the next
+                // loop turn, after the location callback has queued its pair.
+                long until = SystemClock.elapsedRealtime() + 3000;
+                main.postDelayed(finishCheck, 3000);
+                networkLookup = new SearchSensors(id, until, null, row -> {
+                    Recorder.networkReport(row);
+                    main.post(finishCheck);
+                });
+                networkLookup.request(gps, main, f -> networkPosition(f, false));
+                return;
+            }
+        }
+        respond(null);
     }
     private void locate() {
         reason = AssistPacket.FAULT;
@@ -461,6 +495,7 @@ public final class Assist extends Service {
     private void releaseGPS() {
         main.removeCallbacks(endGPS);
         if (networkLookup != null) { networkLookup.close(); networkLookup = null; }
+        main.removeCallbacks(finishCheck);
         if (signals != null) signals.close();
         if (listener != null) {
             try { gps.removeUpdates(listener); } catch (RuntimeException ignored) {}
@@ -540,8 +575,8 @@ public final class Assist extends Service {
             deliveryStatus = missed();
             clock = request.miss(utc, zone, reason, detail);
         } else {
-            deliveryStatus = "Clock sent";
-            clock = request.clock(utc, zone, second != null);
+            deliveryStatus = request.check ? "Checked locations" : "Clock sent";
+            clock = request.check ? request.checked(utc, zone, shareNetwork) : request.clock(utc, zone, second != null);
         }
         if (!pairing) {
             Events.Row sent = event("assistReply").v("utcMs", utc)
