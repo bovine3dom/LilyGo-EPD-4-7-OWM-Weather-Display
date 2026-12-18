@@ -181,6 +181,16 @@ The badge checks the recording header and the cache checksum before each use.
 Each 16-byte entry gives the recorder folder, file, byte offset and checksum of a forecast.
 Keep **both** `RAILTRIP` and `FIELDLOG` together when you copy a card. Treat these folders as private location data.
 
+To inspect the saved summaries on a computer, run:
+
+```sh
+python3 tools/ridebook/export_rides.py --journeys /private/RAILTRIP/*.TRJ
+```
+
+The `replay` field gives the station names, UTC times, recorder ticks and time sources.
+A `null` value indicates a recording without verified limits. Keep each `.BND` beside its matching `.TRJ`.
+The other fields describe the complete recording.
+
 ### Replay a ride
 
 1. Open a card entry in **Saved rides**. Tap **Replay** to open the last map.

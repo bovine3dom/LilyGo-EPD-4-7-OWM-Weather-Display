@@ -49,6 +49,56 @@ def export(lines,names):
     return dict(station_and_timetable_source='https://opentransportdata.swiss',rides=[rides[k] for k in sorted(rides)])
 
 
+def replay_window(data):
+    """Use the badge's two Station records. Keep receiver coordinates private."""
+    stops = []
+    for name, lat, lon, utc, tick, source in struct.iter_unpack('<40siiIII', data):
+        if (not name[0] or name[-1] or not utc or source not in (1, 2)
+                or abs(lat) > 9000000 or abs(lon) > 18000000):
+            return None
+        stops.append(dict(name=name.partition(b'\0')[0].decode('latin1'), tick_ms=tick,
+                          time_utc=datetime.fromtimestamp(utc, timezone.utc).isoformat(),
+                          source='measured' if source == 1 else 'timetable'))
+    start, end = stops
+    if start['time_utc'] >= end['time_utc'] or not 0 < (end['tick_ms']-start['tick_ms']) % 2**32 < 2**31:
+        return None
+    return {'from': start, 'to': end}
+
+
+def archive(path):
+    """Read the immutable RTJ1 header and its optional checked station cache."""
+    with path.open('rb') as f:
+        header = f.read(4096)
+    if len(header) != 4096:
+        raise ValueError('short journey header')
+    tag, seq, _, frames, visible = struct.unpack_from('<4s4I', header)
+    crc, = struct.unpack_from('<I', header, 4092)
+    if (tag != b'RTJ1' or not seq or visible > frames or path.stat().st_size != 4096 + frames*16
+            or zlib.crc32(header[:-4]) != crc):
+        raise ValueError('journey header checksum or length')
+    size, = struct.unpack_from('<H', header, 28)
+    ride = decode(header[24:24+size], {})
+    if ride['sequence'] != seq:
+        raise ValueError('journey sequence mismatch')
+    for i, stop in enumerate(ride['stations']):
+        offset = 24 + 719 + 40*i
+        name = header[offset:offset+40]
+        if name[-1]:
+            raise ValueError('incomplete station name')
+        stop['name'] = name.partition(b'\0')[0].decode('latin1') or None
+    ride['between_trains_s'], = struct.unpack_from('<I', header, 2664+8)
+    window = replay_window(header[3876:3996])
+    cache = path.with_suffix('.BND')
+    if window is None and cache.is_file():
+        with cache.open('rb') as f:
+            data = f.read(129)
+        if (len(data) == 128 and struct.unpack_from('<I', data)[0] == crc and
+                struct.unpack_from('<I', data, 124)[0] == zlib.crc32(data[:124])):
+            window = replay_window(data[4:124])
+    ride['replay'] = window
+    return ride
+
+
 def checkpoints(data):
     """Match complete TRP1 summaries to the preceding shutdown estimate."""
     from decode_flight import ROW, slots
@@ -77,10 +127,14 @@ def checkpoints(data):
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--table',type=Path,default=TABLE)
-    ap.add_argument('--checkpoints',type=Path,nargs='+',help='Read power-down summaries from one or more .RID files')
+    inputs=ap.add_mutually_exclusive_group()
+    inputs.add_argument('--checkpoints',type=Path,nargs='+',help='Read power-down summaries from one or more .RID files')
+    inputs.add_argument('--journeys',type=Path,nargs='+',help='Read saved .TRJ summaries and station replay times')
     args=ap.parse_args()
     try:
-        if args.checkpoints:
+        if args.journeys:
+            result=dict(rides=[archive(f) for f in args.journeys])
+        elif args.checkpoints:
             result=dict(rides=[ride for f in args.checkpoints for ride in checkpoints(f.read_bytes())])
         else:
             result=export(sys.stdin,stations(args.table))

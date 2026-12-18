@@ -2,10 +2,11 @@
 import struct
 import sys
 import unittest
+import tempfile
 import zlib
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/ridebook'))
-from export_rides import TABLE, checkpoints, decode, export, stations
+from export_rides import TABLE, archive, checkpoints, decode, export, stations
 
 
 fixture=None
@@ -18,6 +19,42 @@ class Export(unittest.TestCase):
         ride,=checkpoints(fixture.read_bytes())
         self.assertEqual((ride['service'],ride['boot'],ride['tick_ms']),('IR35',7,10000))
         self.assertEqual((ride['charge_pct'],ride['elapsed_s'],ride['sequence']),(5,10,1))
+
+    def test_journey_windows(self):
+        def seal(body):
+            return body + struct.pack('<I', zlib.crc32(body))
+        header = bytearray(4092)
+        struct.pack_into('<4sI', header, 0, b'RTJ1', 17)
+        record = bytearray(73)
+        struct.pack_into('<4sHBBIQ', record, 0, b'TRP1', 77, 1, 0, 17, 1797362800)
+        header[24:101] = seal(record)
+        header[743:749] = b'Z\xfcrich'
+        struct.pack_into('<I', header, 2672, 73)
+        limits = struct.pack('<40siiIII', b'Nice-Ville', 4340000, 720000, 1797444000, 0xfffffff0, 2)
+        limits += struct.pack('<40siiIII', b'Shanklin', 5063000, -118000, 1797532260, 88259984, 1)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/'00000011.TRJ'
+            path.write_bytes(seal(header))
+            self.assertIsNone(archive(path)['replay'])
+            cache = path.with_suffix('.BND')
+            cache.write_bytes(seal(bytes(4) + limits))
+            self.assertIsNone(archive(path)['replay'])
+            cache.write_bytes(seal(seal(header)[-4:] + limits))
+            saved = archive(path)
+            self.assertEqual(saved['replay']['from']['name'], 'Nice-Ville')
+            self.assertEqual(saved['replay']['from']['source'], 'timetable')
+            self.assertEqual(saved['replay']['to']['time_utc'], '2026-12-17T18:31:00+00:00')
+            self.assertEqual(saved['stations'][0]['name'], 'Zürich')
+            self.assertEqual(saved['between_trains_s'], 73)
+            cache.write_bytes(cache.read_bytes()[:-1])
+            self.assertIsNone(archive(path)['replay'])
+            header[3876:3996] = limits
+            path.write_bytes(seal(header))
+            self.assertEqual(archive(path), saved)
+            header[3900] ^= 1
+            path.write_bytes(header+path.read_bytes()[-4:])
+            with self.assertRaises(ValueError):
+                archive(path)
 
     def test_roundtrip(self):
         names=stations(TABLE);label=b'IR35 2363'
