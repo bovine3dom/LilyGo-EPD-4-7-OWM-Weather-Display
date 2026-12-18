@@ -15,7 +15,8 @@ final class AssistPacket {
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, forecast, history, adaptive;
+    final boolean manual, extended, raw, forecast, history, adaptive, network;
+    static final int NETWORK_TIME = 0x28, NETWORK_POSITION = 0x29;
     // Raw profile 24 adds separate dated observations. A 1.9 phone
     // interprets this as a 24 m early-stop target and keeps its normal link.
     static final int FORECAST_PROFILE = 23, HISTORY_PROFILE = 24, HISTORY_TIME = 0x2a, HISTORY_POSITION = 0x2b;
@@ -32,6 +33,7 @@ final class AssistPacket {
         forecast = (raw || kind == SYNC) && profile == FORECAST_PROFILE;
         history = raw && (profile == HISTORY_PROFILE || forecast);
         adaptive = history && input.get(2) == 25;
+        network = history && (input.get(3) & 32) != 0;
         duration = manual ? 45_000 : adaptive ? 25_000 : Math.min(input.get(2) & 255, 15) * 1000;
         target = history ? 25 : profile;
     }
@@ -93,6 +95,17 @@ final class AssistPacket {
         pos[0] = HISTORY_POSITION;
         return new byte[][]{header, Arrays.copyOf(pos, 18)};
     }
+    // The provider can return the same sample from both calls. Preserve
+    // its elapsed timestamp independently of the provider's wall clock.
+    byte[][] network(long utcMs, long sampleMs, boolean cached, double lat, double lon, float accuracy) {
+        if (!network || sampleMs < 0) return null;
+        byte[][] pair = historical(utcMs, lat, lon, accuracy, Float.NaN, Float.NaN);
+        if (pair == null) return null;
+        pair[0] = ByteBuffer.wrap(Arrays.copyOf(pair[0], 20)).order(ByteOrder.LITTLE_ENDIAN)
+                .put(0, (byte)NETWORK_TIME).putInt(15, (int)sampleMs).put(19, (byte)(cached ? 1 : 0)).array();
+        pair[1][0] = NETWORK_POSITION;
+        return pair;
+    }
     static void dateHistory(byte[] header, long ageMs) {
         // Saturation leaves the original UTC intact for the journal.
         ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).putInt(11, (int)Math.min(0xffffffffL, ageMs));
@@ -122,7 +135,7 @@ final class AssistPacket {
             return start(16, 0x27).put(frame[5]).putInt((int)ageMs).put(frame, 8, 6).array();
         byte[] copy = frame.clone();
         ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putInt(1, id);
-        if (copy[0] == HISTORY_TIME) dateHistory(copy, ageMs);
+        if (copy[0] == HISTORY_TIME || copy[0] == NETWORK_TIME) dateHistory(copy, ageMs);
         return copy;
     }
     // Logarithmic standard errors. Round up to avoid excess precision.

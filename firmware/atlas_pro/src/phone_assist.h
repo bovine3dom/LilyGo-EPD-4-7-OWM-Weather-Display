@@ -25,7 +25,7 @@ inline uint32_t zoneKey(const char* label){
 inline uint16_t u16(const uint8_t* b){return b[0]|uint16_t(b[1])<<8;}
 inline uint32_t u32(const uint8_t* b){return u16(b)|uint32_t(u16(b+2))<<16;}
 struct Request {
-    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,history=false,forecast=false;
+    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,history=false,forecast=false,network=false;
     // Profile 24 advertises a dated cache pair. Older apps interpret it
     // as a 24 m stop target. The original raw profile uses 25.
     static constexpr uint8_t HistoryProfile=24,ForecastProfile=23;
@@ -44,7 +44,9 @@ struct Request {
     }
     void bytes(uint8_t* out)const{
         out[0]=1;out[1]=kind;out[2]=seconds();out[3]=forecast?ForecastProfile:raw && history?HistoryProfile:25;
-        if(kind==Locate)out[3]|=128|(raw?64:0);
+        // Sidecar 1.13 masks the raw profile to five bits. Bit 5 adds
+        // a distinct provider source and leaves both search budgets intact.
+        if(kind==Locate)out[3]|=128|(raw?64:0)|(network && raw && history?32:0);
         for(int i=0;i<4;i++)out[4+i]=uint8_t(id>>(8*i));
     }
 };

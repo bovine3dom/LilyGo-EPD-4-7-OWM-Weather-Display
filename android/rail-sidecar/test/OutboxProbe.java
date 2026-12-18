@@ -91,6 +91,23 @@ public final class OutboxProbe {
         assert pending.size() == 1;
         c.priorityAt(AT, fix());
         assert pending.size() == 0;
+        // A provider sample and GPS can share a timestamp. Preserve
+        // both sources, including when a cached packet needs a retry.
+        assert !next.network && next.network(UTC, AT, false, 1, 2, 20) == null;
+        AssistPacket provider = AssistPacket.parse(new byte[]{1,2,25,(byte)247,52,18,(byte)205,(byte)171});
+        assert provider.network && provider.forecast && provider.history && provider.adaptive && provider.target == 25;
+        SignalOutbox.Pending both = new SignalOutbox.Pending();
+        SignalOutbox u = new SignalOutbox(provider, both);
+        byte[][] net = provider.network(UTC, AT, true, 45.1234567, -4.7654321, 350);
+        u.priorityAt(AT, net);
+        assert u.take(AT+400, true)[0] == 0x28;
+        u.disconnect();both.keepFix(AT, fix());assert both.size() == 2;
+        SignalOutbox v = new SignalOutbox(provider, both);
+        byte[] time = v.take(NOW, true);
+        assert time.length == 20 && time[0] == 0x28 && time[19] == 1;
+        assert word(time, 11) == NOW-AT && word(time, 15) == AT;
+        send(time);v.ack();send(v.take(NOW+1, true));v.ack();
+        assert v.take(NOW+2, true)[0] == 0x2a;
         System.out.flush();
     }
 }

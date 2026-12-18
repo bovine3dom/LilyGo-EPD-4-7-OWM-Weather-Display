@@ -62,12 +62,14 @@ public final class Recorder extends Service {
     // Cache reads also cover a GPS budget pause or an immediate GPS reply.
     private final java.util.HashSet<Long> networkTimes = new java.util.HashSet<>();
     private SearchSensors sensors;
-    static void networkCache(int id) {
+    static boolean wantsNetwork() {
+        Recorder r = journal;
+        return r != null && r.state.network && !r.state.stopping;
+    }
+    static void networkReport(Events.Row row) {
         Recorder r = journal;
         if (r == null || !r.state.network || r.state.stopping) return;
-        r.worker.post(() -> {
-            if (!r.closed) r.extra(SearchSensors.cache(Integer.toUnsignedLong(id), r.gps));
-        });
+        r.worker.post(() -> { if (!r.closed) r.extra(row); });
     }
     private void extra(Events.Row row) {
         write(() -> {
@@ -103,10 +105,9 @@ public final class Recorder extends Service {
             listen();
             notices.notify(NOTICE, notice());
         }
-        if ((state.network || state.motion) && burstUntil == until && !state.stopping) {
+        if (state.motion && burstUntil == until && !state.stopping) {
             sensors = new SearchSensors(id, until, getSystemService(SensorManager.class), this::extra);
-            if (state.network) sensors.request(gps, worker);
-            if (state.motion && burstUntil == until && !state.stopping) sensors.listen(worker);
+            sensors.listen(worker);
         }
     }
     static void assistFix(Location f) {

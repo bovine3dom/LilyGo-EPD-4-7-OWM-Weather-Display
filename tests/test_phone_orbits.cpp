@@ -211,7 +211,21 @@ int main(int argc,char** argv){
             assert(stream.take(f)==(j==2?SignalStream::Codes:SignalStream::None));
         }
         auto& e=stream.epoch;
-        assert(getchar()==EOF && e.utcMs==1700000000123LL && int32_t(e.at)==-611332);
+        assert(e.utcMs==1700000000123LL && int32_t(e.at)==-611332);
+        Request provider=live;provider.network=true;provider.forecast=true;
+        uint8_t bytes[8];provider.bytes(bytes);assert(bytes[3]==247);
+        Historical net;SignalFrame packet[2]{};
+        for(unsigned j=0;j<2;++j){
+            auto& w=packet[j];w.at=10000+j*20;int len=getchar();
+            assert(len>0 && len<=20 && fread(w.bytes,1,len,stdin)==unsigned(len));
+            assert(SignalFrame::valid(provider,w.bytes,len) && !SignalFrame::valid(live,w.bytes,len));
+            assert(net.take(w)==bool(j));
+        }
+        assert(getchar()==EOF && net.network && net.cached && net.sample==30000);
+        assert(net.fix.stamp()==1700000000123LL && int32_t(net.fix.tick())==-611332);
+        assert(net.fix.lat==451234567 && net.fix.lon==-47654321 && net.fix.radius==350);
+        assert(!net.take(packet[0]));
+        packet[1].bytes[0]=0x2b;assert(!net.take(packet[1]));
         assert(e.n==2 && e.rows[0].sv==12 && e.rows[0].txNs==123456789012345LL);
         assert(e.rows[1].sv==24 && e.rows[1].txNs==123456787654321LL);
         PhoneHistory h;

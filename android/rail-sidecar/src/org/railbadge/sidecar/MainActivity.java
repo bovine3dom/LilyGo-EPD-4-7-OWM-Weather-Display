@@ -176,14 +176,26 @@ public final class MainActivity extends Activity {
             if (Assist.running) {
                 startService(new Intent(this, Assist.class).setAction(Assist.STOP));
             } else if (Assist.saved(this) != null) {
-                new AlertDialog.Builder(this).setTitle("Start Assist?")
+                CheckBox provider = new CheckBox(this);
+                provider.setText("Share network location with the badge");
+                provider.setChecked(Assist.prefs(this).getBoolean(Assist.SHARE_NETWORK, false));
+                LinearLayout options = box(LinearLayout.VERTICAL);
+                options.setPadding(dp(20), dp(6), dp(20), dp(6));
+                options.addView(provider);
+                TextView hint = new TextView(this);
+                hint.setText("Includes older positions from Wi-Fi and cell towers. One lookup per GPS search can use mobile data.");
+                options.addView(hint);
+                new AlertDialog.Builder(this).setTitle("Start Assist?").setView(options)
                         .setMessage("Share time, GPS fixes and satellite measurements with your paired badge. "
                                 + "GPS searches can use 90 seconds per hour. "
                                 + "A daily GPS forecast uses about 222 kB over Wi-Fi or mobile data. "
                                 + "Automatic searches can use up to 25 seconds each. Manual searches can use up to 45 seconds. "
                                 + (Recorder.live == null ? "Use the notification to stop."
                                         : "Recording continues and includes the badge exchanges."))
-                        .setPositiveButton("Start Assist", (d, i) -> requestAssist())
+                        .setPositiveButton("Start Assist", (d, i) -> {
+                            Assist.prefs(this).edit().putBoolean(Assist.SHARE_NETWORK, provider.isChecked()).apply();
+                            requestAssist();
+                        })
                         .setNegativeButton("Cancel", null).show();
             } else {
                 new AlertDialog.Builder(this).setTitle("Pair Rail S3")

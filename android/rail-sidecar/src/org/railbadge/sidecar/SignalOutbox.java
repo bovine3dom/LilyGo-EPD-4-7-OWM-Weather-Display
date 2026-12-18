@@ -12,7 +12,8 @@ final class SignalOutbox {
         int next;
         boolean retry;
         Group(long at, byte[][] parts) { this.at = at;this.parts = parts; }
-        boolean history() { return parts[0][0] == AssistPacket.HISTORY_TIME; }
+        boolean network() { return parts[0][0] == AssistPacket.NETWORK_TIME; }
+        boolean history() { return network() || parts[0][0] == AssistPacket.HISTORY_TIME; }
     }
 
     /** One paired device for the lifetime of the Assist service. */
@@ -23,7 +24,7 @@ final class SignalOutbox {
         private void keep(Group g) {
             // Differential ranging needs two simultaneous codes. A survey
             // and an orbit broadcast each have a separate, live time base.
-            if (g.history()) forgetFix(g.at);
+            if (g.history()) forget(g.at, g.network());
             else if (g.parts[0][0] != 0x23 || g.parts.length < 3) return;
             if (size() == 32) { groups.removeFirst();++dropped; }
             g.next = 0;
@@ -33,8 +34,9 @@ final class SignalOutbox {
         void keepFix(long at, byte[][] parts) {
             if (parts != null) keep(new Group(at, parts));
         }
-        void forgetFix(long at) {
-            groups.removeIf(g -> g.history() && g.at == at);
+        void forgetFix(long at) { forget(at, false); }
+        private void forget(long at, boolean network) {
+            groups.removeIf(g -> g.history() && g.network() == network && g.at == at);
         }
     }
 
@@ -61,7 +63,7 @@ final class SignalOutbox {
         return true;
     }
     void priorityAt(long at, byte[][] parts) {
-        pending.forgetFix(at);
+        pending.forget(at, parts[0][0] == AssistPacket.NETWORK_TIME);
         Group current = queue.peek();
         if (current != null && current.next > 0) queue.remove();
         queue.addFirst(new Group(at, parts));
@@ -71,7 +73,7 @@ final class SignalOutbox {
     private void retry(long now) {
         while (retries < 8 && pending.size() > 0) {
             Group g = pending.groups.peek();
-            if (now < g.at || now - g.at > Integer.MAX_VALUE) {
+            if ((g.network() && !request.network) || now < g.at || now - g.at > Integer.MAX_VALUE) {
                 pending.groups.remove();
                 ++pending.dropped;
                 continue;

@@ -13,6 +13,7 @@ struct SignalFrame {
     static bool valid(Request req,const uint8_t* p,unsigned n){
         if(!req.raw || req.kind!=Locate || n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x2b)return false;
         if(*p>=0x2a)return req.history && n==(*p==0x2a?15:18);
+        if(*p>=0x28)return req.history && req.network && (*p==0x28?(n==20 && p[19]<=1):n==18);
         if(*p==0x27)return req.adaptive() && n==16 && u32(p+6)<=INT32_MAX;
         constexpr uint8_t sizes[]={20,20,20,14,20,8,20};
         return *p<=0x26 && n==sizes[*p-0x20];
@@ -22,16 +23,19 @@ struct SignalFrame {
 // during an orbit or power pause. Only adjacent, complete parts count.
 struct Historical {
     Reply fix;
-    bool waiting=false;
+    uint32_t sample=0;
+    uint8_t expected=0;
+    bool network=false,cached=false;
     bool take(const SignalFrame& frame){
         auto p=frame.bytes;
-        bool second=waiting && *p==0x2b;
-        waiting=false;
-        if(second)return fix.coordinates(p,true);
-        if(*p!=0x2a || !PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
+        bool second=expected && *p==expected;
+        expected=0;
+        if(second)return fix.coordinates(p,true) && (!network || (fix.speed==65535 && fix.bearing==255));
+        if((*p!=0x2a && *p!=0x28) || !PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
+        network=*p==0x28;sample=network?u32(p+15):0;cached=network && p[19];
         fix={};fix.at=frame.at;fix.age=u32(p+11);
         fix.utcMs=1000LL*u32(p+5)+u16(p+9)+fix.age;
-        waiting=true;return false;
+        expected=*p+1;return false;
     }
 };
 // One Bluedroid producer, one application consumer. Write replies retain

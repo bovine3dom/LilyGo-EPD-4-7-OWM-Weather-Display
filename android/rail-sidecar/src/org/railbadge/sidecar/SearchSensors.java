@@ -14,6 +14,7 @@ final class SearchSensors implements SensorEventListener {
     private final SensorManager sensors;
     private final Consumer<Events.Row> log;
     private CancellationSignal lookup;
+    private Consumer<Location> deliver;
     private long requestNs;
     private boolean listening;
 
@@ -31,18 +32,20 @@ final class SearchSensors implements SensorEventListener {
                 .v("result", location == null ? result : "fix");
     }
 
-    static Events.Row cache(long id, LocationManager manager) {
+    static Events.Row cache(long id, LocationManager manager, Consumer<Location> deliver) {
         long start = SystemClock.elapsedRealtimeNanos();
         try {
             if (!manager.hasProvider(PROVIDER)) return network(id, "cache", start, "missing", null);
             Location saved = manager.getLastKnownLocation(PROVIDER);
+            if (saved != null) deliver.accept(saved);
             return network(id, "cache", start, "empty", saved);
         } catch (RuntimeException e) {
             return network(id, "cache", start, "error", null);
         }
     }
 
-    void request(LocationManager manager, Handler worker) {
+    void request(LocationManager manager, Handler worker, Consumer<Location> deliver) {
+        this.deliver = deliver;
         requestNs = SystemClock.elapsedRealtimeNanos();
         try {
             if (!manager.hasProvider(PROVIDER)) { result("missing", null); return; }
@@ -60,6 +63,7 @@ final class SearchSensors implements SensorEventListener {
     private void result(String status, Location f) {
         lookup = null;
         log.accept(network(id, "current", requestNs, status, f));
+        if (f != null) deliver.accept(f);
     }
 
     private boolean register(int type, Handler worker) {

@@ -23,6 +23,7 @@ import java.util.Locale;
 public final class Assist extends Service {
     static final String PAIR = "pair", START = "assist", STOP = "stop_assist", CHANNEL = "badge";
     static final int NOTICE = 27;
+    static final String SHARE_NETWORK = "shareNetwork";
     static volatile boolean running, pairing;
     static volatile String status = "";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -49,7 +50,10 @@ public final class Assist extends Service {
     private int window;
     private boolean extendedSearch;
     private boolean scanning, stopping, askedBond;
-    private int association, replies, fixes, windows, cachedSent;
+    private int association, replies, fixes, windows, cachedSent, networkSent;
+    private boolean shareNetwork, networkWrite;
+    private SearchSensors networkLookup;
+    private long lastNetwork = -1;
     private final java.util.HashSet<Long> cachedTimes = new java.util.HashSet<>();
     private boolean cacheWrite;
     private long connectedAt, listeningAt, gpsMs;
@@ -83,7 +87,7 @@ public final class Assist extends Service {
         if (running) return;
         remove(c, prefs(c).getInt("association", -1));
         OrbitJob.disable(c);
-        prefs(c).edit().remove("association").remove("address").apply();
+        prefs(c).edit().remove("association").remove("address").remove(SHARE_NETWORK).apply();
         status = "Forget Rail S3 in Android Bluetooth settings too.";
     }
 
@@ -101,7 +105,8 @@ public final class Assist extends Service {
     private void update(String text) {
         status = text;
         if (!pairing) status += " · " + replies + " replies · " + fixes + " fixes"
-                + (cachedSent == 0 ? "" : " · " + cachedSent + " historical") + " · " + windows
+                + (cachedSent == 0 ? "" : " · " + cachedSent + " historical")
+                + (networkSent == 0 ? "" : " · " + networkSent + " network") + " · " + windows
                 + " GPS starts · " + ((gpsMs + 500) / 1000) + " s";
         if (!stopping) getSystemService(NotificationManager.class).notify(NOTICE, notice());
     }
@@ -264,6 +269,7 @@ public final class Assist extends Service {
             if (signalWrite) {
                 if (signals != null) signals.outbox.ack();
                 if (cacheWrite) { ++cachedSent;cacheWrite = false; }
+                if (networkWrite) { ++networkSent;networkWrite = false; }
                 signalWrite = false;pump();return;
             }
             if (second != null) {
@@ -355,8 +361,20 @@ public final class Assist extends Service {
         signals.outbox.priorityAt(fix.getElapsedRealtimeMillis(), pair);
         pump();
     }
+    private void networkPosition(Location f, boolean cached) {
+        if (!shareNetwork || ending || stopping || link == null || signals == null || f.isMock()
+                || !f.hasAccuracy() || !LocationManager.NETWORK_PROVIDER.equals(f.getProvider())) return;
+        long at = f.getElapsedRealtimeMillis(), now = SystemClock.elapsedRealtime();
+        if (at == lastNetwork || at > now) return;
+        byte[][] pair = request.network(f.getTime(), at, cached, f.getLatitude(), f.getLongitude(), f.getAccuracy());
+        if (pair == null) return;
+        lastNetwork = at;
+        signals.outbox.priorityAt(at, pair);
+        Recorder.link(event("assistNetwork").v("utcMs", f.getTime()).v("sampleMs", at)
+                .v("ageMs", now-at).v("cached", cached).v("accuracyM", f.getAccuracy()));
+        pump();
+    }
     private void locate() {
-        Recorder.networkCache(request.id);
         reason = AssistPacket.FAULT;
         detail = bestRadius = 0;
         stale = false;
@@ -365,6 +383,12 @@ public final class Assist extends Service {
             // Constructing the write queue leaves all GNSS listeners off.
             // A cache hit can still reach the badge during a budget pause.
             if (request.raw) signals = new AssistSignals(gps, request, this::pump, pending);
+            shareNetwork = request.network && prefs(this).getBoolean(SHARE_NETWORK, false);
+            if (shareNetwork || Recorder.wantsNetwork()) {
+                Recorder.networkReport(SearchSensors.cache(Integer.toUnsignedLong(request.id), gps,
+                        f -> networkPosition(f, true)));
+                if (link == null) return;
+            }
             Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             long now = SystemClock.elapsedRealtime();
             boolean fresh = usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000;
@@ -422,6 +446,11 @@ public final class Assist extends Service {
                     .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setDurationMillis(window).build(),
                     getMainExecutor(), listener);
             Recorder.beginBurst(request.id, listeningAt + window);
+            if (shareNetwork || Recorder.wantsNetwork()) {
+                networkLookup = new SearchSensors(Integer.toUnsignedLong(request.id), listeningAt + window,
+                        null, Recorder::networkReport);
+                networkLookup.request(gps, main, f -> networkPosition(f, false));
+            }
             ++windows;
             reason = AssistPacket.NO_FIX;
             detail = (budget.duration + 999) / 1000;
@@ -431,6 +460,7 @@ public final class Assist extends Service {
     }
     private void releaseGPS() {
         main.removeCallbacks(endGPS);
+        if (networkLookup != null) { networkLookup.close(); networkLookup = null; }
         if (signals != null) signals.close();
         if (listener != null) {
             try { gps.removeUpdates(listener); } catch (RuntimeException ignored) {}
@@ -473,7 +503,7 @@ public final class Assist extends Service {
         if (p == null && out != null && listener != null && !ending) {
             p = out.take(now, true);
             if (p != null) {
-                boolean fix = p[0] == AssistPacket.HISTORY_TIME;
+                boolean fix = p[0] == AssistPacket.HISTORY_TIME || p[0] == AssistPacket.NETWORK_TIME;
                 ByteBuffer b = ByteBuffer.wrap(p).order(ByteOrder.LITTLE_ENDIAN);
                 int offset = fix ? 5 : 10;
                 long utc = b.getInt(offset) * 1000L + b.getShort(offset + 4);
@@ -483,6 +513,7 @@ public final class Assist extends Service {
         }
         if (p != null) {
             signalWrite = true;cacheWrite = p[0] == AssistPacket.HISTORY_POSITION;
+            networkWrite = p[0] == AssistPacket.NETWORK_POSITION;
             write(p);return;
         }
         // Sample the clock after the last raw write has completed.
@@ -554,7 +585,8 @@ public final class Assist extends Service {
                     .v("dropped", pending.dropped));
         main.removeCallbacks(mtuTimeout);
         signals = null; forecast = null; mtu = 23;
-        ending = signalWrite = cacheWrite = waitingMtu = false;
+        ending = signalWrite = cacheWrite = networkWrite = waitingMtu = false;
+        lastNetwork = -1;
         cachedTimes.clear();
         BluetoothGatt old = link;link = null;request = null;best = null;second = null;data = null;
         if (old != null) {
