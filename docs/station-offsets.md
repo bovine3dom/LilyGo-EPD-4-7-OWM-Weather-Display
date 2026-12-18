@@ -76,6 +76,57 @@ This comparison uses the call alone, so the age of a previous fix has no effect.
 All five calls had complete conditional forecasts. Two IC calls lacked a badge reference.
 The single badge observation at Voghera still lay outside the 95% region. It refers to the same visit as one phone sample.
 
+## Repeat with the full train forecast
+
+The host compares two projections of the same forecast. Keep the badge's service, dwell, running and track probabilities.
+Run the [value scheduler](assist-value.md) once. The scheduler sees the current production forecast.
+At each reference time, freeze the forecast. Score both projections before the next filter update.
+Check the number of delivered positions and the age of the last measurement at every reference time.
+
+* `point`: use the badge projection. A stop with several mapped tracks has one point on each track.
+* `spread`: for a future stop on mapped tracks, use the same 30 m scale as other stops.
+  Limit the scale to one tenth of the distance from the measured position along the route.
+  Keep each measured stop at its observed location.
+  Use five sections at −2, −1, 0, 1 and 2 times the scale with weights 1, 4, 6, 4 and 1 out of 16.
+  Limit each section to the common length where [all rails remain in order](../tools/ridebook/platform_tracks.hpp).
+
+Use five initial cooldowns for each journey. The station sample counts include the same times five times.
+There were 293 distinct IC phone times, 109 IC badge times and 237 Nice–Shanklin phone times near stations.
+Each table entry gives **mean energy score in map metres · coverage at 50/80/90/95%**.
+The station group uses the reference within 500 m of a call. The age groups include the full route.
+IC had 114 searches, 88 delivered positions and 27 cache checks. Nice–Shanklin had 414 searches, 333 positions and 105 checks.
+
+| Journey / receiver | Group | Samples | Point | Spread |
+|---|---|---:|---|---|
+| IC phone | Stations | 1465 | 1814.84 · 26.3/49.0/62.3/70.6 | 1813.32 · 26.7/51.4/65.9/70.9 |
+| IC badge | Stations | 545 | 92.01 · 24.0/74.7/81.7/84.2 | 91.08 · 44.6/81.3/87.2/89.4 |
+| Nice–Shanklin phone | Stations | 1185 | 165.16 · 52.8/79.7/88.9/91.7 | 165.09 · 53.1/80.9/89.4/93.6 |
+| IC phone | Below 300 s | 1475 | 592.28 · 38.6/63.6/73.9/79.5 | 591.74 · 39.1/64.1/75.4/79.7 |
+| IC phone | 300–599 s | 1317 | 2121.91 · 41.9/62.1/72.1/80.3 | 2121.67 · 41.9/62.3/72.6/80.3 |
+| IC phone | 600 s or more | 753 | 2135.88 · 30.0/54.7/71.8/81.4 | 2134.10 · 30.0/58.2/75.0/81.5 |
+| IC badge | Below 300 s | 766 | 396.52 · 60.3/75.7/80.7/82.5 | 396.21 · 65.5/79.6/83.8/85.4 |
+| IC badge | 300–599 s | 626 | 508.33 · 48.4/88.7/94.1/96.6 | 507.67 · 56.5/89.6/95.0/97.6 |
+| IC badge | 600 s or more | 43 | 126.69 · 37.2/100/100/100 | 127.86 · 93.0/100/100/100 |
+| Nice–Shanklin phone | Below 300 s | 5972 | 603.97 · 42.3/68.0/79.1/85.5 | 603.96 · 42.3/68.1/79.1/85.8 |
+| Nice–Shanklin phone | 300–599 s | 5133 | 1777.53 · 31.9/56.9/70.9/76.7 | 1777.52 · 32.0/57.1/71.0/76.8 |
+| Nice–Shanklin phone | 600 s or more | 906 | 2295.73 · 30.4/60.8/77.5/79.2 | 2295.73 · 30.5/60.9/77.5/79.2 |
+
+All rows above use complete forecasts. Both projections lacked three Nice–Shanklin phone forecasts.
+The 1,806 partial Nice–Shanklin forecasts scored 3775.99 · 41.4/62.8/69.2/75.6 with either projection.
+All IC forecasts were complete. The oldest IC badge group had only 43 samples.
+In that group, the wider forecast put 93% of observations inside its 50% region. The score also increased.
+
+### Check the effect of individual stops
+
+* Near Genova Piazza Principe, the IC phone score fell from 62.79 to 53.62 m. Coverage at 90% rose from 54.7 to 75.1%.
+  The remaining IC phone station times scored 2132.75 and 2132.62 m. Coverage at 90% rose from 63.7 to 64.2%.
+* Ventimiglia accounted for 435 of 545 IC badge station samples. The other 110 scored 182.27 and 180.91 m.
+  Their coverage stayed at 46.4/73.6/75.5/75.5%.
+* With Marseille Blancarde removed, the Nice–Shanklin station score rose from 150.60 to 150.81 m.
+  Coverage changed from 56.6/84.4/92.7/95.7% to 56.9/84.4/92.7/95.7%.
+
+Keep this second projection in the host test. Check a fresh journey with several large stations before a change to the badge.
+
 ## Reproduce the test
 
 Keep all input and output files private. Follow the [Assist replay instructions](assist-timing.md#reproduce-the-test).
@@ -89,3 +140,7 @@ python3 tests/station_offsets.py --scatter 60 "$WORK/ic.offsets" "$WORK/nice.off
 ```
 
 `P` identifies input phone measurements. `R` identifies withheld phone measurements. `B` identifies badge observations.
+
+For the full replay, replace `--offsets` with `--platforms --budget SECONDS`.
+Use 60, 180, 300, 420 and 540 seconds in turn. Pass the five outputs from each journey to `tests/assist_timing.py report`.
+Use `diagnose --arm point` and `diagnose --arm spread` for the scores by call.
