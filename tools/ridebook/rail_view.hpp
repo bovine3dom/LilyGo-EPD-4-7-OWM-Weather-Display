@@ -87,7 +87,7 @@ public:
                     changed|=likelihood[i]!=1;
                 }
             }
-            state.condition(observation);
+            state.conditionAt(observation,at);
             if(changed)++state.views;
         }
         auto& past=joint.views;

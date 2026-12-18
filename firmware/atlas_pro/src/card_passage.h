@@ -297,14 +297,14 @@ private:
             // later likelihoods except the short radio replay. Keep the
             // reacquisition path when the observation needs new support.
             const auto& joint=b.trip.joint;
-            bool retrospective=a.fix.utc && joint.fix==a.fix.utc && joint.find(b.trip.selected) &&
-                               int32_t(joint.at-fix.ms)>0;
+            auto state=joint.fix==a.fix.utc?joint.find(b.trip.selected):nullptr;
+            bool retrospective=a.fix.utc && state && state->constrainedAfter(fix.ms);
             if(!unique || ((retrospective || error>resolution) && lost<=factor.evidence)){
                 if(retrospective){
                     auto tuning=b.fusion.tuning();
                     float scatter=std::max(2.f,tuning.fraction*prior.estimate.point.speed);
                     auto p=a.covariance(scatter).after((fix.ms-a.at)*.001f,scatter,tuning.seconds);
-                    factor.retain(p.correlation((joint.at-fix.ms)*.001f,scatter,tuning.seconds));
+                    factor.retain(p.correlation((state->lastContrast-fix.ms)*.001f,scatter,tuning.seconds));
                 }
                 factor.apply(b.trip,a.fix.utc,fix.ms);
                 return result;

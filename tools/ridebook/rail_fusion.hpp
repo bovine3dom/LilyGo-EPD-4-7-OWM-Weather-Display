@@ -428,7 +428,7 @@ class RailFusion {
                 return trajectory(q,m,hint,a,e.at,other,z,move);
             });
         }
-        state.condition(observation);
+        state.conditionAt(observation,e.at);
         ++state.reports;
     }
     static const PhasePosterior& conditional(const RideSession& ride,const Mode& m,const TunnelAnchor& a,PhasePosterior& base){

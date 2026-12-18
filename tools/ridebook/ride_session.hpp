@@ -156,8 +156,27 @@ struct ReceptionLaw {
 struct RunTiming:PhasePosterior {
     ReceptionLaw reception[2];
     RunKey key;
-    uint32_t lastRf=0;
-    bool observed=false;
+    uint32_t lastRf=0,lastContrast=0;
+    bool observed=false,constrained=false;
+    // A common likelihood still scores the run and its receiver state.
+    // Only a difference between possible positions or departure phases
+    // constrains progress on this run. Keep that time across flat reports.
+    float conditionAt(const PhaseLikelihood& panel,uint32_t at){
+        if(!panel.valid())return 1;
+        if(!constrained || int32_t(at-lastContrast)>0){
+            float reference=panel.phase[preferOther()][0];
+            for(unsigned k=0;k<2;++k)if(possible(k)){
+                const auto& row=panel.phase[k];
+                if(std::any_of(row,row+MotionLaw::Cells,[&](float p){return p!=reference;})){
+                    lastContrast=at;constrained=true;break;
+                }
+            }
+        }
+        return condition(panel);
+    }
+    bool constrainedAfter(uint32_t at)const{
+        return constrained && int32_t(lastContrast-at)>0;
+    }
 };
 // Reception from the same carriage and adjacent terrain is correlated.
 struct ViewHistory {

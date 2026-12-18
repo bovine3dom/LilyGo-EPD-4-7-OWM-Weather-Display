@@ -51,6 +51,30 @@ static void weak(){
         assert(state.law(0).at(1)==MotionLaw::normal(1));
     }
 }
+// A service likelihood can distinguish this train from another without
+// distinguishing any of its positions. A late position must stay precise.
+static void timing(){
+    RunTiming state;
+    state.prior(.25f);
+    PhaseLikelihood flat;
+    for(auto& row:flat.phase)std::fill_n(row,MotionLaw::Cells,.8f);
+    assert(state.conditionAt(flat,1000)==.8f && !state.constrained);
+    auto phase=flat;std::fill_n(phase.phase[1],MotionLaw::Cells,.81f);
+    state.conditionAt(phase,UINT32_MAX-1);
+    assert(state.constrainedAfter(UINT32_MAX-2) && !state.constrainedAfter(0));
+    state.conditionAt({},10);
+    assert(state.lastContrast==UINT32_MAX-1);
+    auto weak=flat;weak.phase[0][0]=std::nextafter(.8f,1.f);
+    state.conditionAt(weak,0);
+    assert(state.constrainedAfter(UINT32_MAX) && state.lastContrast==0);
+    state.conditionAt(phase,UINT32_MAX-5);
+    weak.phase[0][0]=NAN;
+    state.conditionAt(weak,20);
+    assert(state.lastContrast==0);
+    RunTiming fixed;fixed.prior(0);
+    fixed.conditionAt(phase,100);
+    assert(!fixed.constrained);
+}
 static void product(){
     // Integrate an independent reference over both phases and all cells.
     // The result must match both the conditional laws and the train score.
@@ -209,6 +233,6 @@ static void alignment(){
     model.power=0;assert(!first(20000,8,10).stamp);
 }
 int main(){
-    recovery();weak();product();tuning();railIntegral();passages();alignment();
+    recovery();weak();timing();product();tuning();railIntegral();passages();alignment();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }

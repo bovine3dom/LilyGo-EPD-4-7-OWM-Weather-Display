@@ -177,7 +177,7 @@ struct PositionFactor {
         joint.fix=fix;
         auto state=joint.get(trip.selected,other);
         if(!state)return 1;
-        float gain=state->condition(score);
+        float gain=state->conditionAt(score,at);
         if(!joint.at || int32_t(at-joint.at)>0)joint.at=at;
         ++trip.revision;
         return gain;

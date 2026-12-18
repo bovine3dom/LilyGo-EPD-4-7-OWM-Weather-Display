@@ -1054,6 +1054,36 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             assert(s.tunnel.bore && !s.open && s.tunnel.lo==bore.lo && s.tunnel.hi==bore.hi);
             assert(policy.fixChain==measured.measured() && eco::shelter(s,s.sigma)>60000);
             policy.fixAt++;assert(binding::cardEndurance(s,policy,when) && policy.fixChain<0);
+            // A subsequent report with no contrast must give the same
+            // fine grid as the same cached fix delivered without a report.
+            auto tick=when-30000;
+            auto p=j.passage.forecast(tick);
+            sd::CurvePosition xy;
+            assert(p.ok && pc.position(offline,leg,uint32_t(p.chain*100),xy)==sd::PathStatus::Ok);
+            sd::ReceiverEpoch late{int32_t(lround(xy.latE6*.1)),int32_t(lround(xy.lonE6*.1)),
+                measured.fix.utc+(tick-measured.at)/1000,tick,p.speed*3.6f,3,true,0,true};
+            ridebook::PositionDensity expected;
+            for(int mode=0;mode<3;++mode){
+                if(mode){
+                    j.reset();j.manual=true;
+                    atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();starts=mounts;
+                    auto& b=j.passage.active();b.anchor=measured;b.trip.started=true;
+                    ridebook::RadioNoise tune;tune.power=mode==1?0:1;
+                    assert(j.radio.sample(when,0,1,0,0,0,0,0,tune));
+                    j.condition(when);
+                    auto state=b.trip.joint.find(b.trip.selected);
+                    assert(state && state->reports==1 && !state->constrained);
+                }
+                j.passage.observe(late);
+                assert(j.passage.active().anchor.at==tick);
+                assert(binding::cardPosition(marker,law,when));
+                if(!mode)expected=law;
+                assert(law.n && law.n==expected.n && law.total==expected.total);
+                for(unsigned k=0;k<law.n;++k){
+                    auto &a=law.paths[k],&b=expected.paths[k];assert(a.mass==b.mass);
+                    for(int i=0;i<=law.N;++i)assert(a.x[i]==b.x[i] && a.law.at(i)==b.law.at(i));
+                }
+            }
             j.reset();assert(!binding::cardEndurance(s,policy,when));
         }
         float last=entry*.01f;int age=0;uint32_t atExit=0;
