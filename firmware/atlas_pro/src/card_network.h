@@ -4,6 +4,7 @@
 #include "card_chart.h"
 #include "../../../tools/field_atlas/rail_tiles.hpp"
 #include "../../../tools/ridebook/rail_fan.hpp"
+#include "../../../tools/ridebook/position_factor.hpp"
 #include <new>
 #include <optional>
 
@@ -78,6 +79,24 @@ public:
         }
         forget();return false;
     }
+    // Use observed geometry, never distance to a previous prediction.
+    // Outside the complete tile window the map supplies no information.
+    // Its nearest boundary limits the distance we can establish inside.
+    float distance(field::V p)const{
+        auto d=p-centre;
+        float radius=half-std::max(fabsf(d.x),fabsf(d.y));
+        if(!(radius>0))return NAN;
+        float best=radius*radius;
+        for(unsigned i=0;i<n;++i){
+            auto a=node(links[i].a)-p,b=node(links[i].b)-p;
+            if((a.x*b.x>0 && std::min(a.x*a.x,b.x*b.x)>best) ||
+               (a.y*b.y>0 && std::min(a.y*a.y,b.y*b.y)>best))continue;
+            auto v=b-a;
+            auto q=a+v*std::clamp(-field::dot(a,v)/field::dot(v,v),0.f,1.f);
+            best=std::min(best,field::dot(q,q));
+        }
+        return sqrtf(best);
+    }
     bool loaded(int i)const{
         auto inside=[&](field::V p,float h){
             auto d=node(i)-p;return std::max(fabsf(d.x),fabsf(d.y))<=h;
@@ -140,7 +159,13 @@ class Network {
     mutable ridebook::RailFan<LocalRails> fan{rails};
     mutable ridebook::PositionDensity preview;
     bool blocked=false;
-    struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;bool provider=false;};
+    struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;bool provider=false;
+        float distance=NAN;ridebook::MobilityOdds mode;
+    };
+    ridebook::MobilityOdds initial;
+    static float speed(const field::Fix& f){
+        return f.speedMeasured?(f.speedOnly>=0?f.speedOnly:field::norm(f.velocity)):-1;
+    }
     Entry history[Slots];unsigned head=0,count=0;
     std::optional<field::Fix> beforeLoad;
     Entry& entry(unsigned i){return history[(head+i)%Slots];}
@@ -159,6 +184,9 @@ class Network {
         for(unsigned i=start;i<count;++i){
             auto& e=entry(i);e.prior.emplace(tracker);
             auto fix=rails.project(e.fix);
+            if(!std::isfinite(e.distance))e.distance=rails.distance(fix.p);
+            e.mode=i?entry(i-1).mode:initial;
+            e.mode.observe(fix.t,e.distance,fix.sigma,speed(fix),mobility);
             if(e.provider && measured){tracker.earlier(fix,true);continue;}
             measured|=!e.provider;
             tracker.update(fix,i && (entry(i-1).phone!=e.phone || entry(i-1).provider!=e.provider));
@@ -170,7 +198,11 @@ class Network {
         }
     }
 public:
-    void reset(){head=count=0;failed=dirty=blocked=false;beforeLoad.reset();rails.forget();tracker.reset();fan.clear();}
+    ridebook::MobilityNoise mobility;
+    float modeMass(bool rail)const{
+        return count && !dirty?entry(count-1).mode.probability(rail):rail?mobility.railPrior:1-mobility.railPrior;
+    }
+    void reset(){initial={};head=count=0;failed=dirty=blocked=false;beforeLoad.reset();rails.forget();tracker.reset();fan.clear();}
     float residual(int64_t stamp,bool phone)const{
         for(unsigned i=count;i>0;--i){
             auto& e=history[(head+i-1)%Slots];
@@ -184,6 +216,7 @@ public:
         if(!i && count==Slots){
             // Overflow outside the lag window: keep the current epoch and
             // fold the older sample into the first checkpoint on replay.
+            initial.observe(fix.t,rails.distance(rails.ground(fix.p)),fix.sigma,speed(fix),mobility);
             if(!dirty){
                 tracker.~Bank();new(&tracker) Bank(*entry(0).prior);
                 tracker.earlier(rails.project(fix));replay(0);
@@ -195,13 +228,15 @@ public:
             tracker.~Bank();new(&tracker) Bank(*entry(i).prior);
         }
         if(count==Slots){
-            if(i){head=(head+1)%Slots;--i;}
+            if(i){initial=entry(0).mode;head=(head+1)%Slots;--i;}
             --count;
         }
         for(unsigned j=count;j>i;--j){
             entry(j).fix=entry(j-1).fix;entry(j).phone=entry(j-1).phone;
+            entry(j).distance=entry(j-1).distance;
             entry(j).key=entry(j-1).key;entry(j).residual=entry(j-1).residual;entry(j).provider=entry(j-1).provider;
         }
+        entry(i).distance=NAN;
         entry(i).fix=fix;entry(i).phone=phone;entry(i).key=stamp;entry(i).residual=NAN;entry(i).provider=provider;++count;
         bool reload=dirty;
         dirty=!rails.covers(entry(anchor()).fix.p);

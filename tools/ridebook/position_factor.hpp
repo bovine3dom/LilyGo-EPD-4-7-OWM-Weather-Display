@@ -32,6 +32,53 @@ struct PositionNoise {
     }
 };
 
+// Automatic matching has an open set. A measured position can come
+// from a train or from a rider who has yet to board. The latter can
+// stand on a platform too. Compare the same lateral residual under two
+// normalised heavy-tailed kernels. A coarse report has a Bayes factor
+// close to one. This gate partitions the mass; within the rail branch
+// the existing conditional alignment and train laws divide that mass.
+struct MobilityNoise {
+    float railPrior=.8f,switchS=300,sharedS=6;
+    float railM=12,areaM=120,tail=4,positionPower=1;
+    float walkMps=1.4f,walkSigma=.55f,walkOdds=16;
+    float slowMps=2,fastMps=18,speedPower=1;
+    float evidence(float distance,float sigma,float speed)const{
+        float gain=0;
+        if(std::isfinite(distance) && distance>=0 && sigma>=0 && std::isfinite(sigma)){
+            float a=sigma*sigma+railM*railM,b=sigma*sigma+areaM*areaM;
+            float square=distance*distance/tail;
+            gain=positionPower*(.5f*log1pf((b-a)/a)-1.5f*(log1pf(square/a)-log1pf(square/b)));
+        }
+        // Both states can be stationary. A walking pace favours the
+        // area law. Fast motion increasingly favours the railway.
+        if(speed>=0 && std::isfinite(speed)){
+            float z=(speed-walkMps)/walkSigma;
+            gain+=speedPower*(log1pf(speed*speed/(slowMps*slowMps))-log1pf(speed*speed/(fastMps*fastMps))
+                              -log1pf(walkOdds*expf(-.5f*z*z)));
+        }
+        return gain;
+    }
+};
+struct MobilityOdds {
+    float at=NAN,logRail=0;
+    float probability(bool rail=true)const{
+        float u=expf(-fabsf(logRail));
+        return ((logRail>=0)==rail?1:u)/(1+u);
+    }
+    void observe(float t,float distance,float sigma,float speed,const MobilityNoise& m){
+        float dt=t-at;
+        bool first=!std::isfinite(at);
+        float change=first || !(m.switchS>0)?1:-expm1f(-std::max(0.f,dt)/m.switchS);
+        float power=first || !(m.sharedS>0)?1:-expm1f(-fabsf(dt)/m.sharedS);
+        if(dt<0 && m.switchS>0)power*=expf(dt/m.switchS);
+        float a=(1-change)*probability()+change*m.railPrior;
+        float b=(1-change)*probability(false)+change*(1-m.railPrior);
+        logRail=logf(a)-logf(b)+power*m.evidence(distance,sigma,speed);
+        if(first || dt>0)at=t;
+    }
+};
+
 // A train identity need not determine its physical route. Compare the
 // union of supplied alignments with a local railway outside that set.
 // These are conditional alternatives for ONE measurement, not another

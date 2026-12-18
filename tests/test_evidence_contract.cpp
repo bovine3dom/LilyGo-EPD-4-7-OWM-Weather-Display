@@ -302,7 +302,29 @@ static void alignment(){
     assert(o.probability()<.01f);
     model.power=0;assert(!first(20000,8,10).stamp);
 }
+static void mobility(){
+    MobilityNoise m;
+    assert(m.evidence(300,8,1.3f)<m.evidence(300,80,1.3f));
+    assert(fabsf(m.evidence(300,500,-1))<.05f && m.evidence(300,500,-1)>m.evidence(300,80,-1));
+    assert(m.evidence(0,8,1.4f)<m.evidence(0,8,0));
+    assert(m.evidence(NAN,5,25)>0 && m.evidence(NAN,5,-1)==0);
+    MobilityOdds p;
+    for(int i=0;i<100;++i)p.observe(i,420,7,1.3f,m);
+    assert(p.probability()>0 && p.probability()<.01f);
+    auto copy=p;
+    p.observe(99,0,1,18,m);assert(p.logRail==copy.logRail);
+    p.observe(89,0,8,13,m);assert(p.logRail>copy.logRail && p.at==99);
+    for(int i=100;i<120;++i)p.observe(i,3,7,22,m);
+    assert(p.probability()>.99f && p.probability(false)>0);
+    p.observe(125,200,30,-1,m);
+    auto still=p;
+    p.observe(126,200,30,-1,m);still.observe(135,200,30,-1,m);
+    assert(p.logRail>still.logRail);
+    m.speedPower=m.positionPower=0;
+    p.observe(10000,500,3,1.5f,m);assert(fabsf(p.probability()-m.railPrior)<1e-5);
+}
 int main(){
+    mobility();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));
