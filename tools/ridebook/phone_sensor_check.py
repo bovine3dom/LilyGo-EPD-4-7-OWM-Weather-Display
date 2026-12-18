@@ -116,6 +116,8 @@ def cross_check(gps, network, motion, windows):
     for burst in motion:
         if 'start_ns' in burst:
             burst['gps_reference'] = ref.course(burst)
+            for segment in burst.get('segments', ()):
+                segment['gps_reference'] = ref.course(segment)
     scores = {}
     for band, pairs in groups.items():
         scores[band] = {}

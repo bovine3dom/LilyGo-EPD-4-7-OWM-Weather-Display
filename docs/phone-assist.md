@@ -68,12 +68,17 @@ Run `python3 tools/ridebook/phone_gnss.py /private/rail-test-requests.jsonl.gz`.
 
 - `network_results` counts all outcomes. The reader counts each Android measurement time once in `positions`.
   Check the age and reported radius. The summary omits coordinates.
+  `sample_s` and `delivery_s` use the start of the Assist request as zero. A negative sample time identifies an earlier observation.
+  `lookup_ms` measures the time from the Android lookup to delivery. `predates_lookup` identifies an existing measurement.
+  `before_first_gps_s` gives the lead over the first fresh GPS callback.
+  `utc_minus_gps_ms` compares the network and GPS time stamps after alignment on the phone's elapsed clock.
   `new_network_with_no_gps_reply_fix` counts requests with a distinct network observation and a GPS miss in the reply.
   A network position can share errors with a later fix. Use separate observations to test calibration.
 - `motion` lists each burst. [Sensor timestamps](https://developer.android.com/reference/android/hardware/SensorEvent#timestamp)
   use the elapsed clock. The phone requests 25 Hz. Inspect the sample spans and maximum gaps.
   The reader integrates the vertical component of angular velocity. Positive `right_deg` means a clockwise turn.
   `transverse_deg` measures accumulated rotation about horizontal axes. `acceleration_rms_mps2` uses acceleration with gravity removed.
+  Read `segments` for the same measurements in three-second intervals. Check `span_s` for the last interval.
   These numbers describe the phone. A hand turn around the vertical can look exactly like a railway curve.
 
 For a reference run, select **Continuous GPS** with both options. The analyser uses elapsed times from the same phone.
@@ -90,6 +95,29 @@ It skips GPS references shared with the badge. It also checks for excluded trave
 
 The two phone providers can share errors. Use the results to select hypotheses for a full replay.
 Compare paired energy scores and calibration on held-out trips before using either source on the badge.
+
+### First home trial, 18 December 2026
+
+The **Requests only** log covered 96 minutes and 41 seconds. Two manual searches used 44.96 seconds of GPS time.
+The badge acknowledged both replies. The following times start at each Assist request. Age refers to the time of delivery.
+
+| Search | Cache age | Current result delivered | Age of current result | Lead over first GPS callback | Network UTC relative to GPS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 358 s | 0.377 s | 109.55 s | 8.38 s | +981 ms |
+| 2 | 282 s | 0.242 s | 17.01 s | 18.17 s | +1,121 ms |
+
+All four measurements had distinct times. Each measurement preceded its lookup. The four positions spanned 1.7 m.
+This measures agreement. Two measurements lacked GPS coverage. The other two shared reference fixes with the badge.
+Collect separate reference positions on a moving train to test the reported radii with energy scores and calibration.
+Use the elapsed clock for age. At 300 km/h, a one-second time error moves the train 83 m.
+
+The second search contained 12 seconds of steady motion between large phone rotations.
+The first three seconds gave a turn of −35°. Seconds 18 to 21 gave +36°. The full search gave −12°.
+Estimate how firmly the phone follows the train in each short interval. Keep the signs and times of the turns.
+
+The second search also produced 19 sets of GPS range observations with forecast orbits on the badge.
+The first two sets contained relative times from three satellites, about two seconds and one second before the first GPS callback.
+The other 17 sets had a receiver time solution. The home trial lacked a timed rail route for position updates.
 
 ### Try network location first
 

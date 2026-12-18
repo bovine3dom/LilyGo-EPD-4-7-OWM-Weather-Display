@@ -76,6 +76,35 @@ class Sensors(unittest.TestCase):
         trial = cross_check([b], {1: saved}, [], [])
         self.assertEqual(trial['network_reference'], {'no_bracket': 1})
 
+    def test_old_current_location_and_provider_clock_offset(self):
+        request = dict(type='assistRequest', kind=2, id=1, bootNs=4_000_000_000)
+        current = dict(type='networkLocation', path='current', result='fix', id=1,
+                       provider='network', requestNs=4_100_000_000, bootNs=4_230_000_000,
+                       elapsedNs=1_000_000_000, utcMs=10000, accuracyM=42.5)
+        gps = dict(type='fix', id=1, mock=False, bootNs=9_050_000_000,
+                   elapsedNs=9_000_000_000, utcMs=16900)
+        trial = inspect(request, current, gps)[0]['search_sensors']
+        p, = trial['positions']
+        self.assertTrue(p['predates_lookup'])
+        self.assertEqual((p['lookup_ms'], p['delivery_s'], p['sample_s']), (130., .23, -3.))
+        self.assertEqual((p['age_s'], p['before_first_gps_s'], p['utc_minus_gps_ms']), (3.23, 4.82, 1100.))
+        self.assertEqual(trial['network_reference'], {'no_bracket': 1})
+
+    def test_opposite_turns_survive_the_burst_average(self):
+        rows = [dict(type='motionStart', bootNs=0, id=1)]
+        for t in (0, 2_000_000_000, 4_000_000_000, 6_000_000_000):
+            for sensor, z in [('gyro', -1 if t < 3_000_000_000 else 1), ('gravity', 9.81), ('accel', 10.81)]:
+                rows.append(dict(type='motion', sensor=sensor, elapsedNs=t, bootNs=t, wallMs=t//1000000,
+                                 x=0, y=0, z=z, id=1))
+        m, = inspect(*rows)[0]['search_sensors']['motion']
+        a, b = m['segments']
+        self.assertAlmostEqual(a['right_deg'], 2.5*180/pi, places=3)
+        self.assertEqual(a['right_deg'] + b['right_deg'], m['right_deg'])
+        self.assertEqual(a['end_ns'], b['start_ns'])
+        self.assertEqual(b['gyro_max_gap_s'], 2.)
+        self.assertEqual(b['acceleration_rms_mps2'], 1.)
+        self.assertEqual(b['gps_reference'], 'no_bracket')
+
     def test_isotropic_energy(self):
         score, rank = gaussian_score(0., 10.)
         self.assertAlmostEqual(score, 10*(sqrt(pi/2)-sqrt(pi)/2))
