@@ -49,6 +49,17 @@ class Wire(unittest.TestCase):
             self.assertEqual((root/'8f996af5'/'00000001.RID').read_bytes(),row)
             with self.assertRaises(FileExistsError):receive(root,header+row)
 
+    def test_restart_window(self):
+        def session(boot):
+            row=struct.pack('<II68x',0x31474c52,boot)
+            return struct.pack('<III',boot,1,80)+row+struct.pack('<I',zlib.crc32(row))
+        for magic,n,ok in ((c.RIDE_MAGIC,3,False),(c.WINDOW_MAGIC,8,True),(c.WINDOW_MAGIC,9,False)):
+            data=magic+b''.join(session(i+1) for i in range(n))+bytes(12)
+            with tempfile.TemporaryDirectory() as d:
+                def read():return c.receive_rides(io.BytesIO(data),Path(d),time.monotonic()+1)
+                if ok:self.assertEqual(len(read()['sessions']),n)
+                else:self.assertRaises(ValueError,read)
+
     def test_fragment_and_late(self):
         d=bytearray(16+64);struct.pack_into('<dhbBB',d,0,1234.5,2300,18,2,1)
         for k,r,sv,flags in [(0,22890001.75,18,1),(1,22812345.0,12,0)]:

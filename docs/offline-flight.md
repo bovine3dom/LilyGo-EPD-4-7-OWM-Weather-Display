@@ -277,6 +277,8 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 4 -- \
   sh tools/gnss_wire/build.sh "$OUT" ride 8f996af5
 ```
 
+To include sessions between two known restarts, replace `ride 8f996af5` with `ride-window FIRST LAST`. Supply both folder IDs in directory order. The reader checks both endpoints before transmission. It accepts up to eight folders, four segments per folder and 8 MiB in total. FAT can reuse directory slots after deletion. Check the boot times in each copy.
+
 With the rider's approval, run `python3 tools/gnss_wire/stage.py --run-ram "$OUT/probe.bin"`. The laptop checks the partition map and saves the 64 KiB panic partition to `private.core`. The RAM reader then sends the selected files over USB. The laptop checks every 80-byte record against its boot ID and CRC before saving each segment. Check `summary.json` in the laptop operation directory. Use the private session folder as the input to the local summary. Check the serial logger and live app after the read.
 
 The 17 December 2026 hardware test took 74 seconds, including the restart. The reader copied four segments with 50,219 records. All records passed the identity and CRC checks. The field app resumed recording in a new folder.

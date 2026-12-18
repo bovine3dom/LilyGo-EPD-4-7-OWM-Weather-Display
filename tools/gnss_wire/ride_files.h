@@ -60,6 +60,39 @@ static int lookup(uint32_t dir,const char name[11],uint32_t* found,uint32_t* siz
 static void hexname(char name[11],uint32_t id){
     for(int k=7;k>=0;k--,id>>=4)name[k]="0123456789ABCDEF"[id&15];
 }
+#ifdef RIDE_WINDOW
+// The recorder appends a directory after each restart. Match BOTH known
+// endpoints before exporting any data. Inspect only direct FIELDLOG
+// children with the recorder's eight uppercase hex digits.
+enum { RideLimit=8 };
+static unsigned ride_window(uint32_t dir,uint32_t first,uint32_t last,uint32_t ids[RideLimit]){
+    unsigned count=0;
+    for(unsigned hops=0;hops<64 && cluster(dir);++hops){
+        for(unsigned s=0;s<spc;++s){
+            if(!sector(address(dir,s),block))return 0;
+            for(unsigned pos=0;pos<512;pos+=32){
+                const uint8_t* p=block+pos;
+                if(!p[0])return 0;
+                if((p[11]&24)!=16 || p[8]!=' ' || p[9]!=' ' || p[10]!=' ')continue;
+                uint32_t id=0;
+                for(int i=0;i<8;i++){
+                    unsigned c=p[i];
+                    if(c>='0' && c<='9')id=id*16+c-'0';
+                    else if(c>='A' && c<='F')id=id*16+c-'A'+10;
+                    else{id=0;break;}
+                }
+                if(!id || (!count && id!=first))continue;
+                if(count==RideLimit)return 0;
+                for(unsigned j=0;j<count;++j)if(ids[j]==id)return 0;
+                ids[count++]=id;
+                if(id==last)return count;
+            }
+        }
+        dir=next_cluster(dir);
+    }
+    return 0;
+}
+#endif
 static int ride_session(uint32_t folder,uint32_t boot){
     char name[]="           ";
     uint32_t dir;

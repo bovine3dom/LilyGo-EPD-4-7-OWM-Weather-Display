@@ -107,15 +107,27 @@ static unsigned copy_sessions(void){
     if(!n)return 1;
     if(!volume(n))return 2;
     if(lookup(root,"FIELDLOG   ",&folder,0)!=1)return 3;
+#ifdef RIDE_WINDOW
+    uint32_t ids[RideLimit];
+    unsigned count=ride_window(folder,FIRST_BOOT,SECOND_BOOT,ids);
+    if(!count)return 6;
+    for(unsigned i=0;i<count;++i)if(ride_session(folder,ids[i])<0)return 7;
+#else
     if(ride_session(folder,FIRST_BOOT)<0)return 4;
     if(SECOND_BOOT && ride_session(folder,SECOND_BOOT)<0)return 5;
+#endif
     return 0;
 }
 void stub_main(void){
     ets_delay_us(1);ets_set_user_start(0);
     REG_WRITE(RTC_CNTL_WDTWPROTECT_REG,0x50d83aa1);REG_WRITE(RTC_CNTL_WDTCONFIG0_REG,0);
     REG_WRITE(RTC_CNTL_WDTWPROTECT_REG,0);ets_delay_us(300000);
-    if(send_bytes((const uint8_t*)"H752RID1",8)){
+#ifdef RIDE_WINDOW
+    const char* magic="H752RID2";
+#else
+    const char* magic="H752RID1";
+#endif
+    if(send_bytes((const uint8_t*)magic,8)){
         pins();uint32_t end[]={0,0,copy_sessions()};
         release();send_bytes((const uint8_t*)end,sizeof(end));
     }

@@ -243,6 +243,7 @@ def acquisition_log(path,check=acquiring):
         return check(rows(),end)
 
 RIDE_MAGIC=b'H752RID1'
+WINDOW_MAGIC=b'H752RID2'
 
 def receive_rides(port, folder, deadline):
     """Save each checked file on the attached laptop. Bound RAM and time separately."""
@@ -254,10 +255,12 @@ def receive_rides(port, folder, deadline):
             buf+=port.read(min(8192,n-len(buf)))
         return buf
     prefix=bytearray()
-    while not prefix.endswith(RIDE_MAGIC):
+    while not prefix.endswith((RIDE_MAGIC,WINDOW_MAGIC)):
         if len(prefix)>=4096:raise ValueError('ride stream marker')
         prefix+=take(1)
     sessions={}
+    limit=8 if prefix.endswith(WINDOW_MAGIC) else 2
+    remaining=8<<20
     while True:
         boot,part,size=struct.unpack('<III',take(12))
         if not boot:
@@ -266,8 +269,9 @@ def receive_rides(port, folder, deadline):
             return {'sessions':sessions}
         name=f'{boot:08x}'
         info=sessions.setdefault(name,dict(segments=0,rows=0))
-        if len(sessions)>2 or part!=info['segments']+1 or part>4 or not 0<size<=1048576 or size%80:
+        if len(sessions)>limit or part!=info['segments']+1 or part>4 or not 0<size<=min(1048576,remaining) or size%80:
             raise ValueError('ride stream boundary')
+        remaining-=size
         rows=take(size)
         for i in range(0,size,80):
             if (struct.unpack_from('<II',rows,i)!=(0x31474c52,boot) or
@@ -314,13 +318,13 @@ def run(folder,sha):
     def esp(after,*args):sp.run(['esptool','--chip','esp32s3','--port',port,'--before','default-reset','--after',after,'--no-stub',*args],check=True,timeout=22)
     try:
         sp.run(['systemctl','--user','stop',unit],check=True,timeout=15)
-        rides=RIDE_MAGIC in raw
+        rides=RIDE_MAGIC in raw or WINDOW_MAGIC in raw
         if rides:read_crash(folder,port)
         s=serial.Serial(port=None,baudrate=115200,timeout=.25,exclusive=True);s.dtr=False;s.rts=False;s.port=port
         with s:
             link=ESP32S3ROM(s);link.connect(attempts=3);esptool.load_ram(link,raw);s.timeout=.25
             if rides:
-                summary=receive_rides(s,folder,time.monotonic()+88)
+                summary=receive_rides(s,folder,time.monotonic()+(154 if WINDOW_MAGIC in raw else 88))
                 (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
                 return
             end=time.monotonic()+(212 if b'H752WIRE5' in raw else 110 if b'H752WIRE6' in raw else 84);b=bytearray();prefix=bytearray()

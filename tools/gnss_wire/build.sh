@@ -14,13 +14,17 @@ case ${2:-read-only} in
   legacy) mode=-DLEGACY_TRIAL ;;
   full) mode=-DFULL_TRIAL ;;
   alias) mode=-DALIAS_TRIAL ;;
-  ride)
+  ride|ride-window)
     for id in "$3" "${4:-00000000}"; do
         case "$id" in *[!0-9a-fA-F]*) exit 2 ;; esac
         test "${#id}" = 8
     done
     test "$3" != 00000000
     mode="-DFIRST_BOOT=0x${3}u -DSECOND_BOOT=0x${4:-00000000}u"
+    if [ "$2" = ride-window ]; then
+        test "${4:-00000000}" != 00000000
+        mode="$mode -DRIDE_WINDOW"
+    fi
     source=ride_probe.c ;;
   *) exit 2 ;;
 esac

@@ -20,6 +20,7 @@ static int send_bytes(const uint8_t* p,unsigned n){
     assert(n<=sizeof(wire)-used);
     memcpy(wire+used,p,n);used+=n;return 1;
 }
+#define RIDE_WINDOW
 #include "../tools/gnss_wire/ride_files.h"
 static void put(uint8_t* b,uint32_t v){for(int i=0;i<4;i++,v>>=8)b[i]=v;}
 static void entry(uint8_t* d,const char* name,int c,int size){
@@ -42,6 +43,14 @@ int main(void){
     assert(!volume(FIRST+COUNT-1) && volume(FIRST+COUNT));
     uint32_t folder=0;
     assert(lookup(root,"FIELDLOG   ",&folder,0)==1 && folder==3);
+    uint32_t ids[RideLimit];
+    entry(disk[1]+32,"ABX00003   ",4,0);
+    entry(disk[1]+64,"ABC00003RID",4,80);
+    entry(disk[1]+96,"ABC00004   ",4,0);
+    entry(disk[1]+128,"ABC00005   ",4,0);
+    assert(ride_window(folder,BOOT,0xabc00005,ids)==3);
+    assert(ids[0]==BOOT && ids[1]==0xabc00004 && ids[2]==0xabc00005);
+    assert(!ride_window(folder,0xabc00004,BOOT,ids) && !ride_window(folder,BOOT,0xabc00006,ids));
     assert(!ride_session(folder,BOOT+1) && !used);
     assert(!ride_session(folder,BOOT) && used==12+sizeof(data));
     assert(le32(wire)==BOOT && le32(wire+4)==1 && le32(wire+8)==sizeof(data));
