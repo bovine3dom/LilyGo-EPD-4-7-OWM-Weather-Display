@@ -1540,7 +1540,7 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     auto load=b.context.traffic();
     printf("Context %s: %u/%u heights, %u tunnels, %u platform groups (max %u), meets=%d, publisher=%d\n",
            service.label,known,all,tunnels,groups,maximum,!!load,!path.inferred());
-    assert(known && map.count(0) && !b.fusion.tuning().meets);
+    assert(known && map.count(0) && b.fusion.tuning().meets==load && b.fusion.tuning().dwell.enabled());
     assert(std::isnan(path.height(-1)) && std::isnan(path.height(plan.stop(plan.n-1).chain+10)));
     if(strcmp(service.label,"LIX 2930"))return;
     assert(tunnels && groups && load && files.refs->sky.bytes);
@@ -1572,11 +1572,12 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
         assert(mounts==m && b.trip.revision==revision);
     }
     assert(used);
-    // Opposing traffic is a release experiment. The RF and map queries
+    // Compare the earlier crossing-only trial. The RF and map queries
     // must use the same leg table. A read failure must leave it detached.
     CardPassage trial;atlas.beginBoard();trial.prepare(files,lookup,service,true,false,true);end();
     auto& a=trial.active();
     assert(trial.ready() && a.fusion.tuning().meets==a.context.traffic() && a.context.traffic());
+    assert(!a.fusion.tuning().dwell.enabled());
     h.delay=ridebook::DelayBand::choose(2);
     assert(path.seed(h) && trial.seed(h));
     float diff=0;unsigned m=mounts;

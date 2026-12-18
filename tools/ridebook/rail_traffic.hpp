@@ -73,18 +73,44 @@ inline float remainingHold(float elapsed,float z,float probability=1,float scale
     if(p>=1)return 0;
     return scale*(1+elapsed)*((shape==2?1/sqrtf(p):powf(p,-1/shape))-1);
 }
+// Extra station time H has an atom at zero and a Lomax tail:
+// P(H > t) = p (b/(b+t))^3, E[H] = p b/2. Delay and b use seconds.
+struct DwellNoise {
+    Response probability{0,0,1},scale{150,270,900};
+    Response trafficOdds{.1f,1,1200};
+    float future=1;
+    bool enabled()const{return probability.near>0 || probability.far>0;}
+    float wait(float rank,float late,float load,float length,float observed,bool present)const{
+        float p=probability(late),b=scale(late);
+        float odds=1+trafficOdds(late)*load;
+        p=p*odds/(1+p*(odds-1));
+        // Represent the infinite endpoint by the centre of the first cell.
+        float u=std::max(rank,.5f*MotionLaw::normal(1));
+        // Running and future dwell share a quantile. Discount the
+        // extra time to allow for their imperfect correlation.
+        if(!present)return u<p?future*b*(cbrtf(p/u)-1):0;
+        // A sample during a stop selects in proportion to stop length.
+        // Given presence over t seconds, residual survival at r is
+        // E[(length+H-t-r)+] / E[(length+H-t)+]. Invert the two pieces.
+        float left=std::max(0.f,length-observed),spent=std::max(0.f,observed-length);
+        float mean=.5f*p*b,ratio=b/(b+spent);
+        float target=u*(left+mean*ratio*ratio);
+        if(target>=mean)return std::max(0.f,left+mean-target);
+        return std::max(0.f,left+b*(sqrtf(mean/target)-1)-spent);
+    }
+};
 // One sampled clearance budget per trajectory. Opposing timetable
 // occupation describes potential contention, not another observation.
 struct MeetHold {
     const uint8_t* exposure=nullptr;
     float quantile=.5f,added=0;
     const uint8_t* timing=nullptr;
-    float extra(unsigned call,float late){
-        if(!exposure || late<=added)return 0;
-        // Trial prior: equal chances of yielding in a conflict, a uniform
-        // clearance up to three minutes, half the scale at +5 minutes.
-        float lag=late-added;
-        float hour=exposure[call]/255.f,load=hour,peak=hour;
+    const DwellNoise* dwell=nullptr;
+    float delay=0,stand=0;
+    bool boarding=false;
+    float traffic(unsigned call,float lag,float& peak)const{
+        float hour=exposure[call]/255.f,load=hour;
+        peak=hour;
         if(timing){
             // Mix the local slot with the broad prior. Other trains can
             // also run late. Return to the hourly mean after the last bin.
@@ -98,6 +124,26 @@ struct MeetHold {
                 load=.5f*(hour+left+(right-left)*(x-i));
             }
         }
+        return load;
+    }
+    float release(unsigned call,float length,float remaining,bool present,float observed,float sinceArrival){
+        // Use one service clock across the bank. Adjacent slow paths
+        // must stay ordered when they cross a sharp peak in the traffic.
+        float peak=0,load=exposure?traffic(call,delay,peak):0;
+        // Waiting for the public clock can explain an early stand.
+        float span=std::clamp(std::max(stand,observed),0.f,std::max(0.f,sinceArrival));
+        float wait=dwell->wait(quantile,delay,load,length,span,present);
+        // A stop has one release time. The public minimum, observed
+        // stand and possible conflict can cover the same interval.
+        float extra=std::max(0.f,(present?wait:length+wait)-remaining-added);
+        added+=extra;
+        return remaining+extra;
+    }
+    float extra(unsigned call,float late){
+        if(!exposure || late<=added)return 0;
+        // Trial prior: equal chances of yielding in a conflict, a uniform
+        // clearance up to three minutes, half the scale at +5 minutes.
+        float lag=late-added,peak=0,load=traffic(call,lag,peak);
         // Use a common normaliser at every knot. A 300 s interval
         // can remove at most 180 s of hold, preserving time order.
         if(2*quantile>=load || peak<=0)return 0;

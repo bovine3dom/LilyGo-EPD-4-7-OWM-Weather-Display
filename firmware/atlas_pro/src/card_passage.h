@@ -90,7 +90,8 @@ public:
             trip.~RideSession();new(&trip) ridebook::RideSession();
             trip.pin(key);anchor={};pending={};
             auto noise=ridebook::fieldMotion();
-            if(trafficTrial)noise.meets=context.traffic();
+            noise.meets=context.traffic();
+            if(trafficTrial)noise.dwell={}; // Compare the original crossing-only trial.
             fusion.reset(noise);
         }
     };

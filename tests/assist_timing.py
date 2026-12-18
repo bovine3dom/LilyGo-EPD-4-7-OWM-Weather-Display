@@ -60,10 +60,10 @@ def extract(args):
             windows.append((1000*r.utc, hi, -3-r.line, r.station, r.date, '-'))
         else:
             windows.append((lo, hi, -1, 0, 0, name))
-    if args.policy:
+    if args.policy or args.dwell:
         if not args.budget:
             raise ValueError('Select the first opportunity with --budget')
-        print('P', end=' ')
+        print('P' if args.policy else 'D', end=' ')
     print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
@@ -88,7 +88,8 @@ def extract(args):
 
 
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
-ARM_NAMES = {'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value')}
+ARM_NAMES = {'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
+             'Dwell': ('original', 'present', 'all-calls', 'traffic')}
 
 
 def diagnose(files, arm):
@@ -305,7 +306,9 @@ if __name__ == '__main__':
     mode.add_argument('--budget', type=int, default=0, choices=(60, 180, 300, 420, 540),
                       help='Run full legs, with this many seconds until the first search')
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
-    make.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')
+    design = make.add_mutually_exclusive_group()
+    design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')
+    design.add_argument('--dwell', action='store_true', help='Compare station waits with fixed --budget times')
     make.set_defaults(run=extract)
     pair = cmd.add_parser('compare', help='Compare two builds with the same full-leg request rule')
     pair.add_argument('--pair', nargs=2, metavar=('BEFORE', 'AFTER'), action='append',

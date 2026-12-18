@@ -7,6 +7,41 @@ using namespace ridebook;
 namespace {
 constexpr uint32_t zero=1797100000,tick=UINT32_MAX-9000;
 constexpr RunKey key{17,20261212};
+void residual(){
+    auto law=fieldMotion().dwell;
+    assert(law.enabled());
+    // Invert the survival integral independently of the quantile code.
+    for(float late:{0.f,600.f,2100.f})for(float observed:{0.f,50.f,120.f,360.f}){
+        float b=law.scale(late),p=law.probability(late);
+        auto integral=[&](float t){
+            float r=b/(b+std::max(0.f,t-120));
+            return std::max(0.f,120-t)+.5f*b*p*r*r;
+        };
+        float previous=INFINITY;
+        for(int i=0;i<=MotionLaw::Cells;++i){
+            float rank=MotionLaw::normal(i);
+            float residual=law.wait(rank,late,0,120,observed,true);
+            assert(residual>=0 && residual<=previous && std::isfinite(residual));
+            previous=residual;
+            if(i)assert(fabsf(integral(observed+residual)/integral(observed)-rank)<.00001f);
+        }
+    }
+    // A long wait is more likely among trains observed at a random
+    // instant than among all scheduled calls. A missed slot adds risk.
+    auto hold=[&](float delay,float load,bool seen){return law.wait(.02f,delay,load,120,0,seen);};
+    assert(hold(1800,0,true)>120+hold(1800,0,false));
+    assert(hold(1800,0,true)>hold(0,0,true));
+    assert(hold(1800,1,true)>hold(1800,0,true));
+    assert(hold(0,1,true)>hold(0,0,true));
+    assert(hold(1800,1,true)-hold(1800,0,true)>hold(0,1,true)-hold(0,0,true));
+    // Identical opposing paths across adjacent blocks share a single wait.
+    uint8_t load[]={128,128};
+    MeetHold meet{load,.02f};meet.dwell=&law;meet.delay=1800;
+    assert(meet.release(0,120,120,false,0,0)>120);
+    assert(fabsf(meet.release(1,120,120,false,0,0)-120)<.001f);
+    MeetHold early{};early.dwell=&law;
+    assert(early.release(0,120,120,true,900,-600)==120);
+}
 void test(int dir){
     Timetable tt;
     DatedCall stops[]={{zero,zero,0,"A"},{zero+300,zero+330,0,"B"},
@@ -15,6 +50,30 @@ void test(int dir){
     assert(tt.bind(key,"Train",stops,4,91));
     auto q=tt.plan(key);
     float b=q.stop(1).chain;
+    // One receiver sample at the platform. Keep a tail beyond the
+    // scheduled dwell in BOTH directions, also without a context table.
+    {
+        RideSession s;s.pin(key);s.started=true;
+        auto n=fieldMotion();
+        TunnelAnchor a{{zero+330+1800,b,dir,0,6,0},tick,2,0,0,6};
+        auto wait=[&](){
+            RailFusion filter(n);
+            auto at=filter.query(tt,s,a,tick);assert(at.valid() && at.density->atom(b)>.99f);
+            auto p=filter.query(tt,s,a,tick+180000);
+            assert(p.valid() && p.estimate.point.chain==p.density->median());
+            float mass=p.density->atom(b);
+            assert(mass>0 && mass<.5f && !s.events.n && !s.meter.visit_count);
+            assert(filter.query(tt,s,a,tick+300000).density->atom(b)<=mass);
+            assert(filter.query(tt,s,a,tick+180000).density->atom(b)==mass);
+            return mass;
+        };
+        float base=wait();
+        uint8_t busy[]={0,255,0};MeetService other{tt.tag,key,busy,3};n.meets=&other;
+        assert(wait()>base);
+        ++other.key.date;assert(wait()==base);
+        --other.key.date;--other.legs;assert(wait()==base);
+        ++other.legs;++other.tag;assert(wait()==base);
+    }
     // The tight input isolates the effect of traffic after departure.
     auto start=[&](int delay){
         StationHint h;h.board=h.call=0;h.end=3;h.key=key;h.line=0;
@@ -24,6 +83,29 @@ void test(int dir){
     };
     uint8_t values[]={255,128,128};
     MeetService load{tt.tag,key,values,3};
+    // The projected call sheet and the map use the same release law.
+    // The rider already gave the first departure. Later calls may slip.
+    {
+        auto n=fieldMotion();n.fraction=0;n.meets=&load;
+        auto s=start(1800);RailFusion filter(n);
+        assert(filter.at(tt,s,{},tick+90000).positionSpread<.1f);
+        auto after=filter.query(tt,s,{},tick+390000);
+        assert(after.valid() && after.density->atom(b)>0);
+        CallTimes calls[MotionLaw::Cells][4]{};unsigned rows=0;
+        filter.events(tt,s,{},tick+390000,[&](float){return calls[rows++];});
+        assert(rows==MotionLaw::Cells);
+        for(unsigned i=0;i<rows;++i){
+            assert(calls[i][0].departure==zero+1800);
+            assert(calls[i][1].arrival==zero+2100);
+            assert(calls[i][1].departure>=zero+2130);
+            if(i)assert(calls[i][1].departure<=calls[i-1][1].departure);
+        }
+        assert(calls[0][1].departure>zero+2190 && calls[rows-1][1].departure==zero+2130);
+        stops[1].flags=2;stops[1].arrival=stops[1].departure;
+        filter.reset();
+        assert(filter.at(tt,s,{},tick+390000).positionSpread<.1f);
+        stops[1].flags=0;stops[1].arrival=zero+300;
+    }
     // Isolate crossing waits from the ordinary motion process.
     MotionNoise quietTrack;quietTrack.fraction=0;
     MotionNoise tuned=quietTrack;tuned.meets=&load;
@@ -118,5 +200,5 @@ int main(){
             previous=release;
         }
     }
-    test(1);test(-1);
+    residual();test(1);test(-1);
 }

@@ -122,7 +122,8 @@ static void deliver(const Fix& f,Time now){
     binding::receiverCentre=r.raw;binding::hasFix=true;
     binding::cardObserve(r,false,false,uint32_t(now));settle(uint32_t(now));
 }
-static void select(const Trial& t){
+// Ablation uses the full badge filter with fixed search instants.
+static void select(const Trial& t,int dwellArm=-1){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
@@ -130,6 +131,14 @@ static void select(const Trial& t){
     auto& h=t.train.match.at;auto& c=in.choice;c.table=t.train.source;c.day=h.key.day;c.run=h.key.run;
     c.sequence=h.seq;c.edition=ridebook::record_crc((const uint8_t*)atlas.timetableId(),64);
     bool partial=false;atlas.beginFrame();assert(RecordedChoice::apply(j,atlas.rideFiles(),in,partial) && !partial);end();
+    if(dwellArm>=0)for(unsigned i=0;i<j.passage.branches();++i){
+        auto& b=j.passage.branch(i);
+        auto n=b.fusion.tuning();
+        if(dwellArm==0)n.dwell={};
+        if(dwellArm==1)n.dwell.future=0;
+        if(dwellArm<3)n.meets=nullptr;
+        b.fusion.reset(n);
+    }
     deliver(*t.seed,t.decision);
 }
 // Diagnostics only. The reference never enters the router or the filter.
@@ -271,7 +280,7 @@ struct PolicyReplay {
         eco.note(f.utc,phone::surprise(e,book.project(f.lon*1.e-7,f.lat*1.e-7),f.epoch().sigmaM,f.speed));
     }
 };
-static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first,bool policies){
+static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first,bool policies,bool dwell){
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
     auto it=d.lower(l.begin);
@@ -285,10 +294,9 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
         if(!(c.flags&2) && stop.mapped())stops.emplace_back(j,RailChart::point(stop.lon,stop.lat));
     }
     end();
-    int arm=0;
-    for(int lead:{0,90000,30000}){
-        if(policies && arm==2)break;
-        select(t);PolicyReplay policy;
+    for(int arm=0;arm<(dwell?4:policies?2:3);++arm){
+        int lead=dwell || !arm?0:arm==1?90000:30000;
+        select(t,dwell?arm:-1);PolicyReplay policy;
         Time last=t.seed->utc,due=t.decision+first,at=0;
         unsigned requests=0,hits=0,held=0;
         // The deadlines run through gaps in both reference streams.
@@ -328,14 +336,22 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                     float distance=field::norm(delta);
                     if(distance<nearest){nearest=distance;station=int(seq);}
                 }
-                printf("%s %u 0 %d %d %lld 0 %d %u %lld",policies?"Policy":"Budget",leg,arm,r.badge,(long long)now,
+                if(dwell){
+                    auto& p=binding::cardRide->passage;
+                    for(unsigned i=0;i<p.branches();++i){
+                        auto n=p.branch(i).fusion.tuning();
+                        assert(n.dwell.enabled()==bool(arm) && (arm!=1 || !n.dwell.future));
+                        assert(n.meets==(arm<3?nullptr:p.branch(i).context.traffic()));
+                    }
+                }
+                printf("%s %u 0 %d %d %lld 0 %d %u %lld",dwell?"Dwell":policies?"Policy":"Budget",leg,arm,r.badge,(long long)now,
                        nearest<=500,hits,(long long)(now-last));
                 score(r,station);
             }
             now=std::min(due,at?at+15000:l.until);
             if(target!=d.targets.end())now=std::min(now,target->utc);
         }
-        printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,policies?policy.checks:held);++arm;
+        printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,policies?policy.checks:held);
     }
     return true;
 }
@@ -343,7 +359,8 @@ static int run(){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
-    bool policies=std::cin.peek()=='P';if(policies)std::cin.get();
+    bool policies=std::cin.peek()=='P',dwell=std::cin.peek()=='D';
+    if(policies || dwell)std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -353,7 +370,7 @@ static int run(){
         if(!found){printf("Absent %u\n",i);continue;}
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
-        if(first>0){total+=sequence(i,l,d,warmup,first,policies);continue;}
+        if(first>0){total+=sequence(i,l,d,warmup,first,policies,dwell);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));

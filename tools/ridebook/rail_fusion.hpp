@@ -65,6 +65,7 @@ struct MotionNoise {
     MotionResponse response{};
     ClockNoise clock{};
     ViewNoise view{};
+    DwellNoise dwell{};
 };
 // Use the very same configuration on the card and in the paired replay.
 // Only a measured anchor gets the wider running process. Keep the prior
@@ -78,6 +79,8 @@ constexpr MotionNoise fieldMotion(){
     n.response.rateSigma=.54f;
     n.response.platformM=100;
     n.stopSigma=30;
+    n.dwell.probability={.09f,.23f,900};
+    n.dwell.future=.5f;
     return n;
 }
 // One conditional distribution per dated train and departure phase.
@@ -89,6 +92,8 @@ class RailFusion {
         RunKey key;DelayState lag;DelayProfile clock;DepartureBelief departure;
         TrackTable platforms{};
         const MeetService* meets=nullptr;
+        float stand=0;
+        bool boarding=false;
         LegSpeed reference{0,0,0};int leg=-1;
         float weight=0,pace=NAN,cruise=0,entryLimit=INFINITY,target=NAN,stay=-1;TrafficLaw traffic;
         float releaseCov=0,throughRank=1,overrun=0,stopMass=1,holdScale=1,holdShape=2;
@@ -172,6 +177,7 @@ class RailFusion {
         m.lag.at=a.fix.utc;m.lag.seconds=m.clock.median();
         m.lag.platform.call=int(h.board);
         m.departure={int(h.board),1,1};
+        m.boarding=true;
         return true;
     }
     static Mode prior(RunKey key,const RunPlan& q,const RideSession& ride,const TunnelAnchor& a,
@@ -250,6 +256,7 @@ class RailFusion {
             m.holdScale=response.standScale;m.holdShape=response.standShape;
         }
         const float elapsedStand=m.overrun;
+        m.stand=elapsedStand;
         bool soft=response.platformM>0;
         bool open=!m.departure.held() && m.lag.platform.call<0 && a.mps>=0 && (soft || a.mps<18) && !a.station && !a.fix.stationOnly;
         float onLine=1;
@@ -319,7 +326,8 @@ class RailFusion {
         float fraction=0,tau=0,stopSigma=0;
         bool relative=false;
         SpeedMemory memory;
-        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,MotionNoise noise):memory(noise.memory){
+        const DwellNoise& dwell;
+        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,const MotionNoise& noise):memory(noise.memory),dwell(noise.dwell){
             if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
             stopSigma=noise.stopSigma;
             memory.speed=std::min(memory.pace,memory.speed*noise.response.speedMemory(a.mps));
@@ -390,10 +398,17 @@ class RailFusion {
     static Forecast trajectory(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
                                uint32_t now,bool alternate,float z,const Motion& move,CallTimes* events=nullptr){
         MeetHold meet;
-        if(m.meets)meet={m.meets->exposure,MotionLaw::percentile(z),0,m.meets->timing};
+        if(m.meets){meet.exposure=m.meets->exposure;meet.timing=m.meets->timing;}
+        if(move.dwell.enabled()){
+            meet.dwell=&move.dwell;
+            meet.delay=std::max(0.f,a.fix.utc?m.clock.median():float(hint.lag));
+            meet.stand=m.stand;
+            meet.boarding=m.boarding;
+        }
+        if(!a.fix.utc && m.throughRank<1)z=MotionLaw{}.quantile(m.throughRank*MotionLaw::percentile(z));
+        if(m.meets || meet.dwell)meet.quantile=MotionLaw::percentile(z);
         if(!a.fix.utc){
             auto h=hint;
-            if(m.throughRank<1)z=MotionLaw{}.quantile(m.throughRank*MotionLaw::percentile(z));
             if(h.delay.valid())h.lag=h.delay.quantile(1-MotionLaw::percentile(z));
             else h.lag+=int(lroundf(SchedulePrior::quantile(1-MotionLaw::percentile(z))));
             // An early running path gains time on the way. A negative
@@ -625,7 +640,7 @@ public:
                 }
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
                 float previousLag=0,lag1=0,lag2=0;
-                bool bounded=start || m.meets,extraHold=false;
+                bool bounded=start || m.meets || move.dwell.enabled(),extraHold=false;
                 bool wasStopped=false,wasPlatform=false;uint32_t prevStation=0;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);

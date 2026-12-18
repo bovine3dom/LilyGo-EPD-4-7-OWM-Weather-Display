@@ -112,9 +112,12 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             // already-departed alternative before a published departure.
             remaining=std::max(remaining,departureRule(q,i).remaining(origin,used));
             if(firstLeg)remaining=std::max(remaining,traffic.seconds);
-            // Only future passenger calls can incur a new wait. Keep a
-            // measured position or a rider's boarding interval intact.
-            if(!firstLeg && meet.exposure)
+            // A rider's boarding interval already supplies its release law.
+            // Keep the remaining calls on this same sampled path.
+            if(meet.dwell){
+                if(departureRule(q,i).utc && !(firstLeg && (hint || meet.boarding)))
+                    remaining=meet.release(i,length,remaining,firstLeg,observed,float(origin-q.arr(i)));
+            }else if(!firstLeg && meet.exposure)
                 remaining+=meet.extra(i,float(origin-q.dep(i))+used+remaining);
             if(t<used+remaining){arrival(i+1,used+remaining+q.profile(i,rate).duration);return out;}
             used+=remaining;platform=false;
