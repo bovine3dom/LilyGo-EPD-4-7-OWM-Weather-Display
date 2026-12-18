@@ -72,10 +72,10 @@ struct MotionNoise {
 constexpr MotionNoise fieldMotion(){
     MotionNoise n;
     n.memory={90,120};
-    n.response.scatter={2,2,10};
+    n.response.scatter={3,3,10};
     n.response.mapError=.01f;
     n.response.standWeight=1;
-    n.response.rateSigma=.36f;
+    n.response.rateSigma=.54f;
     n.response.platformM=100;
     return n;
 }

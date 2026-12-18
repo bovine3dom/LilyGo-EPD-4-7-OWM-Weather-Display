@@ -67,26 +67,51 @@ static bool service(const sd::ReceiverEpoch& fix,const char* label,CardTrain& tr
     return false;
 }
 struct Target {int64_t utc;field::V xy;float sigma;};
-struct Score {double energy=0,marker=0;};
+struct Score {double energy=0,rank=0;bool partial=false;};
+// Same Gaussian observation disk as score_cloud.radial_rank. Integrate
+// the upper half in strips after rotating the x axis towards the marker.
+static double disk(double radius,double distance){
+    if(distance-radius>=9)return 0;
+    if(radius-distance>=9)return 1;
+    double limit=std::min(radius,9.),step=3.141592653589793/64,sum=0;
+    for(int i=0;i<32;++i){
+        double angle=(i+.5)*step,z=limit*sin(angle);
+        double x=sqrt(std::max(0.,radius*radius-z*z));
+        sum+=step*limit*cos(angle)*exp(-.5*z*z)/sqrt(2*3.141592653589793)*
+             (erf((x-distance)/sqrt(2.))+erf((x+distance)/sqrt(2.)));
+    }
+    return std::clamp(sum,0.,1.);
+}
 static bool evaluate(CardPassage& path,const Target& target,Score& out){
     MapEstimate e;ridebook::PositionDensity law;
     if(!path.position(e,law,uint32_t(target.utc)))return false;
-    FlightEnergy score;
-    score.start({},e,target.xy,target.sigma,[](float){assert(false);return field::V{};});
-    while(!score.step()){}
-    if(!(score.row.flags&16))return false;
-    out={score.row.x*.01,field::norm(e.pose.p-target.xy)};
+    if(!(target.sigma>0))return false;
+    ridebook::EnergyCloud<512> cloud;
+    double radius=field::norm(e.pose.p-target.xy)/target.sigma,rank=0,total=0;
+    if(!ridebook::energyPoints(law,[&](unsigned i,float x){return e.axes.at(i,x).p;},
+        [&](unsigned i,float x){return forecastTracks(e,i,x);},
+        [&](unsigned,float x,float y,float p){
+            rank+=p*disk(radius,hypot(x-e.pose.p.x,y-e.pose.p.y)/target.sigma);
+            total+=p;
+            return cloud.add(x,y,p);
+        }) || !(total>0))return false;
+    auto score=cloud.score(target.xy.x,target.xy.y,target.sigma);
+    if(!score.valid())return false;
+    out={score.observed,rank/total,law.partial};
     return true;
 }
 enum Arm {Baseline,Pair,All,Burst,Count};
 struct Summary {
-    unsigned n=0,better=0;double sum=0;std::vector<double> errors;
-    void add(Score s,Score baseline){++n;sum+=s.energy;better+=s.energy<baseline.energy;errors.push_back(s.marker);}
+    unsigned n=0,inside[4]{};double sum=0;
+    void add(Score s){
+        ++n;sum+=s.energy;
+        constexpr double levels[]={.50,.80,.90,.95};
+        for(int i=0;i<4;++i)inside[i]+=s.rank<=levels[i];
+    }
     void report(const char* arm){
         if(!n)return;
-        std::sort(errors.begin(),errors.end());
-        printf("%s: mean energy %.1f m, median marker error %.1f m",arm,sum/n,(errors[(n-1)/2]+errors[n/2])*.5);
-        if(strcmp(arm,"No codes"))printf(", better energy %u/%u",better,n);
+        printf("%s: %u pairs, mean energy %.2f m, coverage (50/80/90/95)",arm,n,sum/n);
+        for(auto k:inside)printf(" %.2f",100.*k/n);
         puts("");
     }
 };
@@ -94,7 +119,7 @@ static int compare(const char* label,const char* wire){
     auto epochs=decode(wire);
     atlas.beginFrame();assert(atlas.open(dem));end();
     static CardPassage path;
-    Summary scores[Count],quiet[Count];unsigned directed=0,burst=0,found=0,groups=0;
+    Summary scores[Count],partial[Count],quiet[Count];unsigned directed=0,burst=0,found=0,groups=0;
     int64_t t;int lat,lon;float kmh,radius,degrees;Target target;bool noFix;
     while(std::cin>>t>>lat>>lon>>kmh>>radius>>degrees>>target.utc>>target.xy.x>>target.xy.y>>target.sigma>>noFix){
         float a=degrees*.017453293f;
@@ -131,22 +156,26 @@ static int compare(const char* label,const char* wire){
         }
         end();if(!ok)continue;
         groups+=last-first;
+        bool part=false;for(auto& r:results)part|=r.partial;
         for(int arm=0;arm<Count;++arm){
-            scores[arm].add(results[arm],results[Baseline]);
-            if(noFix)quiet[arm].add(results[arm],results[Baseline]);
+            (part?partial:scores)[arm].add(results[arm]);
+            if(noFix && !part)quiet[arm].add(results[arm]);
         }
     }
     auto predicted=std::count_if(epochs.begin(),epochs.end(),[](auto& e){return e.all.predictions>0;});
     printf("Forecast used for at least one satellite in %zu epochs\n",size_t(predicted));
     printf("Available orbits: %zu epochs with orbits, %u moving seeds with a later reference, %u bursts, "
-           "%u train matches, %u paired trials, %u burst epochs\n",
+           "%u train matches, %u complete trials, %u burst epochs\n",
            epochs.size(),directed,burst,found,scores[Baseline].n,groups);
     auto report=[](Summary* s){
         s[Baseline].report("No codes");s[Pair].report("Two satellites once");
         s[All].report("All satellites once");s[Burst].report("All satellites for 15 s");
     };
-    report(scores);
-    printf("Subset with no phone position during the burst: %u\n",quiet[Baseline].n);
+    printf("Age 150–180 s: complete %u, partial %u, missing after match %u\n",
+           scores[Baseline].n,partial[Baseline].n,found-scores[Baseline].n-partial[Baseline].n);
+    puts("Complete:");report(scores);
+    puts("Partial in at least one arm:");report(partial);
+    printf("Complete subset with no phone position during the burst: %u\n",quiet[Baseline].n);
     report(quiet);
     return !std::cin.eof() || !scores[Baseline].n;
 }

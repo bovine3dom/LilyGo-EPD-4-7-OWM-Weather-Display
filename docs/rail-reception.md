@@ -115,3 +115,49 @@ On 19 withheld positions in a single gap, the mean score changed from 3,378 m to
 The last measured position was more than 47 minutes old. All 19 forecasts were complete.
 Both runs gave 100% coverage at all four levels. Treat the results as one correlated example.
 A future trial needs the actual phone observation payloads and a separate journey for validation.
+
+## Calibrate running speed after a measured position
+
+Use the same Nice–Shanklin replay for development. Keep the learned reception model in both runs.
+Increase the two running scatter terms from 2 to 3 and the rate deviation from 0.36 to 0.54.
+Keep the standing term, memory, station-only prior and acceleration limits fixed.
+The [field configuration](../tools/ridebook/rail_fusion.hpp) applies to both the badge and the replay.
+
+| Status and age | Pairs | Mean score (m), before → after | Before coverage (%) | After coverage (%) |
+|---|---:|---:|---|---|
+| Complete, all ages | 695 | 855.79 → 809.33 | 29.5 / 50.1 / 61.9 / 70.7 | 38.8 / 62.2 / 74.4 / 83.0 |
+| Complete, <10 s | 8 | 35.79 → 35.42 | 25 / 62.5 / 75 / 87.5 | 25 / 62.5 / 87.5 / 100 |
+| Complete, 10–59 s | 113 | 105.53 → 100.90 | 34.5 / 60.2 / 72.6 / 82.3 | 43.4 / 68.1 / 82.3 / 90.3 |
+| Complete, 1–5 min | 351 | 654.75 → 607.36 | 27.6 / 45.6 / 57.0 / 65.2 | 38.2 / 57.3 / 70.1 / 80.3 |
+| Complete, 5–30 min | 197 | 1,604.71 → 1,524.74 | 33.0 / 52.3 / 58.9 / 69.0 | 41.6 / 60.9 / 73.6 / 80.7 |
+| Complete, ≥30 min | 26 | 1,408.54 → 1,432.40 | 7.7 / 46.2 / 100 / 100 | 7.7 / 96.2 / 100 / 100 |
+| Partial, all ages | 58 | 1,572.00 → 1,549.13 | 43.1 / 60.3 / 67.2 / 70.7 | 43.1 / 62.1 / 70.7 / 74.1 |
+| Partial, 10–59 s | 3 | 14.37 → 14.37 | 100 / 100 / 100 / 100 | 100 / 100 / 100 / 100 |
+| Partial, 1–5 min | 17 | 412.70 → 412.70 | 52.9 / 64.7 / 64.7 / 64.7 | 52.9 / 64.7 / 64.7 / 64.7 |
+| Partial, 5–30 min | 38 | 2,213.60 → 2,178.70 | 34.2 / 55.3 / 65.8 / 71.1 | 34.2 / 57.9 / 71.1 / 76.3 |
+
+Both runs supplied all 753 forecasts. The sleeper supplied 486 complete pairs and most of the gain.
+The longest gaps and three other services had higher mean scores with this change.
+The 90% disks still cover too few references in the 1–30 minute groups.
+
+Freeze this change and check it on a separate ride, IC 641 on 13 December.
+Use the [range replay](../tests/rail_range_replay.h) with the same received orbits and phone uncertainty.
+Use one position to start each trial. Supply the train number. Withhold the later phone position.
+At 120 s, supply the specified raw observations. Score the prediction at 150–180 s.
+Of 180 moving starts, 160 had a usable burst. All 160 had a match and a forecast in every arm.
+Report a trial as partial if any arm had an incomplete distribution.
+
+| Status and input | Pairs | Mean score (m), before → after | Before coverage (%) | After coverage (%) |
+|---|---:|---:|---|---|
+| Complete, position only | 145 | 480.03 → 468.25 | 28.3 / 50.3 / 60.0 / 65.5 | 39.3 / 60.7 / 70.3 / 73.1 |
+| Complete, two satellites once | 145 | 342.41 → 296.22 | 35.9 / 63.4 / 69.7 / 73.1 | 51.0 / 71.7 / 74.5 / 76.6 |
+| Complete, all once | 145 | 287.06 → 238.20 | 40.7 / 64.8 / 71.0 / 73.1 | 52.4 / 72.4 / 77.9 / 80.0 |
+| Complete, all for 15 s | 145 | 190.29 → 147.37 | 39.3 / 64.1 / 73.1 / 75.2 | 40.7 / 71.0 / 75.9 / 79.3 |
+| Partial, position only | 15 | 422.71 → 433.15 | 40 / 73.3 / 100 / 100 | 60 / 100 / 100 / 100 |
+| Partial, two satellites once | 15 | 207.76 → 192.87 | 60 / 100 / 100 / 100 | 86.7 / 100 / 100 / 100 |
+| Partial, all once | 15 | 174.63 → 169.48 | 60 / 93.3 / 100 / 100 | 60 / 100 / 100 / 100 |
+| Partial, all for 15 s | 15 | 128.88 → 126.69 | 33.3 / 60 / 93.3 / 93.3 | 26.7 / 73.3 / 93.3 / 93.3 |
+
+These trials share a ride and overlapping intervals. Only one complete trial had a burst without a phone position.
+The two-satellite arm simulates restricted reception by selecting the strongest usable pair.
+Reserve another journey for the next tuning cycle.

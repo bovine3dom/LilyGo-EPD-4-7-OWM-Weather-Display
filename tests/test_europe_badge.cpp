@@ -2427,6 +2427,8 @@ static int recordedSearches(const char* label){
 }
 #include "rail_range_replay.h"
 int main(int argc,char** argv){
+    assert(std::abs(range_replay::disk(1.509592,0)-.68)<1e-5);
+    assert(range_replay::disk(1,1)<range_replay::disk(1,0));
     positionEvidence();forecastCamera();
     RouteOdds odds;odds.start(.6f);
     odds.updateLogOdds(-60);
