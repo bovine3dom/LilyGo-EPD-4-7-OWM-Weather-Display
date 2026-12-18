@@ -13,11 +13,13 @@ inline ridebook::TrackLaw forecastTracks(const MapEstimate& e,unsigned i,float s
     return {a.otherTracks.at(s),a.otherFix};
 }
 // One projection for the live score and the recorded distribution.
-template<bool Packed=false,class Project,class Emit> bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
+// A host trial can vary the conditional footprint of a platform atom.
+template<bool Packed=false,auto Tracks=forecastTracks,class Project,class Emit>
+bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
     auto& d=*e.density();
     unsigned rails=std::min(d.n,e.axes.area),used=0;
     if(rails>field::BeamSize || !ridebook::energyPoints(d,project,
-        [&](unsigned i,float s){return forecastTracks(e,i,s);},
+        [&](unsigned i,float s){return Tracks(e,i,s);},
         [&](unsigned i,float x,float y,float w){++used;return emit(i,x,y,w);},32,rails))return false;
     if(rails==d.n)return true;
     if(rails+1!=d.n)return false;

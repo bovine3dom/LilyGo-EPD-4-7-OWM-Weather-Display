@@ -62,10 +62,10 @@ def extract(args):
             windows.append((lo, hi, -1, 0, 0, name))
     if args.offsets:
         print('O', end=' ')
-    if args.policy or args.dwell:
+    if args.policy or args.dwell or args.platforms:
         if not args.budget:
             raise ValueError('Select the first opportunity with --budget')
-        print('P' if args.policy else 'D', end=' ')
+        print('P' if args.policy else 'F' if args.platforms else 'D', end=' ')
     print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
@@ -91,7 +91,7 @@ def extract(args):
 
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
 ARM_NAMES = {'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
-             'Dwell': ('original', 'present', 'all-calls', 'traffic')}
+             'Dwell': ('original', 'present', 'all-calls', 'traffic'), 'Footprint': ('point', 'spread')}
 
 
 def diagnose(files, arm):
@@ -249,6 +249,8 @@ def summarize(lines, replies=None, comparison=None):
         arms = candidates[key]
         if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
+        if labels == ARM_NAMES['Footprint'] and arms[0][:2] != arms[1][:2]:
+            raise ValueError('Different input fixes in platform comparison')
         receiver = 'badge' if badge else 'phone'
         if near and not badge:
             station_times.add(utc)
@@ -274,7 +276,7 @@ def summarize(lines, replies=None, comparison=None):
         print('Replays of the same observations:', scenario+1)
     if costs:
         for i, label in enumerate(labels):
-            extra = 'checks' if labels[0] == 'previous' or comparison in ARM_NAMES['Policy'] else 'held'
+            extra = 'checks' if labels[0] in ('previous', 'point') or comparison in ARM_NAMES['Policy'] else 'held'
             print(label, f'requests={costs[i, "requests"]}', f'positions={costs[i, "positions"]}',
                   f'{extra}={costs[i, "held"]}')
     for (receiver, scope, group), rows in sorted(groups.items()):
@@ -310,6 +312,7 @@ if __name__ == '__main__':
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
     design = make.add_mutually_exclusive_group()
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
+    design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')
     design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')
     design.add_argument('--dwell', action='store_true', help='Compare station waits with fixed --budget times')
     make.set_defaults(run=extract)

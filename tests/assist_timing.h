@@ -170,14 +170,62 @@ static float routeDistance(CardPassage& passage,field::V ref){
     }
     return sqrtf(best);
 }
-static void score(const Target& ref,int station){
-    ridebook::PositionDensity law;MapEstimate e;uint32_t now=ref.utc;
+// Host counterfactual only. Keep the release clock, track odds, measured
+// stands and search times fixed. Vary position along each possible rail.
+struct Footprint {
+    struct Sections {
+        ridebook::PlatformTracks rows[5];
+        unsigned n=1;
+        unsigned count()const{return n*rows[0].count();}
+        auto point(unsigned i)const{return rows[i/rows[0].count()].point(i%rows[0].count());}
+    } tracks;
+    ridebook::TrackLaw base;
+    float probability(unsigned i)const{
+        // Symmetric binomial quadrature with mean zero and variance sigma².
+        static constexpr float weights[]={1.f/16,4.f/16,6.f/16,4.f/16,1.f/16};
+        unsigned n=base.tracks.count();
+        return base.probability(i%n)*(tracks.n==1?1:weights[i/n]);
+    }
+    static ridebook::PlatformTracks section(ridebook::PlatformTracks t,float shift){
+        if(!shift)return t;
+        auto test=t;test.shift=shift;
+        float length=fabsf(shift);
+        for(unsigned i=0;i<t.count();++i)length=std::min(length,float(*test.extent(i)));
+        float lo=0,hi=std::copysign(length,shift);
+        auto pick=t.along(t.start()+hi);
+        if(pick.count())return pick;
+        // Curves can bring adjacent rails together before the first switch.
+        for(int i=0;i<10;++i){
+            float mid=.5f*(lo+hi);
+            if(t.along(t.start()+mid).count())lo=mid;else hi=mid;
+        }
+        return t.along(t.start()+lo);
+    }
+};
+static Footprint spreadTracks(const MapEstimate& e,unsigned i,float s){
+    auto law=forecastTracks(e,i,s);
+    Footprint trial{{{law.tracks}},law};
+    auto& p=binding::cardRide->passage;
+    if(!law.tracks.count() || law.tracks.shift || e.axes.graph!=&p)return trial;
+    auto& b=p.branch(e.axes.origin[i].id);
+    if(!b.anchor.fix.utc)return trial;
+    float sigma=std::min(b.fusion.tuning().stopSigma,.1f*fabsf(s-b.anchor.measured()));
+    if(sigma>0){
+        trial.tracks.n=5;
+        for(int k=-2;k<=2;++k)trial.tracks.rows[k+2]=Footprint::section(law.tracks,k*sigma);
+    }
+    return trial;
+}
+static void snapshot(MapEstimate& e,ridebook::PositionDensity& law,uint32_t now){
     for(unsigned k=0;;++k){
         assert(k<100);binding::cardPosition(e,law,now);
         if(!binding::cardNet || !binding::europeanTrack() || !binding::cardNet->due(now))break;
         settle(now);e={};
     }
+}
+template<auto Tracks=forecastTracks> static void score(const MapEstimate& e,const Target& ref,int station){
     if(!e.visible()){puts(" missing");return;}
+    auto& law=*e.density();
     ridebook::EnergyCloud<FlightForecast::Capacity> cloud;double rank=0,total=0;
     double radius=field::norm(e.pose.p-ref.xy)/ref.sigma;
     // Signed ranks use a common pair of axes for ALL forecast points.
@@ -186,7 +234,7 @@ static void score(const Target& ref,int station){
     u=u*(length>0?1/length:NAN);
     double along=0,across=0;
     auto cdf=[&](double z){return .5*std::erfc(-z/(std::sqrt(2.)*ref.sigma));};
-    bool good=forecastPoints(e,[&](unsigned j,float s){return e.axes.at(j,s).p;},
+    bool good=forecastPoints<false,Tracks>(e,[&](unsigned j,float s){return e.axes.at(j,s).p;},
         [&](unsigned,float x,float y,float p){
             rank+=p*range_replay::disk(radius,hypot(x-e.pose.p.x,y-e.pose.p.y)/ref.sigma);total+=p;
             double dx=ref.xy.x-x,dy=ref.xy.y-y;
@@ -225,7 +273,8 @@ static void evaluate(unsigned leg,const Trial& t,const Data& d,Time until,int wa
             printf("Score %u %u %u %d %lld %lld %d %d %lld",leg,t.seq,arm,r.badge,
                    (long long)r.utc,(long long)(r.utc-t.arrive),field::norm(delta)<=500.f,sent,
                    (long long)(r.utc-(sent?fix:t.seed)->utc));
-            score(r,int(t.seq));
+            ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,r.utc);
+            score(e,r,int(t.seq));
         }
         ++arm;
     }
@@ -280,7 +329,8 @@ struct PolicyReplay {
         eco.note(f.utc,phone::surprise(e,book.project(f.lon*1.e-7,f.lat*1.e-7),f.epoch().sigmaM,f.speed));
     }
 };
-static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first,bool policies,bool dwell){
+static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first,char experiment){
+    bool footprints=experiment=='F',policies=experiment=='P' || footprints,dwell=experiment=='D';
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
     auto it=d.lower(l.begin);
@@ -294,8 +344,11 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
         if(!(c.flags&2) && stop.mapped())stops.emplace_back(j,RailChart::point(stop.lon,stop.lat));
     }
     end();
-    for(int arm=0;arm<(dwell?4:policies?2:3);++arm){
+    // A footprint comparison uses one scheduler and one frozen estimate.
+    // Running two separate filter histories can change a later deadline.
+    for(int arm=0;arm<(footprints?1:dwell?4:policies?2:3);++arm){
         int lead=dwell || !arm?0:arm==1?90000:30000;
+        bool value=policies && (footprints || arm==1);
         select(t,dwell?arm:-1);PolicyReplay policy;
         Time last=t.seed->utc,due=t.decision+first,at=0;
         unsigned requests=0,hits=0,held=0;
@@ -306,7 +359,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
             if(now==due){
                 if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;}
                 else{
-                    auto action=policy.decide(arm==1,now,last);
+                    auto action=policy.decide(value,now,last);
                     if(action==phone::Decision::Search){
                         policy.planner.start(phone::Locate,now);at=now;due=l.until;
                     }else if(action==phone::Decision::Check){
@@ -323,11 +376,11 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 ++requests;
                 auto fix=d.search(at,warmup);
                 if(fix){
-                    if(policies && arm==1)policy.before(*fix);
+                    if(value)policy.before(*fix);
                     deliver(*fix,now);last=fix->utc;++hits;
                 }
                 policy.planner.result(phone::Locate,now,true,fix);
-                due=now+(policies && arm==1?policy.next(now):600000);at=0;
+                due=now+(value?policy.next(now):600000);at=0;
             }
             while(target!=d.targets.end() && target->utc==now){
                 auto& r=*target++;float nearest=INFINITY;int station=-1;
@@ -344,14 +397,20 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                         assert(n.meets==(arm<3?nullptr:p.branch(i).context.traffic()));
                     }
                 }
-                printf("%s %u 0 %d %d %lld 0 %d %u %lld",dwell?"Dwell":policies?"Policy":"Budget",leg,arm,r.badge,(long long)now,
-                       nearest<=500,hits,(long long)(now-last));
-                score(r,station);
+                ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,now);
+                auto header=[&](int index){
+                    auto label=footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
+                    printf("%s %u 0 %d %d %lld 0 %d %u %lld",label,leg,index,r.badge,(long long)now,
+                           nearest<=500,hits,(long long)(now-last));
+                };
+                header(arm);score(e,r,station);
+                if(footprints){header(1);score<spreadTracks>(e,r,station);}
             }
             now=std::min(due,at?at+15000:l.until);
             if(target!=d.targets.end())now=std::min(now,target->utc);
         }
         printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,policies?policy.checks:held);
+        if(footprints)printf("Cost %u 1 %u %u %u\n",leg,requests,hits,policy.checks);
     }
     return true;
 }
@@ -407,9 +466,8 @@ static int run(){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
-    bool policies=std::cin.peek()=='P',dwell=std::cin.peek()=='D';
-    bool stops=std::cin.peek()=='O';
-    if(policies || dwell || stops)std::cin.get();
+    char experiment=char(std::cin.peek());
+    if(experiment=='P' || experiment=='D' || experiment=='O' || experiment=='F')std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -419,8 +477,8 @@ static int run(){
         if(!found){printf("Absent %u\n",i);continue;}
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
-        if(stops){offsets(i,l,d);++total;continue;}
-        if(first>0){total+=sequence(i,l,d,warmup,first,policies,dwell);continue;}
+        if(experiment=='O'){offsets(i,l,d);++total;continue;}
+        if(first>0){total+=sequence(i,l,d,warmup,first,experiment);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));

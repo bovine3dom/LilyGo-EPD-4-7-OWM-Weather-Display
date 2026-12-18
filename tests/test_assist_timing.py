@@ -78,6 +78,16 @@ class Timing(unittest.TestCase):
         self.assertIn('value requests=12 positions=8 checks=6', text)
         self.assertIn('phone complete station targets 2 legs 1', text)
 
+    def test_platform_trial_freezes_observations(self):
+        rows = [f'Footprint 0 0 {i} 0 12345 0 1 1 180000 0 42 0.6' for i in range(2)]
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize(rows)
+        self.assertIn('point', output.getvalue())
+        self.assertIn('spread', output.getvalue())
+        with self.assertRaises(ValueError):
+            summarize([rows[0], rows[1].replace('180000', '80000')])
+
     def test_compare_matches_pairs_and_uses_original_age(self):
         before = ['Policy 0 0 1 0 12345 0 1 3 400000 0 45 .95', 'Cost 0 1 3 2 1']
         after = ['Policy 0 0 1 0 12345 0 1 3 10000 1 23 .42', 'Cost 0 1 3 2 2']
