@@ -183,6 +183,35 @@ static void receptionLearning(){
     assert(weak.latest().contrast<partial.latest().contrast && partial.latest().contrast<dark.latest().contrast);
     assert(weak.surface().looks==4*partial.surface().looks && weak.surface().looks<60);
     assert(strong.sample(t,0,1,7,0,0,0,0,m,0) && strong.latest().contrast>dark.latest().contrast);
+    // Same new anchor at a portal, same valid blackout. A normally
+    // clear receiver should move more mass into the tunnel.
+    RailPortals map;
+    RailPortals::End ends[]={{2000,RailPortals::Open},{4000,RailPortals::Bore}};
+    assert(map.bind(ends,2));
+    auto inside=[&](RailRadio receiver){
+        if(receiver.latest().at!=t)assert(receiver.sample(t,0,1,7,0,0,0,0,m,0));
+        assert(receiver.sample(t+5000,0,1,7,0,0,0,0,m,0));
+        ReceptionLaw screen;PhaseLikelihood panel;MotionPosterior law;
+        PortalFactor::score(panel.phase[0],screen,0,receiver.latest(),map,0,[](float z){
+            Forecast f;f.ok=true;f.dir=1;f.chain=2000+300*z;return f;
+        });
+        law.condition(panel.phase[0]);
+        return 1-law.at(MotionLaw::Half);
+    };
+    float weakEntry=inside(weak),clearEntry=inside(strong);
+    assert(.5f<weakEntry && weakEntry<clearEntry);
+    printf("Dark survey at a portal: 0.5000 -> %.4f (weak reception), %.4f (clear reception)\n",
+           weakEntry,clearEntry);
+    // Both signs of evidence weaken on a nearly blind receiver. A
+    // handful of positive reports can still reverse an earlier fade.
+    auto trained=weak.surface();
+    RadioNoise plain=m;plain.blankMix=0;
+    for(int seen:{0,2}){
+        auto a=trained,b=trained;
+        float mixed=a.observe(t,0,seen,seen,0,0,m);
+        float unmixed=b.observe(t,0,seen,seen,0,0,plain);
+        assert(mixed*unmixed>0 && fabsf(mixed)<fabsf(unmixed));
+    }
     float learned=weak.surface().looks;
     weak.interrupt();
     assert(!weak.sample(t,0,0,0,0,0,0,0,m,1) && weak.surface().looks==learned);

@@ -123,8 +123,8 @@ private:
             struct State {
                 ridebook::RunTiming run;
                 ridebook::ViewHistory views;
-                uint32_t fix,at;
-                unsigned n;
+                uint32_t fix=0,at=0;
+                unsigned n=0;
             } state[2];
             RouteOdds odds;
         } prior[2];
@@ -639,8 +639,8 @@ public:
             auto& b=paths[k];auto& map=b.profile.portals();
             if(!map.count(0))continue;
             auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
-            if(a.fix.utc?int32_t(at-a.at)<0:
-               !b.trip.fromCall() || b.trip.hint.clock(at)<1000ll*b.trip.hint.observed)continue;
+            if(a.fix.utc && int32_t(at-a.at)<0)continue;
+            if(!a.fix.utc && (!b.trip.fromCall() || b.trip.hint.clock(at)<1000ll*b.trip.hint.observed))continue;
             auto q=b.query(at);
             if(!q.valid())continue;
             auto& d=*q.density;auto speeds=b.fusion.velocities();
@@ -658,7 +658,7 @@ public:
             }
             open+=(count==2?odds.probability(k):1.f)*(1-d.omittedMass)*surface;
         }
-        return std::clamp(open*(1-localProbability()),0.f,1.f);
+        return std::clamp(open*alignment.probability(false),0.f,1.f);
     }
 private:
     // The same samples update phase, position and the odds between
@@ -810,7 +810,8 @@ public:
         if(!added)return;
         // A bulk import at train selection becomes part of the next
         // checkpoint. Only append a new, individually observed report.
-        if(added!=1 || rf.latest().at!=now || rf.line()!=0){lag.n=0;return;}
+        if(added!=1 || rf.latest().at!=now || rf.line()!=0 ||
+           (lag.n && int32_t(now-lag.reports[lag.n-1].at)<0)){lag.n=0;return;}
         lag.view[lag.n]=0;lag.reports[lag.n++]=rf.latest();markReception();
     }
     field::Pose trace(field::Axis axis,float shift,float* reached=nullptr)const{

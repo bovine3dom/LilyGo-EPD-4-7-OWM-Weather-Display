@@ -81,7 +81,7 @@ struct RadioNoise {
     float estimated=.6f,contrast=.90f;
     // Effective independent surveys in the open-sky prior, decay in
     // seconds and confidence exponent for uncertain surface locations.
-    float priorLooks=2,learnSeconds=1800,openPower=2;
+    float priorLooks=2,learnSeconds=1800,openPower=2,blankMix=1;
     float strength(int seen,int good,int gl)const{
         return ((1-goodFraction)*seen+goodFraction*good)*(1-glDiscount*gl/std::max(1,seen));
     }
@@ -102,7 +102,7 @@ struct SurfaceReception {
         float seconds=(now-at)*.001f;
         float keep=expf(-seconds/m.learnSeconds);
         looks*=keep;signals*=keep;
-        float score=m.threshold-m.slope*x;
+        float score=m.threshold-m.slope*x,sensitivity=1;
         if(looks>0){
             // Gamma-Poisson predictive ratio, bore rate b times the open
             // rate. Choose b and the prior shape to recover the original
@@ -111,13 +111,19 @@ struct SurfaceReception {
             auto scale=[&](float rate){return log1pf((1-b)/(rate+b));};
             float shape=m.threshold/scale(r)+signals;
             score=(shape+x)*scale(r+looks)+x*logf(b);
+            // A receiver that usually hears nothing even on the surface
+            // also has little power to distinguish an isolated signal from
+            // background. Mix with a neutral response using the predictive
+            // probability of another empty survey, before seeing this one.
+            float blank=expf(-shape*log1pf(1/(r+looks)));
+            sensitivity-=m.blankMix*looks/(r+looks)*blank;
         }
         // Freeze this report's likelihood before learning from it. Use
         // the prior open mass once, regardless of the number of paths.
         float independent=looks>0?-expm1f(-seconds/m.seconds):1;
         float w=open>0?independent*powf(std::min(open,1.f),m.openPower):0;
         looks+=w;signals+=w*x;at=now;
-        return m.contrast*tanhf(.5f*(score-(quality==6?m.estimated:0.f)));
+        return sensitivity*m.contrast*tanhf(.5f*(score-(quality==6?m.estimated:0.f)));
     }
 };
 class RailRadio {
