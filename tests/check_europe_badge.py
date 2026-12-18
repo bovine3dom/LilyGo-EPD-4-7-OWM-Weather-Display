@@ -69,7 +69,7 @@ def mobility_samples(path, start, end):
         yield (' '.join(map(str, fields))+'\n').encode()
 
 
-def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=(), mobility=None):
+def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=(), mobility=None, timing=None):
     from compress_zones import build
     import make_ui
     from test_evidence_contract import check as check_evidence
@@ -92,7 +92,10 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
         env['LILY_TEST_FAST'] = str(fast.resolve())
     command = [exe, edition.resolve(), tmp, tmp, cache.resolve() if cache else '']
     payload = None
-    if mobility:
+    if timing:
+        command.append('--assist-timing')
+        payload = timing.read_bytes()
+    elif mobility:
         command.append('--mobility')
         payload = b''.join(mobility_samples(*mobility))
     elif journey:
@@ -118,6 +121,7 @@ if __name__ == '__main__':
                         help='Score the moving shortlist on one Rail Sidecar recording in [START, END)')
     parser.add_argument('--mobility', nargs=3, metavar=('RID', 'START', 'END'),
                         help='Withhold badge GPS in alternating blocks in [START, END)')
+    parser.add_argument('--assist-timing', type=Path, help='Replay the station trials from tests/assist_timing.py')
     parser.add_argument('--ranges', action='store_true', help='Compare raw ranges with a fixed train and a withheld target')
     parser.add_argument('--ride', type=Path, action='append', default=[],
                         help='Use local badge fixes as targets for --ranges. Repeat for separate boots.')
@@ -126,10 +130,10 @@ if __name__ == '__main__':
         parser.error('Supply a known train and recording with --journey')
     if args.ride and not args.ranges:
         parser.error('Use --ride with --ranges')
-    if sum(map(bool, (args.preview_dir, args.journey, args.mobility))) > 1:
-        parser.error('Choose a map preview, journey replay or mobility replay')
+    if sum(map(bool, (args.preview_dir, args.journey, args.mobility, args.assist_timing))) > 1:
+        parser.error('Choose one preview or replay')
     with tempfile.TemporaryDirectory() as d:
-        check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride, args.mobility)
+        check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride, args.mobility, args.assist_timing)
         if args.preview_dir:
             from PIL import Image
             args.preview_dir.mkdir(exist_ok=True, parents=True)

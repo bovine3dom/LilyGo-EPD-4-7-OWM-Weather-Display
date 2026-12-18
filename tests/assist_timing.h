@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Included after the SD binding and rail_range_replay.h in test_europe_badge.cpp.
+// A trial has a known train, one initial observation, and at most one radio
+// window. The station clock and every candidate start are frozen at the seed.
+#include <iomanip>
+namespace assist_timing {
+using Time=int64_t;
+struct Fix {
+    Time utc,delivered;
+    int lat,lon;
+    float radius,speed,bearing;
+    sd::ReceiverEpoch epoch()const{
+        float a=bearing*.01745329252f;
+        return {int32_t(lround(lat*.01)),int32_t(lround(lon*.01)),utc/1000,uint32_t(utc),
+            speed>=0?speed*3.6f:NAN,ridebook::PositionNoise::android(radius),true,uint16_t(utc%1000),false,
+            bearing>=0?sinf(a):0,bearing>=0?cosf(a):0};
+    }
+};
+struct Target {Time utc;field::V xy;float sigma;bool badge;};
+struct Data {
+    std::vector<Fix> phone;
+    std::vector<Target> targets;
+    void read(){
+        char kind;
+        while(std::cin>>kind){
+            if(kind=='B'){
+                Target t{};assert(std::cin>>t.utc>>t.xy.x>>t.xy.y>>t.sigma);t.badge=true;targets.push_back(t);
+            }else{
+                Fix f;assert(kind=='P' && (std::cin>>f.utc>>f.delivered>>f.lat>>f.lon>>f.radius>>f.speed>>f.bearing));
+                // Split before scheduling. No reference can seed a trial, set
+                // a deadline or satisfy a request in any arm.
+                if(f.utc%15000<1000)targets.push_back({f.utc,book.project(f.lon*1.e-7,f.lat*1.e-7),f.radius/1.5096f,false});
+                else phone.push_back(f);
+            }
+        }
+        assert(std::cin.eof());
+        auto byTime=[](auto& a,auto& b){return a.utc<b.utc;};
+        std::sort(phone.begin(),phone.end(),byTime);std::sort(targets.begin(),targets.end(),byTime);
+    }
+    auto lower(Time t)const{return std::lower_bound(phone.begin(),phone.end(),t,[](auto& f,Time u){return f.utc<u;});}
+    const Fix* recent(Time t)const{
+        auto end=lower(t+1);
+        while(end!=phone.begin()){
+            auto& f=*--end;if(f.utc<t-60000)break;
+            if(f.delivered<=t)return &f;
+        }
+        return nullptr;
+    }
+    const Fix* search(Time start,int warmup)const{
+        const Fix* best=nullptr;
+        for(auto it=lower(start+warmup);it!=phone.end() && it->utc<start+15000;++it){
+            if(it->delivered>=start+15000)continue;
+            if(!best || it->radius<=best->radius)best=&*it;
+            if(best->radius<=25)break;
+        }
+        return best;
+    }
+};
+struct Leg {
+    Time begin,until;
+    int source;unsigned run,day;
+    std::string label;
+    CardTrain train;
+    bool identify(const Data& d){
+        if(source>=0){
+            sd::Hit h{};h.key={run,int32_t(day)};
+            return lookup.begin(atlas.rideFiles()) && lookup.board(source,h,train);
+        }
+        Time next=begin;
+        for(auto it=d.lower(begin);it!=d.phone.end() && it->utc<until;++it){
+            auto f=it->epoch();
+            if(it->utc<next || !MovingSearch::directed(f))continue;
+            if(range_replay::service(f,label.c_str(),train)){begin=it->delivered;return true;}
+            next=it->utc+30000;
+        }
+        return false;
+    }
+};
+struct Trial {
+    const Fix* seed=nullptr;
+    Time decision=0,arrive=0,depart=0;
+    field::V site{};
+    unsigned seq=0;
+    CardTrain train;
+    // Set the incoming leg, as for a selected service on the card. Only the
+    // previous public call and the run identity are assumed known here.
+    bool init(const Leg& leg,unsigned previous,unsigned call,const Data& d){
+        auto files=atlas.rideFiles();sd::Hit h=leg.train.match.at;h.seq=previous;
+        if(!lookup.begin(files) || !lookup.board(leg.train.source,h,train))return false;
+        StopName stop;ridebook::DatedCall plan;uint32_t id;
+        if(!lookup.readCall(train,call-previous,stop,plan,id) || !stop.mapped())return false;
+        seq=call;site=RailChart::point(stop.lon,stop.lat);
+        // Make one prospective decision per call. Try at each whole minute
+        // from eight to three minutes before the public arrival. Freeze the
+        // first supported forecast, even if the actual train later runs late.
+        for(int lead=480;lead>=180;lead-=60){
+            decision=1000*(Time(plan.arrival)-lead);
+            if(decision<leg.begin || decision>=leg.until)continue;
+            seed=d.recent(decision);if(!seed || seed->utc<leg.begin)continue;
+            static CardPassage path;static ProjectedCalls clock;
+            path.clear();path.prepare(files,lookup,train,true);
+            if(!path.ready())return false;
+            path.observe(seed->epoch());clock.update(path,uint32_t(decision));
+            auto p=clock.at(call);arrive=1000*Time(p.arrival);depart=std::max(arrive,1000*Time(p.departure));
+            if(arrive>=decision+150000 && arrive<leg.until)return true;
+        }
+        return false;
+    }
+};
+static void settle(uint32_t when){
+    for(int k=0;k<100;++k){
+        binding::cardWork(when,true);assert(!binding::cardRide->error);
+        if(!binding::cardRide->hasWork() && !(binding::cardNet && binding::europeanTrack() && binding::cardNet->due(when)))return;
+    }
+    assert(false);
+}
+static void deliver(const Fix& f,Time now){
+    auto e=f.epoch();RideReading r{};r.raw=book.project(f.lon*1.e-7,f.lat*1.e-7);
+    r.tick=e.ms;r.utc=e.utc;r.tod=f.utc%86400000;r.sigma=e.sigmaM;r.latE5=e.lat;r.lonE5=e.lon;
+    r.kmh=e.kmh;r.fromPhone=true;r.course={e.courseEast,e.courseNorth};
+    binding::receiverCentre=r.raw;binding::hasFix=true;
+    binding::cardObserve(r,false,false,uint32_t(now));settle(uint32_t(now));
+}
+static void select(const Trial& t){
+    binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
+    binding::awayFromGraph=binding::awayFromTable=false;
+    assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
+    history::Input in{};in.kind=history::Input::Rider;in.flags=1;in.when=t.decision;in.utc=t.decision/1000;
+    auto& h=t.train.match.at;auto& c=in.choice;c.table=t.train.source;c.day=h.key.day;c.run=h.key.run;
+    c.sequence=h.seq;c.edition=ridebook::record_crc((const uint8_t*)atlas.timetableId(),64);
+    bool partial=false;atlas.beginFrame();assert(RecordedChoice::apply(j,atlas.rideFiles(),in,partial) && !partial);end();
+    deliver(*t.seed,t.decision);
+}
+static void score(const Target& ref){
+    ridebook::PositionDensity law;MapEstimate e;uint32_t now=ref.utc;
+    for(unsigned k=0;;++k){
+        assert(k<100);binding::cardPosition(e,law,now);
+        if(!binding::cardNet || !binding::europeanTrack() || !binding::cardNet->due(now))break;
+        settle(now);e={};
+    }
+    if(!e.visible()){puts(" missing");return;}
+    ridebook::EnergyCloud<FlightForecast::Capacity> cloud;double rank=0,total=0;
+    double radius=field::norm(e.pose.p-ref.xy)/ref.sigma;
+    bool good=forecastPoints(e,[&](unsigned j,float s){return e.axes.at(j,s).p;},
+        [&](unsigned,float x,float y,float p){
+            rank+=p*range_replay::disk(radius,hypot(x-e.pose.p.x,y-e.pose.p.y)/ref.sigma);total+=p;
+            return cloud.add(x,y,p);
+        });
+    if(!good){puts(" invalid");return;}
+    auto value=cloud.score(ref.xy.x,ref.xy.y,ref.sigma);assert(value.valid() && fabs(total-1)<.00011);
+    printf(" %d %.5f %.8f\n",law.partial,value.observed,rank/total);
+}
+static void evaluate(unsigned leg,const Trial& t,const Data& d,Time until,int warmup){
+    auto start=t.arrive-90000,finish=std::min(until,t.arrive+240000);
+    std::vector<Target> refs;
+    for(auto& r:d.targets)if(r.utc>=start && r.utc<finish)refs.push_back(r);
+    printf("Call %u %u %lld %lld %zu\n",leg,t.seq,(long long)((t.arrive-t.decision)/1000),(long long)((t.depart-t.arrive)/1000),refs.size());
+    Time starts[]={0,t.decision+60000,t.arrive-120000,start,t.arrive-60000,t.arrive-30000,
+                   t.arrive,t.arrive+30000,t.depart+30000};
+    unsigned arm=0;
+    for(auto at:starts){
+        // The leg boundary censors late outcomes. Never look up a fix
+        // beyond that boundary for a search that crosses it.
+        auto fix=at && at+15000<until?d.search(at,warmup):nullptr;
+        // A fixed response deadline prevents the emulator from using a
+        // position or the success of the request before the window closes.
+        bool sent=false;select(t);
+        for(auto& r:refs){
+            if(!sent && fix && r.utc>=at+15000){deliver(*fix,at+15000);sent=true;}
+            auto delta=r.xy-t.site;
+            delta.x*=cosf(RailChart::latitude(t.site)*.01745329252f)/.680720869f;
+            printf("Score %u %u %u %d %lld %lld %d %d %lld",leg,t.seq,arm,r.badge,
+                   (long long)r.utc,(long long)(r.utc-t.arrive),field::norm(delta)<=500.f,sent,
+                   (long long)(r.utc-(sent?fix:t.seed)->utc));
+            score(r);
+        }
+        ++arm;
+    }
+}
+static int run(){
+    atlas.beginFrame();assert(atlas.open(dem));end();
+    binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
+    int warmup;unsigned count;assert(std::cin>>warmup>>count && warmup>=0 && warmup<15000 && count);
+    std::vector<Leg> legs(count);
+    for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
+    Data d;d.read();unsigned total=0;
+    for(unsigned i=0;i<legs.size();++i){
+        auto& l=legs[i];atlas.beginFrame();bool found=l.identify(d);end();
+        if(!found){printf("Absent %u\n",i);continue;}
+        auto train=l.train;unsigned prior=0;
+        printf("Leg %u %s %u\n",i,train.label,train.run.count);
+        for(unsigned j=1;j<train.run.count;++j){
+            atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
+            assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));
+            if(c.flags&2){end();continue;}
+            bool inWindow=Time(c.arrival)*1000>=l.begin && Time(c.arrival)*1000<l.until+480000;
+            Trial t;bool ok=inWindow && t.init(l,prior,j,d);prior=j;end();
+            if(!inWindow)continue;
+            if(!ok){printf("Skipped %u %u\n",i,j);continue;}
+            ++total;evaluate(i,t,d,l.until,warmup);
+        }
+    }
+    return total?0:1;
+}
+}
