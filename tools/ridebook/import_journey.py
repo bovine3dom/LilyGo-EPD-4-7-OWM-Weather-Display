@@ -14,6 +14,8 @@ from score_cloud import unpack
 
 HEADER = 4096
 REF = struct.Struct('<4I')
+SOURCES = 2664  # offsetof(history::Header, sources)
+SPAN = struct.Struct('<5I')
 
 
 def summary(lines, sequence):
@@ -48,6 +50,7 @@ def make_index(raw, number, sources, split, token):
     if not start:
         raise ValueError('A dated summary is required to select the first forecast')
     refs = bytearray()
+    spans = []
     visible = resets = 0
     for folder, seq, data in sources:
         for i, row in enumerate(slots(data)):
@@ -60,9 +63,14 @@ def make_index(raw, number, sources, split, token):
                         raise ValueError('This boundary cannot belong to the saved summary')
                     break
                 continue
-            if resets != split-1 or row.kind != 24:
+            if resets != split-1 or (not spans and row.utc < start):
                 continue
-            if not visible and (row.utc < start or not row.flags & 4):
+            if not spans or spans[-1][0] != folder:
+                if len(spans) == 60:
+                    raise ValueError('This ride needs more than 60 recorder sessions')
+                spans.append([folder, seq, i*ROW.size, seq, 0])
+            spans[-1][3:] = seq, (i+1)*ROW.size
+            if row.kind != 24 or (not visible and not row.flags & 4):
                 continue
             if unpack(data, i, row) is None:
                 raise ValueError(f'Damaged probability snapshot: {folder:08X}/{seq:08X}.RID at {i}')
@@ -84,6 +92,9 @@ def make_index(raw, number, sources, split, token):
         name = f"Station {visit['station_id']}".encode('ascii')
         offset = 24+719+40*i
         header[offset:offset+len(name)] = name
+    struct.pack_into('<I', header, SOURCES, len(spans))
+    for i, span in enumerate(spans):
+        SPAN.pack_into(header, SOURCES+12+SPAN.size*i, *span)
     struct.pack_into('<I', header, HEADER-4, zlib.crc32(header[:-4]))
     return bytes(header+refs)
 

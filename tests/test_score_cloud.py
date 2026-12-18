@@ -12,7 +12,7 @@ from decode_flight import ROW, slots
 from phone_forecast import read_fixes
 from score_cloud import compare, coverage, radial_rank, unpack, summarize
 from score_corridor import gaps
-from import_journey import make_index, summary, REF, HEADER
+from import_journey import make_index, summary, REF, HEADER, SOURCES, SPAN
 from export_rides import decode
 
 T = 1797000000
@@ -50,6 +50,12 @@ class CloudTest(unittest.TestCase):
         self.assertEqual(zlib.crc32(index[:HEADER-4]), struct.unpack_from('<I', index, HEADER-4)[0])
         self.assertEqual(decode(index[24:88], {})['sequence'], 3)
         self.assertEqual(REF.unpack_from(index, HEADER), (7, 9, ROW.size, self.head.crc))
+        self.assertEqual(SPAN.unpack_from(index, SOURCES+12), (7, 9, ROW.size, 9, ROW.size+len(self.data)))
+        fix = changed(self.head, kind=1)
+        index = make_index(raw, 3, [(7, 9, fix + self.data), (8, 1, fix + stop + fix)], 1, 42)
+        self.assertEqual(struct.unpack_from('<I', index, SOURCES)[0], 2)
+        self.assertEqual(SPAN.unpack_from(index, SOURCES+12), (7, 9, 0, 9, ROW.size+len(self.data)))
+        self.assertEqual(SPAN.unpack_from(index, SOURCES+12+SPAN.size), (8, 1, 0, 1, ROW.size))
         with self.assertRaises(ValueError):
             make_index(raw, 3, [(7, 9, data)], 3, 42)
         with self.assertRaises(ValueError):
