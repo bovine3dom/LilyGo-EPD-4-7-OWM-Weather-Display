@@ -166,7 +166,7 @@ The exposure column gives the hourly fraction for each outgoing passenger leg.
 Savona and Finale Ligure account for the IC station score gain.
 The other 725 phone station references scored 344.5 · 18.2/48.7/64.8/76.8 before and 346.5 · 18.2/49.5/66.6/80.4 after.
 The other calls still show substantial overconfidence.
-Check the longitudinal position of the antenna within the train as a separate cause of error.
+See the [station offset test](station-offsets.md) for the position of the antenna along the platform.
 
 ## Test with the value scheduler
 

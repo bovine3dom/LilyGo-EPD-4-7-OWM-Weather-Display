@@ -165,5 +165,6 @@ Use `--reference` for each independent badge recording. Omit it for a phone-only
 Use `--warmup` for the startup allowance in seconds. Omit `--live` for the initial check.
 For repeated searches, replace `--live` with `--budget SECONDS`. Supply the five result files together to `report`.
 Add `--dwell` to `extract` for the [four station wait models](station-waits.md#reproduce-the-tests) with fixed search times.
+Use `--offsets` for the [station offset test](station-offsets.md#reproduce-the-test) with `tests/station_offsets.py`.
 Add `--replies FILE` to compare distinct station times with actual type 19 replies.
 Use a continuous ride file from the same trip. The comparison adds the recorded age to the measurement UTC to get delivery time.

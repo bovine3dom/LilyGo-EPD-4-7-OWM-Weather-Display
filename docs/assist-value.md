@@ -216,7 +216,7 @@ Omitting Finale Ligure gives 1,717 m and 59.9%. Omitting both gives 292 m and 62
   See the [station wait test](station-waits.md) for the later release model and the opposing traffic check.
 * Of 190 misses in the IC phone wait group, 167 were ahead in the local direction of travel.
   For independent IC badge observations, 104 of 126 were ahead. These observations cluster at a few calls.
-  Test a persistent carriage offset separately from uncertainty about departure.
+  The [station offset test](station-offsets.md) separates carriage position from uncertainty about departure.
 * Only four of 605 IC phone station misses lay more than 100 m and three receiver standard deviations from every retained timetable curve.
   A nearby curve establishes geometric compatibility. Several tracks can still fit.
 
