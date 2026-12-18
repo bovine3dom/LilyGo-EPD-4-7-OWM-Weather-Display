@@ -1133,13 +1133,59 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             passage.condition(rf,atExit);
             assert(passage.position(marker,law,atExit) && marker.train.reports==1 && prob()==after && mounts==starts);
             assert(rf.surface().looks==looks && passage.openTrack(atExit,{})<open);
-            // The phone position is newer than our last fix but older than
-            // the RF posterior. Preserve more than a replay ring of reports.
-            for(unsigned i=1;i<=70;++i){
+            // Deliver the same fix in measurement order and 388 seconds
+            // late, across a checkpoint rotation. Freeze each report's
+            // contrast, as on a Bluetooth retry. Compare every motion cell.
+            auto tick=atExit-58000;
+            auto p=passage.forecast(tick);
+            sd::CurvePosition point;
+            assert(p.ok && pc.position(offline,leg,uint32_t(p.chain*100),point)==sd::PathStatus::Ok);
+            auto seed=branch.anchor;
+            sd::ReceiverEpoch cached{int32_t(lround(point.latE6*.1)),int32_t(lround(point.lonE6*.1)),
+                seed.fix.utc+(tick-seed.at)/1000,tick,p.speed*3.6f,3,true,0,true};
+            ridebook::PositionDensity expected;
+            for(int mode=0;mode<3;++mode){
+                auto& j=*binding::cardRide;j.reset();j.manual=true;
+                atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();starts=mounts;
+                auto& b=j.passage.active();b.anchor=seed;b.trip.started=true;
+                for(int i=0;i<198;++i){
+                    unsigned at=atExit+(i-131)*5000;
+                    if(!mode && i==120)j.passage.observe(cached);
+                    assert(j.radio.sample(at,0,1,7,0,0,0,0,{},.1f));
+                    j.condition(at);
+                }
+                auto last=atExit+330000;
+                float learned=j.radio.surface().looks;
+                // An intervening phone panel cannot be reconstructed
+                // from counts. Keep all evidence on the original cells.
+                if(mode==2){
+                    phone::PhoneFusion other;phone::Sky sky;sky.at=last;
+                    assert(other.survey(j.passage,sky,j.phoneRadio));
+                }
+                if(mode)j.passage.observe(cached);
+                auto state=b.trip.joint.find(b.trip.selected);
+                assert(state && state->lastRf==last && j.radio.surface().looks==learned);
+                if(mode==2){assert(state->reports==198 && b.anchor.at==seed.at);continue;}
+                assert(b.anchor.at==tick && state->reports==78);
+                auto gain=state->logGain();
+                j.passage.observe(cached);j.condition(last);
+                assert(state->reports==78 && state->logGain()==gain);
+                assert(j.passage.position(marker,law,last) && mounts==starts);
+                if(!mode)expected=law;
+                assert(law.n && law.n==expected.n && law.total==expected.total);
+                for(unsigned k=0;k<law.n;++k){
+                    auto &a=law.paths[k],&b=expected.paths[k];assert(a.mass==b.mass);
+                    for(int i=0;i<=law.N;++i)assert(a.x[i]==b.x[i] && a.law.at(i)==b.law.at(i));
+                }
+            }
+            binding::cardRide->reset();
+            // The next fix predates both checkpoints. Preserve every
+            // likelihood even when the exact chronology no longer fits.
+            for(unsigned i=1;i<=200;++i){
                 auto now=atExit+5000*i;
                 assert(rf.sample(now,0,1,0,0,0,0));passage.condition(rf,now);
             }
-            auto now=atExit+350000;
+            auto now=atExit+1000000;
             auto origin=branch.anchor.at;
             auto measured=origin+80000;
             auto pos=passage.forecast(measured);
@@ -1151,11 +1197,11 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             auto evidence=branch.trip.joint.find(key)->logGain();
             passage.observe(late);
             auto state=branch.trip.joint.find(key);
-            assert(state && state->reports==71 && state->logGain()!=evidence && branch.anchor.at==origin);
+            assert(state && state->reports==201 && state->logGain()!=evidence && branch.anchor.at==origin);
             assert(branch.trip.joint.at==now && state->lastRf==now);
             auto revised=state->logGain();
             passage.observe(late);passage.condition(rf,now);
-            assert(state->reports==71 && state->logGain()==revised && mounts==starts);
+            assert(state->reports==201 && state->logGain()==revised && mounts==starts);
         }
     }
     printf("Inferred: %s %s -> %s, %.1f km, %zu corridor checks, +5 min, zero further reads\n",

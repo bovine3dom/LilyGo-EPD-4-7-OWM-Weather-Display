@@ -65,6 +65,15 @@ struct RadioSample {
         return powf(1+contrast*(cover-surface),weight);
     }
 };
+// Live observations use a short ring. A fixed-lag update can also pass
+// the exact chronological block that previously reached a selected run.
+struct RadioSeries {
+    const RadioSample* data;
+    unsigned n,head,capacity;
+    int line;
+    uint32_t maxAge;
+    const RadioSample& event(unsigned i)const{return data[(head+i)%capacity];}
+};
 struct RadioNoise {
     float power=1,seconds=22,screening=.12f,memory=1800;
     float portalM=45,surveySeconds=5;
@@ -123,7 +132,8 @@ public:
     const SurfaceReception& surface()const{return baseline;}
     int line()const{return route;}
     unsigned count()const{return n;}
-    const RadioSample& event(unsigned i)const{return data[(head+i)%Limit];}
+    RadioSeries recent()const{return {data,n,head,Limit,route,300000};}
+    const RadioSample& event(unsigned i)const{return recent().event(i);}
     const RadioSample& latest()const{return event(n-1);}
     bool available(uint32_t now)const{return live && now-latest().at<=6500;}
     void interrupt(){live=false;}

@@ -458,11 +458,15 @@ public:
     const CellSpeeds* velocities()const{return n==1 && cached && posterior.n?&speeds:nullptr;}
     static void condition(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
                           const RailRadio& rf,const RailPortals& map,MotionNoise noise={}){
+        conditionSeries(tt,ride,live,now,rf.recent(),map,noise);
+    }
+    static unsigned conditionSeries(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
+                                    RadioSeries rf,const RailPortals& map,MotionNoise noise){
         auto a=measuredAnchor(tt,ride,live,now);
         auto& post=ride.joint;
         if(post.fix!=a.fix.utc)post.n=0;
         post.fix=a.fix.utc;
-        bool changed=false;
+        unsigned added=0;
         auto fit=[&](RunKey key){
             if(key.run<0)return;
             auto q=tt.plan(key);if(!q.n || q.typical)return;
@@ -471,9 +475,9 @@ public:
             // A new fix anchors the next trajectory. Its predecessor's
             // marginal likelihood has already entered the train score.
             unsigned j=0;
-            for(;j<rf.count();++j){
+            for(;j<rf.n;++j){
                 auto t=rf.event(j).at;
-                if(now-t>300000 || (a.fix.utc && now-t>=now-a.at))continue;
+                if(now-t>rf.maxAge || (a.fix.utc && now-t>=now-a.at))continue;
                 // The rider gives a platform at one instant. Backdating
                 // the wait would attribute the previous trip's RF to it.
                 if(!a.fix.utc && ride.hint.relation==Relation::Here &&
@@ -481,18 +485,19 @@ public:
                 if(prev && prev->observed && int32_t(t-prev->lastRf)<=0)continue;
                 break;
             }
-            if(j==rf.count())return;
+            if(j==rf.n)return;
             auto m=prior(key,q,ride,a,noise,tt.tag);
             auto x=post.get(key,m.departure.alternative());if(!x)return;
-            for(;j<rf.count();++j){
+            added=std::max(added,rf.n-j);
+            for(;j<rf.n;++j){
                 auto& e=rf.event(j);
-                conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line(),noise);
-                x->observed=true;x->lastRf=e.at;changed=true;
+                conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line,noise);
+                x->observed=true;x->lastRf=e.at;
             }
         };
-        if(rf.count() && map.count(rf.line())){
+        if(rf.n && map.count(rf.line)){
             if(ride.selected.run>=0){
-                if(a.fix.utc || (ride.fromCall() && ride.hint.line==rf.line()))fit(ride.selected);
+                if(a.fix.utc || (ride.fromCall() && ride.hint.line==rf.line))fit(ride.selected);
             }else if(a.fix.utc && ride.started){
                 for(unsigned j=0;j<ride.coast.n;++j)fit(ride.coast.keys[j]);
                 if(!ride.coast.n)fit(ride.service.guess);
@@ -501,7 +506,8 @@ public:
                 if(!included)fit(key);
             }
         }
-        if(changed){post.at=now;++ride.revision;}
+        if(added){post.at=now;++ride.revision;}
+        return added;
     }
     // Read the actual distribution for this frame. A stale query gives no
     // data, so a new selection cannot use the preceding service's band.

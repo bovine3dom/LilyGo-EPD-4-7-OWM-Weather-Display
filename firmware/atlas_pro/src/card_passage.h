@@ -112,6 +112,25 @@ private:
     bool distinct=false,omitted=false;
     const Service& service(unsigned k)const{return services[distinct?k:0];}
     RouteOdds odds;
+    // A cached fix can land between two surveys. Keep only the contiguous
+    // suffix of badge counts: a new range, shadow or other likelihood
+    // changes the trip revision and closes the suffix. Each resident
+    // branch has one pinned RunTiming. All storage lives in PSRAM.
+    struct ReceptionLag {
+        static constexpr unsigned Block=96;
+        struct Snapshot {
+            struct State {
+                ridebook::RunTiming run;
+                ridebook::ViewHistory views;
+                uint32_t fix,at;
+                unsigned n;
+            } state[2];
+            RouteOdds odds;
+        } prior[2];
+        ridebook::RadioSample reports[2*Block];
+        unsigned n=0;
+        uint32_t revision[2]{};
+    } lag;
     unsigned count=0,version=0;
     int64_t last=0;
     uint32_t lastAt=0;
@@ -344,7 +363,7 @@ public:
     void positionNoise(ridebook::PositionNoise model){noise=model;}
     void branchNoise(BranchNoise tuning){model=tuning;}
     void clear(){
-        ++version;count=0;last=0;distinct=omitted=false;alignment={};
+        ++version;count=0;last=0;lag.n=0;distinct=omitted=false;alignment={};
         cursor=0;std::fill_n(measured,History,0);
         for(auto& s:services)s.route.remove();
         zoneCheck=0;
@@ -574,6 +593,9 @@ public:
         if(paths[0].trip.fromCall() && paths[0].trip.hint.replacesPosition(fix.utc))return;
         float power=noise.power(gap)*(fix.phone?noise.phonePower:1.f);
         bool late=last && (fix.utc<=last || int32_t(fix.ms-lastAt)<0);
+        // A newer position can refine the motion grid even if the
+        // Bluetooth response arrived after more than one radio window.
+        if(bootstrap || late || !rewindReception(fix.ms))lag.n=0;
         float elapsed=last && !late?float(fix.utc-last):0;
         if(!late){last=fix.utc;lastAt=fix.ms;}
         auto apply=[&](unsigned k){
@@ -598,6 +620,7 @@ public:
         // Leave the two dated clocks intact for a subsequent rejoin.
         if(!distinct && !late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+        if(lag.n)replayReception();
     }
     // Integrate mapped surface over the prior, including waits and both
     // alignments. Unknown cover and off-route mass give no training time.
@@ -628,19 +651,94 @@ public:
         }
         return std::clamp(open*(1-localProbability()),0.f,1.f);
     }
-    void condition(const ridebook::RailRadio& rf,uint32_t now){
-        // The same samples update phase, position and the odds between
-        // physical routes. Only add the change in marginal likelihood.
-        float gain[2]={};
+private:
+    // The same samples update phase, position and the odds between
+    // physical routes. Only add the change in marginal likelihood.
+    unsigned applyReception(ridebook::RadioSeries rf,uint32_t now){
+        float gain[2]={};unsigned added=0;
         for(unsigned i=0;i<count;++i){
             auto& b=paths[i];auto& joint=b.trip.joint;
             if((!b.anchor.fix.utc && !b.trip.fromCall()) || !b.profile.portals().count(0))continue;
             auto before=joint.find(b.trip.selected);
             float old=before && joint.fix==b.anchor.fix.utc?before->logGain():0;
-            ridebook::RailFusion::condition(b.tt,b.trip,b.anchor,now,rf,b.profile.portals(),b.fusion.tuning());
+            added=std::max(added,ridebook::RailFusion::conditionSeries(
+                b.tt,b.trip,b.anchor,now,rf,b.profile.portals(),b.fusion.tuning()));
             if(auto p=joint.find(b.trip.selected))gain[i]=p->logGain()-old;
         }
         relativeLogGain(gain[0],gain[1]);
+        return added;
+    }
+    bool currentReception()const{
+        for(unsigned i=0;i<count;++i)if(lag.revision[i]!=paths[i].trip.revision)return false;
+        return lag.n>0;
+    }
+    void markReception(){
+        for(unsigned i=0;i<count;++i)lag.revision[i]=paths[i].trip.revision;
+    }
+    void checkpoint(unsigned slot){
+        auto& snapshot=lag.prior[slot];snapshot.odds=odds;
+        for(unsigned i=0;i<count;++i){
+            auto& j=paths[i].trip.joint;auto& s=snapshot.state[i];
+            s.n=j.n;s.views=j.views;s.fix=j.fix;s.at=j.at;
+            if(j.n==1)s.run=j.runs[0];
+        }
+    }
+    void repeat(unsigned first,unsigned n){
+        if(!n)return;
+        auto p=lag.reports+first;
+        applyReception({p,n,0,n,0,UINT32_MAX},p[n-1].at);
+    }
+    bool rewindReception(uint32_t at){
+        if(!currentReception() || int32_t(lag.reports[lag.n-1].at-at)<=0)return false;
+        unsigned split=0;
+        while(split<lag.n && int32_t(lag.reports[split].at-at)<=0)++split;
+        unsigned block=split/lag.Block;
+        auto& snapshot=lag.prior[block];
+        // An older fix or intervening evidence needs the retrospective
+        // likelihood on the existing cells. Never undo that evidence.
+        for(unsigned i=0;i<count;++i){
+            auto& s=snapshot.state[i];auto& a=paths[i].anchor;
+            if(s.n>1 || (s.n && int32_t(s.at-at)>0) || (a.fix.utc && int32_t(a.at-at)>0))return false;
+        }
+        odds=snapshot.odds;
+        for(unsigned i=0;i<count;++i){
+            auto& s=snapshot.state[i];auto& trip=paths[i].trip;auto& j=trip.joint;
+            j.n=s.n;j.views=s.views;j.fix=s.fix;j.at=s.at;
+            if(s.n)j.runs[0]=s.run;
+            ++trip.revision;
+        }
+        unsigned first=block*lag.Block;
+        repeat(first,split-first);
+        lag.n-=split;
+        if(split)std::memmove(lag.reports,lag.reports+split,lag.n*sizeof(*lag.reports));
+        return true;
+    }
+    void replayReception(){
+        // Recompute the portal integrals on the new cells. The recorded
+        // contrasts and correlation weights stay fixed: train the receiver
+        // once, at reception, including when several old fixes arrive.
+        checkpoint(0);
+        repeat(0,std::min(lag.n,lag.Block));
+        if(lag.n>lag.Block){
+            checkpoint(1);repeat(lag.Block,lag.n-lag.Block);
+        }
+        markReception();
+    }
+public:
+    void condition(const ridebook::RailRadio& rf,uint32_t now){
+        if(!count || !rf.count())return;
+        if(!currentReception())lag.n=0;
+        if(lag.n==2*lag.Block){
+            lag.prior[0]=lag.prior[1];lag.n=lag.Block;
+            std::copy_n(lag.reports+lag.Block,lag.Block,lag.reports);
+        }
+        if(lag.n%lag.Block==0)checkpoint(lag.n/lag.Block);
+        unsigned added=applyReception(rf.recent(),now);
+        if(!added)return;
+        // A bulk import at train selection becomes part of the next
+        // checkpoint. Only append a new, individually observed report.
+        if(added!=1 || rf.latest().at!=now || rf.line()!=0){lag.n=0;return;}
+        lag.reports[lag.n++]=rf.latest();markReception();
     }
     field::Pose trace(field::Axis axis,float shift,float* reached=nullptr)const{
         if(unsigned(axis.id)>=count)return {{},{},0,-1,field::Free};
