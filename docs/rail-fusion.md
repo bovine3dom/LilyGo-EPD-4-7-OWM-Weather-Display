@@ -333,7 +333,10 @@ The [timing check](../examples/field-atlas/switzerland/meet-timing.json) found 9
 
 The hourly trial uses one byte per leg. The timed trial adds seven bytes. It stores 13 four-bit samples at five-minute intervals and their maximum. Each sample covers 150 seconds on each side of its time. For each path, interpolate at the predicted delay. Give the hourly value and the local value equal weight. This allows for uncertainty in the opposing train's time. Beyond the last sample, return to the hourly value over five minutes.
 
-The [waiting model](../tools/ridebook/rail_traffic.hpp) applies only to future passenger departures. It preserves the initial measured leg and the rider's boarding interval. For positive delay `d` in seconds, the trial gives each train equal priority. With exposure `L` and peak exposure `P`, the extra wait at motion percentile `u` is:
+The badge now uses these exposures in the [station wait distribution](station-waits.md#opposing-traffic).
+The following sections describe the earlier crossing trial.
+
+The [trial model](../tools/ridebook/rail_traffic.hpp) applies only to future passenger departures. It preserves the initial measured leg and the rider's boarding interval. For positive delay `d` in seconds, the trial gives each train equal priority. With exposure `L` and peak exposure `P`, the extra wait at motion percentile `u` is:
 
 ```text
 180 × d / (d + 300) × max(0, L − 2u) / P   seconds
@@ -341,7 +344,7 @@ The [waiting model](../tools/ridebook/rail_traffic.hpp) applies only to future p
 
 Zero exposure or an on-time release gives zero extra wait. The slower paths can wait longer. The median initially stays on the original course. A radio observation can change the weights on these same paths. Each path keeps the largest wait across calls. This limits the contribution of a single opposing train. A new measured position starts a new forecast.
 
-The [synthetic test](../tests/test_rail_meets.cpp) kept the hourly traffic and delay fixed. A minute after the expected departure, the probability of still being at the station was 21.2% during an overlap and zero in a gap. These values test the calculation. The [energy replay](offline-flight.md) compared 11 recorded GPS returns on selected or confirmed trains, one provisional return and 47 fixed intervals. Both trials gave the original spread on every interval. Keep the trials on the host until recorded waits and clear runs can test the weights.
+The [synthetic test](../tests/test_rail_meets.cpp) kept the hourly traffic and delay fixed. A minute after the expected departure, the probability of still being at the station was 21.2% during an overlap and zero in a gap. These values test the calculation. The [energy replay](offline-flight.md) compared 11 recorded GPS returns on selected or confirmed trains, one provisional return and 47 fixed intervals. Both trials gave the original spread on every interval. Use this earlier trial as a host control.
 
 ### Test mapped signal positions
 

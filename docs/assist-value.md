@@ -213,7 +213,7 @@ Omitting Finale Ligure gives 1,717 m and 59.9%. Omitting both gives 292 m and 62
 * The IC phone run group had 374 station misses. Of these, 306 had a reference speed below 1 m/s.
   In the Savona run with 180 s initial cooldown, a phone fix arrived near 17:02 UTC.
   Platform mass fell from 88.5% to less than 0.1% over 135 s. The phone still measured a stationary train.
-  Test a distribution of remaining wait times that includes extended holds from the first observation.
+  See the [station wait test](station-waits.md) for the later release model and the opposing traffic check.
 * Of 190 misses in the IC phone wait group, 167 were ahead in the local direction of travel.
   For independent IC badge observations, 104 of 126 were ahead. These observations cluster at a few calls.
   Test a persistent carriage offset separately from uncertainty about departure.
