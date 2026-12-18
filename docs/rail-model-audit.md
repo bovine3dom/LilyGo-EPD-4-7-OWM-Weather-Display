@@ -228,11 +228,17 @@ The 70 s limit controls speed confidence. The movement model uses the full elaps
 1. Propagate position and velocity uncertainty with the rail motion model.
    For a dated train, use the distance and running time between calls as a weak pace prior.
    Integrate the speed transition to get travel distance. Apply the acceleration and braking limits.
+   A persistent error in cruise speed adds variance in proportion to the square of the integrated transition time.
 2. Follow connected edges to the next junction. Retain the incoming track through a merge.
    At a fork, distribute the incoming weight in proportion to `exp(−cost)` over the exits.
    Direction change, speed, track class, crossovers and direction towards the next call contribute to the cost.
    Use `TurnNoise` to change the relative weights and the speed memory.
+   Split only the mass that has reached the junction. Store the common approach once, on the most probable exit.
+   Calculate median progress across the exits from the leading measured track.
+   This keeps an approaching train at the same distance when its leading tail reaches a switch.
 3. Keep up to six paths across all scheduled phases and local tracks.
+   After both distributions pass a merge, combine small distance differences on the same directed edge.
+   The limit is one central motion cell. Retain the variance between the incoming paths.
    Use the same path coordinates for the map, the evidence page and the recorded points.
    A camera query can reuse geometry. Each query calculates the weights from the observation.
 4. When a path approaches the edge of the graph, request the next window from the SD task.
@@ -245,6 +251,45 @@ Check timing uncertainty separately where the track was available.
 Outside the two-hour interval, 292 of 350 complete forecasts had a possible position within the distance allowance.
 The 90% disk covered 40.3% of the 350 observations. Check motion noise and shared errors before tuning the weights.
 These observations come from one journey and share a phone receiver. Use separate journeys for validation.
+
+### Branch replay results
+
+Compare `9d120f0` with `63e699d` on the same 110 local railway forecasts above.
+Each host query completed pending track reads. All 110 forecast times had a result.
+The status column describes the new forecast. The old model marked all 110 as complete.
+Each pair of numbers gives the old and new results. Coverage is in percent.
+
+| Age | Status | Pairs | Mean energy score (m) | 50% | 80% | 90% | 95% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Up to 70 s | Complete | 35 | 51.9 → 52.3 | 74.3 → 68.6 | 82.9 → 80.0 | 91.4 → 94.3 | 100 → 100 |
+| Up to 70 s | Partial | 5 | 67.1 → 44.2 | 60 → 80 | 80 → 100 | 100 → 100 | 100 → 100 |
+| Over 70 s | Complete | 30 | 3,079 → 346 | 0 → 73.3 | 0 → 73.3 | 0 → 83.3 | 0 → 86.7 |
+| Over 70 s | Partial | 40 | 6,504 → 1,251 | 0 → 52.5 | 0 → 65 | 2.5 → 65 | 5 → 70 |
+
+Across the 70 longer gaps the mean known omitted mass was 16.4%.
+At 65 of these times a retained track position fell within the distance allowance. The previous count was ten.
+The 90% disk covered 51 observations. This still leaves substantial overconfidence.
+Across the full leg, 423 pairs had two complete forecasts. Their mean score changed from 1,280 m to 1,086 m.
+Their 90% coverage changed from 41.1% to 47.3%. The other 54 pairs had a partial forecast in at least one run.
+
+**Separate journey.** Run the [masked gap test](offline-flight.md#check-graph-motion-during-a-receiver-gap) from 15:04 to 19:07 UTC on 13 December.
+This test uses the rail graph alone. All 70 targets had forecasts in both runs.
+The 39 complete pairs and 31 pairs with a partial trial forecast give these results:
+
+| Gap | Status | Pairs | Mean energy score (m) | 90% coverage | Mean trial mass omitted |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 30 s | Complete | 17 | 99 → 52 | 70.6 → 76.5 | 0% |
+| 30 s | Partial | 2 | 100 → 48 | 50 → 100 | 7.5% |
+| 120 s | Complete | 11 | 998 → 417 | 36.4 → 63.6 | 0% |
+| 120 s | Partial | 6 | 693 → 496 | 16.7 → 33.3 | 16.7% |
+| 300 s | Complete | 8 | 3,151 → 1,662 | 25 → 25 | 0% |
+| 300 s | Partial | 11 | 3,326 → 2,208 | 27.3 → 54.5 | 14.9% |
+| 600 s | Complete | 3 | 3,860 → 4,776 | 33.3 → 0 | 0% |
+| 600 s | Partial | 12 | 6,875 → 4,597 | 25 → 41.7 | 21.7% |
+
+The three complete ten-minute forecasts regressed. Check station holds and changes of running speed during long gaps.
+The twelve partial ten-minute forecasts requested 56.6 pages on average. The control requested 17.4.
+These are host page requests. Measure power on the badge.
 
 ## What remains discrete
 
