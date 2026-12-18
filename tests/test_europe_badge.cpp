@@ -570,6 +570,21 @@ static void replayRide(const std::string& assets){
     // The vehicle changes its public number at the join. Keep one dated identity.
     assert(strstr(j.choice.label,"11448") && !strcmp(j.stops.names[5],"Sargans"));
     assert(!strcmp(j.stops.names[0],"Murg") && j.stops.visits[0].observed_ms()>=20000);
+    // A transfer can start beside a platform and continue on a ferry.
+    // Real receiver records survive; the rail graph and dwell list stay still.
+    uint32_t t=first+1300000;j.changeMode(t);assert(j.connection.active && !j.passage.ready() && !j.page.n);
+    assert(hit(View::Trains,255,780,0,3,true).tap==Tap::Connection);
+    assert(hit(View::Trains,255,780,0,3,false).tap==Tap::None);
+    auto m=mounts;auto walk=j.connection.latest;assert(j.connection.located);walk.tick=t+60000;
+    walk.sigma=9;walk.raw.x+=500;walk.kmh=5;walk.course={1,0};
+    cardObserve(walk,false);cardWork(walk.tick);
+    MapEstimate pedestrian;ridebook::PositionDensity off;
+    assert(cardPosition(pedestrian,off,walk.tick) && pedestrian.axes.onFoot && pedestrian.visible());
+    assert(field::norm(pedestrian.pose.p-walk.raw)<15 && !j.hasWork() && j.stops.n==6 && mounts==m);
+    auto spread=pedestrian.train.positionSpread;
+    assert(cardPosition(pedestrian,off,walk.tick+30000) && pedestrian.train.positionSpread>spread);
+    char footer[66];j.footer(footer,zones,walk.tick);assert(!strcmp(footer,"Between trains"));
+    assert(j.select(1,t+100000) && !j.connection.active && j.connection.completed==100000 && !j.visits());
     sdOnly=replay.running=awayFromTable=awayFromGraph=false;hasFix=true;
     cardRide.reset();cardNet.reset();trip={};
 }

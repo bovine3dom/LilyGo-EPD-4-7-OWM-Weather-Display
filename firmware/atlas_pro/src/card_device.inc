@@ -23,6 +23,7 @@ bool europeanTimes(){
 }
 bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
+    if(cardRide && cardRide->connection.active)return cardRide->connection.position(e,d,now);
     if(timedPath() && cardRide->passage.position(e,d,now,cardNet.get()))return true;
     if(europeanTimes() && cardRide->manual){
         e={};e.source="route-unresolved";return false;
@@ -49,6 +50,7 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
     return true;
 }
 bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){
+    if(cardRide && cardRide->connection.active)return false;
     if(timedPath() && cardRide->passage.diverted()){
         auto& p=cardRide->passage;
         return cardNet && cardNet->predict((now+lookMs)*.001f,ahead,p.goal(p.forecast(now)));
@@ -63,6 +65,10 @@ uint64_t cameraRoute(){
 }
 void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,uint32_t delivered=0){
     if((!sdOnly && replay.active()) || !(r.sigma>=0 && std::isfinite(r.sigma)))return;
+    if(sdOnly && allocateJourney()){
+        cardRide->connection.observe(r);
+        if(cardRide->connection.active)return;
+    }
     bool old=awayFromGraph;
     awayFromTable=sdOnly || r.loc.s<0;
     awayFromGraph=sdOnly || (awayFromTable && !onGraph);
@@ -119,6 +125,7 @@ bool previewZoom(badge::Page& page,unsigned i){
 }
 void cardWork(uint32_t now){
     if((!hasFix && !(cardRide && cardRide->manual)) || touchMap || ui.occupied())return;
+    if(cardRide && cardRide->connection.active)return;
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(now);
     bool lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();
     bool network=cardNet && europeanTrack() && cardNet->due(now);
@@ -161,5 +168,5 @@ badge::ServiceLabels mapStops(ridebook::RunPlan plan,int call){
 void drawCardPicker(badge::CardInk& ink){
     auto& j=*cardRide;
     badge::drawTrains(ink,timetable,j.list,nav.sheet,j.pinned(),j.message(),badge::mapView(pickerParent),false,
-        j.page.n && j.page.trains[0].usual(),ends,[](ridebook::RunKey k,const char*& name){return cardRide->route(k,name,zones);},!j.error,sdOnly && !replay.active(),true);
+        j.page.n && j.page.trains[0].usual(),ends,[](ridebook::RunKey k,const char*& name){return cardRide->route(k,name,zones);},!j.error,sdOnly && !replay.active(),true,j.connection.active);
 }

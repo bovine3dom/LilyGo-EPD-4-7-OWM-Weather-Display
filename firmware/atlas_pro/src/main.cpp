@@ -295,7 +295,7 @@ bool radioObservation(uint32_t now,const badge::SkyReading& skyNow){
         return radio.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality,skyNow.bySystem[1]);
     };
     if(europeanTimes()){
-        if(!observe(cardRide->radio,0))return false;
+        if(cardRide->connection.active || !observe(cardRide->radio,0))return false;
         cardRide->condition(now);
         return true;
     }
@@ -315,7 +315,7 @@ MapEstimate positionAt(uint32_t now){
     MapEstimate e;
     if(lowPower)return e;
     if(sdOnly){
-        if(timedPath() || (hasFix && europeanTrack()))cardPosition(e,evidence.density,now);
+        if(timedPath() || (cardRide && cardRide->connection.active) || (hasFix && europeanTrack()))cardPosition(e,evidence.density,now);
         return e;
     }
     const int line=regions.active();
@@ -848,9 +848,21 @@ void openTrainPicker(uint32_t now){
     pickerParent=view;selectView(View::Trains);scanTrains(now,nav.sheet,true);
     if(!cardPicker)picker.focusSuggestion(nav.sheet);
 }
+void connectionMode(uint32_t now){
+    rideEpochs.finish(recordRide);trip.pause(now);trip.changeLine();
+    auto& j=*cardRide;j.changeMode(now);
+    if(cardNet)cardNet->reset();
+    strip.reset();aheadMap::forget();detached=false;
+    // Resume with the last actual observation at its original time. Keep
+    // connection samples outside station matching and measured rail dwell.
+    if(!j.connection.active && j.connection.located)
+        cardObserve(j.connection.latest,false,true,now);
+    flightEvent(now,4,j.connection.active?64:96);
+}
 bool pickCardTrain(unsigned i,uint32_t now){
     bool wasPinned=cardRide->manual;
     bool transfer=i==eur::CardJourney::ChangeRow;
+    if(transfer && cardRide->connection.active){connectionMode(now);return true;}
     if(transfer)rideEpochs.finish(recordRide);
     if(!cardRide->select(i,now))return false;
     if(transfer){strip.reset();flightEvent(now,4,32);}
@@ -966,6 +978,11 @@ bool touchInput(uint32_t now){
         case Tap::ReplayRide:
             if(view==View::History && !replay.active() && saved::playable()){
                 saved::browser->player.start(saved::browser->h.frames);selectView(View::Playback);
+            }
+            break;
+        case Tap::Connection:
+            if(cardRide && cardPicker && visibleCardPicker && visibleEdition==pickerEdition && !cardRide->connection.active){
+                connectionMode(now);selectView(pickerParent);
             }
             break;
         case Tap::Calls:openCalls(now);break;
@@ -1198,7 +1215,7 @@ void input(uint32_t now){
 void recordRide(const badge::RideReading& r){
     flightFix(r);int line=regions.active();bool surprise=false;
     if(sdOnly){
-        r.record(timetable,trip,line,nullptr);
+        if(!cardRide || !cardRide->connection.active)r.record(timetable,trip,line,nullptr);
         cardObserve(r,false);
         if(!replay.active())ecoPolicy.observe(r.tick,r.sigma,line,-1,false,!r.fromPhone);
         return;
@@ -1438,7 +1455,7 @@ badge::HitPage hitPage(){
     if(view==View::Phone)p.rows=assist::panel.edition;
     if(view==View::Evidence)p.rows=evidence.density.n;
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
-    p.extra=twoRows;p.canDrag=badge::mapView(p.view) && (sdOnly?sdTerrain.known:swiss.ready()) && current>=0;p.manual=detached && manualView==view;
+    p.extra=view==View::Trains?cardPicker && cardRide && !cardRide->connection.active:twoRows;p.canDrag=badge::mapView(p.view) && (sdOnly?sdTerrain.known:swiss.ready()) && current>=0;p.manual=detached && manualView==view;
     p.testing=testOwns;p.canStart=trialState==0;p.canOff=offDrawn==badge::OffPage::Battery;return p;
 }
 void clearComplete(){
@@ -1507,7 +1524,7 @@ void show(uint32_t now){
             else{badge::Store store(false);ridebook::readHistory(store,nav.sheet,ride);}badge::drawSaved(ink,ride,timetable);}
         else if(europeanTimes()){
             char line[66];cardRide->footer(line,zones,now);
-            badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet,line,cardRide->choice.label,cardRide->manual,&cardRide->stops,cardRide->hasCalls());
+            badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet,line,cardRide->connection.active?"Between trains":cardRide->choice.label,cardRide->manual,&cardRide->stops,cardRide->hasCalls());
         }else badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet);
         if(redraw || memcmp(frame,base,field::Plane)){
             present(now);memcpy(base,frame,field::Plane);

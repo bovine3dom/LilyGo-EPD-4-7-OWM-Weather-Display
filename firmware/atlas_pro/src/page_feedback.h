@@ -20,6 +20,7 @@ struct HitPage {
         switch(t.tap){
         case Tap::Row: return menuRow(t.i);
         case Tap::Train:return trainRow(t.i);
+        case Tap::Connection:return ConnectionButton;
         case Tap::Density:return DensityButton;case Tap::Paths:return PathList;
         case Tap::Seek:return SeekBar;
         case Tap::Player:case Tap::CallPage:return callButton(t.i);

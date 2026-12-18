@@ -17,7 +17,8 @@ inline constexpr HitRect DensityButton{32,852,476,70},PathList{32,314,476,164};
 inline constexpr HitRect Locate{474,6,60,60},Spinner{6,36,20,20};
 inline HitRect trainRow(unsigned i){return {30,180+int(i%5)*120,480,88};}
 inline constexpr HitRect TestStop{374,864,134,64};
-enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths,Relation,Delay,PhoneLeft,PhoneRight,PhoneAuto,PhoneFix,ResetOnly,Calls,CallPage,ReplayRide,Player,Seek};
+enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths,Relation,Delay,PhoneLeft,PhoneRight,PhoneAuto,PhoneFix,ResetOnly,Calls,CallPage,ReplayRide,Player,Seek,Connection};
+inline constexpr HitRect ConnectionButton{30,761,480,72};
 inline constexpr HitRect SeekBar{30,792,480,72};
 inline HitRect callButton(unsigned i){return {30+int(i)*165,868,150,72};}
 inline constexpr HitRect AutoPhone{32,474,476,76},FixPhone{32,322,476,76};
@@ -94,6 +95,7 @@ inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoR
     }
     if(v==View::Power){if(Keep.hit(x,y))return {Tap::Keep};if(SaveButton.hit(x,y))return {Tap::PowerOff};return {};}
     if(v==View::Confirm){if(Keep.hit(x,y))return {Tap::ResetOnly};if(SaveButton.hit(x,y))return {Tap::Save};return {};}
+    if(v==View::Trains && twoRows && ConnectionButton.hit(x,y))return {Tap::Connection};
     if(v==View::Trains && trainRows){
         unsigned first=(sheet%trainRows)/5*5;
         for(unsigned i=first;i<std::min(trainRows,first+5);++i)

@@ -101,6 +101,7 @@ void flightFix(const badge::RideReading& obs){
     auto r=flightBase(obs.tick,1,obs.tod);if(!europeanTimes())r.line=obs.line;r.utc=obs.utc;r.tod=obs.tod;r.x=lroundf(obs.raw.x);r.y=lroundf(obs.raw.y);
     r.speed=speed10(obs.kmh/3.6f);r.sigma=std::clamp(int(lroundf(obs.sigma)),0,255);if(field::norm(obs.course)>.8f)r.course=(int(lroundf(atan2f(obs.course.x,obs.course.y)*180/PI))+360)%360;
     if(obs.loc.s>=0)r.chain=lroundf(obs.loc.s);if(obs.aligned)r.flags|=16;if(checking)r.flags|=32;if(obs.fromPhone)r.flags|=64;
+    if(cardRide && cardRide->connection.active)r.flags|=128;
     // Forecast against the ride evidence BEFORE this receiver epoch enters the recorder.
     if(obs.line==regions.active() && anchor.fix.utc){auto e=railFusion.at(timetable,trip,anchor,obs.tick);if(e.point.ok){
         r.prior=lroundf(e.point.chain);r.predicted=speed10(e.point.speed);r.planned=speed10(e.point.scheduleMps);r.age=obs.tick-anchor.at;

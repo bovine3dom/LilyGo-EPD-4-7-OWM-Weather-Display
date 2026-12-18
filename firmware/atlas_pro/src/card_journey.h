@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_times.h"
+#include "connection.h"
 #include "card_motion.h"
 #include "card_boarding.h"
 #include "trip_screens.h"
@@ -141,6 +142,12 @@ class CardJourney {
     }
 public:
     CardPassage passage;
+    Connection connection;
+    void changeMode(uint32_t now){
+        connection.toggle(now);
+        legAt=now;stops.transferred=true;
+        ride.reset();first=kept=0;clearService();
+    }
     ProjectedCalls times;
     struct ObservedCall {ridebook::RunKey key;unsigned seq=0;ridebook::CallTimes times;};
     ObservedCall observed[MeasuredStops::Slots];
@@ -197,7 +204,7 @@ private:
     }
 public:
     void reset(){
-        edition[0]=0;first=kept=stops.n=stops.excess=0;stops.transferred=false;
+        connection={};edition[0]=0;first=kept=stops.n=stops.excess=0;stops.transferred=false;
         stretch=beforeStretch=0;ride.reset();clearService();
     }
     void bind(const char* id){
@@ -217,6 +224,7 @@ public:
     bool fromStation(RideFiles files,const BoardPick& p,int64_t utcMs,uint32_t now){
         CardTrain t;
         if(!p.observed || !p.delay.valid() || !utcMs || !search.begin(files) || !search.board(p.source,p.hit,t))return false;
+        if(connection.active)changeMode(now);
         ridebook::StationHint h;
         h.relation=p.relation;h.call=p.call;h.delay=p.delay;h.observed=p.observed;h.utcMs=utcMs;h.at=now;
         passage.clear();choice=t;manual=true;loadLeg=retry=more=error=false;
@@ -239,7 +247,7 @@ public:
         measure(changed,station);
     }
     void add(sd::ReceiverEpoch obs){
-        if(previousLeg(obs))return;
+        if(connection.active || previousLeg(obs))return;
         if(count==Slots){head=(head+1)%Slots;--count;ride.gap();}
         pending[(head+count++)%Slots]=obs;
     }
@@ -294,7 +302,7 @@ public:
     bool select(unsigned i,uint32_t now){
         if(i>=rows())return false;
         if(!i)return true;
-        if(i==ChangeRow){changeTrains(now);return true;}
+        if(i==ChangeRow){if(connection.active)changeMode(now);else changeTrains(now);return true;}
         if(manual)return true;
         if(i-FirstTrain>=page.n){more=true;retry=false;return false;}
         choice=page.trains[i-FirstTrain];manual=true;
@@ -311,6 +319,7 @@ public:
         name="";return {{"",0,false},{"",0,false}};
     }
     const char* message()const{
+        if(connection.active)return "Train matching paused. GPS recording continues.";
         if(error)return "Check the SD card.";
         if(!ride.size())return "Waiting for a measured station stop.";
         if(page.status==sd::Status::TooDense)return "Busy station. Waiting for another stop.";
@@ -318,6 +327,7 @@ public:
         return "No train fits these stops yet.";
     }
     void footer(char (&out)[66],const WorldZones& zones,uint32_t now){
+        if(connection.active){std::snprintf(out,sizeof(out),"Between trains");return;}
         if(manual && page.status!=sd::Status::Ok && !passage.ready()){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
         char lead[30]={},clock[24]={},delta[26]={};
