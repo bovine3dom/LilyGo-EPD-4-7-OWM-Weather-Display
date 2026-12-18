@@ -17,7 +17,8 @@
 Use the receiver and UTC millisecond as the observation key. Distinguish the last trip tick from the last position estimate.
 The trip clock advances with new epochs. A new measurement can move the median in either direction.
 Before identification, replay the local graph from the checkpoint before the observation.
-On a timed route, query the existing trajectories at the measurement time.
+On a timed route, [replay recent reception events](rail-reception.md#apply-a-delayed-position) around the measurement time.
+Use the existing trajectories for earlier evidence.
 Before the current anchor, approximate the earlier position on each trajectory from its speed and speed variance.
 For lag `t`, speed variance `V` and acceleration scale `a`, the displacement variance is `t² (V + a² t² / 3)`.
 Doppler constrains displacement through the covariance `t (V + a² t² / 2)`.
@@ -78,7 +79,7 @@ The common model paths start in [tools/ridebook](../tools/ridebook).
 | Rider input | `card_journey.h::fromStation`, `rail_fusion.hpp::boardingClock` | Treat a station and its relation as a dated observation. Propagate its delay interval. A later real fix can move the train. The rider owns the identity until clear or reset. |
 | Motion and line limits | `rail_fusion.hpp::fieldMotion`, `rail_kinematics.hpp`, `leg_speed.hpp` | Integrate velocity covariance. A Doppler conflict changes the probability that the speed sheet applies to this leg. Keep acceleration, braking and scheduled calls in both cases. The fast quantiles carry the alternative. |
 | Station and traffic | `rail_evidence.hpp::StandFilter`, `rail_traffic.hpp`, `rail_fusion.hpp::prior` | Compare continued stand, new stand and motion. Use position error, displacement, speed, report spacing and persistence. Weight planned dwell and open-line explanations by platform overlap. Actual visit logging has its own confirmation rule. |
-| Tunnels and screening | `rail_radio.hpp`, `portal_factor.hpp` | Use a smooth count likelihood. Integrate portal uncertainty with each cell. Tune count weights, survey duration, portal error, screening probability, memory and correlation time. Missing reports supply zero evidence. |
+| Tunnels and screening | `rail_radio.hpp`, `portal_factor.hpp` | [Learn the open-track rate](rail-reception.md) for each receiver and leg. Integrate portal uncertainty with each cell. Tune count weights, survey duration, portal error, screening probability, memory and correlation time. Missing reports supply zero evidence. |
 | Phone ranges | `phone_orbits.hpp::RangeNoise`, `phone_fusion.h` | Fit one clock and one drift per group. Tune the code scale, signal-strength penalty, rate scale, temporal correlation, height error and tail. Score both routes and each dwell phase. |
 | Phone sky | `phone_fusion.h`, `phone_device.inc`, `flash_skyline.h` | Tune the phone reception law separately. Use the same portal exposure and terrain contrast. An explicitly untracked direction has a small negative weight when other satellites have reception. |
 | Terrain shadows | `flash_skyline_device.inc`, `card_skyline.h`, `rail_view.hpp` | Freeze the live cells while reading horizons. One panel supplies a bounded directional contrast. Tune strength, spatial and temporal correlation, portal blur and loss of resolution with cell width. |
