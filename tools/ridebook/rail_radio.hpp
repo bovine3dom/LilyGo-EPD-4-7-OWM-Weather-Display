@@ -70,10 +70,45 @@ struct RadioNoise {
     float portalM=45,surveySeconds=5;
     float threshold=2.7f,slope=.88f,goodFraction=.40f,glDiscount=.55f;
     float estimated=.6f,contrast=.90f;
+    // Effective independent surveys in the open-sky prior, decay in
+    // seconds and confidence exponent for uncertain surface locations.
+    float priorLooks=2,learnSeconds=1800,openPower=2;
+    float strength(int seen,int good,int gl)const{
+        return ((1-goodFraction)*seen+goodFraction*good)*(1-glDiscount*gl/std::max(1,seen));
+    }
     float signal(int seen,int good,int gl,int quality)const{
-        float strength=((1-goodFraction)*seen+goodFraction*good)*(1-glDiscount*gl/std::max(1,seen));
-        float score=threshold-slope*strength-(quality==6?estimated:0.f);
+        float score=threshold-slope*strength(seen,good,gl)-(quality==6?estimated:0.f);
         return contrast*tanhf(.5f*score);
+    }
+};
+// One open-track rate per receiver and leg. The short-term screened
+// state in PortalFactor still belongs to each individual trajectory.
+struct SurfaceReception {
+    float looks=0,signals=0;
+    uint32_t at=0;
+    float observe(uint32_t now,float open,int seen,int good,int gl,int quality,const RadioNoise& m){
+        float x=m.strength(seen,good,gl);
+        if(!(m.priorLooks>0 && m.learnSeconds>0 && m.slope>0 && m.threshold>0))
+            return m.signal(seen,good,gl,quality);
+        float seconds=(now-at)*.001f;
+        float keep=expf(-seconds/m.learnSeconds);
+        looks*=keep;signals*=keep;
+        float score=m.threshold-m.slope*x;
+        if(looks>0){
+            // Gamma-Poisson predictive ratio, bore rate b times the open
+            // rate. Choose b and the prior shape to recover the original
+            // intercept and slope exactly on a new train.
+            float r=m.priorLooks,b=r/((r+1)*expf(m.slope)-1);
+            auto scale=[&](float rate){return log1pf((1-b)/(rate+b));};
+            float shape=m.threshold/scale(r)+signals;
+            score=(shape+x)*scale(r+looks)+x*logf(b);
+        }
+        // Freeze this report's likelihood before learning from it. Use
+        // the prior open mass once, regardless of the number of paths.
+        float independent=looks>0?-expm1f(-seconds/m.seconds):1;
+        float w=open>0?independent*powf(std::min(open,1.f),m.openPower):0;
+        looks+=w;signals+=w*x;at=now;
+        return m.contrast*tanhf(.5f*(score-(quality==6?m.estimated:0.f)));
     }
 };
 class RailRadio {
@@ -82,7 +117,10 @@ class RailRadio {
     unsigned head=0,n=0;
     int route=-1;
     bool live=false;
+    SurfaceReception baseline;
 public:
+    void clear(){route=-1;n=head=0;live=false;baseline={};}
+    const SurfaceReception& surface()const{return baseline;}
     int line()const{return route;}
     unsigned count()const{return n;}
     const RadioSample& event(unsigned i)const{return data[(head+i)%Limit];}
@@ -90,18 +128,18 @@ public:
     bool available(uint32_t now)const{return live && now-latest().at<=6500;}
     void interrupt(){live=false;}
     bool sample(uint32_t now,int line,unsigned groups,int listed,int seen,int good,int quality,int gl=0,
-                RadioNoise tuning={}){
-        if(route!=line){route=line;n=head=0;live=false;}
+                RadioNoise tuning={},float open=0){
+        if(route!=line){clear();route=line;}
+        if((n && int32_t(now-latest().at)<4000) ||
+           (baseline.looks>0 && int32_t(now-baseline.at)<=0))return false;
         while(n && now-event(0).at>=300000){head=(head+1)%Limit;--n;}
-        if(n && now-latest().at<4000)return false;
-        // A position solution has its own update. Missing UART traffic
-        // gives no information about the number of signals received.
+        // Missing UART traffic gives no information about reception.
         if(!groups || good<0 || good>seen || seen>listed || gl<0 || gl>seen ||
-           (quality!=0 && quality!=6)){interrupt();return false;}
-        // Provisional log odds of these counts under cover vs on open
-        // track. The L76K continues to report a few GL channels in bores.
-        // Mix in a common error channel for shielding and reflected signals.
-        float contrast=tuning.signal(seen,good,gl,quality);
+           quality<0 || quality>6){interrupt();return false;}
+        float contrast=baseline.observe(now,open,seen,good,gl,quality,tuning);
+        // A sky survey alongside a position solution can teach us about
+        // reception, but the position already supplies the location update.
+        if(quality!=0 && quality!=6){interrupt();return false;}
         // Power likelihood for correlated reports from the same carriage.
         // A gap supplies time for decorrelation but no invented samples.
         float weight=tuning.power*(n?-expm1f(-float(now-latest().at)/(1000*tuning.seconds)):1);

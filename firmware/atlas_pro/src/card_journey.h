@@ -167,7 +167,7 @@ public:
         return {};
     }
     bool hasCalls()const{return page.n && page.status==sd::Status::Ok && choice.run.count>=2;}
-    ridebook::RailRadio radio;
+    ridebook::RailRadio radio,phoneRadio;
     MeasuredStops stops;
     TrainPage page;
     CardTrain choice;
@@ -194,7 +194,7 @@ private:
     void clearService(){
         attempted=0;courseOnly=false;moving.reset();
         head=count=0;loadLeg=retry=manual=error=false;more=ride.size()!=0;
-        radio={};passage.clear();choice={};staging={};publish();
+        radio.clear();phoneRadio.clear();passage.clear();choice={};staging={};publish();
     }
     void changeTrains(uint32_t now){
         // The graph tracker, GPS recorder and whole-trip meter keep running.
@@ -248,7 +248,7 @@ public:
         h.relation=p.relation;h.call=p.call;h.delay=p.delay;h.observed=p.observed;h.utcMs=utcMs;h.at=now;
         return pin(files,t,now,&h);
     }
-    void gap(){ride.gap();radio.interrupt();}
+    void gap(){ride.gap();radio.interrupt();phoneRadio.interrupt();}
     // Before the first card lookup, the flash station index can admit a real platform
     // observation. Retain the same dwell and departure evidence for the first SD query.
     bool buffering()const{return !*edition && !count;}

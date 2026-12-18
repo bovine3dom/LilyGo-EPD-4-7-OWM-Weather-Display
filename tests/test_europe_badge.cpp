@@ -967,7 +967,9 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             auto revised=passage.forecast(1000);
             assert(revised.ok && revised.chain<after.chain && b.anchor.at==at);
             phone::Sky sky;sky.at=500;
-            assert(phone.survey(passage,sky) && !phone.survey(passage,sky));
+            ridebook::RailRadio receiver;
+            assert(phone.survey(passage,sky,receiver) && !phone.survey(passage,sky,receiver));
+            assert(!receiver.surface().looks); // sky predates the current anchor
             assert(b.trip.lastAt==measured && b.trip.meter.elapsed_ms==elapsed);
             printf("Delayed codes: %.2f -> %.2f m; delayed sky counted once\n",after.chain,revised.chain);
         }
@@ -1053,6 +1055,10 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             assert(binding::cardEndurance(s,policy,when) && s.run==branch.trip.selected.run && s.trusted);
             assert(s.tunnel.bore && !s.open && s.tunnel.lo==bore.lo && s.tunnel.hi==bore.hi);
             assert(policy.fixChain==measured.measured() && eco::shelter(s,s.sigma)>60000);
+            // At the centre of the Channel Tunnel the mapped posterior
+            // supplies virtually zero training time for the carriage.
+            assert(j.passage.openTrack(when,{})<.01f);
+            assert(!j.passage.openTrack(measured.at-1,{}));
             policy.fixAt++;assert(binding::cardEndurance(s,policy,when) && policy.fixChain<0);
             // A subsequent report with no contrast must give the same
             // fine grid as the same cached fix delivered without a report.
@@ -1084,6 +1090,14 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     for(int i=0;i<=law.N;++i)assert(a.x[i]==b.x[i] && a.law.at(i)==b.law.at(i));
                 }
             }
+            // An SD session owns both receivers. A radio gap preserves
+            // the learned rates. The next train gets two fresh priors.
+            assert(j.radio.sample(when+5000,0,1,7,1,1,0,0,{},1));
+            assert(j.phoneRadio.sample(when+5000,0,1,7,6,6,0,0,{},1));
+            j.gap();
+            assert(j.radio.surface().signals==1 && j.phoneRadio.surface().signals==6);
+            assert(j.select(CardJourney::ChangeRow,when+10000));
+            assert(!j.radio.surface().looks && !j.phoneRadio.surface().looks);
             j.reset();assert(!binding::cardEndurance(s,policy,when));
         }
         float last=entry*.01f;int age=0;uint32_t atExit=0;
@@ -1105,7 +1119,11 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             MapEstimate marker;assert(atExit && passage.position(marker,law,atExit));
             auto prob=[&]{return law.probability(bore.lo,bore.hi);};
             float before=prob(),chain=marker.train.point.chain;
-            ridebook::RailRadio rf;assert(rf.sample(atExit,0,1,0,0,0,0));
+            float open=passage.openTrack(atExit,{});
+            assert(open>.15f && open<.7f && open+before<1.05f);
+            ridebook::RailRadio rf;assert(rf.sample(atExit,0,1,0,0,0,0,0,{},open));
+            float looks=rf.surface().looks;
+            assert(fabsf(looks-open*open)<1e-5f);
             passage.condition(rf,atExit);
             assert(passage.position(marker,law,atExit) && marker.train.reports==1);
             float after=prob();
@@ -1114,6 +1132,7 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             assert(before>.3f && before<.7f && after>before+.1f && marker.train.point.chain<chain);
             passage.condition(rf,atExit);
             assert(passage.position(marker,law,atExit) && marker.train.reports==1 && prob()==after && mounts==starts);
+            assert(rf.surface().looks==looks && passage.openTrack(atExit,{})<open);
             // The phone position is newer than our last fix but older than
             // the RF posterior. Preserve more than a replay ring of reports.
             for(unsigned i=1;i<=70;++i){
@@ -1410,7 +1429,8 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     assert(fabsf(after-target)<fabsf(centre-target) && !b.anchor.fix.utc);
     auto revision=b.trip.revision;
     phone::Sky empty;empty.at=when+4000;
-    assert(link.survey(path,empty) && !link.survey(path,empty) && b.trip.revision==revision+1);
+    ridebook::RailRadio receiver;
+    assert(link.survey(path,empty,receiver) && !link.survey(path,empty,receiver) && b.trip.revision==revision+1);
     assert(mounts==m && !b.anchor.fix.utc);
 }
 #ifdef H752_SD_FAST

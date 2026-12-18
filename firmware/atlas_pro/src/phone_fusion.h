@@ -64,7 +64,6 @@ class PhoneFusion {
     }
 public:
     ridebook::pixel::RangePanel panel;
-    ridebook::RailRadio rf;
     ridebook::RadioNoise reception{.28f,25,.25f};
     float geoidM=45,heightSigma=25,unknownM=300,unknownSigma=400,missingPower=.08f;
     bool ranges(Path& path,uint32_t at,float gap){
@@ -90,9 +89,9 @@ public:
             return x>0?(8*centre+5*(vote(mid-x)+vote(mid+x)))/18:centre;
         });
     }
-    bool survey(Path& path,const Sky& s){
+    bool survey(Path& path,const Sky& s,ridebook::RailRadio& rf){
         // A complete, empty report differs from an absent callback.
-        if(!rf.sample(s.at,0,1,s.n,s.seen,s.good,0,s.gl,reception))return false;
+        if(!rf.sample(s.at,0,1,s.n,s.seen,s.good,0,s.gl,reception,path.openTrack(s.at,reception)))return false;
         auto& e=rf.latest();
         return condition(path,s.at,[&](unsigned k,float left,float right,Moment speed){
             auto& map=path.branch(k).profile.portals();

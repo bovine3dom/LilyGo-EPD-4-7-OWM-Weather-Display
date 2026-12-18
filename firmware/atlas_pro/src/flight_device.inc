@@ -140,8 +140,10 @@ void flightPose(uint32_t now,uint8_t kind,uint32_t round,const RadioOrigin* befo
 }
 void flightRF(uint32_t now,int quality,const RadioOrigin* accepted){
     if(!rideMedia.room() || replay.active())return;
+    // Preserve calibration-only surveys alongside a fix as replay input.
+    bool trained=cardRide && cardRide->radio.surface().at==now && cardRide->radio.surface().looks>0;
     if(quality==lastLogQuality && now-logRfAt<10000 &&
-       !(accepted && rideMedia.room(1,decltype(rideMedia)::FlashSpare)))return;
+       !((accepted || trained) && rideMedia.room(1,decltype(rideMedia)::FlashSpare)))return;
     logRfAt=now;lastLogQuality=quality;flightPose(now,2,UINT32_MAX,accepted);
 }
 unsigned flightRaw(uint32_t now,uint32_t round,badge::CasicSample::Part part,const uint8_t* p,unsigned n){

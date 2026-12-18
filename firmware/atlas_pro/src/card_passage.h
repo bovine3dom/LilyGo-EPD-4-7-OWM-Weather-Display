@@ -599,6 +599,35 @@ public:
         if(!distinct && !late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
     }
+    // Integrate mapped surface over the prior, including waits and both
+    // alignments. Unknown cover and off-route mass give no training time.
+    float openTrack(uint32_t at,const ridebook::RadioNoise& model){
+        float open=0;
+        for(unsigned k=0;k<count;++k){
+            auto& b=paths[k];auto& map=b.profile.portals();
+            if(!map.count(0))continue;
+            auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
+            if(a.fix.utc?int32_t(at-a.at)<0:
+               !b.trip.fromCall() || b.trip.hint.clock(at)<1000ll*b.trip.hint.observed)continue;
+            auto q=b.query(at);
+            if(!q.valid())continue;
+            auto& d=*q.density;auto speeds=b.fusion.velocities();
+            float surface=0;
+            for(unsigned j=0;j<d.n;++j){
+                auto& p=d.paths[j];float mass=0;
+                for(int i=0;i<d.N;++i){
+                    int cell=p.reverse?d.N-1-i:i;
+                    auto speed=speeds?speeds->cells[p.alternate][cell].mean:q.estimate.point.speed;
+                    auto span=ridebook::PortalFactor::exposure(map,0,p.x[i],p.x[i+1],
+                        model.portalM+model.surveySeconds*speed);
+                    mass+=p.law.mass(i)*span.surface;
+                }
+                surface+=p.mass/d.total*mass;
+            }
+            open+=(count==2?odds.probability(k):1.f)*(1-d.omittedMass)*surface;
+        }
+        return std::clamp(open*(1-localProbability()),0.f,1.f);
+    }
     void condition(const ridebook::RailRadio& rf,uint32_t now){
         // The same samples update phase, position and the odds between
         // physical routes. Only add the change in marginal likelihood.

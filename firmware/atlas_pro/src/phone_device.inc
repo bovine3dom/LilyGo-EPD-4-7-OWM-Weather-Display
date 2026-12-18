@@ -31,20 +31,21 @@ struct Assistance {
         auto& s=stream.sky;++skies;
         if(!timedPath())return;
         auto& path=cardRide->passage;
-        bool changed=fusion.survey(path,s);
+        auto& rf=cardRide->phoneRadio;
+        bool changed=fusion.survey(path,s,rf);
 #ifdef H752_GNSS_LAB
         // Explicitly listed but untracked directions provide weak negative
         // evidence only when the phone also reports tracked satellites.
         auto now=millis();
         auto files=sdTerrain.rideFiles();
-        if(s.seen && fusion.rf.available(s.at) && !ecoActive && now-s.at<3500 &&
+        if(s.seen && rf.available(s.at) && !ecoActive && now-s.at<3500 &&
            !ui.waiting() && !receiverBusy() && files.refs && files.refs->sky.bytes){
             scan.reset();scan.missingPower=fusion.missingPower;
             for(unsigned j=0;j<s.n;++j){
                 auto r=s.rays[j];scan.add(r.az*2,r.el,r.cn);
             }
             sdTerrain.beginFrame();
-            if(terrain.condition(path,fusion.rf,scan,s.at,files,[]{return millis();},
+            if(terrain.condition(path,rf,scan,s.at,files,[]{return millis();},
                                  [&](){return ui.waiting() || millis()-now>=900;})){
                 changed=true;++shadows;
             }

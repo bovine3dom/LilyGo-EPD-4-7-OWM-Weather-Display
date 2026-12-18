@@ -293,11 +293,13 @@ void exportSky(){
 #include "card_device.inc"
 // Sample on the awake badge, also on battery with the USB cable out. No serial input is required.
 bool radioObservation(uint32_t now,const badge::SkyReading& skyNow){
-    auto observe=[&](ridebook::RailRadio& radio,int line){
-        return radio.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality,skyNow.bySystem[1]);
+    ridebook::RadioNoise tuning;
+    auto observe=[&](ridebook::RailRadio& radio,int line,float open=0.f){
+        return radio.sample(now,line,skyNow.systems,skyNow.listed,skyNow.signal,skyNow.over25,skyNow.quality,
+                            skyNow.bySystem[1],tuning,open);
     };
     if(europeanTimes()){
-        if(cardRide->connection.active || !observe(cardRide->radio,0))return false;
+        if(cardRide->connection.active || !observe(cardRide->radio,0,cardRide->passage.openTrack(now,tuning)))return false;
         cardRide->condition(now);
         return true;
     }
@@ -1244,7 +1246,16 @@ void input(uint32_t now){
         }break;
         case 'L':if(ready && !testOwns && !replay.active() && h752::supply(battery)==h752::Supply::Usb)flightStatus(true);break;
         case 'f':Serial.println("INNOV history begin");fusionLog.each(printInnovation);Serial.println("INNOV history end");break;
-        case 'k':exportSky();receiverReport();break;
+        case 'k':
+            exportSky();receiverReport();
+            if(cardRide){
+                auto stats=[](const char* source,const ridebook::SurfaceReception& r){
+                    Serial.printf("RECEPTION source=%s ms=%lu open_surveys=%.2f effective_signals=%.2f\n",
+                        source,(unsigned long)r.at,r.looks,r.signals);
+                };
+                stats("badge",cardRide->radio.surface());stats("phone",cardRide->phoneRadio.surface());
+            }
+            break;
 #ifdef H752_GNSS_LAB
         case 'Q':labEvent(rangeLab,"status");break;
 #endif

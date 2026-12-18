@@ -161,6 +161,47 @@ static void tuning(){
     ranges.forecastScale*=2;assert(ranges.forecastSigma(0,1)>good);
     ranges.clockDrift=0;assert(ranges.forecastSigma(0,1)==ranges.forecastSigma(0,5));
 }
+static void receptionLearning(){
+    // Same sequence of empty skies on a train with clear, uncertain,
+    // covered or absent surface mapping. Cross the device tick wrap.
+    RailRadio weak,partial,dark,strong,fixed;
+    RadioNoise m,off;off.priorLooks=0;
+    uint32_t t=UINT32_MAX-9000;
+    for(int i=0;i<180;++i,t+=5000){
+        auto empty=[&](RailRadio& rf,float open,RadioNoise model){
+            assert(rf.sample(t,0,1,7,0,0,0,0,model,open));
+            assert(rf.latest().contrast>0);
+            if(!i)assert(rf.latest().contrast==m.signal(0,0,0,0));
+        };
+        empty(weak,1,m);empty(partial,.5f,m);empty(dark,0,m);empty(fixed,1,off);
+        // A position solution teaches reception without adding duplicate
+        // location evidence. Independent receivers learn different rates.
+        assert(!strong.sample(t,0,1,10,9,8,1,0,m,1) && strong.count()==0);
+    }
+    assert(!dark.surface().looks && !fixed.surface().looks);
+    assert(dark.latest().contrast==fixed.latest().contrast);
+    assert(weak.latest().contrast<partial.latest().contrast && partial.latest().contrast<dark.latest().contrast);
+    assert(weak.surface().looks==4*partial.surface().looks && weak.surface().looks<60);
+    assert(strong.sample(t,0,1,7,0,0,0,0,m,0) && strong.latest().contrast>dark.latest().contrast);
+    float learned=weak.surface().looks;
+    weak.interrupt();
+    assert(!weak.sample(t,0,0,0,0,0,0,0,m,1) && weak.surface().looks==learned);
+    assert(!weak.sample(t-30000,0,1,8,8,8,0,0,m,1) && weak.surface().looks==learned);
+    assert(weak.sample(t,0,1,7,2,2,0,0,m,0));
+    // A few recovered signals on this train now favour open track.
+    assert(weak.latest().contrast<0 && m.signal(2,2,0,0)>0);
+    assert(weak.surface().looks<learned && weak.surface().signals==0);
+    float frozen=weak.latest().contrast;
+    for(int i=1;i<=100;++i){
+        assert(!weak.sample(t+i*5000,0,1,12,11,10,1,0,m,1));
+        if(i==30)assert(weak.latest().contrast==frozen);
+    }
+    assert(weak.sample(t+505000,0,1,7,2,2,0,0,m,0) && weak.latest().contrast>0);
+    // A long gap returns to the prior even on the same train.
+    assert(weak.sample(t+72000000,0,1,7,2,2,0,0,m,0));
+    assert(fabsf(weak.latest().contrast-m.signal(2,2,0,0))<1e-5f);
+    weak.clear();assert(!weak.surface().looks && !weak.count() && !weak.available(t));
+}
 static void railIntegral(){
     PositionFactor f(12);
     auto numeric=[&](double a,double b,double across){
@@ -233,6 +274,6 @@ static void alignment(){
     model.power=0;assert(!first(20000,8,10).stamp);
 }
 int main(){
-    recovery();weak();timing();product();tuning();railIntegral();passages();alignment();
+    recovery();weak();timing();product();tuning();receptionLearning();railIntegral();passages();alignment();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }
