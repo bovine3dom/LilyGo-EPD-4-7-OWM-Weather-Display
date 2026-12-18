@@ -82,10 +82,13 @@ public:
     // Use observed geometry, never distance to a previous prediction.
     // Outside the complete tile window the map supplies no information.
     // Its nearest boundary limits the distance we can establish inside.
-    float distance(field::V p)const{
+    float distance(field::V p,float nearest=-1)const{
         auto d=p-centre;
         float radius=half-std::max(fabsf(d.x),fabsf(d.y));
         if(!(radius>0))return NAN;
+        if(nearest>=0)return std::min(radius,nearest);
+        // Provider-only evidence can reweight the track bank without
+        // a graph search. In that case compute the residual here.
         float best=radius*radius;
         for(unsigned i=0;i<n;++i){
             auto a=node(links[i].a)-p,b=node(links[i].b)-p;
@@ -153,7 +156,7 @@ public:
 class Network {
     // Keep a checkpoint before each observation for the live reply window.
     // Longer cache ages condition the leading checkpoint.
-    using Bank=field::Tracker<LocalRails,true>;
+    using Bank=field::Tracker<LocalRails,true,true>;
     static constexpr unsigned Slots=80;
     LocalRails rails;Bank tracker{rails};
     mutable ridebook::RailFan<LocalRails> fan{rails};
@@ -184,12 +187,15 @@ class Network {
         for(unsigned i=start;i<count;++i){
             auto& e=entry(i);e.prior.emplace(tracker);
             auto fix=rails.project(e.fix);
-            if(!std::isfinite(e.distance))e.distance=rails.distance(fix.p);
+            bool external=e.provider && measured;
+            if(external)tracker.earlier(fix,true);
+            else tracker.update(fix,i && (entry(i-1).phone!=e.phone || entry(i-1).provider!=e.provider));
+            if(!std::isfinite(e.distance))e.distance=rails.distance(fix.p,external?-1:tracker.nearestMetres);
             e.mode=i?entry(i-1).mode:initial;
             e.mode.observe(fix.t,e.distance,fix.sigma,speed(fix),mobility);
-            if(e.provider && measured){tracker.earlier(fix,true);continue;}
+            if(external)continue;
             measured|=!e.provider;
-            tracker.update(fix,i && (entry(i-1).phone!=e.phone || entry(i-1).provider!=e.provider));
+            e.residual=NAN;
             // Use the support at the fix time, never distance to a later
             // extrapolation or a held component from the previous fix.
             field::Component c;

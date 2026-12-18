@@ -48,7 +48,7 @@ struct Assistance {
         if(!timedPath())return;
         auto& path=cardRide->passage;
         auto& rf=cardRide->phoneRadio;
-        bool changed=fusion.survey(path,s,rf);
+        bool changed=fusion.survey(path,s,rf,automaticRailMass());
 #ifdef H752_GNSS_LAB
         // Explicitly listed but untracked directions provide weak negative
         // evidence only when the phone also reports tracked satellites.

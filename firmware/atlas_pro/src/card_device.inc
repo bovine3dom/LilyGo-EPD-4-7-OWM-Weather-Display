@@ -22,10 +22,14 @@ bool europeanTimes(){
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
 bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
+float automaticRailMass(){
+    if(!sdOnly || !cardRide || cardRide->manual || !cardRide->connection.located)return 1;
+    return cardRide->connection.active || !cardNet?0:cardNet->modeMass(true);
+}
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
     if(cardRide && cardRide->connection.active)return cardRide->connection.position(e,d,now);
     e={};
-    bool dated=timedPath() && cardRide->passage.position(e,d,now,cardNet.get());
+    bool dated=timedPath() && cardRide->passage.position(e,d,now,cardNet.get(),cardRide->manual);
     if(europeanTimes() && cardRide->manual){
         if(!dated){e={};e.source="route-unresolved";}
         return dated;
@@ -39,11 +43,7 @@ bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t no
         }
     }
     if(!sdOnly || !cardRide)return e.visible();
-    // An unlisted train has its own rail projection. Only a pin ties a
-    // different alignment to a particular service.
-    for(unsigned i=e.axes.localBegin;i<e.axes.localEnd;++i)d.paths[i].key={};
-    return cardRide->connection.position(e,d,now,cardNet?cardNet->modeMass(false):1,
-                                                 cardNet?cardNet->modeMass(true):0);
+    return cardRide->connection.position(e,d,now,cardNet?cardNet->modeMass(false):1,automaticRailMass());
 }
 bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now){
     if(!timedPath())return false;
@@ -61,17 +61,17 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
     return true;
 }
 bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){
-    if(cardRide && (cardRide->connection.active || (sdOnly && !cardRide->manual &&
-            cardRide->connection.located && (!cardNet || cardNet->modeMass(false)>.5f))))return false;
+    if((cardRide && cardRide->connection.active) || automaticRailMass()<.5f)return false;
     if(timedPath() && cardRide->passage.diverted()){
         auto& p=cardRide->passage;
-        return cardNet && cardNet->predict((now+lookMs)*.001f,ahead,p.goal(p.forecast(now)));
+        return cardNet && cardNet->predict((now+lookMs)*.001f,ahead,
+            cardRide->manual?p.goal(p.forecast(now)):ridebook::RailGoal{});
     }
     if(timedPath() && cardRide->passage.ahead(ahead,now,lookMs))return true;
     return !(europeanTimes() && cardRide->manual) && cardNet && cardNet->predict(now*.001f+lookMs*.001f,ahead);
 }
 uint64_t cameraRoute(){
-    if(!timedPath() || cardRide->passage.diverted())return UINT64_MAX;
+    if(!timedPath() || cardRide->passage.diverted() || automaticRailMass()<.5f)return UINT64_MAX;
     auto k=cardRide->passage.leader().key();
     return (uint64_t(k.date)<<32)|uint32_t(k.run);
 }

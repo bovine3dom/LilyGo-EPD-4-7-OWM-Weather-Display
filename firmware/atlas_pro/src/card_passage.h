@@ -865,13 +865,14 @@ public:
         }
         return {{next.east,next.north},pace,true};
     }
-    bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,const Network* network=nullptr){
+    bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,const Network* network=nullptr,
+                  bool pinned=true){
         if(!ready())return false;
         unsigned k=preferred();auto& b=paths[k];
         auto q=b.query(now);
         if(!q.valid()){
             if(!diverted() || !network || !e.network(d,*network,now*.001f,"local rail"))return false;
-            for(unsigned j=0;j<d.n;++j)d.paths[j].key=b.trip.selected;
+            if(pinned)for(unsigned j=0;j<d.n;++j)d.paths[j].key=b.trip.selected;
             d.partial=true;e.stationUnresolved=true;
             return true;
         }
@@ -934,8 +935,9 @@ public:
         if(localProbability()>=.0001f){
             MapEstimate local;
             if(network && local.network(localLaw,*network,now*.001f,"local rail",{},field::UnassistedSeconds,
-                                         field::BeamSize-d.n,goal(q.estimate.point))){
+                                         field::BeamSize-d.n,pinned?goal(q.estimate.point):ridebook::RailGoal{})){
                 e.includeLocal(d,local,alignment.probability(false),localProbability());
+                if(!pinned)for(unsigned i=e.axes.localBegin;i<e.axes.localEnd;++i)d.paths[i].key={};
             }else if(diverted()){
                 e={};e.source="route-unresolved";return false;
             }else d.partial=true;

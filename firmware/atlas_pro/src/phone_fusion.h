@@ -90,9 +90,9 @@ public:
             return x>0?(8*centre+5*(vote(mid-x)+vote(mid+x)))/18:centre;
         });
     }
-    bool survey(Path& path,const Sky& s,ridebook::RailRadio& rf){
+    bool survey(Path& path,const Sky& s,ridebook::RailRadio& rf,float railMass=1){
         // A complete, empty report differs from an absent callback.
-        if(!rf.sample(s.at,0,1,s.n,s.seen,s.good,0,s.gl,reception,path.openTrack(s.at,reception)))return false;
+        if(!rf.sample(s.at,0,1,s.n,s.seen,s.good,0,s.gl,reception,railMass*path.openTrack(s.at,reception)))return false;
         auto& e=rf.latest();
         return condition(path,s.at,[&](unsigned k,float left,float right,Moment speed){
             auto& map=path.branch(k).profile.portals();

@@ -9,7 +9,7 @@ namespace badge::card {
 // warm during automatic matching. Between trains gives it all the mass.
 struct Connection {
     struct Noise {
-        float motionMps=.52f,velocitySeconds=24,sharedMetres=6,providerTail=4;
+        float motionMps=.4f,velocitySeconds=40,sharedMetres=6,providerTail=4;
         float turning=.32f,wander=1.6f,unknownMps=2;
     } noise;
     // Only receiver records can seed the measured graph on resumption.

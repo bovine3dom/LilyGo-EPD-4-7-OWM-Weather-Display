@@ -52,6 +52,19 @@ int main(){
         if(test==4){z.velocity={};z.speedOnly=25;}
         if(test==5){z.p.x=300;z.velocity={};z.speedOnly=0;}
         train.update(z);assert(train.predict(t).edge<0);siding.update(obs(t));assert(siding.predict(t).edge<0);}}
+    // The automatic area branch owns the rail-versus-off-rail choice.
+    // A first oblique sample can support both parallel lines, including
+    // a line outside the former search radius. A new fix can resolve it.
+    Tracker<Tracks,true,true> conditional(fork);Component a,b;
+    conditional.update(obs(0,200));
+    assert(conditional.component(0,0,a) && conditional.component(0,1,b));
+    assert(a.mean.p.y==0 && b.mean.p.y==430 && b.cost>0 && b.cost<2);
+    conditional.update(obs(20,429));
+    assert(conditional.component(20,0,a) && a.mean.p.y==430);
+    conditional.reset();auto weak=obs(0,1200);weak.sigma=600;weak.velocity={15,16};
+    conditional.update(weak);
+    assert(conditional.component(0,0,a) && a.mean.p.y==430 && a.xx>=360000);
+    assert(conditional.component(0,1,b) && b.mean.p.y==0 && b.cost>0);
     // Two platform tracks 4 m apart are one location for a hollow marker. Actual stop evidence stays separate.
     Tracks station;station.line(0);station.line(4);Tracker<Tracks,true> pair(station);
     for(int t=0;t<10;++t)pair.update(obs(t));

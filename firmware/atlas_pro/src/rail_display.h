@@ -284,6 +284,7 @@ public:
         posterior=&d;axes.onFoot=true;axes.area=0;axes.station=sample;
         pose={sample+field::V{d.median(),0},{},0,-1,field::Free};
         source="station";stationUnresolved=true;train.positionSpread=d.spread(d.median());
+        train.nearby=-expm1f(-.5f*625/(spread*spread));
     }
 };
 // Accumulate independent station observations and line constraints. These

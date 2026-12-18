@@ -47,7 +47,13 @@ struct PositionEvidence {
             if(onFoot)main.p=axes->station;
             for(unsigned k=0;k<profiles.count;++k){
                 unsigned j=profiles.first[k];
-                float at=k==0?centre:axes->localEnd?d.paths[j].chain:0;
+                // The rail origin can be hundreds of kilometres away.
+                // Keep the passage's local coordinate for a dated branch.
+                if(p.ok && !axes->localEnd && !axes->plane(j)){
+                    axis[k]={k && std::isfinite(axes->otherCentre)?axes->otherCentre:centre,dir};
+                    continue;
+                }
+                float at=k==0?centre:d.paths[j].chain;
                 auto pose=axes->at(j,at);
                 int sign=axes->plane(j)?1:field::dot(main.d,pose.d)<0?-1:1;
                 auto delta=pose.p-main.p;
@@ -137,23 +143,26 @@ template<class C> void drawEvidence(C& c,const PositionEvidence& s,const rideboo
             float pct=100*p.mass/d.total;
             char weight[12];std::snprintf(weight,sizeof(weight),"%.1f%%",pct);
             const char* share=pct>0 && pct<.1f?"<0.1%":pct>99.9f && d.n>1?">99.9%":weight;
-            const char* name=j==s.area?"Area":label(p.key);
+            const char* name=j==s.area?"Unmatched":label(p.key);
             if(lanes>1)ink.line(y,24,"%6s  [%u] %.9s",share,lane+1,name);
             else ink.line(y,24,"%6s  %.13s",share,name);
             char phase[12];int stop=std::clamp(int(lroundf(100*p.atStop)),0,100);
-            if(j==s.area)c.text(296,y,24,"area");
-            else if(std::isfinite(s.axis[lane].left)){
+            if(std::isfinite(s.axis[lane].left)){
                 // Local track hypotheses have no timetable dwell state.
                 float left=s.axis[lane].left;
                 if(fabsf(left)>=.5f){
-                    std::snprintf(phase,sizeof(phase),"%.0f m %c",fabsf(left),left>0?'L':'R');
+                    if(fabsf(left)>=1000)std::snprintf(phase,sizeof(phase),"%.0fkm %c",fabsf(left)*.001f,left>0?'L':'R');
+                    else std::snprintf(phase,sizeof(phase),"%.0f m %c",fabsf(left),left>0?'L':'R');
                     c.text(296,y,24,phase);
                 }
-            }else{
+            }else if(j!=s.area){
                 std::snprintf(phase,sizeof(phase),"%d%% stop",stop);
                 c.text(296,y,24,!stop?"run":stop==100?"stop":phase);
             }
-            char dx[20];std::snprintf(dx,sizeof(dx),"%+.0f m",s.axis[lane].offset(p.chain));
+            float offset=s.axis[lane].offset(p.chain);
+            char dx[20];
+            if(fabsf(offset)>=1000)std::snprintf(dx,sizeof(dx),"%+.0f km",offset*.001f);
+            else std::snprintf(dx,sizeof(dx),"%+.0f m",fabsf(offset)<.5f?0.f:offset);
             c.text(508-12*int(strlen(dx)),y,24,dx);
         }
     }else{

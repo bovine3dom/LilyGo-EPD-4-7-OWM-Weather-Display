@@ -60,7 +60,11 @@ struct TrackNoise {
 
 // G supplies node(id), edge(id), onRoute(id), nearby(position,radius,callback), incident(node,callback).
 // Work on each real fix is independent of the display rate. Costs are negative log scores.
-template<class G, bool WideNetwork=false> class Tracker {
+// With an explicit area alternative these are conditional rail
+// probabilities. Search the resident geometry even on a first poor fix.
+// Standalone trackers also have to decide whether to report a rail lock.
+template<class G, bool WideNetwork=false, bool Conditional=false> class Tracker {
+    static_assert(!Conditional || WideNetwork);
     const G& g;bool railMode;TrackNoise noise;
     struct Hyp { int id=-1, dir=1; float s=0,v=0,cost=0, p00=64,p01=0,p11=4; bool verified=false,remote=false;
         uint8_t fixes=1; float travel=0; };
@@ -215,18 +219,19 @@ public:
         float radius=moving?std::max(close,plannedLock?240.f:150.f):close;
         bool seek=WideNetwork && railMode && running && (!locked || old[0].remote || misses);
         if(seek)radius=std::max(400.f,radius);
-        float nearest2=radius*radius;
+        if constexpr(Conditional)radius=INFINITY;
+        float nearest2=radius*radius,beam2=nearest2;
         std::array<Sample,K> samples{}; int n=0;
         g.nearby(fix.p,radius,[&](int id){
             auto e=g.edge(id); V a=g.node(e.a), delta=g.node(e.b)-a;
             float len=norm(delta); if(len<.1f) return;
             V u=delta*(1/len); float projected=dot(fix.p-a,u),s=std::clamp(projected,0.f,len);
             V residual=fix.p-(a+u*s); float d2=dot(residual,residual);
-            if(d2>radius*radius) return;
+            if(d2>beam2) return;
             if(d2<nearest2 || (d2==nearest2 && (nearest<0 || id<nearest))) { nearest2=d2; nearest=id; }
             float vel=dot(u,fix.velocity), cosA=speed>0?vel/speed:0;
-            bool wide=d2>close*close,onPlan=railMode && g.onRoute(id);
-            bool remote=d2>network*network && !onPlan;
+            bool wide=!Conditional && d2>close*close,onPlan=railMode && g.onRoute(id);
+            bool remote=!Conditional && d2>network*network && !onPlan;
             if(remote && (!seek || std::abs(projected-s)>std::max(12.f,2*sigma)))return;
             if(wide && (!moving || (speed<6 && !onPlan) || std::abs(cosA)<(d2>network*network?.91f:.85f) || (e.flags&2)))return;
             // A projection clamped to a geometry vertex is only a local
@@ -264,6 +269,10 @@ public:
             if(at>=K) return;
             n=std::min(K,n+1); for(int i=n-1;i>at;--i) samples[i]=samples[i-1];
             samples[at]={id,vel<0?-1:1,s,len,score,wide,remote};
+            // Heading and track penalties are non-negative. Beyond this
+            // distance even a perfect heading cannot enter the beam.
+            if constexpr(Conditional)if(n==K && power*noise.tail>0)
+                beam2=2*sigma*sigma*expm1f(samples[K-1].score/(power*noise.tail));
         });
         if(nearest>=0)nearestMetres=std::sqrt(nearest2);
         // A stopped train can retain a window reflection. Remember the *raw* stop position to detect a walk away.
