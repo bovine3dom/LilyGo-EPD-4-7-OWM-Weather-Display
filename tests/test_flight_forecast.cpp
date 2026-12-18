@@ -32,8 +32,8 @@ int main(){
         rows[i].crc=ridebook::record_crc((uint8_t*)&rows[i],76);
         assert(std::fwrite(rows+i,sizeof(FlightRow),1,stdout)==1);
     }
-    law.partial=true;
-    assert(FlightForecast::encode(rows,h,&e)==2 && rows[0].flags&2);
+    law.partial=true;law.omittedMass=.5f;
+    assert(FlightForecast::encode(rows,h,&e)==2 && rows[0].flags&2 && rows[0].spread==32767);
     assert(FlightForecast::encode(rows,h,nullptr)==1 && !rows[0].run && !(rows[0].flags&4));
     e.axes.trace=nullptr;
     assert(FlightForecast::encode(rows,h,&e)==1 && !rows[0].run && rows[0].flags&128);

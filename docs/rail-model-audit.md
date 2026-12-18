@@ -219,11 +219,27 @@ Keep the original centre offset and the 4 km limit on the refresh window.
 The last trial chose one branch to measure the cost of stopping at a fork.
 It still missed 27 of 70 observations at 90%.
 
-**Next model test.** Keep the speed display threshold separate from the motion distribution.
-Load connected tracks ahead of the train. Split the incoming probability between plausible routes.
-Use direction, running speed and time to the next calls to weight the routes.
-Keep the probability of omitted paths separate. Mark forecasts with missing paths as partial.
-Reserve stop probability for evidence of a stop and the running model.
+### Propagate the train through a junction
+
+The [card graph](../firmware/atlas_pro/src/card_network.h) supplies the measured position, direction and velocity on each candidate rail.
+The [branch model](../tools/ridebook/rail_fan.hpp) starts each query at the observation time.
+The 70 s limit controls speed confidence. The movement model uses the full elapsed time.
+
+1. Propagate position and velocity uncertainty with the rail motion model.
+   For a dated train, use the distance and running time between calls as a weak pace prior.
+   Integrate the speed transition to get travel distance. Apply the acceleration and braking limits.
+2. Follow connected edges to the next junction. Retain the incoming track through a merge.
+   At a fork, distribute the incoming weight in proportion to `exp(−cost)` over the exits.
+   Direction change, speed, track class, crossovers and direction towards the next call contribute to the cost.
+   Use `TurnNoise` to change the relative weights and the speed memory.
+3. Keep up to six paths across all scheduled phases and local tracks.
+   Use the same path coordinates for the map, the evidence page and the recorded points.
+   A camera query can reuse geometry. Each query calculates the weights from the observation.
+4. When a path approaches the edge of the graph, request the next window from the SD task.
+   While the read is pending, retain the probability up to the edge. Count the rest as omitted mass.
+   A physical track end can have a point mass. A storage boundary only limits the available geometry.
+
+Use the [masked gap test](offline-flight.md#check-graph-motion-during-a-receiver-gap) to compare the motion laws on other journeys.
 
 Check timing uncertainty separately where the track was available.
 Outside the two-hour interval, 292 of 350 complete forecasts had a possible position within the distance allowance.
@@ -239,7 +255,7 @@ Keep these distinctions when changing a threshold:
 * **Candidate generation.** The [moving search](#start-with-one-moving-fix) uses a measured course or two positions 8–35 s apart. Its speed, distance, time and read limits can miss a credible service. Station search uses a 450 m area, a limited time window, a publisher preference and confirmed visits. A missing proposal gets zero posterior mass. Measure proposal recall separately from the score conditional on a correct train.
 * **Resident space.** Keep two geometries: either two trains or two routes for one train. Keep all the picker rows available from the index. Mark omitted routes or trains as a partial set. The weights on that set are conditional. Each window holds up to 48 calls and 4,097 vertices per branch. Reloading a window can lose older evidence.
 * **Resolution.** The curve search expands to 750 m. It coalesces nearby crossings and uses a 90% dominance test for re-gridding. The service projection previously had another 400 m rejection. A broad observation can still score existing cells outside the search radius. A new grid can lose a competing mode. The motion prior uses finite quantiles and a reachable rail envelope.
-* **Graph acquisition.** The graph has six candidates, a 64-visit exploration budget and a six-fix history on a card tile change. Remote tracks use heading, distance and confirmation gates. A graph-only coast has a 70 s horizon. It can also supply the local alignment of a dated service.
+* **Graph acquisition.** The card graph has six candidates, a 64-visit search budget per measurement and an 80-observation replay history. Remote tracks use heading, distance and confirmation gates. The forward search can store 256 road slots and 8,192 edge steps. It can supply the local alignment of a dated service.
 * **Observation history.** The journey retains 80 measurements. A new branch can replay up to 48 sky reports from five minutes. Active paths carry their accumulated likelihoods. The skyline task samples at most 32 sites per branch. It skips very small cell masses, coalesces sites within 60 m and needs a usable contrast. Charging, sleep, timeouts and the SD read budget affect the sampling process.
 * **Model approximations.** The call classifier, stop journal, pace history and geometry search retain decision rules. Traffic restrictions and speed-sheet errors share ordered motion quantiles. The model approximates their correlation. The graph and the service search still have separate proposal rules. Treat the full system as a bounded filter with a partial hypothesis set.
 

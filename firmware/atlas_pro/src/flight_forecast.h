@@ -29,6 +29,8 @@ struct FlightForecast {
         auto& h=out[0];h=base;h.kind=FlightRow::Forecast;h.sigma=1;h.run=0;h.groups=0;
         if(!estimate || !estimate->visible())return 1;
         auto& e=*estimate;auto& d=*e.density();
+        // Word 31 is spare in type 24. Older records have UINT16_MAX here.
+        h.spread=uint16_t(lroundf(65534.f*std::clamp(d.omittedMass,0.f,1.f)));
         h.flags|=4|(d.partial?2:0)|(e.scheduleOnly?8:0)|(e.train.point.platform?64:0);
         h.x=lroundf(e.pose.p.x);h.y=lroundf(e.pose.p.y);
         h.speed=std::min(e.train.reports,32767u);h.planned=std::min(e.train.views,32767u);

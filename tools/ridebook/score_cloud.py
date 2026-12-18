@@ -150,6 +150,7 @@ def compare(data, fixes, windows=()):
         row = dict(utc_ms=stamp, target_ms=target, offset_ms=target-stamp,
                    since_fix_ms=None if age == U32 else age, radius_m=f['accuracyM'],
                    marker_error_m=hypot(h.x_m-x, h.y_m-y), partial=bool(h.flags & 2),
+                   omitted_rail_mass=None if h.spread_m == 65535 else h.spread_m/65534,
                    manual=bool(h.flags & 1), timetable_only=bool(h.flags & 8),
                    endurance=bool(h.flags & 32), platform=bool(h.flags & 64),
                    candidates=h.candidates, routes=service_weights(h, points))
@@ -189,6 +190,7 @@ def summarize(rows):
     return [dict(scope=scope, source=source, local_leads=local_leads, fix_age=age, n=len(g),
                  mean_energy_m=round(fmean(r['energy_m'] for r in g), 2),
                  coverage_pct=coverage(g),
+                 omitted_rail_mass=stats([r['omitted_rail_mass'] for r in g if r['omitted_rail_mass'] is not None]),
                  mean_raw_m=round(fmean(r['raw_m'] for r in g), 2),
                  marker_error_m=stats([r['marker_error_m'] for r in g]),
                  phone_radius_m=stats([r['radius_m'] for r in g]),

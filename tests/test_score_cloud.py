@@ -10,6 +10,7 @@ from test_phone_gnss import START, STOP, block, slot
 from decode_flight import ROW, slots
 from phone_forecast import read_fixes
 from score_cloud import compare, coverage, radial_rank, unpack, summarize
+from score_corridor import gaps
 
 T = 1797000000
 MS = T * 1000 + 350
@@ -48,8 +49,20 @@ class CloudTest(unittest.TestCase):
         self.assertEqual(coverage([{'radial_rank': (i+.5)/100} for i in range(100)]),
                          {'50': 50., '80': 80., '90': 90., '95': 95.})
 
+    def test_independent_graph_gaps(self):
+        fixes = {MS+1000*i: dict(self.fix, speedMps=30, bearingDeg=90, utcMs=MS+i*1000)
+                 for i in (0, 30, 120, 300, 600, 601, 631, 721)}
+        rows = list(gaps(fixes, [(MS, MS+722000)]))
+        self.assertEqual([s for s, _, _ in rows], [30, 120, 300, 600, 30, 120])
+        withheld = {f['utcMs'] for _, _, f in rows}
+        anchors = {f['utcMs']-int(a[-1]*1000) for _, a, f in rows}
+        self.assertEqual(anchors, {MS, MS+601000})
+        self.assertFalse(anchors & withheld)
+        split = list(gaps(fixes, [(MS, MS+600000), (MS+601000, MS+700000)]))
+        self.assertEqual([s for s, _, _ in split], [30, 120, 300, 30])
+
     def test_badge_to_reference(self):
-        data = self.data + changed(self.head, flags=self.head.flags | 2, utc=T+15) + changed(self.points, utc=T+15)
+        data = self.data + changed(self.head, flags=self.head.flags | 2, utc=T+15, spread_m=32767) + changed(self.points, utc=T+15)
         report, pairs = compare(data, {MS: self.fix, MS+15001: self.fix})
         self.assertEqual(report['records'], dict(headers=2, partial=1, complete=1))
         groups = summarize(pairs)
@@ -64,6 +77,11 @@ class CloudTest(unittest.TestCase):
         self.assertEqual([x['table'] for x in r['routes']], [0, 1])
         self.assertTrue(r['routes'][0]['marker'])
         self.assertEqual(pairs[1]['offset_ms'], 1)
+        self.assertEqual([p['omitted_rail_mass'] for p in pairs], [0, .5])
+        legacy = changed(self.head, spread_m=65535)
+        _, old = compare(legacy + self.data[80:], {MS: self.fix})
+        self.assertIsNone(old[0]['omitted_rail_mass'])
+        self.assertEqual(len(summarize(old)), 1)
 
     def test_detour_keeps_service(self):
         head = changed(self.head, line=1, course_deg=1, sigma_m=2)

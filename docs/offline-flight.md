@@ -439,6 +439,9 @@ A zero UTC means the clock needs an anchor. The tick remains available.
 Flags 1, 2, 4 and 8 identify manual selection, partial support, visible marker and schedule-only motion.
 Flags 16, 32, 64 and 128 identify receiver power, Endurance, platform and projection failure.
 The fields `x_m`, `y_m`, `age_ms`, `predicted_dmps` and `delay_s` describe the estimate.
+In type 24, divide `spread_m` by 65,534 to get `omitted_rail_mass`. A value of 65,535 means unknown.
+This fraction measures known loss at graph limits and at the branch budget. A partial timetable can cause other losses.
+The recorded points describe the retained paths within each alignment.
 The fields `measured_dmps` and `scheduled_dmps` count radio and terrain reports.
 `line` counts resident timed branches. Zero with a visible marker identifies a graph forecast.
 `course_deg` gives the branch of the marker on timed routes.
@@ -451,6 +454,28 @@ Bits 26 and above of a run key identify the timetable file. The low 26 bits iden
 Type 25 uses `flags=1`, the same boot, tick, UTC second and view, and a zero-based fragment index in `sigma_m`.
 `systems` repeats the row count. `listed` counts points in this row.
 Bytes 16–63 hold four little-endian binary32 triples (east, north, mass). Bytes 64–67 give their branch numbers.
+
+## Check graph motion during a receiver gap
+
+Use [score_corridor.py](../tools/ridebook/score_corridor.py) with an SD edition and a continuous Sidecar recording.
+Select one or more train intervals with `--train-utc`. Keep walks and transfers outside these intervals.
+
+```sh
+sogotf --cpu shared --threads 1 --approx-execution-time 30 -- \
+  env PATH=/usr/lib/ccache/bin:$PATH python3 tools/ridebook/score_corridor.py /private/card \
+  --phone /private/train.jsonl.gz --train-utc 2026-12-13T15:04:00Z 2026-12-13T19:07:00Z
+```
+
+Each gap starts with a single phone position, speed and bearing. The graph receives only this measurement.
+The test keeps observations at 30, 120, 300 and 600 seconds for scoring. It accepts a time difference up to 750 ms.
+The next gap starts after the last possible target time. The test uses the actual time between measurements.
+The two models use the same local track file. The trial can load additional track windows before scoring.
+This measures graph forecasts after the reads finish. The live badge can still have a read pending.
+
+- `cursor` uses the original time limit and stops at switches. `fan` uses the [branch model](rail-model-audit.md#where-the-train-runs-out-of-track).
+- `counts` shows the state of both forecasts in that order. Compare energy and coverage within each pair of states.
+- `mean_pages` counts 4 KiB page requests per forecast. It includes the initial load.
+- Use the separate dated replay to check the contribution of the next call and timetable speed.
 
 ## Check a forecast against the phone
 
