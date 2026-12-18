@@ -88,16 +88,46 @@ def make_index(raw, number, sources, split, token):
     return bytes(header+refs)
 
 
+def usb_request(raw, folder, split):
+    """Use a local checksum to identify the same summary and SD session on the badge."""
+    if not 1 <= split <= 99:
+        raise ValueError('USB supports split numbers 1 to 99')
+    sequence = decode(raw, {})['sequence']
+    crc = zlib.crc32(raw)
+    seen = 0
+    for session, _, data in segments([folder]):
+        for i, row in enumerate(slots(data)):
+            if not row:
+                raise ValueError('Damaged recorder row')
+            if row.kind == 5:
+                seen += 1
+                if seen == split:
+                    if row.flags & 64:
+                        raise ValueError('This boundary skips the saved ride')
+                    crc = zlib.crc32(data[:(i+1)*ROW.size], crc)
+                    return f'!j{(sequence-1)%8}{split:02}{session:08X}{crc:08X}'
+        crc = zlib.crc32(data, crc)
+    raise ValueError('Missing reset boundary')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folders', type=Path, nargs='+', help='FIELDLOG session folders in recording order')
     p.add_argument('--summaries', type=Path, required=True, help='serial j text capture')
     p.add_argument('--sequence', type=int, required=True, help='original flash sequence')
     p.add_argument('--split', type=int, required=True, help='one-based type 5 boundary in these sessions')
-    p.add_argument('--number', type=int, required=True, help='unused SD journey number, in decimal')
-    p.add_argument('--output', type=Path, required=True, help='local staging directory')
+    p.add_argument('--number', type=int, help='unused SD journey number, in decimal')
+    p.add_argument('--output', type=Path, help='local staging directory')
+    p.add_argument('--usb-request', action='store_true', help='print the verified import command for the Saved rides page')
     a = p.parse_args()
     raw = summary(a.summaries.read_text().splitlines(), a.sequence)
+    if a.usb_request:
+        if len(a.folders) != 1:
+            p.error('supply one session folder for a USB import')
+        print(usb_request(raw, a.folders[0], a.split))
+        return
+    if not a.number or not a.output:
+        p.error('supply --usb-request or both --number and --output')
     data = make_index(raw, a.number, segments(a.folders), a.split, secrets.randbits(32))
     path = a.output / 'RAILTRIP' / f'{a.number:08X}.TRJ'
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)

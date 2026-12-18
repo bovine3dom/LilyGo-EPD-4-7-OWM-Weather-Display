@@ -10,21 +10,47 @@ namespace badge::history {
 // points are in the same commit, even on a segment or session boundary.
 struct Ref {uint32_t folder,file,offset,checksum;};
 static_assert(sizeof(Ref)==16);
+// Physical boundaries, in delivery order. A segment rotation keeps its folder;
+// a card retry starts a new one. The last offset is exclusive.
+struct Span {uint32_t folder,first,begin,last,end;};
+struct Sources {
+    static constexpr unsigned Slots=60;
+    uint32_t count=0,overflow=0,betweenSeconds=0;
+    Span spans[Slots]{};
+    void add(uint32_t folder,uint32_t file,uint32_t at,unsigned rows){
+        if(!rows || overflow)return;
+        if(!count || spans[count-1].folder!=folder){
+            if(count==Slots){overflow=1;return;}
+            spans[count++]={folder,file,at,file,at};
+        }
+        auto& s=spans[count-1];s.last=file;s.end=at+rows*sizeof(FlightRow);
+    }
+    bool valid()const{
+        if(!count || count>Slots || overflow)return false;
+        for(unsigned i=0;i<count;++i){auto s=spans[i];
+            if(!s.folder || !s.first || s.first>s.last || s.begin%sizeof(FlightRow) || s.end%sizeof(FlightRow) ||
+               s.begin>=(1u<<20) || !s.end || s.end>(1u<<20) || (s.first==s.last && s.begin>=s.end))return false;
+        }
+        return true;
+    }
+};
 class Index {
     static constexpr unsigned Slots=256;
     struct Block {Block* next=nullptr;Ref entries[Slots];};
     Block *first=nullptr,*last=nullptr;
     uint32_t count=0;
 public:
+    Sources sources;
     uint32_t visible=0,missed=0,startUtc=0,startTick=0;
     Index()=default;Index(const Index&)=delete;Index& operator=(const Index&)=delete;
     ~Index(){reset();}
     void reset(){
         while(first){auto p=first;first=p->next;free(p);}
-        last=nullptr;count=visible=missed=startUtc=startTick=0;
+        sources={};last=nullptr;count=visible=missed=startUtc=startTick=0;
     }
     unsigned size()const{return count;}
     void batch(uint32_t folder,uint32_t file,uint32_t offset,const FlightRow* rows,unsigned n){
+        sources.add(folder,file,offset,n);
         for(unsigned i=0;i<n;++i){
             auto& r=rows[i];if(r.kind!=FlightRow::Forecast)continue;
             if(!visible && !(r.flags&4))continue;
@@ -55,15 +81,25 @@ struct Header {
     uint32_t tag=Magic,sequence=0,token=0,frames=0,visible=0,missed=0;
     uint8_t summary[ridebook::MaxRecord]{};
     char names[MeasuredStops::Slots][40]{};
-    uint8_t reserved[Bytes-28-sizeof(summary)-sizeof(names)]{};
+    uint8_t align=0;
+    Sources sources;
+    uint8_t reserved[Bytes-29-sizeof(summary)-sizeof(names)-sizeof(sources)]{};
     uint32_t crc=0;
     uint32_t check()const{return ridebook::record_crc(reinterpret_cast<const uint8_t*>(this),Bytes-4);}
     bool build(ridebook::Identity id,const ridebook::RideMeter& end,const MeasuredStops& stops,const Index& index,uint32_t nonce){
         memset(summary,0,sizeof(summary));memset(names,0,sizeof(names));
-        sequence=id.sequence;token=nonce;frames=index.size();visible=index.visible;missed=index.missed;
+        sequence=id.sequence;token=nonce;frames=index.size();visible=index.visible;missed=index.missed;sources=index.sources;
         auto n=ridebook::encode_record(summary,sizeof(summary),end,id,stops.visits,stops.n,stops.excess);
         if(!n)return false;
         memcpy(names,stops.names,stops.n*sizeof(names[0]));crc=check();return true;
+    }
+    bool fromFlash(unsigned seq,uint32_t nonce,const uint8_t* bytes,unsigned n,const Index& index){
+        if(!ridebook::valid_record(bytes,n) || !index.sources.valid())return false;
+        sequence=seq;token=nonce;frames=index.size();visible=index.visible;missed=index.missed;sources=index.sources;
+        memcpy(summary,bytes,n);memcpy(summary+8,&sequence,4);
+        auto sum=ridebook::record_crc(summary,n-4);memcpy(summary+n-4,&sum,4);
+        for(unsigned i=0;i<summary[6];++i)snprintf(names[i],sizeof(names[i]),"Stop %u",i+1);
+        crc=check();return true;
     }
     bool valid(unsigned seq,uint64_t size)const{
         if(tag!=Magic || !sequence || sequence!=seq || visible>frames || size!=Bytes+uint64_t(frames)*sizeof(Ref) ||

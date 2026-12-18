@@ -16,6 +16,21 @@ bool save(const ridebook::RideMeter& end,ridebook::Identity id){
     Serial.printf("JOURNEY saved=%u seq=%u frames=%u missed=%u\n",ok,unsigned(h->sequence),index.size(),unsigned(index.missed));
     return ok;
 }
+void import(unsigned slot,unsigned split,uint32_t folder,uint32_t crc){
+    auto mem=ps_malloc(sizeof(Import));
+    if(!mem){Serial.println("IMPORT allocation");return;}
+    auto* a=new(mem) Import;
+    badge::Store old(false);
+    int n=old.read(slot,a->raw,sizeof(a->raw));
+    bool ok=false;
+    if(n>0){
+        a->length=n;
+        if(rideCard.volume(0,[&](const char* drive){return a->scan(drive,folder,split,crc,[]{delay(1);});}))
+            ok=rideCard.volume(Files::space(a->index),[&](const char* drive){return a->save(drive,crc);});
+    }
+    Serial.printf("IMPORT verified=%u seq=%u frames=%u slot=%u result=%s\n",ok,unsigned(a->h.sequence),a->index.size(),slot,rideCard.reason);
+    a->~Import();free(a);
+}
 struct Browser {
     Header h;
     ridebook::SavedRide ride;

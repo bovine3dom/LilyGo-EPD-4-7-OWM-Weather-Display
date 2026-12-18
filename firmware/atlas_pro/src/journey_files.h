@@ -40,13 +40,18 @@ public:
     // rename keep a partial write separate from all published journeys.
     static bool save(const char* drive,const Index& index,const ridebook::RideMeter& end,ridebook::Identity id,
                      const MeasuredStops& stops,uint32_t token,Header& scratch){
+        return publish(drive,index,token,scratch,false,[&](unsigned seq){
+            id.sequence=seq;return scratch.build(id,end,stops,index,token);
+        });
+    }
+    template<class Build> static bool publish(const char* drive,const Index& index,uint32_t token,Header& scratch,bool importing,Build build){
         char dir[32];snprintf(dir,sizeof(dir),"%s/RAILTRIP",drive);
         auto rc=f_mkdir(dir);if(rc!=FR_OK && rc!=FR_EXIST)return false;
         uint32_t last=0;
         if(!scan(drive,[&](uint32_t k){last=std::max(k,last);return true;}) || last==UINT32_MAX)return false;
-        id.sequence=last+1;
-        if(!scratch.build(id,end,stops,index,token))return false;
-        char temp[64],name[64];path(name,drive,id.sequence);
+        if(importing && last && load(drive,last,scratch) && scratch.token==token)return true;
+        if(!build(last+1))return false;
+        char temp[64],name[64];path(name,drive,last+1);
         snprintf(temp,sizeof(temp),"%s/%08lX.TMP",dir,(unsigned long)esp_random());
         auto content=[&](auto emit){return emit(&scratch,sizeof(scratch)) && index.each(emit);};
         if(!opened(temp,FA_WRITE|FA_CREATE_NEW,[&](FIL& f){
@@ -64,7 +69,7 @@ public:
         }))return false;
         if(f_rename(temp,name)==FR_OK)return true;
         // A missing acknowledgement can still follow a successful rename.
-        return load(drive,id.sequence,scratch) && scratch.token==token;
+        return load(drive,last+1,scratch) && scratch.token==token;
     }
     static bool get(const char* drive,unsigned rank,Header& h,unsigned& count){
         count=0;

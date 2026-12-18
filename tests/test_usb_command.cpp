@@ -45,6 +45,10 @@ int main(){
     assert(fix.key=='!' && fix.value==4);
     send("!ba");auto bat=request("t2\r\n");
     assert(bat.key==badge::UsbCommand::Battery && bat.value==2);
+    send("!j501257");assert(!input.poll(port,t+140).key);t+=141;
+    auto import=request("5B5EA1234567F\n");
+    assert(import.key==badge::UsbCommand::Import && import.first==501 && import.file==0x2575b5ea && import.value==0x1234567f);
+    assert(!request("!j8002575B5EA1234567F").key && !request("!j5012575B5EA1234567G").key);
     auto sd=request("!sd06");
     assert(sd.key==badge::UsbCommand::CardSleep && sd.value==6);
     for(unsigned i=10;i<=18;++i)assert(request("!sd"+std::to_string(i)).value==i);

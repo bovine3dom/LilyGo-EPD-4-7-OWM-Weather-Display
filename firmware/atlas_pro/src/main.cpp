@@ -64,7 +64,7 @@
 #include "card_terrain.h"
 #include "card_power.h"
 #include "card_calls.h"
-#include "journey_files.h"
+#include "journey_tape.h"
 #include "journey_playback.h"
 #include "card_network.h"
 #include "trial_map.h"
@@ -1067,6 +1067,12 @@ void input(uint32_t now){
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'r':if(!testOwns)selectView(View::Trip);break;
         case 'M':if(!testOwns)selectView(View::History);break;
+        case badge::UsbCommand::Import:
+            if(ready && sdOnly && !testOwns && !replay.active() && view==View::History && h752::supply(battery)==h752::Supply::Usb){
+                ui.load(true);saved::import(request.first/100,request.first%100,request.file,request.value);
+                saved::browser.reset();selectView(View::History);
+            }
+            break;
         case 'X':if(ready && !testOwns && h752::supply(battery)==h752::Supply::Usb)exportPanel();break;
         case 'W':if(!testOwns && replay.active())openCalls(now);break;
         case 'u':if(!testOwns)selectView(View::Evidence);break;

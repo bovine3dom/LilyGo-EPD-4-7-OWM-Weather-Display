@@ -5,7 +5,7 @@
 namespace badge {
 struct UsbCommand {
     static constexpr int Battery=256; // Separate from the receiver's !fix command.
-    static constexpr int CardSleep=257,Endurance=258;
+    static constexpr int CardSleep=257,Endurance=258,Import=259;
     int key=0;
     uint32_t value=0,file=0,first=0;
 };
@@ -24,6 +24,14 @@ class UsbInput {
         }
         return true;
     }
+    bool hex(unsigned from,uint32_t& result)const{
+        result=0;
+        for(unsigned i=from;i<from+8;++i){
+            char v=bytes[i];if(!((v>='0' && v<='9') || (v>='A' && v<='F')))return false;
+            result=result*16+(v<='9'?v-'0':v-'A'+10);
+        }
+        return true;
+    }
     UsbCommand parse(unsigned n)const{
         if(n>sizeof(bytes))return {};
         if(n && bytes[n-1]=='\n')--n;
@@ -31,6 +39,10 @@ class UsbInput {
         UsbCommand c{bytes[0]};
         if(n==1 && ((c.key>='a' && c.key<='z') || (c.key>='A' && c.key<='Z') || c.key=='?'))return c;
         if(n==11 && c.key=='@' && (bytes[1]=='1' || bytes[1]=='2') && decimal(1,10,c.value))return c;
+        if(n==21 && c.key=='!' && bytes[1]=='j' && decimal(2,3,c.first) && c.first<800 && c.first%100 &&
+            hex(5,c.file) && c.file && hex(13,c.value)){
+            c.key=UsbCommand::Import;return c;
+        }
         if(n==21 && c.key=='#' && decimal(1,10,c.value) && decimal(11,5,c.file) && decimal(16,5,c.first))return c;
         if(n==5 && c.key=='!' && bytes[1]=='s' && bytes[2]=='d' && decimal(3,2,c.value) && c.value>=1 && c.value<=18)
             return {UsbCommand::CardSleep,c.value};
@@ -57,7 +69,7 @@ public:
         }
         if(!used || now-last<20)return {};
         // The profile commands can span several USB packets.
-        unsigned expected=bytes[0]=='#'?21:bytes[0]=='@'?11:bytes[0]=='!'?5:1;
+        unsigned expected=bytes[0]=='#' || (bytes[0]=='!' && bytes[1]=='j')?21:bytes[0]=='@'?11:bytes[0]=='!'?5:1;
         if(used<expected && now-last<500)return {};
         auto c=parse(used);used=0;
         if(!c.key)++dropped;

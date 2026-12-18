@@ -5,7 +5,7 @@
 #include <fstream>
 static void* ps_malloc(size_t n){return malloc(n);}
 static uint32_t esp_random(){static uint32_t next=67;return ++next;}
-#include "../firmware/atlas_pro/src/journey_files.h"
+#include "../firmware/atlas_pro/src/journey_tape.h"
 using namespace badge;
 using namespace badge::history;
 static void batch(Index& track,unsigned file,unsigned start,unsigned n){
@@ -32,6 +32,18 @@ static void imported(const char* root){
     printf("RTJ1: %u frames, %u positions, %u partial, %u weighted samples\n",h.frames,visible,partial,points);
 }
 int main(int argc,char** argv){
+    if(argc==5){
+        fs::current_path(argv[1]);
+        auto read=[&](Import& a,uint32_t expected){
+            std::ifstream f("summary.bin",std::ios::binary);f.read((char*)a.raw,sizeof(a.raw));a.length=f.gcount();
+            return a.scan(".",std::stoul(argv[2],nullptr,16),std::stoul(argv[3]),expected,[]{});
+        };
+        auto token=std::stoul(argv[4],nullptr,16);
+        Import wrong;assert(!read(wrong,token^1));
+        Import a;assert(read(a,token) && a.index.sources.valid() && a.save(".",token));
+        auto seq=a.h.sequence;assert(seq && a.save(".",token) && seq==a.h.sequence);
+        imported(".");return 0;
+    }
     if(argc==2){imported(argv[1]);return 0;}
     auto old=fs::current_path();char temp[]="/tmp/ride-XXXXXX";assert(mkdtemp(temp));fs::current_path(temp);
     fs::create_directories("FIELDLOG/00000007");Header h;unsigned count;
