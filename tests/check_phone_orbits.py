@@ -36,8 +36,9 @@ def compare(paths, directory):
     bridge = encoder(directory)
     retry = subprocess.run([*bridge[:-2], 'org.railbadge.sidecar.OutboxProbe'], check=True, stdout=subprocess.PIPE)
     subprocess.run([reader, 'retry'], input=retry.stdout, check=True)
-    dated = subprocess.run([*bridge[:-1], 'history'], check=True, stdout=subprocess.PIPE)
-    subprocess.run([reader, 'history'], input=dated.stdout, check=True)
+    for kind in ('history', 'check'):
+        dated = subprocess.run([*bridge[:-1], kind], check=True, stdout=subprocess.PIPE)
+        subprocess.run([reader, kind], input=dated.stdout, check=True)
     reference = Broadcasts()
     for path in paths:
         inputs, expected, broadcasts = [], {}, []

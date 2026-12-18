@@ -192,7 +192,16 @@ public final class AssistProbe {
         assert cachePair.length == 2 && cachePair[0].length == 15 && cachePair[1].length == 18;
         AssistPacket.dateHistory(cachePair[0], 600123);
         assert cachePair[0][0] == 0x2a && cachePair[1][0] == 0x2b;
-        if (args.length > 0 && args[0].equals("history")) {
+        if (args.length > 0 && args[0].equals("check")) {
+            for (byte[][] pair : new byte[][][]{
+                    check.historical(1700000000123L, 45, 0, 400, 0, 0),
+                    check.network(1700000000123L, 100, false, 45, 0, 100)}) {
+                AssistPacket.dateHistory(pair[0], 600123);
+                for (byte[] part : pair) { System.out.write(part.length);System.out.write(part); }
+            }
+            System.out.write(check.checked(1700000600246L, "UTC", true));
+            System.out.flush();
+        } else if (args.length > 0 && args[0].equals("history")) {
             for (byte[] part : cachePair) { System.out.write(part.length);System.out.write(part); }
             System.out.flush();
         } else if (args.length > 0) replay(aid);

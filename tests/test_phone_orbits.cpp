@@ -274,6 +274,21 @@ int main(int argc,char** argv){
         puts("Retried pair: 621332 ms, original UTC and codes, new nonce, duplicate and trip checks passed");
         return 0;
     }
+    if(!strcmp(argv[1],"check")){
+        Request check{CheckCache,q.id,false,false,true,false,true};
+        Historical h;
+        for(int i=0;i<4;i++){
+            SignalFrame f{10000+unsigned(i)*20,{}};int n=getchar();
+            assert(n>0 && n<=20 && fread(f.bytes,1,n,stdin)==unsigned(n));
+            assert(SignalFrame::valid(check,f.bytes,n) && h.take(f)==bool(i%2));
+            if(i%2)assert(h.network==(i==3) && h.fix.stamp()==1700000000123LL && h.fix.age==600123);
+        }
+        uint8_t bytes[16];Reply r;
+        assert(fread(bytes,1,16,stdin)==16 && getchar()==EOF && r.take(check,bytes,16,10100));
+        assert(r.complete && r.checked==2 && !r.position());
+        puts("Zero-GPS check: dated GPS, opt-in network and clock passed");
+        return 0;
+    }
     if(!strcmp(argv[1],"history")){
         Request live=q;live.history=true;
         Historical old;
