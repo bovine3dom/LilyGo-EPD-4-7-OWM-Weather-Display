@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from math import degrees, dist, hypot, isfinite, sqrt
 from statistics import fmean
 
+from phone_sensor_check import cross_check
 from utc_windows import excluded
 
 
@@ -45,7 +46,8 @@ def motion_summary(samples):
         prev = t, up, tilt
     if max_dt:
         # Android uses right-handed angular velocity. A positive compass turn is clockwise.
-        out.update(span_s=round((prev[0]-first)/1e9, 4), gyro_max_gap_s=round(max_dt, 4),
+        out.update(start_ns=first, end_ns=prev[0],
+                   span_s=round((prev[0]-first)/1e9, 4), gyro_max_gap_s=round(max_dt, 4),
                    right_deg=round(-degrees(yaw), 3), transverse_deg=round(degrees(transverse), 3))
     return out
 
@@ -54,6 +56,7 @@ class SensorLog:
     def __init__(self, windows):
         self.windows = windows
         self.network = {}
+        self.observations = {}
         self.results = Counter()
         self.replies = {}
         self.motion = []
@@ -85,6 +88,7 @@ class SensorLog:
             if t in self.network:
                 self.results['repeat_deliveries'] += 1
             else:
+                self.observations[t] = row
                 self.network[t] = dict(id=row['id'], path=path, age_s=round((row['bootNs']-t)/1e9, 3),
                                        radius_m=row.get('accuracyM'))
         elif kind == 'motionStart':
@@ -106,11 +110,11 @@ class SensorLog:
                 self.samples[row['sensor']][t] = v
                 self.last_wall = wall
 
-    def summary(self):
+    def summary(self, gps=()):
         self.finish(False)
         if not (self.results or self.motion):
             return None
         missing = {p['id'] for p in self.network.values() if self.replies.get(p['id']) is False}
         return dict(network_results=dict(self.results), distinct_network_positions=len(self.network),
                     new_network_with_no_gps_reply_fix=len(missing), positions=list(self.network.values()),
-                    motion=self.motion)
+                    motion=self.motion, **cross_check(gps, self.observations, self.motion, self.windows))

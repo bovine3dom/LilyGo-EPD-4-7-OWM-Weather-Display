@@ -76,6 +76,19 @@ Run `python3 tools/ridebook/phone_gnss.py /private/rail-test-requests.jsonl.gz`.
   `transverse_deg` measures accumulated rotation about horizontal axes. `acceleration_rms_mps2` uses acceleration with gravity removed.
   These numbers describe the phone. A hand turn around the vertical can look exactly like a railway curve.
 
+For a reference run, select **Continuous GPS** with both options. The analyser uses elapsed times from the same phone.
+It skips GPS references shared with the badge. It also checks for excluded travel intervals.
+
+- `network_reference` counts exact matches, GPS intervals by length and missing references.
+  `network_radius_sensitivity` compares four multipliers of the Android 68% radius on the same samples.
+  Each result gives the mean energy score in metres and the observed 50%, 80%, 90% and 95% coverage.
+  The test uses an isotropic Gaussian for each sensor. It allows fully correlated errors between adjacent GPS fixes.
+  For interpolation, it adds the uncertainty from a constant acceleration with a standard deviation of 1 m/s² per axis.
+  Inspect `long_gap` separately. The straight chord across a GPS outage can miss a bend or a stop.
+- `gps_turn_deg` integrates signed changes of GPS course over the gyro interval. Check `gps_max_gap_s` and `turn_difference_deg`.
+  Turn the phone in your hand during a straight section to test handling errors.
+
+The two phone providers can share errors. Use the results to select hypotheses for a full replay.
 Compare paired energy scores and calibration on held-out trips before using either source on the badge.
 
 ### Try network location first

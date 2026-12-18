@@ -2,13 +2,14 @@
 import gzip
 from io import BytesIO
 import json
-from math import pi
+from math import pi, sqrt
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
 from phone_gnss import read_session
+from phone_sensor_check import gaussian_score, cross_check
 
 
 def inspect(*events, windows=()):
@@ -50,6 +51,38 @@ class Sensors(unittest.TestCase):
         self.assertEqual(trial['network_results']['current_cancelled'], 1)
         self.assertEqual(trial['network_results']['mock_or_other_provider'], 2)
         self.assertEqual(inspect(*rows, windows=[(1000, 1100)])[0]['search_sensors']['positions'], [])
+
+    def test_clock_matched_network_scoring_and_heading_wrap(self):
+        def gps(t, heading):
+            return dict(type='fix', bootNs=t+100, elapsedNs=t, utcMs=1000+t//1000000, mock=False,
+                        lat=47., lon=8., accuracyM=10., bearingDeg=heading)
+        a, b = gps(0, 315), gps(10**9, 45)
+        saved = dict(a, type='networkLocation', path='cache', result='fix', provider='network', id=3,
+                     bootNs=9*10**9, elapsedNs=500000000, utcMs=1500, accuracyM=3500.)
+        rows = [a, *turn((0, 0, 1)), b, saved, dict(saved, path='current')]
+        trial = inspect(*rows)[0]['search_sensors']
+        self.assertEqual(trial['network_reference'], {'up_to_2s': 1})
+        scores = trial['network_radius_sensitivity']['up_to_2s']
+        self.assertEqual(scores['1x']['coverage_pct']['50'], 100)
+        self.assertGreater(scores['2x']['mean_energy_m'], scores['1x']['mean_energy_m'])
+        burst, = trial['motion']
+        self.assertEqual(burst['turn_difference_deg'], 0.)
+        self.assertEqual(burst['gps_turn_deg'], 90.)
+        self.assertFalse(any(k in str(trial) for k in ("'lat':", "'lon':")))
+        trial = cross_check([dict(a, shared=True), b], {1: saved}, [], [])
+        self.assertEqual(trial['network_reference'], {'shared_gps': 1})
+        trial = cross_check([a, b], {1: saved}, [], [(1650, 1800)])
+        self.assertEqual(trial['network_reference'], {'excluded_interval': 1})
+        trial = cross_check([b], {1: saved}, [], [])
+        self.assertEqual(trial['network_reference'], {'no_bracket': 1})
+
+    def test_isotropic_energy(self):
+        score, rank = gaussian_score(0., 10.)
+        self.assertAlmostEqual(score, 10*(sqrt(pi/2)-sqrt(pi)/2))
+        self.assertEqual(rank, 0.)
+        score, rank = gaussian_score(15.096, 10.)
+        self.assertAlmostEqual(rank, .68, places=4)
+        self.assertGreater(score, 5.)
 
     def test_signed_yaw_is_independent_of_mounting_angle(self):
         for axis in ((1, 0, 0), (0, 0, -1), (0, .6, .8)):

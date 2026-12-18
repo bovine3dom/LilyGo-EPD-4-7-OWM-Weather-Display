@@ -228,14 +228,14 @@ def read_session(stream, leap=None, epochs=None, windows=(), link=None):
                   signals_by_android_constellation=dict(systems), valid_adr_signals=counts['adr_valid'],
                   epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'],
                   gps_l1_difference_only_epochs=counts['relative'])
-    trial = sensors.summary()
-    if trial:
-        report['search_sensors'] = trial
     if link.windows or link.counts or link.requests_only:
         report['acquisition'] = link.summary()
         for f in fixes.values():
             if link.shared(f):
                 f['shared'] = True
+    trial = sensors.summary(fixes.values())
+    if trial:
+        report['search_sensors'] = trial
     if windows:
         report['omitted_raw_epochs'] = counts['omitted']
     return report, fixes, raw_times, pair_times
