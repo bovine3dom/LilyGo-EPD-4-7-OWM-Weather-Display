@@ -9,7 +9,7 @@ inline void playKey(Timeline& c,Target t){
         c.paused=!c.paused;c.skip=Timeline::None;
     }else if(t.tap==Tap::Seek){
         if(t.i<5){c.rate=t.i;c.skip=Timeline::None;}
-        else{c.skip=t.i==5?Timeline::NextFix:Timeline::NextTrain;c.paused=false;}
+        else if(!c.finished && !c.error){c.skip=t.i==5?Timeline::NextFix:Timeline::NextTrain;c.paused=false;}
     }
 }
 inline void controls(CardInk& ink,const Timeline& c,unsigned fixes,unsigned reports,unsigned actions,unsigned unresolved){

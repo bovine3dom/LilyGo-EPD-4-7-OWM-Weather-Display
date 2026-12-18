@@ -801,10 +801,11 @@ void playControl(badge::Target target,uint32_t now){
     if(target.tap==badge::Tap::Menu){selectView(View::Menu);return;}
     if(target.tap==badge::Tap::Player && (c.finished || c.error)){
         clearSource(now);cardRide->reset();cardNet.reset();receiverCentre={};lastFix=0;
-        awayFromGraph=awayFromTable=sawCentre=false;t.restart();
+        awayFromGraph=awayFromTable=sawCentre=false;t.restart();selectView(nav.lastMap);
     }else badge::history::playKey(c,target);
+    // Keep progress and Pause on screen while the reader catches up. Map
+    // redraws would compete with the replay and timetable for SD reads.
     saved::status();redraw=true;
-    if(c.skip)selectView(nav.lastMap);
 }
 #include "power_off_device.inc"
 void splitTrip(uint32_t now,bool save=true){

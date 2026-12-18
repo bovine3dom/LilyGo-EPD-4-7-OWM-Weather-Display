@@ -116,7 +116,12 @@ void pump(uint32_t real){
             }else if(c.finished){rideEpochs.finish(recordRide);redraw=true;status();}
             return;
         }
-        if(skip!=c.skip)redraw=true;
+        if(skip!=c.skip){
+            // Return on the requested observation, unless the rider chose
+            // another page during the seek.
+            if(view==View::Playback)selectView(nav.lastMap);
+            redraw=true;
+        }
         t.consume();
         if(c.stamp)gpsClock.known=true;
         switch(e.kind){

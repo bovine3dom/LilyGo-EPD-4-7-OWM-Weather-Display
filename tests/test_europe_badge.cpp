@@ -607,6 +607,10 @@ static void replayRide(const std::string& assets){
                     history::playKey(clock,press(callButton(1)));assert(clock.paused && !clock.skip);
                     history::controls(ink,clock,234,7539,10,1);
                     preview::save(fb.data(),output,"playback");
+                    clock.finished=true;history::playKey(clock,press(playbackKey(6)));
+                    assert(!clock.skip && clock.finished);
+                    clock.finished=false;clock.error=true;history::playKey(clock,press(playbackKey(5)));
+                    assert(!clock.skip && clock.error);
                 }
             }
             if(sec==360){
