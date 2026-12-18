@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Build a private, time-ordered input file for the Assist timing replay."""
 import argparse
+from bisect import bisect_right
 from collections import Counter, defaultdict
 import json
 from math import isfinite
@@ -85,7 +86,34 @@ def extract(args):
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
 
 
-def summarize(lines):
+def recorded_replies(rows):
+    # Type 19 timestamps the measurement. Add the age at delivery to
+    # reconstruct the time the badge started its next cooldown. The low
+    # two flag bits distinguish final Locate replies from cache transfers.
+    replies = []
+    for r in rows:
+        if not r:
+            raise ValueError('Invalid reply log')
+        if r.kind == 19 and r.flags & 3 == 2 and r.utc:
+            stamp = r.utc * 1000 + r.measured_chain_or_unused_m + r.age_ms
+            replies.append((stamp, bool(r.flags & 8)))
+    return sorted(replies)
+
+
+def overlap(replies, times):
+    counts = Counter()
+    for t in times:
+        index = bisect_right(replies, (t, True)) - 1
+        if index < 0 or t - replies[index][0] >= 600000:
+            counts['outside'] += 1
+        elif replies[index][1]:
+            counts['position'] += 1
+        else:
+            counts['other'] += 1
+    return counts
+
+
+def summarize(lines, replies=None):
     # Match each reference across all arms. Attribute overlapping windows to
     # the closest predicted arrival, with the earlier call as a tie breaker.
     observations = defaultdict(dict)
@@ -120,13 +148,16 @@ def summarize(lines):
         raise ValueError('No references')
     groups = defaultdict(list)
     misses = Counter()
-    for (_, badge, _), candidates in observations.items():
+    station_times = set()
+    for (_, badge, utc), candidates in observations.items():
         key = min(candidates)
         _, leg, call, offset, near = key
         arms = candidates[key]
         if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
         receiver = 'badge' if badge else 'phone'
+        if near and not badge:
+            station_times.add(utc)
         absent = [labels[i] for i, (_, _, outcome) in arms.items() if outcome is None]
         if absent:
             misses[receiver, 'any'] += 1
@@ -141,6 +172,10 @@ def summarize(lines):
         if labels == ARMS:
             groups[receiver, scope, phase].append(((leg, call), arms))
     print('Trials:', dict(counts), 'Missing:', dict(misses))
+    if replies is not None:
+        counts = overlap(replies, station_times)
+        print('Phone station times:', len(station_times), 'Recorded reply in the preceding 600s:',
+              *(f'{name}={counts[name]}' for name in ('position', 'other', 'outside')))
     if scenario:
         print('Replays of the same observations:', scenario+1)
     if costs:
@@ -180,6 +215,8 @@ if __name__ == '__main__':
     make.set_defaults(run=extract)
     report = cmd.add_parser('report')
     report.add_argument('files', nargs='+', type=argparse.FileType('r'))
-    report.set_defaults(run=lambda args: summarize(scenarios(args.files)))
+    report.add_argument('--replies', type=Path, help='Compare station times to actual replies in a .ride file')
+    report.set_defaults(run=lambda args: summarize(scenarios(args.files),
+                        recorded_replies(slots(args.replies.read_bytes())) if args.replies else None))
     args = parser.parse_args()
     args.run(args)

@@ -3,8 +3,9 @@ import gzip
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
 import json
+from types import SimpleNamespace
 import unittest
-from assist_timing import ARMS, observations, summarize
+from assist_timing import ARMS, observations, recorded_replies, scenarios, summarize
 
 
 def trace(*rows):
@@ -48,6 +49,22 @@ class Timing(unittest.TestCase):
         self.assertIn('badge complete all targets 1 legs 1', text)
         self.assertIn('phone complete 600s+ targets 1 legs 1', text)
         self.assertNotIn('approach', text)
+
+    def test_recorded_cooldown_starts_at_delivery_and_counts_each_time_once(self):
+        def event(flags, sec):
+            return SimpleNamespace(kind=19, utc=sec, measured_chain_or_unused_m=123, age_ms=2000, flags=flags)
+
+        replies = recorded_replies([event(10, 1000), event(3, 1100), event(1, 1500), event(2, 1700)])
+        self.assertEqual(replies, [(1002123, True), (1702123, False)])
+        rows = [f'Budget 0 0 {i} 0 {utc} 0 1 1 60000 0 20 0.4'
+                for utc in (1002122, 1002123, 1602122, 1602123, 1702124) for i in range(3)]
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize(scenarios([rows, rows]), replies)
+        text = output.getvalue()
+        self.assertIn('Phone station times: 5', text)
+        self.assertIn('position=2 other=1 outside=2', text)
+        self.assertIn('phone complete all targets 10 legs 1', text)
 
     def test_failure_is_separate_from_a_missed_search(self):
         output = StringIO()
