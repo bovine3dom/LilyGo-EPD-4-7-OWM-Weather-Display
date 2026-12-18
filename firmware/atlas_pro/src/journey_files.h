@@ -81,6 +81,30 @@ public:
         std::sort(ids.get(),ids.get()+count);
         return load(drive,ids.get()[count-rank-1],h);
     }
+    // A cached window for an older RTJ1 is optional. Bind it to the whole
+    // original header. Never rewrite a published archive to add metadata.
+    struct Cache {
+        uint32_t header;Window window;uint32_t crc;
+        uint32_t check()const{return ridebook::record_crc(reinterpret_cast<const uint8_t*>(this),offsetof(Cache,crc));}
+    };
+    static void cachePath(char (&name)[64],const char* drive,unsigned seq){
+        snprintf(name,sizeof(name),"%s/RAILTRIP/%08lX.BND",drive,(unsigned long)seq);
+    }
+    static bool cached(const char* drive,const Header& h,Window& w){
+        char name[64];cachePath(name,drive,h.sequence);Cache c{};
+        if(!opened(name,FA_READ,[&](FIL& f){return f_size(&f)==sizeof(c) && read(f,&c,sizeof(c));}) ||
+           c.header!=h.crc || c.check()!=c.crc || !c.window.valid())return false;
+        w=c.window;return true;
+    }
+    static bool cache(const char* drive,const Header& h,const Window& w){
+        if(!w.valid())return false;
+        char name[64];cachePath(name,drive,h.sequence);
+        Cache c{h.crc,w,0};c.crc=c.check();
+        if(!opened(name,FA_WRITE|FA_CREATE_NEW,[&](FIL& f){
+            UINT n=0;return f_write(&f,&c,sizeof(c),&n)==FR_OK && n==sizeof(c);
+        }))return false;
+        Window check;return cached(drive,h,check);
+    }
     static bool frame(const char* drive,const Header& h,unsigned i,Snapshot& s){
         if(i>=h.frames)return false;
         Ref ref{};char name[64];path(name,drive,h.sequence);

@@ -54,6 +54,44 @@ static void chronology(){
     r.kind=2;r.flags=4;r.ms=32000;assert(read.read(r,e) && clock.due(e) && clock.skip);
     r.kind=4;r.flags=1;r.ms=38000;assert(read.read(r,e) && clock.due(e) && !clock.skip && e.choice.run==65432);
 }
+static Window example(){
+    return {{"Nice-Ville",4370400,726000,1800000000,UINT32_MAX-999,Station::Timetable},
+            {"Shanklin",5063000,-118000,1800000005,4000,Station::Measured}};
+}
+static void endpoints(){
+    Edges edges;
+    FlightRow r;r.kind=1;r.ms=1000;r.utc=24500;edges.add(r);
+    r.kind=24;r.station=12;r.date=3;r.line=1;r.flags=5;r.ms=100000;edges.add(r);
+    assert(!edges.last.known() && edges.end==1000);
+    r.kind=2;r.ms=2000;r.line=-3;r.flags=2;edges.add(r);assert(edges.origin().run==12);
+    r.kind=4;r.flags=1;r.station=14;edges.add(r);r.station=15;edges.add(r);
+    assert(edges.origin().pinned && edges.origin().run==15);
+    r.ms=3000;r.utc=24502;r.flags=64;edges.add(r);
+    r.kind=2;r.flags=2;r.station=16;edges.add(r);assert(edges.last.run==15);
+    r.kind=4;r.flags=96;edges.add(r);r.flags=32;edges.add(r);
+    r.ms=5000;r.utc+=2;r.flags=17;r.station=0;r.line=-4;r.delay=600;edges.add(r);
+    assert(edges.origin().run==15 && edges.origin().until==24502 && edges.last.run==0 && edges.last.known());
+    assert(edges.last.lag==600 && edges.last.table==1 && edges.last.at(24502)==3000);
+    r.ms=1000;r.utc-=4;r.kind=1;edges.add(r);assert(edges.last.until==24504); // delayed cache
+    auto w=example();assert(w.valid());
+    for(unsigned rate=0;rate<5;++rate){
+        Timeline c;c.window(w);c.start(0,w.from.tick-1000);c.rate=rate;
+        Input e{};e.kind=Input::Radio;e.utc=w.from.utc-1;e.when=w.from.tick-1000;
+        assert(c.due(e) && c.priming);
+        e.utc+=3;e.when+=3000;
+        assert(!c.due(e) && !c.priming && c.tick==w.from.tick && c.utc()==w.from.utc);
+        c.advance(1,false);assert(!c.due(e));
+        c.advance(2001,false);assert(c.due(e));
+        e.when=w.to.tick;e.utc=w.to.utc;c.advance(5001,false);assert(c.due(e));
+        e.when+=7200000;e.utc+=7200;e.kind=Input::Wake;e.age=7200000;
+        assert(!c.due(e) && c.finished && c.tick==w.to.tick && c.utc()==w.to.utc);
+    }
+    Timeline c;c.window(w);c.start(0,w.from.tick);Input e{};e.kind=Input::Radio;e.when=w.from.tick;e.utc=w.from.utc;
+    assert(c.due(e));e.when=w.to.tick+1000;e.utc+=6;
+    assert(!c.due(e) && !c.priming);c.skip=Timeline::NextTrain;
+    assert(!c.due(e) && c.finished && !c.skip && c.utc()==w.to.utc);
+    w.from.name[39]='?';assert(!w.valid());
+}
 static void imported(const char* root){
     fs::current_path(root);Header h;Snapshot s;unsigned count;
     assert(Files::get(".",0,h,count) && count && h.frames);
@@ -98,7 +136,7 @@ int main(int argc,char** argv){
         imported(".");return 0;
     }
     if(argc==2){imported(argv[1]);return 0;}
-    chronology();
+    chronology();endpoints();
     auto old=fs::current_path();char temp[]="/tmp/ride-XXXXXX";assert(mkdtemp(temp));fs::current_path(temp);
     fs::create_directories("FIELDLOG/00000007");Header h;unsigned count;
     assert(Files::get(".",0,h,count) && !count);
@@ -107,17 +145,27 @@ int main(int argc,char** argv){
     Tape tape;assert(tape.open(track.sources) && tape.fill(".") && tape.ended()); // no inputs from forecasts
     Reader reader;uint32_t at=0;
     assert(reader.read(".",7,2,at,0,[](const FlightRow&,uint32_t off){return off<99*sizeof(FlightRow);}) && at==0);
+    Edges catalog;assert(reader.catalog(".",track.sources,catalog,[]{}));assert(!catalog.dated);
+    assert(tape.open(track.sources,example()));tape.clock.priming=false;tape.clock.rate=4;tape.restart();
+    assert(tape.clock.priming && tape.clock.rate==4 && tape.clock.lastTick==example().to.tick);
     MeasuredStops stops;stops.n=1;strcpy(stops.names[0],"Lausanne");stops.visits[0]={123,4000,34000,true,false};
     ridebook::RideMeter end;end.elapsed_ms=40000;
     auto save=[&](unsigned i){return Files::save(".",track,end,{0,1800000000+i,0,UINT32_MAX,0,"Train"},stops,i,h);};
     assert(save(1));track.reset();assert(!track.visible && !track.size());
     shortWrite=true;assert(!save(2));shortWrite=false;badRead=true;assert(!save(2));badRead=false;
     badRename=true;assert(!save(2));badRename=false;
-    for(unsigned i=2;i<=14;++i)assert(save(i));
-    assert(Files::get(".",0,h,count) && count==14 && !h.frames);
+    track.window=example();for(unsigned i=2;i<=14;++i)assert(save(i));
+    assert(Files::get(".",0,h,count) && count==14 && !h.frames && h.window.valid());
+    Window cached;assert(!Files::cached(".",h,cached));
+    shortWrite=true;assert(!Files::cache(".",h,h.window));shortWrite=false;
+    assert(!Files::cached(".",h,cached) && Files::get(".",0,h,count));
     // Deleting an exported file leaves a gap. All older rides still open.
     fs::remove("RAILTRIP/00000003.TRJ");
     assert(Files::get(".",12,h,count) && count==13 && h.sequence==1 && h.frames==300);
+    assert(!h.window.valid() && Files::cache(".",h,example()) && Files::cached(".",h,cached));
+    assert(cached.valid() && !strcmp(cached.to.name,"Shanklin"));
+    h.crc^=1;assert(!Files::cached(".",h,cached));h.crc^=1;
+    assert(!Files::cache(".",h,example())); // original cache and summary stay intact
     ridebook::SavedRide ride;memcpy(ride.bytes,h.summary,sizeof(ride.bytes));
     assert(!strcmp(h.names[0],"Lausanne") && ride.visit(0).observed_ms()==30000 && !ride.visit(0).departure_seen);
     Snapshot s;

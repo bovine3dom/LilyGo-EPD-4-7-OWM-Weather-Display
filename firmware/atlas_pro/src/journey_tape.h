@@ -30,23 +30,39 @@ public:
         };
         bool ok=run();return f_close(&f)==FR_OK && ok;
     }
+    template<class Yield> bool catalog(const char* drive,const Sources& sources,Edges& log,Yield yield){
+        if(!sources.valid())return false;
+        log={};
+        for(unsigned i=0;i<sources.count;++i){
+            auto s=sources.spans[i];uint32_t at=s.begin;
+            for(uint32_t file=s.first;;++file){
+                if(!read(drive,s.folder,file,at,file==s.last?s.end:0,[&](const FlightRow& r,uint32_t offset){
+                    if(!(offset%sizeof(buffer)))yield();
+                    log.add(r);return true;
+                }))return false;
+                if(file==s.last)break;
+            }
+        }
+        return true;
+    }
 };
 class Tape {
     static constexpr unsigned Capacity=128;
     Reader reader;
     Input queue[Capacity];Inputs decoder;
     Sources sources;
+    Window limits;
     unsigned next=0,end=0,span=0;
     uint32_t file=0,offset=0;
 public:
     Timeline clock;
     unsigned fixes=0,reports=0,actions=0,unresolved=0,skies=0,votes=0;
-    bool open(const Sources& s){
+    bool open(const Sources& s,const Window& w={}){
         if(!s.valid())return false;
-        sources=s;restart();return true;
+        sources=s;limits=w;restart();return true;
     }
     void restart(){
-        auto speed=clock.rate;clock={};clock.rate=speed;
+        auto speed=clock.rate;clock={};clock.rate=speed;clock.window(limits);
         decoder={};next=end=span=file=offset=0;fixes=reports=actions=unresolved=skies=votes=0;
     }
     bool empty()const{return next==end;}

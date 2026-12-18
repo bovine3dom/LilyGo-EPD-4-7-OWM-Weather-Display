@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "ride_flight.h"
+#include "journey_window.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -108,16 +108,27 @@ struct Timeline {
     enum Skip {None,NextTrain,NextFix} skip=None;
     unsigned rate=2;
     uint32_t tick=0,last=0,target=0,datedAt=0,stamp=0;
-    bool started=false,paused=false,finished=false,error=false;
+    uint32_t firstTick=0,lastTick=0;
+    bool started=false,paused=false,finished=false,error=false,trimmed=false,priming=false;
+    void window(const Window& w){
+        trimmed=priming=w.valid();firstTick=w.from.tick;lastTick=w.to.tick;
+    }
     uint32_t utc()const{return stamp?stamp+(tick-datedAt)/1000:0;}
     void start(uint32_t now,uint32_t first){tick=target=first;last=now;started=true;}
     void advance(uint32_t now,bool busy){
-        if(!busy && !paused && !finished && !error)target+=(now-last)*speeds[rate];
+        if(!busy && !paused && !finished && !error && !priming)target+=(now-last)*speeds[rate];
         last=now;
     }
     bool due(const Input& e){
         if(paused || finished || error)return false;
-        if(skip!=None){
+        // Run the same estimator through pre-departure history, behind
+        // the loading indicator. Stop exactly at the first public frame.
+        if(priming){
+            if(int32_t(e.when-firstTick)>0){
+                priming=false;tick=target=firstTick;return false;
+            }
+            target=e.when;
+        }else if(skip!=None){
             target=e.when;
             if((skip==NextTrain && e.kind==Input::Rider && (e.flags&1)) ||
                (skip==NextFix && e.kind==Input::Fix))skip=None;
@@ -126,6 +137,11 @@ struct Timeline {
         // that recorded absence, preserving the age of all prior evidence.
         if(e.kind==Input::Wake && e.age<INT32_MAX && int32_t(target-(e.when-e.age))>=0 && int32_t(e.when-target)>0)
             target=e.when;
+        // The next input can be an hour after arrival. A seek or a sleep
+        // jump must stop at the bound without reading that input into fusion.
+        if(trimmed && int32_t(e.when-lastTick)>0 && int32_t(target-lastTick)>=0){
+            tick=target=lastTick;finished=true;skip=None;return false;
+        }
         if(int32_t(target-e.when)<0){tick=target;return false;}
         tick=e.when;
         if(e.utc && e.kind!=Input::Directions && (e.kind!=Input::Fix || !stamp || !e.flags)){

@@ -165,11 +165,19 @@ A successful save closes the open stop as partial. It saves the summary and clea
 ### Saved rides on the Europe badge
 
 Open **Saved rides**. Tap the footer or S3 to advance through stops and then rides.
-New journeys appear first. The eight flash slots hold older summaries and emergency records.
+New journeys appear first. The station pair gives the boarding and arrival points of the ride.
+Each row uses the local date and time at that station. `Z` identifies UTC. `~` identifies a timetable estimate.
+The duration beside the ride number uses elapsed time across time zones.
+The statistics under **Full log** cover the original recording, including time before and after the train ride.
+The eight flash slots hold older summaries and emergency records.
 Serial `j` and the [local exporter](../tools/ridebook/export_rides.py) read the flash slots.
 
 Each save creates a file in `RAILTRIP`. The badge verifies a temporary file before it publishes the `.TRJ` file.
 The 4096-byte header contains the summary, measured stop names, connection time, recorder file boundaries and a checksum.
+New headers also store the two station names, coordinates, times and playback limits when available.
+For an older ride, the badge can read the original events and look up the passenger calls on the card.
+This first lookup can take several seconds. The badge saves the result in a small `.BND` file beside the `.TRJ` file.
+The badge checks the recording header and the cache checksum before each use.
 Each 16-byte entry gives the recorder folder, file, byte offset and checksum of a forecast.
 Keep **both** `RAILTRIP` and `FIELDLOG` together when you copy a card. Treat these folders as private location data.
 
@@ -182,6 +190,11 @@ Keep **both** `RAILTRIP` and `FIELDLOG` together when you copy a card. Treat the
    The badge processes the intervening observations. Card access and calculations can limit the speed.
 5. Tap **Pause** to inspect one instant across all screens. **Map** returns to the map. **Play** continues the ride.
 6. Tap **Stop** to return to the live receiver. At the end, use **Restart** to repeat the ride.
+
+Playback starts at the first station and stops at the last station when the badge can identify both ends.
+The badge processes earlier observations while the loading indicator turns. The trip clock starts at the first visible frame.
+A selection enters the estimator at the original tap time. **Next train** and **Next fix** stop at the same end point.
+The player keeps walks, transfers and sleep gaps between the two stations. It uses the full recording if the limits are unknown.
 
 The controls show UTC. Map clocks use the time zone at the replay position.
 The badge keeps the live trip in RAM and pauses live sampling during replay.

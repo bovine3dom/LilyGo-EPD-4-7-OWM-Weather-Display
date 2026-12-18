@@ -100,7 +100,22 @@ void pump(uint32_t real){
         }
         auto& e=t.peek();auto skip=c.skip;
         if(!c.started)c.start(real,e.when);
-        if(!c.due(e))return;
+        bool lead=c.priming;
+        if(!c.due(e)){
+            if(lead && !c.priming){
+                // The card filter keeps all earlier evidence. The separate
+                // replay meter starts counting at the boarding platform.
+                rideEpochs.finish(recordRide);rideEpochs={};
+                new(&trip) ridebook::RideSession;
+                new(&trip.meter) ridebook::RideMeter(c.tick);
+                trip.lastAt=c.tick;trip.started=true;trip.startUtc=c.utc();
+                new(&cardRide->stops) badge::MeasuredStops;
+                cardRide->connection.completed=0;
+                if(cardRide->connection.active)cardRide->connection.boundary=c.tick;
+                c.last=millis();redraw=true;status();
+            }else if(c.finished){rideEpochs.finish(recordRide);redraw=true;status();}
+            return;
+        }
         if(skip!=c.skip)redraw=true;
         t.consume();
         if(c.stamp)gpsClock.known=true;
@@ -121,7 +136,9 @@ void pump(uint32_t real){
         case Input::Wake:
             if(e.age<INT32_MAX){
                 rideEpochs.finish(recordRide);rideEpochs={};cardRide->gap();
-                trip.pause(e.when-e.age);trip.wake(e.when,e.age);
+                auto age=e.age;
+                if(c.trimmed && !c.priming)age=std::min(age,e.when-c.firstTick);
+                trip.pause(e.when-age);trip.wake(e.when,age);
             }
             return;
         case Input::Directions:directions(e);return;

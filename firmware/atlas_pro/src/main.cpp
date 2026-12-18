@@ -66,6 +66,7 @@
 #include "card_calls.h"
 #include "journey_tape.h"
 #include "journey_choice.h"
+#include "journey_stations.h"
 #include "journey_playback.h"
 #include "card_network.h"
 #include "trial_map.h"
@@ -784,7 +785,7 @@ void startSaved(uint32_t now){
     if(!sdOnly || replay.active() || view!=View::History || !saved::playable())return;
     auto mem=ps_malloc(sizeof(badge::history::Tape));if(!mem)return;
     badge::MapBuf<badge::history::Tape> t(new(mem) badge::history::Tape);
-    if(!t->open(saved::browser->h.sources))return;
+    if(!t->open(saved::browser->h.sources,saved::browser->window))return;
     ui.load(true);toggleReplay(now);if(!replay.active())return;
     saved::tape=std::move(t);
     Serial.println("GPS source=saved inputs");
@@ -1522,6 +1523,9 @@ void present(uint32_t now,bool settle){
 }
 void show(uint32_t now){
     const auto modelNow=rideNow(now);
+    // Leave the spinner on the previous screen during the silent lead-in.
+    if(saved::tape && saved::tape->clock.priming && badge::mapView(view) &&
+       !saved::tape->clock.error && !saved::tape->clock.finished)return;
     if(splash || view==View::Sources){
         if(!cardVisible){
             ui.load(false);

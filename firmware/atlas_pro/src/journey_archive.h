@@ -41,18 +41,20 @@ class Index {
     uint32_t count=0;
 public:
     Sources sources;
+    Edges edges;
+    Window window;
     uint32_t visible=0,missed=0,startUtc=0,startTick=0;
     Index()=default;Index(const Index&)=delete;Index& operator=(const Index&)=delete;
     ~Index(){reset();}
     void reset(){
         while(first){auto p=first;first=p->next;free(p);}
-        sources={};last=nullptr;count=visible=missed=startUtc=startTick=0;
+        sources={};edges={};window={};last=nullptr;count=visible=missed=startUtc=startTick=0;
     }
     unsigned size()const{return count;}
     void batch(uint32_t folder,uint32_t file,uint32_t offset,const FlightRow* rows,unsigned n){
         sources.add(folder,file,offset,n);
         for(unsigned i=0;i<n;++i){
-            auto& r=rows[i];if(r.kind!=FlightRow::Forecast)continue;
+            auto& r=rows[i];edges.add(r);if(r.kind!=FlightRow::Forecast)continue;
             if(!visible && !(r.flags&4))continue;
             if(count%Slots==0){
                 auto mem=ps_malloc(sizeof(Block));if(!mem){++missed;continue;}
@@ -83,7 +85,9 @@ struct Header {
     char names[MeasuredStops::Slots][40]{};
     uint8_t align=0;
     Sources sources;
-    uint8_t reserved[Bytes-29-sizeof(summary)-sizeof(names)-sizeof(sources)]{};
+    Window window; // former reserved bytes; zero means use the original recording
+    uint32_t noService=0; // skip a full card scan when the recorder found no key
+    uint8_t reserved[Bytes-33-sizeof(summary)-sizeof(names)-sizeof(sources)-sizeof(window)]{};
     uint32_t crc=0;
     uint32_t check()const{return ridebook::record_crc(reinterpret_cast<const uint8_t*>(this),Bytes-4);}
     bool build(ridebook::Identity id,const ridebook::RideMeter& end,const MeasuredStops& stops,const Index& index,uint32_t nonce){
@@ -91,11 +95,13 @@ struct Header {
         sequence=id.sequence;token=nonce;frames=index.size();visible=index.visible;missed=index.missed;sources=index.sources;
         auto n=ridebook::encode_record(summary,sizeof(summary),end,id,stops.visits,stops.n,stops.excess);
         if(!n)return false;
+        window=index.window.valid()?index.window:stops.measured;noService=!index.edges.last.known();
         memcpy(names,stops.names,stops.n*sizeof(names[0]));crc=check();return true;
     }
     bool fromFlash(unsigned seq,uint32_t nonce,const uint8_t* bytes,unsigned n,const Index& index){
         if(!ridebook::valid_record(bytes,n) || !index.sources.valid())return false;
         sequence=seq;token=nonce;frames=index.size();visible=index.visible;missed=index.missed;sources=index.sources;
+        window=index.window;noService=!index.edges.last.known();
         memcpy(summary,bytes,n);memcpy(summary+8,&sequence,4);
         auto sum=ridebook::record_crc(summary,n-4);memcpy(summary+n-4,&sum,4);
         for(unsigned i=0;i<summary[6];++i)snprintf(names[i],sizeof(names[i]),"Stop %u",i+1);
@@ -110,6 +116,7 @@ struct Header {
 };
 static_assert(sizeof(Header)==Header::Bytes && offsetof(Header,crc)==Header::Bytes-4);
 static_assert(offsetof(Header,sources)==2664 && offsetof(Sources,spans)==12 && sizeof(Span)==20);
+static_assert(offsetof(Header,window)==3876);
 struct Snapshot {
     static constexpr unsigned Max=48;
     FlightRow h,points[Max];

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "touch_ui.h"
+#include "journey_window.h"
+#include "world_zones.h"
 #include "../../../tools/ridebook/ride_session.hpp"
 #include "../../../tools/ridebook/journal.hpp"
 #include "../../../tools/ridebook/picker_ends.hpp"
@@ -145,6 +147,7 @@ struct MeasuredStops {
     char names[Slots][40]{};
     unsigned n=0,excess=0;
     bool transferred=false;
+    history::Window measured;
 };
 template<class C> void drawConfirm(C& c,const ridebook::RideSession& trip,const ridebook::Timetable& tt,uint32_t now,
                                    const char* cardTrain=nullptr,const MeasuredStops* stops=nullptr){
@@ -170,12 +173,12 @@ inline void durationText(char (&b)[18],uint64_t ms){
     else if(s>=60)std::snprintf(b,sizeof(b),"%um %02us",unsigned(s/60),unsigned(s%60));
     else std::snprintf(b,sizeof(b),"%u s",unsigned(s));
 }
-template<class C> void metrics(C& c,uint64_t elapsed,uint64_t moving,uint64_t missing,const int (&q)[3],uint64_t between=0){
+template<class C> void metrics(C& c,uint64_t elapsed,uint64_t moving,uint64_t missing,const int (&q)[3],uint64_t between=0,bool fullLog=false){
     if(between){
         char d[18];durationText(d,between);c.text(32,354,16,"Between trains");c.text(200,354,16,d);
         missing-=std::min(between,missing);
     }
-    c.box(32,264,476,1);const char* times[]={"Trip time","Moving","GPS gap"};uint64_t values[]={elapsed,moving,missing};
+    c.box(32,264,476,1);const char* times[]={fullLog?"Full log":"Trip time","Moving","GPS gap"};uint64_t values[]={elapsed,moving,missing};
     constexpr int col[]={32,200,368};
     for(int i=0;i<3;++i){char d[18];durationText(d,values[i]);c.text(col[i],291,16,times[i]);c.text(col[i],322,24,d,col[i]+140);}
     c.box(32,382,476,1);c.text(32,408,16,"MOVING SPEED   km/h");
@@ -266,7 +269,28 @@ template<class C> void drawTrip(C& c,const ridebook::RideSession& trip,const rid
                        notice==Notice::Empty?"New trip ready.":connecting?"Train matching paused.":trip.inGap?"GPS gap. Waiting for a fix.":"Tap BOOT for sleep.";
     foot(c,n>ridebook::VisitRows?"Tap S3: menu   Hold S3: more stops":"Tap S3: main menu",status);
 }
-template<class C> void drawSaved(C& c,const ridebook::SavedRide& ride,const ridebook::Timetable& tt,const char (*names)[40]=nullptr,bool playable=false,uint32_t betweenSeconds=0){
+template<class C> void savedStations(C& c,const history::Window& w,const WorldZones* zones){
+    char span[18];durationText(span,uint64_t(w.to.utc-w.from.utc)*1000);
+    c.text(508-8*int(strlen(span)),121,16,span);
+    c.box(40,179,3,39);
+    for(int i=0;i<2;++i){
+        auto& s=i?w.to:w.from;int y=173+51*i;
+        if(i)c.box(35,y-6,13,13);else outline(c,{35,y-6,13,13});
+        int zone=zones && (s.lat || s.lon)?zones->locate(s.lat*.00001,s.lon*.00001):-1;
+        int shift=zones?zones->offset(zone,s.utc):WorldZones::Unknown;
+        bool local=shift!=WorldZones::Unknown;
+        time_t when=int64_t(s.utc)+(local?shift*60:0);tm date{};char text[32]{};
+        if(gmtime_r(&when,&date)){
+            auto at=text;if(s.source==history::Station::Timetable)*at++='~';
+            std::strftime(at,sizeof(text)-1,local?"%d %b %H:%M":"%d %b %H:%MZ",&date);
+        }
+        int x=508-8*int(strlen(text)),limit=x-12;
+        int height=int(strlen(s.name))*12<=limit-60?24:16;
+        c.text(60,y-height/2,height,s.name,limit);c.text(x,y-8,16,text);
+    }
+}
+template<class C> void drawSaved(C& c,const ridebook::SavedRide& ride,const ridebook::Timetable& tt,const char (*names)[40]=nullptr,bool playable=false,uint32_t betweenSeconds=0,
+                                const history::Window* window=nullptr,const WorldZones* zones=nullptr){
     header(c,"Saved rides");
     if(playable){outline(c,Find);c.text(332,50,24,"Replay",426);}
     if(!ride.ok || !ride.count){
@@ -275,15 +299,20 @@ template<class C> void drawSaved(C& c,const ridebook::SavedRide& ride,const ride
         foot(c,"Hold S3: main menu","");return;
     }
     auto p=ride.bytes;char label[32],line[62];ride.label(label);
-    std::snprintf(line,sizeof(line),"RIDE %u OF %u",ride.rank,ride.count);c.text(32,134,16,line);
-    c.text(32,164,std::strlen(label)>29?24:32,*label?label:"Train unidentified");
-    uint64_t utc=ridebook::u64(p+12);time_t t=time_t(utc);tm start{};
-    if(utc && uint64_t(t)==utc && gmtime_r(&t,&start))std::strftime(line,sizeof(line),"Started %d %b %Y at %H:%M UTC",&start);
-    else std::snprintf(line,sizeof(line),"Start time unavailable");
-    c.text(32,215,16,line);uint64_t elapsed=ridebook::u32(p+36),observed=ridebook::u32(p+40);
+    bool route=window && window->valid();
+    std::snprintf(line,sizeof(line),"RIDE %u OF %u",ride.rank,ride.count);c.text(32,route?121:134,16,line);
+    if(route)savedStations(c,*window,zones);
+    else{
+        c.text(32,164,std::strlen(label)>29?24:32,*label?label:"Train unidentified");
+        uint64_t utc=ridebook::u64(p+12);time_t t=time_t(utc);tm start{};
+        if(utc && uint64_t(t)==utc && gmtime_r(&t,&start))std::strftime(line,sizeof(line),"Started %d %b %Y at %H:%M UTC",&start);
+        else std::snprintf(line,sizeof(line),"Start time unavailable");
+        c.text(32,215,16,line);
+    }
+    uint64_t elapsed=ridebook::u32(p+36),observed=ridebook::u32(p+40);
     int q[3];for(int i=0;i<3;++i){auto v=ridebook::u16(p+52+2*i);q[i]=v==UINT16_MAX?-1:int(v);}
-    metrics(c,elapsed*1000,uint64_t(ridebook::u32(p+44))*1000,(elapsed-std::min(elapsed,observed))*1000,q,uint64_t(betweenSeconds)*1000);
+    metrics(c,elapsed*1000,uint64_t(ridebook::u32(p+44))*1000,(elapsed-std::min(elapsed,observed))*1000,q,uint64_t(betweenSeconds)*1000,route);
     dwellList(c,tt,ride.visits(),ride.sheet,[&](unsigned i){return ride.visit(i);},"No measured station stops.",ridebook::u16(p+58),nullptr,names);
-    foot(c,"Tap S3: next    Hold S3: menu","Newest rides and stops appear first.");
+    foot(c,"Tap S3: next    Hold S3: menu",route?"~ Estimated time    Statistics for the full log.":"Newest rides and stops appear first.");
 }
 }

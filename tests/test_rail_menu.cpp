@@ -457,6 +457,14 @@ static void journal(const Timetable& tt,RideSession ride,Checked& c,const std::s
     readHistory(store,0,page);assert(page.ok && page.count==1 && page.visits()==3 && u32(page.bytes+8)==1);
     assert(page.visit(0).observed_ms()==55000 && page.visit(2).observed_ms()==47000);
     drawSaved(c,page,tt);c.save(folder,"saved-ride");
+    history::Window window{{"Nice-Ville",4370400,726000,1797444000,2000,history::Station::Timetable},
+                           {"Shanklin",5063000,-118000,1797532260,88262000,history::Station::Measured}};
+    drawSaved(c,page,tt,nullptr,true,0,&window);
+    assert(c.says("Nice-Ville") && c.says("Shanklin") && c.says("24h 31m") && c.says("Full log"));
+    c.save(folder,"saved-stations");
+    std::memset(window.from.name,'A',39);std::memset(window.to.name,'Z',39);
+    WorldZones empty;drawSaved(c,page,tt,nullptr,true,400,&window,&empty);
+    assert(c.says(window.from.name) && c.says(window.to.name));
     RideMeter six;
     for(unsigned i=0;i<6;++i){uint32_t t=i*15000;six.fix(t,30,0);
         for(unsigned j=1;j<=9;++j)six.fix(t+j*1000,0,8503202);

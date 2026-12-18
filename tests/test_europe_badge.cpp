@@ -8,6 +8,7 @@
 #include "../firmware/atlas_pro/src/card_calls.h"
 #include "../firmware/atlas_pro/src/journey_playback.h"
 #include "../firmware/atlas_pro/src/journey_choice.h"
+#include "../firmware/atlas_pro/src/journey_stations.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
 #include "../firmware/atlas_pro/src/phone_fusion.h"
 #include "../firmware/atlas_pro/src/phone_assist.h"
@@ -466,6 +467,27 @@ static void keyboard(){
     a.choice.table=chosenRun.source;a.choice.sequence=chosenRun.match.at.seq;
     one(a);assert(j.passage.ready() && j.passage.active().trip.hint.delay.hi==150);
     a.choice.edition^=1;one(a,false);
+    // Resolve only passenger calls. Check the boarding call and an early
+    // change of trains on an intermediate platform, including a passing row.
+    history::Leg leg;leg.utc=340;leg.until=540;
+    history::Bookends::Calls bounds;
+    bounds.visit(0,100,120,leg);bounds.visit(2,300,330,leg);
+    bounds.visit(3,515,550,leg);bounds.visit(4,700,745,leg);
+    assert(bounds.board==2 && bounds.boardTime==330 && bounds.alight==3 && bounds.alightTime==515);
+    leg.sequence=0;bounds={};bounds.visit(0,100,120,leg);bounds.visit(2,300,330,leg);
+    assert(bounds.board==0 && bounds.alight==2);
+    history::Edges picked;FlightRow pin;pin.kind=4;pin.flags=1;pin.ms=600000;pin.utc=a.utc;
+    pin.station=a.choice.run;pin.date=a.choice.day;pin.line=-3-a.choice.table;pin.tod=a.choice.sequence;
+    pin.course=int16_t(edition>>16);pin.spread=edition;picked.add(pin);
+    auto later=pin;later.kind=2;later.utc=chosenRun.to.utc+7200;later.ms+=1000*(later.utc-pin.utc);picked.add(later);
+    auto resolve=[&](const history::Edges& input,uint32_t id){
+        files.beginFrame();assert(lookup.begin(files.rideFiles()));
+        auto win=history::Bookends::resolve(input,lookup,id);files.finish(relief);return win;
+    };
+    assert(!resolve(picked,edition^1).valid());
+    auto clip=resolve(picked,edition);assert(clip.valid());
+    assert(!strcmp(clip.from.name,chosenRun.from.name) && !strcmp(clip.to.name,chosenRun.to.name));
+    assert(clip.from.utc==chosenRun.from.utc && clip.to.utc==chosenRun.to.utc && clip.to.tick<later.ms);
     // Optionally check service selections from a private archive on the same edition.
     if(auto path=std::getenv("LILY_TEST_PICKS")){
         std::ifstream in(path);assert(in);
@@ -478,6 +500,32 @@ static void keyboard(){
             printf("Recorded selection: %s (%u calls)\n",j.choice.label,j.choice.run.count);
         }
         assert(count);
+    }
+    if(auto path=std::getenv("LILY_TEST_EDGES")){
+        history::Edges log;std::ifstream input(path,std::ios::binary);assert(input);
+        FlightRow row;while(input.read((char*)&row,sizeof(row)))log.add(row);
+        auto w=resolve(log,edition);assert(w.valid());
+        assert(w.from.tick!=log.begin && w.to.tick!=log.end);
+        printf("Station replay: %s %u @ %u to %s %u @ %u (%u s)\n",w.from.name,w.from.utc,w.from.tick,
+               w.to.name,w.to.utc,w.to.tick,w.to.utc-w.from.utc);
+        history::Timeline clock;clock.window(w);history::Inputs decode;history::Input e;
+        input.clear();input.seekg(0);unsigned primed=0,played=0,choices=0;
+        while(input.read((char*)&row,sizeof(row)) && !clock.finished){
+            if(!decode.read(row,e))continue;
+            if(!clock.started)clock.start(0,e.when);
+            while(!clock.due(e) && !clock.finished){
+                assert(clock.tick==w.from.tick && !clock.priming);
+                printf("Visible start %u UTC after %u earlier events\n",clock.utc(),primed);
+                clock.skip=history::Timeline::NextTrain;
+            }
+            if(clock.finished)break;
+            if(clock.priming){++primed;continue;}
+            assert(e.when-w.from.tick<=w.to.tick-w.from.tick);++played;
+            if(e.kind==history::Input::Rider && (e.flags&1))++choices;
+            clock.skip=history::Timeline::NextTrain;
+        }
+        assert(primed && played && choices && clock.finished && clock.tick==w.to.tick);
+        printf("Visible end %u UTC after %u events, %u train selections\n",clock.utc(),played,choices);
     }
     cardRide.reset();hasFix=true;sdOnly=cardPicker=false;
     puts("Touch: Paris to London before a first fix, no card reads while typing or projecting");

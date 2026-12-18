@@ -87,9 +87,18 @@ class CardJourney {
         if(!ride.size())return;
         auto& event=ride.observations()[ride.size()-1];bool departure=event.event==sd::Event::Departure;
         if(changed && !departure){
+            auto name=*station.name?station.name:page.n?choice.here.name:"Station stop";
+            // Keep the endpoints even after the visible dwell list fills.
+            // The observation time can precede confirmation by several fixes.
+            if(kept && (*station.name || (page.n && (manual || page.total==1)))){
+                auto& at=recent[(first+kept-1)%Slots];auto& to=stops.measured.to;
+                std::snprintf(to.name,sizeof(to.name),"%.39s",name);
+                to.lat=event.lat;to.lon=event.lon;to.utc=event.utc;
+                to.tick=at.ms-uint32_t(at.utc-event.utc)*1000u;to.source=history::Station::Measured;
+                if(!stops.measured.from.valid())stops.measured.from=to;
+            }
             if(stops.n==stops.Slots){++stops.excess;return;}
             unsigned at=stops.n++;
-            auto name=*station.name?station.name:page.n?choice.here.name:"Station stop";
             std::snprintf(stops.names[at],sizeof(stops.names[at]),"%.39s",name);
             stops.visits[at]={0,0,0,event.event==sd::Event::Arrival,false};
             observed[at]={};
@@ -205,7 +214,7 @@ private:
     }
 public:
     void reset(){
-        connection={};edition[0]=0;first=kept=stops.n=stops.excess=0;stops.transferred=false;
+        connection={};edition[0]=0;first=kept=stops.n=stops.excess=0;stops.transferred=false;stops.measured={};
         stretch=beforeStretch=0;ride.reset();clearService();
     }
     void bind(const char* id){

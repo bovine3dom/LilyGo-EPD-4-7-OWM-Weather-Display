@@ -34,12 +34,26 @@ const char* flag(){
 void verified(uint32_t folder,uint32_t file,uint32_t offset,const badge::FlightRow* rows,unsigned n){
     index.batch(folder,file,offset,rows,n);
 }
+// Use a separate lookup and close the SPI reader before mounting the log
+// volume. The active journey's candidate list and route stay untouched.
+Window resolve(const Edges& log,Window measured={}){
+    if(!log.last.known())return measured;
+    auto mem=ps_malloc(sizeof(eur::RideLookup));if(!mem)return measured;
+    badge::MapBuf<eur::RideLookup> search(new(mem) eur::RideLookup);
+    sdTerrain.beginFrame();
+    if(sdTerrain.open(relief) && sdTerrain.timetableId() && search->begin(sdTerrain.rideFiles())){
+        auto id=ridebook::record_crc((const uint8_t*)sdTerrain.timetableId(),64);
+        measured=Bookends::resolve(log,*search,id,measured);
+    }
+    sdTerrain.finish(relief);return measured;
+}
 bool save(const ridebook::RideMeter& end,ridebook::Identity id){
     auto mem=ps_malloc(sizeof(Header));if(!mem || !cardRide){free(mem);return false;}
     badge::MapBuf<Header> h(new(mem) Header);
     const uint32_t at=trip.lastAt+uint32_t(end.elapsed_ms-trip.meter.elapsed_ms);
     index.sources.betweenSeconds=cardRide->connection.elapsed(at)/1000;
     if(!id.start_utc)id.start_utc=index.startUtc;
+    index.window=resolve(index.edges,cardRide->stops.measured);
     bool ok=rideCard.volume(Files::space(index),[&](const char* drive){
         return Files::save(drive,index,end,id,cardRide->stops,esp_random(),*h);
     });
@@ -55,14 +69,17 @@ void import(unsigned slot,unsigned split,uint32_t folder,uint32_t crc){
     bool ok=false;
     if(n>0){
         a->length=n;
-        if(rideCard.volume(0,[&](const char* drive){return a->scan(drive,folder,split,crc,[]{delay(1);});}))
+        if(rideCard.volume(0,[&](const char* drive){return a->scan(drive,folder,split,crc,[]{delay(1);});})){
+            a->index.window=resolve(a->index.edges);
             ok=rideCard.volume(Files::space(a->index),[&](const char* drive){return a->save(drive,crc);});
+        }
     }
     Serial.printf("IMPORT verified=%u seq=%u frames=%u slot=%u result=%s\n",ok,unsigned(a->h.sequence),a->index.size(),slot,rideCard.reason);
     a->~Import();free(a);
 }
 struct Browser {
     Header h;
+    Window window;
     ridebook::SavedRide ride;
     unsigned shown=UINT32_MAX;
     bool card=false;
@@ -76,9 +93,29 @@ struct Browser {
         unsigned rank=page && ride.ok && ride.rank<ride.count?ride.rank:0;
         badge::Store old(false);ridebook::readHistory(old,0,ride,true);
         unsigned legacy=ride.count,entries=0;
-        bool mounted=rideCard.volume(0,[&](const char* drive){return Files::get(drive,rank,h,entries);});
+        window={};Edges log;bool rebuild=false;
+        bool mounted=rideCard.volume(0,[&](const char* drive){
+            if(!Files::get(drive,rank,h,entries))return false;
+            if(rank<entries){
+                window=h.window;
+                if(!window.valid() && !h.noService && h.sources.valid() && !Files::cached(drive,h,window)){
+                    auto mem=ps_malloc(sizeof(Reader));
+                    if(mem){
+                        badge::MapBuf<Reader> reader(new(mem) Reader);
+                        rebuild=reader->catalog(drive,h.sources,log,[]{delay(1);});
+                    }
+                }
+            }
+            return true;
+        });
         card=mounted && rank<entries;
         if(card){
+            if(rebuild){
+                window=resolve(log);
+                if(window.valid())rideCard.volume(sizeof(Files::Cache),[&](const char* drive){return Files::cache(drive,h,window);});
+            }
+            if(window.valid())Serial.printf("JOURNEY clip=%u..%u ticks=%u..%u rebuilt=%u\n",
+                unsigned(window.from.utc),unsigned(window.to.utc),unsigned(window.from.tick),unsigned(window.to.tick),unsigned(rebuild));
             memcpy(ride.bytes,h.summary,sizeof(ride.bytes));ride.sheet=0;ride.ok=true;
         }else if(!mounted){
             if(!legacy || entries){ride.ok=false;return;}
@@ -96,7 +133,7 @@ void history(badge::CardInk& ink,unsigned page){
     if(!browser){badge::header(ink,"History unavailable");return;}
     browser->read(page);
     badge::drawSaved(ink,browser->ride,timetable,browser->card?browser->h.names:nullptr,playable(),
-                     browser->card?browser->h.sources.betweenSeconds:0);
+                     browser->card?browser->h.sources.betweenSeconds:0,&browser->window,&zones);
 }
 }
 uint32_t rideNow(uint32_t real){return saved::tape?saved::tape->clock.tick:real;}
