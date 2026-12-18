@@ -74,6 +74,7 @@ struct ValueModel {
     float approachS=90,widthS=48,phaseM=155,conflictM=400,branchM=110;
     float gpsYield=.8f,networkYield=.45f,cacheYield=.08f,partialYield=.25f;
     float localReturnS=55,conflictReturnS=9,decayS=180;
+    float scheduledSpread=300;
     uint32_t checkGap=180000,checkInterval=480000,emptyLimit=3600000;
 };
 struct Decision {
@@ -170,11 +171,15 @@ struct Requests {
         // with position uncertainty. A large spread alone should not spend
         // the next portal's request underground.
         d.opportunity=m.opportunity*next+need*(1-exit)*search;
-        d.gps=need*exit*search-m.gpsCost-d.opportunity;
+        // Full-leg replays favour keeping the existing GPS opportunities.
+        // A station alone justifies a check. To advance a GPS search, the
+        // value of resolving fresh conflict must also cover the cost of
+        // moving the next opportunity. Never add it to the same risk twice.
+        bool broad=!s.visible || !s.model || !std::isfinite(s.sigma) || s.sigma>=m.scheduledSpread;
+        bool due=(retry || age>=600000 || (broad && age>=60000)) && eco::phoneOpening(s);
+        float benefit=due?search:std::min(search,likely*m.conflictM*shock);
+        d.gps=need*exit*benefit-m.gpsCost-d.opportunity;
         d.cheap=need*cheap-m.checkCost;
-        // Retain the ordinary stale-fix and Endurance retry opportunities.
-        // A check never spends or postpones one of those GPS windows.
-        bool due=(retry || age>=600000) && eco::phoneOpening(s);
         if(!d.gpsWait && (due || (d.gps>0 && (d.cheapWait || d.gps>=d.cheap))))d.action=Decision::Search;
         else if(!d.cheapWait && d.cheap>0 && (!d.gpsWait || d.gpsWait>20000))d.action=Decision::Check;
         return d;
