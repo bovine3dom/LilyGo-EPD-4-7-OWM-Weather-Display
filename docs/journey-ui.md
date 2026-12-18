@@ -85,6 +85,8 @@ A long dwell can absorb an arrival delay. A missed observation stays distinct fr
 
 ### Endurance map
 
+Show this header only in **Endurance**. Keep the full map height on Zoom, Terrain and Overview.
+Use the same full height when BOOT returns to the live map.
 Replace the live clock with the snapshot time and the next planned map time.
 For example: a moon, `12:58`, an arrow and `Next map 13:08`. Keep the BOOT shortcut visible.
 The [power planner](endurance.md#when-the-badge-wakes) also wakes for short receiver and battery checks.
@@ -169,6 +171,7 @@ A local ferry leg stays in History even when the service is unavailable online.
 - Scroll across a repeated stop, a route window boundary, midnight and a time zone change. Keep the selected row in view.
 - Check **Previous** with **0m** halfway through a long run. A position measurement should narrow the initial band.
 - Count Endurance redraws with the forecast overlay. Check the extra first fix, a platform wait, a fork and BOOT.
+- Switch between all four maps. Verify the header and its reserved space appear only in Endurance.
 - Walk beside a railway and cross water. Verify that matching resumes only on request.
 - Save nine journeys, restart during a later save and rebuild the index. Replay the first journey.
 - Seek across a transfer with a late phone fix. Verify the original leg assignment and an unchanged live trip.
