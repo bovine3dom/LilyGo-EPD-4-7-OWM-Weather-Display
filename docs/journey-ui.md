@@ -13,8 +13,8 @@ Update this table with each change. Record the test and the installed build sepa
 | Reset without saving | **Reset only** replaces **Cancel**. Use Back or tap S3 to cancel. | Host touch, bounds and journal tests passed. |
 | Station calls in Trip details | Sketch: every public call, scheduled and estimated events, progress and past calls | Check a loop, a long dwell and a zone change. |
 | Next arrival and departure in the footer | Planned: share the call times with Trip details. | Check the terminal and a long name. |
-| Endurance header | Sketch: snapshot and next display times, Endurance only | Check BOOT and the three live maps. |
-| Endurance times on the map | Sketch: mark future positions along the predicted railway. | Check dwells, forks and overlaps. |
+| Endurance header | Snapshot and next display times, Endurance only | Host midnight and label checks passed. Check BOOT on glass. |
+| Endurance times on the map | Hollow diamonds and times on a single supported route. | Host tests for separated positions and a dwell passed. Check a real trip. |
 | SD history beyond eight rides | Eight summaries in flash. SD recorder sessions contain the raw observations. | Save nine journeys and reopen the first. |
 | Replay a saved journey | Walensee sample only. Plan **As recorded** first, then **Recalculate**. | Seek across a transfer and restore the live map. |
 | Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: cache repeats, GPS misses and mock providers. |

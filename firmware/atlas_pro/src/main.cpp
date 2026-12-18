@@ -40,6 +40,7 @@
 #include "panel_ui.h"
 #include "swiss_map.h"
 #include "map_scroll.h"
+#include "endurance_map.h"
 #include "rail_ribbon.h"
 #include "position_evidence.h"
 #include "field_trips.h"
@@ -146,7 +147,7 @@ badge::RefreshBudget refresh;h752::BatteryClock batteryClock;h752::BatteryTime b
 bool ready=false,hasFix=false,lowPower=false,tripped=false,redraw=true;
 badge::BatteryReserve reserve;
 void recordRide(const badge::RideReading& r);
-badge::eco::Policy ecoPolicy;bool ecoActive=false;void enduranceStop(const char* reason="view");void enduranceReport();
+badge::eco::Policy ecoPolicy;uint32_t ecoPaintAt=0;bool ecoActive=false;void enduranceStop(const char* reason="view");void enduranceReport();
 h752::Sample battery;uint32_t baudAt,lastPower,lastTick,lastFix;
 // Sample map work on the loop core. Keep serial I/O out of the paint path.
 // Microsecond subtraction also works over a timer wrap.
@@ -1443,6 +1444,7 @@ void show(uint32_t now){
     auto sample=[&](uint32_t at){
         uint32_t start=micros();auto result=positionAt(at);cadence.span(cadence.model,start);return result;
     };
+    uint32_t snapshot=now;
     auto solution=sample(now);bool waiting=!solution.visible(),gap=now-lastFix>3000,regional=regions.active()>=0;
     auto p=solution.pose;auto loc=solution.loc;auto model=solution.train.point;
     bool cardTimes=europeanTimes();unsigned cardRevision=cardTimes?cardRide->revision+1:0;
@@ -1514,6 +1516,7 @@ void show(uint32_t now){
             auto scenery=[](const badge::Page& p)->badge::CardScenery*{return relief.openEurope && sdTerrain.open(relief)?sdTerrain.scenery(p):nullptr;};
             auto labels=mapStops(plan,call);labelFrames.n=0;labels.protect=&labelFrames;
             if(atPlatform)labels.marker=badge::markerBox(camera,p.p);
+            if(view==View::Endurance)labels.header=badge::eco::Header;
             auto stats=sdOnly?sdTerrain.draw(relief,ink,camera,manual,labels,fast || lowPower || testOwns):
                 badge::drawSwiss(swiss,ink,camera,manual,fast,&relief,&lakes,&closeShade,labels,tracks,scenery);
             sdTerrain.finish(relief);printedWaiting=waiting;printedRide=cardRevision;inkTrain=displayKey;inkTable=timetable.tag;inkCall=call;
@@ -1530,7 +1533,7 @@ void show(uint32_t now){
         }
         work.drawMs+=millis()-renderStart;vectorBase=true;
         twoRows=extra;if(twoRows)badge::reserveTripStrip(base);paintedTrip[0]=paintedClock[0]=paintedHeight[0]=0;
-        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(view==View::Endurance)book.flag(base,ecoActive?"BOOT: live map":h752::supply(battery)==h752::Supply::Usb?"Unplug to nap":"Endurance map");else if(waiting)book.flag(base,hasFix?"Finding railway":"Finding GPS");
+        if(replay.active())book.flag(base,"GPS replay");else if(lowPower)book.flag(base,"GPS paused");else if(waiting && view!=View::Endurance)book.flag(base,hasFix?"Finding railway":"Finding GPS");
         current=0;redraw=false;
         if(!chartGesture.moving())Serial.printf("ATLAS map mode=%s scale=%.2f frames=%lu\n",replay.active()?"replay":waiting?"search":"gps",
             displayed.scale,(unsigned long)screen.framesCompleted());
@@ -1544,8 +1547,9 @@ void show(uint32_t now){
             if(waiting)redraw=true;
         }
     }
-    markerLayer(now,solution,changed,manual);
-    if(!changed && !manual && !waiting)aheadMap::consider(now,p);
+    if(ecoActive)ecoPaintAt=snapshot;
+    markerLayer(now,solution,changed || ecoActive,manual);
+    if(!changed && !manual && !waiting && view!=View::Endurance)aheadMap::consider(now,p);
 }
 void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manual){
     auto& p=solution.pose;auto& loc=solution.loc;auto& model=solution.train.point;
@@ -1598,7 +1602,18 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
     bool heightChanged=strcmp(height,paintedHeight)!=0;
     if(heightChanged){book.height(frame,height,twoRows);strcpy(paintedHeight,height);}
     bool clockChanged=strcmp(clockLine,paintedClock)!=0;
-    if(clockChanged){book.clock(frame,clockLine,twoRows);strcpy(paintedClock,clockLine);}
+    if(clockChanged){book.clock(frame,view==View::Endurance?"":clockLine,twoRows);strcpy(paintedClock,clockLine);}
+    if(view==View::Endurance && (changed || clockChanged || refreshBand)){
+        badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
+        badge::eco::Snapshot shot{gpsClock,replay.active()?time_t(replay.utc(now)):time(nullptr),zone.display(),zones,
+            ecoActive?badge::eco::left(ecoPolicy.ink.interval,now-ecoPaintAt):0};
+        shot.header(ink,ecoActive,h752::supply(battery)==h752::Supply::Usb);
+        if(ecoActive && !hide && timedPath() && !cardRide->passage.diverted() && !cardRide->passage.incomplete()
+                && cardRide->passage.branches()==1 && solution.axes.graph==&cardRide->passage)
+            shot.trail(ink,displayed,labelFrames,rows,p.p,[&](uint32_t ms,field::Pose& f){
+                return cardRide->passage.ahead(f,now,ms);
+            });
+    }
     bool serviceChanged=twoRows && strcmp(tripLine,paintedTrip)!=0;
     if(serviceChanged){badge::clearTripStrip(frame);badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         badge::paintTripLine(ink,tripLine);strcpy(paintedTrip,tripLine);}

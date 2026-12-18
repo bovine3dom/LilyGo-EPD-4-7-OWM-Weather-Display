@@ -15,6 +15,7 @@
 #include "../firmware/atlas_pro/src/ride_fix.h"
 #include "../firmware/atlas_pro/src/gps_replay.h"
 #include "portrait_preview.h"
+#include "../firmware/atlas_pro/src/endurance_map.h"
 #include <cassert>
 #include <ctime>
 #include <fstream>
@@ -248,6 +249,23 @@ static void terrain(){
     printf("Walensee: %u lines, %u names, %u summits, %u contours, %u water segments, %u bytes\n",
            s.lines,s.names,s.summits,s.contours,s.water,atlas.readBytes-bytes);
     preview::save(fb.data(),output,"walensee-same-camera");
+    LabelFrames labels;ServiceLabels service;service.protect=&labels;service.header=eco::Header;
+    atlas.beginFrame();atlas.draw(dem,ink,page,false,service);end();
+    for(unsigned i=0;i<labels.n;++i)assert(labels.rects[i].y>=eco::Header);
+    WorldZones tz;eco::Snapshot shot{{true},1797551880,-1,tz,600000};
+    char t[6];shot.label(t,600000);assert(!strcmp(t,"00:08"));
+    shot.header(ink,true,false);
+    unsigned marks=shot.trail(ink,page,labels,MapRows-TripRows,{16786,1325},[](uint32_t dt,field::Pose& f){
+        f.p={16786+dt*.02f,1325};return true;
+    });
+    assert(marks<=2);preview::save(fb.data(),output,"endurance-clock");
+    LabelFrames blank;
+    assert(shot.trail(ink,page,blank,MapRows-TripRows,{16786,1325},[](uint32_t dt,field::Pose& f){
+        f.p={16786+dt*.02f,1325};return true;
+    })==2);
+    assert(!shot.trail(ink,page,blank,MapRows-TripRows,{16786,1325},[](uint32_t,field::Pose& f){
+        f.p={16786,1325};return true;
+    }));
     assert(s.lines && s.names && s.summits && s.contours && s.water && s.tiles);
 }
 static void platforms(){

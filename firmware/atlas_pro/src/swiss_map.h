@@ -64,7 +64,7 @@ inline SheetStats drawSwiss(const SwissGraph& g,CardInk& c,const Page& p,bool de
         if(fast)service.visit(label);
         else if(cardNames){service.visit(label);overlay->labels(p,label);}
         else mapNames(g,p,polygons?lakes:nullptr,label,service);
-    },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){if(service.protect)service.protect->add(r);},cardNames,service.marker);
+    },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){if(service.protect)service.protect->add(r);},cardNames,service.marker,service.header);
     if(detached)ink.locator();
     scaleNorth(c,p);return out;
 }

@@ -290,7 +290,7 @@ public:
             if(layer)layer->labels(p,label);
         },c,p,detached,out,[&](unsigned,HitRect r,HitRect,const char*){
             if(service.protect)service.protect->add(r);
-        },true,service.marker);
+        },true,service.marker,service.header);
         if(detached)ink.locator();
         scaleNorth(c,p);
 #ifdef H752_ATLAS_PROFILE
