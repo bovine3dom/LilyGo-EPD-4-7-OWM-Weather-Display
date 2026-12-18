@@ -3,6 +3,7 @@
 // A trial has a known train, one initial observation, and at most one radio
 // window. The station clock and every candidate start are frozen at the seed.
 #include <iomanip>
+#include "../firmware/atlas_pro/src/assist_map.h"
 namespace assist_timing {
 using Time=int64_t;
 struct Fix {
@@ -192,7 +193,42 @@ static Time reserve(Time due,int lead){
     }
     return due;
 }
-static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first){
+// Compare the previous badge rule and the on-device value model on the
+// same empty local receiver. Never hand a check a fix from the continuous
+// recorder: a sleeping phone would only have the already shared sample.
+struct PolicyReplay {
+    phone::Requests planner;
+    eco::Policy eco;
+    unsigned checks=0;
+    uint32_t next(uint32_t now) const{
+        return std::max(2000u,std::min(planner.gps.remaining(now),planner.checkWait(now)));
+    }
+    phone::Decision::Action decide(bool value,Time now,Time last){
+        MapEstimate e;static ridebook::PositionDensity law;
+        binding::cardPosition(e,law,uint32_t(now));
+        auto& f=e.train.point;
+        eco::Scene s;s.visible=e.visible();s.model=f.ok && !e.train.pastEnd;
+        s.mps=std::max(0.f,e.pose.v);
+        if(s.model){
+            s.call=f.next;s.platform=f.platform;s.chain=f.chain;s.dir=f.dir;
+            s.sigma=e.train.positionSpread;s.speedSigma=e.train.speedSpread;
+            binding::cardEndurance(s,eco,uint32_t(now));
+        }
+        auto age=uint32_t(now-last);
+        if(!value){
+            bool useful=!s.visible || !s.model || !std::isfinite(s.sigma) || s.sigma>=300;
+            return !planner.gps.remaining(now) && eco::phoneOpening(s) &&
+                (age>=600000 || (useful && age>=60000))?phone::Decision::Search:phone::Decision::Wait;
+        }
+        return planner.decide(now,age,s,phone::prediction(e),eco.surpriseLevel(now)).action;
+    }
+    void before(const Fix& f){
+        MapEstimate e;static ridebook::PositionDensity law;
+        binding::cardPosition(e,law,uint32_t(f.utc));
+        eco.note(f.utc,phone::surprise(e,book.project(f.lon*1.e-7,f.lat*1.e-7),f.epoch().sigmaM,f.speed));
+    }
+};
+static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first,bool policies){
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
     auto it=d.lower(l.begin);
@@ -208,18 +244,39 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     end();
     int arm=0;
     for(int lead:{0,90000,30000}){
-        select(t);
+        if(policies && arm==2)break;
+        select(t);PolicyReplay policy;
         Time last=t.seed->utc,due=t.decision+first,at=0;
         unsigned requests=0,hits=0,held=0;
         // The deadlines run through gaps in both reference streams.
         auto target=std::lower_bound(d.targets.begin(),d.targets.end(),t.decision,
             [](auto& r,Time now){return r.utc<now;});
         for(Time now=t.decision;now<l.until;){
-            if(now==due){at=reserve(now,lead);held+=at>due;due=l.until;}
+            if(now==due){
+                if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;}
+                else{
+                    auto action=policy.decide(arm==1,now,last);
+                    if(action==phone::Decision::Search){
+                        policy.planner.start(phone::Locate,now);at=now;due=l.until;
+                    }else if(action==phone::Decision::Check){
+                        ++policy.checks;
+                        policy.planner.start(phone::CheckCache,now);
+                        policy.planner.result(phone::CheckCache,now+3000,true,false,1);
+                        due=now+3000;
+                    }else{
+                        due=now+policy.next(now);
+                    }
+                }
+            }
             if(at && now==at+15000){
                 ++requests;
-                if(auto fix=d.search(at,warmup)){deliver(*fix,now);last=fix->utc;++hits;}
-                due=now+600000;at=0;
+                auto fix=d.search(at,warmup);
+                if(fix){
+                    if(policies && arm==1)policy.before(*fix);
+                    deliver(*fix,now);last=fix->utc;++hits;
+                }
+                policy.planner.result(phone::Locate,now,true,fix);
+                due=now+(policies && arm==1?policy.next(now):600000);at=0;
             }
             while(target!=d.targets.end() && target->utc==now){
                 auto& r=*target++;float nearest=INFINITY;
@@ -227,14 +284,14 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                     auto delta=r.xy-site;delta.x*=cosf(RailChart::latitude(site)*.01745329252f)/.680720869f;
                     nearest=std::min(nearest,field::norm(delta));
                 }
-                printf("Budget %u 0 %d %d %lld 0 %d %u %lld",leg,arm,r.badge,(long long)now,
+                printf("%s %u 0 %d %d %lld 0 %d %u %lld",policies?"Policy":"Budget",leg,arm,r.badge,(long long)now,
                        nearest<=500,hits,(long long)(now-last));
                 score(r);
             }
             now=std::min(due,at?at+15000:l.until);
             if(target!=d.targets.end())now=std::min(now,target->utc);
         }
-        printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,held);++arm;
+        printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,policies?policy.checks:held);++arm;
     }
     return true;
 }
@@ -242,6 +299,7 @@ static int run(){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
+    bool policies=std::cin.peek()=='P';if(policies)std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -251,7 +309,7 @@ static int run(){
         if(!found){printf("Absent %u\n",i);continue;}
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
-        if(first>0){total+=sequence(i,l,d,warmup,first);continue;}
+        if(first>0){total+=sequence(i,l,d,warmup,first,policies);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));

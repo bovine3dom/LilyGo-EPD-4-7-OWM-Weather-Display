@@ -50,6 +50,17 @@ class Timing(unittest.TestCase):
         self.assertIn('phone complete 600s+ targets 1 legs 1', text)
         self.assertNotIn('approach', text)
 
+    def test_policy_separates_cache_checks_and_searches(self):
+        rows = [f'Policy 0 0 {i} 0 12345 0 1 1 180000 0 42 0.6' for i in range(2)]
+        rows += ['Cost 0 0 6 4 0', 'Cost 0 1 6 4 3']
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize(scenarios([rows, rows]))
+        text = output.getvalue()
+        self.assertIn('previous requests=12 positions=8 checks=0', text)
+        self.assertIn('value requests=12 positions=8 checks=6', text)
+        self.assertIn('phone complete station targets 2 legs 1', text)
+
     def test_recorded_cooldown_starts_at_delivery_and_counts_each_time_once(self):
         def event(flags, sec):
             return SimpleNamespace(kind=19, utc=sec, measured_chain_or_unused_m=123, age_ms=2000, flags=flags)

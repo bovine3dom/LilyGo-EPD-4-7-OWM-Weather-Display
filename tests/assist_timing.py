@@ -60,6 +60,10 @@ def extract(args):
             windows.append((1000*r.utc, hi, -3-r.line, r.station, r.date, '-'))
         else:
             windows.append((lo, hi, -1, 0, 0, name))
+    if args.policy:
+        if not args.budget:
+            raise ValueError('Select the first opportunity with --budget')
+        print('P', end=' ')
     print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
@@ -132,9 +136,10 @@ def summarize(lines, replies=None):
             costs[arm, 'requests'] += requests
             costs[arm, 'positions'] += hits
             costs[arm, 'held'] += held
-        if tokens[0] not in ('Score', 'Budget'):
+        names = {'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'),
+                 'Policy': ('previous', 'value')}.get(tokens[0])
+        if not names:
             continue
-        names = ARMS if tokens[0] == 'Score' else ('as-due', 'hold-90', 'hold-30')
         if labels and names != labels:
             raise ValueError('Compare the same policies in each leg')
         labels = names
@@ -180,7 +185,9 @@ def summarize(lines, replies=None):
         print('Replays of the same observations:', scenario+1)
     if costs:
         for i, label in enumerate(labels):
-            print(label, *(f'{k}={costs[i, k]}' for k in ('requests', 'positions', 'held')))
+            extra = 'checks' if labels[0] == 'previous' else 'held'
+            print(label, f'requests={costs[i, "requests"]}', f'positions={costs[i, "positions"]}',
+                  f'{extra}={costs[i, "held"]}')
     for (receiver, scope, group), rows in sorted(groups.items()):
         print(receiver, scope, group, 'targets', len(rows), 'calls' if labels == ARMS else 'legs',
               len(set(k for k, _ in rows)))
@@ -212,6 +219,7 @@ if __name__ == '__main__':
     mode.add_argument('--budget', type=int, default=0, choices=(60, 180, 300, 420, 540),
                       help='Run full legs, with this many seconds until the first search')
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
+    make.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')
     make.set_defaults(run=extract)
     report = cmd.add_parser('report')
     report.add_argument('files', nargs='+', type=argparse.FileType('r'))
