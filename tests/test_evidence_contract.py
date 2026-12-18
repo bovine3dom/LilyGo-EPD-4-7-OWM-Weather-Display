@@ -8,7 +8,7 @@ import unittest
 
 
 def check(directory):
-    for name in ('test_evidence_contract', 'test_phone_orbits'):
+    for name in ('test_evidence_contract', 'test_phone_orbits', 'test_rail_fan'):
         exe = directory / name
         subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
                         Path(__file__).with_name(name+'.cpp'), '-o', exe], check=True)

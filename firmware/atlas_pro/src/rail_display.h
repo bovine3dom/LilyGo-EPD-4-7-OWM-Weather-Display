@@ -3,7 +3,10 @@
 #include "book.h"
 #include "line_motion.h"
 #include "../../../tools/ridebook/rail_fusion.hpp"
+#include "../../../tools/ridebook/rail_fan.hpp"
+#include <type_traits>
 namespace badge {
+namespace card {class Network;}
 // Graph hypotheses have distinct distance axes. Keep their projectors with
 // the probabilities, rather than borrowing the active timetable's polyline.
 struct MapAxes {
@@ -104,12 +107,14 @@ public:
     }
     template<class Graph> bool network(ridebook::PositionDensity& d,const Graph& g,float t,const char* name,
                                        field::TravelLimit limit={},float horizon=field::UnassistedSeconds,
-                                       unsigned slots=field::BeamSize){
+                                       unsigned slots=field::BeamSize,ridebook::RailGoal goal={}){
         d.clear();
         axes.graph=&g;
         axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
             return static_cast<const Graph*>(ctx)->trace(a,s,reached);};
-        for(int i=0;i<field::BeamSize;++i){
+        if constexpr(std::is_same_v<Graph,card::Network>){
+            if(!g.distribution(t,slots,goal,d,axes.origin,pose))return false;
+        }else for(int i=0;i<field::BeamSize;++i){
             field::Component c;
             if(!g.component(t,i,c,limit))continue;
             if(d.n==slots){d.partial=true;break;}
@@ -166,6 +171,7 @@ public:
         }
         train.nearby=nearby/d.total;train.positionSpread=sqrtf(variance/d.total);
         train.trackProbability=weight/d.total;
+        if(d.partial)stationUnresolved=true;
         // GGA can continue to locate a moving train after Doppler drops out.
         speedKnown=pose.state==field::Coasting || (pose.state==field::Tracked && pose.v>0);
         source=pose.state==field::Stale?"held":name;
@@ -216,7 +222,9 @@ public:
             axes.origin[i]=local.axes.origin[j];axes.cover[i]=nullptr;
             auto& p=d.paths[i];p=g.paths[j];p.key=key;p.mass=localMass*(p.mass/g.total);
         }
-        d.n+=g.n;d.total=1;d.partial|=g.partial;
+        d.n+=g.n;d.total=1;
+        d.omittedMass=planMass*d.omittedMass+localMass*g.omittedMass;
+        d.partial|=d.omittedMass>.0001f;
         if(detour){
             pose=local.pose;loc=local.loc;train=local.train;speedKnown=local.speedKnown;
             source="local rail";scheduleOnly=false;axes.graphCentre=local.axes.graphCentre;

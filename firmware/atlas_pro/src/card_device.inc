@@ -49,7 +49,10 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
     return true;
 }
 bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){
-    if(timedPath() && cardRide->passage.diverted())return cardNet && cardNet->predict((now+lookMs)*.001f,ahead);
+    if(timedPath() && cardRide->passage.diverted()){
+        auto& p=cardRide->passage;
+        return cardNet && cardNet->predict((now+lookMs)*.001f,ahead,p.goal(p.forecast(now)));
+    }
     if(timedPath() && cardRide->passage.ahead(ahead,now,lookMs))return true;
     return !(europeanTimes() && cardRide->manual) && cardNet && cardNet->predict(now*.001f+lookMs*.001f,ahead);
 }

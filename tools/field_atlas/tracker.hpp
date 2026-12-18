@@ -362,14 +362,16 @@ public:
     }
     // Query without modifying the prediction cursor. The map can visit a cell
     // behind the mean, then return to the same epoch with identical results.
-    bool component(float t,int i,Component& out,TravelLimit limit={})const{
+    bool component(float t,int i,Component& out,TravelLimit limit={},bool atFix=false)const{
         bool lost=!count || !old[0].verified;
         if(i<0 || i>=(lost?retainedCount:count))return false;
         const auto& h=lost?retained[i]:old[i];float epoch=lost?retainedAt:last.t;
         if(!h.verified)return false;
         float age=std::max(0.f,t-epoch);
         Cursor c{epoch,h.id,h.dir,h.s};
-        float travel=h.v*std::min(age,railMode?UnassistedSeconds:3.f);
+        // A branching forecast starts at the observation, before the
+        // single-path cursor can encounter a junction or a time limit.
+        float travel=atFix?0.f:h.v*std::min(age,railMode?UnassistedSeconds:3.f);
         if(limit.epoch==epoch)travel=std::min(travel,limit.metres);
         auto pose=advance(c,travel,h,age);
         if(limit.epoch==epoch)pose.v=std::min(pose.v,limit.speed);

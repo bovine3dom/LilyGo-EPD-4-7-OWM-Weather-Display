@@ -49,10 +49,13 @@ struct PositionDensity {
     unsigned n=0;
     float total=0;
     bool partial=false;
+    // Known fraction outside the resident rail graph or its branch budget.
+    // The projected cells describe the conditional distribution that fits.
+    float omittedMass=0;
     TrackTable tracks;
     CrossFix crossFix;
     PlatformTracks measuredStop;
-    void clear(){n=0;total=0;partial=false;tracks={};crossFix={};measuredStop={};}
+    void clear(){n=0;total=0;partial=false;omittedMass=0;tracks={};crossFix={};measuredStop={};}
     void project(RunKey key,const float* position,const MotionLaw& law,float weight,int dir,bool platform,bool alternate,float atStop=0){
         if(!(weight>0) || n>=Limit)return;
         unsigned i=n++;

@@ -615,6 +615,21 @@ public:
         auto xy=from+delta*(float(leg.startCm()+cm-first.cm)/(next.cm-first.cm));
         return {xy,delta*(1/std::max(.01f,field::norm(delta))),0,axis.id,field::Coasting};
     }
+    ridebook::RailGoal goal(const ridebook::Forecast& f)const{
+        auto& b=paths[preferred()];
+        if(!f.ok || unsigned(f.next)>=b.tt.stations)return {};
+        // A diversion weakens the detailed speed strip. Keep the broader
+        // running pace, based on the time allowed between calls.
+        auto& next=b.tt.anchors[f.next];
+        float pace=0;
+        if(f.next>0){
+            auto q=b.plan();
+            float seconds=float(q.arr(f.next)-q.dep(f.next-1));
+            if(seconds>0)pace=std::min(ridebook::LegSpeed::Top,
+                (next.chain-b.tt.anchors[f.next-1].chain)/seconds);
+        }
+        return {{next.east,next.north},pace,true};
+    }
     bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,const Network* network=nullptr){
         if(!ready())return false;
         unsigned k=preferred();auto& b=paths[k];
@@ -684,7 +699,7 @@ public:
         if(localProbability()>=.0001f){
             MapEstimate local;
             if(network && local.network(localLaw,*network,now*.001f,"local rail",{},field::UnassistedSeconds,
-                                         field::BeamSize-d.n)){
+                                         field::BeamSize-d.n,goal(q.estimate.point))){
                 e.includeLocal(d,local,alignment.probability(false),localProbability());
             }else if(diverted()){
                 e={};e.source="route-unresolved";return false;
