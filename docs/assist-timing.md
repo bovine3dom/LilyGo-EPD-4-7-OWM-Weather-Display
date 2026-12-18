@@ -15,18 +15,10 @@ The other 46 samples can include radio retries, sleep and screen changes.
 The badge waits 600 seconds after a completed search. Android also limits automatic start times and total GPS time.
 A new station trigger alone can affect only some of these times.
 
-### Next scheduler test
+### Scheduler test
 
-Compare the value of a request now with the value of the next opportunity.
-Estimate the reduction in mean energy score over the next ten minutes for each choice.
-Include the probability of a useful reply and the effect of the cooldown. Give the same search budget to both policies.
-Check coverage separately. Train and validate on different journeys.
-
-Use the distribution of arrival and departure times. Include the probability that the train still waits at the platform.
-Compare each new observation with the position and speed distribution **before** the update.
-A large disagreement can justify a check even if the updated estimate has a small spread.
-The Europe path in `recordRide` currently supplies a constant false value for surprise.
-Record each decision, its reason and the time left in the cooldown. This separates a missed opportunity from a radio limit.
+See [Assist value and calibration](assist-value.md) for the station model, surprise calculation and full-leg comparison.
+The badge records both request values, the selected action and both cooldowns.
 
 ## Recordings and measures
 

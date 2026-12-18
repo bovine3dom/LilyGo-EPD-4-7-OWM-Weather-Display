@@ -112,6 +112,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 26 | Android network position. The request ID uses the same field as type 19. |
 | 27 | Phone GPS code group. The header includes measurement time, delivery time, request ID and number of satellites. |
 | 28 | Phone measurement and satellite state at transmission. Each satellite uses two rows. |
+| 29 | [Assist decision](assist-value.md#read-the-decisions). The record includes the two request values and cooldowns. |
 
 ### Replay inputs
 
@@ -155,7 +156,9 @@ Read the bits of `prior` as a binary32 radius in metres. The fields `quality` an
 Use type 19 for the exchange and type 1 for the estimator input. Count the measurement once.
 A delayed type 1 row can have an earlier tick than the preceding type 19 row.
 Keep the original file order to replay delivery. Use the observation tick to calculate motion.
-With satellite assistance, flag 128 marks an early fix. Flag 64 marks an independent orbit request.
+For a position request, flag 128 marks an early fix. Flag 64 on a position request marks an independent orbit request.
+For a clock reply, flags 65 identify a short location check. Read `candidates` as 0 for clock only,
+1 for GPS cache or 2 for network sharing. Historical GPS positions use low bits 3 for each type of request.
 Flag 32 marks a final summary. Join both records by request ID.
 For this summary, read the fields in this order:
 

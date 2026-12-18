@@ -12,6 +12,25 @@ apply to other service types. Assist uses [location and connected device](https:
 
 See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
 
+## Short checks in version 1.15
+
+Install Rail Sidecar 1.15 over the previous version. Select **Share network location with the badge** to include Android network reports.
+Start **Assist**. The saved Bluetooth pairing still applies. Select **Requests only** if you want a log.
+
+The badge can check the phone between GPS searches. The phone sends a dated position from its GPS cache if available.
+With network sharing active, it also checks the network cache. At 15% phone charge or more it asks for one current network position.
+That lookup can take up to three seconds. The phone keeps its GPS receiver budget for full searches.
+Each check uses Bluetooth. The network provider can use mobile data.
+
+The [badge scheduler](assist-value.md) gives these checks priority near a stop or after a surprising measurement.
+A check can run during the ten-minute GPS cooldown. Empty checks increase the wait between checks.
+Endurance mode uses existing retry periods. Normal mode can check while the map is open.
+
+The badge sends a clock request with duration zero and profile 22. An older phone sends the clock only.
+Version 1.15 uses the final byte of a 16-byte clock reply for cache support (1) or cache and network support (2).
+It sends dated observations before that reply. The phone log records `assistRequest.check`.
+The analysis tool counts `cache_checks`, `check_gps_reports` and `check_network_reports` separately from GPS starts.
+
 ## Automatic searches in version 1.12
 
 For daily use, start **Assist** alone. Each position request checks the Android GPS cache.
@@ -61,9 +80,9 @@ The continuous recording kept the receiver warm. Use **Requests only** to measur
 
 Install the APK and start Assist. Select **Share network location with the badge**.
 The badge sets bit 5 of request byte 3 to accept this source.
-The phone checks the network cache on position requests, including during a GPS budget pause.
+The phone checks the network cache during position requests, including during a GPS budget pause.
 It can also request one current network position during a GPS search.
-This uses the existing deadline. Clock sync uses zero position requests.
+This uses the existing deadline. Ordinary clock sync uses zero position requests.
 
 The authenticated writes use types `0x28` and `0x29`. Both carry the request ID.
 The first contains UTC seconds, milliseconds, age, the low 32 bits of Android elapsed milliseconds and the cache flag.
