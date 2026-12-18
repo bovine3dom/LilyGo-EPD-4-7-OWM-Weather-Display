@@ -1,8 +1,26 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Journey history and Trip details: UI refresh plan
 
-**Proposal for the Europe badge and Rail Sidecar.** For the installed controls, use the
-[recording checklist](offline-flight.md#collect-a-paired-train-recording).
+For the installed controls, use the [recording checklist](offline-flight.md#collect-a-paired-train-recording).
+
+## Delivery checklist
+
+Update this table with each change. Record the test and the installed build separately.
+
+| Feature | Implementation | Verification |
+| --- | --- | --- |
+| Change trains, keep the journey | Europe train picker | Installed |
+| Reset without saving | Planned: replace **Cancel**. Keep Back and tap S3 for cancellation. | Test both choices and save failure. |
+| Station calls in Trip details | Sketch: every public call, scheduled and estimated events, progress and past calls | Check a loop, a long dwell and a zone change. |
+| Next arrival and departure in the footer | Planned: share the call times with Trip details. | Check the terminal and a long name. |
+| Endurance header | Sketch: snapshot and next display times, Endurance only | Check BOOT and the three live maps. |
+| Endurance times on the map | Sketch: mark future positions along the predicted railway. | Check dwells, forks and overlaps. |
+| SD history beyond eight rides | Eight summaries in flash. SD recorder sessions contain the raw observations. | Save nine journeys and reopen the first. |
+| Replay a saved journey | Walensee sample only. Plan **As recorded** first, then **Recalculate**. | Seek across a transfer and restore the live map. |
+| Network location | Proposed phone trial | Check the cache, repeated timestamps, missing provider and GPS misses. |
+| Phone motion | Proposed phone trial | Check turns, handling and listener release. |
+| Between trains | Planned: suspend matching for a walk or ferry. | Walk beside a railway and resume matching. |
+| Journey timeline and Träwelling | Planned: leg boundaries, review and optional private drafts. | Test offline edits and duplicate prevention. |
 
 ## One journey, many legs
 
