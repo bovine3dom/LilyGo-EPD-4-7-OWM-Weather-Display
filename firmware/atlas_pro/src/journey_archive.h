@@ -109,6 +109,7 @@ struct Header {
     }
 };
 static_assert(sizeof(Header)==Header::Bytes && offsetof(Header,crc)==Header::Bytes-4);
+static_assert(offsetof(Header,sources)==2664 && offsetof(Sources,spans)==12 && sizeof(Span)==20);
 struct Snapshot {
     static constexpr unsigned Max=48;
     FlightRow h,points[Max];

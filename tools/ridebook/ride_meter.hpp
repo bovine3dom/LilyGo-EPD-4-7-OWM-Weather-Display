@@ -98,6 +98,9 @@ public:
     void resume(uint32_t now,uint64_t skipped){
         elapsed_ms+=skipped;last_tick=now;motion={};sampled=prev_observed=prev_good=recent_motion=false;
     }
+    // A rider can start a journey on foot before any receiver fix.
+    // The leg boundary makes the journal worth saving by itself.
+    void markConnection(){any_good=true;}
     // Finalize a copy. A failed archive leaves both the readings and the open stop intact.
     template<class Archive> bool new_trip(uint32_t now,Archive archive){
         if(int32_t(now-last_tick)<0)return false;

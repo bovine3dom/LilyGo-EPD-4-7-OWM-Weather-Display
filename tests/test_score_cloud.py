@@ -90,6 +90,12 @@ class CloudTest(unittest.TestCase):
         split = list(gaps(fixes, [(MS, MS+600000), (MS+601000, MS+700000)]))
         self.assertEqual([s for s, _, _ in split], [30, 120, 300, 30])
 
+    def test_connection_excluded_from_rail_score(self):
+        head = changed(self.head, flags=4|128, run=0, systems=0, line=-1, sigma_m=1)
+        report, pairs = compare(head, {MS: self.fix})
+        self.assertEqual(report['records'], dict(headers=1, connection=1))
+        self.assertFalse(pairs)
+
     def test_badge_to_reference(self):
         data = self.data + changed(self.head, flags=self.head.flags | 2, utc=T+15, spread_m=32767) + changed(self.points, utc=T+15)
         report, pairs = compare(data, {MS: self.fix, MS+15001: self.fix})

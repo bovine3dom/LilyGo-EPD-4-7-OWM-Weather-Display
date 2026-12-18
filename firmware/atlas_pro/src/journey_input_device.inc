@@ -58,6 +58,28 @@ void rider(const Input& e){
     if(view==View::Calls)openCalls(e.when);
     redraw=true;
 }
+// Rebuild the badge horizon observation from actual GSV bearings. Orbit
+// predictions or the original matched site would leak a location into this run.
+void directions(const Input& e){
+    ++tape->skies;
+#ifdef H752_GNSS_LAB
+    auto files=sdTerrain.rideFiles();
+    if(!timedPath() || !files.refs || !files.refs->sky.bytes ||
+       (hasFix && int32_t(e.tod-lastFix)<12000) || !cardRide->radio.available(e.tod))return;
+    if(!skyline){
+        auto mem=ps_malloc(sizeof(Skyline));if(!mem)return;
+        skyline.reset(new(mem) Skyline);
+    }
+    auto& scan=skyline->scan;scan.reset();
+    e.channels.each([&](unsigned az,unsigned el,unsigned cn){scan.add(az,el,cn);});
+    if(!scan.n)return;
+    auto start=millis();sdTerrain.beginFrame();
+    bool used=skyline->terrain.condition(cardRide->passage,cardRide->radio,scan,e.tod,files,
+        [&](){return e.when;},[&](){return ui.waiting() || millis()-start>=900;});
+    sdTerrain.finish(relief);
+    if(used){cardRide->refreshWinner();++tape->votes;}
+#endif
+}
 void pump(uint32_t real){
     auto& t=*tape;auto& c=t.clock;
     if(c.error || c.finished)return;
@@ -102,7 +124,9 @@ void pump(uint32_t real){
                 trip.pause(e.when-e.age);trip.wake(e.when,e.age);
             }
             return;
+        case Input::Directions:directions(e);return;
         case Input::Clock:break;
+        case Input::Kinds:return;
         }
     }
 }

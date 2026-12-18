@@ -333,7 +333,7 @@ public:
         return "No train fits these stops yet.";
     }
     void footer(char (&out)[66],const WorldZones& zones,uint32_t now){
-        if(connection.active){std::snprintf(out,sizeof(out),"Between trains");return;}
+        if(connection.active){std::snprintf(out,sizeof(out),"Between trains  /  Resume matching");return;}
         if(manual && page.status!=sd::Status::Ok && !passage.ready()){std::snprintf(out,sizeof(out),"Selected: %.31s",choice.label);return;}
         if(!page.n){std::snprintf(out,sizeof(out),"%s",message());return;}
         char lead[30]={},clock[24]={},delta[26]={};

@@ -17,6 +17,7 @@ struct Connection {
     uint64_t completed=0;
     field::V centre{},velocity{};
     float variance=0;
+    uint64_t elapsed(uint32_t now)const{return completed+(active?uint32_t(now-boundary):0);}
     void toggle(uint32_t now){
         if(active)completed+=uint32_t(now-boundary);
         active=!active;boundary=now;

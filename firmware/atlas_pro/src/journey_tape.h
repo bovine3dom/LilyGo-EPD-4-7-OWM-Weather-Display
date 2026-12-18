@@ -32,7 +32,7 @@ public:
     }
 };
 class Tape {
-    static constexpr unsigned Capacity=256;
+    static constexpr unsigned Capacity=128;
     Reader reader;
     Input queue[Capacity];Inputs decoder;
     Sources sources;
@@ -40,14 +40,14 @@ class Tape {
     uint32_t file=0,offset=0;
 public:
     Timeline clock;
-    unsigned fixes=0,reports=0,actions=0,unresolved=0;
+    unsigned fixes=0,reports=0,actions=0,unresolved=0,skies=0,votes=0;
     bool open(const Sources& s){
         if(!s.valid())return false;
         sources=s;restart();return true;
     }
     void restart(){
         auto speed=clock.rate;clock={};clock.rate=speed;
-        decoder={};next=end=span=file=offset=0;fixes=reports=actions=unresolved=0;
+        decoder={};next=end=span=file=offset=0;fixes=reports=actions=unresolved=skies=votes=0;
     }
     bool empty()const{return next==end;}
     bool ended()const{return empty() && span>=sources.count;}

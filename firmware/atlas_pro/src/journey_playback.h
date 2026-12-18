@@ -33,9 +33,9 @@ inline void controls(CardInk& ink,const Timeline& c,unsigned fixes,unsigned repo
     button(playbackKey(6),"Next train",c.skip==Timeline::NextTrain);
     ink.box(32,618,476,2);
     ink.text(32,654,16,"RECORDED INPUTS");
-    snprintf(line,sizeof(line),"%u fixes   %u sky reports",fixes,reports);ink.text(32,698,24,line);
-    snprintf(line,sizeof(line),"%u rider actions",actions);ink.text(32,738,24,line);
-    if(unresolved){snprintf(line,sizeof(line),"%u unresolved selections",unresolved);ink.text(32,784,24,line);}
+    snprintf(line,sizeof(line),"%u fix%s   %u sky report%s",fixes,fixes==1?"":"es",reports,reports==1?"":"s");ink.text(32,698,24,line);
+    snprintf(line,sizeof(line),"%u rider action%s",actions,actions==1?"":"s");ink.text(32,738,24,line);
+    if(unresolved){snprintf(line,sizeof(line),"%u unresolved selection%s",unresolved,unresolved==1?"":"s");ink.text(32,784,24,line);}
     button(callButton(0),"Map");
     button(callButton(1),c.error || c.finished?"Restart":c.paused?"Play":"Pause");
     button(callButton(2),"Stop");

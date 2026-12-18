@@ -19,7 +19,7 @@ struct Snapshot {
         if(!*out && ahead)std::snprintf(out,sizeof(out),"+%um",std::min(999u,1+unsigned((ahead-1)/60000)));
         if(!*out)std::strcpy(out,"--:--");
     }
-    void header(CardInk& ink,bool sleeping,bool usb)const{
+    void header(CardInk& ink,bool sleeping,bool usb,const char* replay=nullptr)const{
         SheetInk pen{ink};pen.white(0,0,540,Header+2);ink.box(0,Header-2,540,2);
         char at[6],next[6];label(at,0);label(next,remaining);
         for(int y=-15;y<=15;++y)for(int x=-15;x<=15;++x)
@@ -28,8 +28,8 @@ struct Snapshot {
         if(sleeping){
             ink.text(132,16,24,"> Next map");ink.text(267,16,24,next);
             if(zone<0 && clock.known)ink.text(338,20,16,"UTC");
-        }else ink.text(135,16,24,usb?"Unplug to nap":"Endurance");
-        outline(ink,{378,12,52,32});ink.text(388,20,16,"BOOT");ink.text(439,20,16,"Live map",536);
+        }else ink.text(135,16,24,replay?replay:usb?"Unplug to nap":"Endurance",372);
+        outline(ink,{378,12,52,32});ink.text(388,20,16,"BOOT");ink.text(439,20,16,replay?"Terrain":"Live map",536);
     }
     // Sample the same retained railway as the displayed train. Never join two
     // forecasts with a straight chord across a loop or a gap in the atlas.

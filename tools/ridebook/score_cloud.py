@@ -65,7 +65,7 @@ def unpack(data, index, h):
     local = h.sigma_m == 2
     if (h.sigma_m not in (1, 2) or (local and (not h.line or h.course_deg not in range(h.line+1)))
             or h.run > 192 or h.systems != (h.run + 3) // 4
-            or h.line not in (0, 1, 2) or (h.utc and h.receiver_tod_ms >= 1000)
+            or h.line not in (-1, 0, 1, 2) or (h.line == -1 and h.run) or (h.utc and h.receiver_tod_ms >= 1000)
             or bool(h.flags & 4) != xy(h) or bool(h.run) != (bool(h.flags & 4) and not h.flags & 128)):
         return None
     points = []
@@ -121,6 +121,9 @@ def compare(data, fixes, windows=()):
         points = unpack(data, i, h)
         if points is None:
             counts['damaged'] += 1
+            continue
+        if h.line == -1:
+            counts['connection'] += 1
             continue
         if not h.utc:
             counts['undated'] += 1

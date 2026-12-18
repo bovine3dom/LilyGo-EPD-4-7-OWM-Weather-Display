@@ -432,6 +432,12 @@ struct RideSession {
         changeLine();pin(next,call);
         if(carry){running=pace;running.key=next;running.chain=NAN;}
     }
+    void connection(uint32_t now,uint32_t utc){
+        if(!started){
+            meter=RideMeter(now);started=true;armedAtSplit=false;lastAt=now;startUtc=utc;
+        }
+        meter.markConnection();pause(now);changeLine();
+    }
     void pause(uint32_t now){
         stationWindow={};place={};position={};trail.interrupt();++revision;if(started){meter.gap(now);lastAt=now;inGap=true;gate={};}
     }

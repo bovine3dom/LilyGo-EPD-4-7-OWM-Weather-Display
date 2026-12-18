@@ -25,6 +25,15 @@ static void chronology(){
     Inputs read;Input e;
     for(unsigned type:{11,18,24,25}){r.kind=type;assert(!read.read(r,e));}
     r.kind=4;r.flags=2;assert(!read.read(r,e)); // automatic match
+    FlightRow sky;sky.kind=16;sky.flags=1;sky.ms=5100;sky.listed=14;sky.groups=2;
+    sky.sigma=1;assert(!read.read(sky,e)); // missing first part
+    sky.sigma=0;sky.tod=2|(210<<8)|(35<<17)|(31<<24);
+    assert(!read.read(sky,e));sky.sigma=1;
+    sky.tod=4|(200<<8)|(42<<17)|(127<<24);assert(read.read(sky,e));
+    assert(e.kind==Input::Directions && e.channels.n==14 && e.tod==5100);
+    unsigned n=0;e.channels.each([&](unsigned az,unsigned el,unsigned cn){
+        assert((!n && az==210 && el==35 && cn==31) || (n==1 && az==200 && el==42 && !cn));++n;
+    });assert(n==2);
     r.kind=2;r.flags=4;r.groups=3;
     assert(read.read(r,e) && e.kind==Input::Radio && !e.x && !e.choice.run);
     clock.advance(2999,false);assert(!clock.due(e) && !clock.utc());
@@ -57,7 +66,7 @@ static void imported(const char* root){
     assert(visible==h.visible);
     if(h.sources.valid()){
         Tape tape;assert(tape.open(h.sources));
-        unsigned n[5]{},cached=0;uint32_t prev=0;
+        unsigned n[Input::Kinds]{},cached=0;uint32_t prev=0;
         while(!tape.ended()){
             assert(tape.fill("."));
             while(!tape.empty()){
@@ -70,8 +79,8 @@ static void imported(const char* root){
                 tape.consume();
             }
         }
-        printf("Inputs: %u fixes (%u historical) %u reports %u rider choices %u wakes %u clocks\n",
-            n[0],cached,n[1],n[2],n[3],n[4]);
+        printf("Inputs: %u fixes (%u historical) %u reports %u rider choices %u wakes %u clocks %u skies\n",
+            n[0],cached,n[1],n[2],n[3],n[4],n[5]);
     }
     printf("RTJ1: %u frames, %u positions, %u partial, %u weighted samples\n",h.frames,visible,partial,points);
 }

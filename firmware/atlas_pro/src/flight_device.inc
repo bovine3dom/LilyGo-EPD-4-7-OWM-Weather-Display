@@ -28,6 +28,7 @@ void flightForecast(uint32_t now,const MapEstimate* e){
         if(cardRide->manual)h.flags|=1;
         h.candidates=std::min(cardRide->page.total,65535u);
         badge::FlightForecast::routes(h,cardRide->passage,e);
+        if(cardRide->connection.active)h.line=-1; // explicit off-rail interval, including a gap
     }
     forecasts.record(rideMedia,h,e);
 }
@@ -71,7 +72,8 @@ void flightEvent(uint32_t now,uint8_t kind,uint8_t flags=0){if(!rideMedia.room()
     flightAdd(r);}
 badge::FlightEnergy verifyReturn;
 void flightVerify(const badge::NavFix& fix,uint32_t now,field::V raw){
-    if(replay.active() || lowPower || verifyReturn.pending || !rideMedia.room(2,badge::RawFlight::Reserve))return;
+    if(replay.active() || lowPower || verifyReturn.pending || !rideMedia.room(2,badge::RawFlight::Reserve) ||
+       (cardRide && cardRide->connection.active))return;
     auto b=timedPath()?&cardRide->passage.active():nullptr;
     auto& ride=b?b->trip:trip;auto& fixOrigin=b?b->anchor:anchor;
     if(hasFix?(now-lastFix<10000 || int32_t(now-lastFix)<0):!ride.fromCall())return;

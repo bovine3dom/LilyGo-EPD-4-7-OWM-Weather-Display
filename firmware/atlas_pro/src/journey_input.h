@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "ride_flight.h"
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace badge::history {
 // Sanitize at the recorder boundary. Never copy a predicted position,
 // snapped chainage, service guess or posterior into the replay queue.
 struct Input {
-    enum Kind {Fix, Radio, Rider, Wake, Clock} kind;
+    enum Kind {Fix, Radio, Rider, Wake, Clock, Directions, Kinds} kind;
     uint32_t when=0,utc=0,age=0,tod=0;
     int32_t x=0,y=0;
     int16_t speed=-1,course=-1;
     uint8_t flags=0,sigma=0;
     float phoneRadius=0; // with original Android E7 coordinates in x/y
     struct Reception {uint8_t systems=0,listed=0,glo=0;int8_t signal=-1,good=-1,quality=-1,used=-1;} rf;
+    struct Channels {
+        uint32_t words[39]{};
+        unsigned n=0;
+        template<class Ray> void each(Ray emit)const{
+            for(unsigned i=0;i<n;++i){
+                auto v=words[i];unsigned az=(v>>8)&511,el=(v>>17)&127,cn=(v>>24)&127;
+                if((v&255) && az<=360 && el && el<=90 && (cn<=99 || cn==127))emit(az,el,cn==127?0:cn);
+            }
+        }
+    } channels;
     struct Selection {
         uint32_t run=0,day=0,sequence=UINT32_MAX;
         int32_t relation=0,call=0,lower=0,until=0;
@@ -25,11 +37,29 @@ struct Input {
 class Inputs {
     uint32_t delivery=0,phoneStamp=0,phoneMs=0;
     bool historical=false,dated=false;
+    Input::Channels channels;
+    uint32_t skyBoot=0,skyTime=0;
+    unsigned nextPart=0;
+    bool fragment(const FlightRow& r,Input& e){
+        if(!r.sigma){skyBoot=r.boot;skyTime=r.ms;channels.n=r.listed;nextPart=0;}
+        if(r.flags!=1 || !r.listed || r.listed>39 || r.groups!=(r.listed+12)/13 || r.sigma>=r.groups ||
+            r.ms!=skyTime || r.boot!=skyBoot || channels.n!=r.listed || r.sigma!=nextPart){
+            nextPart=0;return false;
+        }
+        unsigned first=13*nextPart;
+        memcpy(channels.words+first,reinterpret_cast<const uint8_t*>(&r)+16,4*std::min(13u,channels.n-first));
+        if(++nextPart!=r.groups)return false;
+        e.kind=Input::Directions;e.channels=channels;e.tod=skyTime;
+        return true;
+    }
     int32_t lon=0,lat=0;float radius=0;
 public:
     bool read(const FlightRow& r,Input& e){
         e={};e.when=r.ms;e.utc=r.utc;
         switch(r.kind){
+        case 16:
+            if(!fragment(r,e))return false;
+            break;
         case 19:
             // A cached result is recorded at receipt. Its type 1 companion
             // carries measurement time, Doppler and bearing. Deliver once.
@@ -51,7 +81,8 @@ public:
             }
             break;
         case 2:
-            if(!(r.flags&4))return false;
+            // Re-evaluate the measured report. Bit 4 says what the old
+            // model did with it, which is not an input.
             e.kind=Input::Radio;
             e.rf={r.groups,r.listed,uint8_t(r.tod==UINT32_MAX?0:r.tod>>8),r.signal,r.good,r.quality,r.used};break;
         case 4:
@@ -97,7 +128,7 @@ struct Timeline {
             target=e.when;
         if(int32_t(target-e.when)<0){tick=target;return false;}
         tick=e.when;
-        if(e.utc && (e.kind!=Input::Fix || !stamp || !e.flags)){
+        if(e.utc && e.kind!=Input::Directions && (e.kind!=Input::Fix || !stamp || !e.flags)){
             stamp=e.utc+(e.kind==Input::Fix?e.age/1000:0);datedAt=tick;
         }
         return true;

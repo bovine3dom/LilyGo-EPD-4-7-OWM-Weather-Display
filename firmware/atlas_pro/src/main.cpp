@@ -769,7 +769,7 @@ void toggleReplay(uint32_t now){
         bookmark->ride.pause(now);clearSource(now);replay.start(now);
     }else{
         if(!bookmark || !switchLine(bookmark->line))return;
-        saved::tape.reset();replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;trip.wake(now,now-b.at);
+        saved::close();replay.stop();clearSource(now);auto& b=*bookmark;trip=b.ride;trip.wake(now,now-b.at);
         new(&tracker) decltype(tracker)(b.filter);new(&netTracker) decltype(netTracker)(b.net);
         anchor=b.tunnel;motion=b.lineMotion;live=b.location;measuredSpeed=b.speed;gpsClock=b.clock;zone=b.tz;sightings=b.historyFixes;seat=b.railSeat;
         if(sdOnly){
@@ -778,7 +778,7 @@ void toggleReplay(uint32_t now){
         }
         receiverCentre=b.centre;sawCentre=b.hadCentre;hasFix=b.fixed;netTrack=b.network;lastFix=b.last;b.~LiveBookmark();free(bookmark);bookmark=nullptr;
     }
-    Serial.printf("GPS source=%s; real clock and ride log preserved\n",replay.active()?"Walensee replay":"receiver");
+    Serial.printf("GPS source=%s; real clock and ride log preserved\n",replay.active()?"replay":"receiver");
 }
 void startSaved(uint32_t now){
     if(!sdOnly || replay.active() || view!=View::History || !saved::playable())return;
@@ -882,7 +882,7 @@ void openTrainPicker(uint32_t now){
 }
 void connectionMode(uint32_t now){
     now=rideNow(now);
-    rideEpochs.finish(recordRide);trip.pause(now);trip.changeLine();
+    rideEpochs.finish(recordRide);trip.connection(now,gpsClock.known?rideUtc(now):0);
     auto& j=*cardRide;j.changeMode(now);
     if(cardNet)cardNet->reset();
     strip.reset();aheadMap::forget();detached=false;
@@ -1096,7 +1096,10 @@ void input(uint32_t now){
         case 'O':if(!testOwns && ready && h752::supply(battery)==h752::Supply::Usb){
             if(view==View::History)startSaved(now);
             else if(view==View::Playback)playControl({badge::Tap::Seek,6},now);
-            else if(saved::tape)playControl({badge::Tap::Player,1},now);
+            else if(view==View::Trains && saved::tape && visibleCardPicker && visibleEdition==pickerEdition){
+                if(cardRide->connection.active)pickDisplayed(eur::CardJourney::ChangeRow,now);
+                else{connectionMode(now);selectView(pickerParent);}
+            }else if(saved::tape)playControl({badge::Tap::Player,1},now);
         }break;
         case badge::UsbCommand::Import:
             if(ready && sdOnly && !testOwns && !replay.active() && view==View::History && h752::supply(battery)==h752::Supply::Usb){
@@ -1153,6 +1156,14 @@ void input(uint32_t now){
         case 'z':if(view==View::Endurance)selectView(View::Terrain);sleepNow(true);return; // three-second timer test; BOOT can also wake it
         case 'a':if(!testOwns)selectView(View::Settings);break;
         case 'h':if(!testOwns)selectView(View::Phone);break;
+        // The panel checks pairing, consent and the request allowance.
+        case 'Y':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&
+                     h752::supply(battery)==h752::Supply::Usb)
+            assist::button({badge::Tap::PhoneFix,assist::panel.edition});
+            break;
+#ifndef H752_ATLAS_PROFILE
+        case 'G':if(saved::tape && badge::mapView(view) && !ui.occupied())openTrainPicker(now);break;
+#endif
         case 'm':nav.focus=badge::Choice::Rail;selectView(View::Menu);break;
         case 'j':badge::exportRides();break;
         case 'y':if(ready && !testOwns)junctionReport(now);break;
@@ -1175,12 +1186,6 @@ void input(uint32_t now){
             return;
         }
 #endif
-        // Exercise the real on-screen request from a connected test bench.
-        // Keep the pairing, consent, charge and rolling phone budgets intact.
-        case 'Y':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&
-                     h752::supply(battery)==h752::Supply::Usb)
-            assist::button({badge::Tap::PhoneFix,assist::panel.edition});
-            break;
         case 'J':if(!testOwns && view==View::Phone && !badge::phone::radio::active &&
                      h752::supply(battery)==h752::Supply::Usb)
             assist::launch(assist::panel.linked?badge::phone::Sync:badge::phone::Pair);
@@ -1563,7 +1568,8 @@ void show(uint32_t now){
             else{badge::Store store(false);ridebook::readHistory(store,nav.sheet,ride);}badge::drawSaved(ink,ride,timetable);}
         else if(europeanTimes()){
             char line[66];cardRide->footer(line,zones,modelNow);
-            badge::drawTrip(ink,trip,timetable,modelNow,nav.notice,nav.sheet,line,cardRide->connection.active?"Between trains":cardRide->choice.label,cardRide->manual,&cardRide->stops,cardRide->hasCalls());
+            badge::drawTrip(ink,trip,timetable,modelNow,nav.notice,nav.sheet,line,cardRide->choice.label,cardRide->manual,
+                &cardRide->stops,cardRide->hasCalls(),cardRide->connection.elapsed(modelNow),cardRide->connection.active);
         }else badge::drawTrip(ink,trip,timetable,now,nav.notice,nav.sheet);
         if(redraw || memcmp(frame,base,field::Plane)){
             present(now);memcpy(base,frame,field::Plane);
@@ -1738,7 +1744,8 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         badge::eco::Snapshot shot{gpsClock,rideUtc(now),zone.display(),zones,
             ecoActive?badge::eco::left(ecoPolicy.ink.interval,now-ecoPaintAt):0};
-        shot.header(ink,ecoActive,h752::supply(battery)==h752::Supply::Usb);
+        shot.header(ink,ecoActive,h752::supply(battery)==h752::Supply::Usb,
+                    saved::tape?saved::flag():replay.active()?"Walensee replay":nullptr);
         if(ecoActive && !hide && timedPath() && !cardRide->passage.diverted() && !cardRide->passage.incomplete()
                 && cardRide->passage.branches()==1 && solution.axes.graph==&cardRide->passage)
             shot.trail(ink,displayed,labelFrames,rows,p.p,[&](uint32_t ms,field::Pose& f){

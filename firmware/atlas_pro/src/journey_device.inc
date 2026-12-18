@@ -4,11 +4,21 @@ namespace saved {
 using namespace badge::history;
 Index index;
 badge::MapBuf<Tape> tape;
+#ifdef H752_GNSS_LAB
+struct Skyline {badge::FlashSkyline scan;eur::CardSkyline terrain;};
+badge::MapBuf<Skyline> skyline;
+#endif
+void close(){
+    tape.reset();
+#ifdef H752_GNSS_LAB
+    skyline.reset();
+#endif
+}
 void status(){
     if(!tape)return;
     auto& t=*tape;auto& c=t.clock;
-    Serial.printf("INPUT tick=%u utc=%u rate=%u fixes=%u sky=%u actions=%u unresolved=%u pause=%d skip=%d end=%d error=%d\n",
-        unsigned(c.tick),unsigned(c.utc()),c.speeds[c.rate],t.fixes,t.reports,t.actions,t.unresolved,c.paused,c.skip,c.finished,c.error);
+    Serial.printf("INPUT tick=%u utc=%u rate=%u fixes=%u sky=%u actions=%u unresolved=%u pause=%d skip=%d end=%d error=%d directions=%u votes=%u\n",
+        unsigned(c.tick),unsigned(c.utc()),c.speeds[c.rate],t.fixes,t.reports,t.actions,t.unresolved,c.paused,c.skip,c.finished,c.error,t.skies,t.votes);
 }
 void controls(badge::CardInk& ink){
     auto& t=*tape;badge::history::controls(ink,t.clock,t.fixes,t.reports,t.actions,t.unresolved);
@@ -27,6 +37,8 @@ void verified(uint32_t folder,uint32_t file,uint32_t offset,const badge::FlightR
 bool save(const ridebook::RideMeter& end,ridebook::Identity id){
     auto mem=ps_malloc(sizeof(Header));if(!mem || !cardRide){free(mem);return false;}
     badge::MapBuf<Header> h(new(mem) Header);
+    const uint32_t at=trip.lastAt+uint32_t(end.elapsed_ms-trip.meter.elapsed_ms);
+    index.sources.betweenSeconds=cardRide->connection.elapsed(at)/1000;
     if(!id.start_utc)id.start_utc=index.startUtc;
     bool ok=rideCard.volume(Files::space(index),[&](const char* drive){
         return Files::save(drive,index,end,id,cardRide->stops,esp_random(),*h);
@@ -83,7 +95,8 @@ void history(badge::CardInk& ink,unsigned page){
     if(!browser){auto p=ps_malloc(sizeof(Browser));if(p)browser.reset(new(p) Browser);}
     if(!browser){badge::header(ink,"History unavailable");return;}
     browser->read(page);
-    badge::drawSaved(ink,browser->ride,timetable,browser->card?browser->h.names:nullptr,playable());
+    badge::drawSaved(ink,browser->ride,timetable,browser->card?browser->h.names:nullptr,playable(),
+                     browser->card?browser->h.sources.betweenSeconds:0);
 }
 }
 uint32_t rideNow(uint32_t real){return saved::tape?saved::tape->clock.tick:real;}

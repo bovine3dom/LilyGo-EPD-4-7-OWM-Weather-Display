@@ -386,6 +386,13 @@ static void ambiguousCard(Checked& c,const Timetable& tt){
     drawTrip(c,s,tt,s.lastAt,Notice::None,0,"123456789012345678901234567890123456789012345678901234567890123",
              "A train name of up to 31 chars!",true,&stops);
     assert(c.says("25 s+") && c.says(stops.names[0]));
+    RideSession foot;foot.connection(60000,1797000000);
+    foot.idle(125000);assert(foot.started && foot.elapsed(135000)==75000 && !foot.meter.moving_ms);
+    drawTrip(c,foot,tt,135000,Notice::None,0,"","",false,nullptr,false,75000,true);
+    assert(c.says("Between trains") && c.says("1m 15s") && !c.says("GPS gap. Waiting for a fix."));
+    bool stored=false;assert(foot.split(135000,[&](const RideMeter& end){
+        stored=true;return end.elapsed_ms==75000 && !end.observed_ms && !end.visit_count;
+    }) && stored);
     drawConfirm(c,s,tt,s.lastAt,"A train name of up to 31 chars!",&stops);
     assert(c.says("Reset only") && c.says("Save and reset") && !c.says("Cancel"));
     for(auto selected:{RunKey{},key.key}){

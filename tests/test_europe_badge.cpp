@@ -610,8 +610,9 @@ static void replayRide(const std::string& assets){
     assert(field::norm(pedestrian.pose.p-walk.raw)<15 && !j.hasWork() && j.stops.n==6 && mounts==m);
     auto spread=pedestrian.train.positionSpread;
     assert(cardPosition(pedestrian,off,walk.tick+30000) && pedestrian.train.positionSpread>spread);
-    char footer[66];j.footer(footer,zones,walk.tick);assert(!strcmp(footer,"Between trains"));
-    assert(j.select(1,t+100000) && !j.connection.active && j.connection.completed==100000 && !j.visits());
+    char footer[66];j.footer(footer,zones,walk.tick);assert(!strcmp(footer,"Between trains  /  Resume matching"));
+    assert(j.connection.elapsed(t+85000)==85000);
+    assert(j.select(1,t+100000) && !j.connection.active && j.connection.elapsed(t+200000)==100000 && !j.visits());
     sdOnly=replay.running=awayFromTable=awayFromGraph=false;hasFix=true;
     cardRide.reset();cardNet.reset();trip={};
 }
