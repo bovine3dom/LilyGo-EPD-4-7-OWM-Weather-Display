@@ -748,14 +748,15 @@ void toggleReplay(uint32_t now){
     Serial.printf("GPS source=%s; real clock and ride log preserved\n",replay.active()?"Walensee replay":"receiver");
 }
 #include "power_off_device.inc"
-void splitTrip(uint32_t now){
+void splitTrip(uint32_t now,bool save=true){
+    rideEpochs.finish(recordRide);
     bool had=trip.started;
-    bool ok=trip.split(now,archiveRide);
+    bool ok=trip.split(now,[&](const ridebook::RideMeter& end){return !save || archiveRide(end);});
     if(ok){if(cardRide && (sdOnly || !replay.active()))cardRide->reset();
         if(!replay.active())assist::tripReset(now);
-        flightEvent(now,5);rideEpochs={};probe={};anchor={};radioTrack={};railFusion.reset();strip.reset();
+        flightEvent(now,5,save?0:64);rideEpochs={};probe={};anchor={};radioTrack={};railFusion.reset();strip.reset();
         sightings.split(now);picker={};contender={};junctionAt=0;junctionUtc=sightings.last.utc;junctionCount=-1;motion={};seat={};}
-    nav.saved(ok,had);Serial.printf("RIDE split=%s had_readings=%d\n",ok?"ok":"failed",had);
+    nav.saved(ok,had && save);Serial.printf("RIDE split=%s had_readings=%d save=%d\n",ok?"ok":"failed",had,save);
 }
 void scanTrains(uint32_t now,unsigned& sheet,bool first=false){
     if(sdOnly){cardPicker=true;++pickerEdition;sheet=0;return;}
@@ -932,7 +933,8 @@ bool touchInput(uint32_t now){
         case Tap::TestStop:leaveTrial("Test paused. Resume when ready.");break;
         case Tap::TestAwake:case Tap::TestSleep:startTrial(t.tap==Tap::TestSleep);break;
         case Tap::PowerOff:apply(badge::Act::PowerOff,now);break;
-        case Tap::Save:if(view==View::Confirm)apply(badge::Act::Save,now);break;
+        case Tap::ResetOnly:if(view==View::Confirm && !nav.timeout(now))splitTrip(now,false);changedView();break;
+        case Tap::Save:if(view==View::Confirm && !nav.timeout(now))apply(badge::Act::Save,now);break;
         case Tap::Row:nav.focus=badge::Choice(t.i);apply(nav.release(badge::Navigation::Hold,now),now);break;
         case Tap::Dim:case Tap::Bright:apply(t.tap==Tap::Dim?badge::Act::Dim:badge::Act::Bright,now);break;
         case Tap::Train:pickDisplayed(t.i,now);break;

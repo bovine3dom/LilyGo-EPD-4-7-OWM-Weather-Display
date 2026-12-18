@@ -10,7 +10,7 @@ Update this table with each change. Record the test and the installed build sepa
 | Feature | Implementation | Verification |
 | --- | --- | --- |
 | Change trains, keep the journey | Europe train picker | Installed |
-| Reset without saving | Planned: replace **Cancel**. Keep Back and tap S3 for cancellation. | Test both choices and save failure. |
+| Reset without saving | **Reset only** replaces **Cancel**. Use Back or tap S3 to cancel. | Host touch, bounds and journal tests passed. |
 | Station calls in Trip details | Sketch: every public call, scheduled and estimated events, progress and past calls | Check a loop, a long dwell and a zone change. |
 | Next arrival and departure in the footer | Planned: share the call times with Trip details. | Check the terminal and a long name. |
 | Endurance header | Sketch: snapshot and next display times, Endurance only | Check BOOT and the three live maps. |

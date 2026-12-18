@@ -32,7 +32,7 @@ struct HitPage {
         case Tap::Page:return {20,838,500,110};
         case Tap::Picker:return {0,extra?896:920,540,extra?56:32};
         case Tap::PhoneAuto:return AutoPhone;case Tap::PhoneFix:return FixPhone;
-        case Tap::PhoneLeft:case Tap::Keep:case Tap::TestAwake:return Keep;
+        case Tap::PhoneLeft:case Tap::Keep:case Tap::TestAwake:case Tap::ResetOnly:return Keep;
         case Tap::PhoneRight:case Tap::Save:case Tap::PowerOff:case Tap::TestSleep:return SaveButton;
         case Tap::Follow:return Locate;case Tap::TestStop:return TestStop;default:return {};
         }
@@ -43,7 +43,8 @@ struct HitPage {
             return i==unsigned(Choice::Dim)?Target{Tap::Dim}:i==unsigned(Choice::Bright)?Target{Tap::Bright}:Target{Tap::Row,i};}
         if(view==View::Evidence && hold)return {Tap::Density};
         if(view==View::Trains && rows){auto i=(sheet+!hold)%rows;return i/5==(sheet%rows)/5?Target{Tap::Train,i}:Target{Tap::Page,i};}
-        if(view==View::Confirm || view==View::Power)return !hold?Target{Tap::Keep}:view==View::Confirm?Target{Tap::Save}:canOff?Target{Tap::PowerOff}:Target{};
+        if(view==View::Confirm)return hold?Target{Tap::Save}:Target{Tap::Menu};
+        if(view==View::Power)return !hold?Target{Tap::Keep}:canOff?Target{Tap::PowerOff}:Target{};
         if(view==View::BatteryTest){auto i=(sheet+!hold)%3;return i==2 || !canStart?Target{Tap::Menu}:Target{i?Tap::TestSleep:Tap::TestAwake};}
         if((view==View::Trip && hold) || (view==View::History && !hold))return {Tap::Page};
         return {Tap::Menu};

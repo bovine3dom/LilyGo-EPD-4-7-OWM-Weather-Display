@@ -150,7 +150,7 @@ The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json
 
 ## Save a whole trip
 
-Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** at the end of the whole trip. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Cancel**, tap S3 or wait 15 seconds to keep the current ride.
+Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** at the end of the whole trip. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Reset only** to start a new trip and skip the summary. Both choices keep the GPS position and the recorder settings. Use the back arrow, tap S3 or wait 15 seconds to keep the current ride.
 
 For a walk or ferry, follow the [paired recording checklist](offline-flight.md#collect-a-paired-train-recording).
 See the [journey UI plan](journey-ui.md) for the proposed timeline, SD archive, replay and Träwelling check-ins.

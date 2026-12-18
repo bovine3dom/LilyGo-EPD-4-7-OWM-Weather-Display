@@ -48,7 +48,8 @@ static void touchAndLight(){
         auto t=hit(View::Settings,86,r.y+28,0,0);assert(t.tap==Tap::Row && t.i==i);}
     assert(hit(View::Menu,344,60,0,0).tap==Tap::Dim && hit(View::Menu,480,60,0,0).tap==Tap::Bright);
     assert(hit(View::Menu,400,60,0,0).tap==Tap::None && hit(View::Menu,400,955,0,0).tap==Tap::None);
-    assert(hit(View::Confirm,500,700,0,0).tap==Tap::Save && hit(View::Confirm,40,695,0,0).tap==Tap::Keep);
+    assert(hit(View::Confirm,500,700,0,0).tap==Tap::Save && hit(View::Confirm,40,695,0,0).tap==Tap::ResetOnly);
+    assert(hit(View::Confirm,472,50,0,0).tap==Tap::Menu && hit(View::Power,40,695,0,0).tap==Tap::Keep);
     assert(hit(View::Trains,70,200,7,12).i==5 && hit(View::Trains,70,360,7,12).tap==Tap::Train);
     assert(hit(View::Trip,478,54,0,0).tap==Tap::Menu);
     assert(portraitPoint(530,945,540,960).y==945 && portraitPoint(0,0,960,540).x==539 && portraitPoint(540,5,540,960).x<0);
@@ -386,7 +387,7 @@ static void ambiguousCard(Checked& c,const Timetable& tt){
              "A train name of up to 31 chars!",true,&stops);
     assert(c.says("25 s+") && c.says(stops.names[0]));
     drawConfirm(c,s,tt,s.lastAt,"A train name of up to 31 chars!",&stops);
-    assert(c.says("Cancel") && c.says("Save and reset") && c.says("Save the whole trip."));
+    assert(c.says("Reset only") && c.says("Save and reset") && !c.says("Cancel"));
     for(auto selected:{RunKey{},key.key}){
         drawTrains(c,tt,one,1,selected,"",true,false,false,{},nullptr,true,true,true);
         assert(c.says("Change trains") && !c.says("Use automatic") && c.says("Back to map"));

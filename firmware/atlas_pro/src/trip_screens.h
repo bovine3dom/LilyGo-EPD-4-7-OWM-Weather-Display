@@ -155,12 +155,11 @@ template<class C> void drawConfirm(C& c,const ridebook::RideSession& trip,const 
     unsigned n=stops?stops->n+stops->excess:trip.meter.visit_count+trip.meter.excess_visits+unsigned(trip.meter.current_stop(open));
     std::snprintf(line,sizeof(line),"%s    %u station stop%s",elapsed,n,n==1?"":"s");
     c.text(32,236,24,started?line:"The next GPS fix starts the clock.");
-    if(started)c.text(32,284,24,stops?"Save the whole trip.":"Keep the current GPS settings.");
-    c.box(32,379,476,1);c.text(32,414,16,"RIDE HISTORY");
-    c.text(32,451,24,"The badge keeps the last eight rides.");
-    c.text(32,503,24,"After eight, a save replaces");
-    c.text(32,539,24,"the oldest ride.");
-    outline(c,Keep);outline(c,SaveButton);c.text(58,695,24,"Cancel");c.text(290,695,24,"Save and reset");
+    c.box(32,379,476,1);c.text(32,414,16,"NEW TRIP");
+    c.text(32,451,24,"Both choices keep your GPS position.");
+    c.text(32,503,24,"Reset only skips Saved rides.");
+    c.text(32,539,24,"The recording continues.");
+    outline(c,Keep);outline(c,SaveButton);c.text(80,695,24,"Reset only");c.text(290,695,24,"Save and reset");
     foot(c,"Tap S3: cancel",started?"Hold S3 again to save and start a trip.":"Hold S3 again to start a trip.");
 }
 inline void durationText(char (&b)[18],uint64_t ms){
