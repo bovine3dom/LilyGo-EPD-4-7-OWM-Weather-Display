@@ -158,9 +158,47 @@ struct Epoch {
     unsigned n=0;
     Code rows[Limit];
 };
+// Freeze the satellite state available at delivery. Retain the original
+// code, range rate, signal strength, uncertainty and orbit provenance so a
+// future replay can use different weights without any future ephemeris.
+struct RangeObservation {
+    Code m;
+    XYZ xyz,velocity;
+    double correction=0,drift=0;
+    int32_t forecastAge=0;
+    static constexpr uint32_t Broadcast=16,Unresolved=17;
+    uint32_t ura=Unresolved;
+    bool resolve(const Code& code,int64_t utcMs,const Orbits& nav){
+        *this={};m=code;
+        if(!m.sv || m.sv>32 || m.txNs<0 || m.txNs>=WeekNs || !(m.uncertaintyNs>=0) ||
+           !std::isfinite(m.offsetNs) || utcMs<=EpochMs || utcMs/1000>UINT32_MAX)return false;
+        int64_t gps=(utcMs-EpochMs+18000)*1000000;
+        auto week=(gps-m.txNs+WeekNs/2)/WeekNs;
+        double tx=m.txNs*1.e-9;
+        if(llabs(gps-week*WeekNs-m.txNs)>5000000000LL)return false;
+        const auto& live=nav.channels[m.sv-1].active;
+        Orbit predicted;
+        bool broadcast=live.valid(week,tx);
+        if(broadcast)ura=Broadcast;
+        else{
+            auto utc=week*604800+m.txNs/1000000000+PredictedGps::Origin;
+            if(!nav.predicted(m.sv,utc))return false;
+            auto& r=nav.forecast.records[m.sv-1];
+            r.decode(predicted);ura=r.ura();forecastAge=utc-nav.forecast.start;
+        }
+        auto& e=broadcast?live:predicted;
+        xyz=e.transmit(tx,correction);
+        if(m.rateSigma>0 && std::isfinite(m.rate)){
+            double plus,minus;
+            velocity=e.transmit(tx+.5,plus)-e.transmit(tx-.5,minus);
+            drift=plus-minus;
+        }
+        return true;
+    }
+};
 struct RangeNoise {
     float codeM=20,weakM=45,rateMps=2,ratePower=.2f;
-    float power=.50f,seconds=12,tail=4;
+    float power=.50f,seconds=12,tail=4,solutionSeconds=.75f;
     // Use the advertised upper accuracy and a tunable clock drift allowance.
     // The drift term is in metres per day squared. Adjacent epochs share it.
     float forecastScale=1,clockDrift=.20f;
@@ -168,7 +206,14 @@ struct RangeNoise {
         constexpr float metres[]={2.4f,3.4f,4.85f,6.85f,9.65f,13.65f,24,48,96,192,384,768,1536,3072,6144,12288};
         return hypot(forecastScale*metres[ura],clockDrift*days*days);
     }
-    float weight(float gap)const{return power*(gap<0?1.f:-expm1f(-gap/seconds));}
+    float weight(float gap,uint32_t solutionMs=UINT32_MAX)const{
+        float independent=1;
+        if(solutionMs!=UINT32_MAX && solutionSeconds>0){
+            float d=solutionMs*(.001f/solutionSeconds);
+            independent=-expm1f(-.5f*d*d);
+        }
+        return power*independent*(gap<0?1.f:-expm1f(-gap/seconds));
+    }
 };
 // One simultaneous callback, one common receiver clock and one clock drift.
 // For two signals this gives the variance of their difference. For more,
@@ -195,47 +240,42 @@ class RangePanel {
 public:
     unsigned n=0,predictions=0;
     RangeNoise noise;
-    bool prepare(const Epoch& epoch,const Orbits& nav){
-        n=predictions=0;uint32_t seen=0;int64_t first=0;double offset=0;
+    struct Reference {uint32_t seen=0;int64_t first=0;double offset=0;};
+    void add(const RangeObservation& r,Reference& ref){
+        auto& m=r.m;
+        if(n>=Epoch::Limit || r.ura>RangeObservation::Broadcast || !m.sv || m.sv>32 || (ref.seen&(1u<<(m.sv-1))) ||
+           m.txNs<0 || m.txNs>=WeekNs || !(m.uncertaintyNs>=0) || !std::isfinite(m.offsetNs) ||
+           !std::isfinite(m.cn) || !std::isfinite(r.xyz.x+r.xyz.y+r.xyz.z+r.correction))return;
+        if(!n){ref.first=m.txNs;ref.offset=m.offsetNs;}
+        ref.seen|=1u<<(m.sv-1);
+        double extra=0;
+        if(r.ura<RangeObservation::Broadcast){
+            extra=noise.forecastSigma(r.ura,r.forecastAge/86400.);++predictions;
+        }
+        auto& o=obs[n++];
+        o.xyz=r.xyz;
+        o.range=(double(diffNs(ref.first-m.txNs))+m.offsetNs-ref.offset)*.299792458+r.correction;
+        double error=m.uncertaintyNs*.299792458;
+        double fade=noise.weakM*exp(-m.cn/20);
+        o.precision=1/(noise.codeM*noise.codeM+error*error+fade*fade+extra*extra);
+        o.ratePrecision=0;
+        if(m.rateSigma>0 && std::isfinite(m.rate+r.drift+r.velocity.x+r.velocity.y+r.velocity.z)){
+            o.velocity=r.velocity;o.rate=m.rate+r.drift;
+            o.ratePrecision=1/(noise.rateMps*noise.rateMps+m.rateSigma*m.rateSigma+extra*extra/(3600.*3600.));
+        }
+    }
+    template<class Emit> bool prepare(const Epoch& epoch,const Orbits& nav,Emit emit){
+        n=predictions=0;Reference ref;
         if(epoch.n>Epoch::Limit || epoch.utcMs<=EpochMs)return false;
-        int64_t gps=(epoch.utcMs-EpochMs+18000)*1000000;
         for(unsigned i=0;i<epoch.n;++i){
-            const auto& m=epoch.rows[i];
-            if(!m.sv || m.sv>32 || m.txNs<0 || m.txNs>=WeekNs || !(m.uncertaintyNs>=0) ||
-               !std::isfinite(m.offsetNs) || (seen&(1u<<(m.sv-1))))continue;
-            auto week=(gps-m.txNs+WeekNs/2)/WeekNs;
-            double tx=m.txNs*1.e-9;
-            if(llabs(gps-week*WeekNs-m.txNs)>5000000000LL)continue;
-            const auto& live=nav.channels[m.sv-1].active;
-            Orbit predicted;
-            double extra=0;
-            bool broadcast=live.valid(week,tx);
-            if(!broadcast){
-                auto utc=week*604800+m.txNs/1000000000+PredictedGps::Origin;
-                if(!nav.predicted(m.sv,utc))continue;
-                auto& r=nav.forecast.records[m.sv-1];
-                r.decode(predicted);
-                extra=noise.forecastSigma(r.ura(),(utc-nav.forecast.start)/86400.);
-                ++predictions;
-            }
-            auto& e=broadcast?live:predicted;
-            if(!n){first=m.txNs;offset=m.offsetNs;}
-            seen|=1u<<(m.sv-1);
-            auto& o=obs[n++];double correction;
-            o.xyz=e.transmit(tx,correction);
-            o.range=(double(diffNs(first-m.txNs))+m.offsetNs-offset)*.299792458+correction;
-            double error=m.uncertaintyNs*.299792458;
-            double fade=noise.weakM*exp(-m.cn/20);
-            o.precision=1/(noise.codeM*noise.codeM+error*error+fade*fade+extra*extra);
-            o.ratePrecision=0;
-            if(m.rateSigma>0 && std::isfinite(m.rate)){
-                double plus,minus;
-                o.velocity=e.transmit(tx+.5,plus)-e.transmit(tx-.5,minus);
-                o.rate=m.rate+plus-minus;
-                o.ratePrecision=1/(noise.rateMps*noise.rateMps+m.rateSigma*m.rateSigma+extra*extra/(3600.*3600.));
-            }
+            RangeObservation r;
+            if(r.resolve(epoch.rows[i],epoch.utcMs,nav))add(r,ref);
+            emit(i,r);
         }
         return n>=2;
+    }
+    bool prepare(const Epoch& epoch,const Orbits& nav){
+        return prepare(epoch,nav,[](unsigned,const RangeObservation&){});
     }
     double cost(XYZ site,XYZ velocity={},float heightSigma=0,XYZ speedError={})const{
         Fit code,drift;

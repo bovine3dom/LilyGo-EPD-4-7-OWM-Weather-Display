@@ -147,6 +147,8 @@ bool previewZoom(badge::Page& page,unsigned i){
 void cardWork(uint32_t now,bool savedReplay=false){
     if((!hasFix && !(cardRide && (cardRide->manual || cardRide->providers.available()))) || touchMap || ui.occupied())return;
     if(cardRide && cardRide->connection.active)return;
+    if(timedPath() && cardRide->useRange())
+        Serial.printf("PHONE range resumed generation=%u evicted=%u\n",cardRide->passage.generation(),cardRide->ranges.evicted);
     uint32_t started=millis();
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(savedReplay?started:now);
     bool lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();

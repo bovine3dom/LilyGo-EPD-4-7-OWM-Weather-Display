@@ -2,6 +2,7 @@
 #pragma once
 #include "card_times.h"
 #include "card_provider.h"
+#include "card_ranges.h"
 #include "connection.h"
 #include "card_motion.h"
 #include "card_boarding.h"
@@ -155,6 +156,11 @@ public:
     CardPassage passage;
     Connection connection;
     ProviderBank providers;
+    RangeBank ranges;
+    bool useRange(){
+        if(connection.active || !ranges.condition(passage))return false;
+        refreshWinner();return true;
+    }
     bool currentLeg(uint32_t tick)const{return !stops.transferred || int32_t(tick-legAt)>=0;}
     void changeMode(uint32_t now){
         connection.toggle(now);
@@ -197,7 +203,7 @@ private:
     void clearService(){
         attempted=0;courseOnly=false;moving.reset();
         head=count=0;loadLeg=retry=manual=error=false;more=ride.size()!=0;
-        radio.clear();phoneRadio.clear();providers.clear();passage.clear();choice={};staging={};publish();
+        radio.clear();phoneRadio.clear();providers.clear();ranges.clear();passage.clear();choice={};staging={};publish();
     }
     void changeTrains(uint32_t now){
         // The graph tracker, GPS recorder and whole-trip meter keep running.
@@ -266,6 +272,7 @@ public:
     }
     void add(sd::ReceiverEpoch obs){
         if(connection.active || previousLeg(obs))return;
+        if(obs.phone)ranges.solution(obs.stamp());
         if(count==Slots){head=(head+1)%Slots;--count;ride.gap();}
         pending[(head+count++)%Slots]=obs;
     }

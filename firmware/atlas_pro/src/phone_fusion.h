@@ -16,14 +16,15 @@ class PhoneFusion {
         for(unsigned k=0;k<path.branches();++k){
             auto& b=path.branch(k);
             auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
-            if(!a.fix.utc && (!b.trip.fromCall() ||
-                b.trip.hint.clock(at)<1000ll*b.trip.hint.observed))continue;
+            if(!a.fix.utc && !b.trip.fromCall())continue;
             // A code epoch can wait for an orbit while badge fixes continue.
             // Use the same retrospective motion model as a late phone fix.
-            auto tick=a.fix.utc && int32_t(at-a.at)<0?a.at:at;
+            auto& h=b.trip.hint;
+            auto origin=a.fix.utc?a.at:h.at+uint32_t(int64_t(h.observed)*1000-h.utcMs);
+            auto tick=int32_t(at-origin)<0?origin:at;
             float lag=(tick-at)*.001f;
             auto q=b.query(tick);
-            if(!q.valid() || q.density->partial)continue;
+            if(!q.valid())continue;
             auto speeds=b.fusion.velocities();
             if(!speeds)continue;
             ridebook::PositionFactor factor(0,1,path.positionNoise());
@@ -66,9 +67,9 @@ public:
     ridebook::pixel::RangePanel panel;
     ridebook::RadioNoise reception{.28f,25,.25f};
     float geoidM=45,heightSigma=25,unknownM=300,unknownSigma=400,missingPower=.08f;
-    bool ranges(Path& path,uint32_t at,float gap){
+    bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX){
         if(panel.n<2)return false;
-        float weight=panel.noise.weight(gap);
+        float weight=panel.noise.weight(gap,solutionMs);
         if(!(weight>0))return false;
         return condition(path,at,[&](unsigned k,float left,float right,Moment speed){
             auto vote=[&](float chain){

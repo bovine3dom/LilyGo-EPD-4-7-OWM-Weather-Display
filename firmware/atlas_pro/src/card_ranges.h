@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "phone_fusion.h"
+#include "range_record.h"
+
+namespace badge::card {
+// Keep complete epochs, including their original tick, while the rider or
+// automatic search identifies the service. One geometry pass per UI tick.
+class RangeBank {
+    using Piece=phone::RangePiece;
+    using Observation=Piece::Observation;
+    static constexpr unsigned Slots=64,Channels=384;
+    struct Entry {
+        int64_t stamp;
+        uint32_t at,nearest;
+        unsigned start,n;
+    } history[Slots];
+    Observation channels[Channels];
+    unsigned head=0,count=0,tail=0,used=0,next=0;
+    unsigned generation=UINT32_MAX,blocked=0;
+    phone::CodeHistory applied;
+    // Playback can cross both a card read boundary and a display frame.
+    Observation partial[phone::RangeRecord::Epoch::Limit];
+    Piece group;
+    Entry& entry(unsigned i){return history[(head+i)%Slots];}
+public:
+    phone::PhoneFusion filter;
+    unsigned evicted=0;
+    void clear(){
+        head=count=tail=used=next=evicted=0;generation=UINT32_MAX;group.count=0;applied={};blocked=0;
+    }
+    bool keep(int64_t stamp,uint32_t at,uint32_t nearest,const Observation* rows,unsigned n){
+        if(n<2 || n>phone::RangeRecord::Epoch::Limit || !nearest || !applied.gap(stamp))return false;
+        for(unsigned i=0;i<count;++i)if(entry(i).stamp==stamp)return false;
+        while(count==Slots || used+n>Channels){
+            used-=entry(0).n;head=(head+1)%Slots;--count;
+            if(next)--next;else ++evicted;
+        }
+        entry(count++)={stamp,at,nearest,tail,n};
+        for(unsigned i=0;i<n;++i){channels[tail]=rows[i];tail=(tail+1)%Channels;}
+        used+=n;return true;
+    }
+    bool take(const Piece& p){
+        if(!p.count || p.count>phone::RangeRecord::Epoch::Limit || p.index>=p.count)return false;
+        if(!p.index)group=p;
+        if(group.utcMs!=p.utcMs || group.at!=p.at || group.count!=p.count || group.index!=p.index){
+            group.count=0;return false;
+        }
+        partial[p.index]=p.channel;
+        if(++group.index<p.count)return false;
+        group.count=0;return keep(p.utcMs,p.at,p.nearest,partial,p.count);
+    }
+    // The corresponding phone solution can arrive while a pair waits
+    // for the timetable. The network provider has a separate error source.
+    void solution(int64_t stamp){
+        for(unsigned i=0;i<count;++i){
+            auto& e=entry(i);e.nearest=uint32_t(std::min<int64_t>(e.nearest,std::llabs(e.stamp-stamp)));
+        }
+    }
+    bool condition(CardPassage& path){
+        if(!count || !path.ready())return false;
+        if(generation!=path.generation()){
+            next=0;generation=path.generation();applied={};blocked=0;
+        }
+        if(next>=count || (blocked && blocked==path.revision()))return false;
+        auto& e=entry(next);auto& panel=filter.panel;
+        float gap=applied.gap(e.stamp);
+        if(!e.nearest || !gap){++next;return false;}
+        panel.n=panel.predictions=0;ridebook::pixel::RangePanel::Reference ref;
+        for(unsigned i=0;i<e.n;++i)panel.add(channels[(e.start+i)%Channels],ref);
+        if(panel.n<2){++next;return false;}
+        if(!filter.ranges(path,e.at,gap,e.nearest)){
+            blocked=path.revision();return false;
+        }
+        applied.applied(e.stamp);++next;blocked=0;return true;
+    }
+};
+}

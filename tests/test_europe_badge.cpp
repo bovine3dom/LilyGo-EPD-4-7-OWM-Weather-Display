@@ -811,7 +811,7 @@ static void exercise(){
 }
 // Check independently chosen points on each corridor, then send two moving receiver epochs
 // through the bounded, in-memory route reader after the card is closed.
-static void pointSignals(phone::PhoneFusion&,CardPassage&,unsigned,float);
+static void pointSignals(phone::PhoneFusion&,CardPassage&,unsigned,float,ridebook::pixel::RangeObservation* pair=nullptr);
 static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                             std::initializer_list<sd::CurvePosition> via){
     atlas.beginFrame();auto files=atlas.rideFiles();assert(lookup.begin(files));
@@ -1165,6 +1165,15 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             {
                 auto& j=*binding::cardRide;j.reset();
                 ProviderLocation net{cached.stamp(),tick,999,cached.lat*100,cached.lon*100,300,true};
+                // The phone saw just two satellites before the service
+                // became available. A replay split after one channel must
+                // wait for its partner and later score each geometry once.
+                ridebook::pixel::RangeObservation pair[2];
+                phone::PhoneFusion link;pointSignals(link,passage,0,p.chain+500,pair);
+                phone::RangePiece part;part.utcMs=net.utcMs;part.at=tick;part.count=2;part.channel=pair[0];
+                assert(!j.ranges.take(part) && !j.useRange());
+                part.index=1;part.channel=pair[1];assert(j.ranges.take(part) && !j.useRange());
+                assert(!j.ranges.keep(part.utcMs,tick,UINT32_MAX,pair,2));
                 auto sample=j.providers.add(net);assert(sample && sample->power>0 && sample->power<1);
                 assert(!j.providers.add(net));
                 for(int rebuild=0;rebuild<2;++rebuild){
@@ -1178,7 +1187,15 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     assert(j.passage.position(marker,law,tick) && marker.train.positionSpread<prior);
                     assert(b.anchor.at==seed.at && !j.visits());
                     j.providers.condition(j.passage);assert(j.passage.revision()==revision);
+                    auto chain=marker.train.point.chain;
+                    assert(j.useRange() && !j.useRange() && b.anchor.at==seed.at);
+                    assert(j.passage.position(marker,law,tick) && marker.train.point.chain!=chain);
+                    auto after=j.passage.revision();
+                    assert(!j.ranges.keep(part.utcMs,tick,UINT32_MAX,pair,2) && j.passage.revision()==after);
                 }
+                assert(j.ranges.keep(part.utcMs+1000,tick+1000,UINT32_MAX,pair,2));
+                j.ranges.solution(part.utcMs+1000);
+                assert(!j.useRange());
                 net.sample++;net.utcMs+=1000;
                 auto correlated=j.providers.add(net);
                 assert(correlated && correlated->power>0 && correlated->power<sample->power*.01f);
@@ -1423,7 +1440,7 @@ static void international(){
 }
 // Simulate a single synchronous measurement, including an unknown common
 // receiver clock, on the real baked geometry. The phone gives no position.
-static void pointSignals(phone::PhoneFusion& link,CardPassage& path,unsigned k,float chain){
+static void pointSignals(phone::PhoneFusion& link,CardPassage& path,unsigned k,float chain,ridebook::pixel::RangeObservation* pair){
     using namespace ridebook::pixel;
     Orbits nav;Epoch e;
     constexpr int week=2300,tow=32000;
@@ -1440,7 +1457,8 @@ static void pointSignals(phone::PhoneFusion& link,CardPassage& path,unsigned k,f
         }
         e.rows[e.n++]={llround(tx*1e9),12000,8,35,0,0,i+1};
     }
-    assert(link.panel.prepare(e,nav));
+    if(pair)e.n=2;
+    assert(link.panel.prepare(e,nav,[&](unsigned i,const RangeObservation& row){if(pair)pair[i]=row;}));
 }
 static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     auto files=atlas.rideFiles();

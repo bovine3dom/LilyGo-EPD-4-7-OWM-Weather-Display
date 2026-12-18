@@ -146,6 +146,10 @@ void pump(uint32_t real){
                 trip.pause(e.when-age);trip.wake(e.when,age);
             }
             return;
+        case Input::Channel:
+            if(cardRide && !cardRide->connection.active && cardRide->currentLeg(e.channel.at) &&
+               cardRide->ranges.take(e.channel))cardRide->useRange();
+            return;
         case Input::Provider:cardProvider(e.provider,e.when);return;
         case Input::Directions:directions(e);return;
         case Input::Clock:break;

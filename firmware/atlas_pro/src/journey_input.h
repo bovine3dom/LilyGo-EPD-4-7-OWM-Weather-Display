@@ -2,6 +2,7 @@
 #pragma once
 #include "journey_window.h"
 #include "provider_location.h"
+#include "range_record.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -10,13 +11,14 @@ namespace badge::history {
 // Sanitize at the recorder boundary. Never copy a predicted position,
 // snapped chainage, service guess or posterior into the replay queue.
 struct Input {
-    enum Kind {Fix, Radio, Rider, Wake, Clock, Directions, Provider, Kinds} kind;
+    enum Kind {Fix, Radio, Rider, Wake, Clock, Directions, Provider, Channel, Kinds} kind;
     uint32_t when=0,utc=0,age=0,tod=0;
     int32_t x=0,y=0;
     int16_t speed=-1,course=-1;
     uint8_t flags=0,sigma=0;
     float phoneRadius=0; // with original Android E7 coordinates in x/y
     ProviderLocation provider;
+    phone::RangePiece channel;
     struct Reception {uint8_t systems=0,listed=0,glo=0;int8_t signal=-1,good=-1,quality=-1,used=-1;} rf;
     struct Channels {
         uint32_t words[39]{};
@@ -40,6 +42,7 @@ class Inputs {
     uint32_t delivery=0,phoneStamp=0,phoneMs=0;
     bool historical=false,dated=false;
     Input::Channels channels;
+    phone::RangeRecord::Decoder ranges;
     uint32_t skyBoot=0,skyTime=0;
     unsigned nextPart=0;
     bool fragment(const FlightRow& r,Input& e){
@@ -59,6 +62,10 @@ public:
     bool read(const FlightRow& r,Input& e){
         e={};e.when=r.ms;e.utc=r.utc;
         switch(r.kind){
+        case FlightRow::Codes:
+        case FlightRow::Channel:
+            if(!ranges.take(r,e.channel))return false;
+            e.kind=Input::Channel;e.utc=0;break;
         case FlightRow::Provider:
             if(!e.provider.decode(r))return false;
             e.kind=Input::Provider;e.utc=0;break;

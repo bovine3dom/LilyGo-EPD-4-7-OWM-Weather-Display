@@ -6,8 +6,8 @@ static Planner planner;
 static PhoneHistory history;
 void tripReset(uint32_t now){history.resetTrip(now);}
 void receive(const Reply&,uint32_t,bool historical=false);
-// PSRAM survives controller teardown and light sleep. Raw times live for
-// one exchange. A later subframe can complete an earlier pair in that burst.
+// PSRAM survives controller teardown and light sleep. New orbits can
+// complete raw epochs from an earlier request on the same leg.
 struct Assistance {
     SignalQueue queue;
     SignalStream stream;
@@ -16,8 +16,16 @@ struct Assistance {
     Historical old;
     bool dirty=false,forecastDirty=false;
     unsigned predictedPairs=0;
-    struct Pending {SignalStream::Epoch e;bool used=false;};
-    Pending samples[64];
+    struct Pending {
+        SignalStream::Epoch e;
+        uint32_t request,nearest;
+        bool used,logged;
+    };
+    static constexpr unsigned Slots=64;
+    Pending samples[Slots];
+    RangePiece::Observation resolved[SignalStream::Epoch::Limit];
+    unsigned first=0,count=0,expired=0,unrecorded=0;
+    Pending& pending(unsigned i){return samples[(first+i)%Slots];}
     unsigned n=0,cursor=0,parts=0,pairs=0,used=0,skies=0,shadows=0;
     uint32_t peakUs=0;
 #ifdef H752_GNSS_LAB
@@ -26,6 +34,14 @@ struct Assistance {
 #endif
     void begin(){
         stream.begin();old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=predictedPairs=0;
+        expired=unrecorded=0;
+        // Compact the ring in place. Each copy goes into an earlier slot.
+        unsigned kept=0;
+        for(unsigned i=0;i<count;++i)if(!pending(i).used){
+            if(i!=kept)pending(kept)=pending(i);
+            ++kept;
+        }
+        count=kept;
     }
     void survey(){
         auto& s=stream.sky;++skies;
@@ -83,8 +99,13 @@ struct Assistance {
             auto event=stream.take(f);
             switch(event){
             case SignalStream::Codes:
-                if(n<64 && stream.epoch.n>=2 && history.currentTrip(f.at-stream.epoch.at,f.at)){
-                    auto& s=samples[n++];s.e=stream.epoch;s.used=false;
+                if(history.currentTrip(f.at-stream.epoch.at,f.at)){
+                    if(count==Slots){
+                        if(!pending(0).used)++expired;
+                        first=(first+1)%Slots;--count;if(cursor)--cursor;
+                    }
+                    auto& s=pending(count++);s.e=stream.epoch;s.request=radio::request.id;
+                    s.nearest=UINT32_MAX;s.used=s.logged=false;++n;
                 }
                 break;
             case SignalStream::Orbit:
@@ -100,32 +121,45 @@ struct Assistance {
         }
     }
     void range(bool final){
-        // Temper adjacent raw callbacks. A co-delivered Android solution
-        // already includes its own satellite measurements.
-        while(cursor<n){
-            auto& s=samples[cursor];
-            if(!final && millis()-s.e.at<1500)return;
+        while(cursor<count){
+            auto& s=pending(cursor);auto& e=s.e;
+            auto now=millis();
+            if(!final && now-e.at<1500)return; // Allow a matching solution to arrive.
             ++cursor;
-            auto same=[&](const Reply& r){return r.complete && r.radius &&
-                (std::llabs(s.e.utcMs-(r.utcMs-r.age))<750 ||
-                 std::abs(int32_t(s.e.at-(r.at-r.age)))<750);};
-            if(s.used || history.contains(s.e.utcMs) || (final && same(radio::reply)))continue;
-            float gap=codes.gap(s.e.utcMs);
-            if(gap==0 || !fusion.panel.prepare(s.e,stream.nav))continue;
-            s.used=true;++pairs;predictedPairs+=fusion.panel.predictions>0;
-            if(!timedPath())continue;
-            auto start=micros();
-            if(fusion.ranges(cardRide->passage,s.e.at,gap)){
-                codes.applied(s.e.utcMs);cardRide->refreshWinner();++used;
+            if(s.used)continue;
+            if(replay.active() || !history.currentTrip(now-e.at,now) || !codes.gap(e.utcMs)){
+                s.used=true;continue;
             }
+            s.nearest=std::min(s.nearest,history.nearest(e.utcMs));
+            if((final || radio::done) && radio::reply.position()){
+                auto& r=radio::reply;
+                s.nearest=uint32_t(std::min<int64_t>(s.nearest,std::llabs(e.utcMs-r.stamp())));
+            }
+            bool ready=fusion.panel.prepare(e,stream.nav,[&](unsigned i,const auto& r){resolved[i]=r;});
+            if(!ready && !final)continue;
+            auto status=!s.nearest?RangeRecord::Shared:ready?RangeRecord::Eligible:RangeRecord::Unresolved;
+            if(!s.logged || ready){
+                if(rideMedia.room(RangeRecord::size(e.n),badge::RawFlight::Reserve)){
+                    RangeRecord::write(bootId,now,s.request,e,resolved,status,s.nearest,
+                                       [](const badge::FlightRow& r){flightAdd(r);});
+                    s.logged=true;
+                }else ++unrecorded;
+            }
+            if(!ready && e.n>=2 && s.nearest)continue;
+            s.used=true;codes.applied(e.utcMs);
+            if(!ready || !s.nearest)continue;
+            ++pairs;predictedPairs+=fusion.panel.predictions>0;
+            if(!allocateJourney() || cardRide->connection.active || !cardRide->currentLeg(e.at))continue;
+            auto start=micros();
+            if(cardRide->ranges.keep(e.utcMs,e.at,s.nearest,resolved,e.n) && timedPath() && cardRide->useRange())++used;
             peakUs=std::max(peakUs,uint32_t(micros()-start));
-            if(!final)return; // At most one geometry pass per display tick.
+            if(!final)return;
         }
     }
     void finish(){
-        drain();range(true);
-        Serial.printf("PHONE signals nav=%u ready=%u epochs=%u pairs=%u used=%u sky=%u shadows=%u lost=%u peak_us=%u predicted_pairs=%u\n",
-            parts,stream.nav.ready(int64_t(time(nullptr))*1000),n,pairs,used,skies,shadows,queue.losses.load(),peakUs,predictedPairs);
+        drain();cursor=0;range(true);
+        Serial.printf("PHONE signals nav=%u ready=%u epochs=%u pairs=%u used=%u sky=%u shadows=%u lost=%u peak_us=%u predicted_pairs=%u expired=%u unrecorded=%u\n",
+            parts,stream.nav.ready(int64_t(time(nullptr))*1000),n,pairs,used,skies,shadows,queue.losses.load(),peakUs,predictedPairs,expired,unrecorded);
     }
 };
 static badge::MapBuf<Assistance> aid;
@@ -344,6 +378,7 @@ void tick(uint32_t now){
         radio::stop();
         if(radio::request.forecast)aid->forecasts();
         if(radio::request.raw){aid->finish();saveCache();}
+        else if(radio::request.forecast && aid->count)aid->range(true);
         if(radio::request.raw || radio::request.forecast)reportOrbits();
         if(kind==Locate)planner.result(ok,millis());
         else if(ok)planner.misses=0;

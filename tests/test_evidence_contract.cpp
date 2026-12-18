@@ -303,6 +303,10 @@ static void alignment(){
     model.power=0;assert(!first(20000,8,10).stamp);
 }
 int main(){
+    pixel::RangeNoise ranges;
+    assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
+    assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));
+    assert(ranges.weight(1,500)<ranges.weight(20,500) && ranges.weight(20,500)<ranges.weight(20));
     recovery();weak();timing();product();tuning();receptionLearning();railIntegral();passages();alignment();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }

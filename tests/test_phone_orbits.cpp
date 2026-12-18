@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/phone_cache.h"
+#include "../firmware/atlas_pro/src/journey_input.h"
 #include "../firmware/atlas_pro/src/receiver_aid.h"
 #include <cassert>
 #include <cstdio>
@@ -184,6 +185,34 @@ static void test(){
     for(auto& row:e.rows)row.rate-=67;
     assert(panel.prepare(e,nav) && fabs(cost-panel.cost(truth))<1e-8);
     assert(panel.noise.weight(.5f)<panel.noise.weight(10) && panel.noise.weight(10)<panel.noise.weight(-1));
+    // Freeze the satellite state, not the model's likelihood. A later
+    // orbit update or different noise setting can never leak into the file.
+    {
+        RangeObservation channels[4];
+        assert(panel.prepare(e,nav,[&](unsigned i,auto& a){channels[i]=a;}));
+        badge::FlightRow rows[9];unsigned at=0;
+        e.at=uint32_t(0-45000);
+        RangeRecord::write(78,10000,809,e,channels,RangeRecord::Eligible,521,[&](auto r){rows[at++]=r;});
+        assert(at==RangeRecord::size(e.n) && rows[0].age==55000 && rows[0].tod==809);
+        badge::history::Inputs read;badge::history::Input input;
+        RangePanel saved;RangePanel::Reference ref;
+        for(auto& row:rows)if(read.read(row,input)){
+            auto& p=input.channel;
+            assert(input.kind==badge::history::Input::Channel && !input.utc && input.when==10000);
+            assert(p.at==e.at && p.utcMs==e.utcMs && p.index==saved.n && p.nearest==521 && p.count==4);
+            assert(memcmp(&p.channel,&channels[p.index],sizeof(p.channel))==0);
+            saved.add(p.channel,ref);
+        }
+        assert(saved.n==4 && saved.cost(other)==panel.cost(other) && saved.cost(truth)==panel.cost(truth));
+        saved.noise.ratePower=0;assert(saved.cost(truth)<panel.cost(truth));
+        for(auto type:{RangeRecord::Unresolved,RangeRecord::Shared}){
+            rows[0].flags=type;
+            for(auto& r:rows)assert(!read.read(r,input));
+        }
+        rows[0].flags=RangeRecord::Eligible;
+        for(unsigned i=0;i<at;++i)if(i!=1)assert(!read.read(rows[i],input)); // torn first satellite
+        rows[2].boot++;for(auto& r:rows)assert(!read.read(r,input));
+    }
     e.utcMs+=100000;assert(!panel.prepare(e,nav));
     assert(!send(s,3,1,7,1) && nav.ready(stamp)==3);
     SignalQueue queue;queue.reset();

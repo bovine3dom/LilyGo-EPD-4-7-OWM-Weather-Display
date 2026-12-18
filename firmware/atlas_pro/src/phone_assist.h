@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <cmath>
 #include "pcf_clock.h"
 
@@ -121,10 +122,12 @@ struct PhoneHistory {
         return age<=INT32_MAX && (!split || age<=uint32_t(now-start));
     }
     bool currentTrip(const Reply& r,uint32_t now)const{return currentTrip(r.ageAt(now),now);}
-    bool contains(int64_t utcMs)const{
-        for(auto stamp:stamps)if(stamp==utcMs)return true;
-        return false;
+    uint32_t nearest(int64_t utcMs)const{
+        int64_t delta=UINT32_MAX;
+        for(auto stamp:stamps)if(stamp)delta=std::min<int64_t>(delta,std::llabs(stamp-utcMs));
+        return uint32_t(delta);
     }
+    bool contains(int64_t utcMs)const{return !nearest(utcMs);}
     bool insert(const Reply& r){
         if(!r.position() || contains(r.stamp()))return false;
         stamps[next++%16]=r.stamp();return true;
