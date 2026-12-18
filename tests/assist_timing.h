@@ -355,12 +355,61 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     }
     return true;
 }
+// Measure along the geography used by the badge. A GTFS stop coordinate
+// can be beside the railway. At a reversal use the incoming tangent at
+// the call, and flip the sign for the next pair of calls.
+static void offsets(unsigned index,const Leg& l,const Data& data){
+    static CardPassage passage;
+    auto& t=l.train;
+    auto files=atlas.rideFiles();
+    atlas.beginFrame();assert(lookup.begin(files));
+    int previous=-1;
+    for(unsigned i=0;i<t.run.count;++i){
+        StopName stop;ridebook::DatedCall c;uint32_t id;
+        assert(lookup.readCall(t,int(i)-t.match.at.seq,stop,c,id));
+        if(c.flags&2)continue;
+        int from=previous;previous=i;
+        sd::Hit h=t.match.at;h.seq=from<0?i:unsigned(from);
+        CardTrain start;passage.clear();
+        if(!stop.mapped() || !lookup.board(t.source,h,start))continue;
+        passage.prepare(files,lookup,start,true);
+        if(!passage.ready() || passage.firstCall()>i)continue;
+        auto& b=passage.branch(0);auto j=i-passage.firstCall();
+        if(j>=b.tt.stations)continue;
+        float s=b.tt.anchors[j].chain;
+        auto at=[&](float delta){return passage.trace({0,1,0},s+delta).p;};
+        auto centre=at(0),in=centre-at(-60),out=at(60)-centre;
+        float scale=phone::eastScale(centre);
+        in.x*=scale;out.x*=scale;
+        float before=field::norm(in),after=field::norm(out);
+        if(std::max(before,after)<1)continue;
+        float turn=before>1 && after>1?field::dot(in,out)/(before*after):0;
+        auto forward=before>1?in*(1/before):out*(1/after);
+        auto tracks=b.tt.tracks.at(s);
+        printf("Stop %u %u %d %.3f %.3f %.6f %.6f %.6f %.3f %u",index,i,from,centre.x,centre.y,
+               scale,forward.x,forward.y,turn,tracks.count());
+        if(tracks.count())printf(" %.7f %.7f",tracks.nx(),tracks.ny());
+        for(unsigned k=0;k<tracks.count();++k){
+            auto p=tracks.point(k);auto e=tracks.extent(k);
+            printf(" %.3f %.3f %d %d %d %d",p.east,p.north,e[0],int8_t(e[1]),e[2],int8_t(e[3]));
+        }
+        printf(" %s\n",stop.name);
+    }
+    end();
+    auto sample=[&](char kind,Time utc,field::V xy,float speed,float sigma){
+        if(utc>=l.begin && utc<l.until)
+            printf("Offset %u %c %lld %.3f %.3f %.3f %.3f\n",index,kind,(long long)utc,xy.x,xy.y,speed,sigma);
+    };
+    for(auto& f:data.phone)sample('P',f.utc,book.project(f.lon*1.e-7,f.lat*1.e-7),f.speed,f.radius/1.5096f);
+    for(auto& r:data.targets)sample(r.badge?'B':'R',r.utc,r.xy,r.speed,r.sigma);
+}
 static int run(){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
     bool policies=std::cin.peek()=='P',dwell=std::cin.peek()=='D';
-    if(policies || dwell)std::cin.get();
+    bool stops=std::cin.peek()=='O';
+    if(policies || dwell || stops)std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -370,6 +419,7 @@ static int run(){
         if(!found){printf("Absent %u\n",i);continue;}
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
+        if(stops){offsets(i,l,d);++total;continue;}
         if(first>0){total+=sequence(i,l,d,warmup,first,policies,dwell);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;

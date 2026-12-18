@@ -60,6 +60,8 @@ def extract(args):
             windows.append((1000*r.utc, hi, -3-r.line, r.station, r.date, '-'))
         else:
             windows.append((lo, hi, -1, 0, 0, name))
+    if args.offsets:
+        print('O', end=' ')
     if args.policy or args.dwell:
         if not args.budget:
             raise ValueError('Select the first opportunity with --budget')
@@ -307,6 +309,7 @@ if __name__ == '__main__':
                       help='Run full legs, with this many seconds until the first search')
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
     design = make.add_mutually_exclusive_group()
+    design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')
     design.add_argument('--dwell', action='store_true', help='Compare station waits with fixed --budget times')
     make.set_defaults(run=extract)
