@@ -152,14 +152,33 @@ Replay the 74 badge position records between Marseille and Paris against the sam
 Use the withheld phone positions at the original forecast times. Both host runs use position records alone.
 The original badge also used other evidence. Distances are in map metres.
 
-| 00:45–02:45 UTC, 122 comparisons | Median marker error | Maximum marker error |
-| --- | ---: | ---: |
-| Recorded badge | 49,380 m | 70,205 m |
-| Host: original alignment policy | 50,122 m | 70,606 m |
-| Host: section transitions and local railway | 1,697 m | 21,521 m |
+Compare models by [mean energy score](offline-flight.md#score-the-position-distribution) on the same measurement times.
+Report coverage and partial forecasts with the score. Use marker errors for display diagnostics.
 
-The local railway led at 110 of these times. This is a retrospective check on one journey.
-The reference and input positions share a phone receiver.
+| 00:45–02:45 UTC, 122 comparisons | Mean energy score | Median marker error | Maximum marker error |
+| --- | ---: | ---: | ---: |
+| Recorded badge | 43,985 m | 49,380 m | 70,205 m |
+| Host: original alignment policy | 44,311 m | 50,122 m | 70,606 m |
+| Host: section transitions and local railway | 3,405 m | 1,697 m | 21,521 m |
+
+Use [the badge projection and scorer](../tools/ridebook/energy_score.hpp) for each host forecast.
+For the baseline, set `BranchNoise.newSegment` and `BranchNoise.alignment.power` to zero.
+Score all retained weighted map points, including the other routes and platform tracks.
+Use the phone radius divided by 1.5096 as the per-axis receiver error in both terms.
+All 122 pairs had complete forecasts. The largest time difference was 497 ms.
+The new score was lower on each pair. The local railway led at 110 of these times.
+Across the Marseille–Paris leg, 472 of 477 pairs had complete forecasts in both runs.
+Their mean scores were 13,056 m and 1,877 m. Five new forecasts had partial support.
+
+The marker uses the median along its preferred railway at each time.
+Measure its map distance to the paired phone position. Take the median and maximum of these distances across times.
+These statistics describe the marker. Several different probability distributions can give the same marker.
+
+**Coverage check.** Centre a disk on the marker. Take the radius that contains 95% of the projected mass.
+Add the 95% receiver radius and a travel allowance of 125 m/s times the absolute time difference.
+Under the model, this expanded disk should contain at least 90% of the phone positions.
+It contained only 45 of 122 positions in the new replay. The estimator still gives too little uncertainty.
+This is a retrospective check on one journey. The reference and input positions share a phone receiver.
 The graph can stop at an unresolved junction or at the end of its movement horizon.
 Test a wider route search across the next junction and score the full distribution on other journeys.
 
