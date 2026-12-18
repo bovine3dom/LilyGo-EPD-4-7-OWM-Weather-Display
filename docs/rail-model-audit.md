@@ -155,11 +155,13 @@ The original badge also used other evidence. Distances are in map metres.
 Compare models by [mean energy score](offline-flight.md#score-the-position-distribution) on the same measurement times.
 Report coverage and partial forecasts with the score. Use marker errors for display diagnostics.
 
-| 00:45–02:45 UTC, 122 comparisons | Mean energy score | Median marker error | Maximum marker error |
-| --- | ---: | ---: | ---: |
-| Recorded badge | 43,985 m | 49,380 m | 70,205 m |
-| Host: original alignment policy | 44,311 m | 50,122 m | 70,606 m |
-| Host: section transitions and local railway | 3,405 m | 1,697 m | 21,521 m |
+The last four columns show the observed percentage of reports in each [predictive disk](offline-flight.md#score-a-frozen-european-forecast).
+
+| 00:45–02:45 UTC, 122 comparisons | Mean energy score | 50% | 80% | 90% | 95% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Recorded badge | 43,985 m | 0 | 0 | 0 | 0 |
+| Host: original alignment policy | 44,311 m | 0 | 0 | 0 | 0 |
+| Host: section transitions and local railway | 3,405 m | 23.8 | 27.9 | 32.0 | 36.1 |
 
 Use [the badge projection and scorer](../tools/ridebook/energy_score.hpp) for each host forecast.
 For the baseline, set `BranchNoise.newSegment` and `BranchNoise.alignment.power` to zero.
@@ -168,19 +170,65 @@ Use the phone radius divided by 1.5096 as the per-axis receiver error in both te
 All 122 pairs had complete forecasts. The largest time difference was 497 ms.
 The new score was lower on each pair. The local railway led at 110 of these times.
 Across the Marseille–Paris leg, 472 of 477 pairs had complete forecasts in both runs.
-Their mean scores were 13,056 m and 1,877 m. Five new forecasts had partial support.
+Their mean scores were 13,056 m and 1,877 m. Coverage at 90% increased from 23.3% to 38.1%.
+Five new forecasts had partial support. Each run produced all 477 forecasts.
 
 The marker uses the median along its preferred railway at each time.
 Measure its map distance to the paired phone position. Take the median and maximum of these distances across times.
 These statistics describe the marker. Several different probability distributions can give the same marker.
 
-**Coverage check.** Centre a disk on the marker. Take the radius that contains 95% of the projected mass.
+**Earlier check with a travel allowance.** Centre a disk on the marker. Take the radius that contains 95% of the projected mass.
 Add the 95% receiver radius and a travel allowance of 125 m/s times the absolute time difference.
 Under the model, this expanded disk should contain at least 90% of the phone positions.
-It contained only 45 of 122 positions in the new replay. The estimator still gives too little uncertainty.
-This is a retrospective check on one journey. The reference and input positions share a phone receiver.
-The graph can stop at an unresolved junction or at the end of its movement horizon.
-Test a wider route search across the next junction and score the full distribution on other journeys.
+This larger disk contained 45 of 122 observations. The standard 90% predictive disk contained 39 of 122.
+
+### Where the train runs out of track
+
+Select the 110 times when the local railway led in the host replay at `9d120f0`.
+Keep these times fixed for each trial. The [tracker](../tools/field_atlas/tracker.hpp) limits forward travel to 70 seconds of motion.
+The [map estimate](../firmware/atlas_pro/src/rail_display.h) applies this limit to the range of possible positions too.
+The [motion law](../tools/ridebook/rail_fusion.hpp) places excess probability at the ends of that range.
+
+| Local railway, time since last fix | Pairs | Mean energy score | 50% | 80% | 90% | 95% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Up to 70 s | 40 | 54 m | 72.5 | 82.5 | 92.5 | 100 |
+| Over 70 s | 70 | 5,036 m | 0 | 0 | 1.4 | 2.9 |
+
+Check if any retained track position could explain the observation.
+Sample every cell with positive probability at intervals of 5 m or less. Include alternative platform tracks.
+Allow the 95% receiver radius, 125 m/s times the absolute time difference and 5 m for sampling.
+All 40 recent observations had a possible position within this distance.
+Of the 70 later observations, 60 were outside this distance. For 51, the gap exceeded a further kilometre.
+
+**Host experiments.** Apply these changes in sequence to the same 70 later forecasts.
+All 70 forecasts were complete in every trial.
+
+| Cumulative change | Mean energy score | 50% | 80% | 90% | 95% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Allow motion for the full gap | 3,476 m | 18.6 | 27.1 | 32.9 | 35.7 |
+| Continue at a junction with one forward exit | 2,950 m | 30.0 | 38.6 | 44.3 | 47.1 |
+| Expand the graph window | 2,275 m | 40.0 | 47.1 | 52.9 | 57.1 |
+| Select the straightest forward exit at each remaining fork | 1,240 m | 54.3 | 58.6 | 61.4 | 62.9 |
+
+For the first trial set `UnassistedSeconds` to 86,400. The leading trajectory still reached a limit at 47 of the 70 times.
+It reached the edge of the loaded graph 19 times. It reached a junction 28 times.
+At 20 of those junction observations, only one exit pointed forward.
+Use a positive dot product with the incoming direction for this diagnostic.
+For the larger [graph](../firmware/atlas_pro/src/card_network.h), try a half-width of 24 km with 65,536 vertices and 62,000 links.
+Keep the original centre offset and the 4 km limit on the refresh window.
+The last trial chose one branch to measure the cost of stopping at a fork.
+It still missed 27 of 70 observations at 90%.
+
+**Next model test.** Keep the speed display threshold separate from the motion distribution.
+Load connected tracks ahead of the train. Split the incoming probability between plausible routes.
+Use direction, running speed and time to the next calls to weight the routes.
+Keep the probability of omitted paths separate. Mark forecasts with missing paths as partial.
+Reserve stop probability for evidence of a stop and the running model.
+
+Check timing uncertainty separately where the track was available.
+Outside the two-hour interval, 292 of 350 complete forecasts had a possible position within the distance allowance.
+The 90% disk covered 40.3% of the 350 observations. Check motion noise and shared errors before tuning the weights.
+These observations come from one journey and share a phone receiver. Use separate journeys for validation.
 
 ## What remains discrete
 
