@@ -27,6 +27,29 @@ public:
     unsigned count=0;
     float chain[Sites];
     float vote[Sites]; // directional contrasts, conditional on receiving signals
+    // Store the surface likelihood at each surveyed site. A finer grid
+    // can use the same observations without reading terrain from SD.
+    struct Field {
+        unsigned n=0;
+        float chain[Sites],contrast[Sites];
+        float response(float s,const ViewNoise& noise)const{
+            float distance=INFINITY,value=0;
+            for(unsigned i=0;i<n;++i){
+                float d=fabsf(s-chain[i]);
+                if(d<60)return contrast[i]; // same coalesced site as freeze()
+                if(d<distance){distance=d;value=contrast[i];}
+            }
+            // Outside the sampled sites the directional constraint
+            // decays towards unit likelihood over the resolution scale.
+            return value*noise.resolution(2*std::max(0.f,distance-60));
+        }
+    };
+    void save(Field& f)const{
+        f.n=count;
+        for(unsigned i=0;i<count;++i){
+            f.chain[i]=chain[i];f.contrast[i]=expm1f(weight*tanhf(vote[i]));
+        }
+    }
     bool freeze(const RailFusion& bank,const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,
                 uint32_t now,const RailRadio& rf,const RailPortals& map,bool bearings,bool shared=false){
         count=n=0;line=rf.line();minimum=shared?1:2;

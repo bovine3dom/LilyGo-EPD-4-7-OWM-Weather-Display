@@ -1144,7 +1144,7 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
             sd::ReceiverEpoch cached{int32_t(lround(point.latE6*.1)),int32_t(lround(point.lonE6*.1)),
                 seed.fix.utc+(tick-seed.at)/1000,tick,p.speed*3.6f,3,true,0,true};
             ridebook::PositionDensity expected;
-            for(int mode=0;mode<3;++mode){
+            for(int mode=0;mode<4;++mode){
                 auto& j=*binding::cardRide;j.reset();j.manual=true;
                 atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();starts=mounts;
                 auto& b=j.passage.active();b.anchor=seed;b.trip.started=true;
@@ -1153,6 +1153,15 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     if(!mode && i==120)j.passage.observe(cached);
                     assert(j.radio.sample(at,0,1,7,0,0,0,0,{},.1f));
                     j.condition(at);
+                    if(mode==3 && i==151){
+                        // Surveyed terrain survives a new motion grid.
+                        // The stored likelihood needs zero further reads.
+                        ridebook::RailView panels[2];auto& v=panels[0];bool use[]={true,false};
+                        assert(b.query(at).valid() && v.freeze(b.fusion,b.tt,b.trip,b.anchor,at,j.radio,
+                                                              b.profile.portals(),true));
+                        for(unsigned u=0;u<v.count;++u)v.vote[u]=v.chain[u]<bore.hi+4000?.8f:-.8f;
+                        assert(j.passage.conditionViews(j.radio,at,at,panels,use));
+                    }
                 }
                 auto last=atExit+330000;
                 float learned=j.radio.surface().looks;
@@ -1171,6 +1180,10 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                 j.passage.observe(cached);j.condition(last);
                 assert(state->reports==78 && state->logGain()==gain);
                 assert(j.passage.position(marker,law,last) && mounts==starts);
+                if(mode==3){
+                    assert(state->views==1 && b.trip.joint.views.panels==1);
+                    assert(fabsf(law.median()-expected.median())>.01f);continue;
+                }
                 if(!mode)expected=law;
                 assert(law.n && law.n==expected.n && law.total==expected.total);
                 for(unsigned k=0;k<law.n;++k){

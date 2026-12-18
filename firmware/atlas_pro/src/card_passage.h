@@ -9,6 +9,7 @@
 #include "world_zones.h"
 #include "../../../tools/ridebook/route_profile.hpp"
 #include "../../../tools/ridebook/position_factor.hpp"
+#include "../../../tools/ridebook/rail_view.hpp"
 
 namespace badge::card {
 // Conditional odds for the two resident hypotheses. A hypothesis can
@@ -113,7 +114,7 @@ private:
     const Service& service(unsigned k)const{return services[distinct?k:0];}
     RouteOdds odds;
     // A cached fix can land between two surveys. Keep only the contiguous
-    // suffix of badge counts: a new range, shadow or other likelihood
+    // suffix of badge counts and sky profiles. Any other observation
     // changes the trip revision and closes the suffix. Each resident
     // branch has one pinned RunTiming. All storage lives in PSRAM.
     struct ReceptionLag {
@@ -128,7 +129,15 @@ private:
             RouteOdds odds;
         } prior[2];
         ridebook::RadioSample reports[2*Block];
-        unsigned n=0;
+        static constexpr unsigned Views=8;
+        ridebook::RailView::Field panels[Views][2];
+        uint8_t view[2*Block]; // zero for counts, otherwise panel index + 1
+        unsigned n=0,next=0;
+        void trim(unsigned skip){
+            n-=skip;
+            std::memmove(reports,reports+skip,n*sizeof(*reports));
+            std::memmove(view,view+skip,n*sizeof(*view));
+        }
         uint32_t revision[2]{};
     } lag;
     unsigned count=0,version=0;
@@ -683,10 +692,43 @@ private:
             if(j.n==1)s.run=j.runs[0];
         }
     }
+    void repeatView(unsigned index){
+        auto at=lag.reports[index].at;
+        float gain[2]={};
+        for(unsigned i=0;i<count;++i){
+            auto& field=lag.panels[lag.view[index]-1][i];
+            if(!field.n)continue;
+            auto& b=paths[i];auto q=b.query(at);
+            if(!q.valid())continue;
+            auto& d=*q.density;auto noise=b.fusion.tuning().view;
+            ridebook::PositionFactor factor(0,1);
+            bool changed=false;
+            auto score=[&](float lo,float hi,unsigned,int){
+                auto span=ridebook::PortalFactor::exposure(b.profile.portals(),0,lo,hi,noise.portalM);
+                float sky=span.surface*noise.resolution(hi-lo);
+                float value=1+roundf(255*sky)/255*field.response(.5f*(lo+hi),noise);
+                changed|=value!=1;
+                return value;
+            };
+            if(!factor.cells(d,b.trip.selected,score))continue;
+            auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
+            gain[i]=logf(factor.apply(b.trip,a.fix.utc,at));
+            auto& j=b.trip.joint;auto& history=j.views;
+            history.at=at;history.chain=d.median();++history.panels;
+            if(changed)++j.runs[0].views;
+        }
+        relativeLogGain(gain[0],gain[1],true);
+    }
     void repeat(unsigned first,unsigned n){
-        if(!n)return;
-        auto p=lag.reports+first;
-        applyReception({p,n,0,n,0,UINT32_MAX},p[n-1].at);
+        unsigned end=first+n;
+        while(first<end){
+            if(lag.view[first]){repeatView(first++);continue;}
+            unsigned stop=first+1;
+            while(stop<end && !lag.view[stop])++stop;
+            auto p=lag.reports+first;
+            applyReception({p,stop-first,0,stop-first,0,UINT32_MAX},lag.reports[stop-1].at);
+            first=stop;
+        }
     }
     bool rewindReception(uint32_t at){
         if(!currentReception() || int32_t(lag.reports[lag.n-1].at-at)<=0)return false;
@@ -709,8 +751,7 @@ private:
         }
         unsigned first=block*lag.Block;
         repeat(first,split-first);
-        lag.n-=split;
-        if(split)std::memmove(lag.reports,lag.reports+split,lag.n*sizeof(*lag.reports));
+        if(split)lag.trim(split);
         return true;
     }
     void replayReception(){
@@ -724,21 +765,53 @@ private:
         }
         markReception();
     }
-public:
-    void condition(const ridebook::RailRadio& rf,uint32_t now){
-        if(!count || !rf.count())return;
+    void beginReception(){
         if(!currentReception())lag.n=0;
         if(lag.n==2*lag.Block){
-            lag.prior[0]=lag.prior[1];lag.n=lag.Block;
-            std::copy_n(lag.reports+lag.Block,lag.Block,lag.reports);
+            lag.prior[0]=lag.prior[1];lag.trim(lag.Block);
         }
         if(lag.n%lag.Block==0)checkpoint(lag.n/lag.Block);
+    }
+public:
+    bool conditionViews(const ridebook::RailRadio& rf,uint32_t at,uint32_t now,
+                        ridebook::RailView* views,const bool* use){
+        beginReception();
+        bool changed=false,applied[2]={};float gain[2]={};
+        for(unsigned i=0;i<count;++i)if(use[i]){
+            auto& b=paths[i];auto& joint=b.trip.joint;
+            auto p=joint.find(b.trip.selected);
+            float old=p && joint.fix==b.anchor.fix.utc?p->logGain():0;
+            if(!views[i].apply(b.tt,b.trip,b.anchor,now,rf))continue;
+            applied[i]=changed=true;
+            if(auto q=joint.find(b.trip.selected))gain[i]=q->logGain()-old;
+        }
+        if(!changed)return false;
+        relativeLogGain(gain[0],gain[1],true);
+        // Keep the entire old posterior if a late panel or a full site
+        // cache closes the sequence that can be replayed exactly in time.
+        unsigned slot=lag.next;
+        if((lag.n && int32_t(at-lag.reports[lag.n-1].at)<0) ||
+           std::find(lag.view,lag.view+lag.n,slot+1)!=lag.view+lag.n){
+            lag.n=0;return true;
+        }
+        for(unsigned i=0;i<count;++i){
+            auto& f=lag.panels[slot][i];f.n=0;
+            if(applied[i])views[i].save(f);
+        }
+        lag.next=(slot+1)%lag.Views;
+        lag.view[lag.n]=slot+1;
+        lag.reports[lag.n++].at=at;markReception();
+        return true;
+    }
+    void condition(const ridebook::RailRadio& rf,uint32_t now){
+        if(!count || !rf.count())return;
+        beginReception();
         unsigned added=applyReception(rf.recent(),now);
         if(!added)return;
         // A bulk import at train selection becomes part of the next
         // checkpoint. Only append a new, individually observed report.
         if(added!=1 || rf.latest().at!=now || rf.line()!=0){lag.n=0;return;}
-        lag.reports[lag.n++]=rf.latest();markReception();
+        lag.view[lag.n]=0;lag.reports[lag.n++]=rf.latest();markReception();
     }
     field::Pose trace(field::Axis axis,float shift,float* reached=nullptr)const{
         if(unsigned(axis.id)>=count)return {{},{},0,-1,field::Free};
