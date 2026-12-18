@@ -36,6 +36,7 @@ public final class MainActivity extends Activity {
     private AssociationInfo pendingBadge;
     private boolean wasActive, starting;
     private String recordMode = Recorder.START;
+    private boolean network, motion;
     private String selected;
     private static volatile boolean exporting;
     private final Runnable refresh = new Runnable() {
@@ -110,6 +111,8 @@ public final class MainActivity extends Activity {
         if (saved != null) {
             selected = saved.getString("selected");
             recordMode = saved.getString("recordMode", Recorder.START);
+            network = saved.getBoolean(Recorder.NETWORK);
+            motion = saved.getBoolean(Recorder.MOTION);
         }
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -147,14 +150,9 @@ public final class MainActivity extends Activity {
         primary = action("Start recording", v -> {
             if (Recorder.live != null) { send(Recorder.STOP);return; }
             recordMode = Recorder.START;
-            if (!Assist.running) { requestStart();return; }
-            new AlertDialog.Builder(this).setTitle("Record with Assist")
-                    .setMessage("Save badge exchanges and satellite data on this phone.\n\n"
-                            + "Requests only: record during Assist searches. GPS can rest between requests.\n\n"
-                            + "Continuous: keep GPS on for the whole trip. Uses more battery.")
-                    .setPositiveButton("Requests only", (d, i) -> { recordMode = Recorder.BURSTS; requestStart(); })
-                    .setNeutralButton("Continuous", (d, i) -> requestStart())
-                    .setNegativeButton("Cancel", null).show();
+            network = motion = false;
+            if (Assist.running) recordingOptions();
+            else requestStart();
         });
         tint(primary, MINT, BG);
         mark = action("Mark", v -> {
@@ -215,6 +213,37 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void recordingOptions() {
+        LinearLayout content = box(LinearLayout.VERTICAL);
+        content.setPadding(dp(22), dp(6), dp(22), dp(6));
+        RadioGroup modes = new RadioGroup(this);
+        RadioButton bursts = new RadioButton(this), continuous = new RadioButton(this);
+        bursts.setText("Requests only");
+        continuous.setText("Continuous GPS · higher battery use");
+        modes.addView(bursts);
+        modes.addView(continuous);
+        bursts.setChecked(true);
+        add(content, modes, 2);
+        add(content, text("Extra data for this log", 16, MINT, true), 16);
+        CheckBox locations = new CheckBox(this), sensors = new CheckBox(this);
+        locations.setText("Network location");
+        sensors.setText("Phone motion");
+        add(content, locations, 6);
+        add(content, text("Save Android’s last network position, even from before this recording. "
+                + "One lookup per GPS search can use mobile data.", 14, SOFT, false), 0);
+        add(content, sensors, 8);
+        add(content, text("Sample turns and acceleration during Assist searches.", 14, SOFT, false), 0);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        new AlertDialog.Builder(this).setTitle("Record with Assist").setView(scroll)
+                .setPositiveButton("Record", (d, i) -> {
+                    recordMode = bursts.isChecked() ? Recorder.BURSTS : Recorder.START;
+                    network = locations.isChecked();
+                    motion = sensors.isChecked();
+                    requestStart();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
     @Override public void onResume() {
         super.onResume();
         listSessions();
@@ -231,6 +260,8 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putString("selected", selected);
         out.putString("recordMode", recordMode);
+        out.putBoolean(Recorder.NETWORK, network);
+        out.putBoolean(Recorder.MOTION, motion);
     }
 
     private boolean allowed(String permission) {
@@ -341,6 +372,8 @@ public final class MainActivity extends Activity {
     }
     private void send(String action) {
         Intent command = new Intent(this, Recorder.class).setAction(action);
+        if (Recorder.START.equals(action) || Recorder.BURSTS.equals(action))
+            command.putExtra(Recorder.NETWORK, network).putExtra(Recorder.MOTION, motion);
         try {
             if (Recorder.isStart(action)) startForegroundService(command);
             else startService(command);
@@ -444,10 +477,12 @@ public final class MainActivity extends Activity {
             if (resting) { signals.setText("—"); plot.show(null, false); }
             return;
         }
+        String extra = (s.network ? "  ·  " + s.networkFixes + " network positions" : "")
+                + (s.motion ? "  ·  " + s.motionSamples + " motion samples" : "");
         if (s.bursts) {
             subtitle.setText("Requests only  ·  " + (s.sampling ? "Recording GPS" : "Waiting for badge"));
             message.setTextColor(SOFT);
-            message.setText(s.attempts + " GPS searches  ·  " + s.freshEpochs + " raw epochs saved");
+            message.setText(s.attempts + " GPS searches" + extra);
             if (!s.sampling) { signals.setText("—"); plot.show(null, false); }
             return;
         }
@@ -459,6 +494,7 @@ public final class MainActivity extends Activity {
                 : s.stalled(now) ? "Receiver time stalled. Still recording."
                 : raw ? "Receiving raw satellite data" : s.epochs > 0 ? "Raw data paused. Still recording."
                 : "Waiting for raw satellite data");
+        message.append(extra);
     }
 
     private void listSessions() {

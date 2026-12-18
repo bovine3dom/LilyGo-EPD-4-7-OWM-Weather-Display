@@ -17,8 +17,8 @@ Update this table with each change. Record the test and the installed build sepa
 | Endurance times on the map | Sketch: mark future positions along the predicted railway. | Check dwells, forks and overlaps. |
 | SD history beyond eight rides | Eight summaries in flash. SD recorder sessions contain the raw observations. | Save nine journeys and reopen the first. |
 | Replay a saved journey | Walensee sample only. Plan **As recorded** first, then **Recalculate**. | Seek across a transfer and restore the live map. |
-| Network location | Proposed phone trial | Check the cache, repeated timestamps, missing provider and GPS misses. |
-| Phone motion | Proposed phone trial | Check turns, handling and listener release. |
+| Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: cache repeats, GPS misses and mock providers. |
+| Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Reader tests: signed turns, tilted phone and gaps. |
 | Between trains | Planned: suspend matching for a walk or ferry. | Walk beside a railway and resume matching. |
 | Journey timeline and Träwelling | Planned: leg boundaries, review and optional private drafts. | Test offline edits and duplicate prevention. |
 
@@ -63,7 +63,7 @@ Count the visit once, even when the rider changes trains at the same platform.
 Open the calls for the active leg from **Trip details**. Also offer the calls from the current service in the picker.
 Keep the whole footer as one touch target. **Back** returns to the previous screen. **Home** returns to the last map.
 Keep **Probability** in the main menu.
-Use [optional phone observations](phone-assist.md#proposed-network-location-and-curves) in the same estimate as the badge receiver.
+Use [optional phone observations](phone-assist.md#phone-observation-trial-in-version-113) in the same estimate as the badge receiver.
 
 [Station calls sketch](../examples/field-atlas/europe/plan-calls.png) · [Endurance sketch](../examples/field-atlas/europe/plan-endurance.png)
 

@@ -55,12 +55,28 @@ Against 19 later phone positions from 10:20:24 to 10:21:13 UTC, those two pairs 
 Mean energy score fell from 3,414 m to 905 m. These positions cover one short interval after one outage.
 The continuous recording kept the receiver warm. Use **Requests only** to measure acquisition with normal power management.
 
-## Proposed: network location and curves
+## Phone observation trial in version 1.13
 
-Test both inputs in **Requests only** before changing the badge protocol.
-Keep the [GPS budget](#automatic-searches-in-version-112), recording controls and offline operation.
-Log the source, monotonic measurement time, UTC, uncertainty and delivery time.
-Use the same observation once, even when a cache returns it in several requests.
+In [Record with Assist](../android/rail-sidecar/README.md#record-with-assist), choose **Requests only**.
+Select **Network location** and **Phone motion** for the test. Tap **Record**.
+Use **Continuous GPS** for a separate reference trip. The optional sensors use the same short Assist windows in both modes.
+A position request reads the network cache even when a GPS budget pause applies.
+A clock request leaves both optional sources idle. The app cancels a pending current lookup when a search ends.
+The extra observations stay in the phone recording. The badge keeps its original GPS budget and packets.
+
+Run `python3 tools/ridebook/phone_gnss.py /private/rail-test-requests.jsonl.gz`. Check `search_sensors`:
+
+- `network_results` counts all outcomes. The reader counts each Android measurement time once in `positions`.
+  Check the age and reported radius. The summary omits coordinates.
+  `new_network_with_no_gps_reply_fix` counts requests with a distinct network observation and a GPS miss in the reply.
+  A network position can share errors with a later fix. Use separate observations to test calibration.
+- `motion` lists each burst. [Sensor timestamps](https://developer.android.com/reference/android/hardware/SensorEvent#timestamp)
+  use the elapsed clock. The phone requests 25 Hz. Inspect the sample spans and maximum gaps.
+  The reader integrates the vertical component of angular velocity. Positive `right_deg` means a clockwise turn.
+  `transverse_deg` measures accumulated rotation about horizontal axes. `acceleration_rms_mps2` uses acceleration with gravity removed.
+  These numbers describe the phone. A hand turn around the vertical can look exactly like a railway curve.
+
+Compare paired energy scores and calibration on held-out trips before using either source on the badge.
 
 ### Try network location first
 
@@ -68,7 +84,7 @@ Use the same observation once, even when a cache returns it in several requests.
    [network provider](https://developer.android.com/reference/android/location/LocationManager#NETWORK_PROVIDER).
    A cache read starts no new search. The provider can use mobile towers and Wi-Fi.
    Availability depends on the phone, settings and coverage.
-2. In a separate opt-in trial, request one current network position within the same window.
+2. For the opt-in trial, request [one current network position](https://developer.android.com/reference/android/location/LocationManager#getCurrentLocation(java.lang.String,%20android.location.LocationRequest,%20android.os.CancellationSignal,%20java.util.concurrent.Executor,%20java.util.function.Consumer)) within the same window.
    Cancel at the existing deadline. Measure the extra energy and network use.
    Keep the location estimate and its accuracy. Leave access point and cell IDs on the phone.
 3. Compare network positions with later independent evidence. Include busy stations, open line and tunnels.

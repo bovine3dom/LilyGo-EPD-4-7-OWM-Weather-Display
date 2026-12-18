@@ -356,6 +356,7 @@ public final class Assist extends Service {
         pump();
     }
     private void locate() {
+        Recorder.networkCache(request.id);
         reason = AssistPacket.FAULT;
         detail = bestRadius = 0;
         stale = false;

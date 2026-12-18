@@ -34,7 +34,7 @@ final class Events {
                 .v("adrCapability", c.hasAccumulatedDeltaRange()).v("intervalMs", 1000);
     }
 
-    // A cached result can precede consent for this recording. Keep only timing and quality.
+    // A short GPS test has permission to save only timing and quality for old fixes.
     static Row fixMeta(String type, Location f) {
         Row r = at(type).v("utcMs", f.getTime()).v("elapsedNs", f.getElapsedRealtimeNanos())
                 .v("mock", f.isMock());
@@ -43,8 +43,10 @@ final class Events {
         return r;
     }
 
-    static Row fix(Location f) {
-        Row r = fixMeta("fix", f).v("lat", f.getLatitude()).v("lon", f.getLongitude());
+    static Row fix(Location f) { return position("fix", f); }
+
+    static Row position(String type, Location f) {
+        Row r = fixMeta(type, f).v("lat", f.getLatitude()).v("lon", f.getLongitude());
         if (f.hasAltitude()) r.v("ellipsoidM", f.getAltitude());
         if (f.hasVerticalAccuracy()) r.v("verticalSigmaM", f.getVerticalAccuracyMeters());
         if (f.hasMslAltitude()) r.v("mslM", f.getMslAltitudeMeters());

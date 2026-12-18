@@ -57,7 +57,7 @@ Then repeat the pairing steps. See [phone assistance](../../docs/phone-assist.md
 
 ## Record with Assist
 
-Start Assist. Tap **Record with Assist**. Select one of these modes:
+Start Assist. Tap **Record with Assist**. Select a mode and any extra data. Tap **Record**.
 
 - **Requests only** saves satellite measurements during the GPS searches that Assist starts.
   This mode uses the same search budget, early stop and cache as Assist. It permits receiver duty cycling.
@@ -65,6 +65,16 @@ Start Assist. Tap **Record with Assist**. Select one of these modes:
 - **Continuous** requests full tracking once a second. Use this mode for a reference trace along the railway.
   Allow for higher battery use. The recorder can keep the receiver and its position cache ready for Assist.
   You can also start a continuous recording before you start Assist.
+
+Version 1.13 adds two optional sources for the phone log. Each recording starts with both options clear.
+
+- **Network location** saves Android's last network position at each position request. This can include a position from before the recording.
+  During a GPS search, Android also gets one request for a current network position. Android can use mobile data.
+- **Phone motion** samples the gyroscope, gravity sensor and accelerometer during Assist searches.
+  You can use the phone normally. For comparison, keep it still for some searches.
+
+Both options use the existing Assist windows, including with **Continuous GPS**. The badge receives its usual GPS packets.
+The [phone log reader](../../docs/phone-assist.md#phone-observation-trial-in-version-113) reports the extra samples separately.
 
 Lock the screen. Tap **Stop & save** to close the file and keep Assist active.
 **Stop Assist** also saves a requests-only log. A continuous recording uses its own stop control.
@@ -265,6 +275,8 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `raw` | Receiver clock, elapsed time when available, discontinuity counter, measurements and gain control |
 | `sky`, `nav` | Signal directions, strength, use in fixes and optional navigation messages |
 | `fix` | GPS provider time, elapsed time, coordinates, accuracy and available motion fields |
+| `networkLocation` | Request ID, cache or current lookup, result, provider, position and uncertainty when available |
+| `motionStart`, `motion`, `motionEnd` | Request ID, registered sensors, raw axes, accuracy and sample time |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
@@ -279,6 +291,7 @@ Install a JDK, OpenSSL, Android SDK Platform 36 and Build Tools 36.0.0. Set `AND
 ```sh
 android/rail-sidecar/build.sh
 python3 tests/test_phone_gnss.py
+python3 tests/test_phone_sensors.py
 python3 tests/test_phone_lnav.py
 python3 tests/test_phone_assist.py
 ```

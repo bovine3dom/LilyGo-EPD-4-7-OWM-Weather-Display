@@ -14,6 +14,7 @@ import zlib
 
 from card_ride import collect
 from phone_link import AssistLog
+from phone_sensors import SensorLog
 from decode_flight import ROW, slots
 from utc_windows import excluded, parse_with_windows
 from flight_report import U32, adjacent, elapsed, stats, xy
@@ -154,6 +155,7 @@ def epoch_time(clock, last_fix, leap, receipt_ns=None):
 def read_session(stream, leap=None, epochs=None, windows=(), link=None):
     if link is None:
         link = AssistLog()
+    sensors = SensorLog(windows)
     counts, clocks, systems = Counter(), Counter(), Counter()
     fixes, raw_times, pair_times = {}, set(), set()
     seen = set()
@@ -173,6 +175,7 @@ def read_session(stream, leap=None, epochs=None, windows=(), link=None):
         end = now
         counts[kind] += 1
         link.observe(row)
+        sensors.observe(row)
         if kind == 'fix' and not row['mock'] and row['utcMs'] > 0:
             last_fix = row
             if not excluded(windows, row['utcMs']):
@@ -225,6 +228,9 @@ def read_session(stream, leap=None, epochs=None, windows=(), link=None):
                   signals_by_android_constellation=dict(systems), valid_adr_signals=counts['adr_valid'],
                   epoch_timing=dict(clocks), gps_l1_pair_epochs=counts['pairs'],
                   gps_l1_difference_only_epochs=counts['relative'])
+    trial = sensors.summary()
+    if trial:
+        report['search_sensors'] = trial
     if link.windows or link.counts or link.requests_only:
         report['acquisition'] = link.summary()
         for f in fixes.values():

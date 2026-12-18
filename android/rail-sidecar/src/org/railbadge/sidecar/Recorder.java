@@ -4,6 +4,7 @@ package org.railbadge.sidecar;
 import android.app.*;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.hardware.SensorManager;
 import android.location.*;
 import android.os.*;
 import java.io.File;
@@ -13,10 +14,17 @@ import java.util.concurrent.Executor;
 /** Only an explicit start from the visible activity opens a recording. */
 public final class Recorder extends Service {
     static final String START = "record", TEST = "test", BURSTS = "bursts", STOP = "stop", MARK = "mark", CHANNEL = "ride";
+    static final String NETWORK = "networkTrial", MOTION = "motionTrial";
     private static final int NOTICE = 1;
     static final class Live {
-        final boolean trial, bursts;
-        Live(String action) { trial = TEST.equals(action); bursts = BURSTS.equals(action); }
+        final boolean trial, bursts, network, motion;
+        Live(Intent command) {
+            trial = TEST.equals(command.getAction());
+            bursts = BURSTS.equals(command.getAction());
+            network = !trial && command.getBooleanExtra(NETWORK, false);
+            motion = !trial && command.getBooleanExtra(MOTION, false);
+        }
+        volatile int networkFixes, motionSamples;
         volatile boolean sampling;
         volatile long nextAt;
         volatile int attempts, useful;
@@ -51,26 +59,55 @@ public final class Recorder extends Service {
         return START.equals(action) || TEST.equals(action) || BURSTS.equals(action);
     }
 
-    // Only Assist opens a location request in this mode. Follow its lifetime,
-    // including an early fix, disconnect or failure. Never schedule a GPS wake.
+    // Cache reads also cover a GPS budget pause or an immediate GPS reply.
+    private final java.util.HashSet<Long> networkTimes = new java.util.HashSet<>();
+    private SearchSensors sensors;
+    static void networkCache(int id) {
+        Recorder r = journal;
+        if (r == null || !r.state.network || r.state.stopping) return;
+        r.worker.post(() -> {
+            if (!r.closed) r.extra(SearchSensors.cache(Integer.toUnsignedLong(id), r.gps));
+        });
+    }
+    private void extra(Events.Row row) {
+        write(() -> {
+            session.line(row.toString());
+            if ("motion".equals(row.optString("type"))) ++state.motionSamples;
+            if ("networkLocation".equals(row.optString("type")) && row.has("elapsedNs")
+                    && !row.optBoolean("mock") && networkTimes.add(row.optLong("elapsedNs"))) ++state.networkFixes;
+        });
+    }
+
+    // Follow Assist's lifetime, including an early reply, disconnect or failure.
+    // Continuous recording keeps its own GPS listener between Assist searches.
     private volatile long burstUntil;
     private long burstId;
     static void beginBurst(int id, long until) {
         Recorder r = journal;
-        if (r == null || !r.state.bursts || r.state.stopping) return;
+        if (r == null || r.state.stopping || !(r.state.bursts || r.state.network || r.state.motion)) return;
         r.burstUntil = until;
-        r.worker.post(() -> r.write(() -> {
-            r.burstId = Integer.toUnsignedLong(id);
-            r.state.attempts++;
-            r.state.sampling = true;
-            r.session.line(r.totals("burstStart").v("id", r.burstId).toString());
-            long remaining = until - SystemClock.elapsedRealtime();
-            if (r.burstUntil == until && remaining > 0) {
-                r.worker.postDelayed(r.expireBurst, remaining);
-                r.listen();
-                r.notices.notify(NOTICE, r.notice());
-            }
-        }));
+        r.worker.post(() -> r.write(() -> r.startBurst(Integer.toUnsignedLong(id), until)));
+    }
+    private void startBurst(long id, long until) throws IOException {
+        burstId = id;
+        if (state.bursts) {
+            state.attempts++;
+            state.sampling = true;
+            session.line(totals("burstStart").v("id", id).toString());
+        }
+        long remaining = until - SystemClock.elapsedRealtime();
+        if (burstUntil != until || state.stopping) return; // endBurst follows the final fix in the queue.
+        if (remaining <= 0) { finishBurst(); return; }
+        worker.postDelayed(expireBurst, remaining);
+        if (state.bursts) {
+            listen();
+            notices.notify(NOTICE, notice());
+        }
+        if ((state.network || state.motion) && burstUntil == until && !state.stopping) {
+            sensors = new SearchSensors(id, until, getSystemService(SensorManager.class), this::extra);
+            if (state.network) sensors.request(gps, worker);
+            if (state.motion && burstUntil == until && !state.stopping) sensors.listen(worker);
+        }
     }
     static void assistFix(Location f) {
         Recorder r = journal;
@@ -90,8 +127,9 @@ public final class Recorder extends Service {
     }
     private final Runnable expireBurst = () -> write(this::finishBurst);
     private void finishBurst() throws IOException {
-        if (!state.sampling) return;
         worker.removeCallbacks(expireBurst);
+        if (sensors != null) { sensors.close(); sensors = null; }
+        if (!state.sampling || closed) return;
         unlisten();
         state.sampling = false;
         session.line(totals("burstEnd").v("id", burstId).toString());
@@ -172,7 +210,7 @@ public final class Recorder extends Service {
             return START_NOT_STICKY;
         }
         problem = null;
-        state = new Live(action);
+        state = new Live(intent);
         notices = getSystemService(NotificationManager.class);
         gps = getSystemService(LocationManager.class);
         try {
@@ -211,7 +249,8 @@ public final class Recorder extends Service {
         session = new Session(getFilesDir(), state.wall, state.trial, state.bursts);
         state.file = session.file;
         Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
-                .v("linkSchema", 1).v("requestsOnly", state.bursts);
+                .v("linkSchema", 1).v("requestsOnly", state.bursts)
+                .v(NETWORK, state.network).v(MOTION, state.motion);
         if (state.trial) {
             trial = new FixTrial(this, state);
             info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);
@@ -401,6 +440,7 @@ public final class Recorder extends Service {
         worker.removeCallbacks(heartbeat);
         worker.removeCallbacks(endProbe);
         worker.removeCallbacks(expireBurst);
+        if (sensors != null) { sensors.close(); sensors = null; }
         if (state.bursts && state.sampling) unlisten();
         // Publish the file before any binder call that waits for receiver shutdown.
         if (session != null) {
