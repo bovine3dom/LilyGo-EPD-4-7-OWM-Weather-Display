@@ -3,6 +3,10 @@ import gzip
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
 import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 import zlib
@@ -21,6 +25,22 @@ def scores(call, offset, missing=None, partial=None):
 
 
 class Timing(unittest.TestCase):
+    def test_request_offsets_are_in_seconds(self):
+        with tempfile.TemporaryDirectory() as work:
+            phone = Path(work)/'trace.gz'
+            phone.write_bytes(trace(dict(type='fix', utcMs=1000, elapsedNs=12345678, bootNs=14345679,
+                                         wallMs=3000, lat=45, lon=9, accuracyM=700)).getvalue())
+            for option, kind, value in [('--pinned-offset', 'P', 0), ('--pinned-offset', 'P', 540),
+                                        ('--automatic', 'A', 420)]:
+                output = subprocess.check_output(
+                    [sys.executable, Path(__file__).with_name('assist_timing.py'), 'extract', phone,
+                     '--leg', '1970-01-01T00:00:00Z', '1970-01-01T01:00:00Z', 'IC',
+                     option, str(value)], text=True)
+                header, service, fix = output.splitlines()
+                self.assertEqual(header, f'{kind} 5000 {value} 1')
+                self.assertEqual('IC' in service, kind == 'P')
+                self.assertTrue(fix.startswith('P 1000 '))
+
     def test_delivery_epoch_and_uncertainty(self):
         row = dict(type='fix', utcMs=1000, elapsedNs=12345678, bootNs=14345679, wallMs=3000,
                    lat=45, lon=9, accuracyM=700)

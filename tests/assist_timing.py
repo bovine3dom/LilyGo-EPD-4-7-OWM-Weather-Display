@@ -71,6 +71,9 @@ class MotionInputs:
 def extract(args):
     windows = []
     choices = []
+    if args.pinned_offset is not None and (not 0 <= args.pinned_offset < 600 or args.budget
+                                           or args.live or args.gap_stride is not None):
+        raise ValueError('Use --pinned-offset with 0 to 599 seconds and fixed UTC windows')
     if args.automatic is not None:
         if not 0 <= args.automatic < 600 or args.choices or args.budget or args.live or args.gap_stride is not None:
             raise ValueError('Use --automatic with an offset of 0 to 599 seconds and fixed UTC windows')
@@ -118,6 +121,8 @@ def extract(args):
         print(('B' if args.order_test else '')+design, end=' ')
     if args.automatic is not None:
         print('A', args.warmup * 1000, args.automatic, len(windows))
+    elif args.pinned_offset is not None:
+        print('P', args.warmup * 1000, args.pinned_offset, len(windows))
     else:
         print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
@@ -409,6 +414,8 @@ if __name__ == '__main__':
     make.add_argument('--order-test', action='store_true', help='Compare immediate and batched turn delivery with controls')
     design.add_argument('--automatic', type=int, metavar='SECONDS',
                         help='Discover services from sparse fixes alone, with this offset to the first phone search')
+    design.add_argument('--pinned-offset', type=int, metavar='SECONDS',
+                        help='Use a rider choice and a common seed for --assist-plan or --assist-field')
     design.add_argument('--departure', action='store_true', help='Compare post-departure GPS windows with --budget')
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')
