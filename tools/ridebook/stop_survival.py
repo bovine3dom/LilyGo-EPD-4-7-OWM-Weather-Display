@@ -76,20 +76,23 @@ def evaluate(data, knots, seen):
         return public_stop(knots, seen+t)/base
     def slow(t):
         return exp(-t/300)
+    def first(t):
+        return public_stop(knots, t)
 
-    horizon = int(ceil(max(60*KNOTS[-1], max(data))-seen))
+    horizon = int(ceil(max(60*KNOTS[-1], max(data)-seen)))
     # One-second midpoint quadrature, followed by the exact integral of
     # squared survival beyond the longest held-out wait and the last knot.
-    horizon = max(0, horizon)
     remaining = [truth(i+.5) for i in range(horizon)]
-    for name, predict in [('exp', slow), ('public', trial)]:
+    scale = 120*knots[-1]*(KNOTS[-1]-KNOTS[-2])/(knots[-2]-knots[-1])
+    tail = scale+horizon-60*KNOTS[-1]
+    # The first-observation control isolates the effect of knowing how
+    # long the train has been stationary, with identical fitted knots.
+    for name, predict, integral in [('exp', slow, 150), ('public', trial, (tail+seen)/3), ('first', first, tail/3)]:
         score = 0.
         for i, real in enumerate(remaining):
             pred = predict(i+.5)
             score += real*(1-pred)**2 + (1-real)*pred**2
-        scale = 120*knots[-1]*(KNOTS[-1]-KNOTS[-2])/(knots[-2]-knots[-1])
-        tail = 150 if name == 'exp' else (scale+seen+horizon-60*KNOTS[-1])/3
-        score += tail*predict(horizon)**2
+        score += integral*predict(horizon)**2
         coverage = []
         for level in LEVELS:
             lo, hi = (1-level)/2, (1+level)/2
@@ -103,11 +106,12 @@ def main(args):
     for part in (args.fit, args.check):
         data = Counter()
         for source in part:
-            key = source if args.darwin else Path(source).resolve()
+            archive = args.darwin and Path(source).suffix.lower() != '.csv'
+            key = source if archive else Path(source).resolve()
             if key in used:
                 raise ValueError('Use each source once')
             used.add(key)
-            if args.darwin:
+            if archive:
                 from dwell_delays import darwin
                 data.update(60*r[2] for r in darwin(args.darwin, source))
             else:
@@ -115,12 +119,17 @@ def main(args):
         groups.append(data)
         print('Calls', sum(data.values()), 'zero duration', data[0], 'seconds', exposure(data, 0))
     train, check = groups
+    if not exposure(check, 0):
+        raise ValueError('Need positive dwell time in validation data')
     knots = fit(train)
     print('Knot minutes', *KNOTS)
     print('Survival', *(f'{s:.5f}' for s in knots))
     print('observed_s exposure_min actual_wait_120% model time_CRPS_s coverage% 50/80/90/95')
     for seen in (0, 60, 120, 300, 600):
         total = exposure(check, seen)
+        if not total:
+            print(seen, 'no exposure')
+            continue
         for name, score, cov in evaluate(check, knots, seen):
             print(seen, round(total/60, 1), round(100*exposure(check, seen+120)/total, 2),
                   name, round(score, 2), *(round(c, 2) for c in cov))
@@ -128,7 +137,7 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--darwin', type=Path, help='Use archive dates in place of CSV paths')
+    parser.add_argument('--darwin', type=Path, help='Accept archive dates alongside CSV paths')
     parser.add_argument('--fit', nargs='+', required=True)
     parser.add_argument('--check', nargs='+', required=True)
     main(parser.parse_args())

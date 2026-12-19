@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import argparse
+from contextlib import redirect_stdout
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -25,8 +27,14 @@ class StopSurvival(unittest.TestCase):
             self.assertEqual(calls(p), {30: 2, 60: 1})
             p.write_text('dwell,count\n0.5,2\n1,1\n')
             self.assertEqual(calls(p), {30: 2, 60: 1})
-            with self.assertRaisesRegex(ValueError, 'once'):
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'once'):
                 main(argparse.Namespace(fit=[p], check=[p], darwin=None))
+            q = Path(d)/'training.csv'
+            q.write_text('dwell_s,count\n60,500\n3600,1\n')
+            with redirect_stdout(io.StringIO()) as out:
+                main(argparse.Namespace(fit=[q], check=[p], darwin=Path(d)))
+            self.assertIn('0 2.0 0.0 public', out.getvalue())
+            self.assertIn('600 no exposure', out.getvalue())
 
     def test_interpolation_inverse_and_tail(self):
         knots = fit({60: 100, 120: 50, 180: 1, 3600: 2})
@@ -41,7 +49,9 @@ class StopSurvival(unittest.TestCase):
         # A uniform residual over one minute has expected CRPS 60/6.
         # A vanishingly rare long wait preserves a continuous fitted tail.
         knots = fit({60: 500000, 3600: 1})
-        _, score, coverage = list(evaluate({60: 1}, knots, 0))[1]
+        results = list(evaluate({60: 1}, knots, 0))
+        _, score, coverage = results[1]
+        self.assertEqual(results[1][1:], results[2][1:])
         self.assertAlmostEqual(score, 10, delta=.01)
         for actual, expected in zip(coverage, (50, 80, 90, 95)):
             self.assertAlmostEqual(actual, expected, delta=.02)

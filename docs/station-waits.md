@@ -53,6 +53,8 @@ python3 tools/ridebook/stop_survival.py --fit training.csv --check validation.cs
 
 For other networks, supply `dwell_s` in seconds and an optional `count` for each duration.
 Use one actual arrival and departure pair per public visit. Keep whole services in one set.
+To check the British fit on another network, keep the three training dates and use `--check other-network.csv`.
+The fitter accepts dates and CSV files together. It reports empty duration groups separately.
 Check the printed values against `publicStop` when changing the fit.
 
 The training dates supplied 172,729 pairs and the check dates supplied 152,037 pairs.
@@ -68,6 +70,11 @@ Use the one-dimensional energy score (CRPS) in seconds and central intervals at 
 | 120 | 33,706 | 40.5% | 145.00 → 125.47 | 39/73/86/92 → 49/80/90/95 |
 | 300 | 10,111 | 60.2% | 203.42 → 201.55 | 47/76/86/91 → 51/81/92/96 |
 | 600 | 3,166 | 70.1% | 320.42 → 308.57 | 41/67/78/85 → 52/82/93/97 |
+
+The `first` control uses the same fitted curve at every observation. It ignores the observed duration.
+After two minutes, its score was 138.65 s and coverage was 36/62/78/88%.
+After ten minutes, its score was 417.24 s and coverage was 18/36/52/65%.
+The duration helps most on long waits. The sample also gets smaller as the wait increases.
 
 ### Check the full position distribution
 
