@@ -102,6 +102,74 @@ at identical withheld times. Include receiver uncertainty. Check coverage at 50,
 Separate the phone and badge references. Nearby phone fixes can share errors.
 Check both stable and hand-held periods. Reserve complete journeys for validation before using motion in live positioning.
 
+## Test the delivery order
+
+Add `--order-test` to the motion extraction command. The first four comparisons stay the same.
+The extra runs hold turns that arrive during a search until the search ends.
+Apply turns that end before or at the GPS measurement, then the GPS report, then the remaining turns.
+A search with an empty reply releases its turns at the same deadline. Count any interval that crosses a new position grid.
+
+| Run | Evidence and delivery |
+| --- | --- |
+| `s-batch` | Only turns inside the 15-second search, in a batch |
+| `batch` | All turns, with a batch during each search |
+| `b-mirror` | Same as `batch`, with the sign reversed |
+| `b-weak` | Same as `batch`, with one tenth of the likelihood power |
+| `neutral` | Immediate delivery of all turns, with constant likelihood |
+
+A GPS measurement can arrive after a later turn has changed the probabilities of the old motion cells.
+In that case the badge can apply the GPS likelihood to those cells. With ordered delivery, the GPS fix can first
+supply a new position grid. The turns after the fix then act on the new grid.
+
+### Use GPS bearings for an earlier journey
+
+Use `--course-proxy` in place of `--motion` for a continuous GPS file.
+[The reader](../tests/course_proxy.py) reserves the first second of every 15-second block for position checks.
+It uses seconds 1 and 4, 6 and 9, and 11 and 14 for disjoint pairs of bearings.
+Other seconds supply GPS inputs. Each pair gives a signed heading change with the combined bearing uncertainty.
+The turn becomes available after both callbacks. Add `--handling FILE` to superimpose three-second rotations,
+tilt, vibration and sample gaps from a separate stationary phone recording. The short recording repeats in order.
+
+GPS bearings and adjacent positions share receiver errors. A pair also needs reception at both ends.
+This test checks geometry and delivery order. Measure tunnel performance with actual phone motion.
+See the [other replay tests](fusion-lab.md) for controlled gaps and the recorded delivery history.
+
+### GPS course results, 19 December 2026
+
+Repeat the same journeys with first searches at 60, 180, 300, 420 and 540 seconds.
+The figures include the five schedules. They share reference positions.
+The neutral comparison gave identical score rows at all 18,800 test times. Every run gave a forecast.
+The table shows mean energy score and coverage at 50, 80, 90 and 95 percent.
+
+| Journey and reference | Run | Mean score (m) | Coverage (%) |
+| --- | --- | ---: | --- |
+| Nice–Shanklin, phone, 12,040 complete | GPS | 1,238 | 37.3 / 63.9 / 75.9 / 81.2 |
+| | searches | 1,321 | 25.9 / 45.2 / 54.3 / 59.0 |
+| | s-batch | 1,241 | 37.3 / 63.5 / 75.6 / 81.7 |
+| | whole | 1,266 | 23.1 / 44.3 / 54.8 / 62.2 |
+| | batch | 1,125 | 29.4 / 55.7 / 69.0 / 78.9 |
+| | b-mirror | 1,665 | 21.5 / 41.5 / 55.4 / 66.9 |
+| | b-weak | 1,222 | 35.7 / 62.0 / 75.4 / 82.9 |
+| Nice–Shanklin, phone, 1,780 partial | GPS | 3,709 | 44.4 / 63.0 / 66.2 / 71.4 |
+| | batch | 3,604 | 44.9 / 64.8 / 69.4 / 74.1 |
+| IC 641, phone, 3,545 complete | GPS | 1,459 | 38.2 / 62.2 / 73.6 / 79.2 |
+| | batch | 1,452 | 37.3 / 61.4 / 72.8 / 79.4 |
+| | b-mirror | 1,588 | 36.2 / 58.7 / 69.3 / 77.2 |
+| IC 641, badge, 1,435 complete | GPS | 520 | 43.4 / 70.4 / 79.1 / 83.7 |
+| | batch | 564 | 42.4 / 67.4 / 78.3 / 82.0 |
+| | b-mirror | 652 | 41.6 / 68.2 / 77.1 / 84.0 |
+
+On Nice–Shanklin, the largest calibration loss came from older fixes.
+At ages 300–599 seconds, the 5,148 complete pairs gave 1,845 m with GPS and 1,644 m with `batch`.
+Coverage fell from 31.7 / 58.2 / 71.3 / 76.4 to 21.7 / 46.8 / 59.7 / 70.1%.
+The sign of a bend carries information. Repeated turns can also concentrate too much probability on one trajectory.
+
+Use the 60-second start for a separate handling test. Add rotations from the indoor recording of 18–19 December.
+On 2,472 complete Nice–Shanklin pairs, `batch` gave 1,121 m with course alone and 1,120 m with added movement.
+Coverage changed from 32.4 / 55.1 / 66.8 / 77.7 to 33.4 / 57.0 / 69.4 / 79.9%.
+The short indoor sample represents one handling pattern. Keep live turn weighting off until a train trial tests measured rotation.
+Compare batched delivery first.
+
 ## Implementation checks, 19 December 2026
 
 The signed Android build recorded all three sensors under screen lock in an emulator.

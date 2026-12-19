@@ -30,9 +30,10 @@ struct Data {
     void read(){
         char kind;
         while(std::cin>>kind){
-            if(kind=='M'){
+            if(kind=='M' || kind=='K'){
                 Turn t{};auto& m=t.measurement;
                 assert(std::cin>>t.start>>t.end>>t.ready>>m.rightDeg>>m.tiltDeg>>m.accelRms>>m.gapS);
+                if(kind=='K')assert(std::cin>>m.extraSigmaDeg);
                 assert(t.start<t.end && t.end<=t.ready);
                 if(m.accelRms<0)m.accelRms=NAN;
                 m.start=uint32_t(t.start);m.end=uint32_t(t.end);
@@ -367,11 +368,12 @@ struct PolicyReplay {
         eco.note(f.utc,phone::surprise(e,book.project(f.lon*1.e-7,f.lat*1.e-7),f.epoch().sigmaM,f.speed));
     }
 };
-static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first,char experiment){
+static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int first,char experiment,bool orderTest){
     bool footprints=experiment=='F',policies=experiment=='P' || footprints,dwell=experiment=='D';
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
-    bool local=experiment=='L',noiseTest=local || experiment=='G',motion=experiment=='M';
+    bool local=experiment=='L',noiseTest=local || experiment=='G';
+    bool motion=experiment=='M' || experiment=='K' || experiment=='J';
     const auto& inputs=local?d.local:d.phone;
     auto it=std::lower_bound(inputs.begin(),inputs.end(),l.begin,[](auto& f,Time u){return f.utc<u;});
     if(it==inputs.end() || it->delivered>=l.until){printf("Unseeded %u\n",leg);return false;}
@@ -386,7 +388,8 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     end();
     // A footprint comparison uses one scheduler and one frozen estimate.
     // Running two separate filter histories can change a later deadline.
-    int arms=noiseTest?int(std::size(noiseTrials)):footprints?1:(dwell || motion)?4:policies?2:3;
+    assert(!orderTest || motion);
+    int arms=orderTest?9:noiseTest?int(std::size(noiseTrials)):footprints?1:(dwell || motion)?4:policies?2:3;
     for(int arm=0;arm<arms;++arm){
         int lead=motion || noiseTest || dwell || !arm?0:arm==1?90000:30000;
         bool value=policies && (footprints || arm==1);
@@ -397,6 +400,17 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
         Time last=t.seed->utc,due=local?nextLocal():t.decision+first,at=0;
         unsigned requests=0,hits=local?1:0,held=0; // Include the first local reading in the input count.
         CardTurn filter;unsigned outcomes[5]={};
+        // The extra arms hold the turns until the search has returned.
+        // Arm 8 applies an exactly flat likelihood on the original clock.
+        bool batch=orderTest && arm>=4 && arm<=7;
+        if(orderTest && arm==7)filter.model.power*=.1f;
+        if(orderTest && arm==8)filter.model.coupled=0;
+        std::vector<const Turn*> pending;
+        auto observe=[&](const Turn& turn){
+            auto reading=turn.measurement;
+            if(arm==3 || arm==6)reading.rightDeg=-reading.rightDeg;
+            ++outcomes[filter.observe(binding::cardRide->passage,reading)];
+        };
         auto turn=std::lower_bound(d.turns.begin(),d.turns.end(),t.decision,
             [](auto& r,Time at){return r.start<at;});
         Time window=0;
@@ -425,20 +439,21 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
             if(at && now==at+15000){
                 ++requests;
                 auto fix=d.search(at,warmup);
+                for(auto turn:pending)if(!fix || turn->end<=fix->utc)observe(*turn);
                 if(fix){
                     if(value)policy.before(*fix);
                     deliver(*fix,now,noise);last=fix->utc;++hits;
                 }
+                for(auto turn:pending)if(fix && turn->end>fix->utc)observe(*turn);
+                pending.clear();
                 policy.planner.result(phone::Locate,now,true,fix,0,fix?phone::Acquired:phone::NoFix);
                 due=now+(value?policy.next(now):600000);at=0;
             }
             while(motion && turn!=d.turns.end() && turn->ready==now){
-                if(arm>=2 || (arm==1 && turn->start>=window && turn->end<=window+15000)){
-                    // Negative control: preserve activity, magnitude and timing.
-                    // Reverse just the handedness of the angular velocity.
-                    auto reading=turn->measurement;
-                    if(arm==3)reading.rightDeg=-reading.rightDeg;
-                    ++outcomes[filter.observe(binding::cardRide->passage,reading)];
+                bool restricted=arm==1 || arm==4;
+                if(arm && (!restricted || (turn->start>=window && turn->end<=window+15000))){
+                    if(batch && at)pending.push_back(&*turn);
+                    else observe(*turn);
                 }
                 ++turn;
             }
@@ -459,8 +474,9 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 }
                 ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,now);
                 auto header=[&](int index){
-                    auto label=motion?"Turn":local?"Local":noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
-                    printf("%s %u 0 %d %d %lld 0 %d %u %lld",label,leg,index,r.badge,(long long)now,
+                    auto label=experiment=='K'?"Course":experiment=='J'?"Handling":motion?"Turn":local?"Local":
+                               noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
+                    printf("%s%s %u 0 %d %d %lld 0 %d %u %lld",orderTest?"Order":"",label,leg,index,r.badge,(long long)now,
                            nearest<=500,hits,(long long)(now-last));
                 };
                 header(arm);score(e,r,station);
@@ -528,8 +544,10 @@ static int run(){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
+    bool orderTest=std::cin.peek()=='B';
+    if(orderTest)std::cin.get();
     char experiment=char(std::cin.peek());
-    if(experiment=='P' || experiment=='D' || experiment=='O' || experiment=='F' || experiment=='G' || experiment=='L' || experiment=='M')std::cin.get();
+    if(std::strchr("PDOFGLMKJ",experiment))std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -540,7 +558,7 @@ static int run(){
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
         if(experiment=='O'){offsets(i,l,d);++total;continue;}
-        if(first>0 || experiment=='L'){total+=sequence(i,l,d,warmup,first,experiment);continue;}
+        if(first>0 || experiment=='L'){total+=sequence(i,l,d,warmup,first,experiment,orderTest);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));

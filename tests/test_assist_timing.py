@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 import unittest
 from assist_timing import ARMS, ARM_NAMES, MotionInputs, compare, diagnose, observations, recorded_replies, scenarios, summarize
+from course_proxy import CourseProxy
 
 
 def trace(*rows):
@@ -26,6 +27,19 @@ class Timing(unittest.TestCase):
                          [(1000, 1003, 450000000, 90000000, 700, -1, -1)])
         with self.assertRaises(ValueError):
             list(observations(trace(dict(type='start', requestsOnly=True))))
+
+    def test_independent_course_pairs_and_delayed_delivery(self):
+        proxy = CourseProxy()
+        for stamp, bearing in ((0, 170), (1000, 355), (1500, 150), (4000, 5), (5000, 100),
+                               (6000, 10), (9000, 355), (11000, 20), (15000, 90)):
+            proxy.observe(dict(type='fix', utcMs=stamp, bootNs=stamp*1000000+1000001, elapsedNs=stamp*1000000,
+                               bearingDeg=bearing, bearingSigmaDeg=3 if stamp % 5000 == 1000 else 4))
+        self.assertFalse(any(proxy.reserved(t) for t in (0, 999, 15000, 15999)))
+        self.assertFalse(proxy.reserved(2000))
+        self.assertEqual(list(proxy.turns([(0, 9002)])), [(1000, 4000, 4002, 10, 0, 0, 0, 5)])
+        self.assertEqual(list(proxy.turns([(0, 2500), (2500, 18000)])), [(6000, 9000, 9002, -15, 0, 0, 0, 5)])
+        proxy.noise = [dict(right_deg=44, transverse_deg=9, gyro_max_gap_s=.05, gravity_max_gap_s=.1)]
+        self.assertEqual(next(proxy.turns([(0, 6000)]))[3:], (54, 9, -1, .1, 5))
 
     def test_motion_uses_measurement_clock_and_waits_for_last_callback(self):
         anchor = dict(type='fix', utcMs=1000, elapsedNs=0, bootNs=0, lat=45, lon=9, accuracyM=10)
@@ -49,10 +63,25 @@ class Timing(unittest.TestCase):
             summarize([*rows, 'Turns 2 17 2 1 0 0'])
         self.assertIn("whole turns {'applied': 17, 'no_path': 2, 'grid_change': 1", output.getvalue())
         self.assertIn('mirrored', output.getvalue())
+        with self.assertRaises(ValueError):
+            summarize(rows+[rows[0].replace('Turn', 'Course')])
         self.assertIn('phone complete <10s targets 1', output.getvalue())
         for changed in ('4 18000', '5 8000'):
             with self.assertRaises(ValueError):
                 summarize(rows[:-1] + [rows[-1].replace('4 8000', changed)])
+
+    def test_delayed_turn_controls_use_same_fixes(self):
+        rows = [f'OrderCourse 0 0 {i} 0 12345 0 1 4 8000 0 42 0.6' for i in range(9)]
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize(rows)
+        self.assertIn('s-batch', output.getvalue())
+        self.assertIn('b-weak', output.getvalue())
+        self.assertIn('neutral', output.getvalue())
+        with self.assertRaises(ValueError):
+            summarize(rows[:-1]+[rows[-1].replace('8000', '9000')])
+        with self.assertRaisesRegex(ValueError, 'Neutral turn'):
+            summarize(rows[:-1]+[rows[-1].replace('42', '45')])
 
     def test_overlap_and_partial(self):
         output = StringIO()

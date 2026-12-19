@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools' / 'ridebook'))
 from decode_flight import slots
 from phone_gnss import badge_time_ms, checkpoints
 from phone_sensors import SensorLog
+from course_proxy import CourseProxy
 from utc_windows import instant
 
 
@@ -90,16 +91,22 @@ def extract(args):
             windows.append((1000*r.utc, hi, -3-r.line, r.station, r.date, '-'))
         else:
             windows.append((lo, hi, -1, 0, 0, name))
+    if args.order_test and not (args.motion or args.course_proxy):
+        raise ValueError('Use --order-test with --motion or --course-proxy')
+    if args.handling and not args.course_proxy:
+        raise ValueError('Use --handling with --course-proxy')
     if args.offsets:
         print('O', end=' ')
     if args.gps_noise == 'badge':
         if args.budget or args.live or not args.reference:
             raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
         print('L', end=' ')
-    elif args.policy or args.dwell or args.platforms or args.gps_noise or args.motion:
+    elif args.policy or args.dwell or args.platforms or args.gps_noise or args.motion or args.course_proxy:
         if not args.budget:
             raise ValueError('Select the first opportunity with --budget')
-        print('M' if args.motion else 'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D', end=' ')
+        design = ('J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
+                  'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D')
+        print(('B' if args.order_test else '')+design, end=' ')
     print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
@@ -107,17 +114,17 @@ def extract(args):
     def inside(t):
         return any(lo <= t < hi for lo, hi, *_ in windows)
 
-    motion = MotionInputs() if args.motion else None
+    motion = CourseProxy(args.handling) if args.course_proxy else MotionInputs() if args.motion else None
     with args.phone.open('rb') as stream:
         for obs in observations(stream, motion):
-            if inside(obs[0]):
+            if inside(obs[0]) and not (args.course_proxy and motion.reserved(obs[0])):
                 print('P', *obs)
     if motion:
         turns = list(motion.turns(windows))
         if not turns:
-            raise ValueError('This interval needs gyroscope and gravity samples')
+            raise ValueError('Missing course pairs' if args.course_proxy else 'This interval needs gyroscope and gravity samples')
         for turn in turns:
-            print('M', *turn)
+            print('K' if args.course_proxy else 'M', *turn)
     # A second receiver gives independent references on the validation ride.
     used = set()
     for path in args.reference:
@@ -136,7 +143,10 @@ def extract(args):
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
 NOISE = ('raw', 'add10', 'add20', 'add40', 'double', 'both10', 'map20', 'map30', 'mem15', 'mem45', 'map20m15', 'device')
 MOTION = ('gps', 'searches', 'whole', 'mirrored')
-ARM_NAMES = {'Turn': MOTION, 'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
+ORDER = MOTION + ('s-batch', 'batch', 'b-mirror', 'b-weak', 'neutral')
+ARM_NAMES = {'Turn': MOTION, 'Course': MOTION, 'Handling': MOTION,
+             'OrderTurn': ORDER, 'OrderCourse': ORDER, 'OrderHandling': ORDER,
+             'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
              'Dwell': ('original', 'present', 'all-calls', 'traffic'), 'Footprint': ('point', 'spread')}
 
 
@@ -258,7 +268,7 @@ def summarize(lines, replies=None, comparison=None):
     # the closest predicted arrival, with the earlier call as a tie breaker.
     observations = defaultdict(dict)
     counts, costs, turns = Counter(), Counter(), Counter()
-    labels, scenario = None, 0
+    labels, scenario, design = None, 0, None
     for line in lines:
         tokens = line.split()
         if not tokens:
@@ -278,9 +288,9 @@ def summarize(lines, replies=None, comparison=None):
         names = ('before', 'after') if tokens[0] == 'Compare' else ARM_NAMES.get(tokens[0])
         if not names:
             continue
-        if labels and names != labels:
+        if design and design != tokens[0]:
             raise ValueError('Compare the same policies in each leg')
-        labels = names
+        design, labels = tokens[0], names
         leg, call, arm, badge, utc, offset, near, sent, age = map(int, tokens[1:10])
         outcome = None if len(tokens) == 11 else (int(tokens[10]), float(tokens[11]), float(tokens[12]))
         item = observations[scenario, badge, utc].setdefault((abs(offset), leg, call, offset, near), {})
@@ -298,8 +308,10 @@ def summarize(lines, replies=None, comparison=None):
         arms = candidates[key]
         if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
-        if labels in (ARM_NAMES['Footprint'], NOISE, MOTION) and any(a[:2] != arms[0][:2] for a in arms.values()):
+        if labels in (ARM_NAMES['Footprint'], NOISE, MOTION, ORDER) and any(a[:2] != arms[0][:2] for a in arms.values()):
             raise ValueError('Different input fixes in paired comparison')
+        if labels == ORDER and arms[0] != arms[ORDER.index('neutral')]:
+            raise ValueError('Neutral turn likelihood changed the GPS forecast')
         receiver = 'badge' if badge else 'phone'
         if near and not badge:
             station_times.add(utc)
@@ -311,7 +323,7 @@ def summarize(lines, replies=None, comparison=None):
         scope = 'partial' if any(r[2][0] for r in arms.values()) else 'complete'
         age = arms[0][0]
         band = '<300s' if age < 300000 else '300-599s' if age < 600000 else '600s+'
-        if labels in (NOISE, MOTION) and age < 300000:
+        if labels in (NOISE, MOTION, ORDER) and age < 300000:
             band = '<10s' if age < 10000 else '10-59s' if age < 60000 else '60-299s'
         phase = 'approach' if offset < 0 else 'first-minute' if offset < 60000 else 'later'
         for group in ('all', 'station' if near else 'away', band, f'leg-{leg}'):
@@ -326,6 +338,7 @@ def summarize(lines, replies=None, comparison=None):
     if scenario:
         print('Replays of the same observations:', scenario+1)
     if turns:
+        print('Motion source:', design)
         for i, label in enumerate(labels):
             print(label, 'turns', {k: v for (arm, k), v in turns.items() if arm == i})
     if costs:
@@ -369,6 +382,9 @@ if __name__ == '__main__':
                         help='Vary phone GPS noise at fixed --budget times, or use local --reference inputs only')
     design.add_argument('--motion', action='store_true',
                         help='Compare GPS alone, turns during searches, all turns and reversed turns with fixed --budget')
+    design.add_argument('--course-proxy', action='store_true', help='Use separate GPS courses as proxy turn measurements')
+    make.add_argument('--handling', type=Path, help='Add measured phone motion from a stationary trial to proxy turns')
+    make.add_argument('--order-test', action='store_true', help='Compare immediate and batched turn delivery with controls')
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')
     design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')

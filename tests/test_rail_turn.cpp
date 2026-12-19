@@ -32,6 +32,9 @@ static void confidence(){
         auto weak=t;weak.*field=20;
         assert(contrast(m.likelihood(weak))<contrast(a) && contrast(m.likelihood(weak))>1);
     }
+    t.extraSigmaDeg=90;
+    assert(contrast(m.likelihood(t))<contrast(a) && contrast(m.likelihood(t))>1);
+    t.extraSigmaDeg=-1;assert(!t.valid());t.extraSigmaDeg=0;
     t.accelRms=NAN;assert(t.valid() && m.likelihood(t).trust<a.trust);
     t.end=t.start+250;assert(m.likelihood(t).weight<a.weight);
     t.end=t.start;assert(!t.valid());

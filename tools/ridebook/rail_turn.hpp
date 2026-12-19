@@ -7,11 +7,12 @@ namespace ridebook {
 // either way. Times refer to the measurement interval on the journey clock.
 struct TurnObservation {
     uint32_t start=0,end=0;
-    float rightDeg=0,tiltDeg=0,accelRms=NAN,gapS=0;
+    float rightDeg=0,tiltDeg=0,accelRms=NAN,gapS=0,extraSigmaDeg=0;
     float seconds()const{return int32_t(end-start)*.001f;}
     bool valid()const{
         return seconds()>0 && std::isfinite(rightDeg) && tiltDeg>=0 && gapS>=0 &&
-               std::isfinite(tiltDeg+gapS) && (std::isnan(accelRms) || (accelRms>=0 && std::isfinite(accelRms)));
+               extraSigmaDeg>=0 && std::isfinite(tiltDeg+gapS+extraSigmaDeg) &&
+               (std::isnan(accelRms) || (accelRms>=0 && std::isfinite(accelRms)));
     }
 };
 
@@ -64,7 +65,7 @@ struct TurnModel {
         auto square=[](float x){return x*x;};
         float activity=square(s.tiltDeg/tiltDeg)+square(s.gapS/gapS)+
                        (std::isfinite(s.accelRms)?square(s.accelRms/accelMps2):1.f);
-        float sigma=sqrtf(square(mapDeg)+dt*square(gyroDegRootS)+square(dt*biasDegS));
+        float sigma=sqrtf(square(mapDeg)+dt*square(gyroDegRootS)+square(dt*biasDegS)+square(s.extraSigmaDeg));
         float w=power*(correlationS>0?-expm1f(-dt/correlationS):1.f);
         return {s.rightDeg,coupled/(1+activity),sigma,Likelihood::density(s.rightDeg,handDeg),w};
     }
