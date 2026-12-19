@@ -124,11 +124,20 @@ Before a match, the graph can start from a network observation. With GPS availab
 In **Between trains**, use the horizontal position and its uncertainty. A distant disagreement reduces trust in a network estimate.
 A location in the phone cache can predate the trip. The [ride file](offline-flight.md#replay-inputs) keeps the trip boundary.
 
+## Whole-journey motion in version 1.17
+
+Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist). Select **Whole recording · 25 Hz** under **Phone motion**.
+Select **Continuous GPS** for reference positions. **Requests only** keeps the standard GPS schedule.
+The motion listener has its own lifetime. A cache hit or an early GPS reply leaves it active.
+The recorder renews a 60-second CPU wake lock at ten-second checkpoints. Stop and save to release it.
+A log with `continuousMotion: true` has motion ID −1. The three sensor streams use Android elapsed nanoseconds.
+Assist sends its usual radio packets. The motion samples stay in the private phone file.
+
 ## Phone observation trial in version 1.13
 
 In [Record with Assist](../android/rail-sidecar/README.md#record-with-assist), choose **Requests only**.
 Select **Network location** and **Phone motion** for the test. Tap **Record**.
-Use **Continuous GPS** for a separate reference trip. The optional sensors use the same short Assist windows in both modes.
+Use **Continuous GPS** for a separate reference trip. Choose **During Assist searches** for the original short motion windows.
 A position request reads the network cache even when a GPS budget pause applies.
 A clock request leaves both optional sources idle. The app cancels a pending current lookup when a search ends.
 Version 1.13 keeps both extra sources in the phone recording. Version 1.14 also offers the separate sharing option above.

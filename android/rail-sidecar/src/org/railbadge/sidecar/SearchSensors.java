@@ -6,7 +6,7 @@ import android.location.*;
 import android.os.*;
 import java.util.function.Consumer;
 
-/** Optional recording on the GNSS writer thread. One listener instance per Assist search. */
+/** Optional sensors on the writer thread. Motion can span a search or a whole recording. */
 final class SearchSensors implements SensorEventListener {
     private static final String PROVIDER = LocationManager.NETWORK_PROVIDER;
     private static final int PERIOD_US = 40_000;
@@ -73,12 +73,14 @@ final class SearchSensors implements SensorEventListener {
         } catch (RuntimeException e) { return false; }
     }
 
-    void listen(Handler worker) {
+    boolean listen(Handler worker) {
         listening = true;
+        boolean gyro = register(Sensor.TYPE_GYROSCOPE, worker);
+        boolean gravity = register(Sensor.TYPE_GRAVITY, worker);
+        boolean accel = register(Sensor.TYPE_ACCELEROMETER, worker);
         log.accept(Events.at("motionStart").v("id", id).v("periodUs", PERIOD_US)
-                .v("gyro", register(Sensor.TYPE_GYROSCOPE, worker))
-                .v("gravity", register(Sensor.TYPE_GRAVITY, worker))
-                .v("accel", register(Sensor.TYPE_ACCELEROMETER, worker)));
+                .v("gyro", gyro).v("gravity", gravity).v("accel", accel));
+        return gyro || gravity || accel;
     }
 
     @Override public void onSensorChanged(SensorEvent event) {
@@ -96,12 +98,14 @@ final class SearchSensors implements SensorEventListener {
     }
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
+    Events.Row stopMotion() {
+        listening = false;
+        try { sensors.unregisterListener(this); } catch (RuntimeException ignored) {}
+        return Events.at("motionEnd").v("id", id);
+    }
+
     void close() {
-        if (listening) {
-            listening = false;
-            try { sensors.unregisterListener(this); } catch (RuntimeException ignored) {}
-            log.accept(Events.at("motionEnd").v("id", id));
-        }
+        if (listening) log.accept(stopMotion());
         if (lookup != null) {
             try { lookup.cancel(); } catch (RuntimeException ignored) {}
             result("cancelled", null);

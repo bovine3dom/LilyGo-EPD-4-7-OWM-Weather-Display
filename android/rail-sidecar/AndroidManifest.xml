@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.railbadge.sidecar" android:versionCode="20" android:versionName="1.16">
+    package="org.railbadge.sidecar" android:versionCode="21" android:versionName="1.17">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
     <uses-feature android:name="android.hardware.location.gps" android:required="true" />
     <uses-permission android:name="android.permission.INTERNET" />

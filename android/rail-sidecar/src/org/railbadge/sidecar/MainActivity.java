@@ -36,7 +36,7 @@ public final class MainActivity extends Activity {
     private AssociationInfo pendingBadge;
     private boolean wasActive, starting;
     private String recordMode = Recorder.START;
-    private boolean network, motion;
+    private boolean network, motion, continuousMotion;
     private String selected;
     private static volatile boolean exporting;
     private final Runnable refresh = new Runnable() {
@@ -113,6 +113,7 @@ public final class MainActivity extends Activity {
             recordMode = saved.getString("recordMode", Recorder.START);
             network = saved.getBoolean(Recorder.NETWORK);
             motion = saved.getBoolean(Recorder.MOTION);
+            continuousMotion = saved.getBoolean(Recorder.CONTINUOUS_MOTION);
         }
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -150,9 +151,8 @@ public final class MainActivity extends Activity {
         primary = action("Start recording", v -> {
             if (Recorder.live != null) { send(Recorder.STOP);return; }
             recordMode = Recorder.START;
-            network = motion = false;
-            if (Assist.running) recordingOptions();
-            else requestStart();
+            network = motion = continuousMotion = false;
+            recordingOptions();
         });
         tint(primary, MINT, BG);
         mark = action("Mark", v -> {
@@ -228,30 +228,44 @@ public final class MainActivity extends Activity {
     private void recordingOptions() {
         LinearLayout content = box(LinearLayout.VERTICAL);
         content.setPadding(dp(22), dp(6), dp(22), dp(6));
+        boolean linked = Assist.running;
         RadioGroup modes = new RadioGroup(this);
         RadioButton bursts = new RadioButton(this), continuous = new RadioButton(this);
         bursts.setText("Requests only");
         continuous.setText("Continuous GPS · higher battery use");
-        modes.addView(bursts);
-        modes.addView(continuous);
-        bursts.setChecked(true);
-        add(content, modes, 2);
-        add(content, text("Extra data for this log", 16, MINT, true), 16);
-        CheckBox locations = new CheckBox(this), sensors = new CheckBox(this);
-        locations.setText("Network location");
-        sensors.setText("Phone motion");
-        add(content, locations, 6);
-        add(content, text("Save Android’s last network position, even from before this recording. "
-                + "One lookup per GPS search can use mobile data.", 14, SOFT, false), 0);
-        add(content, sensors, 8);
-        add(content, text("Sample turns and acceleration during Assist searches.", 14, SOFT, false), 0);
+        CheckBox locations = new CheckBox(this);
+        if (linked) {
+            modes.addView(bursts);
+            modes.addView(continuous);
+            bursts.setChecked(true);
+            add(content, modes, 2);
+            locations.setText("Network location");
+            add(content, locations, 6);
+            add(content, text("Include older positions. A lookup per GPS search can use mobile data.", 14, SOFT, false), 0);
+        } else {
+            add(content, text("Record GPS and raw satellite data every second.", 15, SOFT, false), 2);
+        }
+        add(content, text("Phone motion", 16, MINT, true), 16);
+        RadioGroup timing = new RadioGroup(this);
+        RadioButton off = new RadioButton(this), searches = new RadioButton(this), whole = new RadioButton(this);
+        off.setText("Off");
+        searches.setText("During Assist searches");
+        whole.setText("Whole recording · 25 Hz");
+        timing.addView(off);
+        if (linked) timing.addView(searches);
+        timing.addView(whole);
+        off.setChecked(true);
+        add(content, timing, 2);
+        add(content, text("Continuous motion keeps the processor awake and uses more battery. "
+                + "Motion data stays in this log.", 14, SOFT, false), 0);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        new AlertDialog.Builder(this).setTitle("Record with Assist").setView(scroll)
+        new AlertDialog.Builder(this).setTitle(linked ? "Record with Assist" : "Start recording").setView(scroll)
                 .setPositiveButton("Record", (d, i) -> {
                     recordMode = bursts.isChecked() ? Recorder.BURSTS : Recorder.START;
                     network = locations.isChecked();
-                    motion = sensors.isChecked();
+                    continuousMotion = whole.isChecked();
+                    motion = continuousMotion || searches.isChecked();
                     requestStart();
                 }).setNegativeButton("Cancel", null).show();
     }
@@ -274,6 +288,7 @@ public final class MainActivity extends Activity {
         out.putString("recordMode", recordMode);
         out.putBoolean(Recorder.NETWORK, network);
         out.putBoolean(Recorder.MOTION, motion);
+        out.putBoolean(Recorder.CONTINUOUS_MOTION, continuousMotion);
     }
 
     private boolean allowed(String permission) {
@@ -385,7 +400,8 @@ public final class MainActivity extends Activity {
     private void send(String action) {
         Intent command = new Intent(this, Recorder.class).setAction(action);
         if (Recorder.START.equals(action) || Recorder.BURSTS.equals(action))
-            command.putExtra(Recorder.NETWORK, network).putExtra(Recorder.MOTION, motion);
+            command.putExtra(Recorder.NETWORK, network).putExtra(Recorder.MOTION, motion)
+                    .putExtra(Recorder.CONTINUOUS_MOTION, continuousMotion);
         try {
             if (Recorder.isStart(action)) startForegroundService(command);
             else startService(command);
@@ -490,7 +506,7 @@ public final class MainActivity extends Activity {
             return;
         }
         String extra = (s.network ? "  ·  " + s.networkFixes + " network positions" : "")
-                + (s.motion ? "  ·  " + s.motionSamples + " motion samples" : "");
+                + (s.motion ? "  ·  " + s.motionSamples + (s.continuousMotion ? " continuous motion samples" : " motion samples") : "");
         if (s.bursts) {
             subtitle.setText("Requests only  ·  " + (s.sampling ? "Recording GPS" : "Waiting for badge"));
             message.setTextColor(SOFT);

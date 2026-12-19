@@ -14,15 +14,18 @@ import java.util.concurrent.Executor;
 /** Only an explicit start from the visible activity opens a recording. */
 public final class Recorder extends Service {
     static final String START = "record", TEST = "test", BURSTS = "bursts", STOP = "stop", MARK = "mark", CHANNEL = "ride";
-    static final String NETWORK = "networkTrial", MOTION = "motionTrial";
+    static final String NETWORK = "networkTrial", MOTION = "motionTrial", CONTINUOUS_MOTION = "continuousMotion";
+    // Assist IDs are unsigned 32-bit numbers. This stream belongs to the log.
+    private static final long JOURNEY = -1;
     private static final int NOTICE = 1;
     static final class Live {
-        final boolean trial, bursts, network, motion;
+        final boolean trial, bursts, network, motion, continuousMotion;
         Live(Intent command) {
             trial = TEST.equals(command.getAction());
             bursts = BURSTS.equals(command.getAction());
             network = !trial && command.getBooleanExtra(NETWORK, false);
-            motion = !trial && command.getBooleanExtra(MOTION, false);
+            continuousMotion = !trial && command.getBooleanExtra(CONTINUOUS_MOTION, false);
+            motion = continuousMotion || (!trial && command.getBooleanExtra(MOTION, false));
         }
         volatile int networkFixes, motionSamples;
         volatile boolean sampling;
@@ -62,6 +65,7 @@ public final class Recorder extends Service {
     // Cache reads also cover a GPS budget pause or an immediate GPS reply.
     private final java.util.HashSet<Long> networkTimes = new java.util.HashSet<>();
     private SearchSensors sensors;
+    private PowerManager.WakeLock motionLock;
     static boolean wantsNetwork() {
         Recorder r = journal;
         return r != null && r.state.network && !r.state.stopping;
@@ -86,7 +90,8 @@ public final class Recorder extends Service {
     private long burstId;
     static void beginBurst(int id, long until) {
         Recorder r = journal;
-        if (r == null || r.state.stopping || !(r.state.bursts || r.state.network || r.state.motion)) return;
+        if (r == null || r.state.stopping ||
+                !(r.state.bursts || (r.state.motion && !r.state.continuousMotion))) return;
         r.burstUntil = until;
         r.worker.post(() -> r.write(() -> r.startBurst(Integer.toUnsignedLong(id), until)));
     }
@@ -105,7 +110,7 @@ public final class Recorder extends Service {
             listen();
             notices.notify(NOTICE, notice());
         }
-        if (state.motion && burstUntil == until && !state.stopping) {
+        if (state.motion && !state.continuousMotion && burstUntil == until && !state.stopping) {
             sensors = new SearchSensors(id, until, getSystemService(SensorManager.class), this::extra);
             sensors.listen(worker);
         }
@@ -129,7 +134,7 @@ public final class Recorder extends Service {
     private final Runnable expireBurst = () -> write(this::finishBurst);
     private void finishBurst() throws IOException {
         worker.removeCallbacks(expireBurst);
-        if (sensors != null) { sensors.close(); sensors = null; }
+        if (!state.continuousMotion && sensors != null) { sensors.close(); sensors = null; }
         if (!state.sampling || closed) return;
         unlisten();
         state.sampling = false;
@@ -178,6 +183,7 @@ public final class Recorder extends Service {
                 + "  ·  " + state.attempts + " searches  ·  " + state.freshEpochs + " raw epochs";
         if (state.trial) content = (state.nextAt == 0 ? "Sampling" : "Resting")
                 + "  ·  " + state.useful + " of " + state.attempts + " rated 100 m or better";
+        if (state.continuousMotion) content += "  ·  " + state.motionSamples + " motion samples";
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.status)
                 .setContentTitle(state.trial ? "Rail Sidecar GPS test" : state.bursts ? "Rail Sidecar · Requests only" : "Rail Sidecar is recording").setContentIntent(open)
                 .setContentText(content)
@@ -251,20 +257,33 @@ public final class Recorder extends Service {
         state.file = session.file;
         Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
                 .v("linkSchema", 1).v("requestsOnly", state.bursts)
-                .v(NETWORK, state.network).v(MOTION, state.motion);
+                .v(NETWORK, state.network).v(MOTION, state.motion).v(CONTINUOUS_MOTION, state.continuousMotion);
         if (state.trial) {
             trial = new FixTrial(this, state);
             info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);
         }
         session.line(info.toString());
+        if (state.continuousMotion) {
+            sensors = new SearchSensors(JOURNEY, Long.MAX_VALUE, getSystemService(SensorManager.class), this::extra);
+            if (!sensors.listen(worker) || closed) {
+                close("Motion sensors unavailable. Try recording with phone motion off.");
+                return;
+            }
+            // Non-wakeup sensors can stop during CPU suspend. Only the explicit
+            // whole-journey experiment needs this lease. Renew at checkpoints.
+            motionLock = getSystemService(PowerManager.class).newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "RailSidecar:Motion");
+            motionLock.setReferenceCounted(false);
+            motionLock.acquire(60000L);
+        }
         if (trial != null) probe();
         else if (state.bursts) {
             state.starting = false;
             session.checkpoint();
         } else {
             listen();
-            worker.postDelayed(heartbeat, 10000);
         }
+        if (trial == null && (!state.bursts || state.continuousMotion)) worker.postDelayed(heartbeat, 10000);
     }
 
     private boolean notificationsOn() {
@@ -337,7 +356,7 @@ public final class Recorder extends Service {
 
     private Events.Row totals(String type) {
         return Events.at(type).v("epochs", state.epochs).v("freshEpochs", state.freshEpochs)
-                .v("fixes", state.fixes).v("marks", state.marks)
+                .v("fixes", state.fixes).v("marks", state.marks).v("motionSamples", state.motionSamples)
                 .v("uptimeMs", SystemClock.uptimeMillis()).v("enabled", state.enabled)
                 .v("assist", Assist.running && !Assist.pairing)
                 .v("interactive", getSystemService(PowerManager.class).isInteractive())
@@ -355,6 +374,7 @@ public final class Recorder extends Service {
                 }
                 session.line(totals("beat").toString());
                 session.checkpoint();
+                if (motionLock != null) motionLock.acquire(60000L);
                 if (beats++ % 3 == 0) notices.notify(NOTICE, notice());
                 worker.postDelayed(this, 10000);
             });
@@ -441,12 +461,15 @@ public final class Recorder extends Service {
         worker.removeCallbacks(heartbeat);
         worker.removeCallbacks(endProbe);
         worker.removeCallbacks(expireBurst);
-        if (sensors != null) { sensors.close(); sensors = null; }
+        Events.Row motionEnd = sensors == null ? null : sensors.stopMotion();
+        sensors = null;
+        if (motionLock != null && motionLock.isHeld()) motionLock.release();
         if (state.bursts && state.sampling) unlisten();
         // Publish the file before any binder call that waits for receiver shutdown.
         if (session != null) {
             try {
                 if (error == null) {
+                    if (motionEnd != null) session.line(motionEnd.toString());
                     session.line(totals("stop").toString());
                     session.complete();
                 } else session.abort();

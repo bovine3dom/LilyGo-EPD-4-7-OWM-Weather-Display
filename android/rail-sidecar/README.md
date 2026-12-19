@@ -69,18 +69,22 @@ Start Assist. Tap **Record with Assist**. Select a mode and any extra data. Tap 
 - **Requests only** saves satellite measurements during the GPS searches that Assist starts.
   This mode uses the same search budget, early stop and cache as Assist. It permits receiver duty cycling.
   The phone releases the listeners between searches. The file name ends in `-requests.jsonl.gz`.
-- **Continuous** requests full tracking once a second. Use this mode for a reference trace along the railway.
+- **Continuous GPS** requests full tracking once a second. Use this mode for a reference trace along the railway.
   Allow for higher battery use. The recorder can keep the receiver and its position cache ready for Assist.
   You can also start a continuous recording before you start Assist.
 
-Version 1.13 adds two optional sources for the phone log. Each recording starts with both options clear.
+Each recording starts with both extra sources off.
 
 - **Network location** saves Android's last network position at each position request. This can include a position from before the recording.
   During a GPS search, Android also gets one request for a current network position. Android can use mobile data.
-- **Phone motion** samples the gyroscope, gravity sensor and accelerometer during Assist searches.
-  You can use the phone normally. For comparison, keep it still for some searches.
+- **Phone motion → During Assist searches** samples the gyroscope, gravity sensor and accelerometer during a GPS search.
+- **Phone motion → Whole recording · 25 Hz** keeps these sensors active between searches and in tunnels.
+  Version 1.17 requests 25 samples per second from each sensor. This option keeps the CPU awake and increases battery use.
+  It works with either GPS mode. For a separate continuous GPS log, tap **Start recording**, select the motion option and tap **Record**.
 
-Both options use the existing Assist windows, including with **Continuous GPS**.
+For a rail calibration run use **Continuous GPS**, **Network location** and **Whole recording · 25 Hz**.
+Place the phone on a table for part of the trip. Use it normally for the rest.
+Check the motion count after locking the screen for a minute. Motion data stays on the phone until export.
 The recording options control the private phone file. Choose network sharing separately when you start Assist.
 You can share network positions with the badge while the phone recorder is off.
 The [phone log reader](../../docs/phone-assist.md#phone-observation-trial-in-version-113) reports the extra samples separately.
@@ -99,7 +103,7 @@ The [field test](../../docs/phone-assist.md#measure-an-assist-search) explains h
 ## Check the phone before a trip
 
 1. Install `rail-sidecar.apk` on the phone. Switch on Location. Turn Battery Saver off for the test.
-2. Go outside. Open **Rail Sidecar** and tap **Start recording**.
+2. Go outside. Open **Rail Sidecar**. Tap **Start recording**, then **Record**.
 3. Select **Precise** and **While using the app**. Allow notifications. The notification has a stop control.
 4. Check **Raw epochs**. The counter increases when the phone supplies measurements with a new receiver time. The **GPS fixes** counter shows position reports.
 5. Lock the screen for two minutes. Unlock it and check that **Raw epochs** increased. At one update per second, expect about 120 more.
@@ -155,7 +159,7 @@ See the [first Pixel trial](../../docs/phone-assist.md#pixel-10a-short-requests-
 
 ### Test a local orbit cache
 
-1. Under open sky, tap **Start recording**. Wait for the first fix and record for another 60 seconds.
+1. Under open sky, tap **Start recording**, then **Record**. Wait for the first fix and record for another 60 seconds.
 2. Tap **Stop & save**. Start **Test short GPS requests** on the same phone.
 3. Lock the screen. Include some areas with poor reception. Stop the test and export both files.
 4. Compare the same trial with and without the first recording:
@@ -285,7 +289,7 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `sky`, `nav` | Signal directions, strength, use in fixes and optional navigation messages |
 | `fix` | GPS provider time, elapsed time, coordinates, accuracy and available motion fields |
 | `networkLocation` | Request ID, cache or current lookup, result, provider, position and uncertainty when available |
-| `motionStart`, `motion`, `motionEnd` | Request ID, registered sensors, raw axes, accuracy and sample time |
+| `motionStart`, `motion`, `motionEnd` | Request ID (−1 for the whole recording), registered sensors, raw axes, accuracy and sample time |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
