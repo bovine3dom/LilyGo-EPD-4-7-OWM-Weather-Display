@@ -149,6 +149,7 @@ struct Replay {
             if(label!=refs.end() && label->row==i){
                 assert(row.kind==FlightRow::Forecast);
                 MapEstimate e;ridebook::PositionDensity law;
+                if(discovery)discovery->configureFan();
                 if(!started || int32_t(row.ms-delivered)>=0)assist_timing::snapshot(e,law,row.ms);
                 if(discovery)printf("State %s %u %lld %u %u %u %u %u %u %u %.6f %.6f %s\n",test.name,row.ms,
                     (long long)label->label.utc,unsigned(j.manual),unsigned(j.connection.active),j.visits(),j.page.total,

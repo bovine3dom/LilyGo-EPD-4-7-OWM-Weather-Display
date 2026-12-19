@@ -110,10 +110,10 @@ def extract(args):
         if args.budget or args.live or not args.reference:
             raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
         print('V' if args.gps_vectors else 'L', end=' ')
-    elif args.policy or args.dwell or args.platforms or args.gps_noise or args.gps_vectors or args.motion or args.course_proxy:
+    elif args.departure or args.policy or args.dwell or args.platforms or args.gps_noise or args.gps_vectors or args.motion or args.course_proxy:
         if not args.budget and not args.gap_stride:
             raise ValueError('Select the first opportunity with --budget')
-        design = ('J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
+        design = ('H' if args.departure else 'J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
                   'C' if args.gps_vectors else 'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D')
         print(('B' if args.order_test else '')+design, end=' ')
     if args.automatic is not None:
@@ -157,7 +157,8 @@ NOISE = ('raw', 'add10', 'add20', 'add40', 'double', 'both10', 'map20', 'map30',
 MOTION = ('gps', 'searches', 'whole', 'mirrored')
 ORDER = MOTION + ('s-batch', 'batch', 'b-mirror', 'b-weak', 'neutral')
 VECTORS = ('field', 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral')
-ARM_NAMES = {'Turn': MOTION, 'Course': MOTION, 'Handling': MOTION,
+ARM_NAMES = {'Departure': ('as-due', 'arr-30', 'dep+30', 'dep+90', 'wait-60'),
+             'Turn': MOTION, 'Course': MOTION, 'Handling': MOTION,
              'OrderTurn': ORDER, 'OrderCourse': ORDER, 'OrderHandling': ORDER,
              'PhoneVector': VECTORS, 'BadgeVector': VECTORS,
              'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
@@ -408,6 +409,7 @@ if __name__ == '__main__':
     make.add_argument('--order-test', action='store_true', help='Compare immediate and batched turn delivery with controls')
     design.add_argument('--automatic', type=int, metavar='SECONDS',
                         help='Discover services from sparse fixes alone, with this offset to the first phone search')
+    design.add_argument('--departure', action='store_true', help='Compare post-departure GPS windows with --budget')
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')
     design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')

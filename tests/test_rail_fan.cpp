@@ -115,6 +115,27 @@ void rejoin(){
     // Re-project the split before both tails have passed the merge.
     assert(fan.project(bank,81,6,{},law,axes,pose) && law.n==2 && !law.partial);
 }
+void departure(){
+    DepartureNoise dep{.8f};
+    assert(dep.moving(0)==0 && dep.moving(600)>.5f);
+    assert(dep.extra(0,0,1).metres==0 && dep.extra(15,0,.5f).metres==0);
+    assert(dep.extra(10,0,1).metres<=.5f*TrainRates::Power*100);
+    assert(dep.extra(600,0,1).metres>9000 && dep.extra(600,0,0).metres==0);
+    assert(dep.extra(600,1,.75f).metres>dep.extra(600,3,.75f).metres);
+    Journey j;j.filter.reset();
+    j.filter.update({1,{250,0},{0,0},3});
+    assert(j.query(120));auto narrow=j.law.paths[0].high;
+    j.fan.departure=dep;
+    assert(j.query(120) && j.pose.v==0);
+    float mass=0,high=0;
+    for(unsigned i=0;i<j.law.n;++i){
+        auto& p=j.law.paths[i];mass+=p.mass;high=std::max(high,p.high);
+        for(int k=0;k<j.law.N;++k)assert(p.x[k]<=p.x[k+1] && p.law.mass(k)>=-1e-6f);
+    }
+    assert(mass>.99f && mass<1.01f && high>narrow+1000);
+    assert(j.query(600));
+    assert(j.query(120) && j.pose.v==0 && j.law.n>=2);
+}
 void frontier(){
     Journey j;j.graph.cut=1;
     assert(j.query(10) && j.fan.pending()==1 && !j.law.partial);
@@ -125,4 +146,4 @@ void frontier(){
     assert(j.query(160) && j.pose.p.x>4100 && !j.law.partial);
 }
 }
-int main(){motion();evidence();rejoin();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}
+int main(){motion();evidence();rejoin();departure();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}

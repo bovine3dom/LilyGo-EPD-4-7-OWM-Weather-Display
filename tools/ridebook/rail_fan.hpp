@@ -11,6 +11,26 @@ struct RailGoal {
     float cruise=0;
     bool known=false;
 };
+// A low speed observation can precede a departure. In the absence of a
+// service clock, mix continued waiting with an exponential wait followed
+// by an acceleration ramp. Use the same quantile for the receiver error
+// and the extra progress. This conservative coupling preserves order.
+struct DepartureNoise {
+    float probability=0,waitSeconds=300,cruise=18,slowMps=2,directionSeconds=30;
+    float moving(float age)const{return probability*-expm1f(-age/waitSeconds);}
+    float reverse(float age,float speed)const{
+        return .5f*expf(-speed*speed/(slowMps*slowMps))*-expm1f(-age/directionSeconds);
+    }
+    LegSpeed::Point extra(float age,float speed,float u)const{
+        if(!(probability>0 && u>1-probability))return {};
+        float seconds=age+waitSeconds*log1pf((u-1)/probability);
+        if(!(seconds>0))return {};
+        float v=std::max(0.f,cruise-speed);
+        float ramp=std::min(seconds,v/TrainRates::Power);
+        float scale=expf(-speed*speed/(slowMps*slowMps));
+        return {scale*(seconds-.5f*ramp)*ramp*TrainRates::Power,scale*ramp*TrainRates::Power};
+    }
+};
 struct TurnNoise {
     float turn=100,slow=12,minor=2,crossover=1.5f,goal=.75f;
     float speedMemory=180,paceWeight=.35f,scatter=.18f,paceScatter=.18f;
@@ -34,9 +54,14 @@ template<class Graph> class RailFan {
         bool open; // continuation outside memory or outside the loaded graph
     } roads[Roads];
     Step steps[Steps];
-    unsigned used=0,n=0,roots[K]{};
-    struct Motion {float centre,spread,low,high,speed;};
-    field::Component anchors[K];
+    unsigned used=0,n=0,roots[2*K]{};
+    struct Motion {
+        float centre,spread,low,high,speed;
+        const float* extra=nullptr;
+        float at(int i)const{return centre+spread*MotionLaw::z(i)+(extra?extra[i]:0.f);}
+    };
+    float advance[2*K][MotionLaw::Cells+1];
+    field::Component anchors[2*K];
     // u is the quantile of distance on the original motion law. Within a
     // road the probability up to u is below + rate*(u-entry). Recompute
     // this scratch array on every query. Geometry alone persists.
@@ -83,7 +108,15 @@ template<class Graph> class RailFan {
     }
     // Return the mass up to a storage cut. A cut has no station atom.
     static float retained(const Motion& m,float end){
-        return end>=m.high?1.f:end<=m.low?0.f:MotionLaw::percentile((end-m.centre)/m.spread);
+        if(end>=m.high)return 1;
+        if(end<=m.low)return 0;
+        if(!m.extra)return MotionLaw::percentile((end-m.centre)/m.spread);
+        // Invert the projected cells, including the departure tail, at
+        // every turnout and map boundary. Split only mass that arrived.
+        int a=0,b=MotionLaw::Cells;
+        while(b-a>1){int h=(a+b)/2;if(m.at(h)<=end)a=h;else b=h;}
+        return MotionLaw::normal(a)+(MotionLaw::normal(b)-MotionLaw::normal(a))*
+            (end-m.at(a))/(m.at(b)-m.at(a));
     }
     // Once both supports have passed a merge, paths on the same
     // directed edge can differ only by their incoming distances. Pool
@@ -162,8 +195,9 @@ template<class Graph> class RailFan {
         });
     }
 public:
+    DepartureNoise departure;
     explicit RailFan(const Graph& graph,TurnNoise model={}):g(graph),noise(model){}
-    void clear(){used=n=0;request=0;boundary=-1;std::fill_n(roots,K,0);}
+    void clear(){used=n=0;request=0;boundary=-1;std::fill_n(roots,2*K,0);}
     int pending()const{return boundary;}
     static bool routed(field::Axis a){return a.id< -1;}
     // Walk the recorded prefix when projecting points behind the median.
@@ -190,10 +224,18 @@ public:
     template<class Bank> bool project(const Bank& bank,float t,unsigned capacity,RailGoal goal,
                                      PositionDensity& law,field::Axis* origin,field::Pose& pose,float* marker=nullptr){
         law.clear();capacity=std::min(capacity,K);unsigned count=0;float prior=0;
-        for(unsigned i=0;i<K;++i){
+        bool waiting=departure.probability>0 && !goal.known && !(goal.cruise>0);
+        // At rest the sign of a map edge supplies no direction evidence.
+        // Keep a second exit from each anchor inside the same beam budget.
+        for(unsigned i=0;i<(waiting?2*K:K);++i){
             Motion m;auto& c=anchors[i];
-            if(!bank.component(t,i,c,{},true))continue;
-            float w=expf(-c.cost);prior+=w;
+            if(!bank.component(t,i%K,c,{},true))continue;
+            float reverse=waiting?departure.reverse(c.age,c.speed):0.f;
+            float w=expf(-c.cost)*(i<K?1-reverse:reverse);prior+=w;
+            if(i>=K){
+                if(1-reverse==1.f)continue;
+                c.origin.dir=-c.origin.dir;c.speed=0;c.xv=0;
+            }
             auto a=c.origin;int step=a.dir*(a.id+1);
             if(!roots[i]){
                 float len=field::norm(g.node(to(step))-g.node(from(step)));
@@ -215,8 +257,15 @@ public:
             // acceleration noise, but starts with zero position error.
             float drift=paceTime*noise.paceScatter*m.speed;
             m.spread=sqrtf(cov.after(c.age,std::max(1.f,noise.scatter*c.speed)).xx+drift*drift);
-            m.low=std::max(window.low,m.centre+MotionLaw::z(0)*m.spread);
-            m.high=std::min(window.high,m.centre+MotionLaw::z(MotionLaw::Cells)*m.spread);
+            if(waiting && c.age>0){
+                auto middle=departure.extra(c.age,c.speed,.5f);
+                m.speed+=middle.mps;
+                for(int j=0;j<=MotionLaw::Cells;++j)
+                    advance[i][j]=departure.extra(c.age,c.speed,MotionLaw::normal(j)).metres;
+                m.extra=advance[i];
+            }
+            m.low=std::max(window.low,m.at(0));
+            m.high=std::min(window.high,m.at(MotionLaw::Cells));
             flow[roots[i]]={0,0,w};
             offer(count,capacity,{i,roots[i],w,m.low,false,m});
         }
@@ -238,7 +287,7 @@ public:
             float x[MotionLaw::Cells+1];MotionLaw cdf;
             unsigned road=l.road;float floor=retained(m,l.start);
             for(int i=MotionLaw::Cells;i>=0;--i){
-                x[i]=std::clamp(m.centre+m.spread*MotionLaw::z(i),lo,hi)-a.s;
+                x[i]=std::clamp(m.at(i),lo,hi)-a.s;
                 float u=MotionLaw::normal(i);
                 if(u<=floor)continue;
                 while(roads[road].parent && u<flow[road].entry)road=roads[road].parent;

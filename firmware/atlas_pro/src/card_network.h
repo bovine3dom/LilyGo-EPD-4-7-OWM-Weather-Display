@@ -205,6 +205,7 @@ class Network {
     }
 public:
     ridebook::MobilityNoise mobility;
+    void departureNoise(ridebook::DepartureNoise model){fan.departure=model;}
     float modeMass(bool rail)const{
         return count && !dirty?entry(count-1).mode.probability(rail):rail?mobility.railPrior:1-mobility.railPrior;
     }

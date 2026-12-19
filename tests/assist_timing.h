@@ -335,6 +335,20 @@ static Time reserve(Time due,int lead){
     }
     return due;
 }
+// Use only the clock as it stood when the search became affordable.
+// Never borrow time from the phone's cooldown, even after an empty reply.
+static Time afterCall(Time due,int lag){
+    auto& j=*binding::cardRide;
+    if(!lag || !j.passage.ready())return due;
+    j.times.update(j.passage,uint32_t(due));
+    for(unsigned i=0;i<j.times.count;++i){
+        auto c=j.times.at(j.times.first+i);
+        if(!c.departure)continue;
+        Time at=Time(c.departure)*1000+lag;
+        if(at>=due)return at-due<=120000?at:due;
+    }
+    return due;
+}
 // Compare the previous badge rule and the on-device value model on the
 // same empty local receiver. Never hand a check a fix from the continuous
 // recorder: a sleeping phone would only have the already shared sample.
@@ -375,7 +389,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
     bool local=experiment=='L' || experiment=='V',noiseTest=experiment=='L' || experiment=='G';
-    bool vectorTest=experiment=='V' || experiment=='C';
+    bool vectorTest=experiment=='V' || experiment=='C',departure=experiment=='H';
     bool motion=experiment=='M' || experiment=='K' || experiment=='J';
     const auto& inputs=local?d.local:d.phone;
     auto it=std::lower_bound(inputs.begin(),inputs.end(),l.begin,[](auto& f,Time u){return f.utc<u;});
@@ -392,7 +406,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     // A footprint comparison uses one scheduler and one frozen estimate.
     // Running two separate filter histories can change a later deadline.
     assert(!orderTest || motion);
-    int arms=orderTest?9:vectorTest?int(velocity_trial::Count):noiseTest?int(std::size(noiseTrials)):
+    int arms=departure?5:orderTest?9:vectorTest?int(velocity_trial::Count):noiseTest?int(std::size(noiseTrials)):
              footprints?1:(dwell || motion)?4:policies?2:3;
     for(int arm=0;arm<arms;++arm){
         int lead=motion || vectorTest || noiseTest || dwell || !arm?0:arm==1?90000:30000;
@@ -432,6 +446,11 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
             if(now==due){
                 if(local){
                     pair(*next);deliver(*next,now,noise);last=next->utc;++next;++hits;due=nextLocal();
+                }else if(departure){
+                    at=arm==1?reserve(now,30000):arm==4?now+60000:
+                        afterCall(now,arm==2?30000:arm==3?90000:0);
+                    held+=at>now;due=l.until;window=at;
+                    printf("Request %u %d %lld %lld\n",leg,arm,(long long)now,(long long)at);
                 }else if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;window=at;}
                 else{
                     auto action=policy.decide(value,now,last);
@@ -485,7 +504,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 }
                 ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,now);
                 auto header=[&](int index){
-                    auto label=vectorTest?(local?"BadgeVector":"PhoneVector"):
+                    auto label=departure?"Departure":vectorTest?(local?"BadgeVector":"PhoneVector"):
                                experiment=='K'?"Course":experiment=='J'?"Handling":motion?"Turn":local?"Local":
                                noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
                     printf("%s%s %u 0 %d %d %lld 0 %d %u %lld",orderTest?"Order":"",label,leg,index,r.badge,(long long)now,
@@ -554,7 +573,10 @@ static void offsets(unsigned index,const Leg& l,const Data& data){
     for(auto& r:data.targets)sample(r.badge?'B':'R',r.utc,r.xy,r.speed,r.sigma);
 }
 struct DiscoveryTrial {
-    const char* name;ridebook::DiscoveryNoise model;float power=1;
+    const char* name;ridebook::DiscoveryNoise model;float power=1,departure=0;
+    void configureFan()const{
+        if(binding::cardNet)binding::cardNet->departureNoise({binding::timedPath()?0.f:departure});
+    }
     void apply(CardJourney& j)const{
         j.discoveryNoise(model);
         BranchNoise n;n.passagePower=power;
@@ -563,7 +585,8 @@ struct DiscoveryTrial {
 };
 static constexpr DiscoveryTrial searches[]={
     {"all",{0,0}},{"pace",{.9f,0}},{"platform",{0,8}},{"combined",{.9f,8}},
-    {"temper",{0,0},.5f},{"mild",{.9f,8},.5f},{"flat",{.9f,8},0},{"neutral",{0,0}}
+    {"temper",{0,0},.5f},{"mild",{.9f,8},.5f},{"flat",{.9f,8},0},
+    {"wait",{0,0},1,.45f},{"leave",{0,0},1,.8f},{"neutral",{0,0}}
 };
 // Start with an empty badge. Only the time window reaches the trial:
 // even a service name or an adjusted start from Leg::identify leaks the answer.
@@ -584,6 +607,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
             start+=600000;
         }
         assert(!j.manual && !j.connection.active);
+        test.configureFan();
         MapEstimate e;ridebook::PositionDensity law;
         snapshot(e,law,uint32_t(r.utc));
         printf("Recorded %s %u %lld %lld",test.name,leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
@@ -597,7 +621,7 @@ static int run(){
     bool orderTest=std::cin.peek()=='B';
     if(orderTest)std::cin.get();
     char experiment=char(std::cin.peek());
-    if(std::strchr("APDOFGLMKJVC",experiment))std::cin.get();
+    if(std::strchr("AHPDOFGLMKJVC",experiment))std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
