@@ -6,6 +6,8 @@ The train could have arrived several minutes earlier.
 Long stops have more chances to appear in a position sample.
 The [badge](../tools/ridebook/rail_traffic.hpp) accounts for this from the first observation.
 
+For travel between calls, see [departure history and intermediate timing points](darwin-progress.md).
+
 ## What the station reports show
 
 Use [the archive reader](../tools/ridebook/dwell_delays.py) with the local datagrabber archives.

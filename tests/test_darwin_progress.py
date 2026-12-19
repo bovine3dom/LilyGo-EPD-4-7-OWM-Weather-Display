@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-only
+from collections import Counter, defaultdict
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'ridebook'))
+from darwin_progress import Law, coarsen, evaluate, legs, report, update
+
+
+class Progress(unittest.TestCase):
+    day = '2026-11-16'
+
+    def setUp(self):
+        self.trains = defaultdict(dict)
+        self.points = defaultdict(dict)
+        self.a = dict(tpl='A', ptd='10:00', dep={'at': '10:03'})
+        self.b = dict(tpl='B', pta='10:10', ptd='10:11', arr={'at': '10:15'}, dep={'at': '10:17'})
+        self.c = dict(tpl='A', pta='10:20', arr={'at': '10:24'})
+        self.point = dict(tpl='J', wtp='10:15:30', **{'pass': {'at': '10:22'}})
+
+    def send(self, location):
+        update(self.trains, self.day, dict(ssd=self.day, rid='R', Location=location), self.points)
+
+    def test_partial_updates_revisit_and_withdrawal(self):
+        self.send([self.c, self.a, self.b])
+        self.send(dict(self.a, dep={'et': '10:12'}))
+        self.assertEqual(list(legs(self.trains, Counter())), [(10, 3, None, 2), (9, 6, 3, -2)])
+        self.send(dict(self.b, arr={'atRemoved': 'true', 'at': '10:15'}))
+        self.assertEqual(list(legs(self.trains, Counter())), [(9, 6, 3, -2)])
+        self.send(dict(self.b, can='true'))
+        self.assertEqual(list(legs(self.trains, Counter())), [])
+
+    def test_point_selected_by_schedule_without_next_actual(self):
+        self.send([self.a, self.b, dict(self.c, arr={'et': '10:29'}), self.point])
+        self.send(dict(tpl='K', wtp='10:14', **{'pass': {'at': '10:19'}}))
+        self.assertEqual(list(legs(self.trains, Counter(), self.points)), [(4.5, 6, 3, .5)])
+        self.send(dict(self.point, **{'pass': {'atRemoved': True}}))
+        stats = Counter()
+        self.assertEqual(list(legs(self.trains, stats, self.points)), [])
+        self.assertEqual(stats['incomplete'], 1)
+
+    def test_missing_calls_still_separate_legs(self):
+        self.send([self.a, dict(self.b, arr={'et': '10:09'}, dep={'et': '10:11'}), self.c])
+        stats = Counter()
+        self.assertEqual(list(legs(self.trains, stats)), [])
+        self.assertEqual(stats['incomplete'], 2)
+        self.send(dict(self.b, arr={'at': '10:02'}, dep={'at': '10:20'}))
+        self.assertEqual(list(legs(self.trains, stats)), [(9, 9, 6, -5)])
+        self.assertEqual(stats['reversed'], 1)
+
+    def test_exact_discrete_energy_and_randomized_coverage(self):
+        law = Law({-2: 1, .5: 3, 5: 2})
+        outcomes = [-2, .5, .5, .5, 5, 5]
+        spread = sum(abs(x-y) for x in outcomes for y in outcomes)/72
+        for y in [-12, -2, 0, .5, 3, 5, 17]:
+            self.assertAlmostEqual(law.score(y)[0], sum(abs(x-y) for x in outcomes)/6-spread)
+        for i, level in enumerate((.5, .8, .9, .95), 1):
+            self.assertAlmostEqual(sum(law.score(x)[i] for x in outcomes)/6, level)
+        self.assertEqual(Law({1: 25}).score(10)[0], 9)
+
+    def test_coarse_departures_keep_target_delay(self):
+        data = {(10, 4, 2, 1): 3, (10, -3, None, 2.5): 4, (10, 3, 3, 2): 5}
+        self.assertEqual(coarsen(data, 1), data)
+        self.assertEqual(coarsen(data, 5), {(10, 5, 5, 0): 8, (10, -5, None, 4.5): 4})
+        with self.assertRaises(ValueError):
+            coarsen(data, 2)
+
+    def test_known_history_control(self):
+        data = {(10, 5, 4, -2): 8, (10, 5, -2, 3): 5, (10, 5, None, -1): 100}
+        scores = evaluate(data, data, shrink=1)
+        self.assertLess(scores['all', 'history'][0], scores['all', 'delay'][0])
+        self.assertLess(scores['all', 'trend'][0], scores['all', 'history'][0])
+        with self.assertRaises(ValueError):
+            evaluate({}, data)
+
+    def test_unseen_context_and_whole_day_split(self):
+        scores = evaluate({(5, 1, None, -1): 3}, {(11, 40, 4, 3): 5})
+        for arm in ('duration', 'delay', 'trend'):
+            self.assertEqual(scores['all', arm][0], 20)
+            self.assertEqual(scores['all', arm]['n'], 5)
+        path = Path('arrival-2026-11-16.csv')
+        for other in (path, Path('pass-2026-11-17.csv')):
+            with self.assertRaises(ValueError):
+                report(SimpleNamespace(train=[path], check=[other]))
+
+
+if __name__ == '__main__':
+    unittest.main()
