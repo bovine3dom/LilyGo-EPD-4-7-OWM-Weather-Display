@@ -69,7 +69,8 @@ def mobility_samples(path, start, end):
         yield (' '.join(map(str, fields))+'\n').encode()
 
 
-def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=(), mobility=None, timing=None):
+def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=(), mobility=None, timing=None,
+          build_only=False):
     from compress_zones import build
     import make_ui
     from test_evidence_contract import check as check_evidence
@@ -87,6 +88,8 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
                     'tests/test_europe_badge.cpp', tmp / 'ui.o', '-Wl,-z,noexecstack', '-lz', '-lcrypto',
                     *(['-DH752_SD_FAST', '-llz4'] if fast else []),
                     '-o', exe], cwd=ROOT, check=True)
+    if build_only:
+        return
     env = os.environ.copy()
     if fast:
         env['LILY_TEST_FAST'] = str(fast.resolve())
@@ -115,6 +118,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('edition', type=Path)
     parser.add_argument('--preview-dir', type=Path)
+    parser.add_argument('--lab-dir', type=Path, help='Build and keep a host estimator for repeated private replays')
     parser.add_argument('--cache', type=Path)
     parser.add_argument('--fast', type=Path, help='Directory that contains the optional FIELDATLAS/fast tree')
     parser.add_argument('--journey', nargs=4, metavar=('LOG', 'TRAIN', 'START', 'END'),
@@ -130,8 +134,12 @@ if __name__ == '__main__':
         parser.error('Supply a known train and recording with --journey')
     if args.ride and not args.ranges:
         parser.error('Use --ride with --ranges')
-    if sum(map(bool, (args.preview_dir, args.journey, args.mobility, args.assist_timing))) > 1:
+    if sum(map(bool, (args.preview_dir, args.lab_dir, args.journey, args.mobility, args.assist_timing))) > 1:
         parser.error('Choose one preview or replay')
+    if args.lab_dir:
+        args.lab_dir.mkdir(parents=True, exist_ok=True)
+        check(args.edition, args.lab_dir, args.cache, args.fast, build_only=True)
+        sys.exit(0)
     with tempfile.TemporaryDirectory() as d:
         check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride, args.mobility, args.assist_timing)
         if args.preview_dir:

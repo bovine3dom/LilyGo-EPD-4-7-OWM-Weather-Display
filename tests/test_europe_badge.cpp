@@ -2560,6 +2560,8 @@ static int recordedSearches(const char* label){
 #include "rail_range_replay.h"
 #include "mobility_replay.h"
 #include "assist_timing.h"
+#include "recorded_replay.h"
+#include "blackout_replay.h"
 int main(int argc,char** argv){
     assert(std::abs(range_replay::disk(1.509592,0)-.68)<1e-5);
     assert(range_replay::disk(1,1)<range_replay::disk(1,0));
@@ -2580,8 +2582,10 @@ int main(int argc,char** argv){
     assert(argc>=4 && argc<=7);root=argv[1];output=argv[2];assert(book.beginUI());
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
+    if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7)return range_replay::compare(argv[5],argv[6]);
     if(argc==6 && !strcmp(argv[5],"--assist-timing"))return assist_timing::run();
+    if(argc==6 && !strcmp(argv[5],"--blackouts"))return blackout_replay::run();
     if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();
     if(argc==6)return recordedSearches(argv[5]);
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);

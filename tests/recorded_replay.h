@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Host counterpart of saved::pump. All values entering the model pass through
+// the badge input decoder. Reference positions travel on a separate pipe.
+#pragma once
+namespace recorded_replay {
+using history::Input;
+enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64};
+struct Test {const char* name;unsigned omit;};
+static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
+    {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
+struct Reference {unsigned row,leg;assist_timing::Target label;};
+struct Replay {
+    unsigned omit;
+    uint32_t last=0,delivered=0;
+    bool started=false;
+    unsigned local=0,phoneFix=0,network=0,reports=0,directions=0,groups=0,used=0,choices=0,unresolved=0;
+    void work(uint32_t now){
+        if(!binding::cardRide->connection.active)assist_timing::settle(now);
+    }
+    void fix(const Input& e){
+        using namespace binding;
+        bool phone=e.flags&64;
+        if(omit&(phone?Phone:Local))return;
+        NavFix f;
+        if(e.phoneRadius){
+            f.lat=e.y*1e-7;f.lon=e.x*1e-7;f.sigma=ridebook::PositionNoise::android(e.phoneRadius);
+        }else{
+            field::V p{float(e.x),float(e.y)};
+            f.lat=RailChart::latitude(p);f.lon=RailChart::longitude(p);f.sigma=e.sigma;
+        }
+        f.hasPrecision=true;f.utc=e.tod;f.unixSeconds=e.utc;
+        f.hasSpeed=e.speed>=0;f.hasCourse=e.course>=0;
+        if(f.hasSpeed)f.speed=e.speed*.1f;
+        if(f.hasCourse)f.course=e.course;
+        auto raw=book.project(f.lon,f.lat);uint32_t at=e.when-e.age;
+        auto r=rideReading(f,at,raw,{},-1);r.fromPhone=phone;
+        if(f.hasCourse){auto a=e.course*.01745329252f;r.course={sinf(a),cosf(a)};}
+        bool newest=!hasFix || int32_t(at-last)>0;
+        if(newest || !phone){receiverCentre=raw;last=at;hasFix=true;}
+        cardObserve(r,false,phone && (!newest || (e.flags&1)),e.when);
+        ++(phone?phoneFix:local);work(e.when);
+    }
+    void feed(const Input& e,FlashSkyline& scan,CardSkyline& sky){
+        using namespace binding;
+        auto& j=*cardRide;auto& path=j.passage;
+        delivered=e.when;started=true;
+        switch(e.kind){
+        case Input::Fix:fix(e);break;
+        case Input::Rider:
+            if(e.flags&64){if(j.connection.active!=!(e.flags&32))j.changeMode(e.when);}
+            else if(e.flags&32)j.select(CardJourney::ChangeRow,e.when);
+            else if(e.flags&1){
+                bool partial=false;
+                atlas.beginFrame();
+                if(!RecordedChoice::apply(j,atlas.rideFiles(),e,partial) || partial)++unresolved;
+                end();++choices;
+            }
+            work(e.when);break;
+        case Input::Wake:if(e.age<INT32_MAX)j.gap();break;
+        case Input::Provider:if(!(omit&Provider))network+=cardProvider(e.provider,e.when);break;
+        case Input::Channel:
+            if(!(omit&Range) && j.currentLeg(e.channel.at) && j.ranges.take(e.channel)){
+                ++groups;used+=j.useRange();
+            }
+            break;
+        case Input::Radio:{
+            if(j.connection.active || (omit&(Sky|Count))==(Sky|Count))break;
+            ridebook::RadioNoise tune;
+            // Keep the survey clock for the direction likelihood in the
+            // counts ablation. Change only the count likelihood power.
+            if(omit&Count)tune.power=0;
+            auto& rf=e.rf;
+            auto open=automaticRailMass()*path.openTrack(e.when,tune);
+            if(j.radio.sample(e.when,0,rf.systems,rf.listed==255?-1:rf.listed,rf.signal,
+                              rf.good,rf.quality,rf.glo,tune,open)){++reports;j.condition(e.when);}
+            break;
+        }
+        case Input::Directions:{
+            if((omit&Sky) || !timedPath() || (hasFix && int32_t(e.tod-last)<12000) ||
+               !j.radio.available(e.tod))break;
+            auto files=atlas.rideFiles();
+            if(!files.refs || !files.refs->sky.bytes)break;
+            scan.reset();e.channels.each([&](unsigned a,unsigned b,unsigned c){scan.add(a,b,c);});
+            if(!scan.n)break;
+            atlas.beginFrame();
+            if(sky.condition(path,j.radio,scan,e.tod,files,[&](){return e.when;},[]{return false;})){
+                ++directions;j.refreshWinner();
+            }
+            end();break;
+        }
+        case Input::Clock:break;
+        case Input::Kinds:assert(false);
+        }
+    }
+    void run(const Test& test,const std::vector<FlightRow>& rows,const std::vector<Reference>& refs){
+        using namespace binding;
+        cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;receiverCentre={};
+        assert(allocateJourney());auto& j=*cardRide;j.bind(atlas.timetableId());
+        if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
+        history::Inputs decoder;FlashSkyline scan;CardSkyline sky;
+        auto label=refs.begin();
+        for(unsigned i=0;i<rows.size();++i){
+            auto& row=rows[i];
+            if(label!=refs.end() && label->row==i){
+                assert(row.kind==FlightRow::Forecast);
+                MapEstimate e;ridebook::PositionDensity law;
+                if(!started || int32_t(row.ms-delivered)>=0)assist_timing::snapshot(e,law,row.ms);
+                printf("Recorded %s %u %lld %lld",test.name,label->leg,(long long)label->label.utc,
+                       hasFix?(long long)uint32_t(row.ms-last):-1LL);
+                assist_timing::score(e,label->label,-1);++label;
+            }
+            if(row.kind==5){j.reset();if(cardNet)cardNet->reset();continue;}
+            Input e;if(decoder.read(row,e))feed(e,scan,sky);
+        }
+        assert(label==refs.end());
+        fprintf(stderr,"%s: badge=%u phone=%u network=%u ranges=%u immediate=%u surveys=%u skies=%u choices=%u unresolved=%u\n",
+            test.name,local,phoneFix,network,groups,used,reports,directions,choices,unresolved);
+    }
+};
+static int run(const char* path){
+    std::ifstream input(path,std::ios::binary);assert(input);
+    std::vector<FlightRow> rows;
+    FlightRow r;unsigned present=0;
+    while(input.read(reinterpret_cast<char*>(&r),sizeof r)){
+        assert(r.tag==0x31474c52 && ridebook::record_crc((uint8_t*)&r,sizeof(r)-4)==r.crc);
+        assert(rows.empty() || r.boot==rows[0].boot);
+        if(r.kind==1)present|=r.flags&64?Phone:Local;
+        if(r.kind==FlightRow::Provider)present|=Provider;
+        if(r.kind==FlightRow::Codes && r.flags==1)present|=Range|Rate;
+        if(r.kind==2)present|=Count;
+        if(r.kind==16)present|=Sky;
+        rows.push_back(r);
+    }
+    assert(input.eof() && !input.gcount() && !rows.empty());
+    std::vector<Reference> refs;
+    Reference ref{};
+    while(std::cin>>ref.row){
+        auto& t=ref.label;
+        assert(std::cin>>ref.leg>>t.utc>>t.xy.x>>t.xy.y>>t.sigma);
+        assert(ref.row<rows.size() && (refs.empty() || refs.back().row<ref.row) && t.sigma>0);
+        refs.push_back(ref);
+    }
+    assert(std::cin.eof());
+    atlas.beginFrame();assert(atlas.open(dem));end();
+    binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
+    for(auto& test:cases){
+        if(test.omit && (refs.empty() || (test.omit&present)!=test.omit))continue;
+        Replay{test.omit}.run(test,rows,refs);
+    }
+    return 0;
+}
+}

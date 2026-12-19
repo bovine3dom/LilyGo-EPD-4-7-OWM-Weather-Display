@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Replay observed inputs against independent positions on the SD badge engine."""
+import argparse
+from collections import Counter, defaultdict
+from math import isfinite
+from pathlib import Path
+from statistics import fmean
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'ridebook'))
+from decode_flight import ROW, slots
+from phone_gnss import badge_sessions, nearest, project
+from phone_forecast import read_fixes
+from score_cloud import phone_inputs, R68
+from utc_windows import instant
+
+
+# Each mask removes a source from the badge input stream. All cases retain the
+# rider's choices. RF observations supply the timing for the shadow panels.
+MASKS = ('all', 'no-badge', 'no-phone', 'no-network', 'no-ranges', 'no-rate', 'no-shadows', 'no-counts', 'no-rf')
+
+
+def targets(data, fixes, windows, counts):
+    """Use only the sampling clock of a stored forecast, even when it had no marker."""
+    times = sorted(fixes)
+    shared, seen, boot = phone_inputs(data), set(), None
+    for i, r in enumerate(slots(data)):
+        if not r or (boot is not None and r.boot != boot):
+            raise ValueError('Use one intact badge boot at a time')
+        boot = r.boot
+        counts[f'row_{r.kind}'] += 1
+        if r.kind == 19 and r.flags & 32:
+            counts['reported_ranges_used'] += max(0, r.delay_s)
+            counts['reported_phone_skies'] += r.spread_m if r.spread_m < 65535 else 0
+        if r.kind == 27:
+            counts[f'codes_status_{r.flags}'] += 1
+        if r.kind != 24 or not r.utc or r.receiver_tod_ms >= 1000:
+            continue
+        stamp = r.utc*1000+r.receiver_tod_ms
+        leg = next((j for j, (a, b) in enumerate(windows) if a <= stamp < b), None)
+        if leg is None:
+            continue
+        u = nearest(times, stamp)
+        a, b = windows[leg]
+        if u is None or abs(u-stamp) > 750 or not a <= u < b:
+            counts['no_reference'] += 1
+            continue
+        f = fixes[u]
+        if u in shared or f.get('shared'):
+            counts['exposed'] += 1
+            continue
+        if u in seen:
+            counts['repeat'] += 1
+            continue
+        x, y = project(f['lon'], f['lat'])
+        sigma = f['accuracyM']/R68
+        if not isfinite(x+y+sigma) or sigma <= 0:
+            raise ValueError('Invalid reference')
+        seen.add(u)
+        counts['paired'] += 1
+        yield i, leg, stamp, x, y, sigma
+
+
+def prepare(args):
+    windows = [(instant(a), instant(b)) for a, b in args.window]
+    if any(a >= b for a, b in windows) or any(b > c for (_, b), (c, _) in zip(windows, windows[1:])):
+        raise ValueError('Use disjoint train windows in time order')
+    data = badge_sessions([args.ride])
+    counts = Counter()
+    refs = list(targets(data, read_fixes(args.phone, [], float('inf')), windows, counts))
+    print(dict(counts), file=sys.stderr)
+    if len(data) != ROW.size * sum(v for k, v in counts.items() if k.startswith('row_')):
+        raise ValueError('Remove erased slots before replay')
+    if not refs and not args.audit:
+        raise ValueError('Use --audit to replay without scoring')
+    with args.output.open('xb') as f:
+        f.write(data)
+    for ref in refs:
+        print(*ref)
+
+
+def group(age):
+    if age < 0:
+        return 'unanchored'
+    for limit, name in [(10000, '<10s'), (60000, '10-59s'), (300000, '60-299s'), (600000, '300-599s')]:
+        if age < limit:
+            return name
+    return '600s+'
+
+
+def metrics(values):
+    return [fmean(s for s, _ in values), *(100*fmean(r <= p for _, r in values) for p in (.5, .8, .9, .95))]
+
+
+def paired(lines):
+    arms, rows, counts = [], defaultdict(dict), Counter()
+    for line in lines:
+        fields = line.split()
+        if not fields or fields[0] != 'Recorded':
+            continue
+        _, name, leg, utc, age, status, *rest = fields
+        if name not in MASKS:
+            raise ValueError('Unknown comparison')
+        if name not in arms:
+            arms.append(name)
+        row = rows[int(leg), int(utc)]
+        if name in row:
+            raise ValueError('Repeating a target')
+        if status == 'missing':
+            counts[name] += 1
+            row[name] = None
+        else:
+            if status not in ('0', '1'):
+                raise ValueError('Bad forecast')
+            row[name] = (int(age), int(status), float(rest[0]), float(rest[1]))
+    if 'all' not in arms:
+        raise ValueError('Supply the full replay')
+    groups = defaultdict(list)
+    for (leg, _), row in rows.items():
+        if set(row) != set(arms):
+            raise ValueError('Unpaired observations')
+        # A receiver ablation can remove nearly all predictions. Keep the
+        # remaining paired comparisons independent of that loss of coverage.
+        for arm in arms:
+            a, b = row['all'], row[arm]
+            if a is None or b is None:
+                counts[arm+'-unpaired'] += 1
+                continue
+            scope = 'partial' if a[1] or b[1] else 'complete'
+            for key in ('all', group(a[0]), f'leg-{leg}'):
+                groups[arm, scope, key].append((a[2:], b[2:]))
+    return groups, counts
+
+
+def report(args):
+    def lines():
+        for path in args.outputs:
+            with path.open() as stream:
+                yield from stream
+    groups, missing = paired(lines())
+    print('Missing', dict(missing))
+    print('omission scope group n | full energy_m coverage% 50/80/90/95 | comparison')
+    for (arm, scope, key), rows in sorted(groups.items()):
+        print(arm, scope, key, len(rows), *(tuple(round(x, 2) for x in metrics(v)) for v in zip(*rows)))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    cmd = parser.add_subparsers(required=True)
+    p = cmd.add_parser('prepare')
+    p.add_argument('ride', type=Path)
+    p.add_argument('output', type=Path, help='New private file for the validated input rows')
+    p.add_argument('--window', nargs=2, action='append', required=True)
+    p.add_argument('--phone', type=Path, action='append', default=[])
+    p.add_argument('--audit', action='store_true')
+    p.set_defaults(fn=prepare)
+    p = cmd.add_parser('report')
+    p.add_argument('outputs', nargs='+', type=Path)
+    p.set_defaults(fn=report)
+    args = parser.parse_args()
+    args.fn(args)
