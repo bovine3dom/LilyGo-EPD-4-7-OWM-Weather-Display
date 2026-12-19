@@ -161,6 +161,34 @@ Keep the field settings. A long gap on the delayed train still gives an overconf
 A wider running model also increased the score at 70 complete development targets with a stationary start, from 447 to 569 m.
 The next fit needs separate evidence for a stop, ordinary running and disruption.
 
+## Check automatic service discovery
+
+```sh
+replay --discovery "$WORK/checked.ride" < "$WORK/refs" > "$WORK/discovery"
+python3 tests/fusion_lab.py report "$WORK/discovery"
+```
+
+Check each `Search` row for measured visits, total matches and resident routes.
+The `Candidate` rows show the first page in rank order. Slot zero means that the route is outside the resident pair.
+The `State` row before each score gives the manual selection and transfer flags, visits, matches,
+resident routes, partial status, speed status, local mass, rail mass and source.
+Use a later rider choice as an audit label only.
+
+For a separate test, start with an empty badge at each leg boundary.
+Supply one 15-second phone window every ten minutes.
+Set `--automatic` to the first request offset in seconds.
+
+```sh
+python3 tests/assist_timing.py extract "$PHONE" --leg "$FROM" "$UNTIL" - --automatic 0 |
+    replay --assist-timing > "$WORK/automatic"
+python3 tests/fusion_lab.py report "$WORK/automatic"
+```
+
+The test uses the UTC limits only. It keeps all unmapped legs.
+The scorer reserves reference epochs before the request simulation.
+Check the `Received` rows for the actual sample times and the number of resident routes.
+Keep each request offset in a separate report. Different offsets share the same journey.
+
 ## Test stationary periods and receiver drift
 
 ```sh

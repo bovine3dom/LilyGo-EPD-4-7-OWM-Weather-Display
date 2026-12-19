@@ -73,6 +73,9 @@ class MotionInputs:
 def extract(args):
     windows = []
     choices = []
+    if args.automatic is not None:
+        if not 0 <= args.automatic < 600 or args.choices or args.budget or args.live or args.gap_stride is not None:
+            raise ValueError('Use --automatic with an offset of 0 to 599 seconds and fixed UTC windows')
     if args.choices:
         for r in slots(args.choices.read_bytes()):
             if not r:
@@ -83,7 +86,9 @@ def extract(args):
         lo, hi = instant(first), instant(last)
         if lo >= hi or (windows and windows[-1][1] > lo):
             raise ValueError('Use disjoint train intervals in ascending order')
-        if name == '@pin':
+        if args.automatic is not None:
+            windows.append((lo, hi, -1, 0, 0, '-'))
+        elif name == '@pin':
             selected = [r for r in choices if lo <= 1000*r.utc < hi]
             if len(selected) != 1:
                 raise ValueError('Supply one explicit choice in this interval')
@@ -113,7 +118,10 @@ def extract(args):
         design = ('J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
                   'C' if args.gps_vectors else 'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D')
         print(('B' if args.order_test else '')+design, end=' ')
-    print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
+    if args.automatic is not None:
+        print('A', args.warmup * 1000, args.automatic, len(windows))
+    else:
+        print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
 
@@ -400,6 +408,8 @@ if __name__ == '__main__':
     make.add_argument('--handling', type=Path, help='Add measured phone motion from a stationary trial to proxy turns')
     make.add_argument('--gyro-seed', type=int, help='Add repeatable gyro bias and white noise to proxy turns')
     make.add_argument('--order-test', action='store_true', help='Compare immediate and batched turn delivery with controls')
+    design.add_argument('--automatic', type=int, metavar='SECONDS',
+                        help='Discover services from sparse fixes alone, with this offset to the first phone search')
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')
     design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')

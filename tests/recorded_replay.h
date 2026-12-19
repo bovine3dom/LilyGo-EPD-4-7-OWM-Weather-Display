@@ -16,7 +16,24 @@ struct Replay {
     velocity_trial::Pairs pairs[2]{};
     unsigned vectorArm=0;
     unsigned surveys=0;
-    bool started=false;
+    bool started=false,discovery=false;
+    // Keep the search audit separate from the forecast inputs. A later
+    // service choice can label earlier rows only in the analysis pass.
+    void trace(const Input& e)const{
+        auto& j=*binding::cardRide;auto& p=j.passage;
+        if(e.kind!=Input::Rider && (e.kind!=Input::Fix || j.manual || j.connection.active))return;
+        printf("Search %u %u %u %d %u %u %u %u %u %u %u\n",e.when,e.utc,unsigned(e.kind),e.speed,
+               unsigned(e.flags),unsigned(j.manual),unsigned(j.connection.active),j.visits(),
+               j.page.total,p.branches(),j.page.skipped);
+        for(unsigned i=0;i<j.page.n;++i){
+            auto& t=j.page.trains[i];unsigned slot=0;
+            for(unsigned k=0;k<p.branches();++k)if(ridebook::sameRun(p.branch(k).trip.selected,t.key()))slot=k+1;
+            printf("Candidate %u %u %d %u %u %d %d %u %lld %lld %lld %s | %s | %s | %s | %s\n",
+                   e.when,i,t.key().run,t.key().date,slot,t.match.score,t.match.at.delta,t.match.at.seq,
+                   (long long)t.from.utc,(long long)t.departure,(long long)t.next.utc,
+                   t.label,t.from.name,t.here.name,t.next.name,t.to.name);
+        }
+    }
     unsigned local=0,phoneFix=0,network=0,reports=0,directions=0,groups=0,used=0,choices=0,unresolved=0;
     void work(uint32_t now){
         if(!binding::cardRide->connection.active)assist_timing::settle(now);
@@ -131,12 +148,19 @@ struct Replay {
                 assert(row.kind==FlightRow::Forecast);
                 MapEstimate e;ridebook::PositionDensity law;
                 if(!started || int32_t(row.ms-delivered)>=0)assist_timing::snapshot(e,law,row.ms);
+                if(discovery)printf("State %u %lld %u %u %u %u %u %u %u %.6f %.6f %s\n",row.ms,
+                    (long long)label->label.utc,unsigned(j.manual),unsigned(j.connection.active),j.visits(),j.page.total,
+                    j.passage.branches(),unsigned(j.passage.incomplete()),unsigned(e.speedKnown),
+                    j.passage.localProbability(),automaticRailMass(),e.source?e.source:"-");
                 printf("Recorded %s %u %lld %lld",test.name,label->leg,(long long)label->label.utc,
                        hasFix?(long long)uint32_t(row.ms-last):-1LL);
                 assist_timing::score(e,label->label,-1);++label;
             }
             if(row.kind==5){j.reset();if(cardNet)cardNet->reset();for(auto& p:pairs)p.reset();continue;}
-            Input e;if(decoder.read(row,e))feed(e,scan,sky);
+            Input e;if(decoder.read(row,e)){
+                feed(e,scan,sky);
+                if(discovery)trace(e);
+            }
         }
         assert(label==refs.end());
         if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",
@@ -145,7 +169,7 @@ struct Replay {
             test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved);
     }
 };
-static int run(const char* path,bool vectors=false,bool darwin=false){
+static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -172,6 +196,9 @@ static int run(const char* path,bool vectors=false,bool darwin=false){
     assert(std::cin.eof());
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
+    if(discovery){
+        Replay trial{0};trial.discovery=true;trial.run(cases[0],rows,refs);return 0;
+    }
     if(darwin){
         for(unsigned i=0;i<std::size(timing_trial::arms);++i){
             auto& arm=timing_trial::arms[i];

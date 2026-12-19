@@ -553,6 +553,29 @@ static void offsets(unsigned index,const Leg& l,const Data& data){
     for(auto& f:data.phone)sample('P',f.utc,book.project(f.lon*1.e-7,f.lat*1.e-7),f.speed,f.radius/1.5096f);
     for(auto& r:data.targets)sample(r.badge?'B':'R',r.utc,r.xy,r.speed,r.sigma);
 }
+// Start with an empty badge. Only the time window reaches the trial:
+// even a service name or an adjusted start from Leg::identify leaks the answer.
+static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmup,int offset){
+    binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
+    binding::awayFromGraph=binding::awayFromTable=false;binding::receiverCentre={};
+    assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
+    Time last=0,start=begin+1000*offset;
+    for(auto& r:d.targets)if(!r.badge && r.utc>=begin && r.utc<until){
+        while(start+15000<=r.utc){
+            if(auto f=d.search(start,warmup)){
+                deliver(*f,start+15000);last=f->utc;
+                printf("Received %u %lld %lld %u %u %u\n",leg,(long long)start,(long long)last,
+                       j.visits(),j.page.total,j.passage.branches());
+            }
+            start+=600000;
+        }
+        assert(!j.manual && !j.connection.active);
+        MapEstimate e;ridebook::PositionDensity law;
+        snapshot(e,law,uint32_t(r.utc));
+        printf("Recorded all %u %lld %lld",leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
+        score(e,r,-1);
+    }
+}
 static int run(){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
@@ -560,13 +583,19 @@ static int run(){
     bool orderTest=std::cin.peek()=='B';
     if(orderTest)std::cin.get();
     char experiment=char(std::cin.peek());
-    if(std::strchr("PDOFGLMKJVC",experiment))std::cin.get();
+    if(std::strchr("APDOFGLMKJVC",experiment))std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
     Data d;d.read();unsigned total=0;
     for(unsigned i=0;i<legs.size();++i){
-        auto& l=legs[i];atlas.beginFrame();bool found=l.identify(d);end();
+        auto& l=legs[i];
+        if(experiment=='A'){
+            assert(first>=0 && first<600);
+            automatic(i,l.begin,l.until,d,warmup,first);
+            ++total;continue;
+        }
+        atlas.beginFrame();bool found=l.identify(d);end();
         if(!found){printf("Absent %u\n",i);continue;}
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
