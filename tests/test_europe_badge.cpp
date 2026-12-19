@@ -1982,11 +1982,16 @@ static void sharedDeparture(){
     atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
     auto& p=journey.page;auto& paths=journey.passage;
     unsigned proposed=0,ranked=0,window=0,launch=0,bootstrap=0,summaries=0;
+    uint16_t expected=0,shadow=0;
+    p.shadowWidth(&expected);
     for(unsigned i=0;i<audit.pending;++i){
         auto& r=buffer[i];assert(r.tod==i+1);
         if(r.kind==FlightRow::Offers){
             if(r.flags==1)proposed+=r.listed;
-            if(r.flags==2)ranked+=r.listed;
+            if(r.flags==2)for(unsigned j=0;j<r.listed;++j){
+                if(((uint8_t*)&r)[24+15*j+14]&4)shadow|=1u<<ranked;
+                ++ranked;
+            }
         }
         if(r.kind==FlightRow::Window && r.groups)++window;
         if(r.kind==FlightRow::Odds){
@@ -1997,12 +2002,13 @@ static void sharedDeparture(){
                 ++bootstrap;
             }
         }
-        if(r.kind==FlightRow::Search && r.flags==RouteAudit::Moving){
+        if(r.kind==FlightRow::Search && r.flags==(128|RouteAudit::Moving)){
             assert(r.age==p.total && r.groups==2 && r.view==p.shadowWidth() && uint32_t(r.x)==fix.request);
             ++summaries;
         }
     }
     assert(proposed==p.total && ranked==p.n && window==2 && launch==1 && bootstrap==1 && summaries==1);
+    assert(shadow==expected && (shadow&7)==5); // second feed shares the first departure
     assert(p.n>=3 && p.total>=p.n && p.secondWindow()==2);
     auto& a=p.trains[0];auto& b=p.trains[1];auto& c=p.trains[2];
     assert(a.source!=b.source && !strcmp(a.label,b.label) && strcmp(a.label,c.label));

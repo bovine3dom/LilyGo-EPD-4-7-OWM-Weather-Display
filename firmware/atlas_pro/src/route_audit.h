@@ -44,6 +44,7 @@ private:
     uint32_t offered=0;
     Stamp at;
     Search mode=Moving;
+    bool firstQuery=true,manual=false;
     void put(FlightRow& r){
         r.boot=boot;r.ms=clock?clock():0;r.tod=++serial;r.date=queries;
         if(!buffer || pending==Slots){++lost;return;}
@@ -55,14 +56,14 @@ private:
     }
     // Three 15-byte records. The key uses the same table and run packing
     // as CardTrain. Capture all proposals and the ranked page separately.
-    template<class Match> void append(unsigned table,const Match& m,uint8_t role){
+    template<class Match> void append(unsigned table,const Match& m,uint8_t role,bool shadow=false){
         if(offers.kind && offers.flags!=role)flush();
         if(!offers.kind){offers.kind=FlightRow::Offers;offers.listed=0;offers.flags=role;}
         auto p=reinterpret_cast<uint8_t*>(&offers)+24+15*offers.listed;
         uint32_t run=(uint32_t(table)<<26)|m.at.key.run;
         std::memcpy(p,&run,4);std::memcpy(p+4,&m.at.key.day,4);
         std::memcpy(p+8,&m.score,4);std::memcpy(p+12,&m.at.seq,2);
-        p[14]=uint8_t(m.at.basis)*2+unsigned(m.repeated);
+        p[14]=uint8_t(m.at.basis)*2+unsigned(m.repeated)+(shadow?4:0);
         if(++offers.listed==3)flush();
     }
 public:
@@ -71,8 +72,9 @@ public:
             head=(head+1)%Slots;--pending;
         }
     }
-    void begin(Search origin,Stamp stamp){
-        ++queries;mode=origin;at=stamp;offered=0;
+    void newLeg(){firstQuery=true;}
+    void begin(Search origin,Stamp stamp,bool held=false){
+        ++queries;mode=origin;at=stamp;offered=0;manual=held || mode==Pin || mode==Select;
     }
     template<class Match> void offer(unsigned table,const Match& m){
         ++offered;append(table,m,1);
@@ -83,15 +85,18 @@ public:
     template<class TrainPage,class Passage>
     void finish(const TrainPage& page,Passage& path,Failure error=Ok,unsigned overflow=0){
         flush();
-        if(!error)for(unsigned j=0;j<page.n;++j)append(page.trains[j].source,page.trains[j].match,2);
+        uint16_t members=0;
+        unsigned width=mode==Moving && !error?page.shadowWidth(&members):0;
+        if(!error)for(unsigned j=0;j<page.n;++j)
+            append(page.trains[j].source,page.trains[j].match,2,members&(1u<<j));
         flush();
         FlightRow r;r.kind=FlightRow::Search;r.utc=at.utc;
         r.station=at.tick;r.x=int32_t(at.request);r.y=path.generation();
         r.age=offered;r.chain=overflow;r.prior=error?0:int32_t(page.total);
         r.speed=at.fraction;r.planned=error?0:page.skipped;
         r.predicted=error?-1:int(page.status);
-        r.flags=mode;r.sigma=error;r.groups=path.branches();r.listed=error?0:page.n;
-        r.view=error?0:page.shadowWidth();
+        r.flags=mode|(firstQuery?128:0)|(manual?64:0);firstQuery=false;
+        r.sigma=error;r.groups=path.branches();r.listed=error?0:page.n;r.view=width;
         uint32_t keys[4]{};
         for(unsigned i=0;i<path.branches();++i){
             auto key=path.branch(i).trip.selected;

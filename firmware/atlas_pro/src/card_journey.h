@@ -228,6 +228,7 @@ public:
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
 private:
     void clearService(){
+        if(passage.audit)passage.audit->newLeg();
         attempted=0;courseOnly=false;moving.reset();
         head=count=0;loadLeg=retry=manual=error=false;more=ride.size()!=0;
         radio.clear();phoneRadio.clear();providers.clear();ranges.clear();passage.clear();choice={};staging={};publish();
@@ -343,7 +344,7 @@ public:
         auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
         auto pick=choice;
         if(log)log->begin(paging?RouteAudit::Page:RouteAudit::Station,
-                          paging?RouteAudit::Stamp{now}:RouteAudit::Stamp::fix(pending[head]));
+                          paging?RouteAudit::Stamp{now}:RouteAudit::Stamp::fix(pending[head]),manual);
         auto find=[&](){
             if(paging && !ride.size() && choice.moving)
                 return moving.page(search,after?page.skipped+page.n:0,staging);

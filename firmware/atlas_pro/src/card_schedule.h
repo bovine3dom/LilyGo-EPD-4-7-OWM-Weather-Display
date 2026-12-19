@@ -74,7 +74,8 @@ struct TrainPage {
     }
     // Shadow budget only: effective count among the first six distinct
     // proposals. It never requests geometry or changes the live weights.
-    unsigned shadowWidth()const{
+    unsigned shadowWidth(uint16_t* members=nullptr)const{
+        static_assert(Limit<=16);
         unsigned rows[6],kept=0;float sum=0,square=0;
         for(unsigned j=0;j<n && kept<6;++j){
             bool shared=false;
@@ -84,7 +85,12 @@ struct TrainPage {
             float w=expf((float(trains[0].match.score)-trains[j].match.score)/600);
             sum+=w;square+=w*w;
         }
-        return kept<=2?kept:std::clamp(unsigned(ceilf(sum*sum/square)),2u,kept);
+        unsigned width=kept<=2?kept:std::clamp(unsigned(ceilf(sum*sum/square)),2u,kept);
+        if(members){
+            *members=0;
+            for(unsigned k=0;k<width;++k)*members|=uint16_t(1u<<rows[k]);
+        }
+        return width;
     }
     unsigned secondWindow()const{
         if(n>=3)for(unsigned j=1;j<n;++j)if(!sharedWindow(trains[0],trains[j]))return j;

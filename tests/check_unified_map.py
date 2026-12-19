@@ -75,6 +75,7 @@ def run(tmp,edition=None):
     subprocess.run([sys.executable,'tests/test_raw_gnss.py'],cwd=ROOT,env=dict(os.environ,RAW_GNSS_FIXTURE=str(raw)),check=True)
     subprocess.run([sys.executable,'tests/test_range_factor.py'],cwd=ROOT,check=True)
     subprocess.run([sys.executable,'tests/test_flight_report.py'],cwd=ROOT,check=True)
+    subprocess.run([sys.executable,'tests/test_route_audit.py'],cwd=ROOT,check=True)
     subprocess.run([sys.executable,'tests/test_nav_health.py'],cwd=ROOT,check=True)
     test('energy-score','test_energy_score.cpp',[])
     test('masked-flight','test_flight_mask.cpp',[APP/'travel.bin',APP/'year.bin',APP/'replay.bin',APP/'places.bin'])
