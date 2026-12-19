@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Live service trial, 19 December 2026
 
-Use the wider filter as a field trial. Keep the next complete journey for validation.
+The [joint trial](clock-and-assist-trial.md) uses this wider filter as its control.
+Keep the next complete journey for validation.
 The recorded Nice–Shanklin journey (NS) shows better coverage before a rider choice.
 The timed 13 December test shows a small loss. Both tests still show overconfidence.
 
