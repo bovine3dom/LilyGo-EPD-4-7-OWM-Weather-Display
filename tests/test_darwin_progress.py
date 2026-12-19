@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from collections import Counter, defaultdict
 from pathlib import Path
+from struct import unpack_from
 import sys
 from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'ridebook'))
-from darwin_progress import Law, coarsen, evaluate, legs, report, update
+from darwin_progress import Law, coarsen, evaluate, legs, pack_prior, report, update
 
 
 class Progress(unittest.TestCase):
@@ -66,6 +67,33 @@ class Progress(unittest.TestCase):
         self.assertEqual(coarsen(data, 5), {(10, 5, 5, 0): 8, (10, -5, None, 4.5): 4})
         with self.assertRaises(ValueError):
             coarsen(data, 2)
+
+    def test_prior_keeps_half_minutes_tails_and_missing_history(self):
+        data = {(2, -1, -3, -1.5): 254, (2, -1, None, 123): 255, (60, 30, None, 7): 200000}
+        blob = pack_prior(data, 'pass', 1)
+        self.assertEqual(unpack_from('<4sHH', blob), (b'DP01', 1, 1))
+        offsets = unpack_from('<392I', blob, 8)
+        start = 8+392*4
+        self.assertEqual(start+offsets[-1], len(blob))
+        def decode(i):
+            at, end = offsets[i:i+2]
+            row = {}
+            while at < end:
+                y, n = unpack_from('<hB', blob, start+at)
+                at += 3
+                if n == 255:
+                    n, = unpack_from('<I', blob, start+at)
+                    at += 4
+                row[y/2] = n
+            self.assertEqual(at, end)
+            return row
+        self.assertEqual(decode(0), {-1.5: 254, 123: 255, 7: 200000})
+        self.assertEqual(decode(1), decode(7))
+        self.assertEqual(decode(55), {-1.5: 254})
+        self.assertEqual(decode(56), {})
+        self.assertEqual(decode(61), {123: 255})
+        self.assertEqual(decode(390), {7: 200000})
+        self.assertEqual(blob, pack_prior(dict(reversed(list(data.items()))), 'pass', 1))
 
     def test_known_history_control(self):
         data = {(10, 5, 4, -2): 8, (10, 5, -2, 3): 5, (10, 5, None, -1): 100}

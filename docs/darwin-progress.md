@@ -94,6 +94,22 @@ Average over possible departure histories in the existing motion distribution. C
 Keep [station waits](station-waits.md) separate from the running time to the next arrival.
 Test the full spatial score and coverage on withheld journeys before a change to live positioning.
 
+## Size of the offline model
+
+The one-minute training tables take **35,175 bytes** together: 17,969 for arrivals and 17,206 for passes.
+Each file contains only training counts. The history control is separate from the trend model.
+The replay can change the smoothing strength after export.
+Use the files as private test data. The live badge still uses its field settings.
+
+The little-endian `DP01` header has a 16-bit event code (arrival 0, pass 1) and a 16-bit rounding step in minutes.
+Then 392 unsigned 32-bit offsets delimit 391 histograms. Offsets start at the first histogram byte.
+Store the global histogram first, then six duration rows, 48 duration and delay rows, and 336 full rows.
+The last feature varies fastest. Use [the feature bands](../tools/ridebook/darwin_progress.py) in increasing order.
+The last change band holds missing history. An empty row inherits the parent distribution.
+
+Each entry gives a signed 16-bit delay change in half minutes and a count byte.
+A count byte of 255 introduces the full unsigned 32-bit count. This keeps both tails at the source resolution.
+
 ## Reproduce the test
 
 Set `ARCHIVE` to the datagrabber root and `WORK` to a new private directory.
@@ -107,7 +123,8 @@ python3 "$tool" extract "$ARCHIVE/data/gb_darwin_realtime_push" "$WORK" \
 for kind in arrival pass; do
     for step in 1 5; do
         python3 "$tool" report --train "$WORK/$kind"-2026-11-{16,19,21}.csv \
-            --check "$WORK/$kind"-2026-{11-26,11-29,12-01}.csv --step "$step"
+            --check "$WORK/$kind"-2026-{11-26,11-29,12-01}.csv --step "$step" \
+            --pack "$WORK/$kind-$step.dp01"
     done
 done
 ```

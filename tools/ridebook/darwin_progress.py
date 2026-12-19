@@ -7,7 +7,9 @@ from collections import Counter, defaultdict
 import csv
 from datetime import date
 import io
+from itertools import product
 from pathlib import Path
+from struct import pack
 
 from dwell_delays import delta, minute
 
@@ -222,14 +224,41 @@ def models(minutes, delay, change):
     yield 'trend', key
 
 
-def evaluate(training, validation, shrink=200):
-    if not training or not validation:
-        raise ValueError('Supply training and check observations')
+def histograms(training):
     hist = defaultdict(Counter)
     for (minutes, delay, change, y), count in training.items():
         hist[()][y] += count
         for _, key in models(minutes, delay, change):
             hist[key][y] += count
+    return hist
+
+
+def pack_prior(training, event, step):
+    """Private replay fixture. Save the trend model and its parents before smoothing."""
+    hist = histograms(training)
+    if not hist:
+        raise ValueError('Supply training observations')
+    # DP01: global, then duration, then duration and delay, then all three.
+    # An empty slice inherits the parent. The history control is a separate trial.
+    axes = range(6), range(8), (*range(6), 'unknown')
+    offsets, values = [], bytearray()
+    for key in (k for n in range(4) for k in product(*axes[:n])):
+        offsets.append(len(values))
+        for y, count in sorted(hist[key].items()):
+            if y*2 != int(y*2) or count <= 0:
+                raise ValueError('Use positive counts and half-minute outcomes')
+            values += pack('<hB', int(y*2), min(255, count))
+            if count >= 255:
+                values += pack('<I', count)
+    offsets.append(len(values))
+    head = pack('<4sHH', b'DP01', ('arrival', 'pass').index(event), step)
+    return head+pack('<392I', *offsets)+values
+
+
+def evaluate(training, validation, shrink=200):
+    if not training or not validation:
+        raise ValueError('Supply training and check observations')
+    hist = histograms(training)
     laws = {}
     def model(key):
         if key not in laws:
@@ -265,7 +294,13 @@ def report(args):
     names = [date.fromisoformat(day) for _, _, day in inputs]
     if len(set(names)) != len(names):
         raise ValueError('Use separate days once each')
-    results = evaluate(coarsen(read(args.train), args.step), coarsen(read(args.check), args.step))
+    training = coarsen(read(args.train), args.step)
+    results = evaluate(training, coarsen(read(args.check), args.step))
+    if args.pack:
+        blob = pack_prior(training, inputs[0][0], args.step)
+        with args.pack.open('xb') as f:
+            f.write(blob)
+        print('Training prior bytes:', len(blob))
     print('group model n P(extra>=5)% P(recover>=2)% ES_min coverage% 50/80/90/95')
     for key, s in sorted(results.items()):
         n = s['n']
@@ -285,6 +320,7 @@ if __name__ == '__main__':
     p.add_argument('--train', nargs='+', type=Path, required=True)
     p.add_argument('--check', nargs='+', type=Path, required=True)
     p.add_argument('--step', type=int, default=1, help='Round the known departure delays to this odd number of minutes')
+    p.add_argument('--pack', type=Path, help='Save the training prior for offline trials')
     p.set_defaults(fn=report)
     args = parser.parse_args()
     args.fn(args)
