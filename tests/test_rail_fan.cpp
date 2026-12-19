@@ -40,6 +40,35 @@ struct Journey {
         return mass/law.total;
     }
 };
+void rangeEvidence(){
+    Journey j;
+    assert(j.query(150) && fabsf(j.north()-.5f)<.00001f);
+    auto favor=[&](int side){
+        return j.fan.condition(j.filter,151,j.law,[&](auto point,float a,float b,float speed,const field::Component& c){
+            assert(speed>0 && c.age==150);
+            return point(.5f*(a+b)).p.y*side>0?4.f:1.f;
+        });
+    };
+    assert(favor(1));
+    assert(j.query(150) && j.north()>.77f && j.pose.p.y>0);
+    float mass=j.north();
+    assert(j.query(220) && j.north()>.77f);
+    Journey before;
+    assert(before.query(100) && j.query(100) && j.north()==before.north());
+    assert(j.query(150) && j.north()==mass);
+    assert(favor(-1) && favor(-1));
+    assert(j.query(150) && j.north()<.25f && j.pose.p.y<0);
+    assert(fabsf(j.law.total-1)<.00001f);
+    j.fan.forgetEvidence();assert(j.query(150) && fabsf(j.north()-.5f)<.00001f);
+    // Evidence from the common approach goes to both exits. An
+    // informative distance vote also moves the median on a single line.
+    assert(j.fan.condition(j.filter,31,j.law,[](auto point,float a,float b,float,const auto&){
+        return point(.5f*(a+b)).p.x>1000?3.f:1.f;
+    }));
+    assert(j.query(30) && j.pose.p.x>1000);
+    assert(j.query(150) && fabsf(j.north()-.5f)<.0001f);
+    j.fan.clear();assert(j.query(30) && fabsf(j.pose.p.x-1000)<.01f);
+}
 void motion(){
     Journey j;
     assert(j.query(0) && j.pose.p.x==250 && j.pose.d.x==1);
@@ -175,4 +204,4 @@ void frontier(){
     assert(j.query(160) && j.pose.p.x>4100 && !j.law.partial);
 }
 }
-int main(){motion();evidence();rejoin();departure();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}
+int main(){rangeEvidence();motion();evidence();rejoin();departure();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}

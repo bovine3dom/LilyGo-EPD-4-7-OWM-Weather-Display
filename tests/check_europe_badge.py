@@ -127,9 +127,17 @@ if __name__ == '__main__':
                         help='Withhold badge GPS in alternating blocks in [START, END)')
     parser.add_argument('--assist-timing', type=Path, help='Replay the station trials from tests/assist_timing.py')
     parser.add_argument('--ranges', action='store_true', help='Compare raw ranges with a fixed train and a withheld target')
+    parser.add_argument('--graph-ranges', nargs=3, metavar=('LOG', 'START', 'END'),
+                        help='Compare raw ranges on local tracks with a withheld target and unknown train')
     parser.add_argument('--ride', type=Path, action='append', default=[],
                         help='Use local badge fixes as targets for --ranges. Repeat for separate boots.')
     args = parser.parse_args()
+    if args.graph_ranges:
+        if args.journey or args.ranges:
+            parser.error('Choose the local graph or a specific train')
+        path, start, end = args.graph_ranges
+        args.journey = (path, '--graph-ranges', start, end)
+        args.ranges = True
     if args.ranges and not args.journey:
         parser.error('Supply a known train and recording with --journey')
     if args.ride and not args.ranges:

@@ -90,6 +90,7 @@ float automaticRailMass(){
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
     if(cardRide && cardRide->connection.active)return cardRide->connection.position(e,d,now);
     configureDeparture();
+    if(cardRide && cardNet)cardRide->ranges.sync(*cardNet);
     e={};
     bool dated=timedPath() && cardRide->passage.position(e,d,now,cardNet.get(),cardRide->manual);
     if(europeanTimes() && cardRide->manual){
@@ -229,6 +230,16 @@ void cardWork(uint32_t now,bool savedReplay=false){
     if(cardRide && cardRide->useRange())
         Serial.printf("PHONE range resumed generation=%u evicted=%u\n",cardRide->passage.generation(),cardRide->ranges.evicted);
     if(cardRide && cardRide->connection.active)return;
+    if(cardNet && cardRide && !cardRide->manual && !timedPath()){
+        configureDeparture();
+        auto& bank=cardRide->ranges;
+        uint32_t start=millis();
+        if(bank.graph(*cardNet)){
+            Serial.printf("PHONE graph epochs=%u passes=%u channels=%u elapsed_ms=%u\n",
+                          bank.graphEpochs,bank.graphPasses,bank.filter.panel.n,unsigned(millis()-start));
+            if(!detached && badge::mapView(view))redraw=true;
+        }
+    }
     uint32_t started=millis();
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(savedReplay?started:now);
     bool lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();

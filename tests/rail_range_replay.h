@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Optional private replay in test_europe_badge.cpp. The public train number
-// supplies identity. Only the first position and the raw burst reach the model.
+// Optional private replay in test_europe_badge.cpp. Only the first position
+// and the raw burst reach the model. The timed arm also gets a train number.
 #pragma once
 #include "../firmware/atlas_pro/src/flight_energy.h"
 
@@ -82,9 +82,7 @@ static double disk(double radius,double distance){
     }
     return std::clamp(sum,0.,1.);
 }
-static bool evaluate(CardPassage& path,const Target& target,Score& out){
-    MapEstimate e;ridebook::PositionDensity law;
-    if(!path.position(e,law,uint32_t(target.utc)))return false;
+static bool evaluate(const MapEstimate& e,const ridebook::PositionDensity& law,const Target& target,Score& out){
     if(!(target.sigma>0))return false;
     ridebook::EnergyCloud<512> cloud;
     double radius=field::norm(e.pose.p-target.xy)/target.sigma,rank=0,total=0;
@@ -99,6 +97,10 @@ static bool evaluate(CardPassage& path,const Target& target,Score& out){
     if(!score.valid())return false;
     out={score.observed,rank/total,law.partial};
     return true;
+}
+static bool evaluate(CardPassage& path,const Target& target,Score& out){
+    MapEstimate e;ridebook::PositionDensity law;
+    return path.position(e,law,uint32_t(target.utc)) && evaluate(e,law,target,out);
 }
 enum Arm {Baseline,Pair,All,Burst,Count};
 struct Summary {
@@ -115,6 +117,72 @@ struct Summary {
         puts("");
     }
 };
+// The graph gets neither a service nor a destination. Load the same reachable
+// edges for all arms, using only the seed and the forecast horizon.
+static int graph(const char* wire){
+    auto epochs=decode(wire);
+    atlas.beginFrame();assert(atlas.open(dem));end();
+    static Network net;
+    net.departureNoise(ridebook::departureTrial());
+    Summary scores[2][Count]{},quiet[2][Count]{},silent[2]{};
+    unsigned seeds=0,bursts=0,missing[2]{},failed=0;
+    int64_t t;int lat,lon;float kmh,radius,degrees;Target target;bool noFix;
+    while(std::cin>>t>>lat>>lon>>kmh>>radius>>degrees>>target.utc>>target.xy.x>>target.xy.y>>target.sigma>>noFix){
+        ++seeds;assert(target.utc>=t+150000 && target.utc<t+180000);
+        auto first=std::lower_bound(epochs.begin(),epochs.end(),t+120000,[](const Epoch& e,int64_t u){return e.utc<u;});
+        auto last=first;
+        while(last!=epochs.end() && last->utc<t+135000)++last;
+        bool burst=first!=last;bursts+=burst;
+        net.reset();
+        float a=degrees*.017453293f,v=kmh/3.6f;
+        net.observe({1,RailChart::point(lon,lat),{sinf(a)*v,cosf(a)*v},
+                     ridebook::PositionNoise::android(radius),true,v},true,t);
+        uint32_t ms=1000+target.utc-t;
+        auto project=[&](Score& s){
+            MapEstimate e;ridebook::PositionDensity law;
+            return e.network(law,net,ms*.001f,"card-track") && evaluate(e,law,target,s);
+        };
+        bool ready=false;
+        while(net.due(ms)){
+            atlas.beginFrame();bool loaded=net.refresh(ms,atlas.trackFile());end();
+            if(!loaded)break;
+            field::Pose probe;ready=net.predict(ms*.001f,probe);
+        }
+        Score results[Count];bool ok=ready && project(results[Baseline]);
+        if(!ok){++missing[burst];continue;}
+        if(!burst){silent[results[Baseline].partial].add(results[Baseline]);continue;}
+        for(int arm=Pair;arm<Count && ok;++arm){
+            // The identical seed, track graph and motion prior survive the reset.
+            net.rangeVersion(arm);
+            phone::PhoneFusion link;
+            auto stop=arm==Burst?last:first+1;
+            for(auto it=first;it!=stop;++it){
+                link.panel=arm==Pair?it->pair:it->all;
+                float gap=it==first?-1.f:(it->utc-(it-1)->utc)*.001f;
+                if(!link.graph(net,uint32_t(1000+it->utc-t),gap)){++failed;ok=false;break;}
+            }
+            if(ok)ok=project(results[arm]);
+        }
+        if(!ok){++missing[1];continue;}
+        bool partial=false;for(auto& r:results)partial|=r.partial;
+        for(int arm=0;arm<Count;++arm){
+            scores[partial][arm].add(results[arm]);
+            if(noFix)quiet[partial][arm].add(results[arm]);
+        }
+    }
+    printf("Age 150–180 s: %u seeds, %u bursts, missing with burst %u (failed update %u), without burst %u\n",
+           seeds,bursts,missing[1],failed,missing[0]);
+    for(int i=0;i<2;++i){
+        puts(i?"Partial in at least one arm:":"Complete:");
+        silent[i].report("No usable burst in any arm");
+        for(auto s:{scores[i],quiet[i]}){
+            if(s==quiet[i])puts("Subset with no phone position during the burst:");
+            s[Baseline].report("No codes");s[Pair].report("Two satellites once");
+            s[All].report("All satellites once");s[Burst].report("All satellites for 15 s");
+        }
+    }
+    return !std::cin.eof() || !(scores[0][Baseline].n+scores[1][Baseline].n);
+}
 static int compare(const char* label,const char* wire){
     auto epochs=decode(wire);
     atlas.beginFrame();assert(atlas.open(dem));end();

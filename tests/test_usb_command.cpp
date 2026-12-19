@@ -43,6 +43,8 @@ int main(){
     assert(!request("#42949672960000512345").key && !request("#1234567890000x512345").key);
     send("!wi");auto narrow=request("n2\r");
     assert(narrow.key==badge::UsbCommand::Windows && narrow.value==2);
+    auto graph=request("!win0");
+    assert(graph.key==badge::UsbCommand::Windows && graph.value==0);
     assert(request("!win6").value==6 && !request("!win3").key && !request("!win6c").key);
     send("!fi");auto fix=request("x4\r");
     assert(fix.key=='!' && fix.value==4);

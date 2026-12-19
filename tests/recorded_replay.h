@@ -5,13 +5,13 @@
 namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
-           Track=512,Motion=1024,Mirror=2048};
+           Track=512,Motion=1024,Mirror=2048,GraphCodes=4096};
 struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
 static constexpr Test options[]={{"no-velocity",Velocity},{"no-queue",Queue},{"graph-only",Track},
-    {"turns",Motion},{"reverse-turns",Motion|Mirror}};
+    {"turns",Motion},{"reverse-turns",Motion|Mirror},{"no-graph-ranges",GraphCodes}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
 // This sink reads the same queue as the SD writer. Only input rows
 // from the original ride can reach history::Inputs.
@@ -106,7 +106,7 @@ struct Replay {
         case Input::Provider:if(!(omit&Provider))network+=cardProvider(e.provider,e.when);break;
         case Input::Channel:
             if(!(omit&Range) && j.currentLeg(e.channel.at) && j.ranges.take(e.channel)){
-                ++groups;used+=j.useRange();
+                ++groups;used+=j.useRange();work(e.when);
             }
             break;
         case Input::Radio:{
@@ -164,6 +164,7 @@ struct Replay {
         if(discovery)discovery->apply(j);
         if(trees)j.routeWeight(model,trees);
         if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
+        if(omit&GraphCodes)j.ranges.filter.graphPower=0;
         vectorArm=test.vectorArm;
         if(vectorArm)for(bool phone:{false,true})velocity_trial::setCourse(j.passage,phone,vectorArm);
         history::Inputs decoder;FlashSkyline scan;CardSkyline sky;
@@ -225,8 +226,9 @@ struct Replay {
         assert(label==refs.end());
         if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",
                                 pairs[0].applied,pairs[0].unavailable,pairs[1].applied,pairs[1].unavailable);
-        fprintf(stderr,"%s: badge=%u phone=%u network=%u ranges=%u immediate=%u surveys=%u phone_skies=%u panels=%u choices=%u unresolved=%u\n",
-            test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved);
+        fprintf(stderr,"%s: badge=%u phone=%u network=%u ranges=%u immediate=%u surveys=%u phone_skies=%u panels=%u choices=%u unresolved=%u graph_epochs=%u graph_passes=%u\n",
+            test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved,
+            j.ranges.graphEpochs,j.ranges.graphPasses);
     }
 };
 static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr,
@@ -243,7 +245,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             if(r.speed>=0 || r.course>=0)present|=Velocity;
         }
         if(r.kind==FlightRow::Provider)present|=Provider;
-        if(r.kind==FlightRow::Codes && r.flags==1)present|=Range|Rate;
+        if(r.kind==FlightRow::Codes && r.flags==1)present|=Range|Rate|GraphCodes;
         if(r.kind==2)present|=Count;
         if(r.kind==16)present|=Sky;
         if(r.kind==FlightRow::PhoneSky){present|=Count;if(r.flags&2)present|=Sky;}

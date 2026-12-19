@@ -133,9 +133,12 @@ struct Trial {
     }
 };
 static void settle(uint32_t when){
-    for(int k=0;k<100;++k){
+    for(int k=0;k<256;++k){
         binding::cardWork(when,true);assert(!binding::cardRide->error);
-        if(!binding::cardRide->hasWork() && !(binding::cardNet && binding::europeanTrack() && binding::cardNet->due(when)))return;
+        auto& j=*binding::cardRide;
+        if(!j.hasWork() && !(binding::cardNet && binding::europeanTrack() && binding::cardNet->due(when)) &&
+           !(binding::cardNet && !j.manual && !j.connection.active && !binding::timedPath() &&
+             (binding::hasFix || j.providers.available()) && j.ranges.graphPending(*binding::cardNet)))return;
     }
     assert(false);
 }

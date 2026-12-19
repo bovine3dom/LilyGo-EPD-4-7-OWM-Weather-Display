@@ -1212,6 +1212,27 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                 assert(!j.ranges.take(part) && !j.useRange());
                 part.index=1;part.channel=pair[1];assert(j.ranges.take(part) && !j.useRange());
                 assert(!j.ranges.keep(part.utcMs,tick,UINT32_MAX,pair,2));
+                {
+                    static Network rails;rails.reset();
+                    assert(!j.ranges.graph(rails)); // waiting for an anchor
+                    auto pos=RailChart::point(cached.lon,cached.lat);
+                    rails.observe({tick*.001f,pos,{},300,true,0});
+                    atlas.beginFrame();assert(rails.refresh(tick,atlas.trackFile()));end();
+                    assert(j.ranges.graphPending(rails) && j.ranges.graph(rails));
+                    assert(!j.ranges.graph(rails) && rails.codes.used==part.utcMs);
+                    // Rebuild in timestamp order when an older pair arrives.
+                    assert(j.ranges.keep(part.utcMs-1000,tick-1000,UINT32_MAX,pair,2));
+                    assert(j.ranges.graph(rails) && rails.codes.used==part.utcMs-1000);
+                    assert(j.ranges.graph(rails) && rails.codes.used==part.utcMs);
+                    j.ranges.solution(part.utcMs-1000);
+                    assert(j.ranges.graph(rails) && rails.codes.used==part.utcMs);
+                    assert(!j.ranges.graphPending(rails));
+                    assert(j.ranges.graphEpochs==2 && j.ranges.graphPasses==4);
+                    rails.departureNoise(ridebook::departureTrial());
+                    assert(j.ranges.graphPending(rails) && j.ranges.graph(rails));
+                    rails.departureNoise(ridebook::departureTrial());
+                    assert(!j.ranges.graphPending(rails) && j.ranges.graphEpochs==2);
+                }
                 auto sample=j.providers.add(net);assert(sample && sample->power>0 && sample->power<1);
                 assert(!j.providers.add(net));
                 for(int rebuild=0;rebuild<2;++rebuild){
@@ -2892,6 +2913,7 @@ int main(int argc,char** argv){
     if(argc==6 && !strcmp(argv[5],"--assist-plan"))return assist_timing::run(Campaign::Plan);
     if(argc==6 && !strcmp(argv[5],"--assist-field"))return assist_timing::run(Campaign::Field);
     if(argc==7 && !strcmp(argv[5],"--clock-power"))return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,true);
+    if(argc==7 && !strcmp(argv[5],"--graph-ranges"))return range_replay::graph(argv[6]);
     if(argc==7)return range_replay::compare(argv[5],argv[6]);
     if(argc==6 && !strcmp(argv[5],"--live-bank"))return assist_timing::run(Campaign::Wide);
     if(argc==6 && !strcmp(argv[5],"--clock-power"))return assist_timing::run(Campaign::Power);

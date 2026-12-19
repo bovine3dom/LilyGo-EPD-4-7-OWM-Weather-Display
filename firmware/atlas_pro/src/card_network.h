@@ -162,6 +162,7 @@ class Network {
     LocalRails rails;Bank tracker{rails};
     mutable ridebook::RailFan<LocalRails> fan{rails};
     mutable ridebook::PositionDensity preview;
+    void resetFan(){fan.clear();codes={};}
     bool blocked=false;
     struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;bool provider=false;
         float distance=NAN;ridebook::MobilityOdds mode;
@@ -202,7 +203,7 @@ class Network {
         }
     }
     void replay(unsigned start){
-        fan.clear();blocked=false;
+        resetFan();blocked=false;
         bool measured=false;
         for(unsigned j=0;j<start;++j)measured|=!entry(j).provider;
         if(!start && beforeLoad){tracker.earlier(rails.project(*beforeLoad));beforeLoad.reset();}
@@ -227,7 +228,37 @@ class Network {
     }
 public:
     ridebook::MobilityNoise mobility;
-    void departureNoise(ridebook::DepartureNoise model){fan.departure=model;}
+    // The local rail likelihood depends on the active graph, the current
+    // fix and the measurement time. Changing any of these rebuilds the
+    // projection from the original observations, never from a map pose.
+    struct Cursor {unsigned revision=0;int64_t through=0,used=0;bool waiting=false;} codes;
+    void rangeVersion(unsigned v){
+        if(codes.revision!=v){codes={v};fan.forgetEvidence();}
+    }
+    bool canScore()const{return count && !dirty && !codes.waiting;}
+    template<class Vote> bool condition(uint32_t tick,Vote vote){
+        if(!canScore())return false;
+        float start=entry(anchor()).fix.t;
+        auto ms=uint32_t(std::llround(double(start)*1000.));
+        float dt=int32_t(tick-ms)*.001f;
+        fan.observedStand=fan.departure.publicShare>0?observedStand():0;
+        return fan.condition(tracker,start+std::max(0.f,dt),preview,
+            [&](auto trace,float a,float b,float speed,const field::Component& c){
+                auto location=[&](float x){return rails.chart(trace(x));};
+                return vote(location,a,b,speed,c,std::max(0.f,-dt));
+            });
+    }
+    void departureNoise(ridebook::DepartureNoise model){
+        // The distances associated with the quantiles change when the
+        // service clock takes over from the unidentified departure clock.
+        auto& d=fan.departure;
+        if(codes.used && (d.probability!=model.probability || d.waitSeconds!=model.waitSeconds ||
+           d.cruise!=model.cruise || d.slowMps!=model.slowMps ||
+           d.directionSeconds!=model.directionSeconds || d.publicShare!=model.publicShare)){
+            codes={};fan.forgetEvidence();
+        }
+        d=model;
+    }
     float observedStand()const{
         if(!count)return 0;
         auto& e=entry(anchor());auto& s=e.stand;
@@ -238,7 +269,7 @@ public:
     float modeMass(bool rail)const{
         return count && !dirty?entry(count-1).mode.probability(rail):rail?mobility.railPrior:1-mobility.railPrior;
     }
-    void reset(){initial={};initialStand={};head=count=0;failed=dirty=blocked=false;beforeLoad.reset();rails.forget();tracker.reset();fan.clear();}
+    void reset(){initial={};initialStand={};head=count=0;failed=dirty=blocked=false;beforeLoad.reset();rails.forget();tracker.reset();resetFan();}
     float residual(int64_t stamp,bool phone)const{
         for(unsigned i=count;i>0;--i){
             auto& e=history[(head+i-1)%Slots];
@@ -292,7 +323,7 @@ public:
         if(!dirty){
             attempted=now;
             blocked=!rails.extend(tracks,fan.pending());
-            if(!blocked)fan.clear();
+            if(!blocked)resetFan();
             return !blocked;
         }
         auto f=entry(anchor()).fix;tracker.reset();attempted=now;

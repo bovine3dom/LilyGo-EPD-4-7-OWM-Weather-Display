@@ -17,6 +17,7 @@ class RangeBank {
         unsigned start,n;
         float gap=0;
         unsigned through=0;
+        bool onGraph=false;
     } history[Slots];
     Observation channels[Channels];
     unsigned head=0,count=0,tail=0,used=0,next=0;
@@ -30,19 +31,32 @@ class RangeBank {
     Observation partial[phone::RangeRecord::Epoch::Limit];
     Piece group;
     Entry& entry(unsigned i){return history[(head+i)%Slots];}
+    unsigned version=1;
+    void load(const Entry& e){
+        auto& panel=filter.panel;
+        panel.n=panel.predictions=0;ridebook::pixel::RangePanel::Reference ref;
+        for(unsigned i=0;i<e.n;++i)panel.add(channels[(e.start+i)%Channels],ref);
+    }
 public:
     phone::PhoneFusion filter;
     unsigned evicted=0;
+    // Lifetime counters separate first applications from graph rebuilds.
+    unsigned graphEpochs=0,graphPasses=0;
     void clear(){
         head=count=tail=used=next=areaNext=evicted=0;generation=UINT32_MAX;group.count=0;
-        applied={};areaApplied={};blocked=0;
+        applied={};areaApplied={};blocked=0;++version;
     }
     bool keep(int64_t stamp,uint32_t at,uint32_t nearest,const Observation* rows,unsigned n,uint32_t request=0){
         if(n<2 || n>phone::RangeRecord::Epoch::Limit || !nearest || !applied.gap(stamp))return false;
-        for(unsigned i=0;i<count;++i)if(entry(i).stamp==stamp)return false;
+        bool late=false;
+        for(unsigned i=0;i<count;++i){
+            if(entry(i).stamp==stamp)return false;
+            late|=entry(i).stamp>stamp;
+        }
+        if(late)++version;
         while(count==Slots || used+n>Channels){
             used-=entry(0).n;head=(head+1)%Slots;--count;
-            if(!next && !areaNext)++evicted;
+            if(!next && !areaNext && !entry(0).onGraph)++evicted;
             if(next)--next;
             if(areaNext)--areaNext;
         }
@@ -64,8 +78,49 @@ public:
     // for the timetable. The network provider has a separate error source.
     void solution(int64_t stamp){
         for(unsigned i=0;i<count;++i){
-            auto& e=entry(i);e.nearest=uint32_t(std::min<int64_t>(e.nearest,std::llabs(e.stamp-stamp)));
+            auto& e=entry(i);
+            auto near=uint32_t(std::min<int64_t>(e.nearest,std::llabs(e.stamp-stamp)));
+            if(near!=e.nearest){e.nearest=near;++version;}
         }
+    }
+    // A code group can constrain local rails before a timetable search.
+    // Keep distinct cursors for mutually exclusive supports. A future
+    // service must still see the original codes with their original UTC.
+    void sync(Network& net)const{net.rangeVersion(version);}
+private:
+    Entry* nextOnGraph(Network& net){
+        sync(net);
+        if(!net.canScore() || !(filter.graphPower>0 && filter.panel.noise.power>0))return nullptr;
+        Entry* first=nullptr;
+        for(unsigned i=0;i<count;++i){
+            auto& e=entry(i);
+            if(e.nearest && e.stamp>net.codes.through && (!first || e.stamp<first->stamp))first=&e;
+        }
+        return first;
+    }
+public:
+    bool graphPending(Network& net){return nextOnGraph(net)!=nullptr;}
+    bool graph(Network& net){
+        auto first=nextOnGraph(net);
+        if(!first)return false;
+        auto& cursor=net.codes;
+        auto& e=*first;
+        load(e);
+        float gap=cursor.used?(e.stamp-cursor.used)*.001f:-1;
+        if(filter.panel.n>=2){
+            if(!filter.graph(net,e.at,gap,e.nearest)){
+                // An unavailable graph waits for the next load. A clock
+                // correction can also reorder boot ticks; retry that group
+                // on the next projection and let later UTC epochs proceed.
+                if(!cursor.used)cursor.waiting=true;
+                else cursor.through=e.stamp;
+                return false;
+            }
+            ++graphPasses;
+            if(!e.onGraph){e.onGraph=true;++graphEpochs;}
+            cursor.used=cursor.through=e.stamp;return true;
+        }
+        cursor.through=e.stamp;return false;
     }
     bool condition(CardPassage& path,Connection& connection,bool pinned){
         if(!count)return false;
@@ -84,8 +139,7 @@ public:
         auto& e=entry(train?next:areaNext);auto& panel=filter.panel;
         if(train && next!=areaNext)area=false;
         if(!e.nearest){next+=train;areaNext+=area;return false;}
-        panel.n=panel.predictions=0;ridebook::pixel::RangePanel::Reference ref;
-        for(unsigned i=0;i<e.n;++i)panel.add(channels[(e.start+i)%Channels],ref);
+        load(e);
         if(panel.n<2){next+=train;areaNext+=area;return false;}
         bool usedArea=false;
         if(area){

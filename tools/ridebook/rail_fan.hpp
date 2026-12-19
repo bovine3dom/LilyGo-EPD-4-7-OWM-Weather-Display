@@ -50,6 +50,60 @@ template<class Graph> class RailFan {
     Flow flow[Roads];
     struct Lane {unsigned root,road;float weight,start;bool done;Motion motion;};
     Lane lanes[K];
+    // One score per motion rank and prefix of the path at observation
+    // time. A later split inherits the score on the common approach.
+    // Road identifiers last until clear(). New geometry replays the raw
+    // epochs. A display query only reads this grid.
+    static constexpr int N=MotionLaw::Cells;
+    struct Grid {
+        struct Row {uint16_t prefix[N];float log[N];} rows[K];
+        unsigned n=0;
+        float at=0;
+    } evidence{};
+    unsigned prefix(unsigned road,float s)const{
+        while(roads[road].parent && s<last(roads[road].parent).end)road=roads[road].parent;
+        return road;
+    }
+    float previous(unsigned road,int cell)const{
+        if(evidence.n)for(unsigned r=road;r;r=roads[r].parent)
+            for(unsigned k=0;k<evidence.n;++k)
+                if(evidence.rows[k].prefix[cell]==r)return evidence.rows[k].log[cell];
+        // A newly available hypothesis gets the marginal likelihood.
+        return 0;
+    }
+    void posterior(PositionDensity& d,field::Axis* origin){
+        // Recreate the conditional CDF from the untouched kinematic law.
+        // Scale all paths together. Keep the known missing fraction.
+        float peak=-INFINITY,logs[K][N];
+        for(unsigned j=0;j<d.n;++j){
+            auto& p=d.paths[j];
+            for(int i=0;i<N;++i){
+                float w=p.law.mass(i);
+                float l=w>0?logf(w)+logf(p.mass)+previous(lanes[j].road,i):-INFINITY;
+                peak=std::max(peak,l);logs[j][i]=l;
+            }
+        }
+        if(!std::isfinite(peak))return;
+        float total=0;
+        for(unsigned j=0;j<d.n;++j){
+            auto& p=d.paths[j];float sum=0;
+            for(int i=0;i<N;++i)p.law.cdf[i+1]=sum+=expf(logs[j][i]-peak);
+            total+=sum;p.mass=sum;
+            if(!sum)continue;
+            for(int i=1;i<=N;++i)p.law.cdf[i]/=sum;
+            int m=0;while(m+1<N && p.law.at(m+1)<.5f)++m;
+            p.chain=p.x[m]+(p.x[m+1]-p.x[m])*((.5f-p.law.at(m))/p.law.mass(m));
+            p.sigma=sqrtf(p.secondMoment(p.chain));
+        }
+        for(unsigned j=0;j<d.n;++j){
+            lanes[j].weight=d.paths[j].mass*=d.total/total;
+            for(unsigned k=j;k && lanes[k].weight>lanes[k-1].weight;--k){
+                std::swap(lanes[k],lanes[k-1]);std::swap(origin[k],origin[k-1]);
+                std::swap(d.paths[k],d.paths[k-1]);
+            }
+        }
+        while(d.n && !d.paths[d.n-1].mass)--d.n;
+    }
     const Graph& g;
     TurnNoise noise;
     DepartureClock clock;
@@ -180,7 +234,8 @@ public:
     DepartureNoise departure;
     float observedStand=0;
     explicit RailFan(const Graph& graph,TurnNoise model={}):g(graph),noise(model){}
-    void clear(){used=n=0;request=0;boundary=-1;std::fill_n(roots,2*K,0);}
+    void forgetEvidence(){evidence.n=0;}
+    void clear(){forgetEvidence();used=n=0;request=0;boundary=-1;std::fill_n(roots,2*K,0);}
     int pending()const{return boundary;}
     static bool routed(field::Axis a){return a.id< -1;}
     // Walk the recorded prefix when projecting points behind the median.
@@ -204,8 +259,46 @@ public:
         if(reached)*reached=s-a.s;
         return {p+d*(s-q.end),d,0,id(q.edge),field::Coasting};
     }
+    // Score each supported cell at the measurement epoch. The callback
+    // integrates over its extent and returns a positive likelihood. Use
+    // a separate work grid so a failed sample leaves the posterior intact.
+    template<class Bank,class Vote> bool condition(const Bank& bank,float t,PositionDensity& scratch,Vote vote){
+        if(evidence.n && t<evidence.at)return false;
+        field::Axis axes[K];field::Pose pose;
+        if(!project(bank,t,K,{},scratch,axes,pose,nullptr,false))return false;
+        Grid next{};next.n=scratch.n;next.at=t;
+        float peak=-INFINITY;
+        for(unsigned j=0;j<scratch.n;++j){
+            const auto& lane=lanes[j];auto& row=next.rows[j];
+            auto& p=scratch.paths[j];auto& anchor=anchors[lane.root];
+            auto point=[&](float x){return trace(bank,axes[j],x,nullptr);};
+            for(int i=0;i<N;++i)if(p.law.mass(i)>0){
+                float x=p.x[i],y=p.x[i+1];
+                float speed=lane.motion.speed;
+                if(lane.motion.extra){
+                    float wait=.5f*(clock.wait[i]+clock.wait[i+1]);
+                    speed=anchor.speed+departure.progress(anchor.age-wait,anchor.speed).mps;
+                }
+                float v=vote(point,x,y,speed,anchor);
+                if(!(v>0 && std::isfinite(v)))return false;
+                row.prefix[i]=uint16_t(prefix(lane.road,axes[j].s+.5f*(x+y)));
+                row.log[i]=previous(lane.road,i)+logf(v);
+                peak=std::max(peak,row.log[i]);
+            }
+        }
+        float z=0;
+        for(unsigned j=0;j<scratch.n;++j){
+            auto& p=scratch.paths[j];auto& row=next.rows[j];
+            for(int i=0;i<N;++i)if(row.prefix[i])z+=p.mass*p.law.mass(i)*expf(row.log[i]-peak);
+        }
+        if(!(z>0))return false;
+        float norm=peak+logf(z/scratch.total);
+        for(unsigned j=0;j<scratch.n;++j)for(float& l:next.rows[j].log)l-=norm;
+        evidence=next;return true;
+    }
     template<class Bank> bool project(const Bank& bank,float t,unsigned capacity,RailGoal goal,
-                                     PositionDensity& law,field::Axis* origin,field::Pose& pose,float* marker=nullptr){
+                                     PositionDensity& law,field::Axis* origin,field::Pose& pose,float* marker=nullptr,
+                                     bool conditioned=true){
         law.clear();capacity=std::min(capacity,K);unsigned count=0;float prior=0;
         bool waiting=departure.probability>0 && !goal.known && !(goal.cruise>0);
         if(waiting)clock.prepare(departure,observedStand);
@@ -286,6 +379,7 @@ public:
         law.omittedMass=prior>0?std::clamp(1-law.total/prior,0.f,1.f):1;
         law.partial=law.omittedMass>.0001f;
         if(!count)return false;
+        if(conditioned && evidence.n && t>=evidence.at){posterior(law,origin);count=law.n;}
         // Splitting the upper tail at a future turnout must not pull the
         // median backwards. All exits from this anchor measure progress
         // on the same distance clock. Project it onto a supported point.

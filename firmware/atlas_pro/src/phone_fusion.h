@@ -68,6 +68,35 @@ public:
     ridebook::pixel::RangePanel panel;
     ridebook::RadioNoise reception{.28f,25,.25f};
     float geoidM=45,heightSigma=25,unknownM=300,unknownSigma=400,missingPower=.08f;
+    // The track graph lacks a timed route's elevation profile. Integrate
+    // a common height error and Doppler error over each candidate tangent.
+    // The graph and timetable are alternative conditional distributions.
+    float graphPower=1,graphRateSigma=4;
+    bool graph(card::Network& net,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX){
+        float power=graphPower*panel.noise.weight(gap,solutionMs);
+        if(panel.n<2 || !(power>0))return false;
+        return net.condition(at,[&](auto point,float a,float b,float speed,const field::Component& c,float lag){
+            float variance=c.vv+graphRateSigma*graphRateSigma;
+            float mid=(a+b)*.5f,width=b-a;
+            if(lag>0){
+                ridebook::PositionFactor factor(0);
+                auto travel=factor.previous({speed,variance},lag,NAN);
+                mid-=travel.mean;
+                width=sqrtf(width*width+12*travel.variance);
+                variance=travel.speedVariance;
+            }
+            float dv=sqrtf(variance);
+            auto sample=[&](float x){
+                auto pose=point(x);
+                auto from=site(pose.p,unknownM),delta=site(pose.p+pose.d*32.f,unknownM)-from;
+                auto tangent=delta*(1/std::max(.1,delta.norm()));
+                double cost=panel.cost(from,tangent*speed,unknownSigma,tangent*dv);
+                return expf(-power*float(cost));
+            };
+            float centre=sample(mid),offset=.387298335f*width;
+            return offset>0?(8*centre+5*(sample(mid-offset)+sample(mid+offset)))/18:centre;
+        });
+    }
     bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX,uint32_t request=0,int64_t utcMs=0,unsigned first=0){
         if(panel.n<2)return false;
         float weight=panel.noise.weight(gap,solutionMs);

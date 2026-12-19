@@ -2,6 +2,53 @@
 // USB-only comparison. The timetable and SD caches are shared. The
 // search, observations, clocks, journal and projected law are private.
 namespace wideTest {
+// Time an unidentified train on a private copy of the real SD graph.
+// Synthetic channels keep the benchmark independent of reception.
+void graph(){
+    using namespace ridebook::pixel;
+    badge::MapBuf<eur::Network> net(static_cast<eur::Network*>(ps_malloc(sizeof(eur::Network))));
+    badge::MapBuf<eur::RangeBank> bank(static_cast<eur::RangeBank*>(ps_malloc(sizeof(eur::RangeBank))));
+    if(!net || !bank){Serial.println("WIDEBENCH graph allocation");return;}
+    new(net.get()) eur::Network;
+    new(bank.get()) eur::RangeBank;
+    net->departureNoise(ridebook::departureTrial());
+    float a=195*.017453293f,v=85/3.6f;
+    net->observe({1,eur::RailChart::point(-17300,5146000),{sinf(a)*v,cosf(a)*v},40,true,v});
+    field::Pose pose;
+    while(net->due(151000)){
+        sdTerrain.beginFrame();bool loaded=net->refresh(151000,sdTerrain.trackFile());sdTerrain.finish(relief);
+        if(!loaded)break;
+        net->predict(151,pose);
+        delay(1);
+    }
+    if(!net->predict(121,pose)){Serial.println("WIDEBENCH graph geometry");return;}
+    auto site=ecef(eur::RailChart::latitude(pose.p),eur::RailChart::longitude(pose.p),300);
+    RangeObservation rows[8];
+    for(unsigned i=0;i<8;++i){
+        auto& r=rows[i];
+        r.xyz=XYZ{1.5+cos(i),sin(i),1.5+sin(2*i)}*1.e7;
+        r.velocity={-1100.,2200.,2000.};r.ura=RangeObservation::Broadcast;
+        double range=geometric(site,r.xyz);
+        r.m={1000000000000LL-llround(range*1.e9/C),0,15,32,float((r.xyz-site).dot(r.velocity)/range),.5f,i+1};
+    }
+    for(unsigned n:{0u,2u,8u}){
+        bank->clear();bank->sync(*net);
+        unsigned updates=0,total=0,worst=0,frames=0,us=0;
+        if(n)for(unsigned j=0;j<4;++j){
+            if(!bank->keep(1797520215000LL+j*1000,121000+j*1000,UINT32_MAX,rows,n))break;
+            auto at=micros();if(!bank->graph(*net))break;
+            unsigned took=micros()-at;
+            total+=took;worst=std::max(worst,took);++updates;delay(1);
+        }
+        for(unsigned j=0;j<16;++j){
+            auto at=micros();if(!net->predict(151+j*.1f,pose))break;
+            us+=micros()-at;++frames;delay(1);
+        }
+        Serial.printf("WIDEBENCH graph n=%u epochs=%u mean_us=%u max_us=%u frames=%u frame_us=%u stack=%u free=%u\n",
+            n,updates,updates?total/updates:0,worst,frames,frames?us/frames:0,
+            unsigned(uxTaskGetStackHighWaterMark(nullptr)),ESP.getFreePsram());
+    }
+}
 void run(unsigned limit){
     using Journey=eur::CardJourney;
     using Law=ridebook::PositionDensity;
@@ -110,6 +157,7 @@ void wideProbe(unsigned limit){
     }
     Serial.printf("WIDEBENCH begin=%u block=%u base=%u free=%u largest=%u\n",limit,unsigned(eur::CardPassage::extraBytes()),
                   unsigned(sizeof(eur::CardJourney)),ESP.getFreePsram(),ESP.getMaxAllocPsram());
-    wideTest::run(limit);
+    if(limit)wideTest::run(limit);
+    else wideTest::graph();
     Serial.printf("WIDEBENCH end=%u free=%u largest=%u\n",limit,ESP.getFreePsram(),ESP.getMaxAllocPsram());
 }
