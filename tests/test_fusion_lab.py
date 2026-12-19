@@ -47,6 +47,16 @@ class Recorded(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Neutral control'):
             paired(data + ['Recorded neutral 2 3000 1000 0 45 .6'])
 
+    def test_discovery_uses_the_same_inputs(self):
+        rows = ['Recorded all 2 3000 1000 0 42 .6', 'Recorded combined 2 3000 1000 1 32 .4']
+        states = ['State all 810 3000 0 0', 'State combined 810 3000 0 0']
+        groups, _ = paired(rows + states)
+        self.assertEqual(groups['combined', 'partial', 'automatic'], [((42., .6), (32., .4))])
+        with self.assertRaisesRegex(ValueError, 'rider choices'):
+            paired(rows + [states[0], 'State combined 810 3000 1 0'])
+        with self.assertRaisesRegex(ValueError, 'phone samples'):
+            paired(rows + ['Received all 2 100 2000', 'Received combined 2 100 1500'])
+
     def test_vector_intervals_preserve_measurement_order_and_boundaries(self):
         def fix(utc, phone=False, speed=210, course=38):
             return SimpleNamespace(utc=utc, boot=1, flags=64 if phone else 0, kind=1,

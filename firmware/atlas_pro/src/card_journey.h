@@ -48,8 +48,20 @@ class CardJourney {
         // A sustained baseline can promptly replace a one-fix proposal.
         if(cooling && !prior)return false;
         if(attempted && !courseOnly && page.total==1 && passage.ready() && passage.active().anchor.fix.utc==b.utc)return false;
+        // Compress a burst to one platform observation. A prior search
+        // already includes the older epochs in its continuation weight.
+        const sd::ReceiverEpoch* start=nullptr;
+        if(moving.discovery.boardingOdds>0){
+            float best=0;
+            for(unsigned k=2;k<=kept;++k){
+                auto& a=recent[(first+kept-k)%Slots];
+                if(prior && a.stamp()>=prior->stamp())continue;
+                float odds=moving.boardingOdds(a,b);
+                if(odds>best){best=odds;start=&a;}
+            }
+        }
         attempted=b.utc;courseOnly=!prior;
-        if(!search.begin(f) || !moving.find(search,f,b,prior) || !moving.page(search,0,staging,true)){
+        if(!search.begin(f) || !moving.find(search,f,b,prior,{},start) || !moving.page(search,0,staging,true)){
             staging=page;return false;
         }
         choice=staging.trains[0];error=false;publish();
@@ -193,6 +205,7 @@ public:
     }
     void condition(uint32_t now){passage.condition(radio,now);refreshWinner();}
     unsigned visits()const{return ride.size();}
+    void discoveryNoise(ridebook::DiscoveryNoise model){moving.discovery=model;}
     static constexpr unsigned ChangeRow=1,FirstTrain=2;
     unsigned rows()const{return list.rows(true);}
     bool hasWork()const{return count || more || loadLeg;}

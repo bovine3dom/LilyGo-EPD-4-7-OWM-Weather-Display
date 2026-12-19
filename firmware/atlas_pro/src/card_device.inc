@@ -39,6 +39,9 @@ bool allocateJourney(){
     if(!cardRide){
         auto p=ps_malloc(sizeof(eur::CardJourney));if(!p)return false;
         cardRide.reset(new(p) eur::CardJourney);
+#ifdef H752_DISCOVERY_TRIAL
+        cardRide->discoveryNoise({.9f,8});
+#endif
 #ifdef H752_DARWIN_TRIAL
         cardRide->passage.progressPrior(runningTrial());
 #endif

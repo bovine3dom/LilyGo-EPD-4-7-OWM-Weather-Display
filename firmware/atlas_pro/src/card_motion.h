@@ -3,6 +3,7 @@
 #include "card_context.h"
 #include "atlas_cache.h"
 #include "../../../tools/field_atlas/tracker.hpp"
+#include "../../../tools/ridebook/discovery_noise.hpp"
 
 namespace badge::card {
 // The grid proposes dated services. It supplies neither a position nor a
@@ -18,6 +19,7 @@ class MovingSearch {
     static_assert(sizeof(Point)==8 && sizeof(Arc)==20 && sizeof(Event)==16);
     struct Candidate {sd::Match match;unsigned source;float radius,weight;};
     Candidate list[Capacity],published[Capacity];
+    float presence[Capacity];
     unsigned n=0,kept=0;
     uint32_t query=0,previous=0;
     float repeat=0;
@@ -33,6 +35,7 @@ class MovingSearch {
         return sd::ranksBefore(a.match,b.match) ||
             (!sd::ranksBefore(b.match,a.match) && a.source<b.source);
     }
+    static int32_t score(float weight){return int32_t(lroundf(-600*logf(std::max(1e-12f,weight))));}
     void offer(unsigned source,sd::Hit h,float radius,float quality,float support){
         // Mix a new service with a continuation of the same dated run.
         // On the continuation, replace the timetable prior by the
@@ -46,7 +49,7 @@ class MovingSearch {
             }
         }
         float weight=quality*support;
-        Candidate c{{h,int32_t(lroundf(-600*logf(std::max(1e-12f,weight)))),false},source,radius,weight};
+        Candidate c{{h,score(weight),false},source,radius,weight};
         // Alternate curves, loops and a cell boundary can name the same
         // run more than once. Keep the best explanation of this passage.
         for(unsigned j=0;j<n;++j)if(source==list[j].source && sd::same(list[j].match.at.key,h.key)){
@@ -79,7 +82,7 @@ class MovingSearch {
         }
     }
     bool visits(unsigned source,RideLookup& lookup,sd::StationCard& card,const Arc& arc,
-                float fraction,float quality){
+                float fraction,float quality,const sd::ReceiverEpoch& fix){
         // Read a departure list once, even when two service dates overlap.
         // Entries are sorted by departure. The oldest date has the latest clock.
         for(unsigned j=0;j<arc.n;++j){
@@ -97,7 +100,10 @@ class MovingSearch {
                 float support=timing.likelihood(delta,radius);
                 if(!(support>0))continue;
                 bool yes;if(!card.scheduled(lookup,day,e.mask,yes))return false;
-                if(yes)offer(source,{{e.run,d},delta,e.seq,card.basis(d)},radius,quality,support);
+                if(yes){
+                    float pace=discovery.speed(arc.length*.01f,span,fraction,t-int(e.departure),fix.kmh/3.6f,fix.sigmaM);
+                    offer(source,{{e.run,d},delta,e.seq,card.basis(d)},radius,quality*pace,support);
+                }
             }
         }
         return true;
@@ -149,11 +155,39 @@ class MovingSearch {
                 }
                 u=v;left=right;
             }
-            if(best>0 && !visits(source,lookup,*card,a,fraction,best))return false;
+            if(best>0 && !visits(source,lookup,*card,a,fraction,best,fix))return false;
         }
         return true;
     }
+    void boarding(RideLookup& lookup,const sd::ReceiverEpoch& at,float odds){
+        // One earlier fix can support many departures. Take the best match
+        // per dated run, including duplicate station IDs and loops. A failed
+        // read or an unmatched stop must leave the motion proposal intact.
+        std::fill_n(presence,n,0.f);
+        sd::Observation place{at.lat,at.lon,at.utc,sd::Event::Departure};
+        unsigned early=std::min<int64_t>(21600,query-at.utc+Prior::Early);
+        if(!lookup.visits(place,early,std::min(late,21600),[&](unsigned source,sd::Hit h){
+            for(unsigned j=0;j<n;++j){
+                auto& c=list[j];auto& passage=c.match.at;
+                if(source==c.source && sd::same(h.key,passage.key) && h.seq<=passage.seq){
+                    float support=discovery.presence(passage.delta-h.delta,c.radius);
+                    presence[j]=std::max(presence[j],support);
+                    break;
+                }
+            }
+            return true;
+        }))return;
+        for(unsigned j=0;j<n;++j){
+            list[j].weight*=1+odds*presence[j];
+            list[j].match.score=score(list[j].weight);
+        }
+    }
 public:
+    ridebook::DiscoveryNoise discovery;
+    float boardingOdds(const sd::ReceiverEpoch& a,const sd::ReceiverEpoch& b)const{
+        if(!a.utc || a.utc<=previous || a.utc>=b.utc)return 0;
+        return discovery.platform(b.utc-a.utc,a.kmh/3.6f,a.sigmaM);
+    }
     // The grid has directed arcs. Use a circular likelihood relative to
     // perfect agreement. Even the opposite direction keeps finite support.
     static float directionLikelihood(float cosine,float concentration){
@@ -173,7 +207,7 @@ public:
         return metres>=std::max(120.f,4*(a.sigmaM+b.sigmaM)) && metres<=dt*125+100;
     }
     bool find(RideLookup& lookup,RideFiles f,const sd::ReceiverEpoch& b,
-              const sd::ReceiverEpoch* prior,field::TrackNoise noise={}){
+              const sd::ReceiverEpoch* prior,field::TrackNoise noise={},const sd::ReceiverEpoch* start=nullptr){
         n=0;if(!f.refs || !(prior?usable(*prior,b):directed(b)))return false;
         // A displacement and a reported bearing from the same interval
         // share errors. Use one direction, with the graph's speed response.
@@ -192,6 +226,10 @@ public:
             data.limit=budget;
             if(!scan(f,k,lookup,motion,b,concentration)){n=0;return false;}
             budget-=data.reads;
+        }
+        if(n && start){
+            float odds=boardingOdds(*start,b);
+            if(odds>0)boarding(lookup,*start,odds);
         }
         std::sort(list,list+n,before);
         return n>0;

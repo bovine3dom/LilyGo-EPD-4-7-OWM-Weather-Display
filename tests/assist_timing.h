@@ -553,26 +553,40 @@ static void offsets(unsigned index,const Leg& l,const Data& data){
     for(auto& f:data.phone)sample('P',f.utc,book.project(f.lon*1.e-7,f.lat*1.e-7),f.speed,f.radius/1.5096f);
     for(auto& r:data.targets)sample(r.badge?'B':'R',r.utc,r.xy,r.speed,r.sigma);
 }
+struct DiscoveryTrial {
+    const char* name;ridebook::DiscoveryNoise model;float power=1;
+    void apply(CardJourney& j)const{
+        j.discoveryNoise(model);
+        BranchNoise n;n.passagePower=power;
+        j.passage.branchNoise(n);
+    }
+};
+static constexpr DiscoveryTrial searches[]={
+    {"all",{0,0}},{"pace",{.9f,0}},{"platform",{0,8}},{"combined",{.9f,8}},
+    {"temper",{0,0},.5f},{"mild",{.9f,8},.5f},{"flat",{.9f,8},0},{"neutral",{0,0}}
+};
 // Start with an empty badge. Only the time window reaches the trial:
 // even a service name or an adjusted start from Leg::identify leaks the answer.
-static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmup,int offset){
+static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmup,int offset,DiscoveryTrial test){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;binding::receiverCentre={};
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
+    test.apply(j);
     Time last=0,start=begin+1000*offset;
     for(auto& r:d.targets)if(!r.badge && r.utc>=begin && r.utc<until){
         while(start+15000<=r.utc){
             if(auto f=d.search(start,warmup)){
+                auto before=atlas.readBytes;
                 deliver(*f,start+15000);last=f->utc;
-                printf("Received %u %lld %lld %u %u %u\n",leg,(long long)start,(long long)last,
-                       j.visits(),j.page.total,j.passage.branches());
+                printf("Received %s %u %lld %lld %u %u %u %llu\n",test.name,leg,(long long)start,(long long)last,
+                       j.visits(),j.page.total,j.passage.branches(),(unsigned long long)(atlas.readBytes-before));
             }
             start+=600000;
         }
         assert(!j.manual && !j.connection.active);
         MapEstimate e;ridebook::PositionDensity law;
         snapshot(e,law,uint32_t(r.utc));
-        printf("Recorded all %u %lld %lld",leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
+        printf("Recorded %s %u %lld %lld",test.name,leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
         score(e,r,-1);
     }
 }
@@ -592,7 +606,7 @@ static int run(){
         auto& l=legs[i];
         if(experiment=='A'){
             assert(first>=0 && first<600);
-            automatic(i,l.begin,l.until,d,warmup,first);
+            for(auto test:searches)automatic(i,l.begin,l.until,d,warmup,first,test);
             ++total;continue;
         }
         atlas.beginFrame();bool found=l.identify(d);end();

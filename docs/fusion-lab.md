@@ -187,7 +187,70 @@ python3 tests/fusion_lab.py report "$WORK/automatic"
 The test uses the UTC limits only. It keeps all unmapped legs.
 The scorer reserves reference epochs before the request simulation.
 Check the `Received` rows for the actual sample times and the number of resident routes.
-Keep each request offset in a separate report. Different offsets share the same journey.
+Keep each request offset in a separate file. Use `report --pool` to pair within each file, then combine the scores.
+Different offsets share the same journey. Read counts in the last column depend on cache state.
+Use a fresh cache per test for I/O comparisons.
+
+### Automatic discovery results
+
+The `pace` test compares measured speed with the acceleration and braking profile for each timetable interval.
+The stopping profile has a broad alternative for passing times and abnormal running.
+The `platform` test uses one earlier position to support services with a nearby departure.
+It discounts speed, position error, time since capture and the difference between the two inferred delays.
+One measured burst contributes once to the proposal. Each dated service gets at most one bonus.
+This keeps a brief platform fix separate from the measured dwell log.
+The SD search covers the 256 retained service keys and the station index within 450 m.
+A missing index match leaves the motion likelihood intact.
+
+`combined` applies both factors. Build the optional badge trial with `-DH752_DISCOVERY_TRIAL=1`.
+The regular build keeps the original weights. `temper` halves the original log odds of the first two routes.
+`mild` halves those odds after both factors. `flat` gives the two selected routes equal mass at launch.
+`neutral` repeats the baseline at the end. The report checks for identical controls, phone samples and rider choices.
+
+The first moving fix after Waterloo put the Portsmouth service seventh in the original list.
+The two resident routes represented other services. Both factors together put the service in the second route window.
+The rider's subsequent choice supplied the label for this check.
+On the 72 partial forecasts in automatic mode, the mean energy score fell from 5,168 to 3,943 m.
+Coverage changed from 8/14/15/15 to 6/10/13/39 percent. The two central intervals still need work.
+
+The following table compares the original and combined models.
+The first journey uses actual delivery times. The other tests use 15-second phone windows every 600 seconds.
+The simulated receiver warm-up was five seconds. Each test uses ten first-request offsets from 0 to 540 seconds in steps of 60.
+Counts include repeated scores of the same observations. All tests are development results.
+
+| Journey | Forecasts | Count | Mean energy (m) | Coverage 50/80/90/95 (%) |
+|---|---|---:|---|---|
+| Nice–Shanklin | complete | 729 | 854.48 → 854.50 | 41/64/74/82 → 41/64/74/82 |
+| Nice–Shanklin | partial | 132 | 3516 → 2847 | 23/35/41/42 → 22/33/39/55 |
+| IC 641 | complete | 5 | 141 → 141 | 20/40/40/40 → 20/40/40/40 |
+| IC 641 | partial | 6917 | 1381 → 1332 | 38/65/78/86 → 39/66/79/86 |
+| IC21, RE80 and C3 | complete | 172 | 1776 → 1776 | 18/24/26/33 → 18/24/26/33 |
+| IC21, RE80 and C3 | partial | 2079 | 1263 → 1197 | 55/76/83/88 → 55/76/84/88 |
+
+Both versions missed 0, 188 and 679 forecasts respectively. The simulated first request can follow several reference times.
+For partial forecasts, the results depend on the age of the last fix:
+
+| Journey | Age (s) | Count | Mean energy (m) | Coverage 50/80/90/95 (%) |
+|---|---:|---:|---|---|
+| Nice–Shanklin | 10–59 | 8 | 80 → 35 | 75/88/100/100 → 75/88/100/100 |
+| | 60–299 | 46 | 1570 → 1171 | 26/37/41/41 → 22/30/37/65 |
+| | 300–599 | 65 | 5293 → 4223 | 18/31/31/32 → 18/31/31/42 |
+| | 600+ | 13 | 3628 → 3628 | 8/15/54/62 → 8/15/54/62 |
+| IC 641 | 0–9 | 64 | 22 → 22 | 88/91/100/100 → 88/91/100/100 |
+| | 10–59 | 606 | 63 → 62 | 61/81/92/96 → 61/81/92/96 |
+| | 60–299 | 2451 | 579 → 588 | 39/67/81/89 → 39/67/81/88 |
+| | 300–599 | 2817 | 1748 → 1748 | 36/66/78/85 → 39/66/78/85 |
+| | 600+ | 979 | 3236 → 2867 | 21/49/63/76 → 23/53/66/77 |
+| IC21, RE80 and C3 | 0–9 | 51 | 40 → 40 | 86/96/98/98 → 84/96/98/98 |
+| | 10–59 | 176 | 91 → 80 | 65/86/92/96 → 66/87/93/97 |
+| | 60–299 | 705 | 422 → 405 | 52/70/78/84 → 53/72/79/85 |
+| | 300–599 | 588 | 601 → 572 | 40/66/78/84 → 39/67/78/85 |
+| | 600+ | 559 | 3502 → 3310 | 69/87/92/92 → 67/86/91/92 |
+
+The first two offsets made `mild` look promising. At ten offsets it raised the partial score on the three shorter services to 1,353 m.
+The combined test also had individual regressions. At a 420-second offset, the IC 641 partial score rose by 346 m.
+Keep a new journey for validation. Test the period before the first moving observation separately.
+A stationary fix alone leaves the departure time and route unresolved.
 
 ## Test stationary periods and receiver drift
 

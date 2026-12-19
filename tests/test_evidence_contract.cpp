@@ -2,6 +2,7 @@
 // Exercise the live observation laws without a timetable, SD image or GPS log.
 #include "../tools/ridebook/position_factor.hpp"
 #include "../tools/ridebook/rail_clock.hpp"
+#include "../tools/ridebook/discovery_noise.hpp"
 #include "../tools/ridebook/portal_factor.hpp"
 #include "../tools/ridebook/phone_orbits.hpp"
 #include <cassert>
@@ -352,8 +353,25 @@ static void course(){
     }
     assert(odds>1);
 }
+static void discovery(){
+    DiscoveryNoise neutral,n;
+    n.running=.9f;n.boardingOdds=8;
+    assert(neutral.speed(2000,180,.2f,60,27,5)==1 && neutral.platform(1,0,10)==0);
+    float slow=n.speed(2000,180,.2f,60,27,5);
+    float fast=n.speed(36000,1440,.2f,300,27,5);
+    assert(slow>0 && fast>slow && n.speed(2000,180,.2f,60,27,300)>slow);
+    assert(n.speed(36000,1440,.2f,-60,27,5)<fast);
+    assert(n.speed(36000,1440,.2f,-60,27,5)>0);
+    float stand=n.platform(600,.5f,10);
+    assert(stand>n.platform(600,2,10) && stand>n.platform(1200,.5f,10));
+    assert(n.platform(3600,15,300)>0 && n.platform(-30,1,1)==0);
+    assert(n.presence(120,60)>n.presence(-120,60));
+    assert(n.presence(-120,300)>n.presence(-120,60));
+    // A speed match can overcome earlier support for a different station.
+    assert(fast>slow*(1+stand*n.presence(-300,60)));
+}
 int main(){
-    course();mobility();
+    course();mobility();discovery();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));

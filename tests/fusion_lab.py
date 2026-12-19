@@ -135,12 +135,21 @@ def metrics(values):
 
 def paired(lines):
     arms, rows, counts = [], defaultdict(dict), Counter()
+    states, samples = defaultdict(dict), defaultdict(list)
     for line in lines:
         fields = line.split()
+        if fields and fields[0] == 'State':
+            _, name, _, utc, manual, transfer, *_ = fields
+            mode = 'transfer' if int(transfer) else 'manual' if int(manual) else 'automatic'
+            states[int(utc)][name] = mode
+        if fields and fields[0] == 'Received':
+            _, name, leg, request, fix, *_ = fields
+            samples[name].append((leg, request, fix))
         if not fields or fields[0] != 'Recorded':
             continue
         _, name, leg, utc, age, status, *rest = fields
-        if name not in MASKS + ('course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
+        if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat',
+                                'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
                                 'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
             raise ValueError('Unknown comparison')
         if name not in arms:
@@ -157,8 +166,12 @@ def paired(lines):
             row[name] = (int(age), int(status), float(rest[0]), float(rest[1]))
     if 'all' not in arms:
         raise ValueError('Supply the full replay')
+    if any(samples[arm] != samples['all'] for arm in arms):
+        raise ValueError('Different phone samples in the search trials')
     groups = defaultdict(list)
-    for (leg, _), row in rows.items():
+    for (leg, utc), row in rows.items():
+        if states and (set(states[utc]) != set(arms) or len(set(states[utc].values())) != 1):
+            raise ValueError('Different rider choices in the search trials')
         if set(row) != set(arms):
             raise ValueError('Unpaired observations')
         if 'neutral' in row and row['all'] != row['neutral']:
@@ -171,17 +184,27 @@ def paired(lines):
                 counts[arm+'-unpaired'] += 1
                 continue
             scope = 'partial' if a[1] or b[1] else 'complete'
-            for key in ('all', group(a[0]), f'leg-{leg}'):
+            keys = ['all', group(a[0]), f'leg-{leg}']
+            if states:
+                keys.append(states[utc]['all'])
+            for key in keys:
                 groups[arm, scope, key].append((a[2:], b[2:]))
     return groups, counts
 
 
 def report(args):
-    def lines():
-        for path in args.outputs:
-            with path.open() as stream:
+    def lines(paths):
+        for path in paths:
+            # Candidate labels use the badge's single-byte character set.
+            with path.open(encoding='latin-1') as stream:
                 yield from stream
-    groups, missing = paired(lines())
+    groups, missing = defaultdict(list), Counter()
+    runs = [[path] for path in args.outputs] if args.pool else [args.outputs]
+    for run in runs:
+        part, counts = paired(lines(run))
+        missing.update(counts)
+        for key, values in part.items():
+            groups[key].extend(values)
     print('Missing', dict(missing))
     print('arm scope group n | full energy_m coverage% 50/80/90/95 | comparison')
     for (arm, scope, key), rows in sorted(groups.items()):
@@ -258,6 +281,7 @@ if __name__ == '__main__':
     p.set_defaults(fn=rest)
     p = cmd.add_parser('report')
     p.add_argument('outputs', nargs='+', type=Path)
+    p.add_argument('--pool', action='store_true', help='Pair each request offset separately, then pool the scores')
     p.set_defaults(fn=report)
     args = parser.parse_args()
     args.fn(args)

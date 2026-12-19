@@ -16,20 +16,21 @@ struct Replay {
     velocity_trial::Pairs pairs[2]{};
     unsigned vectorArm=0;
     unsigned surveys=0;
-    bool started=false,discovery=false;
+    bool started=false;
+    const assist_timing::DiscoveryTrial* discovery=nullptr;
     // Keep the search audit separate from the forecast inputs. A later
     // service choice can label earlier rows only in the analysis pass.
-    void trace(const Input& e)const{
+    void trace(const Input& e,uint64_t readBytes)const{
         auto& j=*binding::cardRide;auto& p=j.passage;
         if(e.kind!=Input::Rider && (e.kind!=Input::Fix || j.manual || j.connection.active))return;
-        printf("Search %u %u %u %d %u %u %u %u %u %u %u\n",e.when,e.utc,unsigned(e.kind),e.speed,
+        printf("Search %s %u %u %u %d %u %u %u %u %u %u %u %llu\n",discovery->name,e.when,e.utc,unsigned(e.kind),e.speed,
                unsigned(e.flags),unsigned(j.manual),unsigned(j.connection.active),j.visits(),
-               j.page.total,p.branches(),j.page.skipped);
+               j.page.total,p.branches(),j.page.skipped,(unsigned long long)readBytes);
         for(unsigned i=0;i<j.page.n;++i){
             auto& t=j.page.trains[i];unsigned slot=0;
             for(unsigned k=0;k<p.branches();++k)if(ridebook::sameRun(p.branch(k).trip.selected,t.key()))slot=k+1;
-            printf("Candidate %u %u %d %u %u %d %d %u %lld %lld %lld %s | %s | %s | %s | %s\n",
-                   e.when,i,t.key().run,t.key().date,slot,t.match.score,t.match.at.delta,t.match.at.seq,
+            printf("Candidate %s %u %u %d %u %u %d %d %u %lld %lld %lld %s | %s | %s | %s | %s\n",
+                   discovery->name,e.when,i,t.key().run,t.key().date,slot,t.match.score,t.match.at.delta,t.match.at.seq,
                    (long long)t.from.utc,(long long)t.departure,(long long)t.next.utc,
                    t.label,t.from.name,t.here.name,t.next.name,t.to.name);
         }
@@ -137,6 +138,7 @@ struct Replay {
         cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;receiverCentre={};
         assert(allocateJourney());auto& j=*cardRide;j.bind(atlas.timetableId());
         j.passage.progressPrior(test.prior);
+        if(discovery)discovery->apply(j);
         if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
         vectorArm=test.vectorArm;
         if(vectorArm)for(bool phone:{false,true})velocity_trial::setCourse(j.passage,phone,vectorArm);
@@ -148,7 +150,7 @@ struct Replay {
                 assert(row.kind==FlightRow::Forecast);
                 MapEstimate e;ridebook::PositionDensity law;
                 if(!started || int32_t(row.ms-delivered)>=0)assist_timing::snapshot(e,law,row.ms);
-                if(discovery)printf("State %u %lld %u %u %u %u %u %u %u %.6f %.6f %s\n",row.ms,
+                if(discovery)printf("State %s %u %lld %u %u %u %u %u %u %u %.6f %.6f %s\n",test.name,row.ms,
                     (long long)label->label.utc,unsigned(j.manual),unsigned(j.connection.active),j.visits(),j.page.total,
                     j.passage.branches(),unsigned(j.passage.incomplete()),unsigned(e.speedKnown),
                     j.passage.localProbability(),automaticRailMass(),e.source?e.source:"-");
@@ -158,8 +160,9 @@ struct Replay {
             }
             if(row.kind==5){j.reset();if(cardNet)cardNet->reset();for(auto& p:pairs)p.reset();continue;}
             Input e;if(decoder.read(row,e)){
+                auto before=atlas.readBytes;
                 feed(e,scan,sky);
-                if(discovery)trace(e);
+                if(discovery)trace(e,atlas.readBytes-before);
             }
         }
         assert(label==refs.end());
@@ -197,7 +200,10 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     if(discovery){
-        Replay trial{0};trial.discovery=true;trial.run(cases[0],rows,refs);return 0;
+        for(auto& search:assist_timing::searches){
+            Replay trial{0};trial.discovery=&search;trial.run({search.name,0},rows,refs);
+        }
+        return 0;
     }
     if(darwin){
         for(unsigned i=0;i<std::size(timing_trial::arms);++i){
