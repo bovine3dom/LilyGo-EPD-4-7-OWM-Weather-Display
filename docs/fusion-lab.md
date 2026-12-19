@@ -251,6 +251,46 @@ The first two offsets made `mild` look promising. At ten offsets it raised the p
 The combined test also had individual regressions. At a 420-second offset, the IC 641 partial score rose by 346 m.
 Keep a new journey for validation. Test the period before the first moving observation separately.
 A stationary fix alone leaves the departure time and route unresolved.
+See [service odds](route-odds.md) for the separate tests with two to six services and learned weights.
+
+## Allow a departure after a stationary fix
+
+Use the same `--discovery` and `--automatic` tests as above. See [Assist timing](assist-timing.md#request-a-fix-after-a-predicted-departure)
+for a separate experiment with a known train.
+
+The [rail model](../tools/ridebook/rail_fan.hpp) keeps the measured position, time and speed.
+Before it has a service clock, the train can wait or leave in either direction.
+The probability of departure by age `t` seconds is `p × (1 − exp(−t / 300))` at rest.
+Use `wait` for p = 0.45, `leave` for p = 0.80 and `all` for the field value of zero.
+The departure adds a normal acceleration towards 18 m/s. Its effect decreases as measured speed increases.
+The model pairs larger progress with higher quantiles of the original motion distribution.
+At a switch, only the probability that reaches it can take a branch. Graph limits can make the forecast partial.
+
+### Nice to Shanklin, original evidence
+
+At the 108 automatic queries, the mean energy score changed from 4,028 to 3,931 m with `wait`.
+Coverage changed from 8/20/21/22 to 9/20/21/24%. With `leave`, the score was 3,724 m
+and coverage was 8/26/39/50%. The 95% region still missed half of the withheld positions.
+
+The table includes rider choices. A pair is partial when either forecast is partial.
+The wider model made 36 complete forecasts partial. Both models gave a forecast at all 861 query times.
+All 753 forecasts with a rider selection kept the same scores.
+
+| Group | Pairs | Mean score (m), field → leave | Coverage 50/80/90/95 (%) |
+|---|---:|---|---|
+| Complete | 693 | 808 → 808 | 43/65/76/84 → 43/65/76/84 |
+| Partial | 168 | 3,137 → 2,941 | 20/35/39/41 → 20/38/51/59 |
+| Partial, 10–59 s | 8 | 80 → 80 | 75/88/100/100 → 75/88/100/100 |
+| Partial, 60–299 s | 58 | 1,264 → 1,229 | 22/45/48/50 → 22/45/50/66 |
+| Partial, 300–599 s | 87 | 4,593 → 4,260 | 16/25/25/26 → 16/31/45/49 |
+| Partial, 600+ s | 15 | 3,565 → 3,437 | 7/20/53/60 → 7/27/60/67 |
+
+Check stationary and walking intervals with `replay --rest-departures` in place of `replay --rest` below.
+The report checks that a second field run gives identical forecasts.
+At rest, all four automatic runs gave 16.97 m and 85/95/97/97% coverage on 142 complete forecasts.
+On the walk all gave 23.98 m and 71/83/89/93% on 82 complete forecasts.
+They gave 21.10 m and 83/97/99/100% on 75 partial forecasts. All queries had forecasts.
+These checks cover up to 90 seconds of silence. Test a long wait on a platform before changing the field value.
 
 ## Test stationary periods and receiver drift
 

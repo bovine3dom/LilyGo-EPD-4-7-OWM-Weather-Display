@@ -378,6 +378,49 @@ For IC 641, 58 of 242 lacked a fix and one lacked a target. For the other legs, 
 The independent badge sample is small. Its results support a trial on a separate journey with real gyro data.
 Keep `mix-fade` fixed for that check. Use the same field, mirror and neutral comparisons.
 
+## Check gyro bias and phone handling
+
+Use seed 1219, a 300 s stride on each recording and the `mix-fade` settings above.
+Apply each change to the sensor stream before the replay. This keeps the same movement in overlapping trials.
+[The simulator](../tests/imu_stress.py) integrates only the part of a movement inside each available sample.
+
+```sh
+python3 tests/imu_stress.py --bias 1 < "$WORK/synthetic" |
+    replay --blackouts > "$WORK/bias"
+python3 tests/blackouts.py trial "$WORK/bias"
+```
+
+Use `--bias` for a signed rate in degrees per second, in addition to the noise from the seed.
+Test both signs of 0.1, 0.5 and 1°/s. Use `--yaw 90` for a three-second rotation once a minute.
+Add `--tilt 45` for a simultaneous tilt. Use `--yaw 30 --period 15` for frequent phone use.
+Each movement reverses the sign of the preceding yaw. A gap retains its original duration.
+
+| Nice–Shanklin | Complete, 301 pairs | Coverage 50/80/90/95 (%) | Partial, 453 pairs | Coverage (%) |
+|---|---:|---|---:|---|
+| GPS only | 1,117 | 39/61/71/78 | 2,806 | 36/54/65/72 |
+| Synthetic turns | 1,045 | 40/63/72/80 | 2,797 | 35/52/65/74 |
+| Extra −1°/s | 1,044 | 41/62/72/79 | 2,796 | 34/53/65/74 |
+| Extra +1°/s | 1,059 | 40/63/72/79 | 2,795 | 36/53/66/74 |
+| 90° per minute | 1,050 | 40/62/72/80 | 2,799 | 34/53/65/74 |
+| 90° with tilt | 1,050 | 40/62/72/80 | 2,799 | 34/53/65/74 |
+| 30° every 15 s | 1,063 | 39/62/72/78 | 2,800 | 35/53/65/74 |
+
+Values are mean energy scores in metres. All targets had paired forecasts.
+For complete forecasts with frequent phone use, the results by actual fix age were:
+
+| Age (s) | Pairs | GPS only → frequent movement (m) | Coverage 50/80/90/95 (%) |
+|---|---:|---|---|
+| 10–59 | 56 | 73 → 72 | 48/68/88/91 → 46/71/88/91 |
+| 60–299 | 110 | 241 → 222 | 42/65/75/81 → 45/68/76/81 |
+| 300–599 | 50 | 795 → 718 | 36/68/76/80 → 32/64/76/80 |
+| 600+ | 85 | 3,126 → 3,008 | 31/46/53/66 → 31/47/55/66 |
+
+On IC 641 the complete phone score changed from 1,981 to 1,972 m with frequent movement.
+Coverage on 171 forecasts stayed at 37/58/68/75%. The eight partial scores averaged 725 → 741 m.
+Their coverage was 50/75/88/100% with both methods.
+On IC21, RE80 and C3, 39 complete phone scores averaged 520 m with both methods. Coverage was 38/41/49/59%.
+Only two independent badge targets were available. Keep the next journey for the measured-motion comparison.
+
 ## Implementation checks, 19 December 2026
 
 The signed Android build recorded all three sensors under screen lock in an emulator.

@@ -147,6 +147,52 @@ Waiting for a 30-second lead gave a similar trade-off. Complete station scores w
 1983.26 m on IC phone references and 80.57 m on IC badge references.
 This small set of trips gives weak support for changing the request schedule.
 
+## Request a fix after a predicted departure
+
+Use the [replay setup](fusion-lab.md#prepare-a-private-work-directory). Keep the selected service and seed identical for all runs.
+
+```sh
+for offset in 60 180 300 420 540; do
+    python3 tests/assist_timing.py extract "$PHONE" --leg "$FROM" "$UNTIL" "$TRAIN" \
+        --budget "$offset" --departure | replay --assist-timing > "$WORK/depart-$offset"
+done
+python3 tests/assist_timing.py report "$WORK"/depart-*
+```
+
+At the first eligible instant, read the predicted calls. Use the departure forecast at this instant only.
+The `dep+90` test can defer the request for up to 120 seconds to reach 90 seconds after a projected departure.
+The other tests request immediately, aim for 30 seconds before arrival or 30 seconds after departure,
+or add 60 seconds to each wait. Each search uses 15 seconds. Wait 600 seconds after each reply, including empty replies.
+
+### Results on 19 December 2026
+
+The five offsets repeat the same journeys. Count each receiver separately.
+The totals were 426 → 424 searches on Nice–Shanklin, 118 → 117 on IC 641 and 86 → 85 on the other legs.
+These are simulated search counts. Battery use and the time to get a real fix require a device trial.
+
+| Reference | Forecasts | Pairs | Mean energy (m), immediate → dep+90 | Coverage 50/80/90/95 (%) |
+|---|---|---:|---|---|
+| Nice–Shanklin, phone | complete | 11,155 | 1,217 → 1,151 | 36.5/64.5/77.0/82.3 → 38.6/66.4/78.0/83.1 |
+| | partial | 2,665 | 2,962 → 2,642 | 43.3/61.2/65.9/71.8 → 44.9/61.2/68.0/71.9 |
+| IC 641, phone | complete | 3,545 | 1,427 → 1,398 | 38.8/63.1/73.3/78.8 → 36.1/62.4/72.4/78.2 |
+| IC 641, badge | complete | 1,435 | 495 → 554 | 45.7/70.7/77.8/81.5 → 34.1/64.3/78.5/81.8 |
+| IC21, RE80 and C3, phone | complete | 1,455 | 648 → 617 | 55.8/79.7/84.9/89.2 → 55.6/79.6/85.8/89.8 |
+
+All targets had forecasts. Use the age in the immediate run to keep the target times paired.
+The phone inputs and phone references can share receiver errors. The badge reference uses a different receiver at different times.
+
+| Nice–Shanklin, fix age (s) | Pairs | Mean energy (m), immediate → dep+90 | Coverage 50/80/90/95 (%) |
+|---|---:|---|---|
+| Complete, <300 | 5,468 | 627 → 709 | 41/69/80/86 → 42/70/80/85 |
+| Complete, 300–599 | 4,883 | 1,751 → 1,590 | 32/59/73/78 → 34/62/74/80 |
+| Complete, 600+ | 804 | 1,984 → 1,493 | 33/64/81/84 → 42/73/84/89 |
+| Partial, <300 | 1,129 | 640 → 1,453 | 54/68/72/80 → 52/65/71/77 |
+| Partial, 300–599 | 1,298 | 2,736 → 2,175 | 37/57/61/65 → 40/57/64/67 |
+| Partial, 600+ | 238 | 15,202 → 10,836 | 26/53/66/69 → 37/66/75/78 |
+
+The later requests moved some large errors to earlier parts of the trip.
+Keep the current scheduler. Compare the expected value of a fix now with its value after departure.
+
 ## Reproduce the test
 
 Keep recordings, inputs and score files private. Use a private directory for `$WORK`.

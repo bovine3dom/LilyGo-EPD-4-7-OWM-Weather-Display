@@ -105,6 +105,10 @@ static int run(int step,bool pair=false){
     Data d;d.read();atlas.beginFrame();assert(atlas.open(dem));end();
     static MovingSearch search;
     static CardPassage path;
+    // Count physical file bytes on the same cache history. The extra cost
+    // starts when both leading windows have already touched shared pages.
+    struct Cost {unsigned origins=0;uint64_t search=0,first=0,extra=0;};
+    Cost cost[Width+1];
     printf("Bank %u %d %u\n",pair?2:Width,step,count);
     for(unsigned leg=0;leg<legs.size();++leg){
         auto& l=legs[leg];Time stride=step*1000;
@@ -113,14 +117,18 @@ static int run(int step,bool pair=false){
             if(!f || f->utc<l.begin || !MovingSearch::directed(f->epoch())){printf("NoCourse %u %lld\n",leg,(long long)cut);continue;}
             auto fix=f->epoch();auto refs=blackout_replay::labels(d,cut,l.until);
             TrainPage page;Bank bank;bank.pair=pair;search.reset();
+            auto start=atlas.readBytes;
             atlas.beginFrame();auto files=atlas.rideFiles();assert(lookup.begin(files));
             if(search.find(lookup,files,fix,nullptr)){
                 assert(search.page(lookup,0,page,true));bank.shortlist(page);
             }
             end();
             std::vector<Conditional> results(refs.size()*Width);
+            auto& reads=cost[bank.n];++reads.origins;reads.search+=atlas.readBytes-start;
             for(unsigned i=0;bank.n>=(pair?2u:3u) && i<bank.n;++i){
+                auto before=atlas.readBytes;
                 path.clear();atlas.beginFrame();path.prepare(atlas.rideFiles(),lookup,*bank.trains[i],true);end();
+                (i<2?reads.first:reads.extra)+=atlas.readBytes-before;
                 if(!path.ready())continue;
                 path.observe(fix);
                 for(unsigned j=0;j<refs.size();++j)results[j*Width+i].project(path,refs[j].ref->utc);
@@ -131,6 +139,11 @@ static int run(int step,bool pair=false){
                 bank.score(r,fix,page,&results[j*Width]);
             }
         }
+    }
+    for(unsigned n=pair?2:3;n<=Width;++n){
+        auto& r=cost[n];if(!r.origins)continue;
+        fprintf(stderr,"Services %u starts %u mean bytes search %.0f first-two %.0f extra %.0f\n",n,r.origins,
+                double(r.search)/r.origins,double(r.first)/r.origins,double(r.extra)/r.origins);
     }
     printf("Finished %u\n",count);return 0;
 }
