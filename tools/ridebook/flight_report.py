@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import fmean, median
 
 from decode_flight import slots
+from phone_link import acquisition_name
 
 U32 = (1 << 32) - 1
 MISSING_XY = -(1 << 31)
@@ -313,9 +314,7 @@ def assist_summary(decisions):
 def acquisition_summary(replies):
     # Automatic Locate only. History, checks and manual commands have
     # different status fields. A refusal can still deliver a cached fix.
-    reasons = {1: 'no_fix', 2: 'wide', 3: 'budget', 4: 'low_battery', 5: 'gps_off',
-               6: 'fault', 7: 'stale', 8: 'cache', 9: 'acquired'}
-    counts = Counter(reasons.get(r.quality, 'unknown') for r in replies)
+    counts = Counter(acquisition_name(r.quality) for r in replies)
     return dict(replies=len(replies), positions=sum(bool(r.flags & 8) for r in replies),
                 outcomes=dict(counts), acquired=counts['acquired'],
                 misses=counts['no_fix'] + counts['wide'] + counts['stale'])

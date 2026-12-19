@@ -127,6 +127,17 @@ class PhoneForecast(unittest.TestCase):
         _, incomplete, _, _ = read_session(BytesIO(block(*rows[:6])))
         self.assertTrue(incomplete[10005]['shared'])
 
+    def test_acquisition_status_survives_cached_delivery(self):
+        link = AssistLog()
+        for i, fields in enumerate((dict(reason=4), dict(reason=0, acquisition=4, fixNs=1, cached=True),
+                                    dict(reason=0, fixNs=2), dict(reason=0, acquisition=9, fixNs=3))):
+            link.observe(dict(type='assistReply', id=i, kind=2, utcMs=100+i, bootNs=9+i, **fields))
+        counts = link.summary()['exchanges']
+        self.assertEqual(counts['acquisition_low_battery'], 2)
+        self.assertEqual(counts['acquisition_acquired'], 1)
+        self.assertEqual(counts['acquisition_unknown'], 1)
+        self.assertEqual(counts['positions'], 3)
+
     def test_orbit_pause_is_separate_from_position_search(self):
         link = AssistLog()
         link.observe(dict(type='assistRequest', id=9, kind=2, seed=True, bootNs=1))

@@ -3,6 +3,11 @@
 from collections import Counter
 
 
+def acquisition_name(code):
+    return {1: 'no_fix', 2: 'wide', 3: 'budget', 4: 'low_battery', 5: 'gps_off',
+            6: 'fault', 7: 'stale', 8: 'cache', 9: 'acquired'}.get(code, 'unknown')
+
+
 class AssistLog:
     def __init__(self):
         self.counts = Counter()
@@ -60,6 +65,11 @@ class AssistLog:
             self.counts['orbit_extensions'] += 1
         elif kind == 'assistReply':
             self.counts['replies'] += 1
+            if row.get('kind') == 2:
+                # Earlier logs give explicit refusals, but reason zero
+                # can mean either a cache hit or an actual acquisition.
+                outcome = acquisition_name(row.get('acquisition', row.get('reason')))
+                self.counts['acquisition_' + outcome] += 1
             if row.get('extendedSearch'):
                 self.counts['extended_searches'] += 1
             if 'writes' in row:
