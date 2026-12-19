@@ -269,7 +269,7 @@ def receive_rides(port, folder, deadline):
             return {'sessions':sessions}
         name=f'{boot:08x}'
         info=sessions.setdefault(name,dict(segments=0,rows=0))
-        if len(sessions)>limit or part!=info['segments']+1 or part>4 or not 0<size<=min(1048576,remaining) or size%80:
+        if len(sessions)>limit or part!=info['segments']+1 or part>8 or not 0<size<=min(1048576,remaining) or size%80:
             raise ValueError('ride stream boundary')
         remaining-=size
         rows=take(size)
@@ -324,7 +324,7 @@ def run(folder,sha):
         with s:
             link=ESP32S3ROM(s);link.connect(attempts=3);esptool.load_ram(link,raw);s.timeout=.25
             if rides:
-                summary=receive_rides(s,folder,time.monotonic()+(154 if WINDOW_MAGIC in raw else 88))
+                summary=receive_rides(s,folder,time.monotonic()+154)
                 (folder/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
                 return
             end=time.monotonic()+(212 if b'H752WIRE5' in raw else 110 if b'H752WIRE6' in raw else 84);b=bytearray();prefix=bytearray()

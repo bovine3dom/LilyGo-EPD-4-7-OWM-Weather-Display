@@ -93,6 +93,10 @@ static unsigned ride_window(uint32_t dir,uint32_t first,uint32_t last,uint32_t i
     return 0;
 }
 #endif
+// One long ride can fill the whole transfer budget. Keep the same
+// aggregate byte limit for named sessions and restart windows.
+enum { RideParts=8 };
+static uint32_t ride_remaining=8u<<20;
 static int ride_session(uint32_t folder,uint32_t boot){
     char name[]="           ";
     uint32_t dir;
@@ -100,12 +104,13 @@ static int ride_session(uint32_t folder,uint32_t boot){
     int status=lookup(folder,name,&dir,0);
     if(status<=0)return status;
     name[8]='R';name[9]='I';name[10]='D';
-    for(uint32_t part=1;part<=5;part++){
+    for(uint32_t part=1;part<=RideParts+1;part++){
         hexname(name,part);
         uint32_t file,left;
         status=lookup(dir,name,&file,&left);
         if(status<=0)return status;
-        if(part>4 || !left || left>1048576 || left%80)return -1;
+        if(part>RideParts || !left || left>1048576 || left%80 || left>ride_remaining)return -1;
+        ride_remaining-=left;
         uint32_t header[]={boot,part,left};
         while(left){
             if(!cluster(file))return -1;

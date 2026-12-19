@@ -58,6 +58,15 @@ int main(void){
     used=0;disk[3][4]^=1;assert(ride_session(folder,BOOT)<0 && !used);disk[3][4]^=1;
     put(fat+20,0xfffffff);assert(ride_session(folder,BOOT)<0);
     used=0;put(disk[2]+28,1048561);assert(ride_session(folder,BOOT)<0 && !used);
+    for(unsigned i=1;i<=9;++i){
+        char name[]="00000000RID";hexname(name,i);
+        entry(disk[2]+32*(i-1),name,5,80);
+    }
+    used=0;assert(ride_session(folder,BOOT)<0 && used==8*(12+80));
+    disk[2][8*32]=0;
+    used=0;ride_remaining=8*80;
+    assert(!ride_session(folder,BOOT) && used==8*(12+80) && !ride_remaining);
+    used=0;assert(ride_session(folder,BOOT)<0 && !used);
     memcpy(mbr,vbr,512);assert(volume(COUNT));
     return 0;
 }

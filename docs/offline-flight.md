@@ -274,14 +274,14 @@ The [RAM reader](../tools/gnss_wire/ride_probe.c) copies selected ride logs from
 3. Send `l` over USB to save the pending batch. Check `SDRIDE` for `pending=0`, `failures=0` and `result=verified`.
 4. Copy the eight hexadecimal digits from `SDRIDE folder` before the restart. Each record must have the same boot ID as its folder.
 
-Build the reader with one or two session IDs. It reads up to four 1 MiB segments per session. For large sessions, read one session at a time. Use a card reader for longer sessions or a recovery folder.
+Build the reader with one or two session IDs. It reads up to eight 1 MiB segments per session and 8 MiB per transfer. For large sessions, read one session at a time. Use a card reader for longer sessions or a recovery folder.
 
 ```sh
 sogotf --wait --cpu shared --threads 1 --approx-execution-time 4 -- \
   sh tools/gnss_wire/build.sh "$OUT" ride 8f996af5
 ```
 
-To include sessions between two known restarts, replace `ride 8f996af5` with `ride-window FIRST LAST`. Supply both folder IDs in directory order. The reader checks both endpoints before transmission. It accepts up to eight folders, four segments per folder and 8 MiB in total. FAT can reuse directory slots after deletion. Check the boot times in each copy.
+To include sessions between two known restarts, replace `ride 8f996af5` with `ride-window FIRST LAST`. Supply both folder IDs in directory order. The reader checks both endpoints before transmission. It accepts up to eight folders, eight segments per folder and 8 MiB in total. FAT can reuse directory slots after deletion. Check the boot times in each copy.
 
 With the rider's approval, run `python3 tools/gnss_wire/stage.py --run-ram "$OUT/probe.bin"`. The laptop checks the partition map and saves the 64 KiB panic partition to `private.core`. The RAM reader then sends the selected files over USB. The laptop checks every 80-byte record against its boot ID and CRC before saving each segment. Check `summary.json` in the laptop operation directory. Use the private session folder as the input to the local summary. Check the serial logger and live app after the read.
 
