@@ -75,6 +75,7 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `no-velocity` | Remove speed and course from both GPS streams. Keep positions. |
 | `no-network` | Remove Android network positions. |
 | `no-ranges`, `no-rate` | Remove phone codes and rates together, or remove only the rate likelihood. |
+| `no-graph-ranges` | Remove code and rate updates on the local railway. Keep the service and walking updates. |
 | `no-counts`, `no-shadows`, `no-rf` | Remove reception counts, directional terrain evidence, or both. |
 | `no-queue` | Turn off shared running time and persistent disruption. Keep the other timetable and traffic terms. |
 | `graph-only` | Score the undated railway and walking distribution. Keep the same rider event boundaries. |
@@ -90,6 +91,9 @@ LILY_FIELD_MOTION="$WORK/motion" replay --field-replay "$WORK/checked.ride" turn
     < "$WORK/refs" > "$WORK/turns"
 python3 tests/fusion_lab.py report "$WORK/turns"
 ```
+
+For separate sensitivity tests, see [estimator limits](estimator-limits.md), [receiver memory](receiver-memory.md)
+and [raw signals on local tracks](graph-ranges.md).
 
 ## Separate search, service weight and progress errors
 

@@ -38,6 +38,8 @@ class RangeReplay(unittest.TestCase):
 
     def test_callback_and_horizon(self):
         self.assertEqual(latency(dict(bootNs=6000001), dict(elapsedNs=4000000)), 3)
+        self.assertEqual(latency(dict(wallMs=600, utcMs=400), {}), 200)
+        self.assertEqual(latency(dict(wallMs=600), {}, 500), 100)
         rows = list(trials({0: (0,)}, {150000: (2,), 300000: (3,), 329999: (4,)}, [], 300))
         self.assertEqual(rows, [b'0 300000 3 1\n'])
         with self.assertRaises(ValueError):

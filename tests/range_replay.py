@@ -40,9 +40,11 @@ def forecast(r):
                        r['issuedUtc'], r['forecastUtc'], r['records']) + data
 
 
-def latency(row, clock):
+def latency(row, clock, utc=None):
     """Elapsed time to callback, rounded up to the next ms."""
-    return max(0, (row['bootNs'] - clock['elapsedNs'] + 999999) // 1000000)
+    if 'elapsedNs' in clock and 'bootNs' in row:
+        return max(0, (row['bootNs'] - clock['elapsedNs'] + 999999) // 1000000)
+    return max(0, row['wallMs'] - (row['utcMs'] if utc is None else utc))
 
 
 def experiment(path, start, end, wire, rides, graph=False):
@@ -84,8 +86,7 @@ def experiment(path, start, end, wire, rides, graph=False):
                 if graph:
                     # Private host framing. Keep the receiver timestamp in
                     # the original packets and add the callback latency.
-                    clock = r['clock']
-                    lag = latency(r, clock) if 'elapsedNs' in clock else max(0, r['wallMs'] - utc)
+                    lag = latency(r, r['clock'], utc)
                     ticks.append(struct.pack('<IB', min(0xffffffff, lag), 255))
                 inputs.append(f'epoch {len(rows)} {utc}')
                 for m in rows:

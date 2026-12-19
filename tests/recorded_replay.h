@@ -59,7 +59,11 @@ struct Replay {
     }
     unsigned local=0,phoneFix=0,network=0,reports=0,directions=0,groups=0,used=0,choices=0,unresolved=0;
     void work(uint32_t now){
-        if(!binding::cardRide->connection.active)assist_timing::settle(now);
+        if(binding::cardRide->connection.active)return;
+        // A raw burst can arrive before the first forecast. Configure
+        // the same departure clock before conditioning and before display.
+        if(discovery)discovery->configureFan();
+        assist_timing::settle(now);
     }
     void fix(const Input& e){
         using namespace binding;
