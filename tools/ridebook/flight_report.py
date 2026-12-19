@@ -290,7 +290,15 @@ def assist_summary(decisions):
         rows = [r for r in decisions if r.flags & 3 == action]
         if not rows:
             continue
+        # Type 29 values are rounded to tenths of a metre. Ties in the
+        # recording can include small, strictly positive decisions.
+        def lower_value(r):
+            chosen = (0, r.y_m, r.x_m)[action]
+            return chosen < max(0, r.x_m if not r.measured_chain_or_unused_m else 0,
+                                r.y_m if not r.prior_chain_m else 0)
+
         out[name] = dict(n=len(rows), endurance=sum(bool(r.flags & 8) for r in rows),
+                         views=dict(Counter(r.view for r in rows)), lower_value=sum(map(lower_value, rows)),
                          gps_blocked=sum(r.measured_chain_or_unused_m > 0 for r in rows),
                          check_blocked=sum(r.prior_chain_m > 0 for r in rows),
                          positive_gps_blocked=sum(r.x_m > 0 and r.measured_chain_or_unused_m > 0 for r in rows),
@@ -302,8 +310,19 @@ def assist_summary(decisions):
     return out
 
 
+def acquisition_summary(replies):
+    # Automatic Locate only. History, checks and manual commands have
+    # different status fields. A refusal can still deliver a cached fix.
+    reasons = {1: 'no_fix', 2: 'wide', 3: 'budget', 4: 'low_battery', 5: 'gps_off',
+               6: 'fault', 7: 'stale', 8: 'cache', 9: 'acquired'}
+    counts = Counter(reasons.get(r.quality, 'unknown') for r in replies)
+    return dict(replies=len(replies), positions=sum(bool(r.flags & 8) for r in replies),
+                outcomes=dict(counts), acquired=counts['acquired'],
+                misses=counts['no_fix'] + counts['wide'] + counts['stale'])
+
+
 def report(data):
-    kinds, boots = Counter(), set()
+    kinds, boots, replies = Counter(), set(), []
     decisions = []
     gps = Counter(dict.fromkeys(('epochs', 'dated', 'doppler', 'aligned', 'without_projection', 'repeated_epochs'), 0))
     ages = [Errors() for _ in HORIZONS]
@@ -324,6 +343,8 @@ def report(data):
         kinds[r.kind] += 1
         boot = r.boot
         boots.add(boot)
+        if r.kind == 19 and r.flags & 7 == 2:
+            replies.append(r)
         if r.kind == 29:
             decisions.append(r)
             continue
@@ -377,7 +398,8 @@ def report(data):
                 radio_updates=dict(accepted=accepted_rf, absolute_shift_m=stats([abs(x) for x in shifts]),
                                    back_over_25m=sum(x < -25 for x in shifts), max_back_m=max([0]+[-x for x in shifts])),
                 observed_zero_span_s=stats(radio.durations), station_events=dict(arrivals=arrivals, departures=departures),
-                assist=assist_summary(decisions), live_energy=energy_summary(scores), choices=dict(choices.rank), prior_errors={k: v.result() for k, v in zip(HORIZONS, ages)},
+                assist=assist_summary(decisions), acquisition=acquisition_summary(replies),
+                live_energy=energy_summary(scores), choices=dict(choices.rank), prior_errors={k: v.result() for k, v in zip(HORIZONS, ages)},
                 gap_returns=dict(prior_age_s=stats(horizons), without_marker=no_marker,
                                  marker_to_next_raw_fix_m=stats(distances), time_between_points_s=stats(separations)))
 
@@ -404,7 +426,12 @@ def display(out):
         print('No same-epoch timetable forecasts to score.')
     for action, group in out['assist'].items():
         print(f"Assist {action}: {group['n']} records. Positive value during cooldown: "
-              f"GPS {group['positive_gps_blocked']}, check {group['positive_check_blocked']}.")
+              f"GPS {group['positive_gps_blocked']}, check {group['positive_check_blocked']}. "
+              f"Lower value than an available option: {group['lower_value']}.")
+    a = out['acquisition']
+    if a['replies']:
+        print(f"Automatic GPS: {a['replies']} replies, {a['positions']} positions. "
+              f"Acquisition: {a['acquired']} successes, {a['misses']} misses. Outcomes: {a['outcomes']}.")
     e = out['live_energy']
     if e['n']:
         print(f"Live 2D energy score: {e['mean_energy_m']:.1f} m over {e['n']} returns "

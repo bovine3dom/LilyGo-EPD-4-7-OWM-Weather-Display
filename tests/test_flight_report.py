@@ -45,6 +45,21 @@ class FlightReport(unittest.TestCase):
         self.assertEqual(out['check']['mean_check_value_m'], 2.2)
         self.assertEqual(out['gps']['endurance'], 1)
         self.assertEqual(out['gps']['positive_check_blocked'], 1)
+        self.assertEqual([out[k]['lower_value'] for k in ('wait', 'check', 'gps')], [0, 0, 1])
+
+    def test_acquisition_is_independent_of_position_delivery(self):
+        data = (row(29, 100, view=7, x_m=-80, y_m=-10) +
+                row(19, 201, flags=2|8|16|32, quality=4) +  # low charge with a cached position
+                row(19, 202, flags=2|8, quality=9) +        # already known
+                row(19, 203, flags=2, quality=1) +
+                row(19, 204, flags=2, quality=0) +          # earlier app
+                row(19, 205, flags=3|8, quality=1) +        # history
+                row(19, 206, flags=65, quality=1) +         # check
+                row(19, 207, flags=2|4, quality=1))         # manual
+        out = report(data)
+        self.assertEqual(out['assist']['wait']['views'], {7: 1})
+        self.assertEqual(out['acquisition'], dict(replies=4, positions=2, acquired=1, misses=1,
+                         outcomes=dict(low_battery=1, acquired=1, no_fix=1, unknown=1)))
 
     def test_rf_updates_use_the_same_tick_and_rail_axis(self):
         data = (rf(10000, 'lost fix', flags=4) +

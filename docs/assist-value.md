@@ -312,6 +312,10 @@ Run `python3 tools/ridebook/flight_report.py FILE.ride --json` and inspect `assi
 The badge records automatic requests before Bluetooth starts. It samples wait decisions at most once per minute.
 The records apply when the badge can evaluate Assist. Compare these records with the actual type 19 replies.
 Use `positive_gps_blocked` and `positive_check_blocked` to count opportunities during each cooldown.
+Use `views` to check each screen. The main menu has ID 7.
+The `lower_value` count shows decisions below the best available value after rounding.
+The `acquisition` section counts automatic GPS replies by reason. It counts delivered positions separately.
+A phone can refuse a search and still supply a position from its cache.
 
 | Type 29 field | Meaning |
 |---|---|

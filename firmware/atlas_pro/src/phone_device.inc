@@ -364,6 +364,8 @@ void decisionLog(uint32_t now,uint32_t age,const Decision& d,bool retry){
     if(d.action==Decision::Wait && last && now-last<60000)return;
     if(!rideMedia.room(1,badge::RawFlight::Reserve))return;
     last=now;
+    Serial.printf("PHONE plan view=%u action=%u age_ms=%u gps=%.2f check=%.2f waits_ms=%u,%u\n",
+                  unsigned(view),unsigned(d.action),age,d.gps,d.cheap,d.gpsWait,d.cheapWait);
     auto r=flightBase(now,badge::FlightRow::AssistDecision);
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
     r.flags=unsigned(d.action)|(retry?4:0)|(ecoActive?8:0);
