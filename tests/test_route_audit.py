@@ -51,7 +51,7 @@ class ServiceJournal(unittest.TestCase):
         start = [offer(1, 1), offer(2, 2), summary(3), offer(4, 2, 2)]
         result, events = decode(*start, summary(5, 2))
         self.assertEqual(events[0]['trains'][0], dict(table=3, run=987654, day=20200, score=-27, call=8,
-                                                     repeated=True, basis='usual', shadow=False))
+                                                     repeated=True, basis='usual', shadow=False, shared_with=None))
         self.assertEqual(events[2]['request'], 0xfedcba01)
         self.assertEqual(events[2]['utc_ms'], 1700000000123)
         self.assertEqual(events[2]['resident'][0]['run'], 987655)
@@ -59,6 +59,16 @@ class ServiceJournal(unittest.TestCase):
         self.assertEqual(result['counts']['incomplete_lists'], 0)
         self.assertFalse(decode(*start, summary(5, 2, start=True))[0]['later_choices'])
         self.assertFalse(decode(*start, summary(7, 2))[0]['later_choices'])
+
+    def test_second_publisher_keeps_its_own_key(self):
+        # The second row shares the first departure. Its rider selection
+        # refers to a different dated service in the other publication.
+        page = struct.pack('<IiiHB', RUN+1, 20200, -27, 8, 4) + struct.pack('<IiiHB', RUN, 20200, 0, 8, 16)
+        p = struct.pack('<IIIiiI3hIiIi', 98, 1, 7, 0, 2, 0, 0, 0, 0, RUN+1, 20200, 0, 0)
+        _, events = decode(row(1, 32, 2, page, listed=2), row(2, 31, 1, p, groups=1, listed=2, view=1),
+                           offer(3, 2, 2), summary(4, 2))
+        self.assertEqual(events[-1]['comparison'], dict(query=1, stage='published', rank=2, shadow=False,
+                                                       shared_with=1, proxy_shadow=True, proxy_resident=True))
 
     def test_vertex_budget_and_missing_geometry(self):
         p = struct.pack('<Iiiiii', RUN, 20200, 50, 49, 16, 4021)

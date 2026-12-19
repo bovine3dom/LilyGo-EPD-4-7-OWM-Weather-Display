@@ -56,14 +56,14 @@ private:
     }
     // Three 15-byte records. The key uses the same table and run packing
     // as CardTrain. Capture all proposals and the ranked page separately.
-    template<class Match> void append(unsigned table,const Match& m,uint8_t role,bool shadow=false){
+    template<class Match> void append(unsigned table,const Match& m,uint8_t role,bool shadow=false,unsigned sharedWith=0){
         if(offers.kind && offers.flags!=role)flush();
         if(!offers.kind){offers.kind=FlightRow::Offers;offers.listed=0;offers.flags=role;}
         auto p=reinterpret_cast<uint8_t*>(&offers)+24+15*offers.listed;
         uint32_t run=(uint32_t(table)<<26)|m.at.key.run;
         std::memcpy(p,&run,4);std::memcpy(p+4,&m.at.key.day,4);
         std::memcpy(p+8,&m.score,4);std::memcpy(p+12,&m.at.seq,2);
-        p[14]=uint8_t(m.at.basis)*2+unsigned(m.repeated)+(shadow?4:0);
+        p[14]=uint8_t(m.at.basis)*2+unsigned(m.repeated)+(shadow?4:0)+(sharedWith<<4);
         if(++offers.listed==3)flush();
     }
 public:
@@ -85,10 +85,11 @@ public:
     template<class TrainPage,class Passage>
     void finish(const TrainPage& page,Passage& path,Failure error=Ok,unsigned overflow=0){
         flush();
-        uint16_t members=0;
-        unsigned width=mode==Moving && !error?page.shadowWidth(&members):0;
+        static_assert(TrainPage::Limit<16);
+        uint16_t members=0;uint8_t shared[TrainPage::Limit]{};
+        unsigned width=mode==Moving && !error?page.shadowWidth(&members,shared):0;
         if(!error)for(unsigned j=0;j<page.n;++j)
-            append(page.trains[j].source,page.trains[j].match,2,members&(1u<<j));
+            append(page.trains[j].source,page.trains[j].match,2,members&(1u<<j),shared[j]);
         flush();
         FlightRow r;r.kind=FlightRow::Search;r.utc=at.utc;
         r.station=at.tick;r.x=int32_t(at.request);r.y=path.generation();

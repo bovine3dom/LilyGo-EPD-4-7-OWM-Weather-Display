@@ -1989,7 +1989,9 @@ static void sharedDeparture(){
         if(r.kind==FlightRow::Offers){
             if(r.flags==1)proposed+=r.listed;
             if(r.flags==2)for(unsigned j=0;j<r.listed;++j){
-                if(((uint8_t*)&r)[24+15*j+14]&4)shadow|=1u<<ranked;
+                unsigned bits=((uint8_t*)&r)[24+15*j+14];
+                if(bits&4)shadow|=1u<<ranked;
+                if(ranked==1)assert(bits>>4==1);
                 ++ranked;
             }
         }

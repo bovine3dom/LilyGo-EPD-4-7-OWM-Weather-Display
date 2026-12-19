@@ -64,10 +64,10 @@ def event(r):
         trains = []
         for i in range(r.listed):
             run, day, score, call, flags = OFFER.unpack_from(raw, 24 + i * OFFER.size)
-            if flags > 7 or (flags & 4 and r.flags != 2):
+            if flags & 8 or flags >> 4 > 12 or (flags > 3 and r.flags != 2):
                 raise ValueError('bad timetable flags')
             trains.append(dict(key(run, day), score=score, call=call, repeated=bool(flags & 1), shadow=bool(flags & 4),
-                               basis='usual' if flags & 2 else 'published'))
+                               shared_with=flags >> 4 or None, basis='usual' if flags & 2 else 'published'))
         return dict(e, type='offers', role=name(ROLE, r.flags), trains=trains)
     if r.kind == 33:
         if r.sigma_m + r.systems > 2 or r.sigma_m > 1 or r.view > 3:
@@ -123,8 +123,16 @@ def compare_choice(search, trains, picked):
         stage = 'capacity_drop'
     else:
         stage = 'absent'
-    return dict(query=search['query'], stage=stage, rank=ranks.index(k) + 1 if k in ranks else None,
-                shadow=shadow if search['origin'] == 'moving' else None)
+    rank = ranks.index(k) + 1 if k in ranks else None
+    comparison = dict(query=search['query'], stage=stage, rank=rank,
+                      shadow=shadow if search['origin'] == 'moving' else None)
+    if rank:
+        shared = trains['published'][rank - 1]['shared_with']
+        if shared:
+            proxy = trains['published'][shared - 1]
+            comparison.update(shared_with=shared, proxy_shadow=proxy['shadow'],
+                              proxy_resident=identity(proxy) in map(identity, search['resident']))
+    return comparison
 
 
 def report(data, out=None):
@@ -179,7 +187,9 @@ def report(data, out=None):
                                for t in q['published'] if t['shadow']]
                 e['list_complete'] = (len(q['proposal']) == e['proposals'] and len(q['published']) == e['published']
                                       and len(q['capacity_drop']) == e['capacity_drops']
-                                      and len(e['shadow']) == e['shadow_width'])
+                                      and len(e['shadow']) == e['shadow_width']
+                                      and all(not t['shared_with'] or t['shared_with'] < rank
+                                              for rank, t in enumerate(q['published'], 1)))
                 counts['incomplete_lists'] += not e['list_complete']
                 results[e['origin'] + ':' + e['result']] += 1
                 if e['origin'] == 'moving' and e['result'] == 'ok':
