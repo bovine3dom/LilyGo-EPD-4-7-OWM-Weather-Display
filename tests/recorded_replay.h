@@ -277,6 +277,14 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
         return 0;
     }
     using assist_timing::Campaign;
+    if(campaign==Campaign::Gaps){
+        for(unsigned k:{0u,1u,6u,7u}){
+            auto& arm=timing_trial::arms[k];auto test=assist_timing::production(k==0?"all":k==1?"tracks":arm.name);
+            test.tracks=k!=0;Replay replay{0};replay.discovery=&test;
+            replay.run({test.name,0,0,k<2?nullptr:&arm.model},rows,refs);
+        }
+        return 0;
+    }
     if(campaign==Campaign::FieldReplay){
         std::vector<Delivery> motion;
         if(auto file=std::getenv("LILY_FIELD_MOTION")){

@@ -7,11 +7,13 @@ namespace badge::phone {
 // Price the *change* in usefulness of the same 15 s search. Use a small
 // quadrature of the resident clocks, including both departure phases.
 // The full posterior remains at now. Only the scheduler sees this sketch.
-struct Opportunity {
+struct Outlook {
+    float bore=0,split=0,release=0;
+};
+struct Opportunity:Outlook {
     struct Point {field::V xy;float weight;unsigned route;bool platform;};
     static constexpr unsigned Samples=3,Limit=Samples*2*card::CardPassage::Limit;
     Point samples[Limit];
-    float bore=0,split=0,release=0;
     unsigned n=0;
     void add(Point p,float cover,float east,float sigma){
         bore+=p.weight*cover;
@@ -51,9 +53,9 @@ struct Opportunity {
 struct SearchWindow {
     float splitM=300,releaseM=155,delayM=100,periodS=600,portal=1;
     uint32_t leadMs=10000;
-    float gain(const Opportunity& a,const Opportunity& b,const Decision& d,float seconds)const{
+    float gain(const Outlook& a,const Outlook& b,const Decision& d,float seconds)const{
         float immediate=std::max(0.f,d.gps)+d.opportunity;
-        auto event=[&](const Opportunity& x){return (1-x.bore)*(splitM*x.split+releaseM*x.release);};
+        auto event=[&](const Outlook& x){return (1-x.bore)*(splitM*x.split+releaseM*x.release);};
         float cost=(d.risk+delayM)*seconds/periodS+d.surprise*400;
         return portal*immediate*(a.bore-b.bore)+event(b)-event(a)-cost;
     }
@@ -69,15 +71,26 @@ struct SearchWindow {
     };
     Offer best(const card::CardPassage& path,const MapEstimate& e,const Decision& d,
                uint32_t now,float sigma)const{
-        Opportunity a;
-        if(!a.project(path,e,now,leadMs,sigma))return {};
+        // Preview reads only resident chords and the current posterior.
+        // Each task owns its point buffer. Compare prices in time order
+        // after the join so exact ties always keep the earlier offer.
+        Outlook view[5];
+        bool ok[5]{};
+        card::ClockBatch::apply(path.dispatch,5,[&](unsigned i){
+            Opportunity o;
+            ok[i]=o.project(path,e,now,leadMs+30000*i,sigma);
+            view[i]=o;
+        });
+        if(!ok[0])return {};
+        auto& a=view[0];
         Offer best;best.reviewed=true;
         SearchWindow station,exit;
         station.splitM=station.portal=0;exit.splitM=exit.releaseM=0;
         float phaseGain=0,skyGain=0;
-        for(unsigned seconds:{30u,60u,90u,120u}){
-            Opportunity b;
-            if(!b.project(path,e,now,leadMs+seconds*1000,sigma))continue;
+        for(unsigned i=1;i<5;++i){
+            if(!ok[i])continue;
+            unsigned seconds=30*i;
+            auto& b=view[i];
             float v=gain(a,b,d,seconds);
             if(v>best.saving){best.wait=seconds*1000;best.saving=v;}
             float phase=station.gain(a,b,d,seconds),sky=exit.gain(a,b,d,seconds);

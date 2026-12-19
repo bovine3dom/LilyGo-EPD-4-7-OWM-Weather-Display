@@ -1993,10 +1993,16 @@ static void dualClocks(CardPassage& path,uint32_t now){
         ridebook::PositionDensity a,b;
         path.dispatch=nullptr;
         assert(path.position(first,a,now+age,nullptr,false));
+        phone::Decision request;request.gps=100;request.risk=100;
+        auto window=phone::SearchWindow::field();
+        auto serial=window.best(path,first,request,now+age,20);
         // Evict the same-tick cache so the second pass does real work.
         assert(path.position(spare,b,now+age+1,nullptr,false));
         path.dispatch=bothClocks;
         assert(path.position(second,b,now+age,nullptr,false));
+        auto parallel=window.best(path,second,request,now+age,20);
+        assert(serial.reviewed==parallel.reviewed && serial.wait==parallel.wait && serial.saving==parallel.saving &&
+               serial.exit==parallel.exit && serial.departure==parallel.departure);
         assert(a.n==b.n && a.total==b.total && a.partial==b.partial);
         assert(first.pose.p.x==second.pose.p.x && first.pose.p.y==second.pose.p.y);
         assert(first.train.meanSpeed==second.train.meanSpeed && first.train.positionSpread==second.train.positionSpread);
@@ -2188,7 +2194,32 @@ static void sharedDeparture(){
     assert(paths.branch(0).trip.revision==original && paths.branch(1).trip.revision==second);
     assert(fabsf(paths.probability(0)/paths.probability(1)-ratio)<.00001f);
     assert(!audit.lost);
-    paths.audit=nullptr;paths.serviceBudget(2);journey.reset();
+    paths.audit=nullptr;
+    // The railway near a competing service is not evidence that every
+    // other train follows its retained alignment. Check the marginal
+    // after a selective, strong report, and recovery on the shared rail.
+    paths.branchNoise(BranchNoise::jointTrial());
+    float high=0,low=1;
+    auto away=fix;
+    for(unsigned i=0;i<n && high-low<.9f;++i){
+        auto& b=paths.branch(i);auto c=b.tt.anchors[b.tt.stations-1].chain;
+        auto at=paths.trace({int(i),1,0},c*.75f).p;
+        away.utc+=600;away.ms+=600000;away.sigmaM=6;away.networkM=3;
+        away.lat=lround(RailChart::latitude(at)*1e5);away.lon=lround(RailChart::longitude(at)*1e5);
+        paths.observe(away,true);
+        float sum=0;high=0;low=1;
+        for(unsigned j=0;j<n;++j){
+            auto p=paths.localGiven(j);
+            high=std::max(high,p);low=std::min(low,p);
+            sum+=p*paths.probability(j);
+        }
+        assert(fabsf(sum-paths.localProbability())<.00001f);
+    }
+    assert(high>.9f && low<.1f);
+    auto back=fix;back.utc=away.utc+600;back.ms=away.ms+600000;back.networkM=5;
+    paths.observe(back,true);
+    assert(paths.localProbability()<.05f);
+    paths.branchNoise({});paths.serviceBudget(2);journey.reset();
 }
 static void live(const std::string& assets){
     auto tree=data(assets+"/zones_flash.bin");std::vector<uint8_t> scratch(WorldZones::Scratch);
@@ -2800,7 +2831,34 @@ int main(int argc,char** argv){
     assert(argc>=4 && argc<=8);root=argv[1];output=argv[2];assert(book.beginUI());
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
+#ifdef H752_READ_TRACE
+    if(argc==6 && !strcmp(argv[5],"--cache-trace")){
+        atlas.beginFrame();assert(atlas.open(dem));end();
+        printf("Sizes %zu %zu %zu\n",sizeof(Network),sizeof(CardJourney),CardPassage::extraBytes());
+        AtlasCache::look=[](const ObjectRef& ref,uint32_t at,unsigned n){printf("Read %.12s %u %u\n",ref.hash,at,n);};
+        for(unsigned limit:{2u,6u}){
+            atlas.invalidate();
+            for(unsigned pass=0;pass<3;++pass){
+                journey.reset();journey.bind(atlas.timetableId());journey.passage.serviceBudget(limit);
+                float course=195*.017453293f;
+                sd::ReceiverEpoch fix{5146000,-17300,1797520095,60000,85,40,true,0,false,sinf(course),cosf(course)};
+                if(pass==2){fix.ms+=8000;fix.utc+=8;fix.lat-=164;fix.lon-=70;}
+                journey.add(fix);
+                auto before=atlas.readBytes;
+                printf("Query %u %u\n",limit,pass);
+                atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
+                printf("Done %u %u %u\n",unsigned(atlas.readBytes-before),journey.page.total,journey.passage.branches());
+            }
+        }
+        return 0;
+    }
+#endif
     using assist_timing::Campaign;
+    if(argc>=7 && !strcmp(argv[5],"--field-gaps")){
+        timing_trial::load(argv[6]);
+        if(argc==8)return recorded_replay::run(argv[7],false,false,false,nullptr,nullptr,false,Campaign::Gaps);
+        return assist_timing::run(Campaign::Gaps);
+    }
     if(argc==6 && !strcmp(argv[5],"--field-bank"))return assist_timing::run(Campaign::Bank);
     if(argc>=7 && !strcmp(argv[5],"--field-replay"))
         return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,false,Campaign::FieldReplay,

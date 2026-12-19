@@ -29,10 +29,11 @@ struct BranchNoise {
     float serviceFixPower=1;
     ridebook::Disruption disruption{};
     ridebook::SharedPace pace{};
+    bool conditionalTracks=false;
     static constexpr BranchNoise jointTrial(){
         BranchNoise n;
         n.disruption={.08f,1200,.5f,90,1};
-        n.pace={.4f};
+        n.pace={.4f};n.conditionalTracks=true;
         return n;
     }
 };
@@ -156,6 +157,10 @@ private:
     BranchNoise model;
     const ridebook::DarwinPrior* runningPrior=nullptr;
     ridebook::AlignmentOdds alignment;
+    // The local graph is shared, but its odds are conditional on each
+    // service. Another service can fit a fix on a different railway.
+    std::array<ridebook::AlignmentOdds,Limit> track{};
+    bool separate()const{return distinct && model.conditionalTracks;}
     ridebook::PositionDensity localLaw; // scratch in PSRAM, off the UI task stack
     bool distinct=false,omitted=false;
     const Service& service(unsigned k)const{return paths.table(distinct?k:0);}
@@ -217,6 +222,27 @@ private:
         for(unsigned i=0;i<count;++i)sum+=(w[i]=expf(logWeight(i)-peak));
         for(unsigned i=0;i<count;++i)w[i]/=sum;
         return w;
+    }
+    // P(route i) = P(service i) P(retained geometry | i). The remaining
+    // mass has a common local rail law. Normalise in log space so even
+    // a very unlikely available geometry retains its conditional shape.
+    Weights planned(unsigned available)const{
+        Weights w{};
+        float peak=-INFINITY,total=0;
+        for(unsigned i=0;i<count;++i)if(available&(1u<<i)){
+            float x=track[i].stamp?track[i].logOdds:0;
+            w[i]=logWeight(i)-(track[i].stamp?std::max(0.f,x)+log1pf(expf(-fabsf(x))):0);
+            peak=std::max(peak,w[i]);
+        }
+        for(unsigned i=0;i<count;++i)if(available&(1u<<i))total+=(w[i]=expf(w[i]-peak));
+        if(total>0)for(unsigned i=0;i<count;++i)w[i]/=total;
+        return w;
+    }
+    float trackMass(bool local)const{
+        if(!separate())return alignment.probability(local);
+        auto w=weights();float mass=0;
+        for(unsigned i=0;i<count;++i)mass+=w[i]*track[i].probability(local);
+        return std::clamp(mass,0.f,1.f);
     }
     // Mean likelihood of the clocks which can explain this measurement.
     // Work in log space even when all of their displayed weights round to zero.
@@ -316,7 +342,11 @@ private:
     using Log=RouteAudit;
     unsigned peers()const{return std::max(count,2u);}
     float ratio(unsigned i)const{return count>1?odds[i].logRatio():0;}
-    float localRatio()const{return alignment.stamp?alignment.logOdds:NAN;}
+    float localRatio()const{
+        if(!separate())return alignment.stamp?alignment.logOdds:NAN;
+        float a=trackMass(true),b=trackMass(false);
+        return a>0 && b>0?logf(a)-logf(b):NAN;
+    }
     // Priors and changes in natural log odds. Reading this journal must
     // never require a second application of an observation.
     void report(unsigned i,Log::Source source,Log::Stamp stamp,float before,float first=NAN,float second=NAN,
@@ -578,14 +608,15 @@ public:
     unsigned serviceBudget()const{return budget;}
     static constexpr size_t extraBytes(){return sizeof(Extra);}
     void clear(){
-        ++version;count=0;last=lastCold=0;lag.n=0;distinct=omitted=false;alignment={};
+        ++version;count=0;last=lastCold=0;lag.n=0;distinct=omitted=false;alignment={};track={};
         cursor=0;std::fill_n(measured,History,0);
         for(auto& s:paths.data)s.route.remove();
         paths.release(2);
         zoneCheck=0;
     }
     bool competing()const{return distinct;}
-    float localProbability()const{return alignment.probability();}
+    float localProbability()const{return trackMass(true);}
+    float localGiven(unsigned i)const{return separate()?track[i].probability():alignment.probability();}
     bool diverted()const{return localProbability()>.5f;}
     bool incomplete()const{
         if(omitted)return true;
@@ -938,7 +969,10 @@ public:
         stamp=fix.stamp();
         for(unsigned i=1;i<count;++i){
             Evidence e;
-            if(i>=first && paths[i].tt.covers(uint32_t(fix.utc)))e=update(i,fix,power);
+            if(i>=first && paths[i].tt.covers(uint32_t(fix.utc))){
+                e=update(i,fix,power);
+                if(separate())track[i].observe(fix.stamp(),e.nearest,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+            }
             report(i,fix.phone?Log::PhoneFix:Log::BadgeFix,Log::Stamp::fix(fix),ratio(i),NAN,e.logMass,Log::Bootstrap);
         }
     }
@@ -972,8 +1006,12 @@ public:
         // cache. Only independent service windows can locate in parallel.
         ClockBatch::apply(distinct?dispatch:nullptr,count,[&](unsigned i){obs[i]=apply(i);});
         for(unsigned i=0;i<count;++i)lateral=fminf(lateral,obs[i].nearest);
-        if(!late)
-            alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+        if(!late){
+            if(separate()){
+                for(unsigned i=0;i<count;++i)
+                    track[i].observe(fix.stamp(),obs[i].nearest,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+            }else alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+        }
         if(distinct && !bootstrap && model.pace.fraction>0 && elapsed>0)
             shareTiming(obs,ridebook::PositionFactor(fix.sigmaM,power,noise),model.pace.probability(elapsed));
         bool mixed=count>2 && !bootstrap && std::any_of(obs,obs+count,[](auto& e){return !std::isfinite(e.logMass);});
@@ -1030,9 +1068,9 @@ public:
                 }
                 surface+=p.mass/d.total*mass;
             }
-            open+=weight[k]*(1-d.omittedMass)*surface;
+            open+=weight[k]*(1-d.omittedMass)*surface*(separate()?track[k].probability(false):1);
         }
-        return std::clamp(open*alignment.probability(false),0.f,1.f);
+        return std::clamp(open*(separate()?1:alignment.probability(false)),0.f,1.f);
     }
 private:
     // The same samples update phase, position and the odds between
@@ -1229,6 +1267,11 @@ public:
         ClockBatch::apply(dispatch,count,[&](unsigned i){other[i]=paths[i].query(now);});
         for(unsigned i=0;i<count;++i)
             if(other[i].valid() && other[i].density->n<=2)available|=1u<<i;
+        Weights routes{};
+        if(separate() && available){
+            routes=planned(available);
+            for(unsigned i=0;i<count;++i)if(routes[i]>routes[k])k=i;
+        }
         if(available && !(available&(1u<<k))){
             for(unsigned i=0;i<count;++i)if((available&(1u<<i)) &&
                   (!(available&(1u<<k)) || logWeight(i)>logWeight(k)))k=i;
@@ -1275,6 +1318,7 @@ public:
                 for(unsigned i=0;i<count;++i)if(available&(1u<<i))total+=(w[i]=expf(logWeight(i)-peak));
                 for(unsigned i=0;i<count;++i)w[i]/=total;
             }
+            if(separate())w=routes;
             float main=w[k];
             for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=main/d.total;
             float variance=main*e.train.positionSpread*e.train.positionSpread,nearby=main*e.train.nearby;
@@ -1328,7 +1372,7 @@ public:
             MapEstimate local;
             if(network && local.network(localLaw,*network,now*.001f,"local rail",{},field::UnassistedSeconds,
                                          count>2?field::BeamSize:field::BeamSize-d.n,pinned?goal(q.estimate.point):ridebook::RailGoal{})){
-                e.includeLocal(d,local,alignment.probability(false),localProbability());
+                e.includeLocal(d,local,trackMass(false),localProbability());
                 if(!pinned)for(unsigned i=e.axes.localBegin;i<e.axes.localEnd;++i)d.paths[i].key={};
             }else if(diverted()){
                 e={};e.source="route-unresolved";return false;

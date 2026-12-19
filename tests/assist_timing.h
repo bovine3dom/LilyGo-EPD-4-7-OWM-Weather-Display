@@ -595,12 +595,13 @@ struct DiscoveryTrial {
     float serviceFixPower=1;
     ridebook::Disruption disruption{};
     ridebook::SharedPace pace{};
+    bool tracks=false;
     void configureFan()const{
         if(binding::cardNet)binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
     }
     BranchNoise tuning()const{
         BranchNoise n;n.passagePower=power;n.serviceFixPower=serviceFixPower;
-        n.disruption=disruption;n.pace=pace;return n;
+        n.disruption=disruption;n.pace=pace;n.conditionalTracks=tracks;return n;
     }
     void apply(CardJourney& j)const{
         j.discoveryNoise(model);j.passage.serviceBudget(budget);
@@ -663,6 +664,8 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
                         auto& b=p.branch(i);auto& key=b.trip.selected;
                         unsigned rank=0;
                         while(rank<j.page.n && !ridebook::sameRun(j.page.trains[rank].key(),key))++rank;
+                        if(test.tracks)printf("Alignment %s %u %lld %d %u %.8g %.8g\n",test.name,leg,(long long)start,
+                                              key.run,key.date,p.localGiven(i),p.localProbability());
                         printf("Window %s %u %lld %u %u %d %u %u %d %.8g %u %u %s\n",test.name,leg,(long long)start,
                                p.generation(),i,key.run,key.date,rank,rank<j.page.n?j.page.trains[rank].match.score:-1,
                                p.probability(i),b.anchor.fix.utc,b.tt.stations,rank<j.page.n?j.page.trains[rank].label:"-");
@@ -750,9 +753,11 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     return true;
 }
-enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay };
+enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps };
 static constexpr DiscoveryTrial production(const char* name){
-    auto test=shared[3];test.name=name;return test;
+    auto test=shared[3];test.name=name;
+    test.tracks=BranchNoise::jointTrial().conditionalTracks;
+    return test;
 }
 static int run(Campaign campaign=Campaign::Standard){
     atlas.beginFrame();assert(atlas.open(dem));end();
@@ -767,7 +772,7 @@ static int run(Campaign campaign=Campaign::Standard){
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
     Data d;d.read();unsigned total=0;
     bool schedule=campaign==Campaign::Plan || campaign==Campaign::Field;
-    if(campaign==Campaign::Bank && (experiment!='A' || orderTest || !d.turns.empty() || first<0 || first>=600))
+    if((campaign==Campaign::Bank || campaign==Campaign::Gaps) && (experiment!='A' || orderTest || !d.turns.empty() || first<0 || first>=600))
         return 2;
     if(schedule){
         // Course proxy inputs reserve GPS samples for synthesised turns.
@@ -789,7 +794,16 @@ static int run(Campaign campaign=Campaign::Standard){
         }
         if(experiment=='A'){
             assert(first>=0 && first<600);
-            if(campaign==Campaign::Bank){
+            if(campaign==Campaign::Gaps){
+                auto original=production("all");original.tracks=false;
+                automatic(i,l.begin,l.until,d,warmup,first,original);
+                auto tracks=production("tracks");
+                automatic(i,l.begin,l.until,d,warmup,first,tracks);
+                for(unsigned k:{6u,7u}){
+                    auto& arm=timing_trial::arms[k];tracks.name=arm.name;
+                    automatic(i,l.begin,l.until,d,warmup,first,tracks,false,&arm.model);
+                }
+            }else if(campaign==Campaign::Bank){
                 automatic(i,l.begin,l.until,d,warmup,first,production("all"),true);
             }else if(campaign==Campaign::Disruption || campaign==Campaign::Pace){
                 for(auto test:campaign==Campaign::Pace?shared:interruptions)

@@ -203,7 +203,7 @@ def paired(lines):
         _, name, leg, utc, age, status, *rest = fields
         if not all(token in FIELD for token in name.split('+')) and name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'empirical', 'tree', 'adaptive', 'half', 'quarter',
                                 'instant', 'persistent', 'clearance', 'window', 'splits', 'stations', 'portals',
-                                'light', 'shared', 'queue', 'late', 'junction', 'delayed',
+                                'light', 'shared', 'queue', 'late', 'junction', 'delayed', 'tracks',
                                 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
                                 'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
             raise ValueError('Unknown comparison')
