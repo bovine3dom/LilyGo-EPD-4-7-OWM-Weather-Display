@@ -10,21 +10,28 @@ struct Fix {
     Time utc,delivered;
     int lat,lon;
     float radius,speed,bearing;
+    bool local=false;
     sd::ReceiverEpoch epoch()const{
         float a=bearing*.01745329252f;
         return {int32_t(lround(lat*.01)),int32_t(lround(lon*.01)),utc/1000,uint32_t(utc),
-            speed>=0?speed*3.6f:NAN,ridebook::PositionNoise::android(radius),true,uint16_t(utc%1000),false,
+            speed>=0?speed*3.6f:NAN,local?radius:ridebook::PositionNoise::android(radius),!local,uint16_t(utc%1000),false,
             bearing>=0?sinf(a):0,bearing>=0?cosf(a):0};
     }
 };
 struct Target {Time utc;field::V xy;float sigma;bool badge;float speed=-1;};
 struct Data {
-    std::vector<Fix> phone;
+    std::vector<Fix> phone,local;
     std::vector<Target> targets;
     void read(){
         char kind;
         while(std::cin>>kind){
-            if(kind=='B'){
+            if(kind=='L'){
+                Fix f{};field::V xy;
+                assert(std::cin>>f.utc>>xy.x>>xy.y>>f.radius>>f.speed>>f.bearing);
+                f.delivered=f.utc;f.local=true;
+                f.lat=lround(RailChart::latitude(xy)*1e7);f.lon=lround(RailChart::longitude(xy)*1e7);
+                local.push_back(f);
+            }else if(kind=='B'){
                 Target t{};assert(std::cin>>t.utc>>t.xy.x>>t.xy.y>>t.sigma);t.badge=true;targets.push_back(t);
             }else{
                 Fix f;assert(kind=='P' && (std::cin>>f.utc>>f.delivered>>f.lat>>f.lon>>f.radius>>f.speed>>f.bearing));
@@ -37,6 +44,7 @@ struct Data {
         assert(std::cin.eof());
         auto byTime=[](auto& a,auto& b){return a.utc<b.utc;};
         std::sort(phone.begin(),phone.end(),byTime);std::sort(targets.begin(),targets.end(),byTime);
+        std::sort(local.begin(),local.end(),byTime);
     }
     auto lower(Time t)const{return std::lower_bound(phone.begin(),phone.end(),t,[](auto& f,Time u){return f.utc<u;});}
     const Fix* recent(Time t)const{
@@ -115,15 +123,25 @@ static void settle(uint32_t when){
     }
     assert(false);
 }
-static void deliver(const Fix& f,Time now){
+// Change only the input receiver law. Scoring uses the original, independent
+// reference uncertainty. Keep search times and selected reports identical.
+struct NoiseTrial {
+    float floor=0,scale=1,mapM=0,memoryS=0;
+    float apply(float sigma)const{return hypotf(floor,scale*sigma);}
+};
+static constexpr NoiseTrial noiseTrials[]={
+    {0,1,12,6},{10,1,12,6},{20,1,12,6},{40,1,12,6},{0,2,12,6},{10,2,12,6},
+    {0,1,20,6},{0,1,30,6},{0,1,12,15},{0,1,12,45},{0,1,20,15},{}
+};
+static void deliver(const Fix& f,Time now,NoiseTrial noise={}){
     auto e=f.epoch();RideReading r{};r.raw=book.project(f.lon*1.e-7,f.lat*1.e-7);
-    r.tick=e.ms;r.utc=e.utc;r.tod=f.utc%86400000;r.sigma=e.sigmaM;r.latE5=e.lat;r.lonE5=e.lon;
-    r.kmh=e.kmh;r.fromPhone=true;r.course={e.courseEast,e.courseNorth};
+    r.tick=e.ms;r.utc=e.utc;r.tod=f.utc%86400000;r.sigma=noise.apply(e.sigmaM);r.latE5=e.lat;r.lonE5=e.lon;
+    r.kmh=e.kmh;r.fromPhone=e.phone;r.course={e.courseEast,e.courseNorth};
     binding::receiverCentre=r.raw;binding::hasFix=true;
     binding::cardObserve(r,false,false,uint32_t(now));settle(uint32_t(now));
 }
 // Ablation uses the full badge filter with fixed search instants.
-static void select(const Trial& t,int dwellArm=-1){
+static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={}){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
@@ -139,7 +157,12 @@ static void select(const Trial& t,int dwellArm=-1){
         if(dwellArm<3)n.meets=nullptr;
         b.fusion.reset(n);
     }
-    deliver(*t.seed,t.decision);
+    if(noise.mapM){
+        auto model=j.passage.positionNoise(!t.seed->local);
+        model.mapM=noise.mapM;model.memoryS=noise.memoryS;
+        j.passage.positionNoise(!t.seed->local,model);
+    }
+    deliver(*t.seed,t.decision,noise);
 }
 // Diagnostics only. The reference never enters the router or the filter.
 // Distance to the nearest point of any resident timetable curve, including
@@ -333,8 +356,10 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     bool footprints=experiment=='F',policies=experiment=='P' || footprints,dwell=experiment=='D';
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
-    auto it=d.lower(l.begin);
-    if(it==d.phone.end() || it->delivered>=l.until)return false;
+    bool local=experiment=='L',noiseTest=local || experiment=='G';
+    const auto& inputs=local?d.local:d.phone;
+    auto it=std::lower_bound(inputs.begin(),inputs.end(),l.begin,[](auto& f,Time u){return f.utc<u;});
+    if(it==inputs.end() || it->delivered>=l.until){printf("Unseeded %u\n",leg);return false;}
     Trial t;t.seed=&*it;t.decision=it->delivered;t.train=l.train;
     std::vector<std::pair<unsigned,field::V>> stops;
     atlas.beginFrame();assert(lookup.begin(atlas.rideFiles()));
@@ -346,18 +371,24 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     end();
     // A footprint comparison uses one scheduler and one frozen estimate.
     // Running two separate filter histories can change a later deadline.
-    for(int arm=0;arm<(footprints?1:dwell?4:policies?2:3);++arm){
-        int lead=dwell || !arm?0:arm==1?90000:30000;
+    int arms=noiseTest?int(std::size(noiseTrials)):footprints?1:dwell?4:policies?2:3;
+    for(int arm=0;arm<arms;++arm){
+        int lead=noiseTest || dwell || !arm?0:arm==1?90000:30000;
         bool value=policies && (footprints || arm==1);
-        select(t,dwell?arm:-1);PolicyReplay policy;
-        Time last=t.seed->utc,due=t.decision+first,at=0;
-        unsigned requests=0,hits=0,held=0;
+        auto noise=noiseTest?noiseTrials[arm]:NoiseTrial{};
+        select(t,dwell?arm:-1,noise);PolicyReplay policy;
+        auto next=it+1;
+        auto nextLocal=[&](){return next==inputs.end()?l.until:next->delivered;};
+        Time last=t.seed->utc,due=local?nextLocal():t.decision+first,at=0;
+        unsigned requests=0,hits=local?1:0,held=0; // Include the first local reading in the input count.
         // The deadlines run through gaps in both reference streams.
         auto target=std::lower_bound(d.targets.begin(),d.targets.end(),t.decision,
             [](auto& r,Time now){return r.utc<now;});
         for(Time now=t.decision;now<l.until;){
             if(now==due){
-                if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;}
+                if(local){
+                    deliver(*next,now,noise);last=next->utc;++next;++hits;due=nextLocal();
+                }else if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;}
                 else{
                     auto action=policy.decide(value,now,last);
                     if(action==phone::Decision::Search){
@@ -377,9 +408,9 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 auto fix=d.search(at,warmup);
                 if(fix){
                     if(value)policy.before(*fix);
-                    deliver(*fix,now);last=fix->utc;++hits;
+                    deliver(*fix,now,noise);last=fix->utc;++hits;
                 }
-                policy.planner.result(phone::Locate,now,true,fix);
+                policy.planner.result(phone::Locate,now,true,fix,0,fix?phone::Acquired:phone::NoFix);
                 due=now+(value?policy.next(now):600000);at=0;
             }
             while(target!=d.targets.end() && target->utc==now){
@@ -399,7 +430,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 }
                 ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,now);
                 auto header=[&](int index){
-                    auto label=footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
+                    auto label=local?"Local":noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
                     printf("%s %u 0 %d %d %lld 0 %d %u %lld",label,leg,index,r.badge,(long long)now,
                            nearest<=500,hits,(long long)(now-last));
                 };
@@ -467,7 +498,7 @@ static int run(){
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
     char experiment=char(std::cin.peek());
-    if(experiment=='P' || experiment=='D' || experiment=='O' || experiment=='F')std::cin.get();
+    if(experiment=='P' || experiment=='D' || experiment=='O' || experiment=='F' || experiment=='G' || experiment=='L')std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -478,7 +509,7 @@ static int run(){
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
         if(experiment=='O'){offsets(i,l,d);++total;continue;}
-        if(first>0){total+=sequence(i,l,d,warmup,first,experiment);continue;}
+        if(first>0 || experiment=='L'){total+=sequence(i,l,d,warmup,first,experiment);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));

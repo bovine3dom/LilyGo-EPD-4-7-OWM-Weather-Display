@@ -13,6 +13,12 @@ struct PositionNoise {
     float recoveryM=1500;     // length scale of that hypothesis
     float speedPower=1,speedMps=2;
     float phonePower=1,lagAcceleration=.55f;
+    // The badge reports a series of correlated fixes. Include unresolved
+    // receiver-to-track error here, separately from the reported fix radius.
+    // See docs/gps-confidence.md for paired ride replays.
+    static PositionNoise onboard(){
+        PositionNoise n;n.mapM=20;n.memoryS=15;return n;
+    }
     // The Doppler error includes prediction uncertainty perpendicular
     // to the position coordinate. A broad cell has a lower peak.
     float speedLikelihood(float v,CellSpeeds::Moment cell)const{

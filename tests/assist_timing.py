@@ -62,10 +62,14 @@ def extract(args):
             windows.append((lo, hi, -1, 0, 0, name))
     if args.offsets:
         print('O', end=' ')
-    if args.policy or args.dwell or args.platforms:
+    if args.gps_noise == 'badge':
+        if args.budget or args.live or not args.reference:
+            raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
+        print('L', end=' ')
+    elif args.policy or args.dwell or args.platforms or args.gps_noise:
         if not args.budget:
             raise ValueError('Select the first opportunity with --budget')
-        print('P' if args.policy else 'F' if args.platforms else 'D', end=' ')
+        print('G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D', end=' ')
     print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
@@ -86,11 +90,15 @@ def extract(args):
             t = badge_time_ms(r)
             if inside(t) and t not in used and r.sigma_m and min(r.x_m, r.y_m) > -(1 << 31):
                 used.add(t)
-                print('B', t, r.x_m, r.y_m, r.sigma_m)
+                if args.gps_noise == 'badge':
+                    print('L', t, r.x_m, r.y_m, r.sigma_m, r.measured_dmps / 10, r.course_deg)
+                else:
+                    print('B', t, r.x_m, r.y_m, r.sigma_m)
 
 
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
-ARM_NAMES = {'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
+NOISE = ('raw', 'add10', 'add20', 'add40', 'double', 'both10', 'map20', 'map30', 'mem15', 'mem45', 'map20m15', 'device')
+ARM_NAMES = {'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
              'Dwell': ('original', 'present', 'all-calls', 'traffic'), 'Footprint': ('point', 'spread')}
 
 
@@ -219,7 +227,7 @@ def summarize(lines, replies=None, comparison=None):
             continue
         if tokens[0] == 'Scenario':
             scenario += 1
-        if tokens[0] in ('Leg', 'Skipped', 'Call', 'Absent'):
+        if tokens[0] in ('Leg', 'Skipped', 'Call', 'Absent', 'Unseeded'):
             counts[tokens[0]] += 1
         if tokens[0] == 'Cost':
             _, arm, requests, hits, held = map(int, tokens[1:])
@@ -249,8 +257,8 @@ def summarize(lines, replies=None, comparison=None):
         arms = candidates[key]
         if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
-        if labels == ARM_NAMES['Footprint'] and arms[0][:2] != arms[1][:2]:
-            raise ValueError('Different input fixes in platform comparison')
+        if labels in (ARM_NAMES['Footprint'], NOISE) and any(a[:2] != arms[0][:2] for a in arms.values()):
+            raise ValueError('Different input fixes in paired comparison')
         receiver = 'badge' if badge else 'phone'
         if near and not badge:
             station_times.add(utc)
@@ -262,6 +270,8 @@ def summarize(lines, replies=None, comparison=None):
         scope = 'partial' if any(r[2][0] for r in arms.values()) else 'complete'
         age = arms[0][0]
         band = '<300s' if age < 300000 else '300-599s' if age < 600000 else '600s+'
+        if labels == NOISE and age < 300000:
+            band = '<10s' if age < 10000 else '10-59s' if age < 60000 else '60-299s'
         phase = 'approach' if offset < 0 else 'first-minute' if offset < 60000 else 'later'
         for group in ('all', 'station' if near else 'away', band, f'leg-{leg}'):
             groups[receiver, scope, group].append(((leg, call), arms))
@@ -311,6 +321,8 @@ if __name__ == '__main__':
                       help='Run full legs, with this many seconds until the first search')
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
     design = make.add_mutually_exclusive_group()
+    design.add_argument('--gps-noise', choices=('phone', 'badge'),
+                        help='Vary phone GPS noise at fixed --budget times, or use local --reference inputs only')
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')
     design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')

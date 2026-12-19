@@ -5,7 +5,7 @@ from io import BytesIO, StringIO
 import json
 from types import SimpleNamespace
 import unittest
-from assist_timing import ARMS, compare, diagnose, observations, recorded_replies, scenarios, summarize
+from assist_timing import ARMS, ARM_NAMES, compare, diagnose, observations, recorded_replies, scenarios, summarize
 
 
 def trace(*rows):
@@ -77,6 +77,17 @@ class Timing(unittest.TestCase):
         self.assertIn('previous requests=12 positions=8 checks=0', text)
         self.assertIn('value requests=12 positions=8 checks=6', text)
         self.assertIn('phone complete station targets 2 legs 1', text)
+
+    def test_noise_pairing_locks_reference_age_and_input_count(self):
+        for kind in ('Local', 'GPS'):
+            rows = [f'{kind} 0 0 {i} 0 12345 0 1 4 8000 0 42 0.6' for i in range(len(ARM_NAMES[kind]))]
+            output = StringIO()
+            with redirect_stdout(output):
+                summarize(rows)
+            self.assertIn('phone complete <10s targets 1', output.getvalue())
+            for changed in ('4 18000', '5 8000'):
+                with self.assertRaises(ValueError):
+                    summarize(rows[:-1] + [rows[-1].replace('4 8000', changed)])
 
     def test_platform_trial_freezes_observations(self):
         rows = [f'Footprint 0 0 {i} 0 12345 0 1 1 180000 0 42 0.6' for i in range(2)]

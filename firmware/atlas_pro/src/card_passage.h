@@ -163,7 +163,7 @@ private:
         // history while the next few calls still fit in this window.
         return i+1<n && (!i || i+2<n || s.first+n==t.run.count) && calls[i].departure==t.departure;
     }
-    ridebook::PositionNoise noise{};
+    ridebook::PositionNoise handset{},onboard=ridebook::PositionNoise::onboard();
     struct Evidence {float nearest=NAN,logMass=NAN;};
     // Split a motion cell at the actual bends in the retained railway.
     // The cell is uniform in route distance, including on a curved leg.
@@ -223,6 +223,7 @@ private:
     Evidence delayed(unsigned index,const sd::ReceiverEpoch& fix,float power){
         auto& b=paths[index];auto anchor=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,fix.ms);
         if(!anchor.fix.utc && !b.trip.fromCall())return update(index,fix,power);
+        auto& noise=positionNoise(fix.phone);
         auto& h=b.trip.hint;
         auto origin=anchor.fix.utc?anchor.at:h.at+uint32_t(int64_t(h.observed)*1000-h.utcMs);
         auto at=int32_t(fix.ms-origin)<0?origin:fix.ms;
@@ -295,6 +296,7 @@ private:
         bool dated=a.fix.utc?int32_t(fix.ms-a.at)>=0 &&
             std::abs(fix.utc-a.fix.utc-int64_t((fix.ms-a.at)/1000))<=3:b.trip.fromCall();
         auto prior=dated?b.query(fix.ms):ridebook::RailQuery{};
+        auto& noise=positionNoise(fix.phone);
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
         auto average=[&](float low,float high,unsigned,int){
@@ -371,8 +373,8 @@ private:
         return result;
     }
 public:
-    const ridebook::PositionNoise& positionNoise()const{return noise;}
-    void positionNoise(ridebook::PositionNoise model){noise=model;}
+    const ridebook::PositionNoise& positionNoise(bool phone)const{return phone?handset:onboard;}
+    void positionNoise(bool phone,ridebook::PositionNoise model){(phone?handset:onboard)=model;}
     void branchNoise(BranchNoise tuning){model=tuning;}
     void clear(){
         ++version;count=0;last=0;lag.n=0;distinct=omitted=false;alignment={};
@@ -617,6 +619,7 @@ public:
         }
         measured[cursor++%History]=key;
         if(paths[0].trip.fromCall() && paths[0].trip.hint.replacesPosition(fix.utc))return;
+        auto& noise=positionNoise(fix.phone);
         float power=noise.power(gap)*(fix.phone?noise.phonePower:1.f);
         bool late=last && (fix.utc<=last || int32_t(fix.ms-lastAt)<0);
         // A newer position can refine the motion grid even if the

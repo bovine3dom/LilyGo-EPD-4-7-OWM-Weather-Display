@@ -27,7 +27,7 @@ class PhoneFusion {
             if(!q.valid())continue;
             auto speeds=b.fusion.velocities();
             if(!speeds)continue;
-            ridebook::PositionFactor factor(0,1,path.positionNoise());
+            ridebook::PositionFactor factor(0,1,path.positionNoise(true));
             auto& d=*q.density;
             bool valid=true;
             for(unsigned j=0;j<d.n;++j){

@@ -115,6 +115,14 @@ static void tuning(){
     assert(full>0 && full<weak && weak<.5f && fix(300,0)==.5f);
     assert(full<fix(3000,1) && fix(3000,1)<.5f);
     PositionNoise position;
+    auto badge=PositionNoise::onboard();
+    assert(badge.power(1)>0 && badge.power(1)<position.power(1));
+    assert(badge.power(90)>.99f && badge.power(INFINITY)==1.f);
+    // A lateral residual is weaker evidence against a route on the badge.
+    // The same residual from the phone keeps its original weight.
+    PositionFactor local(5,1,badge),phone(5,1,position);
+    assert(phone.likelihood(400)>0 && phone.likelihood(400)<local.likelihood(400));
+    assert(local.likelihood(400)<local.likelihood(0));
     float weight=position.power(2);position.memoryS*=2;
     assert(position.power(2)<weight && weight<position.power(20));
 

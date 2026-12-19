@@ -19,6 +19,7 @@ A new station trigger alone can affect only some of these times.
 
 See [Assist value and calibration](assist-value.md) for the station model, surprise calculation and full-leg comparison.
 The badge records both request values, the selected action and both cooldowns.
+See [GPS confidence](gps-confidence.md) for the separate badge and phone likelihood tests.
 
 ## Recordings and measures
 
