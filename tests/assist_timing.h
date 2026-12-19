@@ -754,11 +754,19 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     return true;
 }
 enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps };
-static constexpr DiscoveryTrial production(const char* name){
-    auto test=shared[3];test.name=name;
-    test.tracks=BranchNoise::jointTrial().conditionalTracks;
+static constexpr DiscoveryTrial production(const char* name,bool tracks=BranchNoise::jointTrial().conditionalTracks){
+    auto test=shared[3];test.name=name;test.tracks=tracks;
     return test;
 }
+// Use the same controls and timing laws for real and simulated exchanges.
+struct GapTrial {DiscoveryTrial trial;const ridebook::DarwinPrior* prior=nullptr;};
+static const GapTrial gaps[]={
+    {production("all",false)},
+    {production("tracks")},
+    {production(timing_trial::relative.name),&timing_trial::relative.model},
+    {production(timing_trial::increment.name),&timing_trial::increment.model},
+    {production(timing_trial::restriction.name),&timing_trial::restriction.model}
+};
 static int run(Campaign campaign=Campaign::Standard){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
@@ -795,14 +803,8 @@ static int run(Campaign campaign=Campaign::Standard){
         if(experiment=='A'){
             assert(first>=0 && first<600);
             if(campaign==Campaign::Gaps){
-                auto original=production("all");original.tracks=false;
-                automatic(i,l.begin,l.until,d,warmup,first,original);
-                auto tracks=production("tracks");
-                automatic(i,l.begin,l.until,d,warmup,first,tracks);
-                for(unsigned k:{6u,7u}){
-                    auto& arm=timing_trial::arms[k];tracks.name=arm.name;
-                    automatic(i,l.begin,l.until,d,warmup,first,tracks,false,&arm.model);
-                }
+                for(auto& gap:gaps)
+                    automatic(i,l.begin,l.until,d,warmup,first,gap.trial,false,gap.prior);
             }else if(campaign==Campaign::Bank){
                 automatic(i,l.begin,l.until,d,warmup,first,production("all"),true);
             }else if(campaign==Campaign::Disruption || campaign==Campaign::Pace){

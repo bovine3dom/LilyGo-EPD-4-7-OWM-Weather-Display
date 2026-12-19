@@ -109,6 +109,45 @@ public:
     }
 };
 
+// Spend part of a predicted time loss at a restriction. Integrate the
+// clock derivative (symmetric ramps and an optional stand) exactly.
+// The spatial profile keeps its speed limits and braking curve. The
+// slope bounds the extra acceleration by slope * peak speed.
+struct RunningRestriction {
+    float start=0,ramp=0,hold=0,depth=0;
+    bool fit(float normal,float lost,float peak,float acceleration,float percentile){
+        if(!(normal>0 && lost>0 && peak>0 && acceleration>0) ||
+           !std::isfinite(normal+lost+peak+acceleration))return false;
+        float scale=peak/acceleration;
+        ramp=std::min(scale,sqrtf(lost*scale));
+        depth=ramp/scale;
+        hold=std::max(0.f,lost-scale);
+        auto free=normal+lost-2*ramp-hold;
+        if(free<0)return false; // The distributed restriction fits this short leg.
+        start=std::clamp(percentile,0.f,1.f)*free;
+        return true;
+    }
+    struct Sample {float progress,rate;};
+    Sample at(float t)const{
+        auto x=t-start;
+        if(x<=0)return {t,1};
+        if(x<ramp){
+            float d=depth*(x/ramp);
+            return {t-.5f*d*x,1-d};
+        }
+        float lost=ramp*depth+hold;
+        if(x<ramp+hold)return {start+.5f*ramp,0};
+        // Subtract the hold boundary first. This keeps the first recovery
+        // sample at or below ramp even after a long, rounded stand.
+        float left=ramp-(x-(ramp+hold));
+        if(left>0){
+            float d=depth*(left/ramp);
+            return {t-lost+.5f*d*left,1-d};
+        }
+        return {t-lost,1};
+    }
+};
+
 // The pass and arrival are correlated views of a single running clock.
 // Blend their time-per-distance quantiles with the existing process law.
 // There is no extra observation and no second dwell or traffic allowance.
@@ -119,6 +158,7 @@ struct DarwinPrior {
     bool history=true;
     enum Effect {Blend,Relative,Increment} effect=Blend;
     float resolutionS=60,extrapolateS=3600;
+    float restrictionMps2=0; // Optional in-leg timing experiment.
     float rate(float base,float run,float late,float recent,float z,bool missing=false)const{
         if(!(weight>0 && run>0 && base>0) || !arrival || !arrival->ready() || !std::isfinite(late))return base;
         auto pace=[&](const DarwinTable& table,float span){

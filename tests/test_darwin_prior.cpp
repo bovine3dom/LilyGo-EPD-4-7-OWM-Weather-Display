@@ -54,6 +54,21 @@ static void parse(){
     }
 }
 static void projection(){
+    for(float delay:{.5f,30.f,150.f,300.f})for(float rank:{0.f,.1f,.6f,1.f}){
+        RunningRestriction stop;
+        assert(stop.fit(700,delay,30,.28f,rank));
+        float last=0,speed=30;
+        for(float t=0;t<=700+delay;t+=.25f){
+            auto a=stop.at(t);
+            assert(a.progress>=last-.001f && a.rate>=0 && a.rate<=1);
+            assert(fabsf(speed-30*a.rate)<=.28f*.25f+.001f);
+            last=a.progress;speed=a.rate*30;
+        }
+        assert(fabsf(last-700)<.001f && fabsf(speed-30)<.001f);
+        if(delay>=150)assert(stop.at(stop.start+stop.ramp+10).rate==0);
+    }
+    RunningRestriction shortRun;
+    assert(!shortRun.fit(5,15,40,.28f,.5f));
     auto bytes=packed();
     DarwinTable table;
     assert(table.load(bytes.data(),bytes.size(),DarwinTable::Arrival));

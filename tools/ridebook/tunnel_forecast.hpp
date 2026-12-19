@@ -141,6 +141,11 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         // motion cells and frames until the anchor or the service changes.
         auto reference=measured && i==fitted && prepared?*prepared:q.profile(i,measured?1:rate,launch?NAN:through);
         auto leg=reference;
+#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
+        RunningRestriction incident;
+        bool restricted=false;
+        float incidentLoss=0;
+#endif
         if(anchored){
             float v=restart?0:a.mps;
             if(traffic.seconds>0){
@@ -172,15 +177,41 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                     v+=std::clamp(v*(baseRate-1),-bound,bound);
                 }
             }
+#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
+            if(progress.prior && progress.prior->restrictionMps2>0 && measured && rate<baseRate){
+                // Spend the SAME Darwin delay at a restriction instead of
+                // applying it twice. Preserve the final speed into the call.
+                auto clear=leg;
+                float cruise=i==fitted && std::isfinite(target)?target:reference.goal;
+                clear.goal=std::min(LegSpeed::Top,cruise*baseRate);
+                clear=clear.remaining(distance,v,pace*baseRate,memory);
+                leg=leg.remaining(distance,v,pace*baseRate,memory);
+                float loss=leg.duration-clear.duration;
+                float peak=std::max({clear.start,clear.knot,clear.goal,clear.finish});
+                if(leg.finish==clear.finish && incident.fit(clear.duration,loss,peak,progress.prior->restrictionMps2,
+                                                          MotionLaw::percentile(progress.z))){
+                    leg=clear;restricted=true;incidentLoss=loss;
+                }
+            }else
+#endif
             leg=leg.remaining(distance,v,pace*baseRate,memory);
         }else if(launch && distance!=span)
             leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish,
                                     q.limits?q.limits->direction(dir):nullptr,dir*s);
         float dur=leg.duration;
+#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
+        dur+=incidentLoss;
+#endif
         firstLeg=false;
         if(t<used){arrival(i+1,used+dur,leg.finish);return out;}
         if(t<used+dur){
-            float dt=t-used;auto p=leg.at(dt);
+            float dt=t-used;
+#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
+            auto clock=restricted?incident.at(dt):RunningRestriction::Sample{dt,1};
+            dt=clock.progress;auto p=leg.at(dt);p.mps*=clock.rate;
+#else
+            auto p=leg.at(dt);
+#endif
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
             out.speed=p.mps;out.scheduleMps=p.mps;
             if(anchored){
