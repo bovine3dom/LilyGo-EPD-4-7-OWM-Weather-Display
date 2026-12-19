@@ -5,13 +5,19 @@ Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leav
 
 ## Collect a paired train recording
 
-1. On the phone, tap **Stop & save** if an earlier recording is open. Keep Assist running, or tap **Start Assist**.
-   Select [**Record with Assist → Continuous**](../android/rail-sidecar/README.md#record-with-assist).
-   Check that **Raw epochs** increases after a minute with the screen locked. Use a charger for a long recording.
-2. On the badge, select **Settings → Bluetooth → Sync clock**. Before boarding, select **Reset trip → Save and reset**.
+1. On the phone, use Rail Sidecar 1.18 or later. Tap **Stop & save** if an earlier recording is open.
+   In **Start Assist**, select **Share network location with the badge**. Keep Assist running if this option is already active.
+   In [**Record with Assist**](../android/rail-sidecar/README.md#record-with-assist), select **Continuous GPS**,
+   **Network location** and **Phone motion → Whole recording · 25 Hz**. Tap **Record**.
+   Select the recording options each time. The sharing option controls the live link. The recording options control the file.
+   Lock the screen for a minute. Check that **Gyro + gravity** advances by about a minute and **Raw epochs** increases.
+   A position fix can take longer. Use a charger for a long recording.
+2. On the badge, select **Settings → Bluetooth → Sync clock**. Check that **Replies** increases on the phone.
+   Before boarding, select **Reset trip → Save and reset**.
    This marks the start of the journey in the existing SD log. The next GPS fix starts the trip clock.
 3. Return to the live zoom map. Put both receivers beside the same window if possible. Leave a small gap.
    Use automatic matching for the first few minutes. If necessary, select the actual train.
+   For the [turn test](rail-turns.md#record-a-trial), leave the phone still for one section. Use it normally for another.
 4. For a direct connection, tap the map footer and select **Change trains**. This starts matching immediately.
    Keep the same trip at midnight and at borders.
 5. For a walk or ferry, tap the footer and select **Between trains**. Keep the phone recording.
@@ -20,6 +26,7 @@ Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leav
 6. Save the train number for each leg. If convenient, tap **Mark** on the phone at an actual departure,
    a tunnel entrance or exit, a change of travel mode or an unexpected stop. Note the event and mark number.
    A mark supplies an independent time when both receivers lose their positions.
+   For the [departure test](fusion-lab.md#allow-a-departure-after-a-stationary-fix), mark the first movement after a long wait.
 7. Keep the phone recording to the final destination, including a ferry after the last train.
    Tap **Stop & save** and export each phone file. Wake the badge if necessary.
    Select **Reset trip → Save and reset** to save one summary. Keep all [SD sessions](#export-after-the-ride).

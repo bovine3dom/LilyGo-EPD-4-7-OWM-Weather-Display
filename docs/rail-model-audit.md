@@ -482,8 +482,28 @@ Returning to the live map restored the receiver and the phone bond.
 
 ## Next data to collect
 
-1. Save all candidates proposed at each search, their scores, the omitted count and the two retained keys. Record the reason when a route fails to load.
-2. Log each branch's prior odds and each change from position, speed, sky count and terrain. Keep the receiver time and the phone request ID.
-3. Use the [frozen SD forecasts](offline-flight.md#score-a-frozen-european-forecast) from `c8067e3`. Compare the weighted map positions with withheld phone fixes. Group by time since fix, speed, platform distance and reception quality. Check the coverage of the two retained routes separately from the full candidate count.
-4. Reserve whole journeys for validation. Measure correct-train recall and the score on the resulting map separately. Compare the energy score, the marker error and the proportion of time that has a forecast.
+Use the [paired recording checklist](offline-flight.md#collect-a-paired-train-recording).
+Keep the recording, SD sessions, timetable edition, original firmware and settings together.
+Reserve the whole journey for validation. Run these checks before fitting new coefficients:
+
+1. Count the raw observations, phone deliveries, complete, partial and missing forecasts.
+   Count skipped [forecast snapshots](offline-flight.md#score-a-frozen-european-forecast) separately.
+   Preserve room for raw observations when the SD queue fills.
+2. Compare the [departure model](fusion-lab.md#allow-a-departure-after-a-stationary-fix) during automatic matching.
+   Compare long platform waits with actual departures. Use rider selections to check service identity after each search.
+3. Test [measured phone turns](rail-turns.md) on the same hidden GPS intervals as the field model and mirror control.
+   Separate stable and hand-held intervals. The complete motion stream stays in the exported phone file.
+4. Repeat [reception and range](rail-reception.md), [network position](phone-assist.md#network-sharing-in-version-114)
+   and [Assist timing](assist-timing.md) tests. Use independent reference epochs. Check [Darwin](darwin-progress.md) on British legs.
+5. Check [service odds](route-odds.md) and extra route windows. Measure correct-train recall separately.
+   Compare full-distribution mean energy scores and 50/80/90/95% coverage by fix age, stop and reception quality.
+   Score complete and partial forecasts separately. Report missing forecasts and skipped samples.
+
+### Recorder work
+
+* Keep the time of each forecast query under queue pressure. Count delayed writes and skipped snapshots separately.
+* Save the proposed services, scores, omitted count and retained keys at each search. Record the cause of each route load failure.
+* Log the prior odds for each branch and the changes from position, speed, sky count and terrain.
+  Keep the receiver time and the phone request ID. Compare the live weights with the [host replay](fusion-lab.md).
+
 Use the [motion tests](../tests/test_station_process.cpp), [radio tests](../tests/test_field_radio.cpp) and [graph tests](../tests/test_wide_network.cpp) for the corresponding observation laws.
