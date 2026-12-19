@@ -209,9 +209,10 @@ void flightStatus(bool arm){bool ok=arm?flight.arm():flight.resume();bool blank=
     Serial.printf("RIDELOG state=%s rows=%u capacity=%u data_offset=0x%lx\n",ok?flight.next==flight.Capacity?"full":"recording":blank?"erased-disabled":"occupied-or-ineligible",flight.next,flight.Capacity,(unsigned long)(0x650000+flight.Data));
     rideMedia.permit(ok);flightCardStatus();if(arm && ok)flightEvent(millis(),3);
     if(sdOnly && ok && arm)startRouteAudit();
-    if(sdOnly)Serial.printf("ROUTELOG enabled=%d queries=%u windows=%u changes=%u rows=%u pending=%u peak=%u lost=%u discarded=%u\n",
+    if(sdOnly)Serial.printf("ROUTELOG enabled=%d queries=%u windows=%u changes=%u rows=%u pending=%u peak=%u lost=%u discarded=%u budget=%u resident=%u\n",
         liveAudit!=nullptr,routeAudit.queries,routeAudit.loads,routeAudit.changes,routeAudit.serial,
-        routeAudit.pending,routeAudit.peak,routeAudit.lost,rideMedia.discardedAudit);
+        routeAudit.pending,routeAudit.peak,routeAudit.lost,rideMedia.discardedAudit,
+        cardRide?cardRide->passage.serviceBudget():0,cardRide?cardRide->passage.branches():0);
     if(sdOnly)Serial.printf("FORECAST queued=%u empty=%u partial=%u invalid=%u busy=%u discarded=%u pressure=%u unavailable=%u deferred=%u peak=%u\n",
         forecasts.saved,forecasts.empty,forecasts.partial,forecasts.invalid,forecasts.busy,rideMedia.discardedForecasts,
         forecasts.pressure,forecasts.unavailable,rideMedia.deferred,rideMedia.peak);

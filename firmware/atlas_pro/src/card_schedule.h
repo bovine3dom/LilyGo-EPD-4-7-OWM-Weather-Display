@@ -74,7 +74,7 @@ struct TrainPage {
     }
     // Effective count among the first six distinct proposals. Compute
     // before geometry reads. The journal keeps this plan at every budget.
-    unsigned shadowWidth(uint16_t* members=nullptr,uint8_t* sharedWith=nullptr)const{
+    unsigned requestWidth(uint16_t* members=nullptr,uint8_t* sharedWith=nullptr)const{
         static_assert(Limit<=16);
         unsigned rows[6],kept=0;float sum=0,square=0;
         for(unsigned j=0;j<n && (kept<6 || sharedWith);++j){

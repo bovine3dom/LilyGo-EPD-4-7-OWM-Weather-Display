@@ -244,6 +244,16 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
                 log.serial,log.peak,log.queries,log.loads,log.changes);
         return 0;
     }
+    if(wide){
+        for(float power:{0.f,1.f,.5f,.25f}){
+            const char* name=power==0?"all":power==1?"adaptive":power==.5f?"half":"quarter";
+            assist_timing::DiscoveryTrial trial{name,{0,0},1,ridebook::departureTrial(),
+                                              power?CardPassage::Limit:2u,false,power?power:1.f};
+            Replay replay{0};replay.discovery=&trial;
+            replay.run({name,0},rows,refs);
+        }
+        return 0;
+    }
     if(weights){
         using Gate=ridebook::RouteWeight;
         auto raw=data(weights);

@@ -87,7 +87,7 @@ public:
         flush();
         static_assert(TrainPage::Limit<16);
         uint16_t members=0;uint8_t shared[TrainPage::Limit]{};
-        unsigned width=mode==Moving && !error?page.shadowWidth(&members,shared):0;
+        unsigned width=mode==Moving && !error?page.requestWidth(&members,shared):0;
         if(!error)for(unsigned j=0;j<page.n;++j)
             append(page.trains[j].source,page.trains[j].match,2,members&(1u<<j),shared[j]);
         flush();

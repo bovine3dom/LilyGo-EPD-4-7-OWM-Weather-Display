@@ -23,6 +23,9 @@ struct BranchNoise {
     float strip=40,scale=30,decorrelation=12,coldPower=.5f;
     ridebook::AlignmentNoise alignment;
     float newSegment=.01f;
+    // A precise fix can resolve position on a shared track much more
+    // strongly than it resolves the identity of the service on that track.
+    float serviceFixPower=1;
 };
 class RouteOdds {
     float logOdds=0,initial=.5f;
@@ -246,7 +249,7 @@ private:
     // Compare the integrated clocks with one another using their full law.
     // Use the common track-distance likelihood only *between* this group
     // and cold clocks, once per observation. This cancels the group scale.
-    Weights mixedFix(const Evidence* obs,const sd::ReceiverEpoch& fix){
+    Weights mixedFix(const Evidence* obs,const sd::ReceiverEpoch& fix,const BranchNoise& model){
         Weights cell,distance,group;
         cell.fill(NAN);distance.fill(NAN);group.fill(NAN);
         bool hasCold=false;
@@ -520,6 +523,7 @@ public:
     void serviceBudget(unsigned limit,Allocate get=std::malloc){
         budget=std::clamp(limit,2u,Limit);allocate=get;
     }
+    unsigned serviceBudget()const{return budget;}
     static constexpr size_t extraBytes(){return sizeof(Extra);}
     void clear(){
         ++version;count=0;last=lastCold=0;lag.n=0;distinct=omitted=false;alignment={};
@@ -754,7 +758,7 @@ public:
         unsigned second=page.secondWindow();
         unsigned rows[Limit+1]{0,second},wanted=2;
         if(budget>2 && page.trains[0].moving){
-            uint16_t mask;unsigned n=std::min(budget,page.shadowWidth(&mask));
+            uint16_t mask;unsigned n=std::min(budget,page.requestWidth(&mask));
             for(unsigned j=second+1;j<page.n && wanted<n;++j)
                 if(mask&(1u<<j))rows[wanted++]=j;
         }
@@ -916,7 +920,9 @@ public:
         if(!late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
         bool mixed=count>2 && !bootstrap && std::any_of(obs,obs+count,[](auto& e){return !std::isfinite(e.logMass);});
-        auto logGain=mixed?mixedFix(obs,fix):Weights{};
+        auto identity=model;
+        if(distinct)identity.positionPower*=model.serviceFixPower;
+        auto logGain=mixed?mixedFix(obs,fix,identity):Weights{};
         // All comparisons use the same measured epoch and the same prior
         // on slot zero. The search already used bootstrap fixes for identity.
         for(unsigned i=1;i<peers();++i){
@@ -927,13 +933,13 @@ public:
                 if(!distinct && std::isfinite(d.nearest) && std::isfinite(e.nearest))pair.segment(elapsed,model);
                 transition=ratio(i);
                 if(std::isfinite(d.logMass) && std::isfinite(e.logMass)){
-                    pair.updateLogOdds(model.positionPower*(d.logMass-e.logMass));
-                    position=model.positionPower*(d.position-e.position);
+                    pair.updateLogOdds(identity.positionPower*(d.logMass-e.logMass));
+                    position=identity.positionPower*(d.position-e.position);
                 }else if(mixed){
                     pair.updateLogOdds(logGain[0]-logGain[i]);
                     flags|=Log::Cold;
                 }else{
-                    pair.observe(fix.utc,d.nearest,e.nearest,fix.sigmaM,model);
+                    pair.observe(fix.utc,d.nearest,e.nearest,fix.sigmaM,identity);
                     flags|=Log::Cold;position=ratio(i)-transition;
                 }
             }

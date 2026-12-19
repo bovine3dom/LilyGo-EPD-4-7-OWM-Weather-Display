@@ -15,7 +15,8 @@ void run(unsigned limit){
     }
     if(!ride){Serial.println("WIDEBENCH allocation");return;}
     auto& j=*ride;auto& path=j.passage;
-    path.serviceBudget(limit,extraClock);
+    // The test already holds a second journey when a live ride exists.
+    path.serviceBudget(limit,[](size_t bytes){return clockBlock(bytes,bool(cardRide));});
     sdTerrain.invalidate();relief.grid.cached=nullptr;
     for(unsigned warm=0;warm<2;++warm){
         Audit audit;audit.buffer=rows.get();path.audit=&audit;
@@ -47,7 +48,7 @@ void run(unsigned limit){
         auto update=micros()-t;
         for(unsigned k=0;k<path.branches();++k)sum+=path.probability(k);
         Serial.printf("WIDEBENCH limit=%u warm=%u ok=%u total=%u wanted=%u loaded=%u mass_ppm=%u load_us=%u bytes=%u mounts=%u frames=%u paths=%u mean_us=%u max_us=%u update_us=%u audit=%u lost=%u free=%u largest=%u stack=%u\n",
-            limit,warm,unsigned(found && !j.error),unsigned(j.page.total),j.page.shadowWidth(),path.branches(),
+            limit,warm,unsigned(found && !j.error),unsigned(j.page.total),j.page.requestWidth(),path.branches(),
             unsigned(sum*1000000+.5f),unsigned(load),unsigned(sdTerrain.readBytes-bytes),unsigned(sdTerrain.starts-starts),
             n,mode,n?total/n:0,worst,unsigned(update),audit.pending,audit.lost,ESP.getFreePsram(),ESP.getMaxAllocPsram(),
             unsigned(uxTaskGetStackHighWaterMark(nullptr)));

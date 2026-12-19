@@ -39,10 +39,12 @@ const ridebook::DarwinPrior* runningTrial(){
 #ifdef H752_WIDE_TRIAL
 // Leave room for a second journey on entering saved replay, the next
 // graph page and a map plane. Each extra clock owns one stable block.
-void* extraClock(size_t bytes){
-    constexpr size_t reserve=sizeof(eur::CardJourney)+sizeof(eur::Network)+field::Plane;
+void* clockBlock(size_t bytes,bool second){
+    size_t reserve=sizeof(eur::Network)+field::Plane;
+    if(!second)reserve+=sizeof(eur::CardJourney);
     return ESP.getFreePsram()>=reserve+bytes?ps_malloc(bytes):nullptr;
 }
+void* extraClock(size_t bytes){return clockBlock(bytes,replay.active());}
 #endif
 bool allocateJourney(){
     if(!cardRide){

@@ -283,7 +283,10 @@ template<auto Tracks=forecastTracks> static void score(const MapEstimate& e,cons
             across+=p*cdf(dy*u.x-dx*u.y);
             return cloud.add(x,y,p);
         });
-    if(!good){puts(" invalid");return;}
+    if(!good){
+        fprintf(stderr,"Projection invalid: paths=%u area=%u points=%u total=%g\n",law.n,e.axes.area,cloud.size(),total);
+        puts(" invalid");return;
+    }
     auto value=cloud.score(ref.xy.x,ref.xy.y,ref.sigma);assert(value.valid() && fabs(total-1)<.00011);
     auto& passage=binding::cardRide->passage;
     float waiting=0;
@@ -577,12 +580,13 @@ struct DiscoveryTrial {
     ridebook::DepartureNoise departure{};
     unsigned budget=2;
     bool serviceDiagnostics=false;
+    float serviceFixPower=1;
     void configureFan()const{
         if(binding::cardNet)binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
     }
     void apply(CardJourney& j)const{
         j.discoveryNoise(model);j.passage.serviceBudget(budget);
-        BranchNoise n;n.passagePower=power;
+        BranchNoise n;n.passagePower=power;n.serviceFixPower=serviceFixPower;
         j.passage.branchNoise(n);
     }
 };
@@ -629,7 +633,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         score(e,r,-1);
     }
 }
-static int run(bool serviceTrial=false){
+static int run(bool serviceTrial=false,bool sensitivity=false){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
@@ -651,6 +655,9 @@ static int run(bool serviceTrial=false){
                 for(unsigned n:{2u,CardPassage::Limit})
                     automatic(i,l.begin,l.until,d,warmup,first,
                               {n==2?"all":"adaptive",{0,0},1,ridebook::departureTrial(),n,true});
+                if(sensitivity)for(float power:{.5f,.25f})
+                    automatic(i,l.begin,l.until,d,warmup,first,{power==.5f?"half":"quarter",
+                              {0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,power});
             }else for(auto test:searches)automatic(i,l.begin,l.until,d,warmup,first,test);
             ++total;continue;
         }

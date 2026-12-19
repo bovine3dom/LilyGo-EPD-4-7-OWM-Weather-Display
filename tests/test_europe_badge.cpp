@@ -1992,7 +1992,7 @@ static void sharedDeparture(){
     auto& p=journey.page;auto& paths=journey.passage;
     unsigned proposed=0,ranked=0,window=0,launch=0,bootstrap=0,summaries=0;
     uint16_t expected=0,shadow=0;
-    p.shadowWidth(&expected);
+    p.requestWidth(&expected);
     for(unsigned i=0;i<audit.pending;++i){
         auto& r=buffer[i];assert(r.tod==i+1);
         if(r.kind==FlightRow::Offers){
@@ -2014,7 +2014,7 @@ static void sharedDeparture(){
             }
         }
         if(r.kind==FlightRow::Search && r.flags==(128|RouteAudit::Moving)){
-            assert(r.age==p.total && r.groups==2 && r.view==p.shadowWidth() && uint32_t(r.x)==fix.request);
+            assert(r.age==p.total && r.groups==2 && r.view==p.requestWidth() && uint32_t(r.x)==fix.request);
             ++summaries;
         }
     }
@@ -2068,7 +2068,7 @@ static void sharedDeparture(){
     atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
     auto wide=p;
     unsigned n=paths.branches();
-    assert(n>=3 && n==wide.shadowWidth() && !audit.lost);
+    assert(n>=3 && n==wide.requestWidth() && !audit.lost);
     auto& roster=buffer[audit.pending-2];
     assert(roster.kind==FlightRow::Roster && roster.listed==n-2 && roster.station==paths.generation());
     assert(buffer[audit.pending-1].groups==n);
@@ -2087,7 +2087,7 @@ static void sharedDeparture(){
     // The series of likelihoods must remain reversible across refresh.
     auto fewer=wide;
     fewer.n=fewer.secondWindow()+1;
-    assert(fewer.shadowWidth()==2);
+    assert(fewer.requestWidth()==2);
     float boosted=paths.probability(n-1);
     rev=paths.revision();reads=mounts;
     assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,fewer,false));
@@ -2784,8 +2784,10 @@ int main(int argc,char** argv){
     if(argc==7 && !strcmp(argv[5],"--discovery"))return recorded_replay::run(argv[6],false,false,true);
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
+    if(argc==7 && !strcmp(argv[5],"--clock-power"))return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,true);
     if(argc==7)return range_replay::compare(argv[5],argv[6]);
     if(argc==6 && !strcmp(argv[5],"--live-bank"))return assist_timing::run(true);
+    if(argc==6 && !strcmp(argv[5],"--clock-power"))return assist_timing::run(true,true);
     if(argc==6 && !strcmp(argv[5],"--assist-timing"))return assist_timing::run();
     if(argc==6 && !strcmp(argv[5],"--blackouts"))return blackout_replay::run();
     if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();

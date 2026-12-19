@@ -155,7 +155,7 @@ static int run(int step,bool pair=false,bool capacity=false){
             std::vector<Conditional> results(refs.size()*Width);
             auto& reads=cost[bank.n];++reads.origins;reads.search+=atlas.readBytes-start;
             if(capacity)printf("Open %u %lld %u %llu %u",leg,(long long)cut,bank.n,
-                                (unsigned long long)(atlas.readBytes-start),page.shadowWidth());
+                                (unsigned long long)(atlas.readBytes-start),page.requestWidth());
             for(unsigned i=0;bank.n>=(pair?2u:3u) && i<bank.n;++i){
                 auto before=atlas.readBytes;
                 path.clear();atlas.beginFrame();path.prepare(atlas.rideFiles(),lookup,*bank.trains[i],true);end();
