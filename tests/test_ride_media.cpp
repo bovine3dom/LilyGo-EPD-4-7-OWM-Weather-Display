@@ -49,12 +49,15 @@ void media(){
 }
 void forecasts(){
     Rig a;
-    auto build=[&](FlightRow* r){
-        for(unsigned i=0;i<49;++i){
+    auto buildRows=[](FlightRow* r,unsigned n){
+        for(unsigned i=0;i<n;++i){
             r[i]={};r[i].boot=55;r[i].kind=i?FlightRow::Points:FlightRow::Forecast;
         }
-        return 49u;
+        return n;
     };
+    auto build=[&](FlightRow* r){return buildRows(r,49);};
+    constexpr unsigned Wide=2+512/4;
+    auto wide=[&](FlightRow* r){return buildRows(r,Wide);};
     using Log=badge::card::RouteAudit;
     std::vector<FlightRow> spool(Log::Slots);
     Log journal;journal.buffer=spool.data();journal.boot=55;
@@ -65,8 +68,9 @@ void forecasts(){
     assert(journal.lost==1 && journal.pending==Log::Slots && !stress.log.pending);
     assert(stress.write());stress.flush();
     journal.drain(stress.log);
-    assert(stress.log.pending==stress.log.FlushRows && stress.log.forecast(49,build));
+    assert(stress.log.pending==stress.log.FlushRows && stress.log.forecast(Wide,wide));
     for(unsigned j=0;j<RawFlight::RoundRoom;++j)assert(stress.write(10));
+    assert(stress.log.pending==stress.log.FlushRows+Wide+RawFlight::RoundRoom && !stress.log.localOnly);
     stress.flush();
     emit(); // The first loss leaves a detectable sequence gap across the ring wrap.
     while(journal.pending){journal.drain(stress.log);stress.flush();}
@@ -103,14 +107,14 @@ void forecasts(){
     trip.flush();
     assert(oldMisses && !trip.log.lost && !trip.log.localOnly && trip.log.synced==1+86400+1920*49);
     printf("8 h at three rows/s plus all 1920 maximum forecasts: %u writes, peak %u.\n",trip.card.calls,trip.log.peak);
-    // Add a one-Hz likelihood and a 90-row search burst at each two-minute
-    // boundary. Force it to coincide with a forecast and a busy card bus.
+    // Six competing trains: five comparisons every second and all 512
+    // forecast points. Add a 90-row search burst on each busy boundary.
     Rig field;assert(field.write());field.flush();field.flash.next=Flash::Capacity;
     unsigned start=journal.serial;
     for(unsigned s=1;s<=8*3600;++s){
         for(int j=0;j<3;++j)assert(field.write());
-        if(s%15==0)assert(field.log.forecast(49,build));
-        emit();
+        if(s%15==0)assert(field.log.forecast(Wide,wide));
+        for(unsigned j=1;j<6;++j)emit();
         bool safe=s%120!=0;
         if(!safe)for(int j=0;j<90;++j)emit();
         else journal.drain(field.log);
@@ -118,7 +122,7 @@ void forecasts(){
     }
     do{journal.drain(field.log);field.flush();}while(journal.pending);
     assert(journal.lost==1 && !field.log.discardedAudit && !field.log.lost && !field.log.localOnly);
-    assert(field.log.synced==trip.log.synced+journal.serial-start);
+    assert(field.log.synced==1+86400+1920*Wide+journal.serial-start);
     printf("8 h with %u audit rows, %u total writes, peak %u.\n",journal.serial-start,field.card.calls,field.log.peak);
     assert(a.log.forecast(49,build));assert(a.write());assert(a.log.forecast(49,build));
     a.card.ok=false;a.flush();
