@@ -200,7 +200,8 @@ struct Replay {
     }
 };
 static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr,
-               const char* traceFile=nullptr,bool wide=false,bool interrupt=false,bool pace=false){
+               const char* traceFile=nullptr,bool wide=false,
+               assist_timing::Campaign campaign=assist_timing::Campaign::Standard){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -244,8 +245,9 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
                 log.serial,log.peak,log.queries,log.loads,log.changes);
         return 0;
     }
-    if(interrupt){
-        for(auto& trial:pace?assist_timing::shared:assist_timing::interruptions){
+    using assist_timing::Campaign;
+    if(campaign==Campaign::Disruption || campaign==Campaign::Pace){
+        for(auto& trial:campaign==Campaign::Pace?assist_timing::shared:assist_timing::interruptions){
             Replay replay{0};replay.discovery=&trial;
             replay.run({trial.name,0},rows,refs);
         }

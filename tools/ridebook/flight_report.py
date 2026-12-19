@@ -294,12 +294,18 @@ def assist_summary(decisions):
         # Type 29 values are rounded to tenths of a metre. Ties in the
         # recording can include small, strictly positive decisions.
         def lower_value(r):
+            if r.flags & 16:  # value of the reserved window includes the future gain
+                return False
             chosen = (0, r.y_m, r.x_m)[action]
             return chosen < max(0, r.x_m if not r.measured_chain_or_unused_m else 0,
                                 r.y_m if not r.prior_chain_m else 0)
 
         out[name] = dict(n=len(rows), endurance=sum(bool(r.flags & 8) for r in rows),
                          views=dict(Counter(r.view for r in rows)), lower_value=sum(map(lower_value, rows)),
+                         reviews=sum(bool(r.flags & 32) for r in rows),
+                         reservations_s=dict(Counter(r.course_deg for r in rows if r.flags & 48 == 48)),
+                         departure_offers_s=dict(Counter(r.quality for r in rows if r.flags & 32 and r.quality > 0)),
+                         exit_offers_s=dict(Counter(r.signals for r in rows if r.flags & 32 and r.signals > 0)),
                          gps_blocked=sum(r.measured_chain_or_unused_m > 0 for r in rows),
                          check_blocked=sum(r.prior_chain_m > 0 for r in rows),
                          positive_gps_blocked=sum(r.x_m > 0 and r.measured_chain_or_unused_m > 0 for r in rows),

@@ -9,7 +9,7 @@ namespace ridebook {
 // shorter event, conditional on that regime and on time to brake.
 struct Disruption {
     float base=0,memoryS=1200,occupation=.5f,buildS=90,clearance=0;
-    float posterior=0;
+    float posterior=0,anchored=0;
     uint32_t at=0;
     float predict(uint32_t now)const{
         if(!base || !at || memoryS<=0)return base;

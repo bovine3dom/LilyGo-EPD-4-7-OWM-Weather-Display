@@ -316,7 +316,7 @@ class RailFusion {
                 m.traffic.slow*=onLine;m.traffic.held*=onLine;
                 m.traffic.lifetime*=noise.clearanceScale;
                 if(noise.disruption.clearance)
-                    m.traffic.lifetime*=1+noise.disruption.clearance*noise.disruption.predict(a.at);
+                    m.traffic.lifetime*=1+noise.disruption.clearance*noise.disruption.anchored;
             }
             running(m,q,a,ride.running,noise.memory);
             m.cruise=std::min(std::isfinite(m.target)?m.target:m.reference.goal,q.ceiling(a.fix.chain));

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -9,7 +9,7 @@ import unittest
 import zlib
 
 from blackouts import BASE, Case, candidates, checked, compare, fit, losses, measurements, report, trial_results, winner
-from fusion_lab import ROW, paired, rest_scores, targets, vector_counts
+from fusion_lab import ROW, checked_requests, paired, rest_scores, targets, vector_counts
 
 
 def row(kind, utc, flags=0, ms=0):
@@ -34,6 +34,18 @@ class Recorded(unittest.TestCase):
         self.assertEqual((counts['exposed'], counts['repeat']), (4, 1))
         with self.assertRaises(ValueError):
             list(targets(rows[0]+bytes(80), fixes, [], Counter()))
+
+    def test_search_clock(self):
+        rows = ['Start 0 1 1000', 'Start 0 1 616000', 'Cost 0 1 2 0 1 1']
+        costs = defaultdict(Counter)
+        self.assertEqual(list(checked_requests(rows, costs)), rows)
+        self.assertEqual(costs[1], {'searches': 2, 'fixes': 0, 'checks': 1, 'holds': 1})
+        with self.assertRaisesRegex(ValueError, 'cooldown'):
+            list(checked_requests([rows[0], 'Start 0 1 615999'], costs))
+        with self.assertRaisesRegex(ValueError, 'counts'):
+            list(checked_requests(rows[1:], costs))
+        with self.assertRaisesRegex(ValueError, 'counts'):
+            list(checked_requests(rows[:1], costs))
 
     def test_pairwise_comparisons_survive_missing_arm(self):
         data = ['Recorded all 2 3000 1000 0 42 .6', 'Recorded no-badge 2 3000 -1 missing',

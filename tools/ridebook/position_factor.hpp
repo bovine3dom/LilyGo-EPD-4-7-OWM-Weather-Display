@@ -146,7 +146,12 @@ struct AlignmentOdds {
 // regime, paths retain their lateral geometry but draw progress from
 // the common predictive distribution, e.g. trains following a queue.
 struct SharedPace {
-    float fraction=0,seconds=600;
+    float fraction=0,seconds=600,lateS=0,minimum=.1f;
+    float reliance(float lag)const{
+        if(!lateS)return 1;
+        float d=std::max(0.f,lag);
+        return minimum+(1-minimum)*d*d/(lateS*lateS+d*d);
+    }
     float probability(float gap)const{
         return gap>0 && seconds>0?fraction*-expm1f(-gap/seconds):0;
     }

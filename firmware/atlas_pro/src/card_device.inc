@@ -51,6 +51,9 @@ bool allocateJourney(){
         auto p=ps_malloc(sizeof(eur::CardJourney));if(!p)return false;
         cardRide.reset(new(p) eur::CardJourney);
         if(sdOnly && !replay.active())cardRide->passage.audit=liveAudit;
+#ifdef H752_JOINT_TRIAL
+        if(sdOnly)cardRide->passage.branchNoise(eur::BranchNoise::jointTrial());
+#endif
 #if defined(ARDUINO_ARCH_ESP32) && defined(H752_DUAL_CLOCKS)
         if(sdOnly)cardRide->passage.dispatch=eur::ClockWorker::dispatch;
 #endif

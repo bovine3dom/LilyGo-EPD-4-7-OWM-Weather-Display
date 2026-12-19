@@ -3,9 +3,10 @@
 namespace assist {
 using namespace badge::phone;
 static Requests planner;
+static SearchWindow window=SearchWindow::field();
 static PhoneHistory history;
 static bool newSample=false;
-void tripReset(uint32_t now){history.resetTrip(now);ecoPolicy.shock=0;}
+void tripReset(uint32_t now){history.resetTrip(now);ecoPolicy.shock=0;window.pending=false;}
 void receive(const Reply&,uint32_t,bool historical=false);
 // PSRAM survives controller teardown and light sleep. New orbits can
 // complete raw epochs from an earlier request on the same leg.
@@ -371,16 +372,18 @@ void receive(const Reply& r,uint32_t now,bool historical){
 }
 // Store the values *before* opening the link. Retain every request and
 // sample the wait decisions once a minute, below raw evidence priority.
-void decisionLog(uint32_t now,uint32_t age,const Decision& d,bool retry){
+void decisionLog(uint32_t now,uint32_t age,const Decision& d,bool retry,SearchWindow::Offer offer){
     static uint32_t last=0;
-    if(d.action==Decision::Wait && last && now-last<60000)return;
+    if(d.action==Decision::Wait && !offer.reviewed && last && now-last<60000)return;
     if(!rideMedia.room(1,badge::RawFlight::Reserve))return;
     last=now;
     Serial.printf("PHONE plan view=%u action=%u age_ms=%u gps=%.2f check=%.2f waits_ms=%u,%u\n",
                   unsigned(view),unsigned(d.action),age,d.gps,d.cheap,d.gpsWait,d.cheapWait);
     auto r=flightBase(now,badge::FlightRow::AssistDecision);
     if(gpsClock.known)r.utc=uint32_t(time(nullptr));
-    r.flags=unsigned(d.action)|(retry?4:0)|(ecoActive?8:0);
+    r.flags=unsigned(d.action)|(retry?4:0)|(ecoActive?8:0)|(offer.wait?16:0)|(offer.reviewed?32:0);
+    if(offer.wait)r.course=(offer.wait+999)/1000;
+    if(offer.reviewed){r.quality=offer.departure;r.signal=offer.exit;}
     r.age=age;r.chain=d.gpsWait;r.prior=d.cheapWait;
     r.x=lroundf(d.gps*10);r.y=lroundf(d.cheap*10);
     r.speed=lroundf(d.surprise*1000);r.planned=lroundf(d.call*1000);r.predicted=lroundf(d.opening*1000);
@@ -461,7 +464,11 @@ void tick(uint32_t now){
     auto estimate=positionAt(now);
     auto scene=ecoScene(now,estimate);
     auto d=planner.decide(now,loss,scene,prediction(estimate),ecoPolicy.surpriseLevel(now),retry);
-    decisionLog(now,loss,d,retry);
+    SearchWindow::Offer offer;
+#ifdef H752_JOINT_TRIAL
+    offer=window.plan(d,planner,cardRide?&cardRide->passage:nullptr,estimate,now,loss,retry);
+#endif
+    decisionLog(now,loss,d,retry,offer);
     if(d.action==Decision::Search)launch(Locate,true);
     else if(d.action==Decision::Check)launch(CheckCache,true);
 }

@@ -47,6 +47,17 @@ class FlightReport(unittest.TestCase):
         self.assertEqual(out['gps']['positive_check_blocked'], 1)
         self.assertEqual([out[k]['lower_value'] for k in ('wait', 'check', 'gps')], [0, 0, 1])
 
+    def test_reserved_search_has_one_review(self):
+        data = (row(29, 1000, flags=16|32, course_deg=90, quality=30, signals=60, x_m=200,
+                    measured_chain_or_unused_m=0, prior_chain_m=2000) +
+                row(29, 61000, flags=16, course_deg=30, x_m=200,
+                    measured_chain_or_unused_m=0, prior_chain_m=2000))
+        out = report(data)['assist']['wait']
+        self.assertEqual((out['reviews'], out['lower_value']), (1, 0))
+        self.assertEqual(out['reservations_s'], {90: 1})
+        self.assertEqual(out['departure_offers_s'], {30: 1})
+        self.assertEqual(out['exit_offers_s'], {60: 1})
+
     def test_acquisition_is_independent_of_position_delivery(self):
         data = (row(29, 100, view=7, x_m=-80, y_m=-10) +
                 row(19, 201, flags=2|8|16|32, quality=4) +  # low charge with a cached position

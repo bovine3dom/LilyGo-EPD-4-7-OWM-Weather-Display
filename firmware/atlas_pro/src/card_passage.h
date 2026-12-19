@@ -29,6 +29,12 @@ struct BranchNoise {
     float serviceFixPower=1;
     ridebook::Disruption disruption{};
     ridebook::SharedPace pace{};
+    static constexpr BranchNoise jointTrial(){
+        BranchNoise n;
+        n.disruption={.08f,1200,.5f,90,1};
+        n.pace={.4f};
+        return n;
+    }
 };
 class RouteOdds {
     float logOdds=0,initial=.5f;
@@ -248,7 +254,7 @@ private:
         return i+1<n && (!i || i+2<n || s.first+n==t.run.count) && calls[i].departure==t.departure;
     }
     ridebook::PositionNoise handset{},onboard=ridebook::PositionNoise::onboard();
-    struct Evidence {float nearest=NAN,logMass=NAN,position=NAN;};
+    struct Evidence {float nearest=NAN,logMass=NAN,position=NAN,lag=NAN;};
     // Factor the same GPS marginal into track and timing terms. If
     // timings share a cause, average their conditional likelihoods under
     // the track-conditioned prior. The mixture preserves total evidence
@@ -256,6 +262,11 @@ private:
     void shareTiming(Evidence* obs,const ridebook::PositionFactor& factor,float p)const{
         Weights geometry,full,position;
         geometry.fill(NAN);full.fill(NAN);position.fill(NAN);
+        if(model.pace.lateS){
+            auto w=weights();float stress=0;
+            for(unsigned i=0;i<count;++i)stress+=w[i]*model.pace.reliance(obs[i].lag);
+            p*=stress;
+        }
         for(unsigned i=0;i<count;++i){
             auto& e=obs[i];
             if(!std::isfinite(e.logMass) || !std::isfinite(e.nearest))continue;
@@ -477,6 +488,7 @@ private:
             // Temper the residual, without changing the prior on reacquisition.
             float fallback=lost*powf(factor.likelihood(nearest*nearest),power-1);
             result.logMass=logf(factor.marginal+fallback);
+            result.lag=prior.estimate.measuredLag;
             if(model.disruption.base && fix.kmh>=0 && std::isfinite(fix.kmh)){
                 auto state=b.fusion.tuning().disruption;
                 state.condition(fix.ms,factor.disrupted,factor.marginal,fallback);
@@ -526,7 +538,15 @@ private:
         serviceAnchor(b.anchor,previous,r,b.plan(),r.loc);
         // Even when a fix cannot supply a new centre, its likelihood
         // belongs on the previous cells. One epoch gets one update.
-        if(b.anchor.at==fix.ms && b.anchor.fix.utc==fix.utc)b.trip.traffic=b.pending;
+        if(b.anchor.at==fix.ms && b.anchor.fix.utc==fix.utc){
+            b.trip.traffic=b.pending;
+            // Keep the hold clock fixed on retained cells. Only a new
+            // spatial anchor can start another clearance trajectory.
+            if(model.disruption.clearance){
+                auto state=b.fusion.tuning().disruption;
+                state.anchored=state.predict(fix.ms);b.fusion.disruption(state);
+            }
+        }
         else if(scored && b.anchor.fix.utc==previous.fix.utc)factor.apply(b.trip,previous.fix.utc,fix.ms);
         // Re-grid a resolved moving fix. Fuse along the same local track;
         // for reacquisition use the observation instead of averaging two
@@ -549,6 +569,7 @@ public:
     const ridebook::PositionNoise& positionNoise(bool phone)const{return phone?handset:onboard;}
     void positionNoise(bool phone,ridebook::PositionNoise model){(phone?handset:onboard)=model;}
     void branchNoise(BranchNoise tuning){model=tuning;}
+    const BranchNoise& branchNoise()const{return model;}
     // Bind immutable tables before the first service selection.
     void progressPrior(const ridebook::DarwinPrior* value){runningPrior=value;}
     void serviceBudget(unsigned limit,Allocate get=std::malloc){

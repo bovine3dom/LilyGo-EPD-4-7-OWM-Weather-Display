@@ -57,17 +57,32 @@ struct SearchWindow {
         float cost=(d.risk+delayM)*seconds/periodS+d.surprise*400;
         return portal*immediate*(a.bore-b.bore)+event(b)-event(a)-cost;
     }
-    struct Offer {uint32_t wait=0;float saving=0;};
+    // Only separation can move a live request. Compare the other two
+    // prices on the same samples and record their preferred delays.
+    static SearchWindow field(){
+        SearchWindow w;w.releaseM=0;w.portal=0;return w;
+    }
+    struct Offer {
+        uint32_t wait=0;float saving=0;
+        bool reviewed=false;
+        uint8_t departure=0,exit=0;
+    };
     Offer best(const card::CardPassage& path,const MapEstimate& e,const Decision& d,
                uint32_t now,float sigma)const{
         Opportunity a;
         if(!a.project(path,e,now,leadMs,sigma))return {};
-        Offer best;
+        Offer best;best.reviewed=true;
+        SearchWindow station,exit;
+        station.splitM=station.portal=0;exit.splitM=exit.releaseM=0;
+        float phaseGain=0,skyGain=0;
         for(unsigned seconds:{30u,60u,90u,120u}){
             Opportunity b;
             if(!b.project(path,e,now,leadMs+seconds*1000,sigma))continue;
             float v=gain(a,b,d,seconds);
-            if(v>best.saving)best={seconds*1000,v};
+            if(v>best.saving){best.wait=seconds*1000;best.saving=v;}
+            float phase=station.gain(a,b,d,seconds),sky=exit.gain(a,b,d,seconds);
+            if(phase>phaseGain){best.departure=seconds;phaseGain=phase;}
+            if(sky>skyGain){best.exit=seconds;skyGain=sky;}
         }
         return best;
     }

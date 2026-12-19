@@ -1981,11 +1981,11 @@ static void boardingWithoutFix(){
 // and weights while allocating the route windows to different services.
 #include "test_search_window.h"
 #include <thread>
+static void bothClocks(ClockBatch& b){
+    std::thread worker([&]{b.run();});
+    b.run();worker.join();
+}
 static void dualClocks(CardPassage& path,uint32_t now){
-    auto both=[](ClockBatch& b){
-        std::thread worker([&]{b.run();});
-        b.run();worker.join();
-    };
     auto ages={0u,31000u,137500u,420000u,1200000u};
     auto revision=path.revision();
     for(auto age:ages){
@@ -1995,7 +1995,7 @@ static void dualClocks(CardPassage& path,uint32_t now){
         assert(path.position(first,a,now+age,nullptr,false));
         // Evict the same-tick cache so the second pass does real work.
         assert(path.position(spare,b,now+age+1,nullptr,false));
-        path.dispatch=both;
+        path.dispatch=bothClocks;
         assert(path.position(second,b,now+age,nullptr,false));
         assert(a.n==b.n && a.total==b.total && a.partial==b.partial);
         assert(first.pose.p.x==second.pose.p.x && first.pose.p.y==second.pose.p.y);
@@ -2816,15 +2816,18 @@ int main(int argc,char** argv){
     if(argc==7 && !strcmp(argv[5],"--discovery"))return recorded_replay::run(argv[6],false,false,true);
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
-    if(argc==7 && !strcmp(argv[5],"--shared-pace"))return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,true,true,true);
-    if(argc==6 && !strcmp(argv[5],"--shared-pace"))return assist_timing::run(true,false,true,false,true);
-    if(argc==7 && !strcmp(argv[5],"--disruption"))return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,true,true);
-    if(argc==6 && !strcmp(argv[5],"--assist-plan"))return assist_timing::run(true,false,false,true);
-    if(argc==6 && !strcmp(argv[5],"--disruption"))return assist_timing::run(true,false,true);
+    using assist_timing::Campaign;
+    if(argc>=6 && (!strcmp(argv[5],"--shared-pace") || !strcmp(argv[5],"--disruption"))){
+        auto mode=!strcmp(argv[5],"--shared-pace")?Campaign::Pace:Campaign::Disruption;
+        if(argc==6)return assist_timing::run(mode);
+        if(argc==7)return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,false,mode);
+    }
+    if(argc==6 && !strcmp(argv[5],"--assist-plan"))return assist_timing::run(Campaign::Plan);
+    if(argc==6 && !strcmp(argv[5],"--assist-field"))return assist_timing::run(Campaign::Field);
     if(argc==7 && !strcmp(argv[5],"--clock-power"))return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,true);
     if(argc==7)return range_replay::compare(argv[5],argv[6]);
-    if(argc==6 && !strcmp(argv[5],"--live-bank"))return assist_timing::run(true);
-    if(argc==6 && !strcmp(argv[5],"--clock-power"))return assist_timing::run(true,true);
+    if(argc==6 && !strcmp(argv[5],"--live-bank"))return assist_timing::run(Campaign::Wide);
+    if(argc==6 && !strcmp(argv[5],"--clock-power"))return assist_timing::run(Campaign::Power);
     if(argc==6 && !strcmp(argv[5],"--assist-timing"))return assist_timing::run();
     if(argc==6 && !strcmp(argv[5],"--blackouts"))return blackout_replay::run();
     if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();

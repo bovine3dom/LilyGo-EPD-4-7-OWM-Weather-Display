@@ -15,6 +15,9 @@ void run(unsigned limit){
     }
     if(!ride){Serial.println("WIDEBENCH allocation");return;}
     auto& j=*ride;auto& path=j.passage;
+#ifdef H752_JOINT_TRIAL
+    path.branchNoise(eur::BranchNoise::jointTrial());
+#endif
     // The test already holds a second journey when a live ride exists.
     path.serviceBudget(limit,[](size_t bytes){return clockBlock(bytes,bool(cardRide));});
     sdTerrain.invalidate();relief.grid.cached=nullptr;
@@ -62,17 +65,26 @@ void run(unsigned limit){
         auto& serial=stats[0];auto& parallel=stats[1];
         // The last pass used the worker on the cold search.
         bool dual=path.dispatch!=nullptr;
+        // Time a single scheduling decision separately from the map.
+        badge::MapEstimate pose;
+        unsigned preview=0;
+        if(path.position(pose,*law,fix.ms+4500,nullptr,false)){
+            badge::phone::Decision d;d.gps=100;d.risk=100;
+            t=micros();
+            auto offer=badge::phone::SearchWindow::field().best(path,pose,d,fix.ms+4500,20);
+            if(offer.reviewed)preview=micros()-t;
+        }
         fix.ms+=8000;fix.utc+=8;fix.lat-=164;fix.lon-=70;
         t=micros();path.observe(fix);j.refreshWinner();
         auto update=micros()-t;
         for(unsigned k=0;k<path.branches();++k)sum+=path.probability(k);
-        Serial.printf("WIDEBENCH limit=%u warm=%u ok=%u total=%u wanted=%u loaded=%u mass_ppm=%u load_us=%u bytes=%u mounts=%u frames=%u paths=%u mean_us=%u max_us=%u update_us=%u audit=%u lost=%u free=%u largest=%u stack=%u seq_us=%u seq_max=%u dual_update=%u equal=%u worker=%u heap=%u\n",
+        Serial.printf("WIDEBENCH limit=%u warm=%u ok=%u total=%u wanted=%u loaded=%u mass_ppm=%u load_us=%u bytes=%u mounts=%u frames=%u paths=%u mean_us=%u max_us=%u update_us=%u audit=%u lost=%u free=%u largest=%u stack=%u seq_us=%u seq_max=%u dual_update=%u equal=%u worker=%u heap=%u plan_us=%u\n",
             limit,warm,unsigned(found && !j.error),unsigned(j.page.total),j.page.requestWidth(),path.branches(),
             unsigned(sum*1000000+.5f),unsigned(load),unsigned(sdTerrain.readBytes-bytes),unsigned(sdTerrain.starts-starts),
             parallel.n,mode,parallel.n?parallel.total/parallel.n:0,parallel.worst,unsigned(update),
             audit.pending,audit.lost,ESP.getFreePsram(),ESP.getMaxAllocPsram(),unsigned(uxTaskGetStackHighWaterMark(nullptr)),
             serial.n?serial.total/serial.n:0,serial.worst,unsigned(dual),
-            unsigned(serial.n==16 && parallel.n==16 && serial.hash==parallel.hash),eur::ClockWorker::headroom(),ESP.getFreeHeap());
+            unsigned(serial.n==16 && parallel.n==16 && serial.hash==parallel.hash),eur::ClockWorker::headroom(),ESP.getFreeHeap(),preview);
         path.audit=nullptr;
         if(!sdTerrain.timetableId())break;
         delay(1);

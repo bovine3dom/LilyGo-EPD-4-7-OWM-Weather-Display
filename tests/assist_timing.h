@@ -157,11 +157,13 @@ static void deliver(const Fix& f,Time now,NoiseTrial noise={}){
     binding::cardObserve(r,false,false,uint32_t(now));settle(uint32_t(now));
 }
 // Ablation uses the full badge filter with fixed search instants.
-static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={},int vectorArm=-1,const ridebook::DarwinPrior* prior=nullptr){
+static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={},int vectorArm=-1,
+                   const ridebook::DarwinPrior* prior=nullptr,const BranchNoise* model=nullptr){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
     j.passage.progressPrior(prior);
+    if(model)j.passage.branchNoise(*model);
     history::Input in{};in.kind=history::Input::Rider;in.flags=1;in.when=t.decision;in.utc=t.decision/1000;
     auto& h=t.train.match.at;auto& c=in.choice;c.table=t.train.source;c.day=h.key.day;c.run=h.key.run;
     c.sequence=h.seq;c.edition=ridebook::record_crc((const uint8_t*)atlas.timetableId(),64);
@@ -596,23 +598,28 @@ struct DiscoveryTrial {
     void configureFan()const{
         if(binding::cardNet)binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
     }
+    BranchNoise tuning()const{
+        BranchNoise n;n.passagePower=power;n.serviceFixPower=serviceFixPower;
+        n.disruption=disruption;n.pace=pace;return n;
+    }
     void apply(CardJourney& j)const{
         j.discoveryNoise(model);j.passage.serviceBudget(budget);
-        BranchNoise n;n.passagePower=power;n.serviceFixPower=serviceFixPower;
-        n.disruption=disruption;n.pace=pace;j.passage.branchNoise(n);
+        if(std::getenv("LILY_TEST_DUAL"))j.passage.dispatch=bothClocks;
+        j.passage.branchNoise(tuning());
     }
 };
 static constexpr DiscoveryTrial interruptions[]={
     {"all",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true},
     {"instant",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{.08f,0}},
     {"persistent",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{.08f}},
-    {"clearance",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{.08f,1200,.5f,90,1}}
+    {"clearance",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,BranchNoise::jointTrial().disruption}
 };
 static constexpr DiscoveryTrial shared[]={
     interruptions[0],
-    {"light",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{},{.1f}},
+    {"late",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,interruptions[3].disruption,{.4f,600,600}},
     {"shared",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{},{.4f}},
-    {"queue",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,interruptions[3].disruption,{.4f}}
+    {"queue",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,
+     BranchNoise::jointTrial().disruption,BranchNoise::jointTrial().pace}
 };
 static constexpr DiscoveryTrial searches[]={
     {"all",{0,0}},{"pace",{.9f,0}},{"platform",{0,8}},{"combined",{.9f,8}},
@@ -674,7 +681,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
 }
 // No labels reach an automatic run. Only the rider arm receives a train
 // and a common seed. Advance the request clock even across reference gaps.
-static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int offset,bool pinned){
+static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int offset,bool pinned,bool field){
     Trial seed;
     if(pinned){
         auto it=d.lower(leg.begin);
@@ -683,19 +690,25 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     Time from=pinned?seed.decision:leg.begin;
     const char* labels[]={"all","window","splits","stations","portals"};
+    const char* live[]={"all","queue","junction","late","delayed"};
     for(unsigned arm=0;arm<std::size(labels);++arm){
         binding::receiverCentre={};
-        if(pinned)select(seed);
+        auto& control=field && arm?shared[arm<=2?3:1]:interruptions[0];
+        auto model=control.tuning();
+        if(pinned)select(seed,-1,{},-1,nullptr,&model);
         else{
             binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
             binding::awayFromGraph=binding::awayFromTable=false;
             assert(binding::allocateJourney());binding::cardRide->bind(atlas.timetableId());
         }
-        auto& control=interruptions[0];control.apply(*binding::cardRide);
-        PolicyReplay p;p.plan=arm!=0;
-        if(arm==2 || arm==3)p.window.portal=0;
-        if(arm==2 || arm==4)p.window.releaseM=0;
-        if(arm==3 || arm==4)p.window.splitM=0;
+        control.apply(*binding::cardRide);
+        PolicyReplay p;p.plan=field?(arm==2 || arm==4):arm!=0;
+        if(field)p.window=phone::SearchWindow::field();
+        else{
+            if(arm==2 || arm==3)p.window.portal=0;
+            if(arm==2 || arm==4)p.window.releaseM=0;
+            if(arm==3 || arm==4)p.window.splitM=0;
+        }
         Time last=pinned?seed.seed->utc:0,next=from+1000*offset,start=0;
         unsigned requests=0,hits=0;
         auto it=std::lower_bound(d.targets.begin(),d.targets.end(),from,[](auto& r,Time at){return r.utc<at;});
@@ -723,7 +736,7 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
                 auto& r=*it++;if(r.badge)continue;
                 MapEstimate e;ridebook::PositionDensity law;
                 snapshot(e,law,uint32_t(now));
-                printf("Recorded %s %u %lld %lld",labels[arm],index,
+                printf("Recorded %s %u %lld %lld",field?live[arm]:labels[arm],index,
                        (long long)now,last?(long long)(now-last):-1LL);
                 score(e,r,-1);
             }
@@ -733,7 +746,8 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     return true;
 }
-static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=false,bool plan=false,bool pace=false){
+enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field };
+static int run(Campaign campaign=Campaign::Standard){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
@@ -747,25 +761,26 @@ static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=fal
     Data d;d.read();unsigned total=0;
     for(unsigned i=0;i<legs.size();++i){
         auto& l=legs[i];
-        if(plan){
+        if(campaign==Campaign::Plan || campaign==Campaign::Field){
             assert(first>=0 && first<600);
             if(experiment!='A'){
                 atlas.beginFrame();bool found=l.identify(d);end();
                 if(!found){printf("Absent %u\n",i);continue;}
             }
-            total+=windows(i,l,d,warmup,first,experiment!='A');continue;
+            total+=windows(i,l,d,warmup,first,experiment!='A',campaign==Campaign::Field);continue;
         }
         if(experiment=='A'){
             assert(first>=0 && first<600);
-            if(interrupt){
-                for(auto test:pace?shared:interruptions)automatic(i,l.begin,l.until,d,warmup,first,test);
-            }else if(serviceTrial){
+            if(campaign==Campaign::Disruption || campaign==Campaign::Pace){
+                for(auto test:campaign==Campaign::Pace?shared:interruptions)
+                    automatic(i,l.begin,l.until,d,warmup,first,test);
+            }else if(campaign!=Campaign::Standard){
                 // Match the live departure clock. Both arms see the same
                 // request times and the same sequence of delivered fixes.
                 for(unsigned n:{2u,CardPassage::Limit})
                     automatic(i,l.begin,l.until,d,warmup,first,
                               {n==2?"all":"adaptive",{0,0},1,ridebook::departureTrial(),n,true});
-                if(sensitivity)for(float power:{.5f,.25f})
+                if(campaign==Campaign::Power)for(float power:{.5f,.25f})
                     automatic(i,l.begin,l.until,d,warmup,first,{power==.5f?"half":"quarter",
                               {0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,power});
             }else for(auto test:searches)automatic(i,l.begin,l.until,d,warmup,first,test);

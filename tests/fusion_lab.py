@@ -150,7 +150,7 @@ def paired(lines):
         _, name, leg, utc, age, status, *rest = fields
         if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'empirical', 'tree', 'adaptive', 'half', 'quarter',
                                 'instant', 'persistent', 'clearance', 'window', 'splits', 'stations', 'portals',
-                                'light', 'shared', 'queue',
+                                'light', 'shared', 'queue', 'late', 'junction', 'delayed',
                                 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
                                 'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
             raise ValueError('Unknown comparison')
@@ -194,20 +194,46 @@ def paired(lines):
     return groups, counts
 
 
+def checked_requests(lines, costs):
+    """Check each scheduler history before pooling independent starts."""
+    starts, seen = defaultdict(list), set()
+    for line in lines:
+        fields = line.split()
+        if fields[:1] == ['Start']:
+            _, leg, arm, stamp = fields
+            history = starts[leg, arm]
+            if history and int(stamp) - history[-1] < 615000:
+                raise ValueError('Search overlaps the previous window or cooldown')
+            history.append(int(stamp))
+        elif fields[:1] == ['Cost'] and len(fields) == 7:
+            _, leg, arm, *values = fields
+            requests, fixes, checks, offers = map(int, values)
+            if ((leg, arm) in seen or len(starts.pop((leg, arm), ())) != requests
+                    or fixes > requests or min(requests, fixes, checks, offers) < 0):
+                raise ValueError('Invalid request counts')
+            seen.add((leg, arm))
+            costs[int(arm)].update(searches=requests, fixes=fixes, checks=checks, holds=offers)
+        yield line
+    if starts:
+        raise ValueError('Missing request counts')
+
+
 def report(args):
     def lines(paths):
         for path in paths:
             # Candidate labels use the badge's single-byte character set.
             with path.open(encoding='latin-1') as stream:
                 yield from stream
-    groups, missing = defaultdict(list), Counter()
+    groups, missing, costs = defaultdict(list), Counter(), defaultdict(Counter)
     runs = [[path] for path in args.outputs] if args.pool else [args.outputs]
     for run in runs:
-        part, counts = paired(lines(run))
+        part, counts = paired(checked_requests(lines(run), costs))
         missing.update(counts)
         for key, values in part.items():
             groups[key].extend(values)
     print('Missing', dict(missing))
+    for arm, counts in sorted(costs.items()):
+        print('Requests', arm, dict(counts))
     print('arm scope group n | full energy_m coverage% 50/80/90/95 | comparison')
     for (arm, scope, key), rows in sorted(groups.items()):
         print(arm, scope, key, len(rows), *(tuple(round(x, 2) for x in metrics(v)) for v in zip(*rows)))

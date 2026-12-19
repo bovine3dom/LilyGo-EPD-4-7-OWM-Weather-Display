@@ -54,7 +54,7 @@
 #include "phone_screen.h"
 #include "phone_radio.h"
 #include "phone_fusion.h"
-#include "assist_map.h"
+#include "assist_window.h"
 #include "phone_cache.h"
 #include "trial_store.h"
 #include "trial_radios.h"
