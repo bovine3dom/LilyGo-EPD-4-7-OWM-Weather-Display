@@ -7,7 +7,7 @@
 namespace range_replay {
 using ridebook::pixel::RangePanel;
 struct Epoch {
-    int64_t utc;
+    int64_t utc,received;
     RangePanel pair,all;
 };
 // Freeze the available orbits at receipt. A later broadcast must never improve
@@ -17,10 +17,12 @@ static std::vector<Epoch> decode(const char* path){
     phone::SignalStream stream;
     constexpr phone::Request request{phone::Locate,0xabcd1234,false,true};
     std::vector<Epoch> epochs;
+    uint32_t latency=0;
     while(in.peek()!=EOF){
         phone::SignalFrame f{};uint8_t header[5];
         assert(in.read(reinterpret_cast<char*>(header),5));
         f.at=phone::u32(header);unsigned n=header[4];
+        if(n==255){latency=f.at;continue;}
         if(!n){
             // The archive stores a full page. Use the same checksum, week,
             // validity and publication rules as ForecastInbox.
@@ -40,7 +42,7 @@ static std::vector<Epoch> decode(const char* path){
         assert(phone::SignalFrame::valid(request,f.bytes,n));
         if(stream.take(f)!=phone::SignalStream::Codes)continue;
         auto e=stream.epoch;
-        Epoch sample{e.utcMs,{},{}};
+        Epoch sample{e.utcMs,e.utcMs+latency,{},{}};latency=0;
         if(!sample.all.prepare(e,stream.nav))continue;
         // Force just the strongest two usable satellites in the paired arm.
         unsigned original=e.n;
@@ -124,15 +126,23 @@ static int graph(const char* wire){
     atlas.beginFrame();assert(atlas.open(dem));end();
     static Network net;
     net.departureNoise(ridebook::departureTrial());
-    Summary scores[2][Count]{},quiet[2][Count]{},silent[2]{};
-    unsigned seeds=0,bursts=0,missing[2]{},failed=0;
+    enum {CodeOnly=Count,LongMemory,Arms};
+    struct Group {
+        Summary scores[2][Arms]{},quiet[2][Arms]{},silent[2]{};
+        unsigned seeds=0,bursts=0,missing[2]{},failed=0;
+    } byAge[3];
+    constexpr unsigned ages[]={150,300,600};
     int64_t t;int lat,lon;float kmh,radius,degrees;Target target;bool noFix;
     while(std::cin>>t>>lat>>lon>>kmh>>radius>>degrees>>target.utc>>target.xy.x>>target.xy.y>>target.sigma>>noFix){
-        ++seeds;assert(target.utc>=t+150000 && target.utc<t+180000);
+        auto age=target.utc-t;
+        unsigned bin=age<300000?0:age<600000?1:2;
+        assert(age>=1000*ages[bin] && age<1000*(ages[bin]+30));
+        auto& group=byAge[bin];++group.seeds;
         auto first=std::lower_bound(epochs.begin(),epochs.end(),t+120000,[](const Epoch& e,int64_t u){return e.utc<u;});
-        auto last=first;
-        while(last!=epochs.end() && last->utc<t+135000)++last;
-        bool burst=first!=last;bursts+=burst;
+        std::vector<const Epoch*> available;
+        for(auto it=first;it!=epochs.end() && it->utc<t+135000;++it)
+            if(it->received<=target.utc)available.push_back(&*it);
+        bool burst=!available.empty();group.bursts+=burst;
         net.reset();
         float a=degrees*.017453293f,v=kmh/3.6f;
         net.observe({1,RailChart::point(lon,lat),{sinf(a)*v,cosf(a)*v},
@@ -148,40 +158,50 @@ static int graph(const char* wire){
             if(!loaded)break;
             field::Pose probe;ready=net.predict(ms*.001f,probe);
         }
-        Score results[Count];bool ok=ready && project(results[Baseline]);
-        if(!ok){++missing[burst];continue;}
-        if(!burst){silent[results[Baseline].partial].add(results[Baseline]);continue;}
-        for(int arm=Pair;arm<Count && ok;++arm){
+        Score results[Arms];bool ok=ready && project(results[Baseline]);
+        if(!ok){++group.missing[burst];continue;}
+        if(!burst){group.silent[results[Baseline].partial].add(results[Baseline]);continue;}
+        for(int arm=Pair;arm<Arms && ok;++arm){
             // The identical seed, track graph and motion prior survive the reset.
             net.rangeVersion(arm);
             phone::PhoneFusion link;
-            auto stop=arm==Burst?last:first+1;
-            for(auto it=first;it!=stop;++it){
+            int64_t previous=0;
+            for(auto it:available){
                 link.panel=arm==Pair?it->pair:it->all;
-                float gap=it==first?-1.f:(it->utc-(it-1)->utc)*.001f;
-                if(!link.graph(net,uint32_t(1000+it->utc-t),gap)){++failed;ok=false;break;}
+                if(arm==CodeOnly)link.panel.noise.ratePower=0;
+                if(arm==LongMemory)link.panel.noise.seconds=30;
+                float gap=previous?(it->utc-previous)*.001f:-1.f;
+                if(!link.graph(net,uint32_t(1000+it->utc-t),gap)){++group.failed;ok=false;break;}
+                if(arm==Pair || arm==All)break;
+                previous=it->utc;
             }
             if(ok)ok=project(results[arm]);
         }
-        if(!ok){++missing[1];continue;}
+        if(!ok){++group.missing[1];continue;}
         bool partial=false;for(auto& r:results)partial|=r.partial;
-        for(int arm=0;arm<Count;++arm){
-            scores[partial][arm].add(results[arm]);
-            if(noFix)quiet[partial][arm].add(results[arm]);
+        for(int arm=0;arm<Arms;++arm){
+            group.scores[partial][arm].add(results[arm]);
+            if(noFix)group.quiet[partial][arm].add(results[arm]);
         }
     }
-    printf("Age 150–180 s: %u seeds, %u bursts, missing with burst %u (failed update %u), without burst %u\n",
-           seeds,bursts,missing[1],failed,missing[0]);
-    for(int i=0;i<2;++i){
-        puts(i?"Partial in at least one arm:":"Complete:");
-        silent[i].report("No usable burst in any arm");
-        for(auto s:{scores[i],quiet[i]}){
-            if(s==quiet[i])puts("Subset with no phone position during the burst:");
-            s[Baseline].report("No codes");s[Pair].report("Two satellites once");
-            s[All].report("All satellites once");s[Burst].report("All satellites for 15 s");
+    unsigned scored=0;
+    for(unsigned bin=0;bin<3;++bin){
+        auto& g=byAge[bin];
+        printf("Age %u–%u s: %u seeds, %u bursts, missing with burst %u (failed update %u), without burst %u\n",
+               ages[bin],ages[bin]+30,g.seeds,g.bursts,g.missing[1],g.failed,g.missing[0]);
+        for(int i=0;i<2;++i){
+            puts(i?"Partial in at least one arm:":"Complete:");
+            g.silent[i].report("No usable burst in any arm");
+            scored+=g.scores[i][Baseline].n;
+            for(auto s:{g.scores[i],g.quiet[i]}){
+                if(s==g.quiet[i])puts("Subset with no phone position during the burst:");
+                s[Baseline].report("No codes");s[Pair].report("Two satellites once");
+                s[All].report("All satellites once");s[Burst].report("All satellites for 15 s");
+                s[CodeOnly].report("Burst without rate");s[LongMemory].report("Burst with 30 s memory");
+            }
         }
     }
-    return !std::cin.eof() || !(scores[0][Baseline].n+scores[1][Baseline].n);
+    return !std::cin.eof() || !scored;
 }
 static int compare(const char* label,const char* wire){
     auto epochs=decode(wire);

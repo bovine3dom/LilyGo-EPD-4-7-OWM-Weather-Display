@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from range_replay import experiment, forecast, trials
+from range_replay import experiment, forecast, latency, trials
 from test_phone_gnss import block, slot
 from utc_windows import instant
 
@@ -35,6 +35,13 @@ class RangeReplay(unittest.TestCase):
         rows = list(trials(seeds, targets, [120000, 165000]))
         self.assertEqual(rows, [b'0 150000 2 0\n', b'30000 209999 3 1\n'])
         self.assertEqual(len(list(trials({0: (1,), 5: (2,)}, {150010: (8,)}, []))), 1)
+
+    def test_callback_and_horizon(self):
+        self.assertEqual(latency(dict(bootNs=6000001), dict(elapsedNs=4000000)), 3)
+        rows = list(trials({0: (0,)}, {150000: (2,), 300000: (3,), 329999: (4,)}, [], 300))
+        self.assertEqual(rows, [b'0 300000 3 1\n'])
+        with self.assertRaises(ValueError):
+            list(trials({}, {}, [], 130))
 
     def test_independent_receiver(self):
         start, end = '2026-12-13T10:00:00Z', '2026-12-13T10:04:00Z'

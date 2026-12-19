@@ -107,7 +107,7 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
         if ranges:
             from range_replay import experiment
             wire = tmp / 'signals.bin'
-            payload = experiment(Path(path), start, end, wire, rides)
+            payload = experiment(Path(path), start, end, wire, rides, graph=label == '--graph-ranges')
             command.append(wire)
         else:
             payload = b''.join(phone_samples(path, start, end))

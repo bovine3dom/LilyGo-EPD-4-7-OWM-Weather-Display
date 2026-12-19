@@ -13,14 +13,17 @@ from phone_lnav import code_epoch, unpack
 from utc_windows import instant
 
 
-def trials(seeds, targets, phone_times):
-    """The first reference 150–180 s after a seed follows the entire raw window."""
+def trials(seeds, targets, phone_times, age=150):
+    """Withhold one reference per trial in a 30 s interval after the burst."""
+    if age < 135:
+        raise ValueError('The reference must follow the raw window')
     times = sorted(targets)
     fixes = sorted(phone_times)
     used = set()
     for t in sorted(seeds):
-        i = bisect_left(times, t + 150000)
-        if i < len(times) and times[i] < t + 180000 and times[i] not in used:
+        start = t + age * 1000
+        i = bisect_left(times, start)
+        if i < len(times) and times[i] < start + 30000 and times[i] not in used:
             u = times[i]
             used.add(u)
             j = bisect_left(fixes, t + 120000)
@@ -37,7 +40,12 @@ def forecast(r):
                        r['issuedUtc'], r['forecastUtc'], r['records']) + data
 
 
-def experiment(path, start, end, wire, rides):
+def latency(row, clock):
+    """Elapsed time to callback, rounded up to the next ms."""
+    return max(0, (row['bootNs'] - clock['elapsedNs'] + 999999) // 1000000)
+
+
+def experiment(path, start, end, wire, rides, graph=False):
     lo, hi = instant(start), instant(end)
     if lo >= hi:
         raise ValueError('The end time must follow the start time')
@@ -52,11 +60,12 @@ def experiment(path, start, end, wire, rides):
                 phone_times.add(t)
                 if radius is None or not isfinite(radius) or radius <= 0:
                     continue
-                if not rides and radius <= 25:
+                if not rides and (graph or radius <= 25):
                     targets[t] = (*project(r['lon'], r['lat']), radius / 1.5096)
                 speed, angle = r.get('speedMps'), r.get('bearingDeg')
                 if (t // 30000 not in bins and speed is not None and isfinite(speed)
-                        and angle is not None and 0 <= angle <= 360):
+                        and angle is not None and 0 <= angle <= 360
+                        and (not graph or latency(r, r) <= 120000)):
                     bins.add(t // 30000)
                     seeds[t] = (t, round(r['lat']*1e5), round(r['lon']*1e5),
                                 round(speed*100)*.036, radius, round(angle/2)*2)
@@ -72,6 +81,12 @@ def experiment(path, start, end, wire, rides):
                 if utc is None or not lo <= utc < hi or len(rows) < 2 or utc in seen:
                     continue
                 seen.add(utc)
+                if graph:
+                    # Private host framing. Keep the receiver timestamp in
+                    # the original packets and add the callback latency.
+                    clock = r['clock']
+                    lag = latency(r, clock) if 'elapsedNs' in clock else max(0, r['wallMs'] - utc)
+                    ticks.append(struct.pack('<IB', min(0xffffffff, lag), 255))
                 inputs.append(f'epoch {len(rows)} {utc}')
                 for m in rows:
                     inputs.append('code {sv} {txNs} {offsetNs} {txSigmaNs} {cn0} {rateMps} {rateSigmaMps}'.format(**m))
@@ -99,4 +114,5 @@ def experiment(path, start, end, wire, rides):
     if pos != len(raw):
         raise ValueError('Unexpected packet count from Sidecar encoder')
     print('Reference:', 'badge' if rides else 'phone', flush=True)
-    return b''.join(trials(seeds, targets, phone_times))
+    ages = (150, 300, 600) if graph else (150,)
+    return b''.join(row for age in ages for row in trials(seeds, targets, phone_times, age))
