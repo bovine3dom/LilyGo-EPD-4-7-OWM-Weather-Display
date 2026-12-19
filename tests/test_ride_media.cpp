@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/ride_media.h"
+#include "../firmware/atlas_pro/src/route_audit.h"
 #include "../firmware/atlas_pro/src/card_power.h"
 #include "../firmware/atlas_pro/src/ride_volume.h"
 #include <array>
@@ -54,6 +55,25 @@ void forecasts(){
         }
         return 49u;
     };
+    using Log=badge::card::RouteAudit;
+    std::vector<FlightRow> spool(Log::Slots);
+    Log journal;journal.buffer=spool.data();journal.boot=55;
+    auto emit=[&](){journal.evidence(Log::BadgeFix,{},2,{});};
+    for(unsigned i=0;i<Log::Slots+1;++i)emit();
+    Rig stress;
+    journal.drain(stress.log);
+    assert(journal.lost==1 && journal.pending==Log::Slots && !stress.log.pending);
+    assert(stress.write());stress.flush();
+    journal.drain(stress.log);
+    assert(stress.log.pending==stress.log.FlushRows && stress.log.forecast(49,build));
+    for(unsigned j=0;j<RawFlight::RoundRoom;++j)assert(stress.write(10));
+    stress.flush();
+    emit(); // The first loss leaves a detectable sequence gap across the ring wrap.
+    while(journal.pending){journal.drain(stress.log);stress.flush();}
+    assert(stress.card.data.back().tod==Log::Slots+2 && !stress.log.lost);
+    auto mirror=stress.flash.next;
+    emit();journal.drain(stress.log);stress.card.ok=false;stress.flush();
+    assert(stress.log.discardedAudit==1 && !stress.log.pending && stress.flash.next==mirror);
     assert(!a.log.forecast(49,build)); // wait for first verified card batch
     assert(a.write());a.flush();assert(a.log.detailed());
     auto first=a.flash.next;
@@ -83,6 +103,23 @@ void forecasts(){
     trip.flush();
     assert(oldMisses && !trip.log.lost && !trip.log.localOnly && trip.log.synced==1+86400+1920*49);
     printf("8 h at three rows/s plus all 1920 maximum forecasts: %u writes, peak %u.\n",trip.card.calls,trip.log.peak);
+    // Add a one-Hz likelihood and a 90-row search burst at each two-minute
+    // boundary. Force it to coincide with a forecast and a busy card bus.
+    Rig field;assert(field.write());field.flush();field.flash.next=Flash::Capacity;
+    unsigned start=journal.serial;
+    for(unsigned s=1;s<=8*3600;++s){
+        for(int j=0;j<3;++j)assert(field.write());
+        if(s%15==0)assert(field.log.forecast(49,build));
+        emit();
+        bool safe=s%120!=0;
+        if(!safe)for(int j=0;j<90;++j)emit();
+        else journal.drain(field.log);
+        field.log.tick(field.t+s*1000,safe);
+    }
+    do{journal.drain(field.log);field.flush();}while(journal.pending);
+    assert(journal.lost==1 && !field.log.discardedAudit && !field.log.lost && !field.log.localOnly);
+    assert(field.log.synced==trip.log.synced+journal.serial-start);
+    printf("8 h with %u audit rows, %u total writes, peak %u.\n",journal.serial-start,field.card.calls,field.log.peak);
     assert(a.log.forecast(49,build));assert(a.write());assert(a.log.forecast(49,build));
     a.card.ok=false;a.flush();
     assert(a.log.discardedForecasts==2 && !a.log.pending && !a.log.lost);

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A late Android position can update the rail law, but cannot create
 // platform time in the past. This is the delivery path for both sources.
-void phoneObservation(const badge::NavFix& f,uint32_t measured,uint32_t now,bool historical){
+void phoneObservation(const badge::NavFix& f,uint32_t measured,uint32_t now,bool historical,uint32_t request=0){
     const bool newest=!hasFix || int32_t(measured-lastFix)>0;
     const bool forward=newest && !historical;
-    if(forward)observeFix(f,measured,true);
+    if(forward)observeFix(f,measured,true,request);
     else{
         auto reading=badge::rideReading(f,measured,book.project(f.lon,f.lat),{},regions.active());
-        reading.fromPhone=true;
+        reading.fromPhone=true;reading.request=request;
         if(f.hasCourse){
             float angle=f.course*(PI/180);reading.course={sinf(angle),cosf(angle)};
         }

@@ -36,7 +36,7 @@ class MovingSearch {
             (!sd::ranksBefore(b.match,a.match) && a.source<b.source);
     }
     static int32_t score(float weight){return int32_t(lroundf(-600*logf(std::max(1e-12f,weight))));}
-    void offer(unsigned source,sd::Hit h,float radius,float quality,float support){
+    void offer(unsigned source,sd::Hit h,float radius,float quality,float support,RouteAudit* log){
         // Mix a new service with a continuation of the same dated run.
         // On the continuation, replace the timetable prior by the
         // predicted change in delay. Apply the current location only once.
@@ -60,8 +60,11 @@ class MovingSearch {
         // Keep the best distinct keys across every table. The worst
         // retained rank can only improve, so a dropped key can enter
         // again if another curve gives it a better likelihood.
+        ++overflowOffers;
         auto worst=std::max_element(list,list+n,before);
-        if(before(c,*worst))*worst=c;
+        bool replace=before(c,*worst);
+        if(log){auto& dropped=replace?*worst:c;log->dropped(dropped.source,dropped.match);}
+        if(replace)*worst=c;
     }
     using Prior=ridebook::SchedulePrior;
     // StationCard validates a service span below 14 days. Include the
@@ -82,7 +85,7 @@ class MovingSearch {
         }
     }
     bool visits(unsigned source,RideLookup& lookup,sd::StationCard& card,const Arc& arc,
-                float fraction,float quality,const sd::ReceiverEpoch& fix){
+                float fraction,float quality,const sd::ReceiverEpoch& fix,RouteAudit* log){
         // Read a departure list once, even when two service dates overlap.
         // Entries are sorted by departure. The oldest date has the latest clock.
         for(unsigned j=0;j<arc.n;++j){
@@ -102,14 +105,14 @@ class MovingSearch {
                 bool yes;if(!card.scheduled(lookup,day,e.mask,yes))return false;
                 if(yes){
                     float pace=discovery.speed(arc.length*.01f,span,fraction,t-int(e.departure),fix.kmh/3.6f,fix.sigmaM);
-                    offer(source,{{e.run,d},delta,e.seq,card.basis(d)},radius,quality*pace,support);
+                    offer(source,{{e.run,d},delta,e.seq,card.basis(d)},radius,quality*pace,support,log);
                 }
             }
         }
         return true;
     }
     bool scan(RideFiles f,unsigned source,RideLookup& lookup,field::V motion,
-              const sd::ReceiverEpoch& fix,float concentration){
+              const sd::ReceiverEpoch& fix,float concentration,RouteAudit* log){
         auto& ref=f.refs->motion[source];if(!ref.bytes)return true;
         constexpr unsigned widths[]={8,20,8,16};
         auto p=data.open(f,source,ref,"MVI1","MVP1",widths);
@@ -155,7 +158,7 @@ class MovingSearch {
                 }
                 u=v;left=right;
             }
-            if(best>0 && !visits(source,lookup,*card,a,fraction,best,fix))return false;
+            if(best>0 && !visits(source,lookup,*card,a,fraction,best,fix,log))return false;
         }
         return true;
     }
@@ -184,6 +187,13 @@ class MovingSearch {
     }
 public:
     ridebook::DiscoveryNoise discovery;
+    // Counts offers at capacity, including repeat visits to an evicted
+    // key. Only the surviving distinct keys become search proposals.
+    unsigned overflowOffers=0;
+    bool scanned=false;
+    void proposals(RouteAudit& log)const{
+        for(unsigned i=0;i<n;++i)log.offer(list[i].source,list[i].match);
+    }
     float boardingOdds(const sd::ReceiverEpoch& a,const sd::ReceiverEpoch& b)const{
         if(!a.utc || a.utc<=previous || a.utc>=b.utc)return 0;
         return discovery.platform(b.utc-a.utc,a.kmh/3.6f,a.sigmaM);
@@ -207,7 +217,9 @@ public:
         return metres>=std::max(120.f,4*(a.sigmaM+b.sigmaM)) && metres<=dt*125+100;
     }
     bool find(RideLookup& lookup,RideFiles f,const sd::ReceiverEpoch& b,
-              const sd::ReceiverEpoch* prior,field::TrackNoise noise={},const sd::ReceiverEpoch* start=nullptr){
+              const sd::ReceiverEpoch* prior,field::TrackNoise noise={},const sd::ReceiverEpoch* start=nullptr,
+              RouteAudit* log=nullptr){
+        scanned=false;overflowOffers=0;
         n=0;if(!f.refs || !(prior?usable(*prior,b):directed(b)))return false;
         // A displacement and a reported bearing from the same interval
         // share errors. Use one direction, with the graph's speed response.
@@ -224,14 +236,18 @@ public:
         unsigned budget=AtlasCache::PayloadBlocks;
         for(unsigned k=0;k<RideRefs::Tables;++k)if(f.refs->motion[k].bytes){
             data.limit=budget;
-            if(!scan(f,k,lookup,motion,b,concentration)){n=0;return false;}
+            if(!scan(f,k,lookup,motion,b,concentration,log)){
+                if(log)proposals(*log);
+                n=0;return false;
+            }
             budget-=data.reads;
         }
         if(n && start){
             float odds=boardingOdds(*start,b);
             if(odds>0)boarding(lookup,*start,odds);
         }
-        std::sort(list,list+n,before);
+        std::sort(list,list+n,before);scanned=true;
+        if(log)proposals(*log);
         return n>0;
     }
     bool page(RideLookup& lookup,unsigned skip,TrainPage& result,bool fresh=false){

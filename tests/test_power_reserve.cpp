@@ -2,6 +2,7 @@
 // The real shutdown and reserve binding, a fake H752 bus and memory-backed recording media.
 #include "../firmware/atlas_pro/src/battery_reserve.h"
 #include "../firmware/atlas_pro/src/ride_media.h"
+#include "../firmware/atlas_pro/src/route_audit.h"
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -57,7 +58,11 @@ struct Card {
     }
 } card;
 RideMedia<Flash,Card> rideMedia(flash,card);FlightRow rows[FlightRow::BatchRows];
-void flightCardTick(uint32_t now,bool safe,bool force){rideMedia.tick(now,safe,force);}
+badge::card::RouteAudit routeAudit;
+void flightCardTick(uint32_t now,bool safe,bool force){
+    if(safe)routeAudit.drain(rideMedia);
+    rideMedia.tick(now,safe,force);
+}
 void flightCardStatus(){}
 void flushJourney(){flightCardTick(ticks,true,true);}
 bool archiveWithoutFix(uint32_t now){assert(now==ticks);return true;}
@@ -114,6 +119,14 @@ void shutdown(const char* fixture){
     reset(false);charge(4);rideEpochs.queued=true;cable=AfterCut;
     assert(poll() && switches==1 && history==1 && !card.calls && flash.free==1000);
     reset();charge(5);cable=AfterCut;assert(poll() && !history && card.rows.size()==1 && switches==1);
+    reset();charge(5);cable=AfterCut;rideEpochs.queued=true;
+    static FlightRow spool[routeAudit.Slots];
+    routeAudit.buffer=spool;routeAudit.boot=7;
+    FlightRow first;first.boot=7;first.kind=3;
+    assert(rideMedia.add(first));flightCardTick(ticks,true,true);
+    routeAudit.evidence(routeAudit.Launch,{},2,{});
+    assert(poll() && switches==1 && !routeAudit.pending && card.rows.size()==5);
+    assert(card.rows[1].audit() && card.rows[2].kind==22 && card.rows.back().kind==23);
     reset();charge(63);powerOff();assert(!painted);selectView(View::Power);powerOff();assert(!painted);
     offDrawn=OffPage::Battery;cable=AfterCut;powerOff();assert(painted==1 && switches==1 && !card.calls);
 }

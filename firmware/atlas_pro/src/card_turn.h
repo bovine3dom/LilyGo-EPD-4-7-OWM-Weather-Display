@@ -60,7 +60,7 @@ public:
             result=Applied;
         }
         if(result==Applied){
-            path.signalGain(gain[0],gain[1]);
+            path.signalGain(gain[0],gain[1],RouteAudit::Turn,{s.end});
             last=s.end;started=true;
         }
         if(reordered)path.replayReception();

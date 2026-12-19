@@ -14,6 +14,7 @@ struct ReceiverEpoch {
     // Unit course over ground from the receiver. A zero vector means unknown.
     float courseEast=0,courseNorth=0;
     float networkM=NAN; // local rail residual for this measurement, before extrapolation
+    uint32_t request=0; // Original Assist request, including deferred measurements.
     int64_t stamp()const{return utc*1000+fraction;}
 };
 class StationRide {

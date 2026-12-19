@@ -35,7 +35,7 @@ public:
     unsigned sites=0,found=0,contrasts=0;
     template<class Clock,class Cancel>
     bool condition(CardPassage& path,const ridebook::RailRadio& rf,const FlashSkyline& scan,
-                   uint32_t at,RideFiles files,Clock clock,Cancel cancel){
+                   uint32_t at,RideFiles files,Clock clock,Cancel cancel,uint32_t request=0){
         sites=found=contrasts=0;
         bool needed[72]{},use[2]{};
         if(!path.ready() || !scan.rays(needed) || rf.line()!=0 || !rf.available(at))return false;
@@ -64,7 +64,7 @@ public:
             auto& view=panels[i];
             std::copy_n(votes+n,view.count,view.vote);n+=view.count;
         }
-        return path.conditionViews(rf,at,clock(),panels,use);
+        return path.conditionViews(rf,at,clock(),panels,use,request);
     }
     // A recent receiver fix supplies a control, separate from inference.
     bool controls(FlashSkyline& scan,RideFiles files,field::V xy,CardPassage* path,float chain){

@@ -32,7 +32,7 @@ public:
     // The survey reserve stays available even one row before the normal
     // write threshold, with a full 192-point distribution in flight.
     static constexpr unsigned ForecastRoom=Slots-FlushRows-RawFlight::RoundRoom;
-    unsigned deferred=0,peak=0;
+    unsigned deferred=0,peak=0,discardedAudit=0;
     static constexpr uint32_t MirroredMs=120000,BufferedMs=60000;
     unsigned pending=0,synced=0,localOnly=0,errors=0,lost=0,discardedForecasts=0;uint32_t boot=0;
     RideMedia(Flash& f,Card& c):flash(f),card(c){}
@@ -55,6 +55,13 @@ public:
     bool extraRoom(unsigned n=1)const{
         return good && onCard() && n<=Slots-pending && Slots-pending-n>=RawFlight::RoundRoom;
     }
+    // Diagnostics drain only below the ordinary write threshold. Keep
+    // both the forecast and receiver reserves available through row 192.
+    bool diagnostic(FlightRow r){
+        if(!detailed() || r.boot!=boot || !r.audit())return false;
+        r.crc=ridebook::record_crc((const uint8_t*)&r,offsetof(FlightRow,crc));
+        copy[pending]=false;buf[pending++]=r;unmirrored=true;return true;
+    }
     template<class Build> bool forecast(unsigned limit,Build build){
         if(!extraRoom() || limit>Slots-pending)return false;
         unsigned n=build(buf+pending);
@@ -75,6 +82,7 @@ public:
             // The flash reserve belongs to observations and recovery records.
             if(buf[i].derived()){
                 discardedForecasts+=buf[i].kind==FlightRow::Forecast;
+                discardedAudit+=buf[i].audit();
                 continue;
             }
             if(copy[i] || toFlash(buf[i]))++localOnly;

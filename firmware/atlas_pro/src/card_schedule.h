@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_edition.h"
+#include "route_audit.h"
 #include "elevation.h"
 #include "../../../tools/ridebook/run_plan.hpp"
 #include "../../../tools/ridebook/route_weight.hpp"
@@ -70,6 +71,20 @@ struct TrainPage {
                  Gate::feature(a.match.at.delta),Gate::feature(b.match.score-a.match.score),Gate::feature(gap),
                  Gate::feature(total),Gate::feature(a.next.utc-a.departure),
                  Gate::feature(a.next.utc+a.match.at.delta-fix.utc)}};
+    }
+    // Shadow budget only: effective count among the first six distinct
+    // proposals. It never requests geometry or changes the live weights.
+    unsigned shadowWidth()const{
+        unsigned rows[6],kept=0;float sum=0,square=0;
+        for(unsigned j=0;j<n && kept<6;++j){
+            bool shared=false;
+            for(unsigned k=0;k<kept;++k)shared|=sharedWindow(trains[rows[k]],trains[j]);
+            if(shared)continue;
+            rows[kept++]=j;
+            float w=expf((float(trains[0].match.score)-trains[j].match.score)/600);
+            sum+=w;square+=w*w;
+        }
+        return kept<=2?kept:std::clamp(unsigned(ceilf(sum*sum/square)),2u,kept);
     }
     unsigned secondWindow()const{
         if(n>=3)for(unsigned j=1;j<n;++j)if(!sharedWindow(trains[0],trains[j]))return j;
@@ -241,9 +256,12 @@ public:
     // Prefer a close planet match. A better regional fit can beat a train that needs a large delay.
     // Keep a query in a single identity space: a run index from one file means nothing in another.
     bool find(const sd::StationRide& ride,TrainPage& result,CardTrain& choice,bool manual,
-              unsigned source=UINT32_MAX,const sd::Match* after=nullptr){
+              unsigned source=UINT32_MAX,const sd::Match* after=nullptr,RouteAudit* audit=nullptr){
         auto log=ride.observations();unsigned n=ride.size();if(!n)return false;
         result={};result.status=sd::Status::OutsideDates;
+        sd::StationSearch::Observer observer{audit,source,[](void* p,unsigned table,const sd::Match& m){
+            static_cast<RouteAudit*>(p)->offer(table,m);
+        }};
         if(manual){
             // A station observation can update the call on this exact train.
             // Retain its identity across a bad hit or a change of edition.
@@ -252,7 +270,7 @@ public:
                 if(!select(source))return false;
                 sd::Match pinned;
                 // The selection fixes the identity and day. An unrelated earlier stop must not veto a later call.
-                auto status=search.query(card,*this,log+n-1,1,450,300,3600,answer,nullptr,&choice.match.at.key,&pinned,true);
+                auto status=search.query(card,*this,log+n-1,1,450,300,3600,answer,nullptr,&choice.match.at.key,&pinned,true,false,audit?&observer:nullptr);
                 if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
                 if(status==sd::Status::Ok && pinned.score!=INT32_MAX && pinned.at.seq>=choice.match.at.seq){
                     if(!detail(pinned,log[n-1].event,choice))return false;
@@ -264,7 +282,9 @@ public:
         for(unsigned k=0;k<tables;++k){
             if((after && source!=k) || !covers(k,log[n-1]))continue;
             if(!select(k))return false;
-            auto status=search.query(card,*this,log,n,450,300,3600,answer,after,nullptr,nullptr,false,ride.possibleBoarding());
+            observer.source=k;
+            auto status=search.query(card,*this,log,n,450,300,3600,answer,after,nullptr,nullptr,false,ride.possibleBoarding(),
+                                     audit?&observer:nullptr);
             if(status==sd::Status::Invalid || status==sd::Status::BadInput)return false;
             if(status==sd::Status::TooDense){if(!result.n)result.status=status;break;}
             if(status!=sd::Status::Ok)continue;

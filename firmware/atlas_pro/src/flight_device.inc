@@ -11,7 +11,23 @@ struct FlightIO {
 badge::FlightLog<FlightIO> flight;badge::card::RideCard rideCard;badge::RideMedia<decltype(flight),decltype(rideCard)> rideMedia(flight,rideCard);
 void flightCardStatus(){Serial.printf("SDRIDE state=%s synced=%u pending=%u flash_only=%u failures=%u lost_pending=%u free_mib=%u free_known=%s io_ms=%u result=%s fr=%d folder=%08lx file=%08lx bytes=%lu\n",
     rideMedia.state(),rideMedia.synced,rideMedia.pending,rideMedia.localOnly,rideMedia.errors,rideMedia.lost,rideCard.freeMiB,rideCard.exact?"reported":"lower-bound",rideCard.lastMs,rideCard.reason,rideCard.result,(unsigned long)rideCard.folder(),(unsigned long)rideCard.file(),(unsigned long)rideCard.size());}
-void flightCardTick(uint32_t now,bool safe,bool force=false){if(rideMedia.tick(now,safe,force))flightCardStatus();}
+eur::RouteAudit routeAudit;
+void startRouteAudit(){
+    if(liveAudit)return;
+    routeAudit.buffer=(badge::FlightRow*)ps_malloc(routeAudit.Slots*sizeof(badge::FlightRow));
+    if(!routeAudit.buffer)return;
+    routeAudit.clock=[](){return uint32_t(millis());};
+    routeAudit.boot=bootId;liveAudit=&routeAudit;
+    if(cardRide && !replay.active())cardRide->passage.audit=liveAudit;
+}
+void flightCardTick(uint32_t now,bool safe,bool force=false){
+    // Feed the normal writer only until its ordinary flush threshold.
+    // A forced save can span several batches after a large search.
+    do{
+        if(safe)routeAudit.drain(rideMedia);
+        if(rideMedia.tick(now,safe,force))flightCardStatus();
+    }while(force && safe && routeAudit.pending && rideMedia.verified() && !rideMedia.pending);
+}
 // Reuse the periodic map query before the next sky report changes it.
 // The card queue owns a copy before another query can reuse the density.
 badge::FlightForecast forecasts;
@@ -192,6 +208,10 @@ void flightStation(uint32_t now,unsigned before,uint32_t lastUtc){if(!rideMedia.
 void flightStatus(bool arm){bool ok=arm?flight.arm():flight.resume();bool blank=!ok && flight.io.safe() && flight.blank(0,flight.Size);
     Serial.printf("RIDELOG state=%s rows=%u capacity=%u data_offset=0x%lx\n",ok?flight.next==flight.Capacity?"full":"recording":blank?"erased-disabled":"occupied-or-ineligible",flight.next,flight.Capacity,(unsigned long)(0x650000+flight.Data));
     rideMedia.permit(ok);flightCardStatus();if(arm && ok)flightEvent(millis(),3);
+    if(sdOnly && ok && arm)startRouteAudit();
+    if(sdOnly)Serial.printf("ROUTELOG enabled=%d queries=%u windows=%u changes=%u rows=%u pending=%u peak=%u lost=%u discarded=%u\n",
+        liveAudit!=nullptr,routeAudit.queries,routeAudit.loads,routeAudit.changes,routeAudit.serial,
+        routeAudit.pending,routeAudit.peak,routeAudit.lost,rideMedia.discardedAudit);
     if(sdOnly)Serial.printf("FORECAST queued=%u empty=%u partial=%u invalid=%u busy=%u discarded=%u pressure=%u unavailable=%u deferred=%u peak=%u\n",
         forecasts.saved,forecasts.empty,forecasts.partial,forecasts.invalid,forecasts.busy,rideMedia.discardedForecasts,
         forecasts.pressure,forecasts.unavailable,rideMedia.deferred,rideMedia.peak);

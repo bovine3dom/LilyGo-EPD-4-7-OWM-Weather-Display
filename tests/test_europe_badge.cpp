@@ -1973,11 +1973,36 @@ static void boardingWithoutFix(){
 static void sharedDeparture(){
     if(feed.parisMinute!=december.parisMinute)return;
     journey.reset();
+    static FlightRow buffer[RouteAudit::Slots];
+    RouteAudit audit;audit.buffer=buffer;journey.passage.audit=&audit;
     float course=195*.017453293f;
     sd::ReceiverEpoch fix{5146000,-17300,stamp(15,8,17)+15,60000,85,40,true,0,false,sinf(course),cosf(course)};
+    fix.request=0xabcdef01;
     journey.add(fix);
     atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
     auto& p=journey.page;auto& paths=journey.passage;
+    unsigned proposed=0,ranked=0,window=0,launch=0,bootstrap=0,summaries=0;
+    for(unsigned i=0;i<audit.pending;++i){
+        auto& r=buffer[i];assert(r.tod==i+1);
+        if(r.kind==FlightRow::Offers){
+            if(r.flags==1)proposed+=r.listed;
+            if(r.flags==2)ranked+=r.listed;
+        }
+        if(r.kind==FlightRow::Window && r.groups)++window;
+        if(r.kind==FlightRow::Odds){
+            if(r.flags==RouteAudit::Launch)++launch;
+            if(r.flags==RouteAudit::PhoneFix && (r.sigma&RouteAudit::Bootstrap)){
+                RouteAudit::Change change;std::memcpy(&change,(uint8_t*)&r+24,sizeof change);
+                assert(change.request==fix.request && change.tick==fix.ms && change.before==change.after);
+                ++bootstrap;
+            }
+        }
+        if(r.kind==FlightRow::Search && r.flags==RouteAudit::Moving){
+            assert(r.age==p.total && r.groups==2 && r.view==p.shadowWidth() && uint32_t(r.x)==fix.request);
+            ++summaries;
+        }
+    }
+    assert(proposed==p.total && ranked==p.n && window==2 && launch==1 && bootstrap==1 && summaries==1);
     assert(p.n>=3 && p.total>=p.n && p.secondWindow()==2);
     auto& a=p.trains[0];auto& b=p.trains[1];auto& c=p.trains[2];
     assert(a.source!=b.source && !strcmp(a.label,b.label) && strcmp(a.label,c.label));
@@ -1994,7 +2019,14 @@ static void sharedDeparture(){
     // Adjust the initial log odds once. A repeat lookup preserves the
     // posterior. An equal and opposite observation restores the old odds.
     auto other=b.key();float w=paths.primaryWeight();
-    journey.reset();
+    auto again=fix;again.utc+=8;again.ms+=8000;again.kmh+=10;
+    auto changes=audit.changes;paths.observe(again);auto fresh=paths.primaryWeight();
+    paths.observe(again);assert(audit.changes==changes+1 && paths.primaryWeight()==fresh);
+    auto absent=p.trains[0];
+    paths.prepare({},lookup,absent,true,true);
+    auto& failure=buffer[audit.pending-1];
+    assert(failure.kind==FlightRow::Window && failure.flags==RouteAudit::NoLayer && !failure.groups);
+    paths.audit=nullptr;journey.reset();
     using Gate=ridebook::RouteWeight;
     constexpr Gate::Stump node{Gate::Speed,100,-1024,1024};
     journey.routeWeight(&node,1);journey.add(fix);
@@ -2622,6 +2654,7 @@ int main(int argc,char** argv){
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
     if(argc==8){
+        if(!strcmp(argv[5],"--route-trace"))return recorded_replay::run(argv[7],false,false,false,nullptr,argv[6]);
         if(!strcmp(argv[5],"--pair-replay"))return recorded_replay::run(argv[7],false,false,false,argv[6]);
         assert(!strcmp(argv[5],"--darwin-recorded"));
         timing_trial::load(argv[6]);return recorded_replay::run(argv[7],false,true);

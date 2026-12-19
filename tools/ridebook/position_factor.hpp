@@ -212,7 +212,9 @@ struct PositionFactor {
         },speeds,v);
     }
     template<class Average>
-    bool cells(const PositionDensity& d,RunKey key,Average average,const CellSpeeds* speeds=nullptr,float v=NAN){
+    bool cells(const PositionDensity& d,RunKey key,Average average,const CellSpeeds* speeds=nullptr,float v=NAN,
+               float* spatial=nullptr){
+        if(spatial)*spatial=0;
         if(!d.n || d.partial || !(d.total>0))return false;
         evidence=marginal=gridVariance=other=0;
         bool seen[2]={};
@@ -226,8 +228,9 @@ struct PositionFactor {
                 float a=p.x[i],width=p.x[i+1]-a;
                 int cell=p.reverse?MotionLaw::Cells-1-i:i;
                 float l=average(a,p.x[i+1],p.alternate,cell);
-                if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[p.alternate][cell]);
                 float mass=fraction*p.law.mass(i);
+                if(spatial)*spatial+=mass*(weight==1?l:powf(l,weight));
+                if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[p.alternate][cell]);
                 evidence+=mass*l;
                 gridVariance+=mass*width*width/12;
                 float tempered=weight==1?l:powf(l,weight);

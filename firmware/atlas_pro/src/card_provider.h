@@ -29,7 +29,7 @@ private:
 public:
     void clear(){head=count=0;}
     bool available()const{return count>0;}
-    const Sample* add(const ProviderLocation& p){
+    const Sample* add(const ProviderLocation& p,uint32_t request=0){
         if(!p.valid())return nullptr;
         int64_t closest=INT64_MAX;
         for(unsigned i=0;i<count;++i){
@@ -45,6 +45,7 @@ public:
         next.power=noise.weight(closest*.001f);
         next.fix={int32_t(lround(p.lat*.01)),int32_t(lround(p.lon*.01)),p.utcMs/1000,p.tick,NAN,
                   noise.sigma(p.radius),true,uint16_t(p.utcMs%1000),true};
+        next.fix.request=request;
         return &next;
     }
     void condition(CardPassage& path){

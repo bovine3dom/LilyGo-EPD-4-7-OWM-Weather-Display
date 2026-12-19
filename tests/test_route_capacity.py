@@ -8,7 +8,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(widths([1]*6)['adaptive'], 6)
         self.assertEqual(widths([1, .01, .01])['adaptive'], 2)
         self.assertEqual(widths([1, .8, .2])['adaptive'], 3)
-        rows = ['Capacity 6 120 1', 'Open 0 1 3 12 1 8 .1 4 .01 16',
+        rows = ['Capacity 6 120 1', 'Open 0 1 3 12 2 1 8 .1 4 .01 16',
                 'Beam 0 1 0 8000 8000 0 3 .3 1 7 .9', 'Beam 0 1 0 60000 60000 0 5 .4', 'Finished 1']
         cost, scores, counts = compare([rows])
         self.assertEqual(cost['adaptive'][0][:4], (2, 12, 12, 0))

@@ -49,7 +49,7 @@ struct Assistance {
         bool attempted=false;
         auto& path=cardRide->passage;
         auto& rf=cardRide->phoneRadio;
-        bool changed=fusion.survey(path,s,rf,automaticRailMass());
+        bool changed=fusion.survey(path,s,rf,automaticRailMass(),radio::request.id);
 #ifdef H752_GNSS_LAB
         // Explicitly listed but untracked directions provide weak negative
         // evidence only when the phone also reports tracked satellites.
@@ -64,7 +64,7 @@ struct Assistance {
             }
             sdTerrain.beginFrame();
             if(terrain.condition(path,rf,scan,s.at,files,[]{return millis();},
-                                 [&](){return ui.waiting() || millis()-now>=900;})){
+                                 [&](){return ui.waiting() || millis()-now>=900;},radio::request.id)){
                 changed=true;++shadows;
             }
             sdTerrain.finish(relief);
@@ -103,7 +103,7 @@ struct Assistance {
                     bool current=history.currentTrip(r,now);
                     if(rideMedia.room(1,badge::RawFlight::Reserve))
                         flightAdd(p.record(bootId,now,radio::request.id,current));
-                    bool accepted=current && cardProvider(p,now,checkPrediction);
+                    bool accepted=current && cardProvider(p,now,checkPrediction,radio::request.id);
                     newSample|=accepted;
                     Serial.printf("PHONE network radius=%.2f age_ms=%u cached=%d accepted=%d\n",
                                   p.radius,r.ageAt(now),p.cached,accepted);
@@ -165,7 +165,7 @@ struct Assistance {
             ++pairs;predictedPairs+=fusion.panel.predictions>0;
             if(!allocateJourney() || !cardRide->currentLeg(e.at))continue;
             auto start=micros();
-            if(cardRide->ranges.keep(e.utcMs,e.at,s.nearest,resolved,e.n) && cardRide->useRange())++used;
+            if(cardRide->ranges.keep(e.utcMs,e.at,s.nearest,resolved,e.n,s.request) && cardRide->useRange())++used;
             peakUs=std::max(peakUs,uint32_t(micros()-start));
             if(!final)return;
         }
@@ -367,7 +367,7 @@ void receive(const Reply& r,uint32_t now,bool historical){
     f.hasSpeed=r.speed!=65535;f.hasCourse=r.bearing!=255;
     if(f.hasSpeed)f.speed=r.speed*.01f;
     if(f.hasCourse)f.course=r.bearing*2;
-    phoneObservation(f,r.tick(),now,historical);
+    phoneObservation(f,r.tick(),now,historical,radio::request.id);
 }
 // Store the values *before* opening the link. Retain every request and
 // sample the wait decisions once a minute, below raw evidence priority.

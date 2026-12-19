@@ -11,7 +11,8 @@ class PhoneFusion {
     using Path=card::CardPassage;
     using Moment=ridebook::CellSpeeds::Moment;
     template<class Likelihood>
-    static bool condition(Path& path,uint32_t at,Likelihood likelihood){
+    static bool condition(Path& path,card::RouteAudit::Source source,card::RouteAudit::Stamp stamp,Likelihood likelihood){
+        auto at=stamp.tick;
         float gain[2]={};bool applied=false;
         for(unsigned k=0;k<path.branches();++k){
             auto& b=path.branch(k);
@@ -57,7 +58,7 @@ class PhoneFusion {
             gain[k]=factor.apply(b.trip,a.fix.utc,tick);
             applied=true;
         }
-        path.signalGain(gain[0],gain[1]);
+        if(applied)path.signalGain(gain[0],gain[1],source,stamp);
         return applied;
     }
     static ridebook::pixel::XYZ site(field::V p,float h){
@@ -67,11 +68,12 @@ public:
     ridebook::pixel::RangePanel panel;
     ridebook::RadioNoise reception{.28f,25,.25f};
     float geoidM=45,heightSigma=25,unknownM=300,unknownSigma=400,missingPower=.08f;
-    bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX){
+    bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX,uint32_t request=0,int64_t utcMs=0){
         if(panel.n<2)return false;
         float weight=panel.noise.weight(gap,solutionMs);
         if(!(weight>0))return false;
-        return condition(path,at,[&](unsigned k,float left,float right,Moment speed){
+        card::RouteAudit::Stamp stamp{at,uint32_t(utcMs/1000),request,uint16_t(utcMs%1000)};
+        return condition(path,card::RouteAudit::Ranges,stamp,[&](unsigned k,float left,float right,Moment speed){
             auto vote=[&](float chain){
                 auto pose=path.trace({int(k),1,0},chain);
                 float h=path.height(k,chain);bool known=std::isfinite(h);
@@ -90,11 +92,11 @@ public:
             return x>0?(8*centre+5*(vote(mid-x)+vote(mid+x)))/18:centre;
         });
     }
-    bool survey(Path& path,const Sky& s,ridebook::RailRadio& rf,float railMass=1){
+    bool survey(Path& path,const Sky& s,ridebook::RailRadio& rf,float railMass=1,uint32_t request=0){
         // A complete, empty report differs from an absent callback.
         if(!rf.sample(s.at,0,1,s.n,s.seen,s.good,0,s.gl,reception,railMass*path.openTrack(s.at,reception)))return false;
         auto& e=rf.latest();
-        return condition(path,s.at,[&](unsigned k,float left,float right,Moment speed){
+        return condition(path,card::RouteAudit::PhoneSky,{s.at,0,request},[&](unsigned k,float left,float right,Moment speed){
             auto& map=path.branch(k).profile.portals();
             auto p=ridebook::PortalFactor::exposure(map,0,left,right,e.portalM+e.surveySeconds*speed.mean);
             // The phone may be in a pocket. Mix in an uninformative screen

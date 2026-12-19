@@ -9,8 +9,23 @@ struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPr
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
+// This sink reads the same queue as the SD writer. Only input rows
+// from the original ride can reach history::Inputs.
+struct AuditOutput {
+    RouteAudit log;
+    FlightRow buffer[RouteAudit::Slots];
+    FILE* file=nullptr;
+    inline static uint32_t now=0;
+    bool diagnostic(FlightRow r){
+        assert(r.audit());
+        r.crc=ridebook::record_crc((uint8_t*)&r,offsetof(FlightRow,crc));
+        assert(fwrite(&r,sizeof r,1,file)==1);
+        return true;
+    }
+};
 struct Replay {
     unsigned omit;
+    AuditOutput* journal=nullptr;
     uint32_t last=0,delivered=0;
     phone::SurveyBuffer phoneSky{};
     velocity_trial::Pairs pairs[2]{};
@@ -139,6 +154,7 @@ struct Replay {
         using namespace binding;
         cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;receiverCentre={};
         assert(allocateJourney());auto& j=*cardRide;j.bind(atlas.timetableId());
+        if(journal)j.passage.audit=&journal->log;
         j.passage.progressPrior(test.prior);
         if(discovery)discovery->apply(j);
         if(trees)j.routeWeight(model,trees);
@@ -149,6 +165,7 @@ struct Replay {
         auto label=refs.begin();
         for(unsigned i=0;i<rows.size();++i){
             auto& row=rows[i];
+            if(journal){journal->log.drain(*journal);AuditOutput::now=row.ms;}
             if(label!=refs.end() && label->row==i){
                 assert(row.kind==FlightRow::Forecast);
                 MapEstimate e;ridebook::PositionDensity law;
@@ -174,6 +191,7 @@ struct Replay {
                 if(discovery)trace(e,atlas.readBytes-before);
             }
         }
+        if(journal)journal->log.drain(*journal);
         assert(label==refs.end());
         if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",
                                 pairs[0].applied,pairs[0].unavailable,pairs[1].applied,pairs[1].unavailable);
@@ -181,7 +199,8 @@ struct Replay {
             test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved);
     }
 };
-static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr){
+static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr,
+               const char* traceFile=nullptr){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -208,6 +227,23 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
     assert(std::cin.eof());
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
+    if(traceFile){
+        static AuditOutput output;
+        output.file=std::fopen(traceFile,"wbx");assert(output.file);
+        auto& log=output.log;log.boot=rows.front().boot;log.buffer=output.buffer;
+        log.clock=[](){return AuditOutput::now;};
+        for(bool audit:{false,true}){
+            const char* name=audit?"neutral":"all";
+            assist_timing::DiscoveryTrial trial{name,{0,0},1,ridebook::departureTrial()};
+            Replay replay{0};replay.discovery=&trial;
+            if(audit)replay.journal=&output;
+            replay.run({name,0},rows,refs);
+        }
+        assert(!fclose(output.file) && !log.lost && !log.pending);
+        fprintf(stderr,"Route journal: rows=%u peak=%u searches=%u windows=%u changes=%u\n",
+                log.serial,log.peak,log.queries,log.loads,log.changes);
+        return 0;
+    }
     if(weights){
         using Gate=ridebook::RouteWeight;
         auto raw=data(weights);

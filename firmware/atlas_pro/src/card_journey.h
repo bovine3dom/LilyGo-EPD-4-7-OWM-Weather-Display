@@ -63,7 +63,13 @@ class CardJourney {
             }
         }
         attempted=b.utc;courseOnly=!prior;
-        if(!search.begin(f) || !moving.find(search,f,b,prior,{},start) || !moving.page(search,0,staging,true)){
+        auto log=passage.audit;
+        if(log)log->begin(RouteAudit::Moving,RouteAudit::Stamp::fix(b));
+        bool opened=search.begin(f);
+        bool found=opened && moving.find(search,f,b,prior,{},start,log);
+        if(!found || !moving.page(search,0,staging,true)){
+            if(log)log->finish(page,passage,!opened?RouteAudit::SearchRead:found?RouteAudit::DetailRead:
+                moving.scanned?RouteAudit::NoMatch:RouteAudit::MotionRead,opened?moving.overflowOffers:0);
             staging=page;return false;
         }
         choice=staging.trains[0];error=false;publish();
@@ -71,6 +77,7 @@ class CardJourney {
         if(trees && page.n>=2 && !TrainPage::sharedWindow(page.trains[0],page.trains[page.secondWindow()]))
             gain=ridebook::RouteWeight::correction(page.pairFeatures(b,page.secondWindow()),correction,trees);
         prepareLeg(f,true,nullptr,gain);condition(b.ms);
+        if(log)log->finish(page,passage,RouteAudit::Ok,moving.overflowOffers);
         return true;
     }
     void remember(sd::ReceiverEpoch r){
@@ -265,8 +272,10 @@ private:
         if(connection.active)changeMode(now);
         passage.clear();choice=t;manual=true;loadLeg=retry=more=error=false;
         staging={};staging.table=t.source;staging.status=sd::Status::Ok;
+        if(passage.audit)passage.audit->begin(RouteAudit::Pin,{now,hint?uint32_t(hint->observed):0});
         publish();prepareLeg(files,true,hint);
         condition(now);
+        if(passage.audit)passage.audit->finish(page,passage);
         return true;
     }
 public:
@@ -300,7 +309,12 @@ public:
     // published page and pending epoch together. Hold the ranking steady while the rider reads it.
     bool tick(uint32_t now,RideFiles files,bool picking=false,const Network* network=nullptr){
         if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
-        if(loadLeg && !more){prepareLeg(files);condition(now);}
+        auto log=passage.audit;
+        if(loadLeg && !more){
+            if(log)log->begin(RouteAudit::Select,{now});
+            prepareLeg(files);condition(now);
+            if(log)log->finish(page,passage);
+        }
         if(!count && !more)return false;
         if(!more && network){
             auto& r=pending[head];
@@ -328,12 +342,15 @@ public:
         }
         auto after=paging && page.more() && page.n?&page.trains[page.n-1].match:nullptr;
         auto pick=choice;
+        if(log)log->begin(paging?RouteAudit::Page:RouteAudit::Station,
+                          paging?RouteAudit::Stamp{now}:RouteAudit::Stamp::fix(pending[head]));
         auto find=[&](){
             if(paging && !ride.size() && choice.moving)
                 return moving.page(search,after?page.skipped+page.n:0,staging);
-            return search.find(ride,staging,pick,manual,page.table,after);
+            return search.find(ride,staging,pick,manual,page.table,after,log);
         };
         if(failed || !begin() || !find()){
+            if(log)log->finish(page,passage,failed?RouteAudit::StationRead:!opened?RouteAudit::SearchRead:RouteAudit::DetailRead);
             ride=before;staging=page;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
         }
         if(!paging){remember(pending[head]);head=(head+1)%Slots;--count;}
@@ -341,6 +358,7 @@ public:
         if(!after){prepareLeg(files,true);condition(now);}
         else refreshWinner();
         if(!paging)measure(changed,station);
+        if(log)log->finish(page,passage);
         return true;
     }
     // Return true for a completed selection. The last row changes the window on the ranked list.

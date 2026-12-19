@@ -13,7 +13,7 @@ class RangeBank {
     static constexpr unsigned Slots=64,Channels=384;
     struct Entry {
         int64_t stamp;
-        uint32_t at,nearest;
+        uint32_t at,nearest,request;
         unsigned start,n;
     } history[Slots];
     Observation channels[Channels];
@@ -35,7 +35,7 @@ public:
         head=count=tail=used=next=areaNext=evicted=0;generation=UINT32_MAX;group.count=0;
         applied={};areaApplied={};blocked=0;
     }
-    bool keep(int64_t stamp,uint32_t at,uint32_t nearest,const Observation* rows,unsigned n){
+    bool keep(int64_t stamp,uint32_t at,uint32_t nearest,const Observation* rows,unsigned n,uint32_t request=0){
         if(n<2 || n>phone::RangeRecord::Epoch::Limit || !nearest || !applied.gap(stamp))return false;
         for(unsigned i=0;i<count;++i)if(entry(i).stamp==stamp)return false;
         while(count==Slots || used+n>Channels){
@@ -44,7 +44,7 @@ public:
             if(next)--next;
             if(areaNext)--areaNext;
         }
-        entry(count++)={stamp,at,nearest,tail,n};
+        entry(count++)={stamp,at,nearest,request,tail,n};
         for(unsigned i=0;i<n;++i){channels[tail]=rows[i];tail=(tail+1)%Channels;}
         used+=n;return true;
     }
@@ -94,7 +94,7 @@ public:
         if(!train)return usedArea;
         float gap=applied.gap(e.stamp);
         if(!gap){++next;return usedArea;}
-        if(!filter.ranges(path,e.at,gap,e.nearest)){
+        if(!filter.ranges(path,e.at,gap,e.nearest,e.request,e.stamp)){
             blocked=path.revision();return usedArea;
         }
         applied.applied(e.stamp);++next;blocked=0;return true;

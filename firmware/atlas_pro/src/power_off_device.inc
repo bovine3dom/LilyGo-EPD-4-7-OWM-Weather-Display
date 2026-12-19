@@ -17,6 +17,7 @@ bool saveBeforeOff(bool emergency){
     // A rider can select a train before the first fix starts the trip meter.
     // Save that selection and its forecast even with an empty history.
     auto pose=poseRecord(now,badge::RideCheckpoint::Pose,battery.soc);
+    if(safe && routeAudit.pending)flightCardTick(now,true,true);
     bool recorded=rideMedia.checkpoint(now,safe,pose,checkpoint);
     flightCardStatus();
     Serial.printf("POWER checkpoint history=%u trip_bytes=%u log=%u\n",history,checkpoint.size,recorded);

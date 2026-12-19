@@ -766,6 +766,8 @@ void toggleReplay(uint32_t now){
             if(!allocateJourney()){
                 cardRide=std::move(bookmark->savedRide);bookmark->~LiveBookmark();free(bookmark);bookmark=nullptr;return;
             }
+            // The new ride is for playback. replay.start() runs below.
+            cardRide->passage.audit=nullptr;
             if(bookmark->savedRide)bookmark->savedRide->gap();
             bookmark->savedNet=std::move(cardNet);
             awayFromGraph=awayFromTable=sawCentre=false;receiverCentre={};lastFix=0;
@@ -1337,7 +1339,7 @@ void recordRide(const badge::RideReading& r){
     if(anchor.at==r.tick && anchor.fix.utc==r.utc && r.kmh>=0 && r.kmh<3.6f)
         anchor.crossFix={r.raw.x,r.raw.y,anchor.measured(),r.sigma};
 }
-void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
+void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone,uint32_t request=0){
     auto raw=book.project(r.lon,r.lat);
     if(!fromPhone)flightVerify(r,now,raw);
     resumeCamera=false;
@@ -1356,7 +1358,7 @@ void observeFix(const badge::NavFix& r,uint32_t now,bool fromPhone){
     receiverCentre=raw;sawCentre=true;
     if(!replay.active())lastRadius=r.sigma;
     if(sdOnly){
-        auto reading=badge::rideReading(r,now,raw,{},regions.active());reading.course=unit;reading.fromPhone=fromPhone;
+        auto reading=badge::rideReading(r,now,raw,{},regions.active());reading.course=unit;reading.fromPhone=fromPhone;reading.request=request;
         if(fromPhone){
             zone.fix(zones.locate(r.lat,r.lon),r.unixSeconds);
             // Phone solutions are complete. Keep RMC/GGA coalescing local
@@ -1880,6 +1882,7 @@ void setup(){
     ui.load(false);loadTrial();bool armed=flight.resume();
     if(sdOnly)rideCard.verified=saved::verified;
     rideMedia.start(bootId,(badge::FlightRow*)ps_malloc(decltype(rideMedia)::Slots*sizeof(badge::FlightRow)),armed);
+    if(sdOnly && armed)startRouteAudit();
     assist::loadCache();
     if(armed)flightEvent(millis(),3);if(h752::supply(battery)==h752::Supply::Usb)storageReport();ready=true;baudAt=millis();Serial.println("ATLAS portrait ready; live GPS default");
 }

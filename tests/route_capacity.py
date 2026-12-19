@@ -45,14 +45,16 @@ def compare(streams):
                 leg, cut, n, search = map(int, items[:4])
                 if not legs or not 0 <= leg < legs or (leg, cut) in launched or not 0 <= n <= 6:
                     raise ValueError('Invalid launch')
-                if len(items) != 4+(2*n if n >= 3 else 0):
+                if len(items) != 5+(2*n if n >= 3 else 0):
                     raise ValueError('Missing service costs')
                 policy = {}
                 if n >= 3:
-                    weights, reads = list(map(float, items[4::2])), list(map(int, items[5::2]))
+                    weights, reads = list(map(float, items[5::2])), list(map(int, items[6::2]))
                     if not all(0 < w <= 1 for w in weights) or min(search, *reads) < 0:
                         raise ValueError('Invalid weight or cost')
                     policy = widths(weights)
+                    if policy['adaptive'] != int(items[4]):
+                        raise ValueError('Badge and host budgets differ')
                     for name, k in policy.items():
                         cost[name].append((k, search, sum(reads[:2]), sum(reads[2:k]), sum(weights[k:])/sum(weights)))
                 launched[leg, cut] = n, policy

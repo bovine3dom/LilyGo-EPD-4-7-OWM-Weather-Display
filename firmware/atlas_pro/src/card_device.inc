@@ -8,6 +8,7 @@ struct DropJourney {
 };
 std::unique_ptr<eur::CardJourney,DropJourney> cardRide;
 badge::MapBuf<eur::Network> cardNet;
+eur::RouteAudit* liveAudit=nullptr;
 bool awayFromTable=false,awayFromGraph=false,cardPicker=false,visibleCardPicker=false;
 unsigned printedRide=0;
 bool printedWaiting=false;
@@ -39,6 +40,7 @@ bool allocateJourney(){
     if(!cardRide){
         auto p=ps_malloc(sizeof(eur::CardJourney));if(!p)return false;
         cardRide.reset(new(p) eur::CardJourney);
+        if(sdOnly && !replay.active())cardRide->passage.audit=liveAudit;
 #ifdef H752_DISCOVERY_TRIAL
         cardRide->discoveryNoise({.9f,8});
 #endif
@@ -143,15 +145,16 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,ui
     if(!allocateJourney())return;
     eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma,r.fromPhone,
                                  uint16_t(r.tod%1000),deferred,r.course.x,r.course.y};
+    epoch.request=r.request;
     if(!awayFromTable && cardRide->buffering())cardRide->field(epoch,timetable,trip.place.id);
     else cardRide->add(epoch);
 }
 // Use the original measurement tick for every branch. A network location
 // supplies neither a receiver epoch nor a new standing/dwell observation.
 bool cardProvider(const badge::ProviderLocation& p,uint32_t now,
-                  void (*before)(const badge::RideReading&)=nullptr){
+                  void (*before)(const badge::RideReading&)=nullptr,uint32_t request=0){
     if(!sdOnly || now-p.tick>INT32_MAX || !allocateJourney() || !cardRide->currentLeg(p.tick))return false;
-    auto& j=*cardRide;auto s=j.providers.add(p);
+    auto& j=*cardRide;auto s=j.providers.add(p,request);
     if(!s || !(s->power>0))return false;
     auto raw=eur::RailChart::point(s->fix.lon,s->fix.lat);
     badge::RideReading r{};r.raw=raw;r.tick=p.tick;r.sigma=s->effectiveSigma();r.kmh=NAN;

@@ -174,20 +174,25 @@ class RouteCard {
     }
     // Copy complete chords, including both boundary chords, while the card is mounted.
     // The caller keeps this buffer alive until the next leg. A short read leaves the leg unchanged.
-    template<class Read> bool retain(Read& rd,CurveLeg& l,CurveVertex* buf,unsigned capacity,unsigned& used){
-        if(!ok || l.owner!=this || l.epoch!=epoch || l.local || !buf || capacity<2 || capacity>4097)return false;
+    template<class Read> bool retain(Read& rd,CurveLeg& l,CurveVertex* buf,unsigned capacity,unsigned& used,
+                                    bool* limited=nullptr){
+        if(limited)*limited=false;
+        if(!ok || l.owner!=this || l.epoch!=epoch || l.local || !buf || capacity>4097)return false;
+        auto full=[&](){if(limited)*limited=true;return false;};
+        if(capacity<2)return full();
         uint32_t a,b;
-        if(!lower(rd,l,l.lo,a) || !lower(rd,l,l.hi,b) || b<a || b-a>capacity-2)return false;
+        if(!lower(rd,l,l.lo,a) || !lower(rd,l,l.hi,b) || b<a)return false;
+        if(b-a>capacity-2)return full();
         unsigned n=b-a+2;
         for(unsigned i=0;i<n;++i)
             if(!vertex(rd,l,a-1+i,buf[i]) || (i && buf[i-1].cm>=buf[i].cm))return false;
         if(buf[0].cm>l.lo || buf[n-1].cm<l.hi)return false;
         l.local=buf;l.count=n;l.cached=false;used=n;return true;
     }
-    template<class Read,size_t N> bool retain(Read& rd,CurveLeg& l,CurveVertex (&buf)[N]){
+    template<class Read,size_t N> bool retain(Read& rd,CurveLeg& l,CurveVertex (&buf)[N],bool* limited=nullptr){
         static_assert(N>=2 && N<=4097);
         unsigned used;
-        return retain(rd,l,buf,N,used);
+        return retain(rd,l,buf,N,used,limited);
     }
     // Project one receiver measurement onto a bounded part of an already selected, directed leg.
     // The second pass detects another plausible track occurrence (a loop, crossing, or hairpin).

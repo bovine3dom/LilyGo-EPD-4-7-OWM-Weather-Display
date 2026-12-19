@@ -40,6 +40,11 @@ struct Answer {
 class StationSearch {
   public:
     static constexpr unsigned History = 4, Keys = 256, Hits = 512;
+    struct Observer {
+        void* context;
+        unsigned source;
+        void (*offer)(void*, unsigned, const Match&);
+    };
     // Rank a same-station connection ahead of a walk at equal delay.
     // Units are seconds in the station candidate score.
     static constexpr int32_t OtherStationCost = 300;
@@ -66,7 +71,7 @@ class StationSearch {
     Status query(StationCard &card, Read &rd, const Observation *obs, unsigned n, unsigned radius,
                  unsigned early, unsigned late, Answer &out, const Match *after = nullptr,
                  const Key *wanted = nullptr, Match *found = nullptr, bool onlyWanted = false,
-                 bool possibleBoarding = false) {
+                 bool possibleBoarding = false, const Observer* observer = nullptr) {
         out = {};
         if (found)
             *found = {{}, INT32_MAX, false};
@@ -179,6 +184,7 @@ class StationSearch {
                     Match m{best.h, best.score, multiple};
                     if (found && wanted && same(*wanted, m.at.key))
                         *found = m;
+                    if (observer) observer->offer(observer->context, observer->source, m);
                     out.offer(m, after);
                 }
         }
