@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check Sidecar continuity, receiver exchange and SD evidence without printing locations."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+from statistics import median
+
+from decode_flight import slots
+from phone_gnss import badge_sessions, read_session
+from phone_link import AssistLog
+import route_audit
+
+
+class Capture(AssistLog):
+    def __init__(self):
+        super().__init__()
+        self.settings = {}
+        self.beats = []
+        self.ids, self.codes, self.ack = set(), set(), set()
+        self.wire = Counter()
+
+    def observe(self, r):
+        super().observe(r)
+        t = r['type']
+        if t == 'start':
+            self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion', 'codeAudit')}
+        if t in ('beat', 'stop'):
+            self.beats.append(r)
+        if t == 'assistRequest':
+            self.ids.add(r['id'])
+        if t in ('assistCodes', 'assistCodesAck'):
+            sv = r['sv']
+            if not 0 <= sv < 2**32:
+                raise ValueError('Invalid satellite mask')
+            self.ids.add(r['id'])
+            key = r['utcMs'], sv
+            if t == 'assistCodesAck':
+                self.ack.add(key)
+                self.wire['retry_acks'] += int(r['retry'])
+            else:
+                if sv & ~r['locks']:
+                    raise ValueError('Code without lock')
+                self.wire['receiver_epochs'] += 1
+                self.wire['locked_signals'] += r['locks'].bit_count()
+                if sv:
+                    self.codes.add(key)
+                    self.wire['deferred_or_skipped'] += int(not r['queued'])
+                else:
+                    self.wire['no_code'] += 1
+
+    def continuity(self):
+        # Android reports interactivity at a heartbeat, not each sensor
+        # event. Count only intervals with both endpoints screen-off.
+        last, total, gap, motion, active, raw, observed = None, 0, 0, 0, 0, 0, False
+        for r in self.beats:
+            if last:
+                dt = (r['bootNs']-last['bootNs'])/1e9
+                gap = max(gap, dt)
+                if last.get('interactive') is False and r.get('interactive') is False:
+                    total += dt
+                    if last.get('assist') and r.get('assist'):
+                        active += dt
+                    raw += r.get('epochs', 0)-last.get('epochs', 0)
+                    if 'motionOverlapMs' in last and 'motionOverlapMs' in r:
+                        observed = True
+                        motion += r['motionOverlapMs']-last['motionOverlapMs']
+            last = r
+        return dict(heartbeats=len(self.beats), max_beat_gap_s=round(gap, 3), screen_off_s=round(total, 3),
+                    assist_offscreen_s=round(active, 3), raw_offscreen=raw,
+                    motion_offscreen_s=motion/1000 if observed else None)
+
+
+def groups(rows, ids, counts):
+    """Reassemble both halves of each channel. Keep incomplete fragments visible."""
+    header, part, mask, previous = None, 0, 0, None
+    for r in rows:
+        if header is not None:
+            if (r and r.kind == 28 and (r.boot, r.ms, r.utc, r.flags, r.systems) ==
+                    (header.boot, header.ms, header.utc, header.flags, header.systems)
+                    and r.sigma_m == part and 1 <= r.listed <= 32
+                    and (r.listed == previous if part % 2 else not mask & (1 << (r.listed-1)))):
+                previous = r.listed
+                mask |= 1 << (previous-1)
+                part += 1
+                if part == 2*header.systems:
+                    yield (header.utc*1000+header.measured_chain_or_unused_m, mask), header.flags
+                    header = None
+                continue
+            counts['fragmented_groups'] += 1
+            header = None
+        if not r or r.kind != 27 or r.receiver_tod_ms not in ids:
+            continue
+        if (r.flags not in (1, 2, 3) or not 1 <= r.systems <= 32 or not r.utc
+                or not 0 <= r.measured_chain_or_unused_m < 1000 or r.age_ms > 0x7fffffff
+                or (r.flags == 1 and r.systems < 2)):
+            counts['invalid_headers'] += 1
+            continue
+        header, part, mask = r, 0, 0
+    if header:
+        counts['fragmented_groups'] += 1
+
+
+def reconcile(log, data):
+    counts = Counter()
+    stages = defaultdict(set)
+    for key, status in groups(slots(data), log.ids, counts):
+        stages[key].add(status)
+    # The same code can first lack ephemerides, then acquire them. A
+    # retry can arrive even if the original acknowledgement was lost.
+    received = set(stages)
+    eligible = {k for k, s in stages.items() if 1 in s}
+    shared = {k for k, s in stages.items() if 2 in s} - eligible
+    counts.update(recorded=len(received), eligible=len(eligible), overlaps_solution=len(shared),
+                  still_unresolved=len(received-eligible-shared), later_resolved=sum(3 in stages[k] for k in eligible))
+    if log.settings.get('codeAudit'):
+        counts.update(log.wire)
+        counts.update(offered=len(log.codes), acknowledged=len(log.ack),
+                      offered_pairs=sum(sv.bit_count() >= 2 for _, sv in log.codes),
+                      offered_without_ack=len(log.codes-log.ack), ack_without_sd=len(log.ack-received),
+                      sd_without_ack=len(received-log.ack), offered_without_sd=len(log.codes-received),
+                      pair_without_sd=sum(sv.bit_count() >= 2 for _, sv in log.codes-received))
+    else:
+        counts['pair_without_sd'] = None
+    return dict(counts)
+
+
+def badge(log, data):
+    delivery = log.deliveries(slots(data))
+    times, actions, unique, offsets = {}, Counter(), defaultdict(set), []
+    network_tokens = set()
+    for r in slots(data):
+        if r is None:
+            times.clear()
+            continue
+        if r.kind == 13:
+            times.pop(r.boot, None)
+            actions['wake'] += 1
+        elif r.kind == 4:
+            if r.flags & 64:
+                actions['resume' if r.flags & 32 else 'between'] += 1
+            elif r.flags & 32:
+                actions['change'] += 1
+            elif r.flags & 1:
+                actions['pick'] += 1
+        elif r.kind == 5:
+            actions['reset'] += 1
+        elif r.kind == 24 and r.utc and r.receiver_tod_ms < 1000:
+            times[r.boot] = r.utc*1000+r.receiver_tod_ms-r.ms
+        elif r.kind == 19 and r.boot in times and r.receiver_tod_ms in log.replies and not r.flags & 128:
+            # Compare receipt UTC from the phone and the previous badge
+            # sampling clock. Exclude historical positions and early writes.
+            if r.age_ms <= 0x7fffffff and r.flags & 3 != 3:
+                utc = r.utc*1000 + r.measured_chain_or_unused_m + r.age_ms
+                if 0 <= utc-log.replies[r.receiver_tod_ms] <= r.age_ms:
+                    offsets.append(utc-(times[r.boot]+r.ms))
+        elif r.kind == 26 and r.receiver_tod_ms in log.ids:
+            actions['network_records'] += 1
+            if r.flags & 2:
+                actions['network_current_leg'] += 1
+                network_tokens.add(r.station)
+        elif r.kind == 34:
+            e = route_audit.event(r)
+            if e['request'] in log.ids:
+                unique[e['source']].add((r.boot, e['request'], e['tick']))
+    actions['network_distinct_tokens'] = len(network_tokens)
+    clock = dict(samples=len(offsets))
+    if offsets:
+        clock.update(median_ms=median(offsets), range_ms=[min(offsets), max(offsets)])
+    codes = reconcile(log, data)
+    if delivery.get('matched_epochs') and codes['recorded'] == 0:
+        codes['missing_replay_inputs'] = True
+    return dict(link=delivery, clock_offset=clock, matched_model_epochs={k: len(v) for k, v in unique.items()},
+                file_actions=dict(actions), journal=route_audit.report(data)['counts'], codes=codes)
+
+
+def inspect(phone, rides):
+    log = Capture()
+    with phone.open('rb') as stream:
+        report, _, _, _ = read_session(stream, link=log)
+    chunks = report.get('search_sensors', {}).get('motion', [])
+    motion = [s for c in chunks for s in c.get('segments', ())]
+    result = dict(settings=log.settings, progress=log.continuity(), requests=dict(log.counts),
+                  session={k: report[k] for k in ('duration_s', 'closed', 'incomplete_tail', 'gps_fix_times',
+                           'distinct_epochs', 'gps_l1_pair_epochs', 'gps_l1_difference_only_epochs', 'clock_changes')},
+                  turns=dict(segments=len(motion), duration_s=round(sum(x['span_s'] for x in motion), 2),
+                             max_gap_s=max((max(x['gyro_max_gap_s'], x['gravity_max_gap_s']) for x in motion), default=None)))
+    if rides:
+        result['badge'] = badge(log, badge_sessions(rides))
+    return result
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('phone', type=Path)
+    p.add_argument('rides', type=Path, nargs='*')
+    args = p.parse_args()
+    print(json.dumps(inspect(args.phone, args.rides), indent=2, allow_nan=False))

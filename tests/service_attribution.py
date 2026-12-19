@@ -93,7 +93,7 @@ def outcomes(lines, diary, aliases=()):
 def summary(diary, paths, aliases=()):
     buckets = defaultdict(list)
     for path in paths:
-        with path.open() as stream:
+        with path.open(encoding='latin-1') as stream:
             for scope, cause, age, full, component in outcomes(stream, diary, aliases):
                 for key in ('all', group(age)):
                     for label in (cause, 'any'):

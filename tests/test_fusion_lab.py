@@ -85,11 +85,15 @@ class Recorded(unittest.TestCase):
 
     def test_pairwise_comparisons_survive_missing_arm(self):
         data = ['Recorded all 2 3000 1000 0 42 .6', 'Recorded no-badge 2 3000 -1 missing',
-                'Recorded no-phone 2 3000 2000 1 43 .5']
+                'Recorded no-phone 2 3000 -1 1 43 .5']
         groups, missing = paired(data)
         self.assertEqual(len(groups['all', 'complete', 'all']), 1)
         self.assertEqual(len(groups['no-phone', 'partial', '<10s']), 1)
         self.assertEqual(missing['no-badge'], 1)
+        reverse, _ = paired(data, 'no-phone')
+        self.assertEqual(reverse['all', 'partial', 'unanchored'], [((43., .5), (42., .6))])
+        with self.assertRaisesRegex(ValueError, 'baseline'):
+            paired(data, 'tracks')
         with self.assertRaises(ValueError):
             paired(data + data)
         with self.assertRaisesRegex(ValueError, 'Neutral control'):

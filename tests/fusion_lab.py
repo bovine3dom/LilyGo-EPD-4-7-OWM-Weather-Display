@@ -24,22 +24,41 @@ MASKS = ('all', 'no-badge', 'no-phone', 'no-network', 'no-ranges', 'no-rate', 'n
 FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-turns')
 
 
-def motion_rows(records, turns, counts):
+class ReceiptClock:
+    """Map a live sampling tick to UTC using the latest earlier Assist exchange."""
+    def __init__(self):
+        self.offset = None
+
+    def observe(self, r):
+        if r.kind == 13:
+            self.offset = None
+        elif (r.kind == 19 and r.utc and r.flags & 3 != 3 and not r.flags & 128
+              and r.age_ms <= 0x7fffffff and 0 <= r.measured_chain_or_unused_m < 1000):
+            self.offset = r.utc*1000+r.measured_chain_or_unused_m+r.age_ms-r.ms
+
+    def time(self, r):
+        return r.ms+self.offset if self.offset is not None else r.utc*1000+r.receiver_tod_ms
+
+
+def motion_rows(records, turns, counts, sync=False):
     """Use a prior clock sample and wait for delivery. Drop spans across a discontinuity."""
     turns = iter(turns)
     pending = next(turns, None)
     origin = floor = boot = prior = None
+    clock = ReceiptClock()
     for i, row in enumerate(records):
         if not row or (boot is not None and boot != row.boot):
             raise ValueError('Use one intact badge boot at a time')
         boot = row.boot
+        if sync:
+            clock.observe(row)
         if row.kind in (5, 13) or row.kind == 4 and row.flags & (1 | 32 | 64):
             origin = floor = None
         # Type 24 is a live sampling clock. A type 1 receiver tick can be
         # several minutes old, and an SD page can contain delayed rows.
         if row.kind != 24 or not row.utc or row.receiver_tod_ms >= 1000:
             continue
-        now = row.utc*1000 + row.receiver_tod_ms
+        now = clock.time(row)
         if origin is None or abs(now-row.ms-origin) > 1000:
             counts['clock_spans'] += 1
             floor = now
@@ -60,28 +79,32 @@ def motion_rows(records, turns, counts):
 
 
 def motion(args):
-    from assist_timing import MotionInputs, observations
+    from assist_timing import MotionInputs
+    from phone_gnss import replay_rows
     sensors = MotionInputs()
     with args.phone.open('rb') as stream:
-        for _ in observations(stream, sensors):
-            pass
+        for row in replay_rows(stream):
+            sensors.observe(row)
     counts = Counter()
     turns = sensors.turns(intervals(args))
-    for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts):
+    for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts, args.sync_receipts):
         print(*sample)
     print(dict(counts), file=sys.stderr)
     if not counts['delivered']:
         raise ValueError('No paired phone turns')
 
 
-def targets(data, fixes, windows, counts):
+def targets(data, fixes, windows, counts, sync=False):
     """Use only the sampling clock of a stored forecast, even when it had no marker."""
     times = sorted(fixes)
     shared, seen, boot = phone_inputs(data), set(), None
+    clock = ReceiptClock()
     for i, r in enumerate(slots(data)):
         if not r or (boot is not None and r.boot != boot):
             raise ValueError('Use one intact badge boot at a time')
         boot = r.boot
+        if sync:
+            clock.observe(r)
         counts[f'row_{r.kind}'] += 1
         if r.kind == 19 and r.flags & 32:
             counts['reported_ranges_used'] += max(0, r.delay_s)
@@ -90,7 +113,7 @@ def targets(data, fixes, windows, counts):
             counts[f'codes_status_{r.flags}'] += 1
         if r.kind != 24 or not r.utc or r.receiver_tod_ms >= 1000:
             continue
-        stamp = r.utc*1000+r.receiver_tod_ms
+        stamp = clock.time(r)
         leg = next((j for j, (a, b) in enumerate(windows) if a <= stamp < b), None)
         if leg is None:
             continue
@@ -161,7 +184,7 @@ def prepare(args):
     windows = intervals(args)
     data = badge_sessions([args.ride])
     counts = Counter()
-    refs = list(targets(data, read_fixes(args.phone, [], float('inf')), windows, counts))
+    refs = list(targets(data, read_fixes(args.phone, [], float('inf')), windows, counts, args.sync_receipts))
     print(dict(counts), file=sys.stderr)
     if len(data) != ROW.size * sum(v for k, v in counts.items() if k.startswith('row_')):
         raise ValueError('Remove erased slots before replay')
@@ -186,7 +209,7 @@ def metrics(values):
     return [fmean(s for s, _ in values), *(100*fmean(r <= p for _, r in values) for p in (.5, .8, .9, .95))]
 
 
-def paired(lines):
+def paired(lines, baseline='all'):
     arms, rows, counts = [], defaultdict(dict), Counter()
     states, samples = defaultdict(dict), defaultdict(list)
     for line in lines:
@@ -205,7 +228,7 @@ def paired(lines):
                                 'instant', 'persistent', 'clearance', 'window', 'splits', 'stations', 'portals',
                                 'light', 'shared', 'queue', 'late', 'junction', 'delayed', 'tracks',
                                 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
-                                'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
+                                'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment', 'restriction'):
             raise ValueError('Unknown comparison')
         if name not in arms:
             arms.append(name)
@@ -221,6 +244,8 @@ def paired(lines):
             row[name] = (int(age), int(status), float(rest[0]), float(rest[1]))
     if 'all' not in arms:
         raise ValueError('Supply the full replay')
+    if baseline not in arms:
+        raise ValueError('Missing comparison baseline')
     if any(samples[arm] != samples['all'] for arm in arms):
         raise ValueError('Different phone samples in the search trials')
     groups = defaultdict(list)
@@ -234,7 +259,7 @@ def paired(lines):
         # A receiver ablation can remove nearly all predictions. Keep the
         # remaining paired comparisons independent of that loss of coverage.
         for arm in arms:
-            a, b = row['all'], row[arm]
+            a, b = row[baseline], row[arm]
             if a is None or b is None:
                 counts[arm+'-unpaired'] += 1
                 continue
@@ -291,14 +316,14 @@ def report(args):
     groups, missing, costs = defaultdict(list), Counter(), defaultdict(Counter)
     runs = [[path] for path in args.outputs] if args.pool else [args.outputs]
     for run in runs:
-        part, counts = paired(checked_requests(lines(run), costs))
+        part, counts = paired(checked_requests(lines(run), costs), args.baseline)
         missing.update(counts)
         for key, values in part.items():
             groups[key].extend(values)
     print('Missing', dict(missing))
     for arm, counts in sorted(costs.items()):
         print('Requests', arm, dict(counts))
-    print('arm scope group n | full energy_m coverage% 50/80/90/95 | comparison')
+    print('arm scope group n |', args.baseline, 'energy_m coverage% 50/80/90/95 | comparison')
     for (arm, scope, key), rows in sorted(groups.items()):
         print(arm, scope, key, len(rows), *(tuple(round(x, 2) for x in metrics(v)) for v in zip(*rows)))
 
@@ -367,11 +392,13 @@ if __name__ == '__main__':
     p.add_argument('--window', nargs=2, action='append', required=True)
     p.add_argument('--phone', type=Path, action='append', default=[])
     p.add_argument('--audit', action='store_true')
+    p.add_argument('--sync-receipts', action='store_true')
     p.set_defaults(fn=prepare)
     p = cmd.add_parser('motion')
     p.add_argument('ride', type=Path)
     p.add_argument('phone', type=Path)
     p.add_argument('--window', nargs=2, action='append', required=True)
+    p.add_argument('--sync-receipts', action='store_true')
     p.set_defaults(fn=motion)
     p = cmd.add_parser('vectors')
     p.add_argument('ride', nargs='+', type=Path)
@@ -388,6 +415,7 @@ if __name__ == '__main__':
     p = cmd.add_parser('report')
     p.add_argument('outputs', nargs='+', type=Path)
     p.add_argument('--pool', action='store_true', help='Pair each request offset separately, then pool the scores')
+    p.add_argument('--baseline', default='all', help='Use this arm for pair availability and fix age')
     p.set_defaults(fn=report)
     args = parser.parse_args()
     args.fn(args)
