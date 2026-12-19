@@ -5,6 +5,9 @@ Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leav
 
 ## Collect a paired train recording
 
+Use [the recording check](field-twin.md#check-a-recording) after a rehearsal or a journey.
+Rail Sidecar 1.19 adds a receipt for each complete Bluetooth code group.
+
 1. On the phone, use Rail Sidecar 1.18 or later. Tap **Stop & save** if an earlier recording is open.
    In **Start Assist**, select **Share network location with the badge**. Keep Assist running if this option is already active.
    In [**Record with Assist**](../android/rail-sidecar/README.md#record-with-assist), select **Continuous GPS**,

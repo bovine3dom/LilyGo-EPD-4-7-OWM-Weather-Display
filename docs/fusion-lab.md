@@ -6,6 +6,9 @@ A lower mean score is better. The four coverage targets are 50, 80, 90 and 95 pe
 Each test uses the same withheld observations for both forecasts. Include the receiver error in the score and coverage.
 Separate complete, partial and missing forecasts. Check each group by fix age. Keep whole journeys for validation.
 
+Use the [field replay](field-twin.md) to test the six-clock firmware and combinations of evidence.
+The commands below also cover the earlier two-clock experiments.
+
 ## Prepare a private work directory
 
 Use the Europe SD edition from the journey. Set `EDITION` to its root and `CACHE` to the compact orbit file.

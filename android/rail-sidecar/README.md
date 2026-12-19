@@ -294,10 +294,16 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `fix` | GPS provider time, elapsed time, coordinates, accuracy and available motion fields |
 | `networkLocation` | Request ID, cache or current lookup, result, provider, position and uncertainty when available |
 | `motionStart`, `motion`, `motionEnd` | Request ID (−1 for the whole recording), registered sensors, raw axes, accuracy and sample time |
+| `assistCodes` | Assist receiver time, GPS L1 locks, usable satellite mask and queue result |
+| `assistCodesAck` | Last successful Bluetooth write for a code group, original and current request IDs, measurement UTC, satellite mask and retry flag |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
 | `lastKnown`, `otherFix` | Timing and quality only, for the cache and fixes outside the accepted sample |
+
+Version 1.19 writes `codeAudit: 1` in the start record. Bit zero of each mask identifies GPS satellite 1.
+The receipt confirms the Bluetooth write. Use the [paired recording check](../../docs/field-twin.md#check-a-recording)
+to check the SD copy and the estimator separately. The extra rows use the existing recording and request windows.
 
 See [Android raw GNSS](https://developer.android.com/develop/sensors-and-location/sensors/gnss), [GnssClock](https://developer.android.com/reference/android/location/GnssClock), [measurement time offsets](https://developer.android.com/reference/android/location/GnssMeasurement#getTimeOffsetNanos()) and [full tracking](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder#setFullTracking(boolean)).
 
