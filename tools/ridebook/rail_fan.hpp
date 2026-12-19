@@ -2,6 +2,7 @@
 #pragma once
 #include "../field_atlas/tracker.hpp"
 #include "rail_density.hpp"
+#include "rail_departure.hpp"
 
 namespace ridebook {
 // Ground metres in the local graph. A dated train can have an uncertain
@@ -10,26 +11,6 @@ struct RailGoal {
     field::V next{};
     float cruise=0;
     bool known=false;
-};
-// A low speed observation can precede a departure. In the absence of a
-// service clock, mix continued waiting with an exponential wait followed
-// by an acceleration ramp. Use the same quantile for the receiver error
-// and the extra progress. This conservative coupling preserves order.
-struct DepartureNoise {
-    float probability=0,waitSeconds=300,cruise=18,slowMps=2,directionSeconds=30;
-    float moving(float age)const{return probability*-expm1f(-age/waitSeconds);}
-    float reverse(float age,float speed)const{
-        return .5f*expf(-speed*speed/(slowMps*slowMps))*-expm1f(-age/directionSeconds);
-    }
-    LegSpeed::Point extra(float age,float speed,float u)const{
-        if(!(probability>0 && u>1-probability))return {};
-        float seconds=age+waitSeconds*log1pf((u-1)/probability);
-        if(!(seconds>0))return {};
-        float v=std::max(0.f,cruise-speed);
-        float ramp=std::min(seconds,v/TrainRates::Power);
-        float scale=expf(-speed*speed/(slowMps*slowMps));
-        return {scale*(seconds-.5f*ramp)*ramp*TrainRates::Power,scale*ramp*TrainRates::Power};
-    }
 };
 struct TurnNoise {
     float turn=100,slow=12,minor=2,crossover=1.5f,goal=.75f;
@@ -71,6 +52,7 @@ template<class Graph> class RailFan {
     Lane lanes[K];
     const Graph& g;
     TurnNoise noise;
+    DepartureClock clock;
     static int id(int step){return std::abs(step)-1;}
     int from(int step)const{auto e=g.edge(id(step));return step>0?e.a:e.b;}
     int to(int step)const{auto e=g.edge(id(step));return step>0?e.b:e.a;}
@@ -196,6 +178,7 @@ template<class Graph> class RailFan {
     }
 public:
     DepartureNoise departure;
+    float observedStand=0;
     explicit RailFan(const Graph& graph,TurnNoise model={}):g(graph),noise(model){}
     void clear(){used=n=0;request=0;boundary=-1;std::fill_n(roots,2*K,0);}
     int pending()const{return boundary;}
@@ -225,6 +208,7 @@ public:
                                      PositionDensity& law,field::Axis* origin,field::Pose& pose,float* marker=nullptr){
         law.clear();capacity=std::min(capacity,K);unsigned count=0;float prior=0;
         bool waiting=departure.probability>0 && !goal.known && !(goal.cruise>0);
+        if(waiting)clock.prepare(departure,observedStand);
         // At rest the sign of a map edge supplies no direction evidence.
         // Keep a second exit from each anchor inside the same beam budget.
         for(unsigned i=0;i<(waiting?2*K:K);++i){
@@ -258,10 +242,12 @@ public:
             float drift=paceTime*noise.paceScatter*m.speed;
             m.spread=sqrtf(cov.after(c.age,std::max(1.f,noise.scatter*c.speed)).xx+drift*drift);
             if(waiting && c.age>0){
-                auto middle=departure.extra(c.age,c.speed,.5f);
-                m.speed+=middle.mps;
-                for(int j=0;j<=MotionLaw::Cells;++j)
-                    advance[i][j]=departure.extra(c.age,c.speed,MotionLaw::normal(j)).metres;
+                // Couple a larger receiver quantile with earlier departure.
+                for(int j=0;j<=MotionLaw::Cells;++j){
+                    auto extra=departure.progress(c.age-clock.wait[j],c.speed);
+                    advance[i][j]=extra.metres;
+                    if(j==MotionLaw::Half)m.speed+=extra.mps;
+                }
                 m.extra=advance[i];
             }
             m.low=std::max(window.low,m.at(0));

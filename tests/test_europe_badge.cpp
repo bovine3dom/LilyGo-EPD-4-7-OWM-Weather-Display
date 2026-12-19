@@ -2364,12 +2364,21 @@ static void local(){
     net.observe(phone,true);
     assert(net.component(91,0,actual) && ordered.component(91,0,reference));
     assert(actual.xx==reference.xx && actual.xx!=before.xx);
+    assert(ordered.observedStand()>80 && ordered.observedStand()==net.observedStand());
+    auto seen=net.observedStand();
+    net.departureNoise(ridebook::departureTrial());
+    field::Pose later;
+    assert(net.predict(101,later) && net.predict(121,later) && net.observedStand()==seen);
     assert(field::norm(actual.mean.p-reference.mean.p)<.01f && actual.age==0);
     // A ten-minute-old cached observation predates boot and the first
     // checkpoint. Preserve the newer track state and its time base.
     net.observe({-509,pos,{},300,true,0},true);
     assert(net.component(91,0,actual) && actual.age==0 && actual.xx==reference.xx);
     assert(field::norm(actual.mean.p-reference.mean.p)<.01f);
+    assert(net.observedStand()==seen);
+    ordered.observe({97,pos,{},55,false,-1},true,0,true);
+    assert(ordered.observedStand()==seen);
+    ordered.reset();assert(ordered.observedStand()==0);
     Network cold;
     cold.observe({-590,pos,{},12,true,0},true);
     atlas.beginFrame();assert(cold.refresh(10000,atlas.trackFile()));end();

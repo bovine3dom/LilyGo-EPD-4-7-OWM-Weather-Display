@@ -148,7 +148,7 @@ def paired(lines):
         if not fields or fields[0] != 'Recorded':
             continue
         _, name, leg, utc, age, status, *rest = fields
-        if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'tree',
+        if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'empirical', 'tree',
                                 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
                                 'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
             raise ValueError('Unknown comparison')
@@ -217,7 +217,7 @@ def mobility(args):
 
 
 def rest_scores(lines):
-    experiments = {'Rest': ('field', 'white', 'drift', 'repeat'), 'Stand': ('field', 'wait', 'leave', 'neutral')}
+    experiments = {'Rest': ('field', 'white', 'drift', 'repeat'), 'Stand': ('field', 'wait', 'leave', 'neutral', 'empirical')}
     arms = None
     rows, groups, counts = defaultdict(dict), defaultdict(list), Counter()
     for line in lines:

@@ -73,6 +73,17 @@ class CloudTest(unittest.TestCase):
         self.assertEqual([counts['records'][k] for k in ('headers', 'queue_samples', 'before_write_threshold',
                          'skipped_pressure', 'skipped_unavailable', 'deferred_batches')], [1, 1, 1, 1, 2, 255])
 
+    def test_local_departure_clock(self):
+        h = changed(self.head, line=0, date=0x31545044, station=181100,
+                    measured_chain_or_unused_m=392345, prior_chain_m=610000)
+        report, pairs = compare(h + self.data[ROW.size:], {MS: self.fix})
+        self.assertEqual(report['records']['departure_clocks'], 1)
+        self.assertEqual(pairs[0]['observed_stand_ms'], 181100)
+        self.assertEqual(pairs[0]['clock_depart_120s'], .392345)
+        self.assertEqual(pairs[0]['clock_depart_600s'], .61)
+        self.assertEqual(pairs[0]['routes'], [])
+        self.assertNotIn('observed_stand_ms', compare(self.data, {MS: self.fix})[1][0])
+
     def test_receiver_disks(self):
         # A point at the centre gives a Rayleigh distance after receiver noise.
         for p in (0, .1, .5, .8, .9, .95, .99999):

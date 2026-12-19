@@ -154,6 +154,11 @@ struct Replay {
                 MapEstimate e;ridebook::PositionDensity law;
                 if(discovery)discovery->configureFan();
                 if(!started || int32_t(row.ms-delivered)>=0)assist_timing::snapshot(e,law,row.ms);
+                if(discovery && cardNet && e.axes.graph==cardNet.get() && !timedPath()){
+                    auto s=cardNet->observedStand();
+                    printf("WaitClock %s %u %lld %.2f %.6f\n",test.name,row.ms,(long long)label->label.utc,
+                           s,discovery->departure.moving(120,s));
+                }
                 if(discovery)printf("State %s %u %lld %u %u %u %u %u %u %u %.6f %.6f %s\n",test.name,row.ms,
                     (long long)label->label.utc,unsigned(j.manual),unsigned(j.connection.active),j.visits(),j.page.total,
                     j.passage.branches(),unsigned(j.passage.incomplete()),unsigned(e.speedKnown),

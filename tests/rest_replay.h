@@ -111,7 +111,7 @@ static int run(bool departures=false){
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     // Rebuild every departure trial from the same raw input. Its geometry
     // cache can change the next SD request, even with no position update.
-    for(bool paused:{false,true})for(unsigned arm=0;arm<(departures?4u:1u);++arm){
+    for(bool paused:{false,true})for(unsigned arm=0;arm<(departures?5u:1u);++arm){
         using namespace binding;
         cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;receiverCentre={};
         assert(allocateJourney());auto& area=cardRide->connection;
@@ -129,7 +129,8 @@ static int run(bool departures=false){
             assist_timing::Target label{int64_t(r.utc)*1000,r.raw,r.sigma,true};
             for(unsigned i=arm;i<(departures?arm+1:4u);++i){
                 if(departures){
-                    if(cardNet)cardNet->departureNoise({timedPath()?0.f:i==1?.45f:i==2?.8f:0.f});
+                    constexpr ridebook::DepartureNoise trial[]={{},{.45f},{.8f},{},ridebook::departureTrial()};
+                    if(cardNet)cardNet->departureNoise(timedPath()?trial[0]:trial[i]);
                 }else if(i==1)area=white.prediction(original,r.tick,false);
                 else if(i>=2)area=drift.prediction(original,r.tick,i==3);
                 MapEstimate e;ridebook::PositionDensity law;

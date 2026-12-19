@@ -154,6 +154,9 @@ def compare(data, fixes, windows=(), *, connections=False):
             counts['skipped_pressure'] += h.good_signals & 255
             counts['skipped_unavailable'] += h.sats_used & 255
             counts['deferred_batches'] += h.fourth_cn & 255
+        departure = h.line == 0 and h.date == 0x31545044  # DPT1, in the unused service keys
+        if departure:
+            counts['departure_clocks'] += 1
         points = unpack(data, i, h)
         if points is None:
             counts['damaged'] += 1
@@ -194,6 +197,9 @@ def compare(data, fixes, windows=(), *, connections=False):
                    endurance=bool(h.flags & 32), platform=bool(h.flags & 64),
                    connection=connections, candidates=h.candidates, routes=service_weights(h, points),
                    area_mass=sum(w for _, _, w, branch in points if branch == 255))
+        if departure:
+            row.update(observed_stand_ms=h.station, clock_depart_120s=h.measured_chain_or_unused_m/1e6,
+                       clock_depart_600s=h.prior_chain_m/1e6)
         row['radial_rank'] = radial_rank(points, h.x_m, h.y_m, row['marker_error_m'], row['radius_m']/R68)
         matches.append((row, x, y, points))
     if matches:

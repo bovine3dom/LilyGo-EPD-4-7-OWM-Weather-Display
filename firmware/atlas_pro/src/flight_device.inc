@@ -30,6 +30,18 @@ void flightForecast(uint32_t now,const MapEstimate* e){
         badge::FlightForecast::routes(h,cardRide->passage,e);
         if(cardRide->connection.active)h.line=-1; // explicit off-rail interval, including a gap
     }
+#ifdef H752_DEPARTURE_TRIAL
+    // With no service keys the four words are available for the
+    // departure trial. Record clock priors before the speed response.
+    if(!h.line && cardNet && !timedPath() && e && e->visible() && e->axes.graph==cardNet.get()){
+        float seen=cardNet->observedStand();
+        auto model=ridebook::departureTrial();
+        h.date=0x31545044; // DPT1
+        h.station=uint32_t(std::round(seen*1000));
+        h.chain=lroundf(1e6f*model.moving(120,seen));
+        h.prior=lroundf(1e6f*model.moving(600,seen));
+    }
+#endif
     forecasts.record(rideMedia,h,e);
 }
 uint32_t logGpsAt=0,logRfAt=0;int lastLogQuality=-9;

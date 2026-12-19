@@ -573,9 +573,10 @@ static void offsets(unsigned index,const Leg& l,const Data& data){
     for(auto& r:data.targets)sample(r.badge?'B':'R',r.utc,r.xy,r.speed,r.sigma);
 }
 struct DiscoveryTrial {
-    const char* name;ridebook::DiscoveryNoise model;float power=1,departure=0;
+    const char* name;ridebook::DiscoveryNoise model;float power=1;
+    ridebook::DepartureNoise departure{};
     void configureFan()const{
-        if(binding::cardNet)binding::cardNet->departureNoise({binding::timedPath()?0.f:departure});
+        if(binding::cardNet)binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
     }
     void apply(CardJourney& j)const{
         j.discoveryNoise(model);
@@ -586,7 +587,8 @@ struct DiscoveryTrial {
 static constexpr DiscoveryTrial searches[]={
     {"all",{0,0}},{"pace",{.9f,0}},{"platform",{0,8}},{"combined",{.9f,8}},
     {"temper",{0,0},.5f},{"mild",{.9f,8},.5f},{"flat",{.9f,8},0},
-    {"wait",{0,0},1,.45f},{"leave",{0,0},1,.8f},{"neutral",{0,0}}
+    {"wait",{0,0},1,{.45f}},{"leave",{0,0},1,{.8f}},
+    {"empirical",{0,0},1,ridebook::departureTrial()},{"neutral",{0,0}}
 };
 // Start with an empty badge. Only the time window reaches the trial:
 // even a service name or an adjusted start from Leg::identify leaks the answer.

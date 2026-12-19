@@ -74,11 +74,12 @@ class Recorded(unittest.TestCase):
         self.assertFalse(counts)
         with self.assertRaises(ValueError):
             rest_scores(rows[:-1])
-        stand = [r.replace('Rest', 'Stand') for r in rows]
+        stand = [r.replace('Rest', 'Stand') for r in rows] + ['Stand 0 4 80000 60 .1 .1 0 6 .4']
         groups, _ = rest_scores(stand)
         self.assertEqual(groups['automatic', 'partial', '60s', 'leave'], [(7., .3)])
+        self.assertEqual(groups['automatic', 'partial', '60s', 'empirical'], [(6., .4)])
         with self.assertRaisesRegex(ValueError, 'control'):
-            rest_scores(stand[:-1]+[stand[-1].replace('7 .3', '8 .3')])
+            rest_scores(stand[:3]+[stand[3].replace('7 .3', '8 .3'), stand[4]])
         with self.assertRaisesRegex(ValueError, 'Mixed'):
             rest_scores(stand+rows)
 

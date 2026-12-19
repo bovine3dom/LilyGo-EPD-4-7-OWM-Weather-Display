@@ -55,12 +55,20 @@ bool europeanTimes(){
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
 bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
+// The unidentified rail clock ends as soon as the timetable supplies
+// a path. Use the same changeover for forecasts and camera lookahead.
+void configureDeparture(){
+#ifdef H752_DEPARTURE_TRIAL
+    if(sdOnly && cardNet)cardNet->departureNoise(timedPath()?ridebook::DepartureNoise{}:ridebook::departureTrial());
+#endif
+}
 float automaticRailMass(){
     if(!sdOnly || !cardRide || cardRide->manual || !cardRide->connection.located)return 1;
     return cardRide->connection.active || !cardNet?0:cardNet->modeMass(true);
 }
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
     if(cardRide && cardRide->connection.active)return cardRide->connection.position(e,d,now);
+    configureDeparture();
     e={};
     bool dated=timedPath() && cardRide->passage.position(e,d,now,cardNet.get(),cardRide->manual);
     if(europeanTimes() && cardRide->manual){
@@ -95,6 +103,7 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
 }
 bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){
     if((cardRide && cardRide->connection.active) || automaticRailMass()<.5f)return false;
+    configureDeparture();
     if(timedPath() && cardRide->passage.diverted()){
         auto& p=cardRide->passage;
         return cardNet && cardNet->predict((now+lookMs)*.001f,ahead,

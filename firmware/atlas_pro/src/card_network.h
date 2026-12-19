@@ -4,6 +4,7 @@
 #include "card_chart.h"
 #include "../../../tools/field_atlas/rail_tiles.hpp"
 #include "../../../tools/ridebook/rail_fan.hpp"
+#include "../../../tools/ridebook/rail_evidence.hpp"
 #include "../../../tools/ridebook/position_factor.hpp"
 #include <new>
 #include <optional>
@@ -164,8 +165,10 @@ class Network {
     bool blocked=false;
     struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;bool provider=false;
         float distance=NAN;ridebook::MobilityOdds mode;
+        ridebook::StandFilter stand;
     };
     ridebook::MobilityOdds initial;
+    ridebook::StandFilter initialStand;
     static float speed(const field::Fix& f){
         return f.speedMeasured?(f.speedOnly>=0?f.speedOnly:field::norm(f.velocity)):-1;
     }
@@ -178,6 +181,25 @@ class Network {
         unsigned i=count;
         while(i && entry(i-1).provider)--i;
         return (i?i:count)-1;
+    }
+    // Rebuild from measurements even while the SD graph is loading.
+    // Centre signed boot seconds in the unsigned filter clock. This
+    // includes pre-boot cached fixes and preserves order across UTC sync.
+    static uint32_t epoch(const field::Fix& f){return (1u<<31)+lroundf(f.t);}
+    void updateStand(unsigned start){
+        for(unsigned j=start;j<count;++j){
+            auto& e=entry(j);auto& s=e.stand;
+            s=j?entry(j-1).stand:initialStand;
+            auto& f=e.fix;
+            if(e.provider || !f.speedMeasured || !std::isfinite(f.p.x) || !std::isfinite(f.p.y) || epoch(f)<=s.last)continue;
+            // Keep the checkpoint in chart coordinates. Measure the east
+            // displacement at this latitude, independent of graph reloads.
+            float scale=cosf((47.1f+f.p.y/111132.f)*.01745329252f)/.680720869f;
+            if(!(scale>0))continue;
+            s.x=(s.x-f.p.x)*scale;
+            s.observe(epoch(f),speed(f),0,f.p.y,f.sigma);
+            s.x=f.p.x+s.x/scale;
+        }
     }
     void replay(unsigned start){
         fan.clear();blocked=false;
@@ -206,10 +228,17 @@ class Network {
 public:
     ridebook::MobilityNoise mobility;
     void departureNoise(ridebook::DepartureNoise model){fan.departure=model;}
+    float observedStand()const{
+        if(!count)return 0;
+        auto& e=entry(anchor());auto& s=e.stand;
+        if(!s.last)return 0;
+        float age=epoch(e.fix)-s.last;
+        return s.seconds*s.probability*expf(-age/ridebook::StandNoise{}.persistence);
+    }
     float modeMass(bool rail)const{
         return count && !dirty?entry(count-1).mode.probability(rail):rail?mobility.railPrior:1-mobility.railPrior;
     }
-    void reset(){initial={};head=count=0;failed=dirty=blocked=false;beforeLoad.reset();rails.forget();tracker.reset();fan.clear();}
+    void reset(){initial={};initialStand={};head=count=0;failed=dirty=blocked=false;beforeLoad.reset();rails.forget();tracker.reset();fan.clear();}
     float residual(int64_t stamp,bool phone)const{
         for(unsigned i=count;i>0;--i){
             auto& e=history[(head+i-1)%Slots];
@@ -235,7 +264,7 @@ public:
             tracker.~Bank();new(&tracker) Bank(*entry(i).prior);
         }
         if(count==Slots){
-            if(i){initial=entry(0).mode;head=(head+1)%Slots;--i;}
+            if(i){initial=entry(0).mode;initialStand=entry(0).stand;head=(head+1)%Slots;--i;}
             --count;
         }
         for(unsigned j=count;j>i;--j){
@@ -245,6 +274,7 @@ public:
         }
         entry(i).distance=NAN;
         entry(i).fix=fix;entry(i).phone=phone;entry(i).key=stamp;entry(i).residual=NAN;entry(i).provider=provider;++count;
+        updateStand(i);
         bool reload=dirty;
         dirty=!rails.covers(entry(anchor()).fix.p);
         if(!dirty){
@@ -277,6 +307,7 @@ public:
                       field::Axis* origin,field::Pose& pose,float* marker=nullptr)const{
         if(!count || dirty)return false;
         if(goal.known)goal.next=rails.ground(goal.next);
+        fan.observedStand=fan.departure.publicShare>0?observedStand():0;
         if(!fan.project(tracker,t,slots,goal,d,origin,pose,marker))return false;
         pose=rails.chart(pose);return true;
     }

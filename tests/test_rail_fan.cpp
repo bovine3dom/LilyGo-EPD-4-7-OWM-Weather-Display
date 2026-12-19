@@ -122,6 +122,27 @@ void departure(){
     assert(dep.extra(10,0,1).metres<=.5f*TrainRates::Power*100);
     assert(dep.extra(600,0,1).metres>9000 && dep.extra(600,0,0).metres==0);
     assert(dep.extra(600,1,.75f).metres>dep.extra(600,3,.75f).metres);
+    DepartureNoise calls{1};calls.publicShare=1;
+    assert(fabsf(calls.moving(120)-(1-.16159f))<.00001f);
+    assert(fabsf(calls.moving(120,120)-(1-.06395f/.16159f))<.00001f);
+    assert(publicStop(3600)>0 && publicStop(3600)<publicStop(1800));
+    auto trial=departureTrial();
+    assert(trial.moving(120)>dep.moving(120) && trial.moving(120,300)<trial.moving(120));
+    // The estimated length of the current stop affects the clock,
+    // without turning an extended wait into permanent rest.
+    assert(trial.moving(600,600)>.5f && trial.moving(600,600)<trial.probability);
+    DepartureClock clock;
+    for(float seen:{0.f,120.f,300.f,3600.f}){
+        clock.prepare(trial,seen);
+        for(int i=1;i<=MotionLaw::Cells;++i){
+            auto u=MotionLaw::normal(i);float seconds=clock.wait[i];
+            assert(seconds<=clock.wait[i-1]);
+            if(std::isfinite(seconds))assert(fabsf(trial.moving(seconds,seen)-(1-u))<.0001f);
+            else assert(1-u>=trial.moving(86400,seen));
+        }
+    }
+    clock.prepare(dep,0);
+    assert(fabsf(clock.wait[MotionLaw::Half]+300*logf(.375f))<.01f);
     Journey j;j.filter.reset();
     j.filter.update({1,{250,0},{0,0},3});
     assert(j.query(120));auto narrow=j.law.paths[0].high;
@@ -135,6 +156,14 @@ void departure(){
     assert(mass>.99f && mass<1.01f && high>narrow+1000);
     assert(j.query(600));
     assert(j.query(120) && j.pose.v==0 && j.law.n>=2);
+    j.fan.departure=trial;
+    assert(j.query(180) && j.pose.v>0);
+    float v=j.pose.v;
+    j.fan.observedStand=300;
+    assert(j.query(180) && j.pose.v==0);
+    j.fan.observedStand=0;
+    assert(j.query(180) && j.pose.v==v);
+    assert(j.query(180,6,{{2000,0},18,true}) && j.pose.v==0);
 }
 void frontier(){
     Journey j;j.graph.cut=1;
