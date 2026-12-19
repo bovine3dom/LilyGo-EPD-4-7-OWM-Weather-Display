@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from collections import Counter
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
 import zlib
 
-from blackouts import BASE, Case, candidates, compare, losses, measurements, winner
-from fusion_lab import ROW, paired, targets
+from blackouts import BASE, Case, candidates, checked, compare, fit, losses, measurements, report, winner
+from fusion_lab import ROW, paired, rest_scores, targets
 
 
 def row(kind, utc, flags=0, ms=0):
@@ -40,6 +45,14 @@ class Recorded(unittest.TestCase):
         with self.assertRaises(ValueError):
             paired(data + data)
 
+    def test_stationary_comparisons_keep_all_arms_together(self):
+        rows = [f'Rest 0 {i} 80000 60 .1 .1 {int(i == 2)} 7 .3' for i in range(4)]
+        groups, counts = rest_scores(rows)
+        self.assertEqual(groups['automatic', 'partial', '60s', 'field'], [(7., .3)])
+        self.assertFalse(counts)
+        with self.assertRaises(ValueError):
+            rest_scores(rows[:-1])
+
 
 class Blackouts(unittest.TestCase):
     def test_plan_and_guard(self):
@@ -61,6 +74,31 @@ class Blackouts(unittest.TestCase):
         for bad in (data[:-1], data+data, [s.replace('31000 cruise', '1 cruise') for s in data]):
             with self.assertRaises(ValueError):
                 measurements(bad, 4)
+
+    def test_freeze_whole_journey_and_reject_mixed_plans(self):
+        with tempfile.TemporaryDirectory() as d, redirect_stdout(StringIO()):
+            plan, results, selection = (Path(d)/x for x in ('plan', 'gaps', 'selection'))
+            first = ' '.join(map(str, BASE))
+            second = '6 3 .54 90 120 45 .5'
+            plan.write_text(f'30 2\n{first}\n{second}\n')
+            def trial(cut, start, end):
+                return (f'Plan 30 2\nSetting {first}\nSetting {second}\nWindow {start} {end}\n' +
+                        ''.join(f'Gap 0 {i} {cut} 30 0 {cut+30000} 31000 still 0 {10-i} .2\n'
+                                for i in range(2)) + 'Finished 1\n')
+            run = trial(30000, 0, 1000000)
+            results.write_text(run)
+            fit(SimpleNamespace(plan=plan, results=results, output=selection))
+            args = SimpleNamespace(plan=plan, results=results, selection=selection)
+            results.write_text(trial(900000, 800000, 1100000))
+            with self.assertRaisesRegex(ValueError, 'separate journey'):
+                report(args)
+            results.write_text(trial(1200000, 1100000, 1400000))
+            report(args)
+            for bad in (run.replace(second, first), run.replace('Finished 1', ''), run.replace('Plan 30', 'Plan 60'),
+                        run.replace('Window 0', 'Window 30000')):
+                results.write_text(bad)
+                with self.assertRaises(ValueError):
+                    checked(plan, results)
 
     def test_each_horizon_has_one_vote_and_badge_is_held_out(self):
         samples = {}

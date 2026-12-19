@@ -2562,6 +2562,7 @@ static int recordedSearches(const char* label){
 #include "assist_timing.h"
 #include "recorded_replay.h"
 #include "blackout_replay.h"
+#include "rest_replay.h"
 int main(int argc,char** argv){
     assert(std::abs(range_replay::disk(1.509592,0)-.68)<1e-5);
     assert(range_replay::disk(1,1)<range_replay::disk(1,0));
@@ -2587,6 +2588,8 @@ int main(int argc,char** argv){
     if(argc==6 && !strcmp(argv[5],"--assist-timing"))return assist_timing::run();
     if(argc==6 && !strcmp(argv[5],"--blackouts"))return blackout_replay::run();
     if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();
+    if(argc==6 && !strcmp(argv[5],"--rest"))return rest_replay::run();
+    rest_replay::check();
     if(argc==6)return recordedSearches(argv[5]);
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();

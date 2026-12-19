@@ -4,7 +4,7 @@
 namespace mobility_replay {
 using range_replay::Summary;
 struct Sample {RideReading r;unsigned age;};
-static int compare(){
+static std::vector<Sample> readSamples(){
     std::vector<Sample> samples;
     unsigned tick,utc,tod,age;int x,y,sigma,speed,course;
     while(std::cin>>tick>>utc>>tod>>x>>y>>sigma>>speed>>course>>age){
@@ -15,7 +15,12 @@ static int compare(){
         if(course>=0)r.course={sinf(course*.0174532925f),cosf(course*.0174532925f)};
         samples.push_back({r,age});
     }
-    if(!std::cin.eof() || samples.empty())return 1;
+    if(!std::cin.eof())samples.clear();
+    return samples;
+}
+static int compare(){
+    auto samples=readSamples();
+    if(samples.empty())return 1;
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::hasFix=true;binding::view=View::Rail;
     for(bool paused:{false,true}){

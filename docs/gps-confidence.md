@@ -83,6 +83,9 @@ Keep the previous phone settings. The [overnight test](assist-value.md#repeatabi
 That test and the walk use a different position model from a selected train.
 Keep the area model unchanged. A smaller area spread reduced coverage on the walk.
 
+See the [controlled GPS gaps](fusion-lab.md#create-controlled-gps-gaps-and-fit-the-motion-parameters)
+for separate tests of the motion model after a measured fix.
+
 ## Reproduce the tests
 
 Use the [timing replay instructions](assist-timing.md#reproduce-the-test) and the December 13 Europe edition.

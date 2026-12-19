@@ -9,6 +9,7 @@ from math import isfinite
 from pathlib import Path
 import random
 from statistics import fmean
+from struct import pack
 from fusion_lab import group, metrics
 
 
@@ -38,6 +39,8 @@ def plan(args):
         raise ValueError('Specify a multiple of 15 seconds from 30 to 86400')
     if args.selection:
         frozen = json.loads(args.selection.read_text())
+        if frozen['columns'] != list(NAMES) or frozen['baseline'] != list(BASE):
+            raise ValueError('The field settings have changed since the fit')
         settings = [BASE, frozen['setting']]
     else:
         if not 0 <= args.samples <= 1009:
@@ -127,17 +130,53 @@ def winner(values):
 
 def settings(path):
     with path.open() as f:
-        _, n = map(int, next(f).split())
+        step, n = map(int, next(f).split())
         rows = [tuple(map(float, s.split())) for s in f]
-    if len(rows) != n or rows[0] != BASE or any(len(x) != len(BASE) for x in rows):
+    if not n or len(rows) != n or rows[0] != BASE or any(len(x) != len(BASE) or not all(map(isfinite, x)) for x in rows):
         raise ValueError('Expected the field baseline and the complete plan')
-    return rows
+    return step, rows
+
+
+def checked(plan, results):
+    """Match the actual binary32 settings, leg intervals and completion marker to the run."""
+    step, params = settings(plan)
+    n = len(params)
+    windows, actual, headers, done = [], [], [], []
+
+    def data(stream):
+        for line in stream:
+            if line.startswith('Plan '):
+                headers.append(tuple(map(int, line.split()[1:])))
+            elif line.startswith('Setting '):
+                actual.append(tuple(map(float, line.split()[1:])))
+            elif line.startswith('Window '):
+                lo, hi = map(int, line.split()[1:])
+                if lo >= hi or (windows and windows[-1][1] > lo):
+                    raise ValueError('Use disjoint train windows in time order')
+                windows.append((lo, hi))
+            elif line.startswith('Finished '):
+                done.append(int(line.split()[1]))
+            else:
+                yield line
+
+    with results.open() as f:
+        samples, totals = measurements(data(f), n)
+    if headers != [(step, n)] or len(actual) != n or any(
+            len(a) != len(p) or pack('7f', *a) != pack('7f', *p) for a, p in zip(actual, params)):
+        raise ValueError('Use the plan that generated these results')
+    if not windows or done != [len(windows)]:
+        raise ValueError('Incomplete run')
+    for c in samples:
+        if not 0 <= c.leg < len(windows):
+            raise ValueError('Unknown leg')
+        lo, hi = windows[c.leg]
+        if not lo <= c.utc-c.age <= c.cut < c.utc < hi or c.cut % (1000*step):
+            raise ValueError('Observation outside its train interval or off the trial clock')
+    return params, samples, totals, (windows[0][0], windows[-1][1])
 
 
 def fit(args):
-    params = settings(args.plan)
-    with args.results.open() as f:
-        samples, totals = measurements(f, len(params))
+    params, samples, totals, (start, end) = checked(args.plan, args.results)
     if totals['absent_legs']:
         raise ValueError('Resolve the service choices before fitting')
     loss = losses(samples, len(params))
@@ -146,7 +185,7 @@ def fit(args):
     print('Eligible', len(loss), 'of', len(params), 'baseline', loss[0], 'winner', i, loss[i])
     print(dict(zip(NAMES, params[i])))
     with args.output.open('x') as out:
-        json.dump(dict(start=min(c.cut for c in samples)-30000, end=max(c.utc for c in samples),
+        json.dump(dict(start=start, end=end, baseline=BASE,
                        setting=params[i], columns=NAMES, index=i, losses=loss), out, indent=2)
 
 
@@ -164,18 +203,19 @@ def compare(samples, i):
 
 
 def report(args):
-    params = settings(args.plan)
-    with args.results.open() as f:
-        samples, totals = measurements(f, len(params))
+    params, samples, totals, (start, end) = checked(args.plan, args.results)
     if args.selection:
         frozen = json.loads(args.selection.read_text())
-        if not (max(q.utc for q in samples) < frozen['start'] or min(q.cut for q in samples)-30000 > frozen['end']):
+        if not (end <= frozen['start'] or start >= frozen['end']):
             raise ValueError('Use a separate journey for validation')
-        if len(params) != 2 or list(params[1]) != frozen['setting']:
+        if (len(params) != 2 or list(params[1]) != frozen['setting'] or list(BASE) != frozen['baseline']
+                or frozen['columns'] != list(NAMES)):
             raise ValueError('Supply the frozen settings')
         i = 1
     else:
         i = args.index
+    if not 0 <= i < len(params):
+        raise ValueError('Choose an index in the plan')
     groups, missing = compare(samples, i)
     print(dict(totals), 'unpaired', dict(missing))
     print('receiver scope group n (energy_m coverage% 50/80/90/95) baseline and trial', i)

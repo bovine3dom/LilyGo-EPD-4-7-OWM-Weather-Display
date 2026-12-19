@@ -10,6 +10,9 @@ struct Setting {
         assert(std::cin>>slow>>fast>>rate>>memory>>pace>>tau>>hold);
         assert(slow>0 && fast>0 && rate>0 && memory>0 && pace>=memory && tau>0 && hold>=0);
     }
+    void describe()const{
+        printf("Setting %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",slow,fast,rate,memory,pace,tau,hold);
+    }
     void install(CardPassage& path)const{
         for(unsigned i=0;i<path.branches();++i){
             auto& engine=path.branch(i).fusion;
@@ -66,21 +69,27 @@ static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::v
         auto targets=labels(d,cut,l.until);
         if(targets.empty()){++empty;continue;}
         Trial t;t.train=l.train;t.seed=history.front();t.decision=t.seed->delivered;
-        select(t);
-        for(unsigned i=1;i<history.size();++i)deliver(*history[i],history[i]->delivered);
-        // Freeze graph paging before forking. These trials change the
-        // motion law after the last report, never the chosen train or GPS.
         ++seeds;
-        auto& path=binding::cardRide->passage;
         for(unsigned i=0;i<params.size();++i){
-            params[i].install(path);
-            for(auto& q:targets){
-                auto& r=*q.ref;
+            // Recreate the graph for each setting. A long projection can
+            // page in the next tracks. Keep that state local to one trial.
+            select(t);
+            for(unsigned j=1;j<history.size();++j)deliver(*history[j],history[j]->delivered);
+            if(i)params[i].install(binding::cardRide->passage);
+            for(int h:horizons){
+                Time at=cut+h*1000;
+                if(at>=l.until)break;
                 MapEstimate e;ridebook::PositionDensity law;
-                binding::cardPosition(e,law,uint32_t(r.utc));
-                printf("Gap %u %u %lld %d %u %lld %lld %s",index,i,(long long)cut,q.horizon,
-                       unsigned(r.badge),(long long)r.utc,(long long)(r.utc-history.back()->utc),phase(history));
-                score(e,r,-1);
+                // Always advance on the same clock, including horizons
+                // where both receivers lost signal.
+                snapshot(e,law,uint32_t(at));
+                for(auto& q:targets)if(q.horizon==h){
+                    auto& r=*q.ref;
+                    if(r.utc!=at){e={};binding::cardPosition(e,law,uint32_t(r.utc));}
+                    printf("Gap %u %u %lld %d %u %lld %lld %s",index,i,(long long)cut,h,
+                           unsigned(r.badge),(long long)r.utc,(long long)(r.utc-history.back()->utc),phase(history));
+                    score(e,r,-1);
+                }
             }
         }
     }
@@ -91,10 +100,18 @@ static int run(){
     int step,warmup,mode;unsigned n,count;
     assert(std::cin>>step>>n && step>=30 && step<=86400 && step%15==0 && n && n<=1024);
     std::vector<Setting> params(n);
-    for(auto& x:params)x.read();
+    printf("Plan %d %u\n",step,n);
+    for(auto& x:params){x.read();x.describe();}
+    auto& p=params.front();auto field=ridebook::fieldMotion();
+    assert(p.slow==field.response.scatter.near && p.fast==field.response.scatter.far &&
+           p.rate==field.response.rateSigma && p.memory==field.memory.speed && p.pace==field.memory.pace &&
+           p.tau==field.seconds && p.hold==field.dwell.future);
     assert(std::cin>>warmup>>mode>>count && mode==0 && count);
     std::vector<Leg> legs(count);
-    for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
+    for(auto& l:legs){
+        assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
+        printf("Window %lld %lld\n",(long long)l.begin,(long long)l.until);
+    }
     Data d;d.read();
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
@@ -104,6 +121,7 @@ static int run(){
         if(found)replay(i,l,d,step*1000,params);
         else printf("Absent %u\n",i);
     }
+    printf("Finished %u\n",count);
     return 0;
 }
 }

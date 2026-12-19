@@ -145,6 +145,52 @@ def report(args):
         print(arm, scope, key, len(rows), *(tuple(round(x, 2) for x in metrics(v)) for v in zip(*rows)))
 
 
+def mobility(args):
+    from check_europe_badge import mobility_samples
+    sys.stdout.buffer.writelines(mobility_samples(args.ride, args.start, args.end))
+
+
+def rest_scores(lines):
+    arms = ('field', 'white', 'drift', 'repeat')
+    rows, groups, counts = defaultdict(dict), defaultdict(list), Counter()
+    for line in lines:
+        r = line.split()
+        if not r or r[0] != 'Rest':
+            continue
+        _, mode, arm, stamp, age, _, _, status, *other = r
+        row = rows['automatic' if mode == '0' else 'between', stamp, int(age)]
+        name = arms[int(arm)]
+        if name in row:
+            raise ValueError('Duplicate rest prediction')
+        if status == 'missing':
+            counts[name] += 1
+            row[name] = None
+        else:
+            row[name] = (int(status), float(other[0]), float(other[1]))
+    if not rows:
+        raise ValueError('No rest predictions')
+    for (mode, _, age), row in rows.items():
+        if len(row) != len(arms):
+            raise ValueError('Missing rest comparison')
+        if None in row.values():
+            counts['any'] += 1
+            continue
+        scope = 'partial' if any(r[0] for r in row.values()) else 'complete'
+        for key in ('all', f'{age}s'):
+            for arm in arms:
+                groups[mode, scope, key, arm].append(row[arm][1:])
+    return groups, counts
+
+
+def rest(args):
+    with args.output.open() as f:
+        groups, counts = rest_scores(f)
+    print('Missing', dict(counts))
+    print('mode scope age model n energy_m coverage% 50/80/90/95')
+    for keys, values in sorted(groups.items()):
+        print(*keys, len(values), *(round(x, 2) for x in metrics(values)))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(required=True)
@@ -155,6 +201,14 @@ if __name__ == '__main__':
     p.add_argument('--phone', type=Path, action='append', default=[])
     p.add_argument('--audit', action='store_true')
     p.set_defaults(fn=prepare)
+    p = cmd.add_parser('mobility')
+    p.add_argument('ride', type=Path)
+    p.add_argument('start')
+    p.add_argument('end')
+    p.set_defaults(fn=mobility)
+    p = cmd.add_parser('rest')
+    p.add_argument('output', type=Path)
+    p.set_defaults(fn=rest)
     p = cmd.add_parser('report')
     p.add_argument('outputs', nargs='+', type=Path)
     p.set_defaults(fn=report)
