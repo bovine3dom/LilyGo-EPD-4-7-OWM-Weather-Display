@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from imu_stress import perturb
-from route_boost import LIMIT, Trial, correction, disjoint, fit, inputs, mix
+from route_boost import LIMIT, Trial, correction, disjoint, fit, inputs, mix, scaled, shrink
 
 
 def sample(i):
@@ -44,6 +44,18 @@ class RouteBoost(unittest.TestCase):
         self.assertEqual(fit(rows), fit(rows+[replace(r, badge=True, head=r.tail, tail=r.head) for r in rows]))
         self.assertLess(correction(fit(rows), rows[0].features), 0)
         self.assertGreater(correction(fit(rows), rows[1].features), 0)
+
+    def test_validate_strength_on_distinct_legs(self):
+        rows = [replace(sample(i), leg=(0, i//20)) for i in range(40)]
+        self.assertEqual(shrink(rows), 1)
+        # Opposite relationships on the two legs favour the original odds.
+        flipped = rows[:20]+[replace(r, head=r.tail, tail=r.head) for r in rows[20:]]
+        self.assertEqual(shrink(flipped), 0)
+        self.assertEqual(correction(scaled(fit(rows), 0), rows[0].features), 0)
+        with self.assertRaisesRegex(ValueError, 'separate legs'):
+            shrink(rows[:20])
+        with self.assertRaisesRegex(ValueError, 'Overlapping'):
+            shrink(rows+[replace(rows[0], leg=(0, 1))])
 
     def test_pair_only_uses_features_known_at_launch(self):
         row = 'Beam 0 120000 0 150000 31000 1 2 .3 .5 11 12 4 .3 .6 .7 .8 0 300 10 5 200 300 29 1200 240\n'

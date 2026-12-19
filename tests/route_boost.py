@@ -164,6 +164,46 @@ def fit(rows, constant=False):
     return model
 
 
+def scaled(model, fraction):
+    # Quantize before validation. The badge needs no extra parameters.
+    return [(k, s, round(a*fraction), round(b*fraction)) for k, s, a, b in model]
+
+
+def shrink(training):
+    """Estimate the correction strength on the training journeys alone.
+
+    Leave out a complete leg, refit, then score the omitted leg. Give each
+    leg one vote and each origin in that leg the same share. Observations
+    from one long sleeper can otherwise dominate both fit and validation.
+    """
+    phone = [r for r in training if not r.badge]
+    legs = sorted({r.leg for r in phone})
+    if len(legs) < 2:
+        raise ValueError('Need separate legs for internal validation')
+    # Evaluate the integer coefficients the production scorer would see.
+    losses = [0.] * 33
+    for leg in legs:
+        train = [r for r in phone if r.leg != leg]
+        valid = [r for r in phone if r.leg == leg]
+        disjoint_leg(train, valid)
+        model = fit(train)
+        counts = Counter(r.cut for r in valid)
+        for k in range(len(losses)):
+            nodes = scaled(model, k/32)
+            for r in valid:
+                w = mix(r.prior, correction(nodes, r.features))
+                losses[k] += r.score(w)[0]/(len(legs)*len(counts)*counts[r.cut])
+    return min(range(len(losses)), key=losses.__getitem__)/32
+
+
+def disjoint_leg(train, valid):
+    # Neighbouring forecasts overlap. An input or target inside the held
+    # leg would leak evidence even if it had a different cutoff time.
+    start, end = min(r.utc-r.age for r in valid), max(r.utc for r in valid)
+    if any(r.utc >= start and r.utc-r.age <= end for r in train):
+        raise ValueError('Overlapping leg clocks')
+
+
 def disjoint(training, test):
     # Use separate recordings. Keep the whole time range of each journey
     # together, including gaps and the prefixes of overlapping forecasts.
@@ -193,6 +233,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--train', nargs='+', type=Path, required=True)
     p.add_argument('--test', nargs='+', type=Path, required=True)
+    p.add_argument('--shrink', action='store_true', help='Fit the strength by leaving out one training leg at a time')
     p.add_argument('--output', type=Path, help='Private little-endian Q11 tree table for the inference probe')
     args = p.parse_args()
 
@@ -211,6 +252,10 @@ def main():
         return rows
     training = read(args.train)
     model, scalar = fit(training), fit(training, constant=True)
+    if args.shrink:
+        strength = shrink(training)
+        model = scaled(model, strength)
+        print('Training-leg strength', strength)
     print('Trees', len(model), 'bytes', 8*len(model), 'splits', dict(Counter(NAMES[k] for k, *_ in model)))
     test = read(args.test)
     disjoint(training, test)
