@@ -44,7 +44,7 @@ class Recorded(unittest.TestCase):
         self.assertEqual(missing['no-badge'], 1)
         with self.assertRaises(ValueError):
             paired(data + data)
-        with self.assertRaisesRegex(ValueError, 'Neutral turn'):
+        with self.assertRaisesRegex(ValueError, 'Neutral control'):
             paired(data + ['Recorded neutral 2 3000 1000 0 45 .6'])
 
     def test_vector_intervals_preserve_measurement_order_and_boundaries(self):
@@ -95,6 +95,12 @@ class Blackouts(unittest.TestCase):
         names, groups, totals = trial_results(rows)
         self.assertEqual(len(groups['phone', 'partial', 'with-turns']), 1)
         self.assertEqual((names[1], totals['used']), ('turn', 1))
+        mixed = rows.copy()
+        mixed[0] = mixed[0].replace('neutral', 'mix-neutral')
+        self.assertEqual(trial_results(mixed)[1], groups)
+        mixed[7] = mixed[7].replace('.35', '.40')
+        with self.assertRaisesRegex(ValueError, 'Neutral control'):
+            trial_results(mixed)
         for index, before, after in [(4, '58000', '60001'), (3, '58000', '30000'), (4, '58000', '57000'),
                                      (7, '.35', '.26'), (9, '1', '2')]:
             bad = rows.copy()

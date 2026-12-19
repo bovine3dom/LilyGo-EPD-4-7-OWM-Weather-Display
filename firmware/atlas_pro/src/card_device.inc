@@ -11,9 +11,39 @@ badge::MapBuf<eur::Network> cardNet;
 bool awayFromTable=false,awayFromGraph=false,cardPicker=false,visibleCardPicker=false;
 unsigned printedRide=0;
 bool printedWaiting=false;
+#ifdef H752_DARWIN_TRIAL
+#include "darwin_fixture.h"
+// Decode once in PSRAM. A saved replay and a fresh live ride share the
+// immutable tables. Each trajectory has its own departure history.
+const ridebook::DarwinPrior* runningTrial(){
+    using Table=ridebook::DarwinTable;
+    struct Cache {
+        Table arrival,pass;
+        ridebook::DarwinPrior law{&arrival,&pass,.35f,.35f,true,ridebook::DarwinPrior::Relative};
+    };
+    static Cache* tables=[]()->Cache*{
+        auto p=ps_malloc(sizeof(Cache));
+        if(!p){Serial.println("Darwin: allocation failed");return nullptr;}
+        auto t=new(p) Cache;
+        if(!t->arrival.load(darwin_arrival,sizeof(darwin_arrival),Table::Arrival) ||
+           !t->pass.load(darwin_pass,sizeof(darwin_pass),Table::Pass)){
+            t->~Cache();free(t);Serial.println("Darwin: invalid tables");return nullptr;
+        }
+        Serial.printf("Darwin: relative trial, %u B in PSRAM\n",unsigned(sizeof(Cache)));
+        return t;
+    }();
+    return tables?&tables->law:nullptr;
+}
+#endif
 bool allocateJourney(){
-    if(!cardRide){auto p=ps_malloc(sizeof(eur::CardJourney));if(p)cardRide.reset(new(p) eur::CardJourney);}
-    return bool(cardRide);
+    if(!cardRide){
+        auto p=ps_malloc(sizeof(eur::CardJourney));if(!p)return false;
+        cardRide.reset(new(p) eur::CardJourney);
+#ifdef H752_DARWIN_TRIAL
+        cardRide->passage.progressPrior(runningTrial());
+#endif
+    }
+    return true;
 }
 bool europeanTrack(){return awayFromGraph && (sdOnly || !replay.active()) && sdTerrain.known && sdTerrain.bounds.contains(receiverCentre);}
 bool europeanTimes(){

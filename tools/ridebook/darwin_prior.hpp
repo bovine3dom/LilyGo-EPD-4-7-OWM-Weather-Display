@@ -23,7 +23,8 @@ class DarwinTable {
     struct Row {
         float seconds[MotionLaw::Cells+1];
         float sample(int i,float f)const{return seconds[i]+f*(seconds[i+1]-seconds[i]);}
-    } rows[6][8][7];
+    } rows[Rows];
+    static constexpr unsigned Duration=1,Delay=7,Trend=55;
     bool loaded=false;
     static unsigned duration(float s){return (s>=180)+(s>=300)+(s>=600)+(s>=900)+(s>=1800);}
     static unsigned delay(float m){return (m>=0)+(m>=1)+(m>=3)+(m>=5)+(m>=10)+(m>=15)+(m>=30);}
@@ -38,21 +39,32 @@ public:
         auto offset=[&](unsigned i){return u32(data+8+4*i);};
         if(offset(0) || offset(Rows)!=bytes-Start)return false;
         auto slice=[&](unsigned i){return Cursor{data+Start+offset(i),data+Start+offset(i+1)};};
+        float tickWidth=event==Pass?30:60;
         for(unsigned j=0;j<Rows;++j){
             if(offset(j)>offset(j+1) || offset(j+1)>bytes-Start)return false;
             auto c=slice(j);int previous=INT32_MIN;
             while(c.p<c.end){
                 if(c.end-c.p<3 || (c.p[2]==255 && c.end-c.p<7) || c.tick()<=previous)return false;
-                previous=c.tick();if(!c.take())return false;
+                previous=c.tick();if(previous%2)tickWidth=30;
+                if(!c.take())return false;
             }
         }
         if(!offset(1))return false;
-        for(unsigned d=0;d<6;++d)for(unsigned l=0;l<8;++l)for(unsigned r=0;r<7;++r){
-            Cursor level[]={slice(0),slice(1+d),slice(7+d*8+l),slice(55+(d*8+l)*7+r)};
+        for(unsigned row=1;row<Rows;++row){
+            // Evaluate each parent too. A missing observation on the
+            // badge differs from a missing report in the training archive.
+            Cursor level[]={slice(0),slice(0),slice(0),slice(0)};
+            int last=row>=Trend?3:row>=Delay?2:1;
+            unsigned j=row;
+            for(int i=last;i>0;--i){
+                level[i]=slice(j);
+                if(i==3)j=Delay+(j-Trend)/7;
+                if(i==2)j=Duration+(j-Delay)/8;
+            }
             // Pool exactly as in darwin_progress.py. Each parent supplies
             // 'shrink' observations. An empty row inherits all its mass.
             double left=1;
-            for(int i=3;i>=0;--i){
+            for(int i=last;i>=0;--i){
                 double total=i?shrink:0;
                 for(auto it=level[i];it.p!=it.end;)total+=it.take();
                 level[i].unit=left/total;left=shrink*level[i].unit;
@@ -60,17 +72,17 @@ public:
             double cdf=0;int knot=MotionLaw::Cells;
             while(knot>=0){
                 int tick=INT32_MAX;
-                for(auto& c:level)tick=std::min(tick,c.tick());
+                for(int i=0;i<=last;++i)tick=std::min(tick,level[i].tick());
                 if(tick==INT32_MAX)return false;
                 double mass=0;
-                for(auto& c:level)if(c.tick()==tick)mass+=c.unit*c.take();
-                // A reported actual has minute precision. Spread ties over
-                // that minute. A working pass clock can have a half minute.
+                for(int i=0;i<=last;++i)if(level[i].tick()==tick)mass+=level[i].unit*level[i].take();
+                // Spread ties over one reporting bin. Adjacent half-minute
+                // pass bins must meet in order at their shared boundary.
                 while(knot>=0){
                     float edge=.5f*MotionLaw::normal(1);
                     double p=std::clamp(1-MotionLaw::normal(knot),edge,1-edge);
                     if(p>cdf+mass)break;
-                    rows[d][l][r].seconds[knot--]=float(30*tick+60*((p-cdf)/mass-.5));
+                    rows[row].seconds[knot--]=float(30*tick+tickWidth*((p-cdf)/mass-.5));
                 }
                 cdf+=mass;
             }
@@ -79,12 +91,15 @@ public:
     }
     // Interpolate neighbouring minute reports for a continuous delay estimate.
     // The rank stays fixed when later evidence changes a motion cell's mass.
-    float change(float seconds,float late,float recent,float z)const{
+    float change(float seconds,float late,float recent,float z,bool history=true)const{
         int i=0;while(i+1<MotionLaw::Cells && z>MotionLaw::z(i+1))++i;
         float f=std::clamp((z-MotionLaw::z(i))/(MotionLaw::z(i+1)-MotionLaw::z(i)),0.f,1.f);
-        auto& table=rows[duration(seconds)];
+        unsigned d=duration(seconds);
+        if(!std::isfinite(late))return rows[Duration+d].sample(i,f);
         auto at=[&](unsigned j){
-            auto pick=[&](unsigned k){return table[j][k].sample(i,f);};
+            unsigned pair=d*8+j;
+            if(!history)return rows[Delay+pair].sample(i,f);
+            auto pick=[&](unsigned k){return rows[Trend+pair*7+k].sample(i,f);};
             if(!std::isfinite(recent))return pick(6);
             float m=recent/60,lo=floorf(m),a=pick(trend(lo));
             return a+(m-lo)*(pick(trend(lo+1))-a);
@@ -102,12 +117,17 @@ struct DarwinPrior {
     const DarwinTable* pass=nullptr;
     float weight=0,passShare=.35f;
     bool history=true;
+    enum Effect {Blend,Relative,Increment} effect=Blend;
     float resolutionS=60,extrapolateS=3600;
-    float rate(float base,float run,float late,float recent,float z)const{
+    float rate(float base,float run,float late,float recent,float z,bool missing=false)const{
         if(!(weight>0 && run>0 && base>0) || !arrival || !arrival->ready() || !std::isfinite(late))return base;
         auto pace=[&](const DarwinTable& table,float span){
-            float delta=table.change(span,late,history?recent:NAN,z);
-            return std::max(0.f,1+delta/span);
+            float delta=table.change(span,late,recent,z,history && !missing);
+            if(effect==Blend)return std::max(0.f,1+delta/span);
+            // Correct the field clock at the same percentile. Subtract
+            // normal running variation to isolate disruption and recovery.
+            float reference=effect==Relative?table.change(span,NAN,NAN,z):0;
+            return asinhf((delta-reference)/span);
         };
         float value=pace(*arrival,run);
         if(pass && pass->ready() && passShare>0)
@@ -117,6 +137,7 @@ struct DarwinPrior {
         float w=std::min(1.f,weight)*run/(run+resolutionS);
         float beyond=std::max(0.f,run-3600)/extrapolateS;
         w/=1+beyond*beyond;
+        if(effect!=Blend)return base*expf(-w*value);
         float blended=(1-w)/base+w*value;
         return blended>0?1/blended:base;
     }
@@ -150,9 +171,11 @@ struct RunProgress {
             if(std::isfinite(actual))late=actual;
         }
         float old=before==last?previous:observed(before);
-        float recent=before>=0 && q.dep(from)-q.dep(before)<=3600?late-old:NAN;
+        bool comparable=before>=0 && q.dep(from)-q.dep(before)<=3600;
+        float recent=comparable?late-old:NAN;
         previous=late;last=int(from);
-        return prior->rate(base,float(q.publishedArr(to)-q.dep(from)),late,recent,z);
+        bool missing=comparable && !std::isfinite(old);
+        return prior->rate(base,float(q.publishedArr(to)-q.dep(from)),late,recent,z,missing);
     }
 };
 }

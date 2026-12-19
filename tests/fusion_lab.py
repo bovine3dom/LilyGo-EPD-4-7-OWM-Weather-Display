@@ -141,7 +141,7 @@ def paired(lines):
             continue
         _, name, leg, utc, age, status, *rest = fields
         if name not in MASKS + ('course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
-                                'arrival', 'passing', 'darwin', 'gentle', 'no-trend'):
+                                'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
             raise ValueError('Unknown comparison')
         if name not in arms:
             arms.append(name)
@@ -162,7 +162,7 @@ def paired(lines):
         if set(row) != set(arms):
             raise ValueError('Unpaired observations')
         if 'neutral' in row and row['all'] != row['neutral']:
-            raise ValueError('Neutral turn likelihood changed the GPS forecast')
+            raise ValueError('Neutral control changed the GPS forecast')
         # A receiver ablation can remove nearly all predictions. Keep the
         # remaining paired comparisons independent of that loss of coverage.
         for arm in arms:

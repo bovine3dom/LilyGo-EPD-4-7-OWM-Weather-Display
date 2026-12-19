@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'ridebook'))
 from darwin_progress import Law, coarsen, evaluate, legs, pack_prior, report, update
+from check_darwin_bank import quantized
 
 
 class Progress(unittest.TestCase):
@@ -94,6 +95,13 @@ class Progress(unittest.TestCase):
         self.assertEqual(decode(61), {123: 255})
         self.assertEqual(decode(390), {7: 200000})
         self.assertEqual(blob, pack_prior(dict(reversed(list(data.items()))), 'pass', 1))
+
+    def test_condense_on_report_clock(self):
+        law = quantized([0., .5, 1.], [-1., 1., 1.], .5)
+        self.assertEqual(law.outcomes, [-1., -.5, 0., .5, 1.])
+        self.assertEqual(law.cdf, [0., .0625, .1875, .3125, .4375, 1.])
+        with self.assertRaises(ValueError):
+            quantized([0., 1.], [1., -1.], 1.)
 
     def test_known_history_control(self):
         data = {(10, 5, 4, -2): 8, (10, 5, -2, 3): 5, (10, 5, None, -1): 100}

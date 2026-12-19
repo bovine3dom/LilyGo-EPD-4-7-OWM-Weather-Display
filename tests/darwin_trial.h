@@ -10,6 +10,8 @@ static const Arm arms[]={
     {"darwin",{&arrivals,&passes,.35f,.35f}},
     {"gentle",{&arrivals,&passes,.10f,.35f}},
     {"no-trend",{&arrivals,&passes,.35f,.35f,false}},
+    {"relative",{&arrivals,&passes,.35f,.35f,true,ridebook::DarwinPrior::Relative}},
+    {"increment",{&arrivals,&passes,.35f,.35f,true,ridebook::DarwinPrior::Increment}},
     {"neutral",{&arrivals,&passes,0,.35f}},
 };
 static void load(const std::string& dir){

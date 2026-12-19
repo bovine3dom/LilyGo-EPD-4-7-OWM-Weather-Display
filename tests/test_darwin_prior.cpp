@@ -2,6 +2,8 @@
 #include "../tools/ridebook/rail_fusion.hpp"
 #include <cassert>
 #include <vector>
+#include <iostream>
+#include <iomanip>
 using namespace ridebook;
 using Bytes=std::vector<uint8_t>;
 static constexpr unsigned start=8+392*4;
@@ -37,6 +39,19 @@ static void parse(){
     word(b,12,14);word(b,16,14); // descending entries in one histogram
     assert(!load());b=packed();
     b.pop_back();assert(!load());
+    // Two close, equal peaks: one minute of jitter would reverse the
+    // order of neighbouring quantiles on the working half-minute clock.
+    b=packed();b[4]=1;
+    b.insert(b.begin()+start+7,7,0);
+    word(b,start+7,1|(255u<<16));
+    word(b,start+10,1000);
+    for(unsigned i=1;i<=391;++i)word(b,8+4*i,u32(b.data()+8+4*i)+7);
+    assert(table.load(b.data(),b.size(),DarwinTable::Pass));
+    float prev=INFINITY;
+    for(int i=0;i<=MotionLaw::Cells;++i){
+        float v=table.change(60,0,0,MotionLaw::z(i));
+        assert(v<prev);prev=v;
+    }
 }
 static void projection(){
     auto bytes=packed();
@@ -55,7 +70,13 @@ static void projection(){
     }
     assert(timing.rate(1,600,180,120,0)>1 && timing.rate(1,600,180,NAN,0)<1);
     auto missing=timing;missing.history=false;
-    assert(missing.rate(1,600,180,120,0)==timing.rate(1,600,180,NAN,0));
+    assert(missing.rate(1,600,180,120,0)==1 && timing.rate(1,600,180,NAN,0,true)==1);
+    auto adjusted=timing;adjusted.effect=DarwinPrior::Relative;
+    assert(adjusted.rate(.7f,600,180,120,0)>.7f);
+    assert(adjusted.rate(.7f,600,180,NAN,0)<.7f);
+    assert(adjusted.rate(.7f,600,180,120,2,true)==.7f);
+    adjusted.effect=DarwinPrior::Increment;
+    assert(adjusted.rate(.7f,600,180,120,2,true)>.7f);
     auto neutral=timing;neutral.weight=0;
     assert(neutral.rate(1.2f,600,180,120,0)==1.2f);
     bytes[4]=1;
@@ -95,4 +116,27 @@ static void projection(){
     auto held=forecastPhase(q,a,49000,0,NAN,1,true,0,nullptr,1,true,false,{},-1,nullptr,NAN,{},{},nullptr,{&timing,&ev,2});
     assert(held.ok && held.platform && held.atStation==11 && held.chain==6000);
 }
-int main(){parse();projection();}
+// Emit the badge's actual 25 quantiles for the held-day clock check.
+static void exportKnots(){
+    Bytes b{std::istreambuf_iterator<char>(std::cin),{}};
+    DarwinTable table;
+    assert(b.size()>=8 && u16(b.data()+4)<=1);
+    assert(table.load(b.data(),b.size(),DarwinTable::Event(u16(b.data()+4))));
+    std::cout<<std::setprecision(9);
+    for(int i=0;i<=MotionLaw::Cells;++i)std::cout<<MotionLaw::normal(i)<<' ';
+    std::cout<<'\n';
+    for(float duration:{1,3,5,10,15,30})for(float late:{-1,0,1,3,5,10,15,30}){
+        for(float recent:{-2.f,-1.f,0.f,1.f,2.f,5.f,NAN,INFINITY}){
+            std::cout<<duration<<' '<<late<<' '<<recent;
+            for(int i=0;i<=MotionLaw::Cells;++i){
+                auto z=MotionLaw::z(MotionLaw::Cells-i);
+                std::cout<<' '<<table.change(60*duration,60*late,60*recent,z,!std::isinf(recent))/60;
+            }
+            std::cout<<'\n';
+        }
+    }
+}
+int main(int argc,char** argv){
+    parse();projection();
+    if(argc>1){assert(argc==2 && !strcmp(argv[1],"--knots"));exportKnots();}
+}

@@ -268,7 +268,7 @@ def trial_results(lines):
         lo, hi = windows[c.leg]
         if not lo <= c.utc-c.age <= c.cut < c.utc < hi or c.cut % step:
             raise ValueError('Invalid reference time')
-        if 'neutral' in names and row[names.index('neutral')] != row[0]:
+        if any(row[i] != row[0] for i, name in enumerate(names) if name.endswith('neutral')):
             raise ValueError('Neutral control changed a forecast')
         extra = []
         if source in ('M', 'J', 'K'):
