@@ -2,7 +2,7 @@
 """Test turn direction with disjoint GPS course, position and reference epochs."""
 from math import atan2, degrees, hypot, isfinite, sqrt
 from random import Random
-from phone_gnss import checkpoints
+from phone_gnss import replay_rows
 from phone_sensors import SensorLog
 
 
@@ -11,9 +11,7 @@ def handling(path):
         return []
     log = SensorLog([])
     with path.open('rb') as f:
-        for r in checkpoints(f):
-            if r is None:
-                raise ValueError('Interrupted motion file')
+        for r in replay_rows(f):
             if r['type'] in ('motionStart', 'motion', 'motionEnd'):
                 log.observe(r)
     log.finish(False)

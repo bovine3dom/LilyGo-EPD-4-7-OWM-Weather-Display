@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools' / 'ridebook'))
 from decode_flight import slots
-from phone_gnss import badge_time_ms, checkpoints
+from phone_gnss import badge_time_ms, replay_rows
 from phone_sensors import SensorLog
 from course_proxy import CourseProxy
 from utc_windows import instant
@@ -21,9 +21,7 @@ from utc_windows import instant
 
 def observations(stream, sensors=None):
     seen = set()
-    for r in checkpoints(stream):
-        if r is None:
-            raise ValueError('Interrupted phone log')
+    for r in replay_rows(stream):
         if r['type'] == 'start' and r.get('requestsOnly'):
             raise ValueError('Use a continuous recording')
         if sensors is not None:

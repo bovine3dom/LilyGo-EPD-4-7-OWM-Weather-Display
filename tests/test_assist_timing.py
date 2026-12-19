@@ -5,6 +5,7 @@ from io import BytesIO, StringIO
 import json
 from types import SimpleNamespace
 import unittest
+import zlib
 from assist_timing import ARMS, ARM_NAMES, MotionInputs, compare, diagnose, observations, recorded_replies, scenarios, summarize
 from course_proxy import CourseProxy
 
@@ -27,6 +28,21 @@ class Timing(unittest.TestCase):
                          [(1000, 1003, 450000000, 90000000, 700, -1, -1)])
         with self.assertRaises(ValueError):
             list(observations(trace(dict(type='start', requestsOnly=True))))
+
+    def test_interrupted_phone_replay_keeps_only_verified_checkpoints(self):
+        row = dict(type='fix', utcMs=1000, elapsedNs=12345678, bootNs=14345679,
+                   lat=45, lon=9, accuracyM=300)
+        good = trace(row).getvalue()
+        last = trace(dict(row, utcMs=3000)).getvalue()
+        with self.assertWarnsRegex(RuntimeWarning, '1 verified'):
+            inputs = list(observations(BytesIO(good + last[:-2])))
+        self.assertEqual(inputs, list(observations(BytesIO(good))))
+        with self.assertRaisesRegex(ValueError, 'first complete'):
+            list(observations(BytesIO(last[:-4])))
+        corrupt = bytearray(last)
+        corrupt[-8] ^= 1
+        with self.assertRaises(zlib.error):
+            list(observations(BytesIO(good + corrupt)))
 
     def test_independent_course_pairs_and_delayed_delivery(self):
         proxy = CourseProxy()

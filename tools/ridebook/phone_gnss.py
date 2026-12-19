@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from statistics import fmean, median
 import sys
+import warnings
 import zlib
 
 from card_ride import collect
@@ -55,6 +56,20 @@ def checkpoints(stream):
                 yield row
             block.clear()
             decoder = None
+
+
+def replay_rows(stream):
+    """Read self-contained replay inputs up to the last verified checkpoint."""
+    count = 0
+    for row in checkpoints(stream):
+        if row is None:
+            if not count:
+                raise ValueError('Interrupted phone log before the first complete checkpoint')
+            warnings.warn(f'Interrupted phone log. Replaying {count} verified rows. The last checkpoint is incomplete.',
+                          RuntimeWarning, stacklevel=2)
+            return
+        count += 1
+        yield row
 
 
 def gps_l1(raw):
