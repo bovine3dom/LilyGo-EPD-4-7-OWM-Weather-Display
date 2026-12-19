@@ -93,8 +93,14 @@ def extract(args):
             windows.append((lo, hi, -1, 0, 0, name))
     if args.order_test and not (args.motion or args.course_proxy):
         raise ValueError('Use --order-test with --motion or --course-proxy')
-    if args.handling and not args.course_proxy:
-        raise ValueError('Use --handling with --course-proxy')
+    if (args.handling or args.gyro_seed is not None) and not args.course_proxy:
+        raise ValueError('Use simulated handling and noise with --course-proxy')
+    if args.gap_stride is not None:
+        if not (args.motion or args.course_proxy) or args.order_test:
+            raise ValueError('Choose --motion or --course-proxy for controlled gaps')
+        if not 30 <= args.gap_stride <= 86400 or args.gap_stride % 15:
+            raise ValueError('Use a stride of 30 to 86400 seconds in steps of 15')
+        print('I', args.gap_stride, end=' ')
     if args.offsets:
         print('O', end=' ')
     if args.gps_noise == 'badge' or args.gps_vectors == 'badge':
@@ -102,7 +108,7 @@ def extract(args):
             raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
         print('V' if args.gps_vectors else 'L', end=' ')
     elif args.policy or args.dwell or args.platforms or args.gps_noise or args.gps_vectors or args.motion or args.course_proxy:
-        if not args.budget:
+        if not args.budget and not args.gap_stride:
             raise ValueError('Select the first opportunity with --budget')
         design = ('J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
                   'C' if args.gps_vectors else 'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D')
@@ -114,7 +120,7 @@ def extract(args):
     def inside(t):
         return any(lo <= t < hi for lo, hi, *_ in windows)
 
-    motion = CourseProxy(args.handling) if args.course_proxy else MotionInputs() if args.motion else None
+    motion = CourseProxy(args.handling, args.gyro_seed) if args.course_proxy else MotionInputs() if args.motion else None
     with args.phone.open('rb') as stream:
         for obs in observations(stream, motion):
             if inside(obs[0]) and not (args.course_proxy and motion.reserved(obs[0])):
@@ -382,6 +388,7 @@ if __name__ == '__main__':
     mode.add_argument('--budget', type=int, default=0, choices=(60, 180, 300, 420, 540),
                       help='Run full legs, with this many seconds until the first search')
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
+    mode.add_argument('--gap-stride', type=int, help='Start controlled motion gaps every N seconds for --blackouts')
     design = make.add_mutually_exclusive_group()
     design.add_argument('--gps-noise', choices=('phone', 'badge'),
                         help='Vary phone GPS noise at fixed --budget times, or use local --reference inputs only')
@@ -391,6 +398,7 @@ if __name__ == '__main__':
                         help='Compare GPS alone, turns during searches, all turns and reversed turns with fixed --budget')
     design.add_argument('--course-proxy', action='store_true', help='Use separate GPS courses as proxy turn measurements')
     make.add_argument('--handling', type=Path, help='Add measured phone motion from a stationary trial to proxy turns')
+    make.add_argument('--gyro-seed', type=int, help='Add repeatable gyro bias and white noise to proxy turns')
     make.add_argument('--order-test', action='store_true', help='Compare immediate and batched turn delivery with controls')
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')

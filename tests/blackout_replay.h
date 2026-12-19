@@ -60,7 +60,32 @@ static const char* phase(const std::vector<const Fix*>& v){
     float dv=1000*(b.speed-a.speed)/(b.utc-a.utc);
     return dv>.10f?"accelerate":dv<-.10f?"brake":"cruise";
 }
-static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::vector<Setting>& params){
+// One gyro stream, one fixed service and one GPS prefix per cutoff. The
+// update uses angles and sensor quality only, never velocity or position.
+struct Gyro {
+    CardTurn filter;
+    std::vector<Turn>::const_iterator next,end;
+    unsigned applied=0,skipped=0;
+    Time cutoff,latest=0;
+    bool mirror;
+    Gyro(const Data& d,Time cut,int arm):next(std::lower_bound(d.turns.begin(),d.turns.end(),cut,
+        [](auto& t,Time time){return t.start<time;})),end(d.turns.end()),cutoff(cut),mirror(arm==2 || arm==4){
+        if(!arm)next=end;
+        if(arm==3 || arm==4)filter.model.power*=.1f;
+        if(arm==5)filter.model.coupled=0;
+    }
+    void advance(Time at){
+        while(next!=end && next->ready<=at){
+            auto& t=*next++;assert(t.start>=cutoff && t.end<=t.ready);
+            latest=t.ready;
+            auto m=t.measurement;
+            if(mirror)m.rightDeg=-m.rightDeg;
+            if(filter.observe(binding::cardRide->passage,m)==CardTurn::Applied)++applied;
+            else ++skipped;
+        }
+    }
+};
+static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::vector<Setting>& params,bool gyro){
     unsigned attempts=0,unseeded=0,empty=0,seeds=0;
     for(Time cut=(l.begin+step-1)/step*step;cut+30000<l.until;cut+=step){
         ++attempts;
@@ -75,13 +100,19 @@ static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::v
             // page in the next tracks. Keep that state local to one trial.
             select(t);
             for(unsigned j=1;j<history.size();++j)deliver(*history[j],history[j]->delivered);
-            if(i)params[i].install(binding::cardRide->passage);
+            if(i && !gyro)params[i].install(binding::cardRide->passage);
+            Gyro sensor(d,cut,gyro?int(i):0);
             for(int h:horizons){
                 Time at=cut+h*1000;
                 if(at>=l.until)break;
                 MapEstimate e;ridebook::PositionDensity law;
                 // Always advance on the same clock, including horizons
                 // where both receivers lost signal.
+                if(gyro){
+                    sensor.advance(at);
+                    printf("Motion %u %u %lld %d %u %u %lld\n",index,i,(long long)cut,h,
+                           sensor.applied,sensor.skipped,(long long)sensor.latest);
+                }
                 snapshot(e,law,uint32_t(at));
                 for(auto& q:targets)if(q.horizon==h){
                     auto& r=*q.ref;
@@ -98,27 +129,36 @@ static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::v
 }
 static int run(){
     int step,warmup,mode;unsigned n,count;
-    assert(std::cin>>step>>n && step>=30 && step<=86400 && step%15==0 && n && n<=1024);
+    bool gyro=std::cin.peek()=='I';
+    if(gyro){
+        char tag,source;assert(std::cin>>tag>>step>>source && std::strchr("MKJ",source));
+        printf("Trial %d %c field turn mirror weak weak-mirror neutral\n",step,source);n=6;
+    }else{
+        assert(std::cin>>step>>n && n && n<=1024);
+        printf("Plan %d %u\n",step,n);
+    }
+    assert(step>=30 && step<=86400 && step%15==0);
     std::vector<Setting> params(n);
-    printf("Plan %d %u\n",step,n);
-    for(auto& x:params){x.read();x.describe();}
-    auto& p=params.front();auto field=ridebook::fieldMotion();
-    assert(p.slow==field.response.scatter.near && p.fast==field.response.scatter.far &&
-           p.rate==field.response.rateSigma && p.memory==field.memory.speed && p.pace==field.memory.pace &&
-           p.tau==field.seconds && p.hold==field.dwell.future);
+    if(!gyro){
+        for(auto& x:params){x.read();x.describe();}
+        auto& p=params.front();auto field=ridebook::fieldMotion();
+        assert(p.slow==field.response.scatter.near && p.fast==field.response.scatter.far &&
+               p.rate==field.response.rateSigma && p.memory==field.memory.speed && p.pace==field.memory.pace &&
+               p.tau==field.seconds && p.hold==field.dwell.future);
+    }
     assert(std::cin>>warmup>>mode>>count && mode==0 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs){
         assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
         printf("Window %lld %lld\n",(long long)l.begin,(long long)l.until);
     }
-    Data d;d.read();
+    Data d;d.read();assert(!gyro || !d.turns.empty());
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     for(unsigned i=0;i<count;++i){
         auto& l=legs[i];
         atlas.beginFrame();bool found=l.identify(d);end();
-        if(found)replay(i,l,d,step*1000,params);
+        if(found)replay(i,l,d,step*1000,params,gyro);
         else printf("Absent %u\n",i);
     }
     printf("Finished %u\n",count);

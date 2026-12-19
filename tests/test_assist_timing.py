@@ -41,6 +41,20 @@ class Timing(unittest.TestCase):
         proxy.noise = [dict(right_deg=44, transverse_deg=9, gyro_max_gap_s=.05, gravity_max_gap_s=.1)]
         self.assertEqual(next(proxy.turns([(0, 6000)]))[3:], (54, 9, -1, .1, 5))
 
+    def test_synthetic_yaw_repeats_without_using_reserved_position_checks(self):
+        def synth(seed, change):
+            proxy = CourseProxy(seed=seed)
+            for t, angle in [(0, change), (1000, 355), (4000, 5), (6000, 5), (9000, 10)]:
+                proxy.observe(dict(type='fix', utcMs=t, bearingDeg=angle, bearingSigmaDeg=2,
+                                   bootNs=t*1000000, elapsedNs=t*1000000))
+            return list(proxy.turns([(0, 10000)]))
+        a = synth(1, 0)
+        self.assertEqual(a, synth(1, 110))
+        self.assertEqual(len(a), 2)
+        self.assertNotEqual(a[0][3], synth(2, 0)[0][3])
+        self.assertEqual(a[0][:3], (1000, 4000, 4000))
+        self.assertEqual(synth(None, 0)[0][3], 10)
+
     def test_motion_uses_measurement_clock_and_waits_for_last_callback(self):
         anchor = dict(type='fix', utcMs=1000, elapsedNs=0, bootNs=0, lat=45, lon=9, accuracyM=10)
         rows = [dict(anchor, utcMs=15000), anchor, dict(type='motionStart', id=-1)]

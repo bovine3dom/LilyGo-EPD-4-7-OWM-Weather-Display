@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Test turn direction with disjoint GPS course, position and reference epochs."""
-from math import atan2, degrees, hypot, isfinite
+from math import atan2, degrees, hypot, isfinite, sqrt
+from random import Random
 from phone_gnss import checkpoints
 from phone_sensors import SensorLog
 
@@ -26,9 +27,10 @@ class CourseProxy:
     # Each 15 s block: second zero goes to scoring; seconds 1-4,
     # 6-9 and 11-14 supply pairs of endpoints. Other epochs can be GPS
     # inputs. Use each endpoint at most once.
-    def __init__(self, noise=None):
+    def __init__(self, noise=None, seed=None):
         self.pairs = {}
         self.noise = handling(noise)
+        self.seed = seed
 
     @staticmethod
     def reserved(utc):
@@ -50,6 +52,10 @@ class CourseProxy:
 
     def turns(self, windows):
         index = 0
+        # A constant gyro bias for the recording plus integrated white
+        # noise. Draw once per interval, shared by every overlapping trial.
+        rng = Random(self.seed) if self.seed is not None else None
+        bias = rng.gauss(0, .15) if rng else 0
         for _, pair in sorted(self.pairs.items()):
             if len(pair) != 2:
                 continue
@@ -60,6 +66,9 @@ class CourseProxy:
             # This is a course difference with its own error, not a sensor
             # sample. Use the same signed rotation and handling likelihood.
             yaw = (h2-h1+180) % 360-180
+            if rng:
+                dt = (b-a)*.001
+                yaw += bias*dt + rng.gauss(0, .35*sqrt(dt))
             tilt = accel = gap = 0.
             if self.noise:
                 m = self.noise[index % len(self.noise)]

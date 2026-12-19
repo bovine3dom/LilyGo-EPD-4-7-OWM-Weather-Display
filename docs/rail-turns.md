@@ -272,6 +272,33 @@ A successful search supplied one position. Successive searches were about ten mi
 The mirror control also scored better than bends on IC21.
 Keep the extra direction weight at zero in live use. Test rotations recorded inside reception gaps on a new journey.
 
+## Simulate GPS loss with a synthetic gyroscope
+
+Use the [host setup](fusion-lab.md#prepare-a-private-work-directory). Keep the service fixed for all comparisons.
+Use the same train intervals and references as for the delivery test. Supply `--choices` for `@pin` services.
+
+```sh
+python3 tests/assist_timing.py extract "$PHONE" --leg "$FROM" "$UNTIL" "$TRAIN" \
+    --gap-stride 300 --course-proxy --gyro-seed 1219 > "$WORK/synthetic"
+replay --blackouts < "$WORK/synthetic" > "$WORK/turn-gaps"
+python3 tests/blackouts.py trial "$WORK/turn-gaps"
+```
+
+The [gap replay](../tests/blackout_replay.h) uses up to three recent GPS observations.
+After the cutoff it receives only signed changes of course, sensor quality and timestamps.
+Use the disjoint GPS pairs above. The seed adds a constant bias with standard deviation 0.15°/s
+and independent integrated noise of 0.35° per square root second. Each draw belongs to the recording.
+Overlapping tests get identical observations. Add `--handling FILE` for measured phone movement.
+For real motion, replace the course and noise options with `--motion`.
+
+The first interval must start at or after the cutoff. Use only callbacks delivered by each forecast horizon.
+The report checks the reference times, paired inputs and neutral control.
+`turn` uses the initial likelihood power. `weak` uses one tenth of that power.
+The mirror controls reverse the turns. The neutral control traverses the same motion grids with unit likelihood.
+Scores include all reference times, including gaps in the simulated sensor stream.
+This test needs GPS reception at the two endpoints of a synthetic turn.
+A train trial with actual phone motion can check conditions inside tunnels.
+
 ## Implementation checks, 19 December 2026
 
 The signed Android build recorded all three sensors under screen lock in an emulator.

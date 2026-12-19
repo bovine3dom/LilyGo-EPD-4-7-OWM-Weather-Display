@@ -223,6 +223,79 @@ def report(args):
         print(*keys, len(values), *(tuple(round(x, 2) for x in metrics(rs)) for rs in zip(*values)))
 
 
+def trial_results(lines):
+    """Check that the controls receive identical measurements at each horizon."""
+    windows, seen, dose, completed = [], set(), {}, []
+    def rows():
+        for line in lines:
+            fields = line.split()
+            if not fields:
+                continue
+            if fields[0] == 'Trial':
+                raise ValueError('Use one trial per report')
+            if fields[0] == 'Window':
+                lo, hi = map(int, fields[1:])
+                if lo >= hi or (windows and windows[-1][1] > lo):
+                    raise ValueError('Use disjoint train windows')
+                windows.append((lo, hi))
+            if fields[0] == 'Finished':
+                completed.append(int(fields[1]))
+            if fields[0] == 'Motion':
+                leg, arm, cut, h, count, skipped, latest = map(int, fields[1:])
+                key = leg, cut, h, arm
+                if (key in dose or min(count, skipped) < 0 or bool(count+skipped) != bool(latest)
+                        or (latest and not cut < latest <= cut+h*1000)):
+                    raise ValueError('Invalid motion delivery time or count')
+                dose[key] = count, skipped, latest
+            if fields[0] == 'Origins':
+                seen.add(int(fields[1]))
+            yield line
+    lines = iter(lines)
+    header = next((s.split() for s in lines if s.startswith('Trial ')), [])
+    if len(header) < 5:
+        raise ValueError('Missing trial')
+    _, step, source, *names = header
+    step = int(step)*1000
+    if step < 30000 or step % 15000 or names[0] != 'field' or len(names) != len(set(names)):
+        raise ValueError('Invalid comparisons')
+    samples, totals = measurements(rows(), len(names))
+    if completed != [len(windows)] or not windows or seen != set(range(len(windows))):
+        raise ValueError('Incomplete trial or unresolved services')
+    groups = defaultdict(list)
+    for c, row in samples.items():
+        if not 0 <= c.leg < len(windows):
+            raise ValueError('Unknown train')
+        lo, hi = windows[c.leg]
+        if not lo <= c.utc-c.age <= c.cut < c.utc < hi or c.cut % step:
+            raise ValueError('Invalid reference time')
+        if 'neutral' in names and row[names.index('neutral')] != row[0]:
+            raise ValueError('Neutral control changed a forecast')
+        extra = []
+        if source in ('M', 'J', 'K'):
+            entries = [dose.get((c.leg, c.cut, c.horizon, i)) for i in range(len(names))]
+            if (None in entries or entries[0] != (0, 0, 0) or
+                    len({(n+s, t) for n, s, t in entries[1:]}) != 1):
+                raise ValueError('Inconsistent motion inputs')
+            extra.append('with-turns' if sum(entries[1][:2]) else 'no-turns')
+        if any(v is None for v in row.values()):
+            totals['unpaired_'+c.receiver] += 1
+            continue
+        scope = 'partial' if any(v[0] for v in row.values()) else 'complete'
+        for part in ('all', f'{c.horizon}s', f'age-{group(c.age)}', f'leg-{c.leg}', c.phase, *extra):
+            groups[c.receiver, scope, part].append(row)
+    return names, groups, totals
+
+
+def trial(args):
+    with args.results.open() as f:
+        names, groups, totals = trial_results(f)
+    print(dict(totals))
+    print('receiver scope group n arm mean_energy_m coverage% 50/80/90/95')
+    for key, rows in sorted(groups.items()):
+        for i, name in enumerate(names):
+            print(*key, len(rows), name, *(round(x, 2) for x in metrics([r[i][1:] for r in rows])))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(required=True)
@@ -232,6 +305,9 @@ if __name__ == '__main__':
     p.add_argument('--stride', type=int, default=120)
     p.add_argument('--selection', type=Path)
     p.set_defaults(fn=plan)
+    p = cmd.add_parser('trial', help='Compare matched motion trials during GPS gaps')
+    p.add_argument('results', type=Path)
+    p.set_defaults(fn=trial)
     for name, fn in [('fit', fit), ('report', report)]:
         p = cmd.add_parser(name)
         p.add_argument('plan', type=Path)

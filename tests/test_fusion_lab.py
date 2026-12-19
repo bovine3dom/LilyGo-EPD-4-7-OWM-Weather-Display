@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 import zlib
 
-from blackouts import BASE, Case, candidates, checked, compare, fit, losses, measurements, report, winner
+from blackouts import BASE, Case, candidates, checked, compare, fit, losses, measurements, report, trial_results, winner
 from fusion_lab import ROW, paired, rest_scores, targets, vector_counts
 
 
@@ -86,6 +86,21 @@ class Blackouts(unittest.TestCase):
         for bad in (data[:-1], data+data, [s.replace('31000 cruise', '1 cruise') for s in data]):
             with self.assertRaises(ValueError):
                 measurements(bad, 4)
+
+    def test_turns_arrive_before_the_check_and_neutral_is_inert(self):
+        rows = ['Trial 30 K field turn neutral', 'Window 0 120000']
+        rows += [f'Motion 0 {i} 30000 30 {int(i>0)} 0 {58000 if i else 0}' for i in range(3)]
+        rows += [f'Gap 0 {i} 30000 30 0 60000 31000 still {int(i==1)} 12 .35' for i in range(3)]
+        rows += ['Origins 0 1 0 0 1', 'Finished 1']
+        names, groups, totals = trial_results(rows)
+        self.assertEqual(len(groups['phone', 'partial', 'with-turns']), 1)
+        self.assertEqual((names[1], totals['used']), ('turn', 1))
+        for index, before, after in [(4, '58000', '60001'), (3, '58000', '30000'), (4, '58000', '57000'),
+                                     (7, '.35', '.26'), (9, '1', '2')]:
+            bad = rows.copy()
+            bad[index] = bad[index].replace(before, after)
+            with self.assertRaises(ValueError):
+                trial_results(bad)
 
     def test_freeze_whole_journey_and_reject_mixed_plans(self):
         with tempfile.TemporaryDirectory() as d, redirect_stdout(StringIO()):
