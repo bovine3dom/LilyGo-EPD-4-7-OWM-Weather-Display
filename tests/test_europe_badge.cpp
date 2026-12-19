@@ -2631,6 +2631,7 @@ int main(int argc,char** argv){
     }
     if(argc==7 && !strcmp(argv[5],"--pair-bank"))return route_bank::run(atoi(argv[6]),true);
     if(argc==7 && !strcmp(argv[5],"--route-bank"))return route_bank::run(atoi(argv[6]));
+    if(argc==7 && !strcmp(argv[5],"--route-budget"))return route_bank::run(atoi(argv[6]),false,true);
     if(argc==7 && !strcmp(argv[5],"--discovery"))return recorded_replay::run(argv[6],false,false,true);
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);

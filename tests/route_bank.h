@@ -60,6 +60,34 @@ struct Bank {
             if(!seen)trains[n++]=&row;
         }
     }
+    double prior(unsigned i)const{
+        return exp((double(trains[0]->match.score)-trains[i]->match.score)/600.);
+    }
+    // Append one conditional cloud at a time. Sum the cross terms against
+    // every earlier service. The leading service is unchanged for all prefixes.
+    void prefixes(const assist_timing::Target& r,const TrainPage& page,const Conditional* results)const{
+        double weight=0,energy=0,spread=0,rank=0;
+        bool partial=page.more() || overflow;
+        for(unsigned i=0;i<n;++i){
+            auto& conditional=results[i];
+            if(conditional.cloud.empty())break;
+            double w=prior(i);weight+=w;partial|=conditional.partial;
+            auto centre=results[0].centre;
+            for(unsigned j=0;j<conditional.cloud.size();++j){
+                auto& p=conditional.cloud[j];double m=w*p.w;
+                energy+=m*ridebook::riceMean(field::norm(p.xy-r.xy),r.sigma);
+                rank+=m*range_replay::disk(field::norm(centre-r.xy)/r.sigma,field::norm(p.xy-centre)/r.sigma);
+                spread+=m*m*.88622692545*r.sigma;
+                for(unsigned k=0;k<=i;++k){
+                    auto& q=results[k].cloud;double scale=m*prior(k);
+                    for(unsigned h=0;h<(k<i?q.size():j);++h)
+                        spread+=scale*q[h].w*ridebook::riceMean(field::norm(p.xy-q[h].xy),1.41421356f*r.sigma);
+                }
+            }
+            if(i)printf(" %d %.12g %.12g",int(partial),energy/weight-spread/(weight*weight),rank/weight);
+        }
+        puts("");
+    }
     void score(const assist_timing::Target& r,const sd::ReceiverEpoch& fix,const TrainPage& page,
                const Conditional* results){
         // A missing conditional cannot silently change the width of the
@@ -94,7 +122,7 @@ struct Bank {
         puts("");
     }
 };
-static int run(int step,bool pair=false){
+static int run(int step,bool pair=false,bool capacity=false){
     assert(step>=30 && step<=86400 && step%15==0);
     // Same extract as automatic discovery. Ignore service labels and the
     // request offset: each cutoff is an independent cold-start experiment.
@@ -109,7 +137,8 @@ static int run(int step,bool pair=false){
     // starts when both leading windows have already touched shared pages.
     struct Cost {unsigned origins=0;uint64_t search=0,first=0,extra=0;};
     Cost cost[Width+1];
-    printf("Bank %u %d %u\n",pair?2:Width,step,count);
+    printf("%s %u %d %u\n",capacity?"Capacity":"Bank",pair?2:Width,step,count);
+    if(capacity)printf("Bytes %zu %zu %zu %zu\n",sizeof(CardJourney),sizeof(CardPassage),sizeof(CardPassage::Branch),sizeof(CardTrain));
     for(unsigned leg=0;leg<legs.size();++leg){
         auto& l=legs[leg];Time stride=step*1000;
         for(Time cut=(l.begin+stride-1)/stride*stride;cut+30000<l.until;cut+=stride){
@@ -125,18 +154,22 @@ static int run(int step,bool pair=false){
             end();
             std::vector<Conditional> results(refs.size()*Width);
             auto& reads=cost[bank.n];++reads.origins;reads.search+=atlas.readBytes-start;
+            if(capacity)printf("Open %u %lld %u %llu",leg,(long long)cut,bank.n,(unsigned long long)(atlas.readBytes-start));
             for(unsigned i=0;bank.n>=(pair?2u:3u) && i<bank.n;++i){
                 auto before=atlas.readBytes;
                 path.clear();atlas.beginFrame();path.prepare(atlas.rideFiles(),lookup,*bank.trains[i],true);end();
                 (i<2?reads.first:reads.extra)+=atlas.readBytes-before;
+                if(capacity)printf(" %.12g %llu",bank.prior(i),(unsigned long long)(atlas.readBytes-before));
                 if(!path.ready())continue;
                 path.observe(fix);
                 for(unsigned j=0;j<refs.size();++j)results[j*Width+i].project(path,refs[j].ref->utc);
             }
+            if(capacity)puts("");
             for(unsigned j=0;j<refs.size();++j){
                 auto& r=*refs[j].ref;
                 printf("Beam %u %lld %d %lld %lld",leg,(long long)cut,int(r.badge),(long long)r.utc,(long long)(r.utc-f->utc));
-                bank.score(r,fix,page,&results[j*Width]);
+                if(capacity && bank.n>=3)bank.prefixes(r,page,&results[j*Width]);
+                else bank.score(r,fix,page,&results[j*Width]);
             }
         }
     }
