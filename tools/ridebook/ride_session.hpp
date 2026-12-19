@@ -124,6 +124,12 @@ public:
     void prior(float other){
         logOdds=other<=0?-INFINITY:other>=1?INFINITY:logf(other)-log1pf(-other);
     }
+    // A change of pace redistributes progress within a phase. It supplies
+    // zero new evidence about the run, route or original departure.
+    bool diffuse(const PhasePosterior& prior,float step){
+        bool first=motion[0].diffuse(prior.motion[0],step);
+        return motion[1].diffuse(prior.motion[1],step) || first;
+    }
     const MotionLaw& law(unsigned phase)const{return motion[phase];}
     bool possible(bool other)const{return std::isfinite(logOdds) || other==(logOdds>0);}
     bool preferOther()const{return logOdds>0;}

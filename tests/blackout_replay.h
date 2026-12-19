@@ -60,35 +60,65 @@ static const char* phase(const std::vector<const Fix*>& v){
     float dv=1000*(b.speed-a.speed)/(b.utc-a.utc);
     return dv>.10f?"accelerate":dv<-.10f?"brake":"cruise";
 }
+// The same table sets the model and names the output columns.
+enum TurnOption : unsigned {Off=1,Mirror=2,Weak=4,Neutral=8,Fade=16,Mix=32};
+struct TurnArm {const char* name;unsigned flags;};
+static constexpr TurnArm turns[]={
+    {"field",Off},{"turn",0},{"mirror",Mirror},{"weak",Weak},{"weak-mirror",Weak|Mirror},
+    {"neutral",Neutral},{"fade",Fade},{"fade-mirror",Fade|Mirror},
+    {"mix",Mix},{"mix-mirror",Mix|Mirror},{"mix-fade",Mix|Fade},
+    {"mix-fade-mirror",Mix|Fade|Mirror},{"mix-neutral",Mix|Neutral}
+};
 // One gyro stream, one fixed service and one GPS prefix per cutoff. The
 // update uses angles and sensor quality only, never velocity or position.
 struct Gyro {
     CardTurn filter;
     std::vector<Turn>::const_iterator next,end;
     unsigned applied=0,skipped=0;
-    Time cutoff,latest=0;
-    bool mirror,fade;
+    Time cutoff,latest=0,clock;
+    bool mirror,fade,diffuse;
     float initial;
-    Gyro(const Data& d,Time cut,int arm):next(std::lower_bound(d.turns.begin(),d.turns.end(),cut,
+    ridebook::PhasePosterior seed[2];
+    static constexpr float FadeMs=300000,MotionMs=300000;
+    Gyro(const Data& d,Time cut,unsigned flags):next(std::lower_bound(d.turns.begin(),d.turns.end(),cut,
         [](auto& t,Time time){return t.start<time;})),end(d.turns.end()),cutoff(cut),
-        mirror(arm==2 || arm==4 || arm==7),fade(arm==6 || arm==7),initial(filter.model.power){
-        if(!arm)next=end;
-        if(arm==3 || arm==4)filter.model.power*=.1f;
-        if(arm==5)filter.model.coupled=0;
+        clock(cut),mirror(flags&Mirror),fade(flags&Fade),diffuse(flags&Mix){
+        if(flags&Off)next=end;
+        if(flags&Weak)filter.model.power*=.1f;
+        if(flags&Neutral)filter.model.coupled=0;
+        initial=filter.model.power;
+        auto& p=binding::cardRide->passage;
+        if(diffuse)for(unsigned k=0;k<p.branches();++k){
+            auto& b=p.branch(k);auto& j=b.trip.joint;
+            if(j.fix==b.anchor.fix.utc)if(auto state=j.find(b.trip.selected))seed[k]=*state;
+        }
+    }
+    // This trial has a fixed service, a GPS prefix and turns only. Keep
+    // the prefix as the reference for a change in the train's motion.
+    void predict(Time at){
+        if(!diffuse || at<=clock)return;
+        auto& p=binding::cardRide->passage;
+        for(unsigned k=0;k<p.branches();++k){
+            auto& b=p.branch(k);auto& j=b.trip.joint;
+            for(unsigned i=0;i<j.n;++i)if(ridebook::sameRun(j.runs[i].key,b.trip.selected) &&
+                j.runs[i].diffuse(seed[k],(at-clock)/MotionMs))++b.trip.revision;
+        }
+        clock=at;
     }
     void advance(Time at){
         while(next!=end && next->ready<=at){
             auto& t=*next++;assert(t.start>=cutoff && t.end<=t.ready);
-            latest=t.ready;
+            latest=t.ready;predict(latest);
             auto m=t.measurement;
             if(mirror)m.rightDeg=-m.rightDeg;
             if(fade){
-                float age=(t.end-cutoff)/300000.f;
+                float age=(t.end-cutoff)/FadeMs;
                 filter.model.power=initial/(1+age*age);
             }
             if(filter.observe(binding::cardRide->passage,m)==CardTurn::Applied)++applied;
             else ++skipped;
         }
+        predict(at);
     }
 };
 static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::vector<Setting>& params,bool gyro,bool darwin){
@@ -107,7 +137,7 @@ static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::v
             select(t,-1,{},-1,darwin && i?&timing_trial::arms[i].model:nullptr);
             for(unsigned j=1;j<history.size();++j)deliver(*history[j],history[j]->delivered);
             if(i && !gyro && !darwin)params[i].install(binding::cardRide->passage);
-            Gyro sensor(d,cut,gyro?int(i):0);
+            Gyro sensor(d,cut,gyro?turns[i].flags:Off);
             for(int h:horizons){
                 Time at=cut+h*1000;
                 if(at>=l.until)break;
@@ -143,7 +173,9 @@ static int run(bool darwin=false){
         puts("");
     }else if(gyro){
         char tag,source;assert(std::cin>>tag>>step>>source && std::strchr("MKJ",source));
-        printf("Trial %d %c field turn mirror weak weak-mirror neutral fade fade-mirror\n",step,source);n=8;
+        printf("Trial %d %c",step,source);n=std::size(turns);
+        for(auto& a:turns)printf(" %s",a.name);
+        puts("");
     }else{
         assert(std::cin>>step>>n && n && n<=1024);
         printf("Plan %d %u\n",step,n);

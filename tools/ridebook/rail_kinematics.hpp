@@ -44,6 +44,45 @@ struct MotionLaw {
 // Only the live filter needs this storage. The renderer takes a CDF copy.
 struct MotionPosterior:MotionLaw {
     float logWeight[Cells]{},integral=1;
+    // Prediction between turn observations during a controlled GPS gap.
+    // Neighbouring motion ranks exchange mass. The pre-gap law is the
+    // equilibrium, including any earlier evidence on this grid.
+    bool diffuse(const MotionPosterior& prior,float step){
+        if(!(step>0) || std::equal(logWeight,logWeight+Cells,prior.logWeight))return false;
+        // Solve the implicit finite-volume step for y = mass / prior.
+        // Each shared edge transfers g * (y[i] - y[i+1]) between cells.
+        // Work from log mass: the visible CDF may have rounded to one.
+        double right[Cells],y[Cells];
+        auto weight=[&](int i){return (normal(i+1)-normal(i))*std::exp(double(prior.logWeight[i]));};
+        auto width=[](int i){return z(i+1)-z(i);};
+        double left=0,base=weight(0);
+        for(int i=0;i<Cells;++i){
+            double next=i+1<Cells?weight(i+1):0,g=0;
+            if(next>0 && base>0){
+                double a=width(i),b=width(i+1);
+                g=4*step/((a+b)*(a/base+b/next));
+            }
+            double diag=base+g+left*(i?1-right[i-1]:0);
+            if(!(diag>0))return false;
+            double mass=(normal(i+1)-normal(i))*std::exp(double(logWeight[i]));
+            y[i]=(mass+(i?left*y[i-1]:0))/diag;
+            right[i]=g/diag;left=g;base=next;
+        }
+        float peak=-INFINITY;
+        for(int i=Cells-1;i>=0;--i){
+            if(i+1<Cells)y[i]+=right[i]*y[i+1];
+            if(!(y[i]>0 && std::isfinite(y[i])))return false;
+            peak=std::max(peak,prior.logWeight[i]+float(std::log(y[i])));
+        }
+        integral=0;
+        for(int i=0;i<Cells;++i){
+            logWeight[i]=prior.logWeight[i]+float(std::log(y[i]))-peak;
+            integral+=(normal(i+1)-normal(i))*expf(logWeight[i]);
+            cdf[i+1]=integral;
+        }
+        for(int i=1;i<=Cells;++i)cdf[i]/=integral;
+        return true;
+    }
     float condition(const float (&likelihood)[Cells]){
         bool equal=true;
         for(int i=1;i<Cells;++i)equal&=likelihood[i]==likelihood[0];

@@ -299,6 +299,76 @@ Scores include all reference times, including gaps in the simulated sensor strea
 This test needs GPS reception at the two endpoints of a synthetic turn.
 A train trial with actual phone motion can check conditions inside tunnels.
 
+### Let the train change pace
+
+A series of turns can select one narrow group of possible speeds. A train can then stop or change speed.
+With a fixed motion rank, an early bend can constrain the speed half an hour later.
+Compare the following options in the same [gap replay](../tests/blackout_replay.h):
+
+* `fade`: divide each new turn's power by `1 + (age / 300)²`. Age is the time in seconds from the cutoff to the turn endpoint.
+  This reduces the influence of a new comparison as uncertainty about the route position grows.
+* `mix`: allow probability to flow between adjacent motion cells over time.
+  Use the distribution after the GPS inputs as the equilibrium in each departure phase.
+  Apply the [implicit diffusion step](../tools/ridebook/rail_kinematics.hpp) at each delivery and forecast time.
+  Use elapsed seconds divided by 300 as the step size.
+  This lets an earlier turn gradually lose influence on speed. It keeps the evidence for the route and departure phase.
+* `mix-fade`: apply both changes. `mix-neutral` checks the same transitions with unit likelihood.
+  Each mirror trial changes only the sign of the measured rotation.
+
+This test isolates turns after a fixed observation history. A live implementation must also account for later radio observations,
+new GPS anchors and late deliveries. Keep the two 300 s parameters separate for calibration.
+
+### Synthetic results, 19 December 2026
+
+Use seed 1219, a 300 s stride on Nice–Shanklin and 60 s on the 13 December journeys.
+The comparison uses disjoint course and reference epochs. Nearby samples from the same receiver can share errors.
+A reference in the first second of each 15 s block is for scoring only.
+The tests use overlapping intervals. The counts give paired forecasts, with repeated observations on the same train.
+
+| Complete phone forecasts | Pairs | Field score (m) | Turn | Fade | Mix | Mix + fade | Mirror of mix + fade |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nice–Shanklin | 301 | 1,116.64 | 1,130.46 | 998.58 | 1,245.26 | 1,045.06 | 1,140.16 |
+| Same, with recorded phone motion | 301 | 1,116.64 | 1,156.08 | 1,024.10 | 1,248.90 | 1,066.75 | 1,130.74 |
+| IC 641 | 818 | 1,986.10 | 1,946.65 | 1,954.35 | 1,962.62 | 1,972.63 | 1,981.99 |
+| IC21, RE80 and C3 | 238 | 321.74 | 309.06 | 313.70 | 320.09 | 320.49 | 323.83 |
+
+Scores are mean energy scores for the full position distribution with receiver error. Lower is better.
+The second row adds repeated three-second motion intervals from the 18–19 December overnight phone log.
+Use a new trip to check actual hand movement and carriage vibration.
+
+On Nice–Shanklin, `fade` alone had the lowest mean score. Its central 50% coverage fell from 38.9% to 33.6%.
+`mix-fade` improved overall coverage at all four levels. The sleeper supplied 260 of the 301 complete forecasts.
+Its score changed from 1,257.03 to 1,173.77 m. On the final leg the score increased from 134.63 to 139.42 m.
+
+| Nice–Shanklin, complete | Pairs | Field → mix-fade (m) | Field coverage 50/80/90/95 (%) | Mix-fade coverage (%) |
+| --- | ---: | ---: | --- | --- |
+| All | 301 | 1,116.64 → 1,045.06 | 38.9 / 60.8 / 71.4 / 78.4 | 39.9 / 62.8 / 72.4 / 79.7 |
+| 30 s | 56 | 72.76 → 71.12 | 48.2 / 67.9 / 87.5 / 91.1 | 50.0 / 73.2 / 87.5 / 92.9 |
+| 60 s | 54 | 150.98 → 142.44 | 42.6 / 64.8 / 75.9 / 83.3 | 40.7 / 66.7 / 74.1 / 85.2 |
+| 120 s | 56 | 328.53 → 281.05 | 41.1 / 66.1 / 75.0 / 78.6 | 48.2 / 67.9 / 76.8 / 80.4 |
+| 300 s | 50 | 794.96 → 684.88 | 36.0 / 68.0 / 76.0 / 80.0 | 36.0 / 66.0 / 78.0 / 82.0 |
+| 600 s | 45 | 1,932.44 → 1,775.31 | 33.3 / 44.4 / 51.1 / 66.7 | 31.1 / 48.9 / 55.6 / 66.7 |
+| 1,800 s | 40 | 4,469.41 → 4,325.39 | 27.5 / 47.5 / 55.0 / 65.0 | 27.5 / 47.5 / 55.0 / 65.0 |
+
+The horizons start at the cutoff. The age of the last measurement can be up to ten seconds greater.
+The program also lists the actual age groups. The initial `turn` method scored 1,547.64 m at 600 s.
+Its 50% and 95% coverage fell to 17.8% and 55.6%. At 1,800 s the mean score rose to 5,368.36 m.
+
+| Other pairs | Pairs | Field → mix-fade (m) | Field coverage (%) | Mix-fade coverage (%) |
+| --- | ---: | ---: | --- | --- |
+| Nice–Shanklin, partial | 453 | 2,806.28 → 2,796.87 | 36.0 / 53.6 / 64.9 / 72.0 | 34.7 / 52.3 / 64.9 / 73.7 |
+| IC 641, complete | 818 | 1,986.10 → 1,972.63 | 34.7 / 58.2 / 68.0 / 72.5 | 35.1 / 58.9 / 68.0 / 73.0 |
+| IC 641, partial | 37 | 567.70 → 533.45 | 43.2 / 75.7 / 81.1 / 89.2 | 51.4 / 81.1 / 83.8 / 91.9 |
+| Other legs, complete | 238 | 321.74 → 320.49 | 45.0 / 60.5 / 68.5 / 76.1 | 44.5 / 61.9 / 68.5 / 76.5 |
+| IC 641, badge receiver | 9 | 120.98 → 129.15 | 33.3 / 55.6 / 66.7 / 66.7 | 33.3 / 55.6 / 55.6 / 66.7 |
+| Other legs, badge receiver | 5 | 368.10 → 368.14 | 0 / 20 / 20 / 20 | 0 / 20 / 20 / 20 |
+
+All targets paired. Both neutral controls matched the field results.
+Of 189 Nice–Shanklin starts, 49 lacked a recent fix and one lacked a target. The test used 139.
+For IC 641, 58 of 242 lacked a fix and one lacked a target. For the other legs, the counts were 94 and 10 of 175.
+The independent badge sample is small. Its results support a trial on a separate journey with real gyro data.
+Keep `mix-fade` fixed for that check. Use the same field, mirror and neutral comparisons.
+
 ## Implementation checks, 19 December 2026
 
 The signed Android build recorded all three sensors under screen lock in an emulator.

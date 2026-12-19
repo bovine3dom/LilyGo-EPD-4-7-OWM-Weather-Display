@@ -69,6 +69,30 @@ static void phases(){
     start.add(train,160,10,.5f,false);
     assert(!t.take(start,train));
 }
+static void evolving(){
+    PhasePosterior p;p.prior(.7f);
+    PhaseLikelihood gps,turn;
+    for(int i=0;i<MotionLaw::Cells;++i){
+        gps.phase[0][i]=1+.1f*i;
+        turn.phase[0][i]=i==17?10:.01f;
+    }
+    p.condition(gps);auto seed=p;
+    assert(!p.diffuse(seed,.2f));
+    p.condition(turn);
+    float before=p.law(0).mass(17),odds=p.probability(true),evidence=p.logGain();
+    assert(!p.diffuse(seed,0));
+    assert(p.diffuse(seed,.01f) && p.law(0).mass(17)<before);
+    assert(p.law(0).mass(18)>p.law(0).mass(19));
+    assert(p.probability(true)==odds && p.logGain()==evidence);
+    for(int i=0;i<80;++i)p.diffuse(seed,.5f);
+    for(int i=0;i<MotionLaw::Cells;++i){
+        assert(p.law(0).mass(i)>0 && fabsf(p.law(0).mass(i)-seed.law(0).mass(i))<1e-5f);
+        assert(p.law(1).mass(i)==seed.law(1).mass(i));
+    }
+    float gain=p.probability(true);
+    for(int i=0;i<MotionLaw::Cells;++i)gain+=p.probability(false)*seed.law(0).mass(i)*turn.phase[0][i];
+    assert(fabsf(gain-p.condition(turn))<1e-4f);
+}
 static void reverse(){
     // The highest cell index moves the farthest, even on a reversed chain.
     RunKey train{1,20261214};
@@ -89,6 +113,6 @@ static void reverse(){
     assert(!t.score(start,s,TurnModel{},circle,f));
 }
 int main(){
-    geometry();confidence();phases();reverse();
+    geometry();confidence();phases();evolving();reverse();
     puts("Rail turns: winding, reversal, gaps, handling, phases and recovery passed.");
 }
