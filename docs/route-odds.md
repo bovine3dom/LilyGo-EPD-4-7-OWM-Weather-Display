@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Learn a weight for competing services
 
+See the [live service trial](live-service-trial.md) for the continuous replays and the badge build.
 Keep the field weights for travel. The 19 December 2026 experiment found a large difference between journeys.
 A small tree table fits the badge. The number of independent journeys limits the accuracy of the fit.
 
@@ -87,7 +88,7 @@ Overlapping forecasts share observations. Counts are pairs of forecasts.
   The wider trial can use forecast age. The badge replay accepts only a pair table.
 * Both tests load one service at a time. Each can use both route alternatives.
   This measures the value of the represented services, conditional on one fix.
-  The live estimator shares two route windows across competing services.
+  The control estimator shares two route windows across competing services.
 * `--pair-replay` tests the actual badge path. It keeps all measured history and rider selections.
   Its final control repeats the field run. The report checks for identical controls and matching rider choices.
 
@@ -176,8 +177,8 @@ These are file reads with the host cache. Physical card latency and energy requi
 
 ## Choose a service budget
 
-The badge records which services an adaptive budget would request.
-It keeps the two live route windows and their existing weights.
+The control build records which services an adaptive budget would request.
+The live trial uses that plan to load up to six departure clocks.
 See [Inspect service decisions](offline-flight.md#inspect-service-decisions) for the field check.
 
 1. Take the first six distinct departures on the published page, or all if fewer are available.
@@ -255,8 +256,8 @@ The omitted share is the mean fraction of initial search weight outside the budg
 
 The adaptive trial saved 71% and 90% of the additional reads respectively.
 The host build uses 172,352 bytes per full route branch. Four extra branches alone would take about 673 KiB on that build.
-The field trial adds a fixed logging queue and records the alternative keys. It reads zero extra curves.
-Keep the next complete journey for validation. Check both the energy score and coverage before changing the live budget.
+The control uses a fixed logging queue and the original curve budget.
+The [continuous test](live-service-trial.md) measures the effect of reading extra curves and keeping the clocks across searches.
 
 ### Check the selected trains in the recorded NS replay
 
