@@ -115,7 +115,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 22 | Low battery shutdown attempt. The fields follow type 2 for the position estimate, spread, selected service and last fix age. `receiver_tod_ms` holds the battery percentage. |
 | 23 | TRP1 summary fragment after type 22. From byte 16, each row holds up to 54 bytes. `sigma_m` gives the zero-based part number, `systems` the part count and `listed` the byte count. |
 | 24 | [Frozen forecast](#score-a-frozen-european-forecast): marker, UTC milliseconds, service keys, retained point count and coverage flags. |
-| 25 | Up to four weighted map positions from the preceding type 24. Each position has its own branch number. |
+| 25 | Up to four weighted map positions with branch numbers, or the extra dated service keys for a wide forecast. |
 | 26 | Android network position. The request ID uses the same field as type 19. |
 | 27 | Phone GPS code group. The header includes measurement time, delivery time, request ID and number of satellites. |
 | 28 | Phone measurement and satellite state at transmission. Each satellite uses two rows. |
@@ -125,6 +125,7 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 32 | Up to three service proposals, entries on the published page, or entries discarded at capacity. |
 | 33 | Route load attempt, retained calls, vertex use and reason for the end of the window. |
 | 34 | Change in conditional route odds. Includes the source, measurement tick and available Assist request ID. |
+| 35 | Third through sixth resident service keys for the next type 31 search summary. |
 
 ### Inspect service decisions
 
@@ -136,11 +137,11 @@ umask 077
 python3 tools/ridebook/route_audit.py --ride /private/trip.ride --events /private/decisions.jsonl
 ```
 
-Check `missing_rows`, `incomplete_lists`, `unfinished_queries` and `broken_odds_chains` first.
+Check `missing_rows`, `incomplete_lists`, `unfinished_queries`, `unfinished_comparisons` and `broken_odds_chains` first.
 A file can start inside a log. The reader counts this as `starts_mid_log`.
 The USB command `l` gives the corresponding `ROUTELOG` totals, pending rows, peak queue use and losses.
 The SD writer copies records from an 80 KiB PSRAM queue. It reserves space for receiver data and a forecast.
-The internal flash reserve holds observations and recovery records. Types 31–34 use only SD storage.
+The internal flash reserve holds observations and recovery records. Types 31–35 use only SD storage.
 A full queue increments `lost`. A failed SD write increments `discarded` by the number of diagnostic rows in that batch.
 Check these counters before a reboot. A final lost batch can leave the file without a sequence gap.
 
@@ -152,7 +153,10 @@ Check these counters before a reboot. A final lost batch can leave the file with
 * Use `branches` on a load attempt. Zero means the load failed. A positive count means the badge retained a window.
   The reason can show a limit, a file error or a boundary farther along a usable window.
 * Compare the resident keys with the [adaptive trial](route-odds.md#choose-a-service-budget) in `shadow`.
-  This field gives the keys the trial would request before a geometry check.
+  This field gives the request plan before a geometry check.
+  `resident` gives the actual clocks after the search. A smaller request can reuse a larger set.
+  Type 35 precedes type 31 when the set has more than two clocks.
+  The two rows share a generation. Each extra key uses eight bytes, starting at byte 28 of type 35.
   A second publisher can describe the same departure. `shared_with` gives the first publisher's rank, starting at one.
   `comparison` checks a later rider choice against the last automatic search in that leg.
   Use the exact key for identity. Check `proxy_shadow` and `proxy_resident` for the other publication.
@@ -167,6 +171,11 @@ Check these counters before a reboot. A final lost batch can leave the file with
   `first` and `second` give the available log likelihoods before the final route weight.
   Local rail alignment has separate before and after fields. For one route, its conditional probability is one.
   The motion distribution inside each route can still change. Use types 24 and 25 for position calibration.
+* For three through six clocks, one update uses one type 34 row per peer.
+  The high four bits of `view` give the clock count. The low four bits give the peer index, starting at one.
+  Each comparison uses clock zero as its reference. The reader checks the sequence and the measurement tick.
+  The last row of a complete update gives `before_probabilities`, `predicted_probabilities` and `after_probabilities`.
+  Each vector sums to one. Use the full vector for the service probabilities.
 * A launch includes the search observations. Bootstrap fixes can update motion on each service.
   A rollback restores a previous state. Replay rows then apply its corrected history.
   Follow the signed changes in sequence. Counting each replay as a fresh witness would duplicate evidence.
@@ -460,7 +469,7 @@ GPS has [measurement error](https://ascmo.copernicus.org/articles/7/53/2021/). T
 - Flag 16 identifies a complete score. Flags 32, 64 and 128 identify a service forecast, a graph forecast and a timetable start.
 - Fields `x` and `y` give the receiver score and raw score in centimetres. Fields `chain` and `prior` give the intrinsic spread and the spread with GPS error in centimetres.
 - Fields `speed`, `planned` and `predicted` count integration points, radio reports and terrain updates. Field `receiver_tod_ms` holds computation time in microseconds.
-- The badge counts partial distributions, station walks and forecasts above 192 points as unavailable. The report counts a sharp return when the forecast spread is at least four times the spread of the receiver error. All complete scores enter the mean.
+- The badge counts partial distributions, station walks and forecasts above 512 points as unavailable. The report counts a sharp return when the forecast spread is at least four times the spread of the receiver error. All complete scores enter the mean.
 
 **Offline trials.** Keep four additional files with the three assets above: `swiss.bin`, `speeds.bin`, `tracks.bin` and `portals.bin`. Make a report for each ride with the same source revision. Keep each ride in a separate file.
 
@@ -511,12 +520,13 @@ From `c8067e3`, the European badge copies its live position distribution at inte
 It uses the map query before the next sky report. The GPS supply must be on.
 Endurance supplies samples during its receiver windows. The recorder keeps the existing wake schedule.
 It uses the [same weighted points](../tools/ridebook/energy_score.hpp) as the live score.
-The projection uses the platform tracks of each route. It retains up to 192 points.
+The projection uses the platform tracks of each route. It retains up to 512 points.
 The badge records an empty header for a missing marker and a separate flag for a failed projection.
 
-From `b9475c3`, the SD queue holds 384 rows. A write becomes due at 192 rows.
-A full forecast takes 49 rows. The recorder keeps 128 rows available for a receiver survey.
-The eight-hour host test saved all 1,920 full forecasts and 86,400 receiver rows in 905 writes.
+From `1e15c7a`, the SD queue holds 464 rows. A write becomes due at 192 rows.
+A full forecast takes up to 130 rows. The recorder keeps 128 rows available for a receiver survey.
+The eight-hour host test saved 1,920 full forecasts, 86,400 receiver rows and 165,600 diagnostic rows in 2,161 writes.
+The test includes five comparisons each second and a search burst every two minutes.
 A card failure discards derived forecasts from the failed batch. The flash reserve protects measurements.
 
 Send `l` over USB. Check `FORECAST` for queued, empty, partial, invalid, busy and discarded counts.
@@ -607,13 +617,16 @@ For rail and automatic forecasts, `line` counts resident timed branches. Zero id
 `course_deg` gives the marker branch on timed routes and in layouts 4, 5, 7 and 8.
 In layout 2, branch number `line` groups the local tracks under the first service key.
 The scorer marks this branch with `local_rail`. Sum the masses with the same key for the train probability.
-Read the two packed run keys and service days from (`station`, `date`) and (`chain`, `prior`).
+Read the first two packed run keys and service days from (`station`, `date`) and (`chain`, `prior`).
 Bits 26 and above of a run key identify the timetable file. The low 26 bits identify the run.
 `run` counts stored entries and `systems` counts following rows.
 
-Type 25 uses `flags=1`, the same boot, tick, UTC second and view, and a zero-based fragment index in `sigma_m`.
-`systems` repeats the row count. `listed` counts points in this row.
+Type 25 uses the same boot, tick, UTC second and view, and a zero-based fragment index in `sigma_m`.
+`systems` repeats the row count. With `flags=1`, `listed` counts points in this row.
 Bytes 16–63 hold four little-endian binary32 triples (east, north, mass). Bytes 64–67 give their branch numbers.
+For a stored cloud with more than two clocks, the last type 25 row uses `flags=2`.
+`listed` counts extra keys. Each key uses a 32-bit run and a 32-bit day in little-endian order, starting at byte 16.
+The row count includes this extension. The point count covers only positions.
 
 ## Check graph motion during a receiver gap
 
