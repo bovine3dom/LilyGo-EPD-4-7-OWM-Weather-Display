@@ -35,9 +35,9 @@ def summary(seq, query=1, start=False):
                groups=1, view=int(auto))
 
 
-def gain(seq, before=1, after=2, branches=2, source=3, flags=0):
+def gain(seq, before=1, after=2, branches=2, source=3, flags=0, view=0):
     p = struct.pack('<III8fH', 7, 95, 0xfedcba01, before, 0.75, after, -3, -5, .25, float('nan'), .1, 241)
-    return row(seq, 34, source, p, sigma=branches | flags)
+    return row(seq, 34, source, p, sigma=branches | flags, view=view)
 
 
 def decode(*rows):
@@ -90,6 +90,24 @@ class ServiceJournal(unittest.TestCase):
         single = decode(gain(1, branches=1))[1][0]
         self.assertEqual(single['first_probability'], 1)
         self.assertIsNone(single['second'])
+
+    def test_wide_roster_and_joint_likelihood(self):
+        p = struct.pack('<IIIiiI3hIiIi', 98, 1, 7, 0, 0, 0, 0, 0, 0, RUN, 20200, RUN+1, 20200)
+        roster = row(1, 35, 1, struct.pack('<IIi', 7, RUN+2, 20200), listed=1)
+        search = row(2, 31, 1, p, groups=3)
+        first = gain(3, before=0, after=1000, view=0x31)
+        last = gain(4, before=0, after=-1000, view=0x32)
+        result, events = decode(roster, search, first, last)
+        self.assertTrue(events[1]['list_complete'])
+        self.assertEqual([x['run'] for x in events[1]['resident']], [987654, 987655, 987656])
+        self.assertIsNone(events[2]['first_probability'])
+        self.assertEqual(events[3]['before_probabilities'], [1/3]*3)
+        self.assertEqual(events[3]['after_probabilities'], [0, 0, 1])
+        self.assertEqual(result['counts']['unfinished_comparisons'], 0)
+        self.assertEqual(decode(first)[0]['counts']['unfinished_comparisons'], 1)
+        self.assertFalse(decode(search)[1][0]['list_complete'])
+        with self.assertRaises(ValueError):
+            decode(gain(1, view=0x33))
 
     def test_damage_and_truncation(self):
         result, _ = decode(offer(1, 1), bytes(80), summary(3), offer(4, 1, 2))

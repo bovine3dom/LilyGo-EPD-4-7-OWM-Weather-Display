@@ -696,18 +696,19 @@ public:
         }
         // A refresh can reorder a set without changing its evidence.
         // Match every dated key before touching a single resident clock.
-        unsigned slots[Limit]{},used=0;
-        if(distinct && wanted==count){
+        // A lower read budget leaves the extra clocks and their evidence
+        // intact. The next measurement can make any of them likely again.
+        unsigned slots[Limit]{},used=0,matched=0;
+        if(distinct && wanted<=count && (wanted==count || page.trains[0].moving)){
             for(unsigned j=0;j<wanted;++j)for(unsigned k=0;k<count;++k)
                 if(!(used&(1u<<k)) && covers(page.trains[rows[j]],k)){
-                    slots[j]=k;used|=1u<<k;break;
+                    slots[j]=k;used|=1u<<k;++matched;break;
                 }
-            if(used==(1u<<count)-1){
-                omitted=page.total>count;
-                for(unsigned j=0;j<count;++j){
-                    auto k=slots[j];paths.table(k).train=page.trains[rows[j]];
+            if(matched==wanted){
+                omitted=page.total>count || wanted<count;
+                for(unsigned j=0;j<wanted;++j)paths.table(slots[j]).train=page.trains[rows[j]];
+                for(unsigned k=0;k<count;++k)
                     for(unsigned h=0;h+1<paths[k].tt.stations;++h)omitted|=paths[k].legs[h].paired();
-                }
                 return false;
             }
         }

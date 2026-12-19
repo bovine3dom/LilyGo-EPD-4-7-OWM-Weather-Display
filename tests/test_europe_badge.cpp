@@ -2059,6 +2059,59 @@ static void sharedDeparture(){
     assert(journey.manual && journey.page.total==1 && paths.ready() && !paths.competing());
     assert(ridebook::sameRun(paths.active().trip.selected,other));
     journey.routeWeight(nullptr,0);journey.reset();
+
+    // Exercise the same live filter as the USB probe. The evidence
+    // journal has one comparison per peer and one roster per search.
+    paths.serviceBudget(CardPassage::Limit);
+    audit={};audit.buffer=buffer;paths.audit=&audit;
+    journey.add(fix);
+    atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
+    auto wide=p;
+    unsigned n=paths.branches();
+    assert(n>=3 && n==wide.shadowWidth() && !audit.lost);
+    auto& roster=buffer[audit.pending-2];
+    assert(roster.kind==FlightRow::Roster && roster.listed==n-2 && roster.station==paths.generation());
+    assert(buffer[audit.pending-1].groups==n);
+    float sum=0;
+    for(unsigned i=0;i<n;++i)sum+=paths.probability(i);
+    assert(fabsf(sum-1)<.00001f);
+    MapEstimate mark;ridebook::PositionDensity law;
+    assert(paths.position(mark,law,fix.ms+3000,nullptr,false) && mark.visible());
+    checkSnapshot(paths,mark);
+    float gain[CardPassage::Limit]={};gain[n-1]=30;
+    auto last=paths.probability(n-1);
+    paths.receptionGain(gain,false,fix.ms+4000,false,0);journey.refreshWinner();
+    assert(paths.probability(n-1)>last && ridebook::sameRun(journey.choice.key(),paths.branch(n-1).trip.selected));
+    for(unsigned i=1;i<n;++i)assert(buffer[audit.pending-n+i].view==(n<<4|i));
+    // A lower effective count may use any subset of the loaded keys.
+    // The series of likelihoods must remain reversible across refresh.
+    auto fewer=wide;
+    fewer.n=fewer.secondWindow()+1;
+    assert(fewer.shadowWidth()==2);
+    float boosted=paths.probability(n-1);
+    rev=paths.revision();reads=mounts;
+    assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,fewer,false));
+    assert(paths.revision()==rev && mounts==reads && paths.branches()==n && paths.probability(n-1)==boosted);
+    gain[n-1]=-30;
+    paths.receptionGain(gain,false,fix.ms+5000,false,0);
+    assert(fabsf(paths.probability(n-1)-last)<.00001f);
+    assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false) && paths.revision()==rev);
+    // A manual selection from the second publisher stays exclusive.
+    assert(journey.select(CardJourney::FirstTrain+1,fix.ms+6000));
+    atlas.beginFrame();journey.tick(fix.ms+6500,atlas.rideFiles());end();
+    assert(journey.manual && paths.ready() && !paths.competing() && paths.branches()<=2);
+    assert(ridebook::sameRun(paths.active().trip.selected,other));
+
+    // An exhausted heap still leaves the first two windows usable.
+    journey.reset();
+    paths.serviceBudget(CardPassage::Limit,[](size_t)->void*{return nullptr;});
+    unsigned start=audit.pending;
+    atlas.beginFrame();assert(paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false));end();
+    assert(paths.branches()==2 && paths.incomplete() && !audit.lost);
+    assert(std::any_of(buffer+start,buffer+audit.pending,[](auto& r){
+        return r.kind==FlightRow::Window && r.flags==RouteAudit::Memory && r.sigma==2;
+    }));
+    paths.audit=nullptr;paths.serviceBudget(2);journey.reset();
 }
 static void live(const std::string& assets){
     auto tree=data(assets+"/zones_flash.bin");std::vector<uint8_t> scratch(WorldZones::Scratch);

@@ -46,8 +46,8 @@ struct TrainPage {
     sd::Status status=sd::Status::NoStation;
     bool more()const{return n+skipped<total;}
 
-    // Allocate the two route windows, without merging feed keys or
-    // changing the picker or search weights. Two feeds can publish
+    // Share route windows while keeping feed keys, picker order and
+    // search weights intact. Two feeds can publish
     // different arrival times for the same public departure.
     static bool sharedWindow(const CardTrain& a,const CardTrain& b){
         return a.moving && a.label[0] && a.departure && a.next.utc &&
@@ -72,8 +72,8 @@ struct TrainPage {
                  Gate::feature(total),Gate::feature(a.next.utc-a.departure),
                  Gate::feature(a.next.utc+a.match.at.delta-fix.utc)}};
     }
-    // Shadow budget only: effective count among the first six distinct
-    // proposals. It never requests geometry or changes the live weights.
+    // Effective count among the first six distinct proposals. Compute
+    // before geometry reads. The journal keeps this plan at every budget.
     unsigned shadowWidth(uint16_t* members=nullptr,uint8_t* sharedWith=nullptr)const{
         static_assert(Limit<=16);
         unsigned rows[6],kept=0;float sum=0,square=0;
