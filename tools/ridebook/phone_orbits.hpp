@@ -219,22 +219,23 @@ struct RangeNoise {
 // For two signals this gives the variance of their difference. For more,
 // the shared reference satellite contributes once. One code alone is neutral.
 class RangePanel {
+    friend class LocalCodes;
     struct Sample {XYZ xyz,velocity;double range=0,rate=0,precision=0,ratePrecision=0;};
     Sample obs[Epoch::Limit];
-    struct Fit {
-        double mean=0,weight=0,cost=0,slope=0,var=0,cov=0;
+    template<class T> struct Fit {
+        T mean=0,weight=0,cost=0,slope=0,var=0,cov=0;
         // Marginalise a single shared height (or along-track speed) error.
         // Its projection on each line of sight can have either sign.
-        void add(double residual,double w,double projection){
+        void add(T residual,T w,T projection){
             if(!(w>0))return;
-            double delta=residual-mean,d=projection-slope;
+            T delta=residual-mean,d=projection-slope;
             weight+=w;mean+=w*delta/weight;slope+=w*d/weight;
             cost+=w*delta*(residual-mean);
             var+=w*d*(projection-slope);
             cov+=w*d*(residual-mean);
         }
-        double loss(double tail)const{
-            return .5*log1p(var)+log1p(std::max(0.,cost-cov*cov/(1+var))/tail);
+        T loss(T tail)const{
+            return T(.5)*std::log1p(var)+std::log1p(std::max(T(0),cost-cov*cov/(1+var))/tail);
         }
     };
 public:
@@ -278,7 +279,7 @@ public:
         return prepare(epoch,nav,[](unsigned,const RangeObservation&){});
     }
     double cost(XYZ site,XYZ velocity={},float heightSigma=0,XYZ speedError={},bool useRate=true)const{
-        Fit code,drift;
+        Fit<double> code,drift;
         auto up=site*(heightSigma/site.norm());
         for(unsigned i=0;i<n;++i){
             const auto& o=obs[i];

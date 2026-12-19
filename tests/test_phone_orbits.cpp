@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/phone_cache.h"
+#include "../tools/ridebook/local_codes.hpp"
 #include "../firmware/atlas_pro/src/journey_input.h"
 #include "../firmware/atlas_pro/src/receiver_aid.h"
 #include <cassert>
@@ -226,8 +227,40 @@ static void test(){
     for(unsigned i=0;i<128;++i)assert(queue.pop(f) && f.at==i);
     assert(!queue.pop(f));
 }
+static void nearby(){
+    // Freeze orbit and clock arithmetic in double, then compare the
+    // likelihood across an entire expansion patch, including its corners.
+    double worst=0;
+    for(double lat:{0.,47.,72.,-35.})for(double lon:{-2.,8.,134.}){
+        auto truth=ecef(lat,lon,300);
+        RangePanel panel;RangePanel::Reference ref;
+        for(unsigned i=0;i<12;++i){
+            RangeObservation o;
+            o.xyz=XYZ{cos(i*2.),sin(i*2.),sin(i*.7)}*2.2e7;
+            o.velocity={-1100.+i*240,2200.,2000.};o.ura=RangeObservation::Broadcast;
+            double range=geometric(truth,o.xyz);
+            o.m={1000000000000LL-llround(range*1.e9/C),0,15,32,float((o.xyz-truth).dot(o.velocity)/range),.5f,i+1};
+            panel.add(o,ref);
+            if(i!=1 && i!=11)continue;
+            LocalCodes patch(panel);patch.centre(lat,lon,300);
+            for(double a:{-.0007,-.00001,0.,.0007})for(double b:{-.0007,0.,.00001,.0007}){
+                double k=180/Pi,da=.000003,db=-.000004;
+                auto p=ecef(lat+b*k,lon+a*k,300),d=ecef(lat+(b+db)*k,lon+(a+da)*k,300)-p;
+                auto v=d*(1/d.norm());
+                for(float h:{25.f,400.f})for(float speed:{0.f,80.f}){
+                    auto exact=panel.cost(p,v*speed,h,v*5);
+                    float fast=patch.cost(a,b,da,db,speed,5,h);
+                    assert(std::isfinite(fast));
+                    worst=std::max(worst,fabs(fast-exact));
+                }
+            }
+        }
+    }
+    if(worst>.001)fprintf(stderr,"Local code cost difference: %.8g\n",worst);
+    assert(worst<.001);
+}
 int main(int argc,char** argv){
-    test();
+    test();nearby();
     if(argc==1)return 0;
     if(!strcmp(argv[1],"retry")){
         Request live=q;live.history=true;

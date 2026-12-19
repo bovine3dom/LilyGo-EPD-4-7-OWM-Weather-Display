@@ -2,6 +2,7 @@
 #pragma once
 #include "card_passage.h"
 #include "phone_signals.h"
+#include "../../../tools/ridebook/local_codes.hpp"
 
 namespace badge::phone {
 // Each observation is a likelihood over the existing journey, including
@@ -75,6 +76,11 @@ public:
     bool graph(card::Network& net,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX){
         float power=graphPower*panel.noise.weight(gap,solutionMs);
         if(panel.n<2 || !(power>0))return false;
+        using Chart=card::RailChart;
+        constexpr float east=ridebook::pixel::Pi/(180.*100000*Chart::dx);
+        constexpr float north=ridebook::pixel::Pi/(180.*100000*Chart::dy);
+        ridebook::pixel::LocalCodes patch(panel);
+        field::V centre{INFINITY,INFINITY};
         return net.condition(at,[&](auto point,float a,float b,float speed,const field::Component& c,float lag){
             float variance=c.vv+graphRateSigma*graphRateSigma;
             float mid=(a+b)*.5f,width=b-a;
@@ -88,13 +94,20 @@ public:
             float dv=sqrtf(variance);
             auto sample=[&](float x){
                 auto pose=point(x);
-                auto from=site(pose.p,unknownM),delta=site(pose.p+pose.d*32.f,unknownM)-from;
-                auto tangent=delta*(1/std::max(.1,delta.norm()));
-                double cost=panel.cost(from,tangent*speed,unknownSigma,tangent*dv);
-                return expf(-power*float(cost));
+                auto d=pose.p-centre;
+                // Limit the Taylor expansion to 0.0007 radians per axis.
+                // Re-centre the calculation on more distant candidates.
+                if(fabsf(d.x*east)>.0007f || fabsf(d.y*north)>.0007f){
+                    centre=pose.p;d={};
+                    patch.centre(Chart::latitude(centre),Chart::longitude(centre),unknownM);
+                }
+                float cost=patch.cost(d.x*east,d.y*north,32*pose.d.x*east,32*pose.d.y*north,speed,dv,unknownSigma);
+                return expf(-power*cost);
             };
-            float centre=sample(mid),offset=.387298335f*width;
-            return offset>0?(8*centre+5*(sample(mid-offset)+sample(mid+offset)))/18:centre;
+            float middle=sample(mid),offset=.387298335f*width;
+            if(!(offset>0))return middle;
+            float left=sample(mid-offset),right=sample(mid+offset);
+            return (8*middle+5*(left+right))/18;
         });
     }
     bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX,uint32_t request=0,int64_t utcMs=0,unsigned first=0){
