@@ -206,15 +206,20 @@ def code_epoch(row):
     return utc, week, [s for s in gps_l1(row) if s.get('code') == 'C']
 
 
+def orbit_at(sv, week, tow, nav):
+    """Select the closest valid orbit for code and rate observations."""
+    return min((e for e in nav.get(sv, ()) if e.valid(week, tow)),
+               key=lambda e: abs(week_delta(tow-e.toe)), default=None)
+
+
 def observations_at(signals, week, nav):
     """Match one epoch against the supplied orbit snapshot, strongest signal first."""
     observations = []
     for m in signals:
         tow = m['txNs'] / 1e9
-        candidates = [e for e in nav.get(m['sv'], ()) if e.valid(week, tow)]
-        if not candidates:
+        eph = orbit_at(m['sv'], week, tow, nav)
+        if eph is None:
             continue
-        eph = min(candidates, key=lambda e: abs(week_delta(tow-e.toe)))
         xyz, correction = eph.transmit(tow)
         # All consumers remove one common clock. A shared origin
         # for the measured ranges cancels with that clock.

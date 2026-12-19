@@ -34,7 +34,7 @@ The local and area columns refer to the displayed conditional distribution.
 ## Findings
 
 In 87 partial recorded forecasts with a fix age of 300–599 seconds, the mean known omitted fraction fell from 25.8% to 17.4%.
-The larger model recovered 23 partial projections across all ages. Its 80% coverage in this age group fell from 27.6% to 25.3%.
+Across all ages, 23 forecasts changed from partial to complete. Coverage at 80% in the 300–599 s group fell from 27.6% to 25.3%.
 
 * Local rail supplied more than half the retained mass in 68 cases. Mean energy score fell from 2638 to 2595 m.
   Coverage changed from 20.6/35.3/55.9/60.3% to 20.6/32.4/51.5/58.8%.

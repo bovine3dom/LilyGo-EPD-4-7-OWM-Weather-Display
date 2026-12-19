@@ -11,7 +11,8 @@ from statistics import median, fmean
 
 from decode_flight import slots
 from phone_gnss import badge_sessions, badge_time_ms, checkpoints, nearest, project
-from phone_lnav import code_epoch, ecef, observations_at, orbits
+from phone_lnav import code_epoch, ecef, observations_at, orbit_at, orbits
+from corridor import LAT0
 from range_factor import geometric
 from utc_windows import instant
 
@@ -98,14 +99,46 @@ def velocity(fix):
     return 0., 0.
 
 
+def ground_scale(fix):
+    return cos(radians(fix['lat']))/cos(radians(LAT0))
+
+
+def ecef_velocity(fix):
+    east, north = velocity(fix)
+    a, b = radians(fix['lon']), radians(fix['lat'])
+    return (-sin(a)*east - sin(b)*cos(a)*north,
+            cos(a)*east - sin(b)*sin(a)*north, cos(b)*north)
+
+
+def differences(values, scale):
+    # A common clock or drift cancels. Preserve the subtraction order
+    # across epochs, including when a different satellite is strongest.
+    keys = sorted(values)
+    for i, first in enumerate(keys):
+        for second in keys[:i]:
+            delta = values[first]-values[second]
+            yield (first, second), delta/hypot(scale, delta)
+
+
 def pair_residuals(obs, xyz):
-    # A clock cancels between two simultaneous satellites. Use the same
-    # subtraction order at each epoch, independent of received strength.
-    codes = {sv: code-geometric(xyz, point, 'transmit-ecef') for _, sv, code, point in obs}
-    for i, first in enumerate(sorted(codes)):
-        for second in sorted(codes)[:i]:
-            delta = codes[first]-codes[second]
-            yield (first, second), delta/hypot(30., delta)
+    return differences({sv: code-geometric(xyz, point, 'transmit-ecef')
+                        for _, sv, code, point in obs}, 30.)
+
+
+def rate_errors(signals, week, nav, obs, xyz, speed):
+    """Match RangeObservation::resolve and RangePanel::cost on the badge."""
+    points = {sv: point for _, sv, _, point in obs}
+    for m in signals:
+        sv = m['sv']
+        if sv not in points or not (m.get('rateSigmaMps', 0) > 0 and isfinite(m['rateMps'])):
+            continue
+        tow = m['txNs'] / 1e9
+        eph = orbit_at(sv, week, tow, nav)
+        ahead, plus = eph.transmit(tow + .5)
+        back, minus = eph.transmit(tow - .5)
+        distance = geometric(xyz, points[sv], 'transmit-ecef')
+        expected = sum((p-q)*(a-b-v) for p, q, a, b, v in zip(points[sv], xyz, ahead, back, speed))/distance
+        yield sv, m['rateMps'] + plus - minus - expected
 
 
 def analyse(phone, rides, windows, stationary=False):
@@ -185,7 +218,7 @@ def analyse(phone, rides, windows, stationary=False):
             f = fixes[u]
             px, py = position(f)
             vx, vy = velocity(f)
-            dx, dy = r.x_m-px-vx*(t-u)*.001, r.y_m-py-vy*(t-u)*.001
+            dx, dy = (r.x_m-px)*ground_scale(f)-vx*(t-u)*.001, r.y_m-py-vy*(t-u)*.001
             sigma = hypot(r.sigma_m, f.get('accuracyM', 0)/1.5096)
             sources['position_difference'].add((k, segment), t, residual(dx, dy, sigma))
             if r.measured_dmps >= 0 and 'speedMps' in f:
@@ -204,13 +237,13 @@ def analyse(phone, rides, windows, stationary=False):
         sigma = r.get('accuracyM', 0)/1.5096
         if u is not None and leg(u) == k and abs(t-u) <= 500:
             px, py = position(fixes[u])
-            sources['network_phone'].add((k, None), t, residual(x-px, y-py, sigma))
+            sources['network_phone'].add((k, None), t, residual((x-px)*ground_scale(r), y-py, sigma))
         for (window, segment), by_time in badges.items():
             if window == k:
                 v = nearest(sorted(by_time), t)
                 if v is not None and abs(v-t) <= 500:
                     b = by_time[v]
-                    sources['network_badge'].add((k, segment), t, residual(x-b.x_m, y-b.y_m, sigma))
+                    sources['network_badge'].add((k, segment), t, residual((x-b.x_m)*ground_scale(r), y-b.y_m, sigma))
     if phone:
         # For diagnostics only: use every valid ephemeris in the recording.
         # Compare with the co-timed phone solution or one fixed site per leg.
@@ -232,18 +265,25 @@ def analyse(phone, rides, windows, stationary=False):
                 if len(obs) < 2:
                     continue
                 counts['orbit_pairs'] += 1
+                speed = None
                 if stationary and k in centre:
-                    xyz = centre[k]
+                    xyz, speed = centre[k], (0., 0., 0.)
                 else:
                     u = nearest(times, t)
                     if u is None or abs(t-u) > 500 or leg(u) != k or 'ellipsoidM' not in fixes[u]:
                         continue
                     f = fixes[u]
                     xyz = ecef(f['lon'], f['lat'], f['ellipsoidM'])
+                    if 'speedMps' in f and 'bearingDeg' in f:
+                        speed = ecef_velocity(f)
                 counts['referenced_pairs'] += 1
                 serial = row['clock']['discontinuities']
                 for pair, error in pair_residuals(obs, xyz):
                     sources['code_difference'].add((k, (serial, pair)), t, (error,), 2/(len(obs)*(len(obs)-1)))
+                if speed is not None:
+                    rates = dict(rate_errors(signals, week, nav, obs, xyz, speed))
+                    for pair, error in differences(rates, 2.):
+                        sources['rate_difference'].add((k, (serial, pair)), t, (error,), 2/(len(rates)*(len(rates)-1)))
     return dict(counts=dict(counts), series={s: v.report(max_gap=16500 if s == 'badge_count' else 6500)
                                             for s, v in sources.items()})
 

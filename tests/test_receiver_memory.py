@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import unittest
 
-from receiver_memory import Memory, pair_residuals
+from receiver_memory import Memory, pair_residuals, differences, ecef_velocity, rate_errors
 
 
 class LagTests(unittest.TestCase):
@@ -25,6 +25,24 @@ class LagTests(unittest.TestCase):
             b.visibility(0, i*1000, [] if i%2 else [7])
         self.assertEqual(a.report()['lags'][1]['rho'], -1)
         self.assertEqual(b.report()['lags'][6]['rho'], 1)
+
+    def test_doppler_clock_and_velocity(self):
+        class Orbit:
+            toe = 0
+
+            def valid(self, week, tow):
+                return week == 12 and tow == 0
+
+            def transmit(self, tow):
+                return (0., 2e7 + 100*tow, 0.), 3*tow
+
+        v = ecef_velocity(dict(lat=0, lon=0, bearingDeg=90, speedMps=20))
+        self.assertAlmostEqual(v[1], 20.)
+        obs = [(35, 4, 0, (0., 2e7, 0.))]
+        signals = [dict(sv=4, txNs=0, rateMps=77, rateSigmaMps=.25)]
+        rates = dict(rate_errors(signals, 12, {4: [Orbit()]}, obs, (0., 0., 0.), v))
+        self.assertAlmostEqual(rates[4], 0.)
+        self.assertEqual(list(differences({4: 41, 5: 41}, 2)), [((5, 4), 0.)])
 
     def test_common_clock_and_order_cancel(self):
         group = [(11, 4, 22345, (3., 1., 0.)), (33, 2, 12345, (1., 1., 0.))]
