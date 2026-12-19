@@ -450,9 +450,18 @@ It uses the [same weighted points](../tools/ridebook/energy_score.hpp) as the li
 The projection uses the platform tracks of each route. It retains up to 192 points.
 The badge records an empty header for a missing marker and a separate flag for a failed projection.
 
-The SD queue keeps 128 rows available for a receiver survey. A busy queue skips the entire forecast.
+From `b9475c3`, the SD queue holds 384 rows. A write becomes due at 192 rows.
+A full forecast takes 49 rows. The recorder keeps 128 rows available for a receiver survey.
+The eight-hour host test saved all 1,920 full forecasts and 86,400 receiver rows in 905 writes.
 A card failure discards derived forecasts from the failed batch. The flash reserve protects measurements.
+
 Send `l` over USB. Check `FORECAST` for queued, empty, partial, invalid, busy and discarded counts.
+`busy` counts skipped forecasts. `pressure` counts skips for space. `unavailable` counts skips before card verification.
+`deferred` counts delayed writes. One delayed write can still save every forecast. `peak` gives the highest queue size in rows.
+Each accepted type 24 header with `listed = 254` saves the previous queue size in `quality` and `signal` (low byte first).
+The next three counters cover the interval since the last accepted header, or since boot for the first header.
+Read `good_signals`, `sats_used` and `fourth_cn` as unsigned bytes for pressure, availability skips and deferred writes.
+Each counter stops at 255. Use the USB totals to check larger gaps or the last interval.
 Check `SDRIDE` for verified rows. The [host test](../tests/test_europe_badge.cpp) exercised both 15–16 and
 16–17 December with edition 19. Each simulated trip supplied 3,876 projections at 15-second intervals.
 They used 3,870,560 bytes before queue limits. The clock changed once during the simulated Channel gap.
