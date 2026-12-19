@@ -149,6 +149,7 @@ def paired(lines):
             continue
         _, name, leg, utc, age, status, *rest = fields
         if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'empirical', 'tree', 'adaptive', 'half', 'quarter',
+                                'instant', 'persistent', 'clearance',
                                 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
                                 'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
             raise ValueError('Unknown comparison')

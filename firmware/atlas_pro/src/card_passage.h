@@ -26,6 +26,7 @@ struct BranchNoise {
     // A precise fix can resolve position on a shared track much more
     // strongly than it resolves the identity of the service on that track.
     float serviceFixPower=1;
+    ridebook::Disruption disruption{};
 };
 class RouteOdds {
     float logOdds=0,initial=.5f;
@@ -364,7 +365,7 @@ private:
         auto course=noise.course.observe(fix.courseEast,fix.courseNorth,fix.kmh/3.6f);
         float velocity=fix.kmh/3.6f;
         auto average=[&](float low,float high,unsigned phase,int cell){
-            auto travel=factor.previous(speeds->cells[phase][cell],lag,velocity);
+            auto travel=factor.previous(speeds->moment(phase,cell),lag,velocity);
             float scale=sqrtf(factor.variance/(factor.variance+travel.variance));
             return travel.weight*scale*cellMean(index,factor,raw,east,low-travel.mean,high-travel.mean,course,scale);
         };
@@ -451,6 +452,11 @@ private:
             // Temper the residual, without changing the prior on reacquisition.
             float fallback=lost*powf(factor.likelihood(nearest*nearest),power-1);
             result.logMass=logf(factor.marginal+fallback);
+            if(model.disruption.base && fix.kmh>=0 && std::isfinite(fix.kmh)){
+                auto state=b.fusion.tuning().disruption;
+                state.condition(fix.ms,factor.disrupted,factor.marginal,fallback);
+                b.fusion.disruption(state);
+            }
             if(audit && count>=2)result.position=logf(spatial+fallback);
             // Keep the distribution on its cells unless a unique measurement
             // resolves finer detail than the grid, or supports a missing path.
@@ -738,6 +744,7 @@ private:
             }
             if(!b.tt.bind(key,s.train.label,calls,length,id,b.profile.speeds(),b.context.tracks()))return finish(Log::Bind);
             b.start(key,trafficTrial,runningPrior);
+            b.fusion.disruption(model.disruption);
         }
         return finish(reason,branches);
     }
@@ -966,7 +973,7 @@ public:
                 auto& p=d.paths[j];float mass=0;
                 for(int i=0;i<d.N;++i){
                     int cell=p.reverse?d.N-1-i:i;
-                    auto speed=speeds?speeds->cells[p.alternate][cell].mean:q.estimate.point.speed;
+                    auto speed=speeds?speeds->moment(p.alternate,cell).mean:q.estimate.point.speed;
                     auto span=ridebook::PortalFactor::exposure(map,0,p.x[i],p.x[i+1],
                         model.portalM+model.surveySeconds*speed);
                     mass+=p.law.mass(i)*span.surface;

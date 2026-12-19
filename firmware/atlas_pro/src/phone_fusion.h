@@ -37,7 +37,7 @@ class PhoneFusion {
                 if(p.alternate)factor.other=p.mass/d.total;
                 for(int i=0;i<d.N;++i){
                     int cell=p.reverse?d.N-1-i:i;
-                    auto speed=speeds->cells[p.alternate][cell];
+                    auto speed=speeds->moment(p.alternate,cell);
                     float left=p.x[i],right=p.x[i+1];
                     if(lag>0){
                         auto travel=factor.previous(speed,lag,NAN);

@@ -99,6 +99,35 @@ static void product(){
         }
     }
 }
+static void disruption(){
+    // One track, two speeds. The same interruption hypothesis contributes
+    // to the phase likelihood and to the marginal for the next measurement.
+    RunKey train{1,20261214};PositionDensity d;
+    d.add(train,100,0,.5f,true);d.add(train,100,0,.5f,true,true);
+    Disruption state{.08f};
+    assert(state.predict(1000)==.08f && !state.interruption(0));
+    CellSpeeds v;v.disruption=state.predict(1000);v.interruption=state.interruption(600);
+    for(auto& c:v.cells[0])c={20,0};
+    auto m=v.moment(0,0);
+    assert(m.mean>19 && m.mean<20 && fabsf(m.variance-m.mean*(20-m.mean))<.001f);
+    auto reading=[&](float speed,float power){
+        PositionFactor f(7,power);
+        assert(f.evaluate(d,train,[](float){return 0.f;},&v,speed));
+        return f;
+    };
+    auto stop=reading(0,1),weak=reading(0,.1f),moving=reading(20,1),ignored=reading(20,0);
+    assert(stop.marginal<weak.marginal && weak.marginal<1);
+    assert(stop.disrupted>stop.marginal*v.disruption && moving.disrupted<moving.marginal*v.disruption);
+    assert(fabsf(ignored.disrupted/ignored.marginal-v.disruption)<1.e-6f);
+    state.condition(1000,stop.disrupted,stop.marginal,0);
+    auto high=state.posterior;
+    state.condition(1000,moving.disrupted,moving.marginal,0);
+    assert(high==state.posterior && high>state.predict(601000) && state.predict(601000)>state.base);
+    v.disruption=state.predict(601000);
+    moving=reading(20,1);
+    state.condition(601000,moving.disrupted,moving.marginal,0);
+    assert(state.posterior<state.base && state.predict(1201000)>state.posterior);
+}
 static void tuning(){
     RunKey train{1,20261214};
     PositionDensity d;
@@ -371,7 +400,7 @@ static void discovery(){
     assert(fast>slow*(1+stand*n.presence(-300,60)));
 }
 int main(){
-    course();mobility();discovery();
+    course();mobility();discovery();disruption();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));

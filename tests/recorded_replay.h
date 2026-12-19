@@ -200,7 +200,7 @@ struct Replay {
     }
 };
 static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr,
-               const char* traceFile=nullptr,bool wide=false){
+               const char* traceFile=nullptr,bool wide=false,bool interrupt=false){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -242,6 +242,13 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
         assert(!fclose(output.file) && !log.lost && !log.pending);
         fprintf(stderr,"Route journal: rows=%u peak=%u searches=%u windows=%u changes=%u\n",
                 log.serial,log.peak,log.queries,log.loads,log.changes);
+        return 0;
+    }
+    if(interrupt){
+        for(auto& trial:assist_timing::interruptions){
+            Replay replay{0};replay.discovery=&trial;
+            replay.run({trial.name,0},rows,refs);
+        }
         return 0;
     }
     if(wide){

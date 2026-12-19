@@ -4,11 +4,38 @@
 #include "rail_kinematics.hpp"
 
 namespace ridebook {
+// A restrictive signal or a queue can stop a train between calls. The
+// operating regime persists across measurements. A stop itself is a
+// shorter event, conditional on that regime and on time to brake.
+struct Disruption {
+    float base=0,memoryS=1200,occupation=.5f,buildS=90,clearance=0;
+    float posterior=0;
+    uint32_t at=0;
+    float predict(uint32_t now)const{
+        if(!base || !at || memoryS<=0)return base;
+        return base+(posterior-base)*expf(-.001f*std::max(0,int32_t(now-at))/memoryS);
+    }
+    float interruption(float seconds)const{
+        return seconds>0 && buildS>0?occupation*-expm1f(-seconds/buildS):0;
+    }
+    void condition(uint32_t now,float disrupted,float total,float unknown){
+        if(!base || !(total>0) || (at && int32_t(now-at)<=0))return;
+        posterior=std::clamp((disrupted+predict(now)*unknown)/(total+unknown),0.f,1.f);
+        at=now;
+    }
+};
 // Conditional speed on the very same motion cells, in travel order.
 // Only a one-service bank needs this scratch space during a receiver update.
 struct CellSpeeds {
     struct Moment {float mean=0,variance=0;};
     Moment cells[2][MotionLaw::Cells];
+    float disruption=0,interruption=0;
+    Moment moment(unsigned phase,int i)const{
+        auto m=cells[phase][i];
+        float p=disruption*interruption;
+        if(!p)return m;
+        return {(1-p)*m.mean,(1-p)*(m.variance+p*m.mean*m.mean)};
+    }
     void put(unsigned phase,int i,float a,float b,float independent){
         cells[phase][i]={.5f*(a+b),independent+(a-b)*(a-b)/12};
     }

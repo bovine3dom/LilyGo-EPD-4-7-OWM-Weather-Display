@@ -67,6 +67,7 @@ struct MotionNoise {
     ViewNoise view{};
     DwellNoise dwell{};
     const DarwinPrior* darwin=nullptr;
+    Disruption disruption{};
 };
 // Use the very same configuration on the card and in the paired replay.
 // Only a measured anchor gets the wider running process. Keep the prior
@@ -314,6 +315,8 @@ class RailFusion {
                 m.traffic.fit(ride.traffic,a.fix.utc,a.mps,m.reference.passage(done).mps,site);
                 m.traffic.slow*=onLine;m.traffic.held*=onLine;
                 m.traffic.lifetime*=noise.clearanceScale;
+                if(noise.disruption.clearance)
+                    m.traffic.lifetime*=1+noise.disruption.clearance*noise.disruption.predict(a.at);
             }
             running(m,q,a,ride.running,noise.memory);
             m.cruise=std::min(std::isfinite(m.target)?m.target:m.reference.goal,q.ceiling(a.fix.chain));
@@ -501,6 +504,7 @@ public:
     void reset(){built=cached=false;n=0;posterior.clear();}
     void reset(MotionNoise tuning){noise=tuning;reset();}
     MotionNoise tuning()const{return noise;}
+    void disruption(Disruption next){noise.disruption=next;cached=false;}
     const CellSpeeds* velocities()const{return n==1 && cached && posterior.n?&speeds:nullptr;}
     static void condition(const Timetable& tt,RideSession& ride,const TunnelAnchor& live,uint32_t now,
                           const RailRadio& rf,const RailPortals& map,MotionNoise noise={}){
@@ -620,6 +624,8 @@ public:
         if(!n)return {};
         if(cached && checked==now)return envelope;
         checked=now;cached=true;envelope={};posterior.clear();posterior.partial=partial;
+        speeds.disruption=noise.disruption.predict(now);
+        speeds.interruption=speeds.disruption && a.fix.utc?noise.disruption.interruption((now-a.at)*.001f):0;
         float best=-1,clock=0,v1=0,v2=0,stopped=0;
         uint32_t heldStation=0;
         for(unsigned j=0;j<n;++j){
@@ -704,6 +710,9 @@ public:
                 envelope.platformPoint=platforms.tracks.point(k);
                 envelope.trackProbability=platforms.probability(k);
             }
+        }
+        if(float p=speeds.disruption*speeds.interruption){
+            v1*=1-p;v2*=1-p;stopped+=p*(posterior.total-stopped);
         }
         envelope.clockSpread=clock/posterior.total;
         envelope.speedSpread=sqrtf(std::max(0.f,(v2-2*f.speed*v1)/posterior.total+f.speed*f.speed));

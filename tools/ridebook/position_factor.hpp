@@ -149,7 +149,7 @@ struct PositionFactor {
     PositionNoise noise;
     float variance,weight;
     PhaseLikelihood score;
-    float evidence=0,marginal=0,gridVariance=0,other=0;
+    float evidence=0,marginal=0,gridVariance=0,other=0,disrupted=0;
     explicit PositionFactor(float sigma,float power=1,PositionNoise model={}):
         noise(model),variance(sigma*sigma+model.mapM*model.mapM),weight(power){}
 
@@ -216,7 +216,10 @@ struct PositionFactor {
                float* spatial=nullptr){
         if(spatial)*spatial=0;
         if(!d.n || d.partial || !(d.total>0))return false;
-        evidence=marginal=gridVariance=other=0;
+        evidence=marginal=gridVariance=other=disrupted=0;
+        bool doppler=speeds && v>=0 && std::isfinite(v);
+        float regime=doppler?speeds->disruption:0;
+        float stop=regime?noise.speedLikelihood(v,{}):0;
         bool seen[2]={};
         for(unsigned j=0;j<d.n;++j){
             const auto& p=d.paths[j];
@@ -230,10 +233,20 @@ struct PositionFactor {
                 float l=average(a,p.x[i+1],p.alternate,cell);
                 float mass=fraction*p.law.mass(i);
                 if(spatial)*spatial+=mass*(weight==1?l:powf(l,weight));
-                if(speeds && v>=0 && std::isfinite(v))l*=noise.speedLikelihood(v,speeds->cells[p.alternate][cell]);
-                evidence+=mass*l;
+                float joint=doppler?l*noise.speedLikelihood(v,speeds->cells[p.alternate][cell]):l;
+                float tempered=weight==1?joint:powf(joint,weight);
+                if(regime){
+                    // Two operating states share the same position cells.
+                    // Mix their powered *joint* likelihoods once. The second
+                    // marginal is the numerator for the regime posterior.
+                    float held=(1-speeds->interruption)*joint+speeds->interruption*l*stop;
+                    float h=regime*(weight==1?held:powf(held,weight));
+                    disrupted+=mass*h;
+                    tempered=(1-regime)*tempered+h;
+                    joint=(1-regime)*joint+regime*held;
+                }
+                evidence+=mass*joint;
                 gridVariance+=mass*width*width/12;
-                float tempered=weight==1?l:powf(l,weight);
                 score.phase[p.alternate][cell]=tempered;
                 marginal+=mass*tempered;
             }
