@@ -64,9 +64,20 @@ final class AssistSignals {
                 if (p != null) { parts[++n] = p; mask |= 1 << (sv-1); }
             }
             progress.observe(at, Integer.bitCount(locks), n);
-            if (n == 0) return;
-            parts[0] = request.header(n, System.currentTimeMillis() - (now-at));
-            add(at, Arrays.copyOf(parts, n+1));
+            long utc = System.currentTimeMillis() - (now-at);
+            boolean queued = false;
+            if (n > 0) {
+                parts[0] = request.header(n, utc);
+                queued = outbox.add(at, Arrays.copyOf(parts, n+1));
+            }
+            // This callback belongs to the actual Assist request. Continuous
+            // reference tracking can receive many additional raw epochs.
+            if (Recorder.live != null)
+                Recorder.link(Events.at("assistCodes").v("id", Integer.toUnsignedLong(request.id))
+                        .v("utcMs", utc).v("sampleMs", at).v("timeNs", clock.getTimeNanos())
+                        .v("locks", Integer.toUnsignedLong(locks)).v("sv", Integer.toUnsignedLong(mask))
+                        .v("queued", queued));
+            if (queued) pump.run();
         }
     };
     private final GnssStatus.Callback sky = new GnssStatus.Callback() {

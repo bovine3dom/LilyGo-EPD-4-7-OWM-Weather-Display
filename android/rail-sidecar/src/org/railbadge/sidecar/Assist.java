@@ -267,7 +267,10 @@ public final class Assist extends Service {
             if (link != g || c != data || stopping) return;
             if (result != BluetoothGatt.GATT_SUCCESS) { finish("Badge rejected reply");return; }
             if (signalWrite) {
-                if (signals != null) signals.outbox.ack();
+                SignalOutbox.Codes codes = signals == null ? null : signals.outbox.ack();
+                if (codes != null && Recorder.live != null)
+                    Recorder.link(event("assistCodesAck").v("source", codes.source)
+                            .v("utcMs", codes.utc).v("sv", codes.sv).v("retry", codes.retry));
                 if (cacheWrite) { ++cachedSent;cacheWrite = false; }
                 if (networkWrite) { ++networkSent;networkWrite = false; }
                 signalWrite = false;pump();return;

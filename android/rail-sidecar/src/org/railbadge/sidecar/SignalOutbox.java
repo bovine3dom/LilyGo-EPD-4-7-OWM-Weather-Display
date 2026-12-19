@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.railbadge.sidecar;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 
 /** Serialise complete observations on one authenticated connection.
@@ -104,9 +106,26 @@ final class SignalOutbox {
         --queued;++writes;
         return frame;
     }
-    void ack() {
+    // Only the final successful GATT write completes a group. Track the
+    // original observation across reconnects, including a lost last ACK.
+    static final class Codes {
+        final long utc, source, sv;
+        final boolean retry;
+        Codes(Group g) {
+            ByteBuffer b = ByteBuffer.wrap(g.parts[0]).order(ByteOrder.LITTLE_ENDIAN);
+            utc = Integer.toUnsignedLong(b.getInt(8))*1000 + b.getShort(12);
+            source = Integer.toUnsignedLong(b.getInt(1));
+            retry = g.retry;
+            long mask = 0;
+            for (int i = 1; i < g.parts.length; ++i) mask |= 1L << (g.parts[i][5]-1);
+            sv = mask;
+        }
+    }
+    Codes ack() {
         Group g = queue.peek();
-        if (g != null && g.next == g.parts.length) queue.remove();
+        if (g == null || g.next != g.parts.length) return null;
+        queue.remove();
+        return g.parts[0][0] == 0x23 ? new Codes(g) : null;
     }
     void disconnect() {
         // A lost acknowledgement can mean that the entire group arrived.

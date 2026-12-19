@@ -32,7 +32,10 @@ public final class OutboxProbe {
         for (int i = 0; i < writes; ++i) {
             byte[] f = a.take(AT+400, true);
             assert f[0] == (i == 0 ? 0x23 : 0x24);
-            if (i < writes-1 || lastAck) a.ack();
+            if (i < writes-1 || lastAck) {
+                SignalOutbox.Codes c = a.ack();
+                assert i == 2 ? c != null && c.utc == UTC && !c.retry && c.sv == 0x800800 : c == null;
+            }
         }
         a.disconnect();
         if (writes == 3 && lastAck) { assert pending.size() == 0;return; }
@@ -53,7 +56,9 @@ public final class OutboxProbe {
             byte[] f = b.take(NOW+10*i, false);
             assert f[0] == 0x24 && word(f, 1) == next.id && Arrays.equals(f, 5, 20, epoch(0)[i], 5, 20);
             if (wire) send(f);
-            b.ack();
+            SignalOutbox.Codes receipt = b.ack();
+            assert i == 2 ? receipt != null && receipt.utc == UTC && receipt.sv == 0x800800 &&
+                    receipt.retry && receipt.source == Integer.toUnsignedLong(first.id) : receipt == null;
         }
         assert b.take(NOW, false)[0] == AssistPacket.HISTORY_TIME;
         b.ack();
