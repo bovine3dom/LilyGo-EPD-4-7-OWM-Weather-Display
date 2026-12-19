@@ -78,6 +78,10 @@ class Recorded(unittest.TestCase):
         groups, _ = rest_scores(stand)
         self.assertEqual(groups['automatic', 'partial', '60s', 'leave'], [(7., .3)])
         self.assertEqual(groups['automatic', 'partial', '60s', 'empirical'], [(6., .4)])
+        legacy, _ = rest_scores(stand[:-1])
+        self.assertEqual(legacy['automatic', 'partial', '60s', 'leave'], [(7., .3)])
+        with self.assertRaisesRegex(ValueError, 'Missing rest'):
+            rest_scores(stand+[r.replace('80000', '90000') for r in stand[:-1]])
         with self.assertRaisesRegex(ValueError, 'control'):
             rest_scores(stand[:3]+[stand[3].replace('7 .3', '8 .3'), stand[4]])
         with self.assertRaisesRegex(ValueError, 'Mixed'):

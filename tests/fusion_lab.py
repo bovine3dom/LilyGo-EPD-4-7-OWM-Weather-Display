@@ -239,6 +239,9 @@ def rest_scores(lines):
             row[name] = (int(status), float(other[0]), float(other[1]))
     if not rows:
         raise ValueError('No rest predictions')
+    # Stand logs before the public-stop trial ended with the neutral arm.
+    if arms == experiments['Stand'] and not any('empirical' in row for row in rows.values()):
+        arms = arms[:-1]
     for (mode, _, age), row in rows.items():
         if len(row) != len(arms):
             raise ValueError('Missing rest comparison')
