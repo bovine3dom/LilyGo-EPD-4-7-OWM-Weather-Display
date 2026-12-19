@@ -9,8 +9,11 @@ from phone_sensor_check import cross_check
 from utc_windows import excluded
 
 
-def motion_summary(samples):
-    """Integrate on the sensor clock. A hand turn also contributes to this angle."""
+WINDOW_NS = 3_000_000_000
+
+
+def motion_summary(samples, received):
+    """Integrate on the sensor clock. Keep callback times for causal replay."""
     out = {name: len(samples[name]) for name in ('gyro', 'gravity', 'accel')}
     gravity = samples['gravity']
     times = sorted(gravity)
@@ -26,18 +29,19 @@ def motion_summary(samples):
                 f = (t-a)/(b-a)
                 g = tuple(x + f*(y-x) for x, y in zip(gravity[a], gravity[b]))
                 if hypot(*g) > 0:
-                    yield t, vector, g
+                    ready = max(received[kind, t], received['gravity', a], received['gravity', b])
+                    yield t, vector, g, ready, (b-a)/1e9
 
-    acc = [(t, dist(a, g)**2) for t, a, g in aligned('accel')]
+    acc = [(t, dist(a, g)**2, ready) for t, a, g, ready, _ in aligned('accel')]
     if acc:
-        out['acceleration_rms_mps2'] = round(sqrt(fmean(v for _, v in acc)), 4)
+        out['acceleration_rms_mps2'] = round(sqrt(fmean(v for _, v, _ in acc)), 4)
     # Reporting windows only. A hand movement at the start of a search
     # should remain distinguishable from a steady middle or an opposite turn.
-    width = 3_000_000_000
+    width = WINDOW_NS
     windows = []
     yaw = transverse = max_dt = 0
     prev = first = None
-    for t, omega, g in aligned('gyro'):
+    for t, omega, g, ready, gap in aligned('gyro'):
         up = sum(x*y for x, y in zip(omega, g))/hypot(*g)
         tilt = sqrt(max(0, sum(x*x for x in omega) - up*up))
         if prev is None:
@@ -54,25 +58,30 @@ def motion_summary(samples):
                 index = (begin-first)//width
                 end = min(t, first+(index+1)*width)
                 if index == len(windows):
-                    windows.append(dict(start_ns=begin, right_deg=0., transverse_deg=0., gyro_max_gap_s=0.))
+                    windows.append(dict(start_ns=begin, right_deg=0., transverse_deg=0., gyro_max_gap_s=0.,
+                                        gravity_max_gap_s=0., ready_ns=0))
                 part = windows[index]
                 part['end_ns'] = end
+                part['ready_ns'] = max(part['ready_ns'], prev[3], ready)
+                part['gravity_max_gap_s'] = max(part['gravity_max_gap_s'], prev[4], gap)
                 f = ((begin-prev[0])+(end-prev[0]))/(2*(t-prev[0]))
                 seconds = (end-begin)/1e9
                 part['right_deg'] -= degrees((prev[1]+f*(up-prev[1]))*seconds)
                 part['transverse_deg'] += degrees((prev[2]+f*(tilt-prev[2]))*seconds)
                 part['gyro_max_gap_s'] = max(dt, part['gyro_max_gap_s'])
                 begin = end
-        prev = t, up, tilt
+        prev = t, up, tilt, ready, gap
     if max_dt:
         energy = defaultdict(list)
-        for t, value in acc:
+        for t, value, ready in acc:
             if first <= t <= prev[0]:
-                energy[min(len(windows)-1, (t-first)//width)].append(value)
+                i = min(len(windows)-1, (t-first)//width)
+                energy[i].append(value)
+                windows[i]['ready_ns'] = max(windows[i]['ready_ns'], ready)
         for i, part in enumerate(windows):
             part['offset_s'] = (part['start_ns']-first)/1e9
             part['span_s'] = round((part['end_ns']-part['start_ns'])/1e9, 4)
-            for name in ('right_deg', 'transverse_deg', 'gyro_max_gap_s'):
+            for name in ('right_deg', 'transverse_deg', 'gyro_max_gap_s', 'gravity_max_gap_s'):
                 part[name] = round(part[name], 4)
             if energy[i]:
                 part['acceleration_rms_mps2'] = round(sqrt(fmean(energy[i])), 4)
@@ -96,12 +105,33 @@ class SensorLog:
         self.motion = []
         self.current = None
         self.samples = defaultdict(dict)
+        self.received = {}
+        self.latest = {}
+        self.first = None
 
-    def finish(self, complete):
-        if self.current is not None:
-            self.motion.append(dict(id=self.current, complete=complete, **motion_summary(self.samples)))
-            self.current = None
-            self.samples.clear()
+    def finish(self, complete, rollover=False):
+        if self.current is None:
+            return
+        chunk = motion_summary(self.samples, self.received)
+        self.motion.append(dict(id=self.current, complete=complete, **chunk))
+        if rollover:
+            # Bound memory on long recordings. Keep the final aligned gyro
+            # endpoint and its gravity bracket for the next integral. A
+            # missing sensor must also let the raw sample buffers drain.
+            end = chunk.get('end_ns')
+            if end is not None and end > self.first and max(self.samples['gyro'])-end < 60_000_000_000:
+                gravity = max(t for t in self.samples['gravity'] if t < end)
+                for name, stream in self.samples.items():
+                    for t in list(stream):
+                        if t < (gravity if name == 'gravity' else end) or (name == 'accel' and t == end):
+                            del stream[t], self.received[name, t]
+                self.first = end
+                return
+        self.current = None
+        self.samples.clear()
+        self.received.clear()
+        self.latest.clear()
+        self.first = None
 
     def observe(self, row):
         kind = row['type']
@@ -142,12 +172,23 @@ class SensorLog:
             # Break the integral at each excluded interval, even across a sampling gap.
             if excluded(self.windows, wall):
                 return
-            if self.samples and any(self.last_wall < end and start <= wall for start, end in self.windows):
+            # A full window with no gyro or gravity separates two integrals,
+            # even if the accelerometer kept running throughout the outage.
+            sensor = row['sensor']
+            gap = sensor in ('gyro', 'gravity') and t-self.latest.get(sensor, t) >= WINDOW_NS
+            if self.samples and (gap or any(self.last_wall < end and start <= wall for start, end in self.windows)):
                 self.finish(False)
+                self.current = row['id']
+            if self.first is not None and t-self.first >= 60_000_000_000:
+                self.finish(True, rollover=True)
                 self.current = row['id']
             v = tuple(row.get(k) for k in ('x', 'y', 'z'))
             if all(x is not None and isfinite(x) for x in v):
-                self.samples[row['sensor']][t] = v
+                if self.first is None:
+                    self.first = t
+                self.latest[sensor] = max(self.latest.get(sensor, t), t)
+                self.samples[sensor][t] = v
+                self.received[sensor, t] = max(t, row['bootNs'])
                 self.last_wall = wall
 
     def summary(self, gps=()):

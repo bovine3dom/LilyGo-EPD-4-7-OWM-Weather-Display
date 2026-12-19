@@ -105,6 +105,47 @@ class Sensors(unittest.TestCase):
         self.assertEqual(b['acceleration_rms_mps2'], 1.)
         self.assertEqual(b['gps_reference'], 'no_bracket')
 
+    def test_continuous_sensor_rollover_and_callback_time(self):
+        rows = [dict(type='motionStart', bootNs=0, id=-1)]
+        for i in range(1301):
+            t = i*100_000_000
+            for sensor, z, lag in [('gyro', -.1, 200_000), ('accel', 9.81, 400_000), ('gravity', 9.81, 800_001)]:
+                rows.append(dict(type='motion', sensor=sensor, elapsedNs=t, bootNs=t+lag,
+                                 wallMs=(t+lag)//1000000, x=0, y=0, z=z, id=-1))
+        rows.append(dict(type='motionEnd', bootNs=t+1_000_000, id=-1))
+        chunks = inspect(*rows)[0]['search_sensors']['motion']
+        self.assertEqual(len(chunks), 3)
+        parts = [s for c in chunks for s in c['segments']]
+        self.assertEqual((parts[0]['start_ns'], parts[-1]['end_ns']), (0, t))
+        self.assertTrue(all(a['end_ns'] == b['start_ns'] for a, b in zip(parts, parts[1:])))
+        self.assertAlmostEqual(sum(s['right_deg'] for s in parts), 13*180/pi, delta=.003)
+        self.assertTrue(all(s['ready_ns'] >= s['end_ns']+800001 for s in parts))
+        self.assertTrue(all(s['acceleration_rms_mps2'] == 0 for s in parts))
+
+    def test_clock_gap_does_not_create_turns_in_sleep(self):
+        events = list(turn((0, 0, 1)))
+        later = [dict(r, elapsedNs=r['elapsedNs']+3_600_000_000_000, bootNs=r['bootNs']+3_600_000_000_000,
+                      wallMs=r['wallMs']+3_600_000) for r in events[1:-1]]
+        a, b = inspect(*events[:-1], *later, events[-1])[0]['search_sensors']['motion']
+        self.assertEqual([a['right_deg'], b['right_deg']], [90, 90])
+        self.assertFalse(a['complete'])
+        self.assertTrue(b['complete'])
+
+    def test_one_missing_stream_breaks_the_integral(self):
+        for missing in ('gyro', 'gravity'):
+            rows = [dict(type='motionStart', id=-1, bootNs=0)]
+            for i in range(13):
+                t = i*500_000_000
+                for sensor, z in [('gyro', -1), ('gravity', 9.81), ('accel', 9.81)]:
+                    if sensor == missing and 2 < i < 10:
+                        continue
+                    rows.append(dict(type='motion', id=-1, sensor=sensor, elapsedNs=t,
+                                     bootNs=t, wallMs=t//1000000, x=0, y=0, z=z))
+            a, b = inspect(*rows)[0]['search_sensors']['motion']
+            self.assertEqual(a['end_ns'], 1_000_000_000)
+            self.assertGreaterEqual(b['start_ns'], 5_000_000_000)
+            self.assertLessEqual(b['gyro_max_gap_s'], .5)
+
     def test_isotropic_energy(self):
         score, rank = gaussian_score(0., 10.)
         self.assertAlmostEqual(score, 10*(sqrt(pi/2)-sqrt(pi)/2))
