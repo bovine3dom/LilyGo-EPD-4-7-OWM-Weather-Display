@@ -58,6 +58,58 @@ A check can run three minutes after a GPS reply. Wait at least eight minutes aft
 Increase this to 16, 32 and 60 minutes after successive empty checks.
 An older phone gets a one-hour interval. Endurance uses the existing retry periods.
 
+## Indoor test, 18–19 December 2026
+
+The phone ran **Requests only** from 22:14:55 to 08:16:00 UTC. The badge ran build `52cb960` with automatic train selection.
+The seven SD files contained 84,742 records from one boot. All CRC checks passed.
+The badge acknowledged all five exchanges. Match type 29 decisions to type 19 replies and the corresponding phone request IDs.
+The values below use the scheduler's estimated benefit less cost, in equivalent metres. They describe the decision before each reply.
+
+| UTC | Age of last fix | Action | Net value of action | Result |
+|---|---:|---|---:|---|
+| 22:34:19 | 59.7 s | Check | +0.3 | Cached GPS and network positions |
+| 22:34:23 | 63.9 s | Search | −7.9 | Phone below 15% charge |
+| 22:42:26 | 55.4 s | Check | +1.1 | Same two positions |
+| 22:44:33 | 61.2 s | Search | −28.3 | Phone below 15% charge |
+| 08:15:23 | 22,648 s | Search | +9,501.2 | GPS and nine groups of range observations |
+
+The [scheduler](../firmware/atlas_pro/src/assist_value.h) gives a due search priority over its net value.
+With an unassigned position, a fix age of 60 seconds can trigger this rule. The first check preceded the search by four seconds.
+The phone log gives the reason for both evening refusals. The automatic clock reply omits this reason.
+The badge therefore counts both refusals as misses when it estimates GPS yield. Separate phone availability from acquisition success in the next test.
+
+The main menu stayed open from 23:22:12 to 08:15:20. The [Assist task](../firmware/atlas_pro/src/phone_device.inc) requires a map for automatic requests.
+A [view change](../firmware/atlas_pro/src/main.cpp) also closes an active link. The local receiver continued to report satellite signals.
+Its last fix was at 01:57:55. Its next fix was at 08:16:30. The badge drew 91.8 mA on average over 8.94 hours on battery.
+The menu occupied most of this period. Use a separate run to measure power with Assist active throughout.
+
+The morning search used 15.04 seconds of phone GPS time. A seven-second-old network position arrived 5.65 seconds before the first GPS callback.
+The first GPS callback took 5.64 seconds from the start of GPS acquisition. The badge applied all nine eligible groups to the unassigned position distribution.
+Each group contained five to seven satellite observations. This run measures delivery and processing. A test of two-satellite positioning needs a separate reference.
+
+### Repeatability at rest
+
+Assume the badge stayed still from 23:30 to 08:00 UTC. The [stationary report](offline-flight.md#measure-drift-at-rest) showed 171 local speed readings above 2 m/s.
+Automatic train confirmations and recorded departures both totalled zero. The median change between local fixes grew from 2.2 m at five seconds to 43.5 m at ten minutes.
+Successive reports share position errors.
+
+Take the first type 24 forecast in each minute from 23:30 through 07:54 UTC. Match the closest later local fix to forecast time plus five minutes, within ten seconds.
+Use the [full distribution scorer](../tools/ridebook/score_cloud.py) with the later fix's recorded `sigma_m` as the per-axis observation deviation.
+Of 505 samples, 171 had complete forecasts, 334 had partial forecasts and zero had missing forecasts.
+The 415 samples without a later fix included all 334 partial forecasts. The table covers the 90 complete pairs.
+
+| Fix age at forecast | Pairs | Mean energy score (map m) | Observed coverage at 50 / 80 / 90 / 95% |
+|---|---:|---:|---|
+| Under 10 s | 66 | 41.2 | 19.7 / 33.3 / 39.4 / 45.5% |
+| 10 to under 60 s | 2 | 118.5 | 0 / 0 / 0 / 0% |
+| 60 to under 300 s | 10 | 113.5 | 60 / 90 / 100 / 100% |
+| 300 s or more | 12 | 252.5 | 100 / 100 / 100 / 100% |
+| All | 90 | 79.1 | 34.4 / 47.8 / 53.3 / 57.8% |
+
+The short-age forecasts were too narrow for repeat observations. With five-minute sampling, six of 13 short-age pairs fell in the 90% region.
+Both measurements came from the same receiver. The intervals overlap in the one-minute sample. The long outage supplied no reference fixes.
+Test a slowly changing receiver bias and a stationary motion hypothesis against independent observations on a new journey before changing the train model.
+
 ## Replay results
 
 Use the [recordings and reference split](assist-timing.md#recordings-and-measures) from the timing test.
