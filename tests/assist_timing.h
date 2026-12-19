@@ -142,8 +142,11 @@ static void settle(uint32_t when){
 // Change only the input receiver law. Scoring uses the original, independent
 // reference uncertainty. Keep search times and selected reports identical.
 struct NoiseTrial {
-    float floor=0,scale=1,mapM=0,memoryS=0;
+    float floor=0,scale=1,mapM=0,memoryS=0,speedMemoryS=0;
     float apply(float sigma)const{return hypotf(floor,scale*sigma);}
+};
+static constexpr NoiseTrial memoryTrials[]={
+    {},{0,1,20,15,6},{0,1,20,40,6},{0,1,20,40,15},{0,1,20,40,40},{0,1,20,15,15}
 };
 static constexpr NoiseTrial noiseTrials[]={
     {0,1,12,6},{10,1,12,6},{20,1,12,6},{40,1,12,6},{0,2,12,6},{10,2,12,6},
@@ -178,7 +181,7 @@ static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={},int vector
     }
     if(noise.mapM){
         auto model=j.passage.positionNoise(!t.seed->local);
-        model.mapM=noise.mapM;model.memoryS=noise.memoryS;
+        model.mapM=noise.mapM;model.memoryS=noise.memoryS;model.speedMemoryS=noise.speedMemoryS;
         j.passage.positionNoise(!t.seed->local,model);
     }
     if(vectorArm>=0)velocity_trial::setCourse(j.passage,!t.seed->local,vectorArm);
@@ -418,7 +421,8 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     bool footprints=experiment=='F',policies=experiment=='P' || footprints,dwell=experiment=='D';
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
-    bool local=experiment=='L' || experiment=='V',noiseTest=experiment=='L' || experiment=='G';
+    bool memory=experiment=='R';
+    bool local=memory || experiment=='L' || experiment=='V',noiseTest=memory || experiment=='L' || experiment=='G';
     bool vectorTest=experiment=='V' || experiment=='C',departure=experiment=='H';
     bool motion=experiment=='M' || experiment=='K' || experiment=='J';
     const auto& inputs=local?d.local:d.phone;
@@ -436,12 +440,13 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     // A footprint comparison uses one scheduler and one frozen estimate.
     // Running two separate filter histories can change a later deadline.
     assert(!orderTest || motion);
-    int arms=departure?5:orderTest?9:vectorTest?int(velocity_trial::Count):noiseTest?int(std::size(noiseTrials)):
+    int arms=departure?5:orderTest?9:vectorTest?int(velocity_trial::Count):
+             memory?int(std::size(memoryTrials)):noiseTest?int(std::size(noiseTrials)):
              footprints?1:(dwell || motion)?4:policies?2:3;
     for(int arm=0;arm<arms;++arm){
         int lead=motion || vectorTest || noiseTest || dwell || !arm?0:arm==1?90000:30000;
         bool value=policies && (footprints || arm==1);
-        auto noise=noiseTest?noiseTrials[arm]:NoiseTrial{};
+        auto noise=memory?memoryTrials[arm]:noiseTest?noiseTrials[arm]:NoiseTrial{};
         select(t,dwell?arm:-1,noise,vectorTest?arm:-1);PolicyReplay policy;
         velocity_trial::Pairs turns;
         auto pair=[&](const Fix& f){
@@ -535,7 +540,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,now);
                 auto header=[&](int index){
                     auto label=departure?"Departure":vectorTest?(local?"BadgeVector":"PhoneVector"):
-                               experiment=='K'?"Course":experiment=='J'?"Handling":motion?"Turn":local?"Local":
+                               experiment=='K'?"Course":experiment=='J'?"Handling":motion?"Turn":memory?"Memory":local?"Local":
                                noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
                     printf("%s%s %u 0 %d %d %lld 0 %d %u %lld",orderTest?"Order":"",label,leg,index,r.badge,(long long)now,
                            nearest<=500,hits,(long long)(now-last));
@@ -790,7 +795,7 @@ static int run(Campaign campaign=Campaign::Standard){
     bool orderTest=std::cin.peek()=='B';
     if(orderTest)std::cin.get();
     char experiment=char(std::cin.peek());
-    if(std::strchr("AHPDOFGLMKJVC",experiment))std::cin.get();
+    if(std::strchr("AHPDOFGLMKJVCR",experiment))std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -846,7 +851,7 @@ static int run(Campaign campaign=Campaign::Standard){
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
         if(experiment=='O'){offsets(i,l,d);++total;continue;}
-        if(first>0 || experiment=='L' || experiment=='V'){total+=sequence(i,l,d,warmup,first,experiment,orderTest);continue;}
+        if(first>0 || experiment=='L' || experiment=='V' || experiment=='R'){total+=sequence(i,l,d,warmup,first,experiment,orderTest);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));

@@ -109,10 +109,11 @@ def extract(args):
         print('I', args.gap_stride, end=' ')
     if args.offsets:
         print('O', end=' ')
-    if args.gps_noise == 'badge' or args.gps_vectors == 'badge':
+    local = args.receiver_memory or args.gps_noise == 'badge' or args.gps_vectors == 'badge'
+    if local:
         if args.budget or args.live or not args.reference:
             raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
-        print('V' if args.gps_vectors else 'L', end=' ')
+        print('R' if args.receiver_memory else 'V' if args.gps_vectors else 'L', end=' ')
     elif args.departure or args.policy or args.dwell or args.platforms or args.gps_noise or args.gps_vectors or args.motion or args.course_proxy:
         if not args.budget and not args.gap_stride:
             raise ValueError('Select the first opportunity with --budget')
@@ -151,7 +152,7 @@ def extract(args):
             t = badge_time_ms(r)
             if inside(t) and t not in used and r.sigma_m and min(r.x_m, r.y_m) > -(1 << 31):
                 used.add(t)
-                if args.gps_noise == 'badge' or args.gps_vectors == 'badge':
+                if local:
                     print('L', t, r.x_m, r.y_m, r.sigma_m, r.measured_dmps / 10, r.course_deg)
                 else:
                     print('B', t, r.x_m, r.y_m, r.sigma_m)
@@ -159,6 +160,7 @@ def extract(args):
 
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
 NOISE = ('raw', 'add10', 'add20', 'add40', 'double', 'both10', 'map20', 'map30', 'mem15', 'mem45', 'map20m15', 'device')
+MEMORY = ('device', 'p15v6', 'p40v6', 'p40v15', 'p40v40', 'neutral')
 MOTION = ('gps', 'searches', 'whole', 'mirrored')
 ORDER = MOTION + ('s-batch', 'batch', 'b-mirror', 'b-weak', 'neutral')
 VECTORS = ('field', 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral')
@@ -166,7 +168,7 @@ ARM_NAMES = {'Departure': ('as-due', 'arr-30', 'dep+30', 'dep+90', 'wait-60'),
              'Turn': MOTION, 'Course': MOTION, 'Handling': MOTION,
              'OrderTurn': ORDER, 'OrderCourse': ORDER, 'OrderHandling': ORDER,
              'PhoneVector': VECTORS, 'BadgeVector': VECTORS,
-             'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
+             'Memory': MEMORY, 'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
              'Dwell': ('original', 'present', 'all-calls', 'traffic'), 'Footprint': ('point', 'spread')}
 
 
@@ -331,7 +333,7 @@ def summarize(lines, replies=None, comparison=None):
         arms = candidates[key]
         if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
-        if labels in (ARM_NAMES['Footprint'], NOISE, MOTION, ORDER, VECTORS) and any(a[:2] != arms[0][:2] for a in arms.values()):
+        if labels in (ARM_NAMES['Footprint'], NOISE, MEMORY, MOTION, ORDER, VECTORS) and any(a[:2] != arms[0][:2] for a in arms.values()):
             raise ValueError('Different input fixes in paired comparison')
         if 'neutral' in labels and arms[0] != arms[labels.index('neutral')]:
             raise ValueError('Neutral turn likelihood changed the GPS forecast')
@@ -346,7 +348,7 @@ def summarize(lines, replies=None, comparison=None):
         scope = 'partial' if any(r[2][0] for r in arms.values()) else 'complete'
         age = arms[0][0]
         band = '<300s' if age < 300000 else '300-599s' if age < 600000 else '600s+'
-        if labels in (NOISE, MOTION, ORDER, VECTORS) and age < 300000:
+        if labels in (NOISE, MEMORY, MOTION, ORDER, VECTORS) and age < 300000:
             band = '<10s' if age < 10000 else '10-59s' if age < 60000 else '60-299s'
         phase = 'approach' if offset < 0 else 'first-minute' if offset < 60000 else 'later'
         for group in ('all', 'station' if near else 'away', band, f'leg-{leg}'):
@@ -402,6 +404,7 @@ if __name__ == '__main__':
     mode.add_argument('--live', action='store_true', help='Use the projected arrival to include delayed calls')
     mode.add_argument('--gap-stride', type=int, help='Start controlled motion gaps every N seconds for --blackouts')
     design = make.add_mutually_exclusive_group()
+    design.add_argument('--receiver-memory', action='store_true', help='Vary position and speed memory for badge fixes')
     design.add_argument('--gps-noise', choices=('phone', 'badge'),
                         help='Vary phone GPS noise at fixed --budget times, or use local --reference inputs only')
     design.add_argument('--gps-vectors', choices=('phone', 'badge'),

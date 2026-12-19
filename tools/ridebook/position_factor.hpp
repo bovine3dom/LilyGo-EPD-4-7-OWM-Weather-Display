@@ -35,6 +35,15 @@ struct PositionNoise {
     float speedPower=1,speedMps=2;
     float phonePower=1,lagAcceleration=.55f;
     CourseNoise course; // Off until the same-epoch direction trial passes.
+    float speedMemoryS=0; // Zero shares the horizontal correlation time.
+    // The outer exponent tempers the joint likelihood. Adjust the inner
+    // Doppler exponent so the net exponent uses its own correlation time.
+    PositionNoise forGap(float age)const{
+        auto n=*this;
+        if(speedMemoryS>0 && age>0 && speedMemoryS!=memoryS)
+            n.speedPower*=-expm1f(-age/speedMemoryS)/power(age);
+        return n;
+    }
     // The badge reports a series of correlated fixes. Include unresolved
     // receiver-to-track error here, separately from the reported fix radius.
     // See docs/gps-confidence.md for paired ride replays.

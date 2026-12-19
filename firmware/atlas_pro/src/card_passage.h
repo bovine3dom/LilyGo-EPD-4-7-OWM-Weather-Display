@@ -415,10 +415,10 @@ private:
     // Inside the current bank we can query that time directly. Before its
     // anchor, integrate backward displacement along each railway with growing
     // along-track variance. A lateral discrepancy still tests the route.
-    Evidence delayed(unsigned index,const sd::ReceiverEpoch& fix,float power){
+    Evidence delayed(unsigned index,const sd::ReceiverEpoch& fix,float power,float gap=INFINITY){
         auto& b=paths[index];auto anchor=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,fix.ms);
-        if(!anchor.fix.utc && !b.trip.fromCall())return update(index,fix,power);
-        auto& noise=positionNoise(fix.phone);
+        if(!anchor.fix.utc && !b.trip.fromCall())return update(index,fix,power,gap);
+        auto noise=positionNoise(fix.phone).forGap(gap);
         auto& h=b.trip.hint;
         auto origin=anchor.fix.utc?anchor.at:h.at+uint32_t(int64_t(h.observed)*1000-h.utcMs);
         auto at=int32_t(fix.ms-origin)<0?origin:fix.ms;
@@ -448,7 +448,7 @@ private:
         float mass=logf(factor.marginal);
         return {NAN,mass,velocity>=0?spatial:mass};
     }
-    Evidence update(unsigned index,const sd::ReceiverEpoch& fix,float power){
+    Evidence update(unsigned index,const sd::ReceiverEpoch& fix,float power,float gap){
         auto& b=paths[index];auto n=b.tt.stations;
         // A broad position can leave the old cells in use. Retain the
         // speed for the next re-grid. Keep this epoch out of its own prior.
@@ -502,7 +502,7 @@ private:
         bool dated=a.fix.utc?int32_t(fix.ms-a.at)>=0 &&
             std::abs(fix.utc-a.fix.utc-int64_t((fix.ms-a.at)/1000))<=3:b.trip.fromCall();
         auto prior=dated?b.query(fix.ms):ridebook::RailQuery{};
-        auto& noise=positionNoise(fix.phone);
+        auto noise=positionNoise(fix.phone).forGap(gap);
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
         auto course=noise.course.observe(fix.courseEast,fix.courseNorth,fix.kmh/3.6f);
@@ -965,12 +965,13 @@ public:
         auto& stamp=previous[fix.phone];
         if(stamp>=fix.stamp())return;
         auto& noise=positionNoise(fix.phone);
-        float power=noise.power(stamp?(fix.stamp()-stamp)*.001f:INFINITY)*(fix.phone?noise.phonePower:1.f);
+        float gap=stamp?(fix.stamp()-stamp)*.001f:INFINITY;
+        float power=noise.power(gap)*(fix.phone?noise.phonePower:1.f);
         stamp=fix.stamp();
         for(unsigned i=1;i<count;++i){
             Evidence e;
             if(i>=first && paths[i].tt.covers(uint32_t(fix.utc))){
-                e=update(i,fix,power);
+                e=update(i,fix,power,gap);
                 if(separate())track[i].observe(fix.stamp(),e.nearest,fix.networkM,fix.sigmaM,power,noise,model.alignment);
             }
             report(i,fix.phone?Log::PhoneFix:Log::BadgeFix,Log::Stamp::fix(fix),ratio(i),NAN,e.logMass,Log::Bootstrap);
@@ -998,7 +999,7 @@ public:
         if(!late){last=fix.utc;lastAt=fix.ms;}
         auto apply=[&](unsigned k){
             if(!paths[k].tt.covers(uint32_t(fix.utc)))return Evidence{};
-            return late?delayed(k,fix,power):update(k,fix,power);
+            return late?delayed(k,fix,power,gap):update(k,fix,power,gap);
         };
         Evidence obs[Limit];
         float lateral=NAN,local=localRatio();

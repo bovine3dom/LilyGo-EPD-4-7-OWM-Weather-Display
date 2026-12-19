@@ -166,6 +166,13 @@ static void tuning(){
     auto badge=PositionNoise::onboard();
     assert(badge.power(1)>0 && badge.power(1)<position.power(1));
     assert(badge.power(90)>.99f && badge.power(INFINITY)==1.f);
+    auto split=badge;split.speedMemoryS=6;
+    for(float gap:{.001f,1.f,30.f,INFINITY}){
+        auto n=split.forGap(gap);
+        assert(n.power(gap)==badge.power(gap));
+        assert(fabsf(n.speedPower*n.power(gap)-position.power(gap))<1e-6f);
+    }
+    assert(badge.forGap(1).speedPower==1 && split.forGap(INFINITY).speedPower==1);
     // A lateral residual is weaker evidence against a route on the badge.
     // The same residual from the phone keeps its original weight.
     PositionFactor local(5,1,badge),phone(5,1,position);
