@@ -36,6 +36,34 @@ Each run clears the software tile caches, does a moving search, then repeats the
 It times 16 projections and a second GPS update per pass. The projection time excludes the display driver.
 Check `loaded`, `mass_ppm`, `frames`, `lost`, free PSRAM and the stack watermark.
 
+### ESP32-S3 measurements
+
+Build `9c444ad` ran on the badge with its Europe card. The same moving search proposed 256 services.
+The adaptive plan requested five clocks. The two-clock control had two motion paths. Five clocks produced seven paths.
+Run order was 2, 5, 5, 2, 2, 5 clocks. Each command gave one cold and one warm pass.
+The table gives means of three searches per cache state, 96 projections and six GPS updates per build configuration.
+
+| Measurement | Two clocks | Five clocks |
+|---|---:|---:|
+| Cold search time | 2.456 s | 3.118 s |
+| Cold SD bytes | 2,474,496 | 2,933,248 |
+| Warm search time | 2.379 s | 3.025 s |
+| Warm SD bytes | 2,358,784 | 2,805,248 |
+| Mean position projection | 7.94 ms | 36.76 ms |
+| Slowest position projection | 11.99 ms | 49.03 ms |
+| Second GPS update | 10.66 ms | 49.28 ms |
+| Extra clock storage | 0 B | 538,080 B |
+
+All 12 passes returned 16 visible projections and a total probability of one to six decimal places.
+The smallest free PSRAM reading was 1,785,255 bytes with the live journey and the test journey allocated.
+The stack watermark was 12,184 bytes. All test rows stayed in the private journal.
+The live SD log passed verification after the tests. The live journal recorded zero synthetic queries.
+
+The 40 ms map interval leaves little time for drawing when five clocks run.
+In the timed trials, the last delivered fix left more than two clocks resident at 1,352 of 28,108 scored NS times.
+The count on 13 December was 459 of 9,173. These counts describe the replay inputs.
+Measure actual frame times during ambiguous sections of the next ride.
+
 ## Paired development results
 
 Each pair uses the same held-out observation and receiver uncertainty.
