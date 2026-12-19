@@ -2096,6 +2096,27 @@ static void sharedDeparture(){
     paths.receptionGain(gain,false,fix.ms+5000,false,0);
     assert(fabsf(paths.probability(n-1)-last)<.00001f);
     assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false) && paths.revision()==rev);
+    // Slot zero has no usable range. Its probability stays fixed while
+    // the two other clocks exchange mass. The reverse ratio restores it.
+    float ranges[CardPassage::Limit]={};
+    float prior=paths.probability(0),a1=paths.probability(1),a2=paths.probability(2);
+    ranges[1]=.5f;ranges[2]=2;
+    paths.signalGain(ranges,RouteAudit::Ranges,{fix.ms+5200});
+    assert(fabsf(paths.probability(0)-prior)<.00001f);
+    assert(fabsf(paths.probability(2)/paths.probability(1)-4*a2/a1)<.0001f);
+    std::swap(ranges[1],ranges[2]);paths.signalGain(ranges,RouteAudit::Ranges,{fix.ms+5400});
+    assert(fabsf(paths.probability(2)-a2)<.00001f);
+    // Simulate missing clock support for the overwhelmingly likely train.
+    // The projected law must survive underflow on all other branches.
+    std::fill_n(gain,n,0.f);gain[0]=200;
+    paths.receptionGain(gain,false,fix.ms+5600,false,0);
+    assert(!paths.probability(1));
+    auto& cold=paths.branch(0);cold.start(cold.trip.selected,false);
+    assert(paths.position(mark,law,fix.ms+5700,nullptr,false) && mark.visible());
+    assert(law.partial && law.omittedMass>.99f);
+    checkSnapshot(paths,mark);
+    auto coarse=fix;coarse.kmh=NAN;coarse.sigmaM=400;
+    assert(paths.provider(coarse,.25f) && !cold.anchor.fix.utc);
     // A manual selection from the second publisher stays exclusive.
     assert(journey.select(CardJourney::FirstTrain+1,fix.ms+6000));
     atlas.beginFrame();journey.tick(fix.ms+6500,atlas.rideFiles());end();

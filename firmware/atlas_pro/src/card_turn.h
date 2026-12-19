@@ -34,7 +34,7 @@ public:
         // GPS observation in the same reply, then rebuild on the new cells.
         bool reordered=path.rewindReception(s.end);
         Result result=NoPath;
-        float gain[CardPassage::Limit];std::fill_n(gain,CardPassage::Limit,1.f);
+        float gain[CardPassage::Limit]{};
         for(unsigned k=0;k<path.branches();++k){
             auto& b=path.branch(k);
             auto anchor=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,s.end);
@@ -56,7 +56,7 @@ public:
             // and trip revision. A common non-unit gain still scores routes.
             bool identity=true;
             for(auto& row:factor.score.phase)for(float w:row)identity&=w==1;
-            if(!identity)gain[k]=factor.apply(b.trip,anchor.fix.utc,s.end);
+            gain[k]=identity?1.f:factor.apply(b.trip,anchor.fix.utc,s.end);
             result=Applied;
         }
         if(result==Applied){

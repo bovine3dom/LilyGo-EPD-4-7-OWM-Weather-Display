@@ -54,15 +54,15 @@ public:
         logOdds=0;updateLogOdds((float(second.match.score)-first.match.score)*scale);
         last=utc;
     }
+    // A wide strip covers adjacent tracks and map error. Beyond the strip
+    // a heavy tail lets a later fix undo a wrong turn.
+    static float cold(float distance,float sigma,const BranchNoise& model){
+        float e=std::max(0.f,distance-model.strip);
+        return -std::log1p(e*e/(model.scale*model.scale+sigma*sigma));
+    }
     void observe(int64_t utc,float first,float other,float sigma,const BranchNoise& model={}){
         if(utc<=last || !(first>=0 && other>=0 && sigma>=0))return;
-        // A 40 m strip covers adjacent tracks and map error. Beyond the strip a
-        // heavy tail lets a later fix undo a wrong turn. Temper correlated epochs.
-        auto loss=[&](float d){
-            float e=std::max(0.f,d-model.strip);
-            return std::log1p(e*e/(model.scale*model.scale+sigma*sigma));
-        };
-        float evidence=loss(other)-loss(first);
+        float evidence=cold(first,sigma,model)-cold(other,sigma,model);
         if(!evidence)return;
         float weight=last?std::min(model.coldPower,float(utc-last)/model.decorrelation):model.coldPower;
         updateLogOdds(model.positionPower*weight*evidence);
@@ -178,7 +178,7 @@ private:
         uint32_t revision[Limit]{};
     } lag;
     unsigned count=0,version=0;
-    int64_t last=0;
+    int64_t last=0,lastCold=0;
     uint32_t lastAt=0;
     static constexpr unsigned History=96;
     // Signed receiver stamps distinguish simultaneous independent fixes.
@@ -205,6 +205,32 @@ private:
         for(unsigned i=0;i<count;++i)w[i]/=sum;
         return w;
     }
+    // Mean likelihood of the clocks which can explain this measurement.
+    // Work in log space even when all of their displayed weights round to zero.
+    float logMean(const Weights& gains)const{
+        float base=-INFINITY;
+        for(unsigned i=0;i<count;++i)if(std::isfinite(gains[i]))base=std::max(base,logWeight(i));
+        if(!std::isfinite(base))return NAN;
+        float peak=-INFINITY;
+        for(unsigned i=0;i<count;++i)if(std::isfinite(gains[i]))
+            peak=std::max(peak,logWeight(i)-base+gains[i]);
+        float prior=0,post=0;
+        for(unsigned i=0;i<count;++i)if(std::isfinite(gains[i])){
+            float w=logWeight(i)-base;
+            prior+=expf(w);post+=expf(w+gains[i]-peak);
+        }
+        return peak+logf(post/prior);
+    }
+    // Preserve the combined probability of clocks with missing support.
+    // Compare the remaining clocks even if slot zero lacks an observation.
+    void fillMissing(Weights& logs)const{
+        for(unsigned i=0;i<count;++i)if(!std::isfinite(logs[i])){
+            float neutral=logMean(logs);
+            if(!std::isfinite(neutral))neutral=0;
+            for(;i<count;++i)if(!std::isfinite(logs[i]))logs[i]=neutral;
+            return;
+        }
+    }
     bool covers(const CardTrain& t,unsigned k=0)const{
         auto& s=service(k);auto& call=s.train.match.at;auto& calls=s.calls;auto n=paths[k].tt.stations;
         if(k>=count || s.train.source!=t.source || !sd::same(call.key,t.match.at.key) || t.match.at.seq<s.first)return false;
@@ -216,6 +242,37 @@ private:
     }
     ridebook::PositionNoise handset{},onboard=ridebook::PositionNoise::onboard();
     struct Evidence {float nearest=NAN,logMass=NAN,position=NAN;};
+    // A cold clock has a route but no motion grid at the observation time.
+    // Compare the integrated clocks with one another using their full law.
+    // Use the common track-distance likelihood only *between* this group
+    // and cold clocks, once per observation. This cancels the group scale.
+    Weights mixedFix(const Evidence* obs,const sd::ReceiverEpoch& fix){
+        Weights cell,distance,group;
+        cell.fill(NAN);distance.fill(NAN);group.fill(NAN);
+        bool hasCold=false;
+        float power=lastCold?std::clamp(float(fix.utc-lastCold)/model.decorrelation,0.f,model.coldPower):model.coldPower;
+        for(unsigned i=0;i<count;++i){
+            auto& e=obs[i];
+            if(std::isfinite(e.nearest))
+                distance[i]=model.positionPower*power*RouteOdds::cold(e.nearest,fix.sigmaM,model);
+            if(std::isfinite(e.logMass)){
+                cell[i]=model.positionPower*e.logMass;
+                group[i]=distance[i];
+            }else if(std::isfinite(distance[i]))hasCold=true;
+        }
+        if(hasCold){
+            float common=logMean(group),full=logMean(cell);
+            float offset=std::isfinite(full)?(std::isfinite(common)?common:0)-full:0;
+            float separate=std::isfinite(common)?0:logMean(distance);
+            for(unsigned i=0;i<count;++i){
+                if(std::isfinite(cell[i]))cell[i]+=offset;
+                else cell[i]=distance[i]-separate;
+            }
+            if(power>0)lastCold=fix.utc;
+        }
+        fillMissing(cell);
+        return cell;
+    }
     using Log=RouteAudit;
     unsigned peers()const{return std::max(count,2u);}
     float ratio(unsigned i)const{return count>1?odds[i].logRatio():0;}
@@ -465,7 +522,7 @@ public:
     }
     static constexpr size_t extraBytes(){return sizeof(Extra);}
     void clear(){
-        ++version;count=0;last=0;lag.n=0;distinct=omitted=false;alignment={};
+        ++version;count=0;last=lastCold=0;lag.n=0;distinct=omitted=false;alignment={};
         cursor=0;std::fill_n(measured,History,0);
         for(auto& s:paths.data)s.route.remove();
         paths.release(2);
@@ -536,13 +593,18 @@ public:
     Branch& active(){return paths[preferred()];}
     Branch& branch(unsigned i){return paths[i];}
     void receptionGain(const float* gain,bool sky,uint32_t at,bool repeated,uint32_t request,unsigned samples=0){
+        Weights raw,logs;
+        raw.fill(NAN);
+        for(unsigned i=0;i<count;++i){
+            if(paths[i].anchor.fix.utc || paths[i].trip.fromCall())raw[i]=gain[i];
+            logs[i]=raw[i]*(sky?model.skyPower:model.radioPower);
+        }
+        fillMissing(logs);
         for(unsigned i=1;i<peers();++i){
             float before=ratio(i);
-            if(i<count && ((paths[0].anchor.fix.utc && paths[i].anchor.fix.utc) ||
-                          (paths[0].trip.fromCall() && paths[i].trip.fromCall())))
-                odds[i].updateLogOdds((gain[0]-gain[i])*(sky?model.skyPower:model.radioPower));
+            if(i<count)odds[i].updateLogOdds(logs[0]-logs[i]);
             report(i,sky?(request?Log::PhoneTerrain:Log::Terrain):Log::Satellites,{at,0,request},
-                   before,gain[0],gain[i],repeated?Log::Replay:0,NAN,NAN,NAN,samples);
+                   before,raw[0],raw[i],repeated?Log::Replay:0,NAN,NAN,NAN,samples);
         }
     }
     void relativeLogGain(float first,float second,bool sky=false,uint32_t at=0,bool repeated=false,uint32_t request=0){
@@ -557,11 +619,13 @@ public:
     }
     // Each gain is already integrated over that branch's phases and motion.
     void signalGain(const float* gain,Log::Source source,Log::Stamp stamp){
-        float a=gain[0]>0?logf(gain[0]):NAN;
+        Weights raw;raw.fill(NAN);
+        for(unsigned i=0;i<count;++i)if(gain[i]>0)raw[i]=logf(gain[i]);
+        auto logs=raw;fillMissing(logs);
         for(unsigned i=1;i<peers();++i){
-            float before=ratio(i),b=gain[i]>0?logf(gain[i]):NAN;
-            if(i<count && gain[0]>0 && gain[i]>0)odds[i].updateLogOdds(a-b);
-            report(i,source,stamp,before,a,b);
+            float before=ratio(i);
+            if(i<count)odds[i].updateLogOdds(logs[0]-logs[i]);
+            report(i,source,stamp,before,raw[0],raw[i]);
         }
     }
     float height(float chain)const{return height(preferred(),chain);}
@@ -758,19 +822,22 @@ public:
     // and cannot set the trip clock, create a station event or move a GPS anchor.
     bool provider(const sd::ReceiverEpoch& fix,float power){
         if(!count || !(power>0))return false;
-        for(unsigned k=0;k<count;++k)
-            if(!paths[k].anchor.fix.utc && !paths[k].trip.fromCall())return false;
-        auto a=delayed(0,fix,power);
-        bool applied=std::isfinite(a.logMass);
+        Weights raw,logs;raw.fill(NAN);
+        bool applied=false;
+        for(unsigned i=0;i<count;++i){
+            if(paths[i].anchor.fix.utc || paths[i].trip.fromCall())
+                raw[i]=delayed(i,fix,power).logMass;
+            logs[i]=model.positionPower*raw[i];
+            applied|=std::isfinite(raw[i]);
+        }
+        if(!applied)return false;
+        fillMissing(logs);
         for(unsigned i=1;i<peers();++i){
             float before=ratio(i);
-            auto b=i<count?delayed(i,fix,power):Evidence{};
-            if(std::isfinite(a.logMass) && std::isfinite(b.logMass))
-                odds[i].updateLogOdds(model.positionPower*(a.logMass-b.logMass));
-            report(i,Log::Network,Log::Stamp::fix(fix),before,a.logMass,b.logMass);
-            applied|=std::isfinite(b.logMass);
+            if(i<count)odds[i].updateLogOdds(logs[0]-logs[i]);
+            report(i,Log::Network,Log::Stamp::fix(fix),before,raw[0],raw[i]);
         }
-        return applied;
+        return true;
     }
     void observe(const sd::ReceiverEpoch& fix,bool bootstrap=false){
         if(!count || fix.utc<=0 || fix.utc>UINT32_MAX || fix.fraction>=1000 ||
@@ -806,6 +873,8 @@ public:
         }
         if(!late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+        bool mixed=count>2 && !bootstrap && std::any_of(obs,obs+count,[](auto& e){return !std::isfinite(e.logMass);});
+        auto logGain=mixed?mixedFix(obs,fix):Weights{};
         // All comparisons use the same measured epoch and the same prior
         // on slot zero. The search already used bootstrap fixes for identity.
         for(unsigned i=1;i<peers();++i){
@@ -818,6 +887,9 @@ public:
                 if(std::isfinite(d.logMass) && std::isfinite(e.logMass)){
                     pair.updateLogOdds(model.positionPower*(d.logMass-e.logMass));
                     position=model.positionPower*(d.position-e.position);
+                }else if(mixed){
+                    pair.updateLogOdds(logGain[0]-logGain[i]);
+                    flags|=Log::Cold;
                 }else{
                     pair.observe(fix.utc,d.nearest,e.nearest,fix.sigmaM,model);
                     flags|=Log::Cold;position=ratio(i)-transition;
@@ -1047,9 +1119,18 @@ public:
     bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,const Network* network=nullptr,
                   bool pinned=true){
         if(!ready())return false;
-        unsigned k=preferred();auto& b=paths[k];
-        auto q=b.query(now);
-        if(!q.valid()){
+        unsigned k=preferred(),available=0;
+        ridebook::RailQuery other[Limit]{};
+        for(unsigned i=0;i<count;++i){
+            other[i]=paths[i].query(now);
+            if(other[i].valid() && other[i].density->n<=2)available|=1u<<i;
+        }
+        if(available && !(available&(1u<<k))){
+            for(unsigned i=0;i<count;++i)if((available&(1u<<i)) &&
+                  (!(available&(1u<<k)) || logWeight(i)>logWeight(k)))k=i;
+        }
+        auto& b=paths[k];auto& q=other[k];
+        if(!available){
             if(!diverted() || !network || !e.network(d,*network,now*.001f,"local rail"))return false;
             if(pinned)for(unsigned j=0;j<d.n;++j)d.paths[j].key=b.trip.selected;
             d.partial=true;e.stationUnresolved=true;
@@ -1078,21 +1159,26 @@ public:
         }
         if(count>1){
             auto w=weights();
-            ridebook::RailQuery other[Limit]{};
-            float represented=0;
-            for(unsigned i=0;i<count;++i){
-                other[i]=i==k?q:paths[i].query(now);
-                if(other[i].valid() && other[i].density->n<=2)represented+=w[i];
-                else d.partial=true;
+            if(available!=(1u<<count)-1){
+                d.partial=true;
+                float represented=0,peak=-INFINITY;
+                for(unsigned i=0;i<count;++i)if(available&(1u<<i)){
+                    represented+=w[i];peak=std::max(peak,logWeight(i));
+                }
+                d.omittedMass=std::max(0.f,1-represented);
+                // Even a very unlikely available route has a conditional law.
+                float total=0;
+                for(unsigned i=0;i<count;++i)if(available&(1u<<i))total+=(w[i]=expf(logWeight(i)-peak));
+                for(unsigned i=0;i<count;++i)w[i]/=total;
             }
-            if(!(represented>0))return false;
-            d.omittedMass=std::max(0.f,1-represented);
-            float main=w[k]/represented;
+            float main=w[k];
             for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=main/d.total;
             float variance=main*e.train.positionSpread*e.train.positionSpread,nearby=main*e.train.nearby;
-            e.train.trackProbability*=main;e.train.meanSpeed*=main;
+            float speedMass=std::isfinite(e.train.meanSpeed)?main:0;
+            float speedVariance=speedMass*e.train.speedSpread*e.train.speedSpread;
+            e.train.trackProbability*=main;e.train.meanSpeed=speedMass?main*e.train.meanSpeed:0;
             for(unsigned i=0;i<count;++i){
-                if(i==k || !other[i].valid() || other[i].density->n>2)continue;
+                if(i==k || !(available&(1u<<i)))continue;
                 auto& alt=*other[i].density;
                 auto& route=e.axes.routes[i];
                 route.tracks=alt.tracks;route.stop=alt.measuredStop;route.fix=alt.crossFix;
@@ -1107,7 +1193,7 @@ public:
                     float fraction=length>0?(e.loc.s-a[leg].chain)/length:0;
                     route.centre=c[leg].chain+fraction*(c[leg+1].chain-c[leg].chain);
                 }
-                float mass=w[i]/represented;
+                float mass=w[i];
                 for(unsigned j=0;j<alt.n;++j){
                     e.axes.origin[d.n]={int(i),1,0};
                     e.axes.cover[d.n]=&paths[i].profile.portals();
@@ -1115,11 +1201,22 @@ public:
                     e.addMoments(d,d.n-1,variance,nearby);
                 }
                 d.partial|=alt.partial;
-                e.train.meanSpeed+=mass*other[i].estimate.meanSpeed;
+                auto& forecast=other[i].estimate;
+                if(std::isfinite(forecast.meanSpeed)){
+                    speedMass+=mass;e.train.meanSpeed+=mass*forecast.meanSpeed;
+                    // Each spread is RMS about its own displayed speed. Shift
+                    // the second moment to the same origin before mixing.
+                    float dv=second.speed-e.train.point.speed;
+                    speedVariance+=mass*(forecast.speedSpread*forecast.speedSpread+
+                        dv*(dv+2*(forecast.meanSpeed-second.speed)));
+                }
                 e.speedKnown=e.train.speedKnown=e.speedKnown && other[i].estimate.speedKnown &&
                     fabsf(e.pose.v-second.speed)<=std::max(6.f,.30f*e.pose.v);
             }
             d.total=1;e.train.positionSpread=sqrtf(variance);e.train.nearby=nearby;
+            // A clock past its last retained leg has no speed marginal.
+            e.train.meanSpeed=speedMass?e.train.meanSpeed/speedMass:NAN;
+            if(speedMass)e.train.speedSpread=sqrtf(std::max(0.f,speedVariance/speedMass));
         }
         // Keep smaller odds in the filter. Bound extra map work to
         // changes above the forecast mass tolerance (one in 10000).
