@@ -274,6 +274,20 @@ int main(int argc,char** argv){
         puts("Retried pair: 621332 ms, original UTC and codes, new nonce, duplicate and trip checks passed");
         return 0;
     }
+    if(!strcmp(argv[1],"outcomes")){
+        Request live=q;live.history=live.report=true;
+        for(int i=1;i<=Acquired;++i){
+            uint8_t bytes[20];Reply r;
+            assert(fread(bytes,1,18,stdin)==18 && r.take(live,bytes,18,10000));
+            bool fix=i==LowBattery || i>=Cached;
+            assert(r.complete!=fix && r.reason==i && r.detail==12);
+            if(fix)assert(fread(bytes,1,20,stdin)==20 && r.take(live,bytes,20,10020));
+            assert(r.complete && r.position()==fix);
+        }
+        assert(getchar()==EOF);
+        puts("Automatic GPS outcomes: cached positions, refusals and acquisition passed");
+        return 0;
+    }
     if(!strcmp(argv[1],"check")){
         Request check{CheckCache,q.id,false,false,true,false,true};
         Historical h;

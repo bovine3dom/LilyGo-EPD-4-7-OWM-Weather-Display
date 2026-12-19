@@ -12,6 +12,28 @@ apply to other service types. Assist uses [location and connected device](https:
 
 See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
 
+## Acquisition reports in version 1.16
+
+Install the update over the paired app. Start Assist. The badge can use Assist on each live screen, including the menu.
+An active GPS search continues through a page change. Pairing and manual clock sync use the Bluetooth page.
+Sleep, playback and hardware tests suspend automatic searches. Endurance uses the receiver retry windows.
+
+An automatic position request sets bit 7 of the duration byte. The low seven bits give the original 15 or 25 second limit.
+Sidecar 1.16 replies with an 18-byte clock. Byte 15 gives the acquisition result. Bytes 16 and 17 give the detail in little-endian order.
+The badge records both in type 19, in `quality` and `candidates`. Type 0x11 still precedes a separate position.
+For example, the phone can return a cached position with a low charge report.
+
+| Code | Result | Effect on the GPS success estimate |
+|---|---|---|
+| 0 | Legacy clock, result unknown | Keep the estimate |
+| 1, 2, 7 | Search completed with zero usable fresh fixes | Count a miss |
+| 3, 4, 5, 6 | Budget pause, low charge, GPS off or service error | Keep the estimate |
+| 8 | Immediate cache hit | Keep the estimate |
+| 9 | Fresh GPS measurement received | Count a success |
+
+A prior badge receives the previous reply format. Sidecar 1.15 uses the 15-second limit with a new badge.
+The usual cooldown applies to each automatic request. Position updates use the original measurement time in each case.
+
 ## Short checks in version 1.15
 
 Install Rail Sidecar 1.15 over the previous version. Select **Share network location with the badge** to include Android network reports.
@@ -24,7 +46,7 @@ Each check uses Bluetooth. The network provider can use mobile data.
 
 The [badge scheduler](assist-value.md) gives these checks priority near a stop or after a surprising measurement.
 A check can run during the ten-minute GPS cooldown. Empty checks increase the wait between checks.
-Endurance mode uses existing retry periods. Normal mode can check while the map is open.
+Endurance mode uses existing retry periods. Normal mode can check on any live page.
 
 The badge sends a clock request with duration zero and profile 22. An older phone sends the clock only.
 Version 1.15 uses the final byte of a 16-byte clock reply for cache support (1) or cache and network support (2).

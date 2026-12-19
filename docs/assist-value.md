@@ -1,6 +1,21 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Assist value and calibration
 
+## Decision, 19 December 2026
+
+Choose the highest positive net value among the available checks and searches. Waiting has value zero.
+A due search can use its full estimated benefit. It still pays its estimated cost.
+During the GPS cooldown, multiply the benefit of a check by `1 − exp(−remaining seconds / 20)`.
+This reduces duplicate requests just before GPS becomes available. The [acquisition report](phone-assist.md#acquisition-reports-in-version-116)
+separates the outcome of a GPS search from delivery of a cached observation.
+
+In the five full-leg timing replays, the new rule kept all 414 NS and 114 IC searches in the aggregate counts.
+The NS complete station score changed from 165.16 to 164.96 m. Its 50/80/90/95% coverage changed from
+52.8/79.7/88.9/91.7 to 52.9/79.7/88.9/91.7% (1,185 samples). Across 12,010 complete NS forecasts the score
+changed from 1,232.70 to 1,233.45 m. The 1,807 partial forecasts changed from 3,777.33 to 3,776.42 m.
+Both versions missed the same three NS forecasts. All paired IC scores and coverage values stayed the same.
+These trials simulate extended badge outages. The overnight requests below show the effect during short outages.
+
 ## Decision, 18 December 2026
 
 Keep the usual GPS opportunities. Use a short [phone check](phone-assist.md#short-checks-in-version-115) for extra evidence at a station.

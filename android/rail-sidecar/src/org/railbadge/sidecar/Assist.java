@@ -37,7 +37,7 @@ public final class Assist extends Service {
     private AssistPacket.Budget budget;
     private int boot, reason, detail, bestRadius;
     private String deliveryStatus;
-    private boolean stale, cachedBest, replied;
+    private boolean stale, cachedBest, acquired, replied;
     private long searchStart, searchEnd;
     private PowerManager.WakeLock wake;
     private AssistPacket request;
@@ -238,7 +238,7 @@ public final class Assist extends Service {
             }
             if (!pairing) {
                 searchStart = searchEnd = 0;
-                cachedBest = replied = false;
+                cachedBest = acquired = replied = false;
                 reason = detail = 0;
                 if (request.forecast) forecast = OrbitJob.transfer(request.id);
                 Recorder.link(event("assistRequest").v("manual", request.manual)
@@ -434,6 +434,7 @@ public final class Assist extends Service {
             if (fresh) {
                 best = cached;cachedBest = true;
                 if (immediate) {
+                    reason = AssistPacket.CACHED;
                     pending.forgetFix(cached.getElapsedRealtimeMillis());
                     respond(best);return;
                 }
@@ -464,6 +465,7 @@ public final class Assist extends Service {
                         }
                         return;
                     }
+                    if (fix.getElapsedRealtimeMillis() >= listeningAt) acquired = true;
                     if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()) {
                         best = fix;cachedBest = false;
                     }
@@ -576,12 +578,15 @@ public final class Assist extends Service {
             clock = request.miss(utc, zone, reason, detail);
         } else {
             deliveryStatus = request.check ? "Checked locations" : "Clock sent";
-            clock = request.check ? request.checked(utc, zone, shareNetwork) : request.clock(utc, zone, second != null);
+            clock = request.check ? request.checked(utc, zone, shareNetwork) :
+                    request.outcome(utc, zone, second != null, acquired ? AssistPacket.ACQUIRED : reason, detail);
         }
         if (!pairing) {
             Events.Row sent = event("assistReply").v("utcMs", utc)
                     .v("clock", Base64.encodeToString(clock, Base64.NO_WRAP))
                     .v("reason", best == null ? reason : 0).v("detail", best == null ? detail : 0);
+            if (request.kind == AssistPacket.POSITION)
+                sent.v("acquisition", acquired ? AssistPacket.ACQUIRED : reason);
             if (searchStart != 0) sent.v("startNs", searchStart).v("endNs", searchEnd)
                     .v("reservedMs", window).v("extendedSearch", extendedSearch);
             if (best != null) sent.v("fixNs", best.getElapsedRealtimeNanos()).v("cached", cachedBest)

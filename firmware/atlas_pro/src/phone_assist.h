@@ -13,11 +13,11 @@ namespace badge::phone {
 // phone sends a clock, so even a mixed installation cannot trigger GPS.
 enum Kind : uint8_t {Pair=0, Sync=1, Locate=2, CheckCache=3};
 enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Located, ClockOnly, SearchingGPS, Miss, Coarse, Limited, Reserve, Disabled, Unavailable, Stale, Local, Received};
-// Manual requests announce the longer window and support detailed outcomes.
-// A 1.3 phone clamps the duration to 15 s and returns the original clock frame.
-enum Reason : uint8_t {None, NoFix, Wide, Budget, LowBattery, GPSOff, Fault, TooOld};
+// Keep radio availability, acquisition and position delivery distinct.
+// A cached position can accompany a refusal or a real search miss.
+enum Reason : uint8_t {None, NoFix, Wide, Budget, LowBattery, GPSOff, Fault, TooOld, Cached, Acquired};
 inline Screen outcome(Reason reason){
-    constexpr Screen pages[]={ClockOnly,Miss,Coarse,Limited,Reserve,Disabled,Unavailable,Stale};
+    constexpr Screen pages[]={ClockOnly,Miss,Coarse,Limited,Reserve,Disabled,Unavailable,Stale,Located,Located};
     return pages[reason];
 }
 inline uint32_t zoneKey(const char* label){
@@ -28,12 +28,13 @@ inline uint32_t zoneKey(const char* label){
 inline uint16_t u16(const uint8_t* b){return b[0]|uint16_t(b[1])<<8;}
 inline uint32_t u32(const uint8_t* b){return u16(b)|uint32_t(u16(b+2))<<16;}
 struct Request {
-    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,history=false,forecast=false,network=false;
+    Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,history=false,forecast=false,network=false,report=false;
     // Profile 24 advertises a dated cache pair. Older apps interpret it
     // as a 24 m stop target. The original raw profile uses 25.
     static constexpr uint8_t HistoryProfile=24,ForecastProfile=23,CheckProfile=22;
     // The automatic duration byte also negotiates long-age code frames.
     // Older phones clamp it to 15 seconds and keep the original encoding.
+    bool followsJourney(bool automatic)const{return kind==Locate || kind==CheckCache || (automatic && kind==Sync);}
     bool adaptive()const{return kind==Locate && raw && history && !manual;}
     unsigned seconds()const{return kind!=Locate?0:manual?45:adaptive()?25:15;}
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
@@ -47,7 +48,9 @@ struct Request {
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind==CheckCache?Sync:kind;out[2]=seconds();
+        out[0]=1;out[1]=kind==CheckCache?Sync:kind;
+        // Pre-1.16 phones clamp the unsigned duration to a 15 s search.
+        out[2]=seconds()|(report && kind==Locate && !manual?128:0);
         out[3]=kind==CheckCache?CheckProfile:forecast?ForecastProfile:raw && history?HistoryProfile:25;
         // Sidecar 1.13 masks the raw profile to five bits. Bit 5 adds
         // a distinct provider source and leaves both search budgets intact.
@@ -68,13 +71,16 @@ struct Reply {
     // own elapsed age relative to this time. Never date a cached fix as new.
     bool take(Request req,const uint8_t* p,unsigned n,uint32_t now){
         if(complete || n<5 || u32(p+1)!=req.id)return false;
-        bool report=req.manual && req.kind==Locate && n==18 && p[0]==0x10;
+        bool status=req.report && !req.manual && req.kind==Locate;
+        bool report=req.kind==Locate && n==18 && ((req.manual && p[0]==0x10) ||
+            (status && (p[0]==0x10 || p[0]==0x11)));
         bool check=req.kind==CheckCache && n==16 && p[0]==0x10 && (p[15]==1 || p[15]==2);
         if(!utcMs && (check || report || (n==15 && (p[0]==0x10 || (req.kind==Locate && p[0]==0x11))))){
             if(!PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
             if(check)checked=p[15];
             if(report){
-                if(!p[15] || p[15]>TooOld || (p[15]==Budget && u16(p+16)>=1440))return false;
+                if(!p[15] || p[15]>(status?Acquired:TooOld) || (p[15]==Budget && u16(p+16)>=1440) ||
+                   (p[15]==Acquired && p[0]!=0x11))return false;
                 reason=Reason(p[15]);detail=u16(p+16);
             }
             utcMs=1000LL*u32(p+5)+u16(p+9);zone=u32(p+11);at=now;

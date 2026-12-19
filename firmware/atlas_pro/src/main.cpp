@@ -517,8 +517,8 @@ void powerCheck(){
 namespace assist {
 badge::phone::Panel panel;
 void restore();
-void open();
-void launch(badge::phone::Kind);
+void screenChange();
+void launch(badge::phone::Kind,bool automatic=false);
 void tripReset(uint32_t);
 void reportOrbits();
 void button(badge::Target);
@@ -529,10 +529,8 @@ void changedView(){
     if(view!=View::History)saved::browser.reset();
     if(view!=View::Menu && bench.phase!=badge::Bench::Idle)stopBench();
     aheadMap::forget();cadence.restart();
-    if(view==View::Phone){
-        if(replay.active())toggleReplay(millis());
-        assist::open();
-    }else badge::phone::radio::stop();
+    if(view==View::Phone && replay.active())toggleReplay(millis());
+    assist::screenChange();
     if(view!=View::Endurance){reserve.automatic=false;enduranceStop();}
     if(view==View::Endurance)detached=false;
     ui.load(true);

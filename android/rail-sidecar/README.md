@@ -20,7 +20,11 @@ The app supports Android 14 or later. Assist and recording work offline.
    The phone can send an older position from its cache. A current lookup can use mobile data.
 2. To check the link, tap **Sync clock** on the badge. Check the reply count on the phone.
 3. To test reception, tap **Request GPS fix** on the badge. Use a place with a view of the sky.
-4. Return to the map. You can lock the phone. The notification has a **Stop** button.
+4. You can lock the phone. The notification has a **Stop** button.
+
+With version 1.16 and the updated badge, Assist works while you use the menus.
+The phone tells the badge when it saves battery by skipping a search.
+The badge uses completed searches to estimate the chance of a GPS fix.
 
 Assist listens for the paired badge until you tap **Stop**. The badge switches Bluetooth off between requests.
 Check the Assist notification after a phone restart, an app update or a Bluetooth interruption.

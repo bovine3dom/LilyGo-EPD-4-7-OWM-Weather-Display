@@ -248,7 +248,7 @@ bool save(unsigned pref){
     if(!badge::savePreference("phone",uint8_t(pref))){state(Error);return false;}
     restore();return true;
 }
-void launch(Kind kind){
+void launch(Kind kind,bool background){
     if(radio::active)return;
     newSample=false;
     if(kind==Locate || kind==CheckCache)planner.start(kind,millis());
@@ -260,11 +260,18 @@ void launch(Kind kind){
     if(signals)signals->begin();
     if(eligible)startupSync=true;
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
-       !radio::start(kind,false,kind==Locate && view==View::Phone,signals?&signals->queue:nullptr,need)){
+       !radio::start(kind,false,kind==Locate && !background,signals?&signals->queue:nullptr,need)){
         if(kind==Locate || kind==CheckCache)planner.result(kind,millis(),false,false);
         state(Error);return;
     }
-    automatic=view!=View::Phone;advertised=false;replyAt=0;state(Search);
+    automatic=background;advertised=false;replyAt=0;state(Search);
+}
+// Binding, forgetting a device and manual clock sync belong to the phone
+// page. GPS and automatic transfers belong to the running journey.
+void screenChange(){
+    if(radio::active && radio::request.followsJourney(automatic))return;
+    radio::stop();
+    if(view==View::Phone)restore();
 }
 void open(){
     radio::stop();restore();
@@ -369,7 +376,8 @@ void decisionLog(uint32_t now,uint32_t age,const Decision& d,bool retry){
 void tick(uint32_t now){
     aidReceiver(now);
     if(radio::active){
-        if(lowPower || tripped || testOwns || replay.active() || (automatic?!badge::mapView(view):view!=View::Phone)){
+        if(lowPower || tripped || !rail || testOwns || replay.active() || bench.phase!=badge::Bench::Idle ||
+           (view!=View::Phone && !radio::request.followsJourney(automatic))){
             radio::stop();state(Error);return;
         }
         if(radio::authReport.load()>=0){
@@ -406,7 +414,7 @@ void tick(uint32_t now){
         if(radio::request.raw || radio::request.forecast)reportOrbits();
         const auto& r=radio::reply;
         if(kind==Locate || kind==CheckCache)
-            planner.result(kind,millis(),ok,kind==Locate?r.position():newSample,r.checked);
+            planner.result(kind,millis(),ok,newSample,r.checked,r.reason);
         if(ok){state(Received);receive(r,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
@@ -416,7 +424,8 @@ void tick(uint32_t now){
         static uint32_t retry=0;
         if(!retry || int32_t(now-retry)>=0){retry=now+60000;saveCache();}
     }
-    if(!panel.enabled || now-lastCheck<2000 || !sdOnly || !badge::mapView(view) || splash ||
+    if(!panel.enabled || now-lastCheck<2000 || !sdOnly || splash ||
+       (view==View::Phone && !panel.controls()) ||
        replay.active() || lowPower || tripped || receiverBusy() || testOwns || bench.phase!=badge::Bench::Idle ||
        ui.occupied() || battery.soc<=badge::BatteryReserve::Critical || battery.soc>100 || !rail)return;
     lastCheck=now;
@@ -428,7 +437,7 @@ void tick(uint32_t now){
     // request only; it cannot start the phone GPS or consume its budget.
     if(!startupSync && !ecoActive && now>=6000 && !hasFix && !nmea.measuredGga &&
        (!aid || !aid->stream.nav.forecast.covers(time(nullptr)))){
-        launch(Sync);return;
+        launch(Sync,true);return;
     }
     // Reuse a single real map query. Skip expensive geometry while
     // both links cool down, except for the periodic diagnostic sample.
@@ -439,7 +448,7 @@ void tick(uint32_t now){
     auto scene=ecoScene(now,estimate);
     auto d=planner.decide(now,loss,scene,prediction(estimate),ecoPolicy.surpriseLevel(now),retry);
     decisionLog(now,loss,d,retry);
-    if(d.action==Decision::Search)launch(Locate);
-    else if(d.action==Decision::Check)launch(CheckCache);
+    if(d.action==Decision::Search)launch(Locate,true);
+    else if(d.action==Decision::Check)launch(CheckCache,true);
 }
 }

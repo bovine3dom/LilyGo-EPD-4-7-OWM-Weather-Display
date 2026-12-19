@@ -13,9 +13,10 @@ final class AssistPacket {
     static final UUID DATA = UUID.fromString("78a1f101-bcb9-476e-98a6-66a01913c631");
     static final int PAIR = 0, SYNC = 1, POSITION = 2;
     static final int NO_FIX = 1, WIDE = 2, BUDGET = 3, LOW_BATTERY = 4, GPS_OFF = 5, FAULT = 6, STALE = 7;
+    static final int CACHED = 8, ACQUIRED = 9;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, forecast, history, adaptive, network, check;
+    final boolean manual, extended, raw, forecast, history, adaptive, network, check, report;
     // A check is a zero-duration SYNC. Earlier apps send only the clock.
     static final int CHECK_PROFILE = 22;
     static final int NETWORK_TIME = 0x28, NETWORK_POSITION = 0x29;
@@ -27,17 +28,21 @@ final class AssistPacket {
         // A legacy orbit-only request is now a clock sync. It never starts GPS.
         kind = input.get(1);
         id = input.getInt(4);
-        // Only the explicit 45-second request supports detailed failure replies.
-        manual = kind == POSITION && input.get(2) == 45;
+        int seconds = input.get(2) & 255;
+        manual = kind == POSITION && seconds == 45;
+        // Duration bit 7 requests an acquisition outcome, even if a cached
+        // fix follows. Earlier badges still get the original 15-byte clock.
+        report = kind == POSITION && (seconds == (128 | 25) || seconds == (128 | 15));
+        if (report) seconds &= 127;
         check = kind == SYNC && input.get(2) == 0 && input.get(3) == CHECK_PROFILE;
         extended = check || (kind == POSITION && (input.get(3) & 128) != 0);
         raw = kind == POSITION && extended && (input.get(3) & 64) != 0;
         int profile = input.get(3) & (raw ? 31 : 127);
         forecast = (raw || kind == SYNC) && profile == FORECAST_PROFILE;
         history = check || (raw && (profile == HISTORY_PROFILE || forecast));
-        adaptive = history && input.get(2) == 25;
+        adaptive = history && seconds == 25;
         network = check || (history && (input.get(3) & 32) != 0);
-        duration = manual ? 45_000 : adaptive ? 25_000 : Math.min(input.get(2) & 255, 15) * 1000;
+        duration = manual ? 45_000 : adaptive ? 25_000 : Math.min(seconds, 15) * 1000;
         target = history ? 25 : profile;
     }
 
@@ -66,8 +71,12 @@ final class AssistPacket {
     }
 
     byte[] miss(long utcMs, String zone, int reason, int detail) {
-        byte[] frame = clock(utcMs, zone, false);
-        if (!manual) return frame;
+        return outcome(utcMs, zone, false, reason, detail);
+    }
+
+    byte[] outcome(long utcMs, String zone, boolean fix, int reason, int detail) {
+        byte[] frame = clock(utcMs, zone, fix);
+        if (!report && (!manual || fix)) return frame;
         return ByteBuffer.wrap(Arrays.copyOf(frame, 18)).order(ByteOrder.LITTLE_ENDIAN)
                 .put(15, (byte)reason).putShort(16, (short)detail).array();
     }

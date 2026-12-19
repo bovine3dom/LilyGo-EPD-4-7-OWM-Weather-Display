@@ -46,7 +46,10 @@ static void opportunities(){
     a.ambiguity=.5f;
     assert(decide(103000).cheap>plain);
     s.sigma=350;
-    assert(decide(61000).action==Decision::Search);
+    // Age grants an opportunity. The actual law above is narrow, so a
+    // broad schedule alone cannot force a full search.
+    auto due=decide(61000);
+    assert(due.gps<0 && due.action!=Decision::Search);
     s.sigma=22;
     s.platform=true;a.waiting=.95f;
     p.start(Locate,t);p.result(Locate,t+10000,true,true);
@@ -68,10 +71,33 @@ static void opportunities(){
     s.chain=17950;
     assert(decide(910000).action==Decision::Search);
     Requests b;
-    auto old=b.fixes.mean(.8f);b.start(Locate,20);b.result(Locate,40,true,false);
+    auto old=b.fixes.mean(.8f);b.start(Locate,20);b.result(Locate,40,true,false,0,NoFix);
     assert(b.fixes.mean(.8f)<old && b.gps.remaining(50)==599990);
     b.start(CheckCache,200000);b.result(CheckCache,210000,false,false);
     assert(b.gps.remaining(210000)==390040 && b.checkWait(210000)>180000);
-    assert(b.decide(600040,0,s,a,0,true).action==Decision::Search);
+    b.model.gpsCost=5000;
+    assert(b.decide(600040,0,s,a,0,true).action!=Decision::Search);
+    b.model.gpsCost=50;
+    assert(b.decide(600040,0,s,Prediction{},0,true).action==Decision::Search);
 }
-int main(){innovation();opportunities();}
+static void scheduling(){
+    for(float gps:{-8.f,0.f,4.f,20.f})for(float cheap:{-4.f,0.f,4.f,30.f})
+        for(unsigned radio:{0u,1u})for(unsigned cache:{0u,1u}){
+            Decision d;d.gps=gps;d.cheap=cheap;d.gpsWait=radio;d.cheapWait=cache;d.choose();
+            float best=std::max({0.f,radio?0.f:gps,cache?0.f:cheap});
+            assert(d.action==Decision::Search?(!radio && gps==best && gps>0):
+                   d.action==Decision::Check?(!cache && cheap==best && cheap>0):best==0);
+        }
+    Requests p;
+    for(auto reason:{None,Budget,LowBattery,GPSOff,Fault,Cached}){
+        p.start(Locate,100);p.result(Locate,150,true,true,0,reason);
+        assert(p.fixes.total==0 && p.gps.remaining(150)==600000 && p.failures==0);
+    }
+    p.result(Locate,200,true,false,0,Acquired);
+    assert(p.fixes.total==1 && p.fixes.yes==1);
+    p.result(Locate,220,true,true,0,TooOld);
+    assert(p.fixes.total>1 && p.fixes.yes<1);
+    p.result(Locate,240,false,false,0,NoFix);
+    assert(p.fixes.total<2 && p.failures==1);
+}
+int main(){innovation();opportunities();scheduling();}

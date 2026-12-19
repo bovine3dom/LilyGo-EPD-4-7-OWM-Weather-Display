@@ -74,7 +74,7 @@ struct ValueModel {
     float approachS=90,widthS=48,phaseM=155,conflictM=400,branchM=110;
     float gpsYield=.8f,networkYield=.45f,cacheYield=.08f,partialYield=.25f;
     float localReturnS=55,conflictReturnS=9,decayS=180;
-    float scheduledSpread=300;
+    float scheduledSpread=300,checkLeadS=20;
     uint32_t checkGap=180000,checkInterval=480000,emptyLimit=3600000;
 };
 struct Decision {
@@ -82,6 +82,13 @@ struct Decision {
     Action action=Wait;
     float gps=0,cheap=0,call=0,opening=0,risk=0,surprise=0,opportunity=0;
     uint32_t gpsWait=0,cheapWait=0;
+    void choose(){
+        // Waiting is always available, at zero cost. A timer can release
+        // a radio budget, but cannot spend it on a negative-value search.
+        action=Wait;
+        if(!cheapWait && cheap>0)action=Check;
+        if(!gpsWait && gps>0 && (action==Wait || gps>cheap))action=Search;
+    }
 };
 // Learn the probability of a fresh response separately for each channel.
 // A reply without a GPS solution can still carry useful code measurements.
@@ -101,10 +108,13 @@ struct Requests {
         if(k==Locate)gps.start(now);
         last=now;gap=model.checkGap;
     }
-    void result(Kind k,uint32_t now,bool heard,bool useful,unsigned supported=0){
+    void result(Kind k,uint32_t now,bool heard,bool useful,unsigned supported=0,Reason reason=None){
         if(k==Locate){
             gps.result(heard,now);
-            if(heard)fixes.record(useful);
+            // A legacy clock, cache hit or refusal tells us nothing about
+            // GPS reception. The ordinary link cooldown still applies.
+            if(heard && (reason==Acquired || reason==NoFix || reason==Wide || reason==TooOld))
+                fixes.record(reason==Acquired);
         }else if(k==CheckCache){
             // Expiry is independent of the full search clock. A later
             // successful GPS request cannot undo a string of empty caches.
@@ -171,17 +181,18 @@ struct Requests {
         // with position uncertainty. A large spread alone should not spend
         // the next portal's request underground.
         d.opportunity=m.opportunity*next+need*(1-exit)*search;
-        // Full-leg replays favour keeping the existing GPS opportunities.
-        // A station alone justifies a check. To advance a GPS search, the
-        // value of resolving fresh conflict must also cover the cost of
-        // moving the next opportunity. Never add it to the same risk twice.
+        // A normal search opportunity makes the full benefit available.
+        // Before it, only the value of resolving a fresh conflict can
+        // justify moving the next opportunity. Count the risk once.
         bool broad=!s.visible || !s.model || !std::isfinite(s.sigma) || s.sigma>=m.scheduledSpread;
         bool due=(retry || age>=600000 || (broad && age>=60000)) && eco::phoneOpening(s);
         float benefit=due?search:std::min(search,likely*m.conflictM*shock);
         d.gps=need*exit*benefit-m.gpsCost-d.opportunity;
-        d.cheap=need*cheap-m.checkCost;
-        if(!d.gpsWait && (due || (d.gps>0 && (d.cheapWait || d.gps>=d.cheap))))d.action=Decision::Search;
-        else if(!d.cheapWait && d.cheap>0 && (!d.gpsWait || d.gpsWait>20000))d.action=Decision::Check;
+        // A check just before the GPS budget reopens duplicates much of
+        // that opportunity. Discount its value over the link setup time.
+        float lead=d.gpsWait && m.checkLeadS>0?-expm1f(-float(d.gpsWait)*.001f/m.checkLeadS):1.f;
+        d.cheap=lead*need*cheap-m.checkCost;
+        d.choose();
         return d;
     }
 };

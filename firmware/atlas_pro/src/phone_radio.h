@@ -149,7 +149,7 @@ inline bool start(Kind kind,bool forget=false,bool manual=false,SignalQueue* sig
     if(active || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
     queue=signals;if(queue)queue->reset();
     bool positions=queue && (kind==Locate || kind==CheckCache);
-    active=true;started=millis();request={kind,esp_random(),manual,queue && kind==Locate,positions,forecast && queue,positions};
+    active=true;started=millis();request={kind,esp_random(),manual,queue && kind==Locate,positions,forecast && queue,positions,kind==Locate && !manual};
     requestedAt=0;reply={};number=-1;authReport=-1;
     closing=false;connected=false;advertising=false;failed=false;done=false;
     confirmed=false;bonded=false;gone=false;removed=false;

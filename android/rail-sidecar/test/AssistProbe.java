@@ -103,6 +103,17 @@ public final class AssistProbe {
         // New badges allow a conditional extension. Old requests retain their ceiling.
         AssistPacket adaptive = AssistPacket.parse(new byte[]{1,2,25,(byte)(192|24),1,2,3,4});
         assert adaptive.adaptive && adaptive.duration == 25000 && !adaptive.manual && !p.adaptive;
+        AssistPacket current = AssistPacket.parse(new byte[]{1,2,(byte)(128|25),(byte)(224|23),1,2,3,4});
+        assert current.report && current.adaptive && current.duration == 25000 && current.network && current.forecast;
+        assert !adaptive.report && adaptive.miss(1700000000000L,"UTC",AssistPacket.LOW_BATTERY,0).length==15;
+        byte[] refused = current.miss(1700000000000L,"UTC",AssistPacket.LOW_BATTERY,0);
+        assert refused.length==18 && refused[0]==16 && refused[15]==4;
+        for (int reason : new int[]{AssistPacket.ACQUIRED, AssistPacket.CACHED, AssistPacket.BUDGET}) {
+            byte[] outcome = current.outcome(1700000000000L,"UTC",true,reason,120);
+            assert outcome.length==18 && outcome[0]==17 && outcome[15]==reason && outcome[16]==120;
+        }
+        assert manual.outcome(1700000000000L,"UTC",true,AssistPacket.ACQUIRED,0).length==15;
+        assert new AssistPacket.Budget(current,0,new long[0]).duration==15000;
         AssistPacket.Budget first = new AssistPacket.Budget(adaptive, 0, new long[0]);
         assert first.duration == 15000;
         assert new AssistPacket.Budget(adaptive, 600000, first.book(3200)).duration == 25000;
@@ -192,6 +203,17 @@ public final class AssistProbe {
         assert cachePair.length == 2 && cachePair[0].length == 15 && cachePair[1].length == 18;
         AssistPacket.dateHistory(cachePair[0], 600123);
         assert cachePair[0][0] == 0x2a && cachePair[1][0] == 0x2b;
+        if (args.length > 0 && args[0].equals("outcomes")) {
+            raw[2] = (byte)(128 | 25);
+            AssistPacket a = AssistPacket.parse(raw);
+            for (int reason = 1; reason <= AssistPacket.ACQUIRED; ++reason) {
+                boolean fix = reason == AssistPacket.LOW_BATTERY || reason >= AssistPacket.CACHED;
+                System.out.write(a.outcome(1700000600246L, "UTC", fix, reason, 12));
+                if (fix) System.out.write(a.location(45, 0, 100, 0, 0, 300));
+            }
+            System.out.flush();
+            return;
+        }
         if (args.length > 0 && args[0].equals("check")) {
             for (byte[][] pair : new byte[][][]{
                     check.historical(1700000000123L, 45, 0, 400, 0, 0),
