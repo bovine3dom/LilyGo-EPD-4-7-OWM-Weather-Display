@@ -65,6 +65,14 @@ class CloudTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_index(raw, 3, [(7, 9, self.data[:-1]+bytes([self.data[-1]^1])+stop)], 1, 42)
 
+    def test_forecast_health(self):
+        old, _ = compare(self.data, {})
+        self.assertNotIn('queue_samples', old['records'])
+        h = changed(self.head, listed=254, quality=-66, signals=0, good_signals=1, sats_used=2, fourth_cn=-1)
+        counts, _ = compare(h + self.data[ROW.size:], {})
+        self.assertEqual([counts['records'][k] for k in ('headers', 'queue_samples', 'before_write_threshold',
+                         'skipped_pressure', 'skipped_unavailable', 'deferred_batches')], [1, 1, 1, 1, 2, 255])
+
     def test_receiver_disks(self):
         # A point at the centre gives a Rayleigh distance after receiver noise.
         for p in (0, .1, .5, .8, .9, .95, .99999):

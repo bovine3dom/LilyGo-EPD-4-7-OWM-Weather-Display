@@ -8,7 +8,8 @@ struct FlightForecast {
     static constexpr unsigned Capacity=192,PerRow=4,Rows=1+Capacity/PerRow;
     static_assert(offsetof(FlightRow,tod)==16 && offsetof(FlightRow,line)==64 && sizeof(float)==4);
     uint32_t last=0;
-    unsigned saved=0,empty=0,partial=0,invalid=0,busy=0;
+    unsigned saved=0,empty=0,partial=0,invalid=0,busy=0,pressure=0,unavailable=0;
+    unsigned lastPressure=0,lastUnavailable=0,lastDeferred=0;
     bool due(uint32_t now)const{return !(saved+busy) || now-last>=15000;}
 
     template<class Passage> static void routes(FlightRow& h,Passage& passage,const MapEstimate* e){
@@ -75,10 +76,23 @@ struct FlightForecast {
         return 1+h.groups;
     }
     template<class Media> void record(Media& media,FlightRow base,const MapEstimate* e){
+        static_assert(Media::ForecastRoom>=Rows);
         last=base.ms;uint8_t flags=0;
+        // Type 24 has five unused receiver bytes. Report pressure since the
+        // previous accepted snapshot without consuming a single raw slot.
+        base.listed=254;
+        base.quality=int8_t(media.pending&255);base.signal=int8_t(media.pending>>8);
+        base.good=int8_t(std::min(255u,pressure-lastPressure));
+        base.used=int8_t(std::min(255u,unavailable-lastUnavailable));
+        base.fourth=int8_t(std::min(255u,media.deferred-lastDeferred));
         if(!media.forecast(Rows,[&](FlightRow* out){
             auto n=encode(out,base,e);flags=out->flags;return n;
-        })){++busy;return;}
+        })){
+            ++busy;
+            if(media.verified())++pressure;else ++unavailable;
+            return;
+        }
+        lastPressure=pressure;lastUnavailable=unavailable;lastDeferred=media.deferred;
         ++saved;empty+=!(flags&4);partial+=bool(flags&2);invalid+=bool(flags&128);
     }
 };

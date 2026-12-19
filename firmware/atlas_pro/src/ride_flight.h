@@ -4,6 +4,8 @@
 #include <cstddef>
 namespace badge {
 struct FlightRow {
+    // At 80 bytes per row a full SD batch fits within 30 KiB.
+    static constexpr unsigned BatchRows=384;
     static constexpr uint8_t Forecast=24,Points=25,Provider=26,Codes=27,Channel=28,AssistDecision=29,PhoneSky=30;
     bool derived()const{return kind==Forecast || kind==Points;}
     uint32_t tag=0x31474c52,boot=0,ms=0,utc=0,tod=UINT32_MAX,date=0,station=0;

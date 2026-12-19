@@ -56,7 +56,7 @@ struct Card {
         rows.insert(rows.end(),r,r+n);if(cable==WhileSaving)usb();return true;
     }
 } card;
-RideMedia<Flash,Card> rideMedia(flash,card);FlightRow rows[256];
+RideMedia<Flash,Card> rideMedia(flash,card);FlightRow rows[FlightRow::BatchRows];
 void flightCardTick(uint32_t now,bool safe,bool force){rideMedia.tick(now,safe,force);}
 void flightCardStatus(){}
 void flushJourney(){flightCardTick(ticks,true,true);}

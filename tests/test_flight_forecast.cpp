@@ -4,6 +4,16 @@
 #include <cstdio>
 using namespace badge;
 
+struct Queue {
+    static constexpr unsigned ForecastRoom=64;
+    unsigned pending=0,deferred=0;bool live=false;
+    FlightRow data[FlightForecast::Rows];
+    bool verified()const{return live;}
+    template<class Build> bool forecast(unsigned n,Build build){
+        return live && pending+n<=256 && build(data)>0;
+    }
+};
+
 // Two simultaneous station dwells at the same chainage on separate routes.
 // A forecast that uses the first route's platforms twice collapses to zero.
 int main(int argc,char**){
@@ -64,6 +74,15 @@ int main(int argc,char**){
         rows[i].crc=ridebook::record_crc((uint8_t*)&rows[i],76);
         assert(std::fwrite(rows+i,sizeof(FlightRow),1,stdout)==1);
     }
+    Queue media;FlightForecast log;
+    log.record(media,h,&e);media.live=true;media.pending=243;
+    log.record(media,h,&e);media.pending=190;media.deferred=1;
+    h.ms+=30000;log.record(media,h,&e);
+    auto& head=media.data[0];
+    assert(log.saved==1 && log.pressure==1 && log.unavailable==1 && log.busy==2);
+    assert(head.ms==h.ms && head.listed==254 && uint8_t(head.quality)==190 && !head.signal);
+    assert(head.good==1 && head.used==1 && head.fourth==1);
+    log.record(media,h,&e);assert(!head.good && !head.used && !head.fourth);
     law.partial=true;law.omittedMass=.5f;
     assert(FlightForecast::encode(rows,h,&e)==2 && rows[0].flags&2 && rows[0].spread==32767);
     assert(FlightForecast::encode(rows,h,nullptr)==1 && !rows[0].run && !(rows[0].flags&4));

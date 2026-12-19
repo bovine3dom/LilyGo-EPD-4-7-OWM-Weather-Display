@@ -13,7 +13,7 @@ struct Flash {static constexpr unsigned Capacity=52377;unsigned next=0;bool enab
     bool add(FlightRow r){if(!room(1))return false;++next;ids.push_back(r.ms);return true;}};
 struct Card {bool ok=true;unsigned calls=0;std::vector<FlightRow> data;
     bool commit(uint32_t boot,const FlightRow* r,unsigned n){++calls;if(!ok)return false;for(unsigned i=0;i<n;++i){assert(r[i].boot==boot && r[i].crc==ridebook::record_crc((uint8_t*)&r[i],76));data.push_back(r[i]);}return true;}};
-struct Rig {Flash flash;Card card;RideMedia<Flash,Card> log{flash,card};std::array<FlightRow,256> buf;uint32_t t=0,id=0;
+struct Rig {Flash flash;Card card;RideMedia<Flash,Card> log{flash,card};std::array<FlightRow,FlightRow::BatchRows> buf;uint32_t t=0,id=0;
     Rig(){log.start(55,buf.data(),true);}
     bool write(uint8_t kind=1){FlightRow r;r.boot=55;r.ms=++id;r.kind=kind;return log.add(r);}
     void flush(bool eligible=true){t+=12000;log.tick(t,eligible,true);}};
@@ -58,9 +58,31 @@ void forecasts(){
     assert(a.write());a.flush();assert(a.log.detailed());
     auto first=a.flash.next;
     assert(a.log.forecast(49,build) && a.log.forecast(49,build));
-    assert(!a.log.forecast(49,build) && a.log.pending==98 && first==a.flash.next);
+    assert(a.log.forecast(49,build) && a.log.forecast(49,build) && a.log.forecast(49,build));
+    assert(!a.log.forecast(49,build) && a.log.pending==245 && first==a.flash.next);
     assert(a.log.room(RawFlight::RoundRoom,RawFlight::Reserve));
-    a.flush();assert(a.card.data.size()==99 && a.flash.next==first);
+    a.flush();assert(a.card.data.size()==246 && a.flash.next==first);
+    Rig peak;assert(peak.write());peak.flush();peak.flash.next=Flash::Capacity;
+    for(unsigned i=1;i<peak.log.FlushRows;++i)assert(peak.write());
+    assert(peak.log.forecast(49,build)); // worst pre-flush query
+    for(unsigned j=0;j<RawFlight::RoundRoom;++j)assert(peak.write(10));
+    for(unsigned j=0;j<10;++j)peak.log.tick(20000+j,false);
+    assert(peak.log.deferred==1 && peak.log.peak==368 && !peak.log.lost);
+    peak.log.tick(20100,true);
+    assert(peak.card.data.size()==369 && !peak.log.pending && !peak.log.localOnly);
+    Rig trip;assert(trip.write());trip.flush();trip.flash.next=Flash::Capacity;
+    unsigned oldMisses=0;
+    for(unsigned s=1;s<=8*3600;++s){
+        for(int j=0;j<3;++j)assert(trip.write());
+        if(s%15==0){
+            oldMisses+=trip.log.pending+49+RawFlight::RoundRoom>256;
+            assert(trip.log.forecast(49,build));
+        }
+        trip.log.tick(trip.t+s*1000,true);
+    }
+    trip.flush();
+    assert(oldMisses && !trip.log.lost && !trip.log.localOnly && trip.log.synced==1+86400+1920*49);
+    printf("8 h at three rows/s plus all 1920 maximum forecasts: %u writes, peak %u.\n",trip.card.calls,trip.log.peak);
     assert(a.log.forecast(49,build));assert(a.write());assert(a.log.forecast(49,build));
     a.card.ok=false;a.flush();
     assert(a.log.discardedForecasts==2 && !a.log.pending && !a.log.lost);
@@ -84,12 +106,13 @@ void checkpoint(){
     Rig a;a.log.start(55,a.buf.data(),false);
     assert(!a.log.checkpoint(0,true,pose,ride) && !a.card.calls && !a.flash.next);
     a.log.permit(true);
-    for(unsigned i=0;i<254;++i)assert(a.write());
+    constexpr unsigned fill=FlightRow::BatchRows-2;
+    for(unsigned i=0;i<fill;++i)assert(a.write());
     assert(a.log.checkpoint(0,true,pose,ride) && !a.log.pending && a.card.calls==2);
-    auto& rows=a.card.data;assert(rows.size()==255+ride.parts() && rows[254].station==72001);
+    auto& rows=a.card.data;assert(rows.size()==fill+1+ride.parts() && rows[fill].station==72001);
     std::vector<uint8_t> bytes;
     for(unsigned i=0;i<ride.parts();++i){
-        auto& r=rows[255+i];
+        auto& r=rows[fill+1+i];
         assert(r.kind==23 && r.boot==55 && r.ms==pose.ms && r.utc==pose.utc && r.sigma==i && r.groups==ride.parts());
         auto p=reinterpret_cast<uint8_t*>(&r)+RawFlight::Start;bytes.insert(bytes.end(),p,p+r.listed);
     }

@@ -95,7 +95,7 @@ public:
         ++starts;activeMs+=lastMs;return ok;
     }
     bool commit(uint32_t boot,const Row* rows,unsigned n){
-        if(!rows || !n || n>256)return issue("batch");
+        if(!rows || !n || n>Row::BatchRows)return issue("batch");
         bool ok=volume(n*sizeof(Row),[&](const char* drive){
             if(!batch(drive,boot,rows,n))return false;
             if(verified)verified(session,seq,fileBytes-n*sizeof(Row),rows,n);

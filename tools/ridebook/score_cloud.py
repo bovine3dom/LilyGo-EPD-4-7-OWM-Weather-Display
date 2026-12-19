@@ -147,6 +147,13 @@ def compare(data, fixes, windows=(), *, connections=False):
         if not h or h.kind != 24:
             continue
         counts['headers'] += 1
+        if h.listed == 254:
+            depth = (h.quality & 255) + 256*(h.signals & 255)
+            counts['queue_samples'] += 1
+            counts['before_write_threshold'] += depth < 192
+            counts['skipped_pressure'] += h.good_signals & 255
+            counts['skipped_unavailable'] += h.sats_used & 255
+            counts['deferred_batches'] += h.fourth_cn & 255
         points = unpack(data, i, h)
         if points is None:
             counts['damaged'] += 1

@@ -21,13 +21,18 @@ struct RideCheckpoint {
 };
 // Single producer on the application task. Card I/O runs between updates. Keep the flash header as the recording opt-in.
 template<class Flash,class Card> class RideMedia {
-    Flash& flash;Card& card;FlightRow* buf=nullptr;bool copy[256]{};bool armed=false,cooling=false,good=false,unmirrored=false;
+    Flash& flash;Card& card;FlightRow* buf=nullptr;bool copy[FlightRow::BatchRows]{};
+    bool armed=false,cooling=false,good=false,unmirrored=false,waiting=false;
     uint32_t retry=0,lastSync=0;
     bool onCard()const{return armed && buf && !cooling;}
     bool toFlash(const FlightRow& r){return flash.room(1,(r.kind==10 || r.kind==15 || r.kind==16 || r.kind==18 || r.kind==20 ||
         r.kind==FlightRow::Codes || r.kind==FlightRow::Channel)?RawFlight::Reserve:0) && flash.add(r);}
 public:
-    static constexpr unsigned Slots=256,FlushRows=192,FlashSpare=24000;
+    static constexpr unsigned Slots=FlightRow::BatchRows,FlushRows=192,FlashSpare=24000;
+    // The survey reserve stays available even one row before the normal
+    // write threshold, with a full 192-point distribution in flight.
+    static constexpr unsigned ForecastRoom=Slots-FlushRows-RawFlight::RoundRoom;
+    unsigned deferred=0,peak=0;
     static constexpr uint32_t MirroredMs=120000,BufferedMs=60000;
     unsigned pending=0,synced=0,localOnly=0,errors=0,lost=0,discardedForecasts=0;uint32_t boot=0;
     RideMedia(Flash& f,Card& c):flash(f),card(c){}
@@ -45,7 +50,8 @@ public:
     }
     // Derived forecasts use the unused tail of the SD queue. Commit the
     // entire group at once and leave space for a full receiver survey.
-    bool detailed()const{return good && onCard() && pending<FlushRows;}
+    bool verified()const{return good && onCard();}
+    bool detailed()const{return verified() && pending<FlushRows;}
     bool extraRoom(unsigned n=1)const{
         return good && onCard() && n<=Slots-pending && Slots-pending-n>=RawFlight::RoundRoom;
     }
@@ -79,12 +85,18 @@ public:
     // Return 1 after the first good write or recovery, -1 on failure. Retry using a new file.
     int tick(uint32_t now,bool safe,bool force=false){
         if(!armed || !buf)return 0;
-        if(!safe){if(force)fallback();return 0;}
-        if(cooling){if(int32_t(now-retry)<0)return 0;cooling=false;}
-        // Most observations already have a durable copy. Keep a burst of raw packets in one SD session.
+        peak=std::max(peak,pending);
+        // Count a delayed batch once, even when the bus stays busy for many frames.
         uint32_t period=!good?3000u:unmirrored?BufferedMs:MirroredMs;
-        if(!pending || (!force && pending<FlushRows && now-lastSync<period))return 0;
-        lastSync=now;
+        bool due=pending && (force || pending>=FlushRows || now-lastSync>=period);
+        if(!safe){
+            if(force){fallback();waiting=false;}
+            else if(due && !waiting && !cooling){++deferred;waiting=true;}
+            return 0;
+        }
+        if(cooling){if(int32_t(now-retry)<0)return 0;cooling=false;}
+        if(!due)return 0;
+        waiting=false;lastSync=now;
         if(!card.commit(boot,buf,pending)){++errors;good=false;cooling=true;retry=now+120000;fallback();return -1;}
         synced+=pending;pending=0;unmirrored=false;bool first=!good;good=true;return first?1:0;
     }

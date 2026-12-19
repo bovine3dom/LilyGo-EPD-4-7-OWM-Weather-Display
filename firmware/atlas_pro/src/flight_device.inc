@@ -180,8 +180,9 @@ void flightStation(uint32_t now,unsigned before,uint32_t lastUtc){if(!rideMedia.
 void flightStatus(bool arm){bool ok=arm?flight.arm():flight.resume();bool blank=!ok && flight.io.safe() && flight.blank(0,flight.Size);
     Serial.printf("RIDELOG state=%s rows=%u capacity=%u data_offset=0x%lx\n",ok?flight.next==flight.Capacity?"full":"recording":blank?"erased-disabled":"occupied-or-ineligible",flight.next,flight.Capacity,(unsigned long)(0x650000+flight.Data));
     rideMedia.permit(ok);flightCardStatus();if(arm && ok)flightEvent(millis(),3);
-    if(sdOnly)Serial.printf("FORECAST queued=%u empty=%u partial=%u invalid=%u busy=%u discarded=%u\n",
-        forecasts.saved,forecasts.empty,forecasts.partial,forecasts.invalid,forecasts.busy,rideMedia.discardedForecasts);
+    if(sdOnly)Serial.printf("FORECAST queued=%u empty=%u partial=%u invalid=%u busy=%u discarded=%u pressure=%u unavailable=%u deferred=%u peak=%u\n",
+        forecasts.saved,forecasts.empty,forecasts.partial,forecasts.invalid,forecasts.busy,rideMedia.discardedForecasts,
+        forecasts.pressure,forecasts.unavailable,rideMedia.deferred,rideMedia.peak);
     if(ok && flight.next){badge::FlightRow r;bool valid=flight.io.read(flight.Data+(flight.next-1)*sizeof(r),&r,sizeof(r)) &&
         r.tag==0x31474c52 && r.crc==ridebook::record_crc((uint8_t*)&r,sizeof(r)-4);
         Serial.printf("RIDELOG readback index=%u crc=%s kind=%u\n",flight.next-1,valid?"ok":"damaged",valid?r.kind:0);}}
