@@ -575,11 +575,13 @@ static void offsets(unsigned index,const Leg& l,const Data& data){
 struct DiscoveryTrial {
     const char* name;ridebook::DiscoveryNoise model;float power=1;
     ridebook::DepartureNoise departure{};
+    unsigned budget=2;
+    bool serviceDiagnostics=false;
     void configureFan()const{
         if(binding::cardNet)binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
     }
     void apply(CardJourney& j)const{
-        j.discoveryNoise(model);
+        j.discoveryNoise(model);j.passage.serviceBudget(budget);
         BranchNoise n;n.passagePower=power;
         j.passage.branchNoise(n);
     }
@@ -603,6 +605,17 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
             if(auto f=d.search(start,warmup)){
                 auto before=atlas.readBytes;
                 deliver(*f,start+15000);last=f->utc;
+                if(test.serviceDiagnostics){
+                    auto& p=j.passage;
+                    for(unsigned i=0;i<p.branches();++i){
+                        auto& b=p.branch(i);auto& key=b.trip.selected;
+                        unsigned rank=0;
+                        while(rank<j.page.n && !ridebook::sameRun(j.page.trains[rank].key(),key))++rank;
+                        printf("Window %s %u %lld %u %u %d %u %u %d %.8g %u %u %s\n",test.name,leg,(long long)start,
+                               p.generation(),i,key.run,key.date,rank,rank<j.page.n?j.page.trains[rank].match.score:-1,
+                               p.probability(i),b.anchor.fix.utc,b.tt.stations,rank<j.page.n?j.page.trains[rank].label:"-");
+                    }
+                }
                 printf("Received %s %u %lld %lld %u %u %u %llu\n",test.name,leg,(long long)start,(long long)last,
                        j.visits(),j.page.total,j.passage.branches(),(unsigned long long)(atlas.readBytes-before));
             }
@@ -616,7 +629,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         score(e,r,-1);
     }
 }
-static int run(){
+static int run(bool serviceTrial=false){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
@@ -632,7 +645,13 @@ static int run(){
         auto& l=legs[i];
         if(experiment=='A'){
             assert(first>=0 && first<600);
-            for(auto test:searches)automatic(i,l.begin,l.until,d,warmup,first,test);
+            if(serviceTrial){
+                // Match the live departure clock. Both arms see the same
+                // request times and the same sequence of delivered fixes.
+                for(unsigned n:{2u,CardPassage::Limit})
+                    automatic(i,l.begin,l.until,d,warmup,first,
+                              {n==2?"all":"adaptive",{0,0},1,ridebook::departureTrial(),n,true});
+            }else for(auto test:searches)automatic(i,l.begin,l.until,d,warmup,first,test);
             ++total;continue;
         }
         atlas.beginFrame();bool found=l.identify(d);end();

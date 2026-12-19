@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included on the application task, after the flash maps and their estimators.
 namespace eur=badge::card;
-// The journey owns the two timetable clocks. Release their allocations
+// The journey owns all timetable clocks. Release their allocations
 // when the rider returns from a replay to the saved live journey.
 struct DropJourney {
     void operator()(eur::CardJourney* p)const{p->~CardJourney();free(p);}
@@ -41,6 +41,14 @@ bool allocateJourney(){
         auto p=ps_malloc(sizeof(eur::CardJourney));if(!p)return false;
         cardRide.reset(new(p) eur::CardJourney);
         if(sdOnly && !replay.active())cardRide->passage.audit=liveAudit;
+#ifdef H752_WIDE_TRIAL
+        if(sdOnly)cardRide->passage.serviceBudget(eur::CardPassage::Limit,[](size_t bytes)->void*{
+            // Leave room for a second journey on entering saved replay,
+            // the next graph page and a map plane.
+            constexpr size_t reserve=sizeof(eur::CardJourney)+sizeof(eur::Network)+field::Plane;
+            return ESP.getFreePsram()>=reserve+bytes?ps_malloc(bytes):nullptr;
+        });
+#endif
 #ifdef H752_DISCOVERY_TRIAL
         cardRide->discoveryNoise({.9f,8});
 #endif
@@ -99,8 +107,8 @@ bool cardEndurance(badge::eco::Scene& s,badge::eco::Policy& policy,uint32_t now)
     if(policy.measured && a.fix.utc && a.at==policy.fixAt){
         policy.fixLine=s.line;policy.fixChain=a.measured();
     }
-    float w=p.primaryWeight();
-    badge::eco::route(s,now,!p.incomplete() && (w>.95f || w<.05f),b.profile.portals(),b.fusion,b.tt,b.trip,a);
+    float w=p.leadingWeight();
+    badge::eco::route(s,now,!p.incomplete() && w>.95f,b.profile.portals(),b.fusion,b.tt,b.trip,a);
     return true;
 }
 bool cardAhead(field::Pose& ahead,uint32_t now,uint32_t lookMs=25000){

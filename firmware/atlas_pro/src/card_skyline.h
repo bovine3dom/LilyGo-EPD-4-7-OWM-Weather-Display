@@ -11,9 +11,9 @@ class CardSkyline {
     using Panel=ridebook::RailView;
     struct Horizon {uint8_t angles[field::sky::Directions];};
     field::sky::Reader reader;
-    Panel panels[2];
-    Horizon horizons[2*Panel::Sites];
-    float votes[2*Panel::Sites];
+    Panel panels[CardPassage::Limit];
+    Horizon horizons[CardPassage::Limit*Panel::Sites];
+    float votes[CardPassage::Limit*Panel::Sites];
     MapBytes file;
     static uint32_t crc(const uint8_t* p,size_t n){return sd::crc32(p,n);}
     bool open(RideFiles f){
@@ -37,7 +37,7 @@ public:
     bool condition(CardPassage& path,const ridebook::RailRadio& rf,const FlashSkyline& scan,
                    uint32_t at,RideFiles files,Clock clock,Cancel cancel,uint32_t request=0){
         sites=found=contrasts=0;
-        bool needed[72]{},use[2]{};
+        bool needed[72]{},use[CardPassage::Limit]{};
         if(!path.ready() || !scan.rays(needed) || rf.line()!=0 || !rf.available(at))return false;
         for(unsigned i=0;i<path.branches();++i){
             auto& b=path.branch(i);auto& view=panels[i];

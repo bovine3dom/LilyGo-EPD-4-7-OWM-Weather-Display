@@ -79,9 +79,9 @@ void forecasts(){
     auto first=a.flash.next;
     assert(a.log.forecast(49,build) && a.log.forecast(49,build));
     assert(a.log.forecast(49,build) && a.log.forecast(49,build) && a.log.forecast(49,build));
-    assert(!a.log.forecast(49,build) && a.log.pending==245 && first==a.flash.next);
+    assert(a.log.forecast(49,build) && !a.log.forecast(49,build) && a.log.pending==294 && first==a.flash.next);
     assert(a.log.room(RawFlight::RoundRoom,RawFlight::Reserve));
-    a.flush();assert(a.card.data.size()==246 && a.flash.next==first);
+    a.flush();assert(a.card.data.size()==295 && a.flash.next==first);
     Rig peak;assert(peak.write());peak.flush();peak.flash.next=Flash::Capacity;
     for(unsigned i=1;i<peak.log.FlushRows;++i)assert(peak.write());
     assert(peak.log.forecast(49,build)); // worst pre-flush query

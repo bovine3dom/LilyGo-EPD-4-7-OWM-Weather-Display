@@ -20,7 +20,7 @@ ROLE = ('', 'proposal', 'published', 'capacity_drop')
 WINDOW = ('complete', 'chronology', 'no_layer', 'terminal', 'call_read', 'unmapped', 'open', 'identity',
           'header', 'missing', 'uncertain', 'invalid', 'outside_leg', 'seam', 'retain', 'second_fork',
           'alternative', 'alt_retain', 'too_short', 'clock', 'profile', 'bind', 'call_limit', 'lookup',
-          'vertex_limit')
+          'vertex_limit', 'memory')
 SOURCE = ('', 'launch', 'badge_fix', 'phone_fix', 'network', 'satellites', 'terrain', 'ranges',
           'phone_sky', 'phone_terrain', 'turn', 'rollback')
 KEY = struct.Struct('<Ii')
@@ -48,7 +48,7 @@ def event(r):
     raw = ROW.pack(*r)
     e = dict(boot=r.boot, sequence=r.receiver_tod_ms, query=r.date, ms=r.ms)
     if r.kind == 31:
-        if r.systems > 2 or r.listed > 12 or r.view > min(6, r.listed) or not 0 <= r.measured_dmps < 1000:
+        if r.systems > 6 or r.listed > 12 or r.view > min(6, r.listed) or not 0 <= r.measured_dmps < 1000:
             raise ValueError('bad search summary')
         return dict(e, type='search', origin=name(SEARCH, r.flags & 63), result=name(RESULT, r.sigma_m),
                     first_query=bool(r.flags & 128), manual=bool(r.flags & 64),
@@ -57,7 +57,13 @@ def event(r):
                     request=r.x_m & U32, generation=r.y_m & U32, proposals=r.age_ms,
                     capacity_drops=r.measured_chain_or_unused_m, total=r.prior_chain_m,
                     skipped=r.scheduled_dmps, published=r.listed, shadow_width=r.view,
-                    resident=[key(*KEY.unpack_from(raw, 54 + i * KEY.size)) for i in range(r.systems)])
+                    branches=r.systems,
+                    resident=[key(*KEY.unpack_from(raw, 54 + i * KEY.size)) for i in range(min(2, r.systems))])
+    if r.kind == 35:
+        if r.flags != 1 or not 1 <= r.listed <= 4:
+            raise ValueError('bad roster extension')
+        return dict(e, type='roster', generation=r.station,
+                    trains=[key(*KEY.unpack_from(raw, 28 + i * KEY.size)) for i in range(r.listed)])
     if r.kind == 32:
         if not 1 <= r.listed <= 3:
             raise ValueError('bad proposal count')
@@ -70,7 +76,7 @@ def event(r):
                                shared_with=flags >> 4 or None, basis='usual' if flags & 2 else 'published'))
         return dict(e, type='offers', role=name(ROLE, r.flags), trains=trains)
     if r.kind == 33:
-        if r.sigma_m + r.systems > 2 or r.sigma_m > 1 or r.view > 3:
+        if r.sigma_m >= 6 or r.sigma_m + r.systems > 6 or r.systems > 2 or r.view > 3:
             raise ValueError('bad window slot')
         return dict(e, type='window', train=key(r.station, r.x_m), call=r.y_m, slot=r.sigma_m,
                     first=r.measured_chain_or_unused_m, calls=r.prior_chain_m, vertices=r.age_ms,
@@ -88,13 +94,17 @@ def event(r):
     if count == 1:
         before = predicted = after = 0
         pos = float('nan')
+    branches, peer = divmod(r.view, 16) if r.view else (count, count - 1)
+    if r.view and (count != 2 or not 3 <= branches <= 6 or not 1 <= peer < branches):
+        raise ValueError('bad comparison slot')
     delta = after - predicted
-    return dict(e, type='odds', source=source, generation=generation, tick=tick, request=request,
+    return dict(e, type='odds', source=source, generation=generation, tick=tick, request=request, peer=peer,
                 utc_ms=r.utc * 1000 + fraction if r.utc else None, samples=r.systems,
-                branches=count, bootstrap=bool(flags & 4), late=bool(flags & 8), replay=bool(flags & 16),
+                branches=branches, bootstrap=bool(flags & 4), late=bool(flags & 8), replay=bool(flags & 16),
                 cold=bool(flags & 32), competing=bool(flags & 64), partial=bool(flags & 128),
                 before=before if count == 2 else None, predicted=predicted if count == 2 else None,
-                after=after if count == 2 else None, first_probability=probability(after) if count == 2 else 1,
+                after=after if count == 2 else None,
+                first_probability=probability(after) if branches == 2 else 1 if branches == 1 else None,
                 transition=predicted - before, change=delta, first=a if isfinite(a) else None,
                 second=b if count == 2 and isfinite(b) else None, position=pos if isfinite(pos) else None,
                 speed=delta - pos if isfinite(pos) else None, local_before=local if isfinite(local) else None,
@@ -138,12 +148,12 @@ def compare_choice(search, trains, picked):
 def report(data, out=None):
     counts, results, windows, widths, choices = Counter(), Counter(), Counter(), Counter(), Counter()
     sources = defaultdict(Counter)
-    previous, current, ratios, automatic = {}, {}, {}, {}
+    previous, current, ratios, automatic, groups = {}, {}, {}, {}, {}
     for r in slots(data):
         if r is None:
             counts['damaged_or_boundary'] += 1
             continue
-        if not 31 <= r.kind <= 34:
+        if not 31 <= r.kind <= 35:
             continue
         e = event(r)
         seq = e['sequence']
@@ -159,14 +169,31 @@ def report(data, out=None):
         previous[r.boot] = seq
         counts[e['type']] += 1
         if e['type'] == 'odds':
-            generation = (r.boot, e['generation'])
+            generation = (r.boot, e['generation'], e['peer'])
             if e['source'] == 'launch':
-                counts['launches'] += 1
+                counts['launches'] += e['peer'] <= 1
             elif generation in ratios and ratios[generation] != e['before']:
                 counts['broken_odds_chains'] += 1
             ratios[generation] = e['after']
+            # A wide update writes K-1 comparisons against the same
+            # reference. Only a complete group defines K probabilities.
+            if e['branches'] > 2:
+                signature = (r.boot, e['generation'], seq-e['peer'], e['source'], e['tick'], e['branches'])
+                group = groups.setdefault(signature, [])
+                group.append(e)
+                if e['peer'] == e['branches'] - 1:
+                    if [x['peer'] for x in group] == list(range(1, e['branches'])):
+                        for field in ('before', 'predicted', 'after'):
+                            scores = [0] + [-x[field] for x in group]
+                            peak = max(scores)
+                            weights = [exp(x-peak) for x in scores]
+                            total = sum(weights)
+                            e[field+'_probabilities'] = [w/total for w in weights]
+                        e['first_probability'] = e['after_probabilities'][0]
+                        del groups[signature]
             s = sources[e['source']]
             s['rows'] += 1
+            s['updates'] += e['peer'] <= 1
             s['changes'] += bool(e['change'])
             s['replayed'] += e['replay']
             s['bootstrap'] += e['bootstrap']
@@ -177,6 +204,8 @@ def report(data, out=None):
             if e['type'] == 'offers':
                 q[e['role']].extend(e['trains'])
                 counts[e['role']] += len(e['trains'])
+            elif e['type'] == 'roster':
+                q['roster'].append(e)
             elif e['type'] == 'window':
                 windows[('loaded:' if e['branches'] else 'failed:') + e['reason']] += 1
                 if not e['branches']:
@@ -185,7 +214,11 @@ def report(data, out=None):
                 del current[r.boot, e['query']]
                 e['shadow'] = [dict(table=t['table'], run=t['run'], day=t['day'])
                                for t in q['published'] if t['shadow']]
-                e['list_complete'] = (len(q['proposal']) == e['proposals'] and len(q['published']) == e['published']
+                if len(q['roster']) == 1 and q['roster'][0]['generation'] == e['generation']:
+                    e['resident'].extend(q['roster'][0]['trains'])
+                e['list_complete'] = (len(q['roster']) == int(e['branches'] > 2)
+                                      and len(e['resident']) == e['branches']
+                                      and len(q['proposal']) == e['proposals'] and len(q['published']) == e['published']
                                       and len(q['capacity_drop']) == e['capacity_drops']
                                       and len(e['shadow']) == e['shadow_width']
                                       and all(not t['shared_with'] or t['shared_with'] < rank
@@ -212,6 +245,7 @@ def report(data, out=None):
         counts.setdefault(field, 0)
     counts['boots'] = len(previous)
     counts['unfinished_queries'] = len(current)
+    counts['unfinished_comparisons'] = len(groups)
     return dict(counts=counts, searches=results, windows=windows, moving_widths=widths,
                 later_choices=choices, sources=sources)
 

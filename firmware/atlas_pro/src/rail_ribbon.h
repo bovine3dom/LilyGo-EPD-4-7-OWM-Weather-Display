@@ -26,7 +26,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     struct Stop {ridebook::PlatformTracks tracks;float mass;unsigned path;};
     BandProfiles profiles(d,axes);
     // Each stop belongs to one alignment, regardless of the number of phases.
-    constexpr unsigned Max=2*(ridebook::Timetable::MaxStations+1);
+    constexpr unsigned Max=MapAxes::Services*(ridebook::Timetable::MaxStations+1);
     Stop stops[Max];unsigned stopCount=0;
     float pixel=page.scale,peak=0;
     auto other=[&](unsigned i){return graph && axes->other(i);};
@@ -37,12 +37,13 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
             float s=t.chain(),mass=profiles.mass(d,k,s,s,true);
             if(!(mass>0) || stopCount==Max)return;
             stops[stopCount++]={t,mass,i};
-            ridebook::TrackLaw law(t,other(i)?axes->otherFix:d.crossFix);
+            ridebook::TrackLaw law(t,other(i)?axes->route(i).fix:d.crossFix);
             for(unsigned k=0;k<t.count();++k)peak=std::max(peak,mass*law.probability(k));
         };
         if(other(i)){
-            axes->otherTracks.each(add);
-            if(axes->otherStop.count())add(axes->otherStop);
+            auto& route=axes->route(i);
+            route.tracks.each(add);
+            if(route.stop.count())add(route.stop);
         }else d.eachStop(add);
     }
     auto railMass=[&](unsigned k,float s){
@@ -177,7 +178,7 @@ template<class Project> unsigned drawRibbon(uint8_t* dst,const uint8_t* clean,co
     // Draw the discrete supports along the platform axes. Paint every
     // halo before the cores so that close parallels survive at high zoom.
     for(unsigned pass=0;pass<2;++pass)for(unsigned j=0;j<stopCount;++j){
-        auto t=stops[j].tracks;ridebook::TrackLaw law(t,other(stops[j].path)?axes->otherFix:d.crossFix);
+        auto t=stops[j].tracks;ridebook::TrackLaw law(t,other(stops[j].path)?axes->route(stops[j].path).fix:d.crossFix);
         field::V axis{t.ny()*page.uy+t.nx()*page.ux,t.nx()*page.uy-t.ny()*page.ux};
         for(unsigned k=0;k<t.count();++k){
             auto pt=t.point(k);auto z=page.pixel({pt.east,pt.north});

@@ -4,11 +4,11 @@
 #include <cstddef>
 namespace badge {
 struct FlightRow {
-    // At 80 bytes per row a full SD batch fits within 30 KiB.
-    static constexpr unsigned BatchRows=384;
+    // Reserve a wide forecast and a full receiver survey at the flush threshold.
+    static constexpr unsigned BatchRows=464;
     static constexpr uint8_t Forecast=24,Points=25,Provider=26,Codes=27,Channel=28,AssistDecision=29,PhoneSky=30;
-    static constexpr uint8_t Search=31,Offers=32,Window=33,Odds=34;
-    bool audit()const{return kind>=Search && kind<=Odds;}
+    static constexpr uint8_t Search=31,Offers=32,Window=33,Odds=34,Roster=35;
+    bool audit()const{return kind>=Search && kind<=Roster;}
     bool derived()const{return kind==Forecast || kind==Points || audit();}
     uint32_t tag=0x31474c52,boot=0,ms=0,utc=0,tod=UINT32_MAX,date=0,station=0;
     int32_t x=INT32_MIN,y=INT32_MIN,chain=-1,prior=-1;uint32_t age=UINT32_MAX;

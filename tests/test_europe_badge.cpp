@@ -45,24 +45,33 @@ static unsigned checkSnapshot(CardPassage& path,const MapEstimate& e){
     for(unsigned i=1;i<n;++i){
         auto& r=rows[i];auto bytes=reinterpret_cast<const uint8_t*>(&r);
         assert(r.kind==25 && r.sigma==i-1 && r.groups==head.groups && r.listed>0 && r.listed<=4);
+        if(r.flags==2){
+            assert(i+1==n && h.line>2 && r.listed==h.line-2);
+            for(unsigned j=0;j<r.listed;++j){
+                uint32_t key[2];memcpy(key,bytes+16+8*j,8);
+                auto expected=path.branch(j+2).trip.selected;
+                assert(key[0]==uint32_t(expected.run) && key[1]==expected.date);
+            }
+            continue;
+        }
         for(unsigned j=0;j<r.listed;++j){
             float v[3];memcpy(v,bytes+16+j*sizeof v,sizeof v);
             unsigned id=bytes[64+j];
-            if(id==255 && area)id=field::BeamSize;
-            else assert(id<field::BeamSize);
+            if(id==255 && area)id=MapAxes::Rails;
+            else assert(id<=field::BeamSize);
             assert(std::isfinite(v[0]) && std::isfinite(v[1]) && v[2]>0);
             mass[id]+=v[2];total+=v[2];
         }
     }
     assert(fabsf(total-1)<.0001f);
     auto id=[&](unsigned j)->unsigned{
-        return e.axes.plane(j)?field::BeamSize:!h.line?j:e.axes.local(j)?h.line:e.axes.origin[j].id;
+        return e.axes.plane(j)?MapAxes::Rails:!h.line?j:e.axes.local(j)?h.line:e.axes.origin[j].id;
     };
     if(h.line){
         assert(head.sigma==(e.axes.localEnd?2:1)+(area?6:0));
         assert(h.station==uint32_t(path.branch(0).trip.selected.run));
         assert(unsigned(head.course)==(e.axes.onFoot?255:id(0)));
-        if(h.line==2)assert(h.chain==path.branch(1).trip.selected.run);
+        if(h.line>=2)assert(h.chain==path.branch(1).trip.selected.run);
     }
     for(unsigned i=0;i<e.density()->n;++i)
         mass[id(i)]-=e.density()->paths[i].mass/e.density()->total;
@@ -2662,6 +2671,7 @@ int main(int argc,char** argv){
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
     if(argc==8){
+        if(!strcmp(argv[5],"--wide-trace"))return recorded_replay::run(argv[7],false,false,false,nullptr,argv[6],true);
         if(!strcmp(argv[5],"--route-trace"))return recorded_replay::run(argv[7],false,false,false,nullptr,argv[6]);
         if(!strcmp(argv[5],"--pair-replay"))return recorded_replay::run(argv[7],false,false,false,argv[6]);
         assert(!strcmp(argv[5],"--darwin-recorded"));
@@ -2677,6 +2687,7 @@ int main(int argc,char** argv){
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
     if(argc==7)return range_replay::compare(argv[5],argv[6]);
+    if(argc==6 && !strcmp(argv[5],"--live-bank"))return assist_timing::run(true);
     if(argc==6 && !strcmp(argv[5],"--assist-timing"))return assist_timing::run();
     if(argc==6 && !strcmp(argv[5],"--blackouts"))return blackout_replay::run();
     if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();

@@ -60,6 +60,11 @@ def coverage(rows):
             for level in LEVELS}
 
 
+class Cloud(list):
+    """The optional key extension belongs to the validated point rows."""
+    extra_keys = ()
+
+
 def unpack(data, index, h):
     """Validate the entire group before returning any probability mass."""
     packed = 6 <= h.sigma_m <= 8
@@ -67,22 +72,31 @@ def unpack(data, index, h):
     local = layout in (2, 5)
     walking = layout == 3
     area = layout in (4, 5)
+    extended = h.line > 2 and bool(h.run)
+    groups = (h.run + 3) // 4
     if (layout not in (1, 2, 3, 4, 5) or (local and h.line < 1)
             or (area and (h.line < 0 or h.flags & 1 or not h.run and not h.flags & 128))
             or ((local or area) and h.course_deg not in range(h.line + local or 6)
                 and not (area and h.course_deg == 255))
             or (walking and (h.line != -1 or h.run != (12 if packed else 144))) or (h.line == -1 and h.run and not walking)
-            or h.run > 192 or h.systems != (h.run + 3) // 4
-            or h.line not in (-1, 0, 1, 2) or (h.utc and h.receiver_tod_ms >= 1000)
+            or h.run > 512 or h.systems != groups + extended
+            or not -1 <= h.line <= 6 or (h.utc and h.receiver_tod_ms >= 1000)
             or bool(h.flags & 4) != xy(h) or bool(h.run) != (bool(h.flags & 4) and not h.flags & 128)):
         return None
-    points = []
+    points = Cloud()
     for i in range(h.systems):
         start = (index + i + 1) * ROW.size
         raw = data[start:start+ROW.size]
         r = next(slots(raw), None)
-        if (not r or r.kind != 25 or r.flags != 1 or r.boot != h.boot or r.ms != h.ms or r.utc != h.utc
-                or r.view != h.view or r.sigma_m != i or r.systems != h.systems or r.listed != min(4, h.run - i*4)):
+        if (not r or r.kind != 25 or r.boot != h.boot or r.ms != h.ms or r.utc != h.utc
+                or r.view != h.view or r.sigma_m != i or r.systems != h.systems):
+            return None
+        if i == groups:
+            if r.flags != 2 or r.listed != h.line - 2:
+                return None
+            points.extra_keys = tuple(struct.unpack_from('<II', raw, 16+8*j) for j in range(r.listed))
+            continue
+        if r.flags != 1 or r.listed != min(4, h.run - i*4):
             return None
         for j in range(r.listed):
             x, y, w = struct.unpack_from('<fff', raw, 16+j*12)
@@ -96,10 +110,10 @@ def unpack(data, index, h):
         grid = [p for p in points if p[3] == branch]
         rails = len(points)-len(grid)
         side = 12 if rails <= 48 else 6 if rails <= 156 else 4
-        if rails > 176 or len(grid) != side or points[rails:] != grid:
+        if rails > 496 or len(grid) != side or points[rails:] != grid:
             return None
         mass = fsum(p[2] for p in grid)
-        points = points[:rails] + [(x, y, px*py/mass, branch)
+        points[rails:] = [(x, y, px*py/mass, branch)
                                   for x, _, px, _ in grid for _, y, py, _ in grid]
     if area and points and (sum(p[3] == 255 for p in points) not in (16, 36, 144)
                             or not any(p[3] == h.course_deg for p in points)):
@@ -114,6 +128,8 @@ def service_weights(h, points):
         return []
     keys = [(h.station, h.date), (h.measured_chain_or_unused_m, h.prior_chain_m & U32)]
     keys = keys[:h.line]
+    if h.line > 2:
+        keys.extend(points.extra_keys)
     if h.sigma_m in (2, 5, 8):
         keys.append(keys[0])
     rows = []

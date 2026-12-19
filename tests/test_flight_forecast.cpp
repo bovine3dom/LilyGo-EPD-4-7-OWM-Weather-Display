@@ -5,12 +5,12 @@
 using namespace badge;
 
 struct Queue {
-    static constexpr unsigned ForecastRoom=64;
+    static constexpr unsigned ForecastRoom=144;
     unsigned pending=0,deferred=0;bool live=false;
     FlightRow data[FlightForecast::Rows];
     bool verified()const{return live;}
     template<class Build> bool forecast(unsigned n,Build build){
-        return live && pending+n<=256 && build(data)>0;
+        return live && pending+n<=192+ForecastRoom && build(data)>0;
     }
 };
 
@@ -22,6 +22,31 @@ int main(int argc,char**){
     h.station=71234;h.date=20798;h.chain=(1<<26)+91234;h.prior=20799;h.candidates=2;
     h.flags=16;
     ridebook::PositionDensity law;
+    if(argc==4){
+        // All six service clocks have both phases. Include a station
+        // marginal and make a non-leading slot own the marker.
+        for(unsigned i=0;i<12;++i)law.add({int(100+i/2),20801},100,40,1,false,i%2);
+        ridebook::RailEstimate estimate;estimate.point={true,true,law.median(),0,1};
+        MapEstimate e;
+        assert(e.service(estimate,&law,true,false,true,[](float,int,float,field::State){return field::Pose{};}));
+        e.axes.dated=6;h.line=6;
+        e.axes.trace=[](const void*,field::Axis a,float s,float*){
+            return field::Pose{{s,float(10*a.id)},{1,0},0,a.id,field::Tracked};
+        };
+        for(unsigned i=0;i<6;++i){
+            unsigned slot=(i+4)%6;
+            e.axes.routes[slot].key={int(100+slot),20801};
+            e.axes.origin[2*i]=e.axes.origin[2*i+1]={int(slot),1,0};
+        }
+        e.includeArea(law,{60,80},50,.1f,.9f);
+        auto n=FlightForecast::encode(rows,h,&e);
+        assert(rows[0].run>192 && rows[0].course==4 && rows[n-1].flags==2 && rows[n-1].listed==4);
+        for(unsigned i=0;i<n;++i){
+            rows[i].crc=ridebook::record_crc((uint8_t*)&rows[i],76);
+            assert(std::fwrite(rows+i,sizeof(FlightRow),1,stdout)==1);
+        }
+        return 0;
+    }
     if(argc==3){
         // A service, an unlisted railway and an independent plane.
         law.add({},10,0,.75f,true);law.add({},20,0,.25f,false);
@@ -64,7 +89,7 @@ int main(int argc,char**){
     law.tracks={bytes,bytes+31};
     uint8_t alt[31];std::memcpy(alt,bytes,31);
     for(int pos:{7,19}){std::memcpy(alt+pos,&east,4);std::memcpy(alt+pos+4,&north,4);}
-    e.axes.otherTracks={alt,alt+31};e.axes.origin[0].id=0;e.axes.origin[1].id=1;
+    e.axes.dated=2;e.axes.routes[1].tracks={alt,alt+31};e.axes.origin[0].id=0;e.axes.origin[1].id=1;
     FlightEnergy live;FlightRow sample;live.start(sample,e,{0,0},5,[](float){return field::V{};});
     while(!live.step()){}
     assert(live.row.speed==4 && live.row.y==625);

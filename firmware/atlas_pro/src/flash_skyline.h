@@ -160,16 +160,17 @@ public:
     unsigned compare(const FlashHorizon* h,ridebook::RailView& panel)const{
         return contrast(h,panel.count,panel.vote);
     }
-    // Both branches use one angular reference, even if the whole first
+    // All branches use one angular reference, even if the whole first
     // branch can see a satellite and the second is in shadow.
     template<class Horizon> unsigned contrast(const Horizon* h,unsigned count,float* votes)const{
         using namespace ridebook::sky;
-        if(count>2*ridebook::RailView::Sites)return 0;
+        constexpr unsigned MaxSites=6*ridebook::RailView::Sites;
+        if(count>MaxSites)return 0;
         unsigned signals=0;
         for(unsigned i=0;i<n && count;++i){
             auto& d=directions[i];if(!d.useful(missingPower))continue;
             Bearing b{float(d.az),float(d.el),float(d.guard)};
-            float visible[2*ridebook::RailView::Sites]{},sum=0;
+            float visible[MaxSites]{},sum=0;
             unsigned known=0;int width=b.radius(),k=lroundf(b.az/5);
             // Average a smooth angular margin over the bearing cone.
             // Forecast age increases both its width and vertical error.

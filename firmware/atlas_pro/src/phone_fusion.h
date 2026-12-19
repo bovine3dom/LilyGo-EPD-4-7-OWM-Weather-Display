@@ -5,7 +5,7 @@
 
 namespace badge::phone {
 // Each observation is a likelihood over the existing journey, including
-// station atoms, both departure phases and the two resident route choices.
+// station atoms, both departure phases and the resident route choices.
 // No alternative phone position, clock anchor or simulated receiver fix.
 class PhoneFusion {
     using Path=card::CardPassage;
@@ -13,7 +13,7 @@ class PhoneFusion {
     template<class Likelihood>
     static bool condition(Path& path,card::RouteAudit::Source source,card::RouteAudit::Stamp stamp,Likelihood likelihood){
         auto at=stamp.tick;
-        float gain[2]={};bool applied=false;
+        float gain[Path::Limit]={};bool applied=false;
         for(unsigned k=0;k<path.branches();++k){
             auto& b=path.branch(k);
             auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
@@ -58,7 +58,7 @@ class PhoneFusion {
             gain[k]=factor.apply(b.trip,a.fix.utc,tick);
             applied=true;
         }
-        if(applied)path.signalGain(gain[0],gain[1],source,stamp);
+        if(applied)path.signalGain(gain,source,stamp);
         return applied;
     }
     static ridebook::pixel::XYZ site(field::V p,float h){

@@ -200,7 +200,7 @@ struct Replay {
     }
 };
 static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr,
-               const char* traceFile=nullptr){
+               const char* traceFile=nullptr,bool wide=false){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -233,8 +233,8 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
         auto& log=output.log;log.boot=rows.front().boot;log.buffer=output.buffer;
         log.clock=[](){return AuditOutput::now;};
         for(bool audit:{false,true}){
-            const char* name=audit?"neutral":"all";
-            assist_timing::DiscoveryTrial trial{name,{0,0},1,ridebook::departureTrial()};
+            const char* name=audit?(wide?"adaptive":"neutral"):"all";
+            assist_timing::DiscoveryTrial trial{name,{0,0},1,ridebook::departureTrial(),audit && wide?CardPassage::Limit:2u};
             Replay replay{0};replay.discovery=&trial;
             if(audit)replay.journal=&output;
             replay.run({name,0},rows,refs);

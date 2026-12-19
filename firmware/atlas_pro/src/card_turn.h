@@ -34,7 +34,7 @@ public:
         // GPS observation in the same reply, then rebuild on the new cells.
         bool reordered=path.rewindReception(s.end);
         Result result=NoPath;
-        float gain[2]={1,1};
+        float gain[CardPassage::Limit];std::fill_n(gain,CardPassage::Limit,1.f);
         for(unsigned k=0;k<path.branches();++k){
             auto& b=path.branch(k);
             auto anchor=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,s.end);
@@ -60,7 +60,7 @@ public:
             result=Applied;
         }
         if(result==Applied){
-            path.signalGain(gain[0],gain[1],RouteAudit::Turn,{s.end});
+            path.signalGain(gain,RouteAudit::Turn,{s.end});
             last=s.end;started=true;
         }
         if(reordered)path.replayReception();

@@ -10,7 +10,7 @@ import zlib
 from test_phone_gnss import START, STOP, block, slot
 from decode_flight import ROW, slots
 from phone_forecast import read_fixes
-from score_cloud import compare, coverage, radial_rank, unpack, summarize
+from score_cloud import compare, coverage, radial_rank, unpack, summarize, service_weights
 from score_corridor import gaps
 from import_journey import make_index, summary, REF, HEADER, SOURCES, SPAN
 from export_rides import decode
@@ -35,9 +35,23 @@ class CloudTest(unittest.TestCase):
             cls.data = subprocess.check_output([exe])
             cls.walk = subprocess.check_output([exe, 'connection'])
             cls.mixed = subprocess.check_output([exe, 'automatic', 'unlisted'])
+            cls.wide = subprocess.check_output([exe, 'six', 'clocks', 'area'])
         cls.head, cls.points = slots(cls.data)
         cls.fix = dict(type='fix', bootNs=1234, elapsedNs=1234, utcMs=MS, lat=47.1, lon=9,
                        mock=False, accuracyM=300)
+
+    def test_wide_snapshot(self):
+        head = next(slots(self.wide))
+        points = unpack(self.wide, 0, head)
+        self.assertGreater(len(points), 192)
+        rows = service_weights(head, points)
+        self.assertEqual([r['run'] for r in rows], [71234, 91234, 102, 103, 104, 105])
+        self.assertEqual([i for i, r in enumerate(rows) if r['marker']], [4])
+        for r in rows:
+            self.assertAlmostEqual(r['weight'], .15, places=5)
+        self.assertIsNone(unpack(self.wide[:-ROW.size], 0, head))
+        bad = self.wide[:-ROW.size] + changed(list(slots(self.wide))[-1], flags=1)
+        self.assertIsNone(unpack(bad, 0, head))
 
     def test_history_import_links_the_original_snapshot(self):
         raw = bytearray(64)

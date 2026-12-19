@@ -30,7 +30,7 @@ template<class Flash,class Card> class RideMedia {
 public:
     static constexpr unsigned Slots=FlightRow::BatchRows,FlushRows=192,FlashSpare=24000;
     // The survey reserve stays available even one row before the normal
-    // write threshold, with a full 192-point distribution in flight.
+    // write threshold, with a full 512-point distribution in flight.
     static constexpr unsigned ForecastRoom=Slots-FlushRows-RawFlight::RoundRoom;
     unsigned deferred=0,peak=0,discardedAudit=0;
     static constexpr uint32_t MirroredMs=120000,BufferedMs=60000;

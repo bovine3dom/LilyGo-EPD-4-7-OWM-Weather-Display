@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_schedule.h"
+#include <array>
+#include <cstdlib>
+#include <memory>
 #include "card_chart.h"
 #include "card_network.h"
 #include "card_context.h"
@@ -12,7 +15,7 @@
 #include "../../../tools/ridebook/rail_view.hpp"
 
 namespace badge::card {
-// Conditional odds for the two resident hypotheses. A hypothesis can
+// Log odds of the first window relative to one peer. A peer can
 // change either the service or the alignment of the same dated train.
 struct BranchNoise {
     float stationSeconds=600,passagePower=1;
@@ -75,6 +78,8 @@ class CardPassage {
     // suburban legs. Keep the vertex and alternative-path budgets fixed.
     static constexpr unsigned Legs=ridebook::Timetable::MaxStations-1,Vertices=4097;
 public:
+    static constexpr unsigned Limit=MapAxes::Services;
+    static_assert(Limit==6); // search mask, telemetry and sky scratch
     RouteAudit* audit=nullptr;
     struct Branch {
         sd::RouteProfile profile;
@@ -99,7 +104,6 @@ public:
         }
     };
 private:
-    Branch paths[2];
     // CurveLeg verifies its owner and epoch. Opening a second table
     // must keep the first table, call strings and local vertices alive.
     struct Service {
@@ -108,7 +112,32 @@ private:
         unsigned first=0;
         ridebook::DatedCall calls[Legs+1];
         StopName stops[Legs+1];
-    } services[2];
+    };
+    // Two windows are always available. Grow in single, stable blocks:
+    // legs, calls and platform tables contain pointers into their owner.
+    struct Extra { Branch path;Service table; };
+    struct Release {void operator()(Extra* p)const{p->~Extra();std::free(p);}};
+    using Allocate=void* (*)(size_t);
+    struct Windows {
+        Branch base[2];
+        Service data[2];
+        std::unique_ptr<Extra,Release> extra[Limit-2];
+        Branch& operator[](unsigned k){return k<2?base[k]:extra[k-2]->path;}
+        const Branch& operator[](unsigned k)const{return k<2?base[k]:extra[k-2]->path;}
+        Service& table(unsigned k){return k<2?data[k]:extra[k-2]->table;}
+        const Service& table(unsigned k)const{return k<2?data[k]:extra[k-2]->table;}
+        bool reserve(unsigned k,Allocate allocate){
+            if(k<2 || extra[k-2])return true;
+            auto p=allocate(sizeof(Extra));if(!p)return false;
+            extra[k-2].reset(new(p) Extra);return true;
+        }
+        void release(unsigned keep){
+            for(unsigned k=std::max(keep,2u);k<Limit;++k)extra[k-2].reset();
+        }
+    } paths;
+    Allocate allocate=std::malloc;
+    unsigned budget=2;
+    using Comparisons=std::array<RouteOdds,Limit>;
     ContextCard context;
     sd::RouteProfile::Scratch scratch;
     BranchNoise model;
@@ -116,8 +145,10 @@ private:
     ridebook::AlignmentOdds alignment;
     ridebook::PositionDensity localLaw; // scratch in PSRAM, off the UI task stack
     bool distinct=false,omitted=false;
-    const Service& service(unsigned k)const{return services[distinct?k:0];}
-    RouteOdds odds;
+    const Service& service(unsigned k)const{return paths.table(distinct?k:0);}
+    // Each log ratio refers to the same slot zero. Normalise together
+    // only at a query. A tiny branch can recover from later evidence.
+    Comparisons odds;
     // A cached fix can land between two surveys. Keep only the contiguous
     // suffix of badge counts and sky profiles. Any other observation
     // changes the trip revision and closes the suffix. Each resident
@@ -130,12 +161,12 @@ private:
                 ridebook::ViewHistory views;
                 uint32_t fix=0,at=0;
                 unsigned n=0;
-            } state[2];
-            RouteOdds odds;
+            } state[Limit];
+            Comparisons odds;
         } prior[2];
         ridebook::RadioSample reports[2*Block];
         static constexpr unsigned Views=8;
-        ridebook::RailView::Field panels[Views][2];
+        ridebook::RailView::Field panels[Views][Limit];
         uint32_t request[Views]{};
         uint8_t view[2*Block]; // zero for counts, otherwise panel index + 1
         unsigned n=0,next=0;
@@ -144,7 +175,7 @@ private:
             std::memmove(reports,reports+skip,n*sizeof(*reports));
             std::memmove(view,view+skip,n*sizeof(*view));
         }
-        uint32_t revision[2]{};
+        uint32_t revision[Limit]{};
     } lag;
     unsigned count=0,version=0;
     int64_t last=0;
@@ -154,10 +185,25 @@ private:
     int64_t measured[History]{};
     unsigned cursor=0;
     int64_t zoneCheck=0;
+    float logWeight(unsigned i)const{return i?-odds[i].logRatio():0;}
     unsigned preferred()const{
-        if(count<2)return 0;
-        if(bool(paths[0].anchor.fix.utc)!=bool(paths[1].anchor.fix.utc))return paths[1].anchor.fix.utc!=0;
-        return odds.primary()<.5f;
+        unsigned best=0;
+        for(unsigned i=1;i<count;++i){
+            bool a=paths[best].anchor.fix.utc,b=paths[i].anchor.fix.utc;
+            if(a!=b?b:logWeight(i)>logWeight(best))best=i;
+        }
+        return best;
+    }
+    using Weights=std::array<float,Limit>;
+    Weights weights()const{
+        Weights w{};
+        if(count<=1){w[0]=count;return w;}
+        if(count==2){w[0]=odds[1].primary();w[1]=odds[1].probability(1);return w;}
+        float peak=0,sum=0;
+        for(unsigned i=1;i<count;++i)peak=std::max(peak,logWeight(i));
+        for(unsigned i=0;i<count;++i)sum+=(w[i]=expf(logWeight(i)-peak));
+        for(unsigned i=0;i<count;++i)w[i]/=sum;
+        return w;
     }
     bool covers(const CardTrain& t,unsigned k=0)const{
         auto& s=service(k);auto& call=s.train.match.at;auto& calls=s.calls;auto n=paths[k].tt.stations;
@@ -171,17 +217,18 @@ private:
     ridebook::PositionNoise handset{},onboard=ridebook::PositionNoise::onboard();
     struct Evidence {float nearest=NAN,logMass=NAN,position=NAN;};
     using Log=RouteAudit;
-    float ratio()const{return count==2?odds.logRatio():0;}
+    unsigned peers()const{return std::max(count,2u);}
+    float ratio(unsigned i)const{return count>1?odds[i].logRatio():0;}
     float localRatio()const{return alignment.stamp?alignment.logOdds:NAN;}
     // Priors and changes in natural log odds. Reading this journal must
     // never require a second application of an observation.
-    void report(Log::Source source,Log::Stamp stamp,float before,float first=NAN,float second=NAN,
+    void report(unsigned i,Log::Source source,Log::Stamp stamp,float before,float first=NAN,float second=NAN,
                 uint8_t flags=0,float transition=NAN,float position=NAN,float local=NAN,unsigned samples=0)const{
         if(!audit || !count)return;
         if(!std::isfinite(transition))transition=before;
-        uint8_t state=flags|count|(distinct?Log::Competing:0)|(incomplete()?Log::Partial:0);
-        audit->evidence(source,stamp,state,{version,stamp.tick,stamp.request,before,transition,ratio(),
-                        first,second,position,local,localRatio()},samples);
+        uint8_t state=flags|std::min(count,2u)|(distinct?Log::Competing:0)|(incomplete()?Log::Partial:0);
+        audit->evidence(source,stamp,state,{version,stamp.tick,stamp.request,before,transition,ratio(i),
+                        first,second,position,local,localRatio()},samples,count>2?(count<<4)|i:0);
     }
     // Split a motion cell at the actual bends in the retained railway.
     // The cell is uniform in route distance, including on a curved leg.
@@ -264,7 +311,7 @@ private:
         // A late speed also affects travel to the measurement epoch.
         // Measure the position-only marginal on the unchanged prior.
         float spatial=NAN;
-        if(audit && count==2 && velocity>=0){
+        if(audit && count>=2 && velocity>=0){
             velocity=NAN;
             if(factor.cells(*q.density,b.trip.selected,average))spatial=logf(factor.marginal);
             velocity=fix.kmh/3.6f;
@@ -280,7 +327,7 @@ private:
         // speed for the next re-grid. Keep this epoch out of its own prior.
         auto raw=RailChart::point(fix.lon,fix.lat);
         b.pending.observe(uint32_t(fix.utc),fix.kmh/3.6f,raw.x,raw.y,fix.sigmaM);
-        auto& route=services[distinct?index:0].route;
+        auto& route=paths.table(distinct?index:0).route;
         auto offline=[](uint32_t,uint8_t*){return false;};
         sd::CurvePosition xy{fix.lat*10,fix.lon*10};
         unsigned strip=unsigned(std::clamp(3*fix.sigmaM,45.f,100.f));
@@ -337,14 +384,14 @@ private:
         };
         float spatial=0;
         bool scored=prior.valid() && factor.cells(*prior.density,b.trip.selected,average,
-                              b.fusion.velocities(),fix.kmh/3.6f,audit && count==2?&spatial:nullptr);
+                              b.fusion.velocities(),fix.kmh/3.6f,audit && count>=2?&spatial:nullptr);
         float lost=scored?factor.recovery(nearest):0;
         if(scored){
             // Integrate the same tempered cell likelihoods for route odds.
             // Temper the residual, without changing the prior on reacquisition.
             float fallback=lost*powf(factor.likelihood(nearest*nearest),power-1);
             result.logMass=logf(factor.marginal+fallback);
-            if(audit && count==2)result.position=logf(spatial+fallback);
+            if(audit && count>=2)result.position=logf(spatial+fallback);
             // Keep the distribution on its cells unless a unique measurement
             // resolves finer detail than the grid, or supports a missing path.
             // A station atom, a loop and the two departure phases survive an
@@ -413,16 +460,26 @@ public:
     void branchNoise(BranchNoise tuning){model=tuning;}
     // Bind immutable tables before the first service selection.
     void progressPrior(const ridebook::DarwinPrior* value){runningPrior=value;}
+    void serviceBudget(unsigned limit,Allocate get=std::malloc){
+        budget=std::clamp(limit,2u,Limit);allocate=get;
+    }
+    static constexpr size_t extraBytes(){return sizeof(Extra);}
     void clear(){
         ++version;count=0;last=0;lag.n=0;distinct=omitted=false;alignment={};
         cursor=0;std::fill_n(measured,History,0);
-        for(auto& s:services)s.route.remove();
+        for(auto& s:paths.data)s.route.remove();
+        paths.release(2);
         zoneCheck=0;
     }
     bool competing()const{return distinct;}
     float localProbability()const{return alignment.probability();}
     bool diverted()const{return localProbability()>.5f;}
-    bool incomplete()const{return omitted || (count==2 && bool(paths[0].anchor.fix.utc)!=bool(paths[1].anchor.fix.utc));}
+    bool incomplete()const{
+        if(omitted)return true;
+        for(unsigned i=1;i<count;++i)
+            if(bool(paths[0].anchor.fix.utc)!=bool(paths[i].anchor.fix.utc))return true;
+        return false;
+    }
     const CardTrain& leader()const{return service(preferred()).train;}
     unsigned firstCall()const{return service(preferred()).first;}
     const ridebook::DatedCall& call(unsigned i)const{return service(preferred()).calls[i];}
@@ -473,16 +530,23 @@ public:
     bool ready()const{return count!=0;}
     bool inferred()const{return ready() && paths[preferred()].legs[0].inferred();}
     unsigned branches()const{return count;}
-    float primaryWeight()const{return count==2?odds.primary():count==1?1.f:0.f;}
+    float probability(unsigned i)const{return i<count?weights()[i]:0;}
+    float primaryWeight()const{return probability(0);}
+    float leadingWeight()const{return probability(preferred());}
     Branch& active(){return paths[preferred()];}
     Branch& branch(unsigned i){return paths[i];}
-    void relativeLogGain(float first,float second,bool sky=false,uint32_t at=0,bool repeated=false,uint32_t request=0,unsigned samples=0){
-        float before=ratio();
-        if(count==2 && ((paths[0].anchor.fix.utc && paths[1].anchor.fix.utc) ||
-                        (paths[0].trip.fromCall() && paths[1].trip.fromCall())))
-            odds.updateLogOdds((first-second)*(sky?model.skyPower:model.radioPower));
-        report(sky?(request?Log::PhoneTerrain:Log::Terrain):Log::Satellites,{at,0,request},
-               before,first,second,repeated?Log::Replay:0,NAN,NAN,NAN,samples);
+    void receptionGain(const float* gain,bool sky,uint32_t at,bool repeated,uint32_t request,unsigned samples=0){
+        for(unsigned i=1;i<peers();++i){
+            float before=ratio(i);
+            if(i<count && ((paths[0].anchor.fix.utc && paths[i].anchor.fix.utc) ||
+                          (paths[0].trip.fromCall() && paths[i].trip.fromCall())))
+                odds[i].updateLogOdds((gain[0]-gain[i])*(sky?model.skyPower:model.radioPower));
+            report(i,sky?(request?Log::PhoneTerrain:Log::Terrain):Log::Satellites,{at,0,request},
+                   before,gain[0],gain[i],repeated?Log::Replay:0,NAN,NAN,NAN,samples);
+        }
+    }
+    void relativeLogGain(float first,float second,bool sky=false,uint32_t at=0,bool repeated=false,uint32_t request=0){
+        float gain[Limit]={first,second};receptionGain(gain,sky,at,repeated,request);
     }
     const StopName* stop(int i)const{
         unsigned k=preferred();
@@ -492,11 +556,13 @@ public:
         return ready()?active().query(now).estimate.point:ridebook::Forecast{};
     }
     // Each gain is already integrated over that branch's phases and motion.
-    void signalGain(float first,float second,Log::Source source,Log::Stamp stamp){
-        float before=ratio();
-        float a=first>0?logf(first):NAN,b=second>0?logf(second):NAN;
-        if(count==2 && first>0 && second>0)odds.updateLogOdds(a-b);
-        report(source,stamp,before,a,b);
+    void signalGain(const float* gain,Log::Source source,Log::Stamp stamp){
+        float a=gain[0]>0?logf(gain[0]):NAN;
+        for(unsigned i=1;i<peers();++i){
+            float before=ratio(i),b=gain[i]>0?logf(gain[i]):NAN;
+            if(i<count && gain[0]>0 && gain[i]>0)odds[i].updateLogOdds(a-b);
+            report(i,source,stamp,before,a,b);
+        }
     }
     float height(float chain)const{return height(preferred(),chain);}
     float height(unsigned index,float chain)const{
@@ -513,7 +579,7 @@ private:
     // Return the number of usable axes. Each has a separate timing law.
     unsigned load(RideFiles files,RideLookup& search,const CardTrain& t,unsigned slot,
                   bool alternatives,bool trafficTrial){
-        auto& s=services[slot];s.first=t.match.at.seq;
+        auto& s=paths.table(slot);s.first=t.match.at.seq;
         unsigned used=0,branches=1,length=0;
         bool fallback=false,readError=false,limited=false;
         Log::Window reason=Log::Complete;
@@ -573,7 +639,7 @@ private:
                     if(!route.alternative(get,leg,b.legs[j])){reason=Log::Alternative;break;}
                     if(!route.retain(get,b.legs[j],b.points,&limited)){reason=limited?Log::VertexLimit:Log::AltRetain;break;}
                     auto p=route.shorterPrior();auto x=leg.lengthCm(),y=b.legs[j].lengthCm();
-                    odds.start(x==y?.5f:x<y?p:1-p);branches=2;
+                    odds[1].start(x==y?.5f:x<y?p:1-p);branches=2;
                 }else if(alternatives)b.legs[j]=leg; // Shared chords have a single owner.
                 else if(leg.paired())omitted=true;
             }
@@ -615,48 +681,65 @@ public:
         if(!identified)return;
         if(opened || search.begin(files))count=load(files,search,t,0,true,trafficTrial);
         else if(audit)audit->window(t,0,0,t.match.at.seq,0,0,Log::Lookup,false);
-        report(Log::Launch,{},0);
+        report(1,Log::Launch,{},0);
     }
-    // Search scores already contain the bootstrap observations. Use them
-    // once for identity. Replay those fixes only inside each conditional law.
+    // A moving search can have many similarly plausible trains. Decide
+    // the budget from its existing scores before reading more geometry.
     bool prepareCandidates(RideFiles files,RideLookup& search,const TrainPage& page,bool opened,float secondLogGain=0){
         if(page.n<2 || page.skipped || page.status!=sd::Status::Ok)return false;
-        // Compare each row with its own resident window. A change in the
-        // proposal order must preserve radio evidence, measured fixes and odds.
         unsigned second=page.secondWindow();
-        unsigned first=distinct && covers(page.trains[0],1)?1:0;
-        if(distinct && covers(page.trains[0],first) && covers(page.trains[second],first^1)){
-            services[first].train=page.trains[0];
-            services[first^1].train=page.trains[second];
-            omitted=page.total>2;
-            for(auto& branch:paths)for(unsigned j=0;j+1<branch.tt.stations;++j)
-                omitted|=branch.legs[j].paired();
-            return false;
+        unsigned rows[Limit+1]{0,second},wanted=2;
+        if(budget>2 && page.trains[0].moving){
+            uint16_t mask;unsigned n=std::min(budget,page.shadowWidth(&mask));
+            for(unsigned j=second+1;j<page.n && wanted<n;++j)
+                if(mask&(1u<<j))rows[wanted++]=j;
         }
-        clear();omitted=page.total>2;
+        // A refresh can reorder a set without changing its evidence.
+        // Match every dated key before touching a single resident clock.
+        unsigned slots[Limit]{},used=0;
+        if(distinct && wanted==count){
+            for(unsigned j=0;j<wanted;++j)for(unsigned k=0;k<count;++k)
+                if(!(used&(1u<<k)) && covers(page.trains[rows[j]],k)){
+                    slots[j]=k;used|=1u<<k;break;
+                }
+            if(used==(1u<<count)-1){
+                omitted=page.total>count;
+                for(unsigned j=0;j<count;++j){
+                    auto k=slots[j];paths.table(k).train=page.trains[rows[j]];
+                    for(unsigned h=0;h+1<paths[k].tt.stations;++h)omitted|=paths[k].legs[h].paired();
+                }
+                return false;
+            }
+        }
+        clear();omitted=page.total>wanted;
         if(!opened && !search.begin(files)){
             if(audit)audit->window(page.trains[0],0,0,page.trains[0].match.at.seq,0,0,Log::Lookup,false);
             return false;
         }
-        // Keep the original runner-up as fallback if either preferred
-        // service lacks route geometry on this card.
-        unsigned rows[]={0,second,1};
-        for(unsigned j=0;j<(second==1?2u:3u) && count<2;++j){
+        // A failed extra read cannot displace either of the first two
+        // working windows. Try the original runner-up as their fallback.
+        rows[wanted]=1;
+        for(unsigned j=0;j<wanted+(second!=1);++j){
+            if(j==wanted && count>=2)break;
             const auto& t=page.trains[rows[j]];
-            if(count && ridebook::sameRun(t.key(),services[0].train.key())){omitted=true;continue;}
+            bool duplicate=false;
+            for(unsigned k=0;k<count;++k)duplicate|=ridebook::sameRun(t.key(),paths.table(k).train.key());
+            if(duplicate){omitted=true;continue;}
+            if(!paths.reserve(count,allocate)){
+                if(audit)audit->window(t,count,0,t.match.at.seq,0,0,Log::Memory,false);
+                omitted=true;break;
+            }
             if(load(files,search,t,count,false,false))++count;
             else omitted=true;
         }
-        distinct=count==2;
-        if(distinct){
-            odds.launch(services[0].train,services[1].train,model,0);
-            // The correction belongs only to the initial moving-search pair.
-            // A fallback window and a later sensor update have separate laws.
-            if(secondLogGain && ridebook::sameRun(services[0].train.key(),page.trains[0].key()) &&
-               ridebook::sameRun(services[1].train.key(),page.trains[second].key()))
-                odds.updateLogOdds(-secondLogGain);
+        paths.release(count);distinct=count>=2;
+        for(unsigned i=1;i<count;++i){
+            auto& first=paths.table(0).train;auto& next=paths.table(i).train;
+            odds[i].launch(first,next,model,0);
+            if(i==1 && secondLogGain && ridebook::sameRun(first.key(),page.trains[0].key()) &&
+               ridebook::sameRun(next.key(),page.trains[second].key()))odds[i].updateLogOdds(-secondLogGain);
         }
-        report(Log::Launch,{},0);
+        for(unsigned i=1;i<peers();++i)report(i,Log::Launch,{},0);
         return distinct;
     }
     // A station observation sets the service clock, never a receiver fix.
@@ -676,13 +759,17 @@ public:
         if(!count || !(power>0))return false;
         for(unsigned k=0;k<count;++k)
             if(!paths[k].anchor.fix.utc && !paths[k].trip.fromCall())return false;
-        auto before=ratio();
         auto a=delayed(0,fix,power);
-        auto b=count==2?delayed(1,fix,power):Evidence{};
-        if(std::isfinite(a.logMass) && std::isfinite(b.logMass))
-            odds.updateLogOdds(model.positionPower*(a.logMass-b.logMass));
-        report(Log::Network,Log::Stamp::fix(fix),before,a.logMass,b.logMass);
-        return std::isfinite(a.logMass) || std::isfinite(b.logMass);
+        bool applied=std::isfinite(a.logMass);
+        for(unsigned i=1;i<peers();++i){
+            float before=ratio(i);
+            auto b=i<count?delayed(i,fix,power):Evidence{};
+            if(std::isfinite(a.logMass) && std::isfinite(b.logMass))
+                odds[i].updateLogOdds(model.positionPower*(a.logMass-b.logMass));
+            report(i,Log::Network,Log::Stamp::fix(fix),before,a.logMass,b.logMass);
+            applied|=std::isfinite(b.logMass);
+        }
+        return applied;
     }
     void observe(const sd::ReceiverEpoch& fix,bool bootstrap=false){
         if(!count || fix.utc<=0 || fix.utc>UINT32_MAX || fix.fraction>=1000 ||
@@ -711,38 +798,39 @@ public:
             if(!paths[k].tt.covers(uint32_t(fix.utc)))return Evidence{};
             return late?delayed(k,fix,power):update(k,fix,power);
         };
-        auto d=apply(0),e=count==2?apply(1):Evidence{};
-        float lateral=count==2?fminf(d.nearest,e.nearest):d.nearest;
-        float before=ratio(),transition=before,position=NAN,local=localRatio();
-        uint8_t flags=(bootstrap?Log::Bootstrap:0)|(late?Log::Late:0);
-        // The search has already used the bootstrap measurements for
-        // service identity. They still condition alignment and motion.
-        if(count==2 && !(bootstrap && distinct)){
-            if(!distinct && std::isfinite(d.nearest) && std::isfinite(e.nearest))odds.segment(elapsed,model);
-            transition=ratio();
-            // Either compare the two integrated observations or, on a cold
-            // start, the two route projections. Never multiply both scores.
-            if(std::isfinite(d.logMass) && std::isfinite(e.logMass)){
-                odds.updateLogOdds(model.positionPower*(d.logMass-e.logMass));
-                position=model.positionPower*(d.position-e.position);
-            }else{
-                odds.observe(fix.utc,d.nearest,e.nearest,fix.sigmaM,model);
-                flags|=Log::Cold;position=ratio()-transition;
-            }
+        Evidence obs[Limit];
+        float lateral=NAN,local=localRatio();
+        for(unsigned i=0;i<count;++i){
+            obs[i]=apply(i);lateral=fminf(lateral,obs[i].nearest);
         }
-        // A pin fixes the service, not which rails it takes. Compare
-        // geometry at measurement time, not distance from the old marker.
-        // Leave the two dated clocks intact for a subsequent rejoin.
         if(!late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
-        report(fix.phone?Log::PhoneFix:Log::BadgeFix,Log::Stamp::fix(fix),before,d.logMass,e.logMass,
-               flags,transition,position,local);
+        // All comparisons use the same measured epoch and the same prior
+        // on slot zero. The search already used bootstrap fixes for identity.
+        for(unsigned i=1;i<peers();++i){
+            auto& d=obs[0];auto& e=obs[i];auto& pair=odds[i];
+            float before=ratio(i),transition=before,position=NAN;
+            uint8_t flags=(bootstrap?Log::Bootstrap:0)|(late?Log::Late:0);
+            if(i<count && !(bootstrap && distinct)){
+                if(!distinct && std::isfinite(d.nearest) && std::isfinite(e.nearest))pair.segment(elapsed,model);
+                transition=ratio(i);
+                if(std::isfinite(d.logMass) && std::isfinite(e.logMass)){
+                    pair.updateLogOdds(model.positionPower*(d.logMass-e.logMass));
+                    position=model.positionPower*(d.position-e.position);
+                }else{
+                    pair.observe(fix.utc,d.nearest,e.nearest,fix.sigmaM,model);
+                    flags|=Log::Cold;position=ratio(i)-transition;
+                }
+            }
+            report(i,fix.phone?Log::PhoneFix:Log::BadgeFix,Log::Stamp::fix(fix),before,d.logMass,e.logMass,
+                   flags,transition,position,local);
+        }
         if(lag.n)replayReception();
     }
     // Integrate mapped surface over the prior, including waits and both
     // alignments. Unknown cover and off-route mass give no training time.
     float openTrack(uint32_t at,const ridebook::RadioNoise& model){
-        float open=0;
+        float open=0;auto weight=weights();
         for(unsigned k=0;k<count;++k){
             auto& b=paths[k];auto& map=b.profile.portals();
             if(!map.count(0))continue;
@@ -764,7 +852,7 @@ public:
                 }
                 surface+=p.mass/d.total*mass;
             }
-            open+=(count==2?odds.probability(k):1.f)*(1-d.omittedMass)*surface;
+            open+=weight[k]*(1-d.omittedMass)*surface;
         }
         return std::clamp(open*alignment.probability(false),0.f,1.f);
     }
@@ -772,7 +860,7 @@ private:
     // The same samples update phase, position and the odds between
     // physical routes. Only add the change in marginal likelihood.
     unsigned applyReception(ridebook::RadioSeries rf,uint32_t now,bool repeated=false){
-        float gain[2]={};unsigned added=0;
+        float gain[Limit]={};unsigned added=0;
         for(unsigned i=0;i<count;++i){
             auto& b=paths[i];auto& joint=b.trip.joint;
             if((!b.anchor.fix.utc && !b.trip.fromCall()) || !b.profile.portals().count(0))continue;
@@ -782,8 +870,8 @@ private:
                 b.tt,b.trip,b.anchor,now,rf,b.profile.portals(),b.fusion.tuning()));
             if(auto p=joint.find(b.trip.selected))gain[i]=p->logGain()-old;
         }
-        if(added || gain[0]!=gain[1])
-            relativeLogGain(gain[0],gain[1],false,rf.n?rf.event(rf.n-1).at:now,repeated,0,added);
+        if(added || std::any_of(gain,gain+count,[&](float x){return x!=gain[0];}))
+            receptionGain(gain,false,rf.n?rf.event(rf.n-1).at:now,repeated,0,added);
         return added;
     }
     bool currentReception()const{
@@ -803,7 +891,7 @@ private:
     }
     void repeatView(unsigned index){
         auto at=lag.reports[index].at;
-        float gain[2]={};
+        float gain[Limit]={};
         for(unsigned i=0;i<count;++i){
             auto& field=lag.panels[lag.view[index]-1][i];
             if(!field.n)continue;
@@ -826,7 +914,7 @@ private:
             history.at=at;history.chain=d.median();++history.panels;
             if(changed)++j.runs[0].views;
         }
-        relativeLogGain(gain[0],gain[1],true,at,true,lag.request[lag.view[index]-1]);
+        receptionGain(gain,true,at,true,lag.request[lag.view[index]-1]);
     }
     void repeat(unsigned first,unsigned n){
         unsigned end=first+n;
@@ -851,8 +939,8 @@ private:
             auto& s=snapshot.state[i];auto& a=paths[i].anchor;
             if(s.n>1 || (s.n && int32_t(s.at-at)>0) || (a.fix.utc && int32_t(a.at-at)>0))return false;
         }
-        float before=ratio();odds=snapshot.odds;
-        report(Log::Rollback,{at},before);
+        auto previous=odds;odds=snapshot.odds;
+        for(unsigned i=1;i<peers();++i)report(i,Log::Rollback,{at},count>1?previous[i].logRatio():0);
         for(unsigned i=0;i<count;++i){
             auto& s=snapshot.state[i];auto& trip=paths[i].trip;auto& j=trip.joint;
             j.n=s.n;j.views=s.views;j.fix=s.fix;j.at=s.at;
@@ -886,7 +974,7 @@ public:
     bool conditionViews(const ridebook::RailRadio& rf,uint32_t at,uint32_t now,
                         ridebook::RailView* views,const bool* use,uint32_t request=0){
         beginReception();
-        bool changed=false,applied[2]={};float gain[2]={};
+        bool changed=false,applied[Limit]={};float gain[Limit]={};
         for(unsigned i=0;i<count;++i)if(use[i]){
             auto& b=paths[i];auto& joint=b.trip.joint;
             auto p=joint.find(b.trip.selected);
@@ -896,7 +984,7 @@ public:
             if(auto q=joint.find(b.trip.selected))gain[i]=q->logGain()-old;
         }
         if(!changed)return false;
-        relativeLogGain(gain[0],gain[1],true,at,false,request);
+        receptionGain(gain,true,at,false,request);
         // Keep the entire old posterior if a late panel or a full site
         // cache closes the sequence that can be replayed exactly in time.
         unsigned slot=lag.next;
@@ -981,51 +1069,63 @@ public:
         e.axes.graph=this;
         e.axes.trace=[](const void* ctx,field::Axis a,float s,float* reached){
             return static_cast<const CardPassage*>(ctx)->trace(a,s,reached);};
-        static_assert(field::BeamSize>=4); // pinned run: two phases on each of two paths
+        if(d.n>2)return false; // one pinned clock, up to two phases
+        e.axes.dated=count;
+        for(unsigned i=0;i<count;++i)e.axes.routes[i].key=paths[i].trip.selected;
         for(unsigned j=0;j<d.n;++j){
             e.axes.origin[j]={int(k),1,0};e.axes.cover[j]=&b.profile.portals();
         }
-        if(count==2){
-            auto other=paths[k^1].query(now);
-            if(other.valid()){
-                auto& alt=*other.density;
-                e.axes.otherTracks=alt.tracks;e.axes.otherStop=alt.measuredStop;e.axes.otherFix=alt.crossFix;
-                // A different service can have entirely different calls.
-                // Compare positions in map space, never by call index.
-                auto& second=other.estimate.point;
-                auto centre=trace({int(k^1),1,0},second.chain);
-                e.axes.otherCentre=second.chain-field::dot(centre.p-e.pose.p,centre.d);
+        if(count>1){
+            auto w=weights();
+            ridebook::RailQuery other[Limit]{};
+            float represented=0;
+            for(unsigned i=0;i<count;++i){
+                other[i]=i==k?q:paths[i].query(now);
+                if(other[i].valid() && other[i].density->n<=2)represented+=w[i];
+                else d.partial=true;
+            }
+            if(!(represented>0))return false;
+            d.omittedMass=std::max(0.f,1-represented);
+            float main=w[k]/represented;
+            for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=main/d.total;
+            float variance=main*e.train.positionSpread*e.train.positionSpread,nearby=main*e.train.nearby;
+            e.train.trackProbability*=main;e.train.meanSpeed*=main;
+            for(unsigned i=0;i<count;++i){
+                if(i==k || !other[i].valid() || other[i].density->n>2)continue;
+                auto& alt=*other[i].density;
+                auto& route=e.axes.routes[i];
+                route.tracks=alt.tracks;route.stop=alt.measuredStop;route.fix=alt.crossFix;
+                auto& second=other[i].estimate.point;
+                auto centre=trace({int(i),1,0},second.chain);
+                route.centre=second.chain-field::dot(centre.p-e.pose.p,centre.d);
                 if(!distinct){
-                    auto a=b.tt.anchors,c=paths[k^1].tt.anchors;
+                    auto a=b.tt.anchors,c=paths[i].tt.anchors;
                     unsigned leg=0;
                     while(leg+2<b.tt.stations && e.loc.s>=a[leg+1].chain)++leg;
                     float length=a[leg+1].chain-a[leg].chain;
                     float fraction=length>0?(e.loc.s-a[leg].chain)/length:0;
-                    e.axes.otherCentre=c[leg].chain+fraction*(c[leg+1].chain-c[leg].chain);
+                    route.centre=c[leg].chain+fraction*(c[leg+1].chain-c[leg].chain);
                 }
-                float w=odds.probability(k),secondWeight=odds.probability(k^1);
-                for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=w/d.total;
-                float variance=w*e.train.positionSpread*e.train.positionSpread,nearby=w*e.train.nearby;
+                float mass=w[i]/represented;
                 for(unsigned j=0;j<alt.n;++j){
-                    e.axes.origin[d.n]={int(k^1),1,0};
-                    e.axes.cover[d.n]=&paths[k^1].profile.portals();
-                    auto& p=d.paths[d.n++];p=alt.paths[j];p.mass*=secondWeight/alt.total;
+                    e.axes.origin[d.n]={int(i),1,0};
+                    e.axes.cover[d.n]=&paths[i].profile.portals();
+                    auto& p=d.paths[d.n++];p=alt.paths[j];p.mass*=mass/alt.total;
                     e.addMoments(d,d.n-1,variance,nearby);
                 }
-                d.total=1;d.partial|=alt.partial;
-                e.train.trackProbability*=w;
-                e.train.positionSpread=sqrtf(variance);e.train.nearby=nearby;
-                e.train.meanSpeed=w*e.train.meanSpeed+secondWeight*other.estimate.meanSpeed;
-                e.speedKnown=e.train.speedKnown=e.speedKnown && other.estimate.speedKnown &&
-                    fabsf(e.pose.v-other.estimate.point.speed)<=std::max(6.f,.30f*e.pose.v);
-            }else d.partial=true;
+                d.partial|=alt.partial;
+                e.train.meanSpeed+=mass*other[i].estimate.meanSpeed;
+                e.speedKnown=e.train.speedKnown=e.speedKnown && other[i].estimate.speedKnown &&
+                    fabsf(e.pose.v-second.speed)<=std::max(6.f,.30f*e.pose.v);
+            }
+            d.total=1;e.train.positionSpread=sqrtf(variance);e.train.nearby=nearby;
         }
         // Keep smaller odds in the filter. Bound extra map work to
         // changes above the forecast mass tolerance (one in 10000).
         if(localProbability()>=.0001f){
             MapEstimate local;
             if(network && local.network(localLaw,*network,now*.001f,"local rail",{},field::UnassistedSeconds,
-                                         field::BeamSize-d.n,pinned?goal(q.estimate.point):ridebook::RailGoal{})){
+                                         count>2?field::BeamSize:field::BeamSize-d.n,pinned?goal(q.estimate.point):ridebook::RailGoal{})){
                 e.includeLocal(d,local,alignment.probability(false),localProbability());
                 if(!pinned)for(unsigned i=e.axes.localBegin;i<e.axes.localEnd;++i)d.paths[i].key={};
             }else if(diverted()){

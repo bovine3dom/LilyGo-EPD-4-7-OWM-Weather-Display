@@ -9,8 +9,9 @@ inline ridebook::TrackLaw forecastTracks(const MapEstimate& e,unsigned i,float s
     auto& a=e.axes;
     if(a.local(i))return {{},{}};
     if(!a.trace || !a.other(i))return e.density()->platforms(s);
-    if(a.otherStop.count() && a.otherStop.chain()==s)return {a.otherStop,a.otherFix};
-    return {a.otherTracks.at(s),a.otherFix};
+    auto& route=a.route(i);
+    if(route.stop.count() && route.stop.chain()==s)return {route.stop,route.fix};
+    return {route.tracks.at(s),route.fix};
 }
 // One projection for the live score and the recorded distribution.
 // A host trial can vary the conditional footprint of a platform atom.
@@ -18,7 +19,7 @@ template<bool Packed=false,auto Tracks=forecastTracks,class Project,class Emit>
 bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
     auto& d=*e.density();
     unsigned rails=std::min(d.n,e.axes.area),used=0;
-    if(rails>field::BeamSize || !ridebook::energyPoints(d,project,
+    if(rails>MapAxes::Rails || !ridebook::energyPoints(d,project,
         [&](unsigned i,float s){return Tracks(e,i,s);},
         [&](unsigned i,float x,float y,float w){++used;return emit(i,x,y,w);},32,rails))return false;
     if(rails==d.n)return true;
@@ -29,12 +30,12 @@ bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
     };
     if(used+144<=192)return connectionCloud<12,Packed>(a.sigma,point);
     if(used+36<=192)return connectionCloud<6,Packed>(a.sigma,point);
-    return used+16<=192 && connectionCloud<4,Packed>(a.sigma,point);
+    return used+16<=512 && connectionCloud<4,Packed>(a.sigma,point);
 }
 // Type 18. Freeze map points before the receiver update. The pointers
 // in MapEstimate can change as soon as the application accepts the fix.
 class FlightEnergy {
-    using Cloud=ridebook::EnergyCloud<192>;
+    using Cloud=ridebook::EnergyCloud<512>;
     Cloud cloud;
     Cloud::Sums sums;
     field::V raw;

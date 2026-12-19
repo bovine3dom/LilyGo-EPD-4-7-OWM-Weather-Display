@@ -10,25 +10,39 @@ namespace card {class Network;}
 // Graph hypotheses have distinct distance axes. Keep their projectors with
 // the probabilities, rather than borrowing the active timetable's polyline.
 struct MapAxes {
-    field::Axis origin[field::BeamSize]{};
+    // Each dated service can have two departure phases. Local railway
+    // alternatives and the unassigned position keep their own slots.
+    static constexpr unsigned Services=6,Rails=2*Services+field::BeamSize,Slots=Rails+1;
+    field::Axis origin[Rails]{};
     const void* graph=nullptr;
     field::Pose (*trace)(const void*,field::Axis,float,float*)=nullptr;
     field::Pose (*sweep)(const void*,field::Axis,float,field::TraceSpan&)=nullptr;
     // Each route has its own tunnel boundaries. A local graph can
     // supply a pose without a corresponding dated railway.
-    const ridebook::RailPortals* cover[field::BeamSize]{};
-    // The primary track table belongs to PositionDensity. A second
-    // alignment has different station chainages and lateral residuals.
-    ridebook::TrackTable otherTracks;
-    ridebook::PlatformTracks otherStop;
-    ridebook::CrossFix otherFix;
+    const ridebook::RailPortals* cover[Rails]{};
+    // The density owns the primary track table. Each additional clock
+    // has different platform atoms, chainage and cross-track evidence.
+    struct Route {
+        ridebook::TrackTable tracks;
+        ridebook::PlatformTracks stop;
+        ridebook::CrossFix fix;
+        float centre=NAN;
+        ridebook::RunKey key{};
+    } routes[Services];
+    unsigned dated=0;
+    const Route& route(unsigned i)const{
+        unsigned id=origin[i].id;
+        return routes[id<dated?id:0];
+    }
+    float centre(unsigned i,float fallback)const{
+        if(!dated || plane(i) || local(i))return fallback;
+        float v=route(i).centre;return std::isfinite(v)?v:fallback;
+    }
     float graphCentre=NAN;
-    float otherCentre=NAN; // same fraction of the current leg on the second route
     int line=0;
     field::V station{};
     // The final path can be the east/west marginal of an isotropic
     // unassigned position. It has no rail origin, platform or service.
-    static constexpr unsigned Slots=field::BeamSize+1;
     unsigned area=Slots;
     bool onFoot=false; // the marker belongs to this conditional
     bool plane(unsigned i)const{return i==area;}
@@ -250,7 +264,7 @@ public:
     // As with alternative railways, use the winning conditional median.
     void includeArea(ridebook::PositionDensity& d,field::V centre,float spread,float area,float rail){
         static_assert(ridebook::PositionDensity::Limit>=MapAxes::Slots);
-        if(!visible() || !(spread>0 && area>0 && rail>0) || d.n>field::BeamSize)return;
+        if(!visible() || !(spread>0 && area>0 && rail>0) || d.n>MapAxes::Rails)return;
         for(unsigned j=0;j<d.n;++j)d.paths[j].mass*=rail/d.total;
         d.total=rail+area;
         d.omittedMass*=rail;

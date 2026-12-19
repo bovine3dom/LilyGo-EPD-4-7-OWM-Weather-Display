@@ -2,10 +2,10 @@
 #pragma once
 #include "flight_energy.h"
 namespace badge {
-// A snapshot is an estimator output. Keep the two full service keys, the
+// A snapshot is an estimator output. Keep every dated service key, the
 // displayed point and the weighted map positions from this exact query.
 struct FlightForecast {
-    static constexpr unsigned Capacity=192,PerRow=4,Rows=1+Capacity/PerRow;
+    static constexpr unsigned Capacity=512,PerRow=4,Rows=2+Capacity/PerRow;
     static_assert(offsetof(FlightRow,tod)==16 && offsetof(FlightRow,line)==64 && sizeof(float)==4);
     uint32_t last=0;
     unsigned saved=0,empty=0,partial=0,invalid=0,busy=0,pressure=0,unavailable=0;
@@ -18,7 +18,7 @@ struct FlightForecast {
         h.line=passage.branches();
         auto a=passage.branch(0).trip.selected;
         h.station=a.run;h.date=a.date;
-        if(h.line==2){
+        if(h.line>=2){
             auto b=passage.branch(1).trip.selected;
             h.chain=b.run;h.prior=b.date;
         }
@@ -72,6 +72,17 @@ struct FlightForecast {
             h.flags|=128;return 1;
         }
         h.run=n;h.groups=(n+PerRow-1)/PerRow;
+        if(h.line>2){
+            if(h.line>int(MapAxes::Services) || e.axes.dated!=unsigned(h.line)){h.run=h.groups=0;h.flags|=128;return 1;}
+            // Append one checked row of extra keys, in branch order.
+            auto& r=out[1+h.groups];r=FlightRow{};r.kind=FlightRow::Points;r.flags=2;
+            r.boot=h.boot;r.ms=h.ms;r.utc=h.utc;r.view=h.view;r.sigma=h.groups++;r.listed=h.line-2;
+            for(unsigned k=0;k<r.listed;++k){
+                auto key=e.axes.routes[k+2].key;
+                uint32_t pair[2]={uint32_t(key.run),key.date};
+                std::memcpy(reinterpret_cast<uint8_t*>(&r)+16+8*k,pair,8);
+            }
+        }
         for(unsigned i=1;i<=h.groups;++i)out[i].groups=h.groups;
         return 1+h.groups;
     }

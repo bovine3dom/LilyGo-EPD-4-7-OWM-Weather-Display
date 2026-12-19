@@ -50,7 +50,7 @@ struct PositionEvidence {
                 // The rail origin can be hundreds of kilometres away.
                 // Keep the passage's local coordinate for a dated branch.
                 if(p.ok && !axes->localEnd && !axes->plane(j)){
-                    axis[k]={k && std::isfinite(axes->otherCentre)?axes->otherCentre:centre,dir};
+                    axis[k]={axes->centre(j,centre),dir};
                     continue;
                 }
                 float at=k==0?centre:d.paths[j].chain;
@@ -64,7 +64,7 @@ struct PositionEvidence {
             centre=axes && axes->trace?marker:d.median();
             axis[0]={centre,dir};
             for(unsigned k=1;k<profiles.count;++k)
-                axis[k]={std::isfinite(axes->otherCentre)?axes->otherCentre:centre,dir};
+                axis[k]={axes->centre(profiles.first[k],centre),dir};
         }
     }
     float span()const{
