@@ -2800,6 +2800,11 @@ int main(int argc,char** argv){
     assert(argc>=4 && argc<=8);root=argv[1];output=argv[2];assert(book.beginUI());
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
+    using assist_timing::Campaign;
+    if(argc==6 && !strcmp(argv[5],"--field-bank"))return assist_timing::run(Campaign::Bank);
+    if(argc>=7 && !strcmp(argv[5],"--field-replay"))
+        return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,false,Campaign::FieldReplay,
+                                    argc==8?argv[7]:nullptr);
     if(argc==8){
         if(!strcmp(argv[5],"--wide-trace"))return recorded_replay::run(argv[7],false,false,false,nullptr,argv[6],true);
         if(!strcmp(argv[5],"--route-trace"))return recorded_replay::run(argv[7],false,false,false,nullptr,argv[6]);
@@ -2816,7 +2821,6 @@ int main(int argc,char** argv){
     if(argc==7 && !strcmp(argv[5],"--discovery"))return recorded_replay::run(argv[6],false,false,true);
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
-    using assist_timing::Campaign;
     if(argc>=6 && (!strcmp(argv[5],"--shared-pace") || !strcmp(argv[5],"--disruption"))){
         auto mode=!strcmp(argv[5],"--shared-pace")?Campaign::Pace:Campaign::Disruption;
         if(argc==6)return assist_timing::run(mode);

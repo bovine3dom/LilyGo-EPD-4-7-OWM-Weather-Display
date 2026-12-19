@@ -4,10 +4,14 @@
 #pragma once
 namespace recorded_replay {
 using history::Input;
-enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64};
+enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
+           Track=512,Motion=1024,Mirror=2048};
+struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
+static constexpr Test options[]={{"no-velocity",Velocity},{"no-queue",Queue},{"graph-only",Track},
+    {"turns",Motion},{"reverse-turns",Motion|Mirror}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
 // This sink reads the same queue as the SD writer. Only input rows
 // from the original ride can reach history::Inputs.
@@ -31,6 +35,7 @@ struct Replay {
     velocity_trial::Pairs pairs[2]{};
     unsigned vectorArm=0;
     unsigned surveys=0;
+    const std::vector<Delivery>* motion=nullptr;
     bool started=false;
     const assist_timing::DiscoveryTrial* discovery=nullptr;
     const ridebook::RouteWeight::Stump* model=nullptr;
@@ -68,7 +73,7 @@ struct Replay {
             f.lat=RailChart::latitude(p);f.lon=RailChart::longitude(p);f.sigma=e.sigma;
         }
         f.hasPrecision=true;f.utc=e.tod;f.unixSeconds=e.utc;
-        f.hasSpeed=e.speed>=0;f.hasCourse=e.course>=0;
+        f.hasSpeed=e.speed>=0 && !(omit&Velocity);f.hasCourse=e.course>=0 && !(omit&Velocity);
         if(f.hasSpeed)f.speed=e.speed*.1f;
         if(f.hasCourse)f.course=e.course;
         auto raw=book.project(f.lon,f.lat);uint32_t at=e.when-e.age;
@@ -163,14 +168,32 @@ struct Replay {
         if(vectorArm)for(bool phone:{false,true})velocity_trial::setCourse(j.passage,phone,vectorArm);
         history::Inputs decoder;FlashSkyline scan;CardSkyline sky;
         auto label=refs.begin();
+        CardTurn filter;unsigned sent=0,turns[6]={};
+        auto graph=[&](MapEstimate& e,ridebook::PositionDensity& law,uint32_t now){
+            if(!(omit&Track) || j.connection.active){assist_timing::snapshot(e,law,now);return;}
+            // Inspect the parallel, undated rail and walking law, while
+            // retaining choice boundaries and every receiver update.
+            if(cardNet){
+                cardNet->departureNoise(discovery->departure);
+                e.network(law,*cardNet,now*.001f,"card-track");
+            }
+            j.connection.position(e,law,now,cardNet?cardNet->modeMass(false):1,cardNet?cardNet->modeMass(true):0);
+        };
         for(unsigned i=0;i<rows.size();++i){
             auto& row=rows[i];
             if(journal){journal->log.drain(*journal);AuditOutput::now=row.ms;}
+            while(motion && sent<motion->size() && (*motion)[sent].row==i){
+                auto d=(*motion)[sent++];
+                if(!j.currentLeg(d.turn.start) || j.connection.active){++turns[5];continue;}
+                if(omit&Mirror)d.turn.rightDeg=-d.turn.rightDeg;
+                auto result=filter.observe(j.passage,d.turn);++turns[result];
+                if(result==CardTurn::Applied)j.refreshWinner();
+            }
             if(label!=refs.end() && label->row==i){
                 assert(row.kind==FlightRow::Forecast);
                 MapEstimate e;ridebook::PositionDensity law;
                 if(discovery)discovery->configureFan();
-                if(!started || int32_t(row.ms-delivered)>=0)assist_timing::snapshot(e,law,row.ms);
+                if(!started || int32_t(row.ms-delivered)>=0)graph(e,law,row.ms);
                 if(discovery && cardNet && e.axes.graph==cardNet.get() && !timedPath()){
                     auto s=cardNet->observedStand();
                     printf("WaitClock %s %u %lld %.2f %.6f\n",test.name,row.ms,(long long)label->label.utc,
@@ -184,7 +207,7 @@ struct Replay {
                        hasFix?(long long)uint32_t(row.ms-last):-1LL);
                 assist_timing::score(e,label->label,-1);++label;
             }
-            if(row.kind==5){j.reset();if(cardNet)cardNet->reset();for(auto& p:pairs)p.reset();continue;}
+            if(row.kind==5){filter={};j.reset();if(cardNet)cardNet->reset();for(auto& p:pairs)p.reset();continue;}
             Input e;if(decoder.read(row,e)){
                 auto before=atlas.readBytes;
                 feed(e,scan,sky);
@@ -192,6 +215,11 @@ struct Replay {
             }
         }
         if(journal)journal->log.drain(*journal);
+        if(motion){
+            assert(sent==motion->size());
+            fprintf(stderr,"%s: turns=%u applied=%u no_path=%u anchor=%u overlap=%u invalid=%u transfer=%u\n",
+                    test.name,sent,turns[0],turns[1],turns[2],turns[3],turns[4],turns[5]);
+        }
         assert(label==refs.end());
         if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",
                                 pairs[0].applied,pairs[0].unavailable,pairs[1].applied,pairs[1].unavailable);
@@ -201,14 +229,17 @@ struct Replay {
 };
 static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr,
                const char* traceFile=nullptr,bool wide=false,
-               assist_timing::Campaign campaign=assist_timing::Campaign::Standard){
+               assist_timing::Campaign campaign=assist_timing::Campaign::Standard,const char* masks=nullptr){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
     while(input.read(reinterpret_cast<char*>(&r),sizeof r)){
         assert(r.tag==0x31474c52 && ridebook::record_crc((uint8_t*)&r,sizeof(r)-4)==r.crc);
         assert(rows.empty() || r.boot==rows[0].boot);
-        if(r.kind==1)present|=r.flags&64?Phone:Local;
+        if(r.kind==1){
+            present|=r.flags&64?Phone:Local;
+            if(r.speed>=0 || r.course>=0)present|=Velocity;
+        }
         if(r.kind==FlightRow::Provider)present|=Provider;
         if(r.kind==FlightRow::Codes && r.flags==1)present|=Range|Rate;
         if(r.kind==2)present|=Count;
@@ -246,6 +277,59 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
         return 0;
     }
     using assist_timing::Campaign;
+    if(campaign==Campaign::FieldReplay){
+        std::vector<Delivery> motion;
+        if(auto file=std::getenv("LILY_FIELD_MOTION")){
+            std::ifstream in(file);assert(in);
+            Delivery d{};auto& m=d.turn;
+            while(in>>d.row){
+                assert(in>>d.at>>m.start>>m.end>>m.rightDeg>>m.tiltDeg>>m.accelRms>>m.gapS);
+                if(m.accelRms<0)m.accelRms=NAN;
+                assert(m.valid() && d.row<rows.size() && int32_t(rows[d.row].ms-d.at)>=0 &&
+                       int32_t(d.at-m.end)>=0 && (motion.empty() || (motion.back().row<=d.row &&
+                       int32_t(d.at-motion.back().at)>=0)));
+                motion.push_back(d);
+            }
+            assert(in.eof() && !motion.empty());
+            present|=Motion|Mirror;
+        }
+        present|=Queue|Track;
+        std::vector<std::string> arms{"all"};
+        auto lookup=[](const std::string& token){
+            for(auto t:cases)if(token==t.name)return t.omit;
+            for(auto t:options)if(token==t.name)return t.omit;
+            return 0u;
+        };
+        if(masks){
+            std::string list=masks;
+            if(list.empty() || list.back()==',')return 2;
+            for(size_t p=0,q;p<list.size();p=q+1){
+                q=list.find(',',p);auto arm=list.substr(p,q-p);
+                if(arm.empty() || arm.back()=='+' || std::find(arms.begin(),arms.end(),arm)!=arms.end())return 2;
+                arms.push_back(arm);if(q==std::string::npos)break;
+            }
+        }else{
+            auto add=[&](Test t){if(t.omit && (t.omit&present)==t.omit)arms.emplace_back(t.name);};
+            for(auto t:cases)add(t);
+            for(auto t:options)add(t);
+        }
+        for(auto& arm:arms){
+            unsigned bits=0;
+            if(arm!="all")for(size_t p=0,q;p<arm.size();p=q+1){
+                q=arm.find('+',p);unsigned b=lookup(arm.substr(p,q-p));
+                if(!b || (bits&b) || (b&present)!=b){
+                    fprintf(stderr,"Unknown, repeated or unavailable input in %s\n",arm.c_str());return 2;
+                }
+                bits|=b;if(q==std::string::npos)break;
+            }
+            auto trial=assist_timing::production(arm.c_str());
+            if(bits&Queue){trial.disruption={};trial.pace={};}
+            Replay replay{bits};replay.discovery=&trial;
+            if(bits&Motion)replay.motion=&motion;
+            replay.run({trial.name,bits},rows,refs);
+        }
+        return 0;
+    }
     if(campaign==Campaign::Disruption || campaign==Campaign::Pace){
         for(auto& trial:campaign==Campaign::Pace?assist_timing::shared:assist_timing::interruptions){
             Replay replay{0};replay.discovery=&trial;

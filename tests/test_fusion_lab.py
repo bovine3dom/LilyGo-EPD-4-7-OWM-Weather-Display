@@ -9,7 +9,8 @@ import unittest
 import zlib
 
 from blackouts import BASE, Case, candidates, checked, compare, fit, losses, measurements, report, trial_results, winner
-from fusion_lab import ROW, checked_requests, paired, rest_scores, targets, vector_counts
+from fusion_lab import ROW, checked_requests, motion_rows, paired, rest_scores, targets, vector_counts
+from service_attribution import choices, outcomes
 
 
 def row(kind, utc, flags=0, ms=0):
@@ -34,6 +35,32 @@ class Recorded(unittest.TestCase):
         self.assertEqual((counts['exposed'], counts['repeat']), (4, 1))
         with self.assertRaises(ValueError):
             list(targets(rows[0]+bytes(80), fixes, [], Counter()))
+
+    def test_conditional_and_empty_forecast(self):
+        diary = list(choices(iter(['P 5000 0 1', '1000 5000 1 11 123'])))
+        rows = ['Roster 0 1000 0 0 0', 'Recorded all 0 1000 -1 missing',
+                'Proposal 0 1 2 67108875 123', 'Pool 0 1 0 1 0',
+                'Roster 0 2000 1 2 2', 'Recorded all 0 2000 500 1 5 .4',
+                'Roster 0 3000 1 2 2', 'Component 0 3000 25 123 .07 87 .8',
+                'Recorded all 0 3000 1500 1 7 .1']
+        out = list(outcomes(rows, diary, [(0, 25, 123)]))
+        self.assertEqual([x[1] for x in out], ['before-search', 'ranked-no-law', 'below-10%'])
+        self.assertEqual(out[-1][3:], ((7., .1), (.07, 87., .8)))
+        with self.assertRaisesRegex(ValueError, 'mass'):
+            list(outcomes(rows[:-1]+['Component 0 3000 15 123 1 87 .8', rows[-1]], diary))
+
+    def test_motion_delivery(self):
+        def event(kind, utc, flags=0):
+            return SimpleNamespace(kind=kind, utc=utc, ms=utc*1000-1000, receiver_tod_ms=0, flags=flags, boot=1)
+        records = [event(24, 2), event(24, 4), event(24, 6), event(4, 7, 32),
+                   event(24, 9), event(13, 10), event(24, 11)]
+        turns = [(2100, 3200, 4100, 60., 2., -1., .04), (6800, 8000, 8800, 9., 7., .5, .04),
+                 (9500, 10500, 10900, -30., 0., -1., .05), (11500, 12500, 12700, 0., 0., -1., .04)]
+        counts = Counter()
+        self.assertEqual(list(motion_rows(records, turns, counts)), [(2, 3100, 1100, 2200, 60., 2., -1., .04)])
+        self.assertEqual(counts, dict(delivered=1, across_boundary=2, after_clock=1, clock_spans=3))
+        with self.assertRaisesRegex(ValueError, 'delivery'):
+            list(motion_rows(records, turns[1:2]+turns[:1], Counter()))
 
     def test_search_clock(self):
         rows = ['Start 0 1 1000', 'Start 0 1 616000', 'Cost 0 1 2 0 1 1']

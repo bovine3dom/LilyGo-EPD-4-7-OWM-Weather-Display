@@ -21,6 +21,59 @@ from utc_windows import instant
 MASKS = ('all', 'no-badge', 'no-phone', 'no-network', 'no-ranges', 'no-rate', 'no-shadows', 'no-counts', 'no-rf')
 
 
+FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-turns')
+
+
+def motion_rows(records, turns, counts):
+    """Use a prior clock sample and wait for delivery. Drop spans across a discontinuity."""
+    turns = iter(turns)
+    pending = next(turns, None)
+    origin = floor = boot = prior = None
+    for i, row in enumerate(records):
+        if not row or (boot is not None and boot != row.boot):
+            raise ValueError('Use one intact badge boot at a time')
+        boot = row.boot
+        if row.kind in (5, 13) or row.kind == 4 and row.flags & (1 | 32 | 64):
+            origin = floor = None
+        # Type 24 is a live sampling clock. A type 1 receiver tick can be
+        # several minutes old, and an SD page can contain delayed rows.
+        if row.kind != 24 or not row.utc or row.receiver_tod_ms >= 1000:
+            continue
+        now = row.utc*1000 + row.receiver_tod_ms
+        if origin is None or abs(now-row.ms-origin) > 1000:
+            counts['clock_spans'] += 1
+            floor = now
+        origin = now-row.ms
+        while pending and pending[2] <= now:
+            start, end, ready, *values = pending
+            if (not start < end <= ready or (prior is not None and ready < prior)
+                    or not all(isfinite(x) for x in values)):
+                raise ValueError('Check motion delivery order and measurements')
+            prior = ready
+            if start < floor or start < origin:
+                counts['across_boundary'] += 1
+            else:
+                counts['delivered'] += 1
+                yield i, ready-origin, start-origin, end-origin, *values
+            pending = next(turns, None)
+    counts['after_clock'] += int(pending is not None) + sum(1 for _ in turns)
+
+
+def motion(args):
+    from assist_timing import MotionInputs, observations
+    sensors = MotionInputs()
+    with args.phone.open('rb') as stream:
+        for _ in observations(stream, sensors):
+            pass
+    counts = Counter()
+    turns = sensors.turns(intervals(args))
+    for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts):
+        print(*sample)
+    print(dict(counts), file=sys.stderr)
+    if not counts['delivered']:
+        raise ValueError('No paired phone turns')
+
+
 def targets(data, fixes, windows, counts):
     """Use only the sampling clock of a stored forecast, even when it had no marker."""
     times = sorted(fixes)
@@ -148,7 +201,7 @@ def paired(lines):
         if not fields or fields[0] != 'Recorded':
             continue
         _, name, leg, utc, age, status, *rest = fields
-        if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'empirical', 'tree', 'adaptive', 'half', 'quarter',
+        if not all(token in FIELD for token in name.split('+')) and name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'empirical', 'tree', 'adaptive', 'half', 'quarter',
                                 'instant', 'persistent', 'clearance', 'window', 'splits', 'stations', 'portals',
                                 'light', 'shared', 'queue', 'late', 'junction', 'delayed',
                                 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
@@ -315,6 +368,11 @@ if __name__ == '__main__':
     p.add_argument('--phone', type=Path, action='append', default=[])
     p.add_argument('--audit', action='store_true')
     p.set_defaults(fn=prepare)
+    p = cmd.add_parser('motion')
+    p.add_argument('ride', type=Path)
+    p.add_argument('phone', type=Path)
+    p.add_argument('--window', nargs=2, action='append', required=True)
+    p.set_defaults(fn=motion)
     p = cmd.add_parser('vectors')
     p.add_argument('ride', nargs='+', type=Path)
     p.add_argument('--window', nargs=2, action='append', required=True)

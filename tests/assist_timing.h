@@ -629,11 +629,13 @@ static constexpr DiscoveryTrial searches[]={
 };
 // Start with an empty badge. Only the time window reaches the trial:
 // even a service name or an adjusted start from Leg::identify leaks the answer.
-static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmup,int offset,DiscoveryTrial test){
+#include "service_trace.h"
+static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmup,int offset,DiscoveryTrial test,
+                      bool diagnose=false,const ridebook::DarwinPrior* progress=nullptr){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;binding::receiverCentre={};
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
-    test.apply(j);
+    test.apply(j);j.passage.progressPrior(progress);
     static FlightRow rows[RouteAudit::Slots];
     RouteAudit audit;
     if(test.serviceDiagnostics){audit.buffer=rows;j.passage.audit=&audit;}
@@ -648,6 +650,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
                     assert(!audit.lost);
                     for(unsigned i=0;i<audit.pending;++i){
                         auto& row=rows[i];
+                        if(diagnose)proposals(leg,row);
                         if(row.kind!=FlightRow::Odds || row.flags!=RouteAudit::PhoneFix ||
                            (row.sigma&RouteAudit::Bootstrap))continue;
                         RouteAudit::Change m;
@@ -674,6 +677,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         test.configureFan();
         MapEstimate e;ridebook::PositionDensity law;
         snapshot(e,law,uint32_t(r.utc));
+        if(diagnose)components(leg,audit.queries,e,r);
         printf("Recorded %s %u %lld %lld",test.name,leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
         score(e,r,-1);
     }
@@ -746,7 +750,10 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     return true;
 }
-enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field };
+enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay };
+static constexpr DiscoveryTrial production(const char* name){
+    auto test=shared[3];test.name=name;return test;
+}
 static int run(Campaign campaign=Campaign::Standard){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
@@ -760,6 +767,8 @@ static int run(Campaign campaign=Campaign::Standard){
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
     Data d;d.read();unsigned total=0;
     bool schedule=campaign==Campaign::Plan || campaign==Campaign::Field;
+    if(campaign==Campaign::Bank && (experiment!='A' || orderTest || !d.turns.empty() || first<0 || first>=600))
+        return 2;
     if(schedule){
         // Course proxy inputs reserve GPS samples for synthesised turns.
         // Mixing those streams into timing trials changes which searches hit.
@@ -780,7 +789,9 @@ static int run(Campaign campaign=Campaign::Standard){
         }
         if(experiment=='A'){
             assert(first>=0 && first<600);
-            if(campaign==Campaign::Disruption || campaign==Campaign::Pace){
+            if(campaign==Campaign::Bank){
+                automatic(i,l.begin,l.until,d,warmup,first,production("all"),true);
+            }else if(campaign==Campaign::Disruption || campaign==Campaign::Pace){
                 for(auto test:campaign==Campaign::Pace?shared:interruptions)
                     automatic(i,l.begin,l.until,d,warmup,first,test);
             }else if(campaign!=Campaign::Standard){
