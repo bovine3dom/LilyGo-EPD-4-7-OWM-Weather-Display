@@ -759,10 +759,19 @@ static int run(Campaign campaign=Campaign::Standard){
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
     Data d;d.read();unsigned total=0;
+    bool schedule=campaign==Campaign::Plan || campaign==Campaign::Field;
+    if(schedule){
+        // Course proxy inputs reserve GPS samples for synthesised turns.
+        // Mixing those streams into timing trials changes which searches hit.
+        if(orderTest || (experiment!='A' && experiment!='P') || !d.turns.empty() || first<0 || first>=600){
+            fprintf(stderr,"Use --automatic or --pinned-offset with the original phone recording.\n");
+            return 2;
+        }
+        printf("BudgetInput %c %d %d %u %zu %zu\n",experiment,warmup,first,count,d.phone.size(),d.targets.size());
+    }
     for(unsigned i=0;i<legs.size();++i){
         auto& l=legs[i];
-        if(campaign==Campaign::Plan || campaign==Campaign::Field){
-            assert(first>=0 && first<600);
+        if(schedule){
             if(experiment!='A'){
                 atlas.beginFrame();bool found=l.identify(d);end();
                 if(!found){printf("Absent %u\n",i);continue;}
