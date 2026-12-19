@@ -173,3 +173,102 @@ The host test with the compressed files passed the full SD replay.
 In the separate Berlin startup test, that reader used 1,267,200 bytes.
 The plain reader used 1,368,064 bytes before and after the change. Its test limit is 1,300,000 bytes.
 These are file reads with the host cache. Physical card latency and energy require a device measurement.
+
+## Choose a service budget
+
+The badge records which services an adaptive budget would request.
+It keeps the two live route windows and their existing weights.
+See [Inspect service decisions](offline-flight.md#inspect-service-decisions) for the field check.
+
+1. Take the first six distinct departures on the published page, or all if fewer are available.
+   Use the same rule as the moving search for two publishers of one departure.
+2. Set `w = exp((best_score − score) / 600)` for each.
+3. Compute the effective count `(sum w)² / sum(w²)`.
+   Round up and keep at least two if available.
+4. Record membership before any extra route reads. Keep the rider's service constraint in force.
+
+Use the same inputs as the wider trial. The [comparison](../tests/route_capacity.py) checks the C++ decision at each eligible start.
+
+```sh
+replay --route-budget 120 < "$WORK/$NAME.input" > "$WORK/$NAME.budget"
+python3 tests/route_capacity.py "$WORK/nice.budget"
+python3 tests/route_capacity.py "$WORK/ic.budget" "$WORK/extra.budget"
+```
+
+The host loads each service in turn. Each service can have two alignments.
+The scorer includes the energy terms between services and the receiver uncertainty.
+The table gives mean energy score and measured coverage at 50/80/90/95% for two, adaptive and up to six services.
+Use the widest forecast to group the same targets for all three tests.
+The complete group means that the widest forecast had complete support.
+The narrower policies can still omit keys. On NS, the adaptive policy trimmed 1,024 of 1,035 paired forecasts.
+On 13 December it trimmed all 391 paired forecasts, including four with badge references.
+
+| Recording | Scope | Pairs | Energy (m) | Coverage (%) |
+|---|---|---:|---|---|
+| NS, phone | complete | 165 | 1849 → 1851 → 1793 | 30/63/92/97 → 31/64/92/97 → 33/68/92/97 |
+| NS, phone | partial | 870 | 2315 → 2245 → 2222 | 34/58/68/74 → 35/59/71/76 → 36/61/72/76 |
+| 13 Dec, phone | complete | 5 | 153 → 153 → 153 | 0/60/80/80 → 0/60/80/80 → 0/60/80/80 |
+| 13 Dec, phone | partial | 382 | 1139 → 1125 → 1182 | 54/77/82/88 → 54/77/83/90 → 56/79/85/91 |
+| 13 Dec, badge | partial | 4 | 1641 → 1524 → 2114 | 25/50/75/75 → 25/50/75/75 → 50/75/75/75 |
+
+The test counted starts without a course separately: 146 on NS and 100 on 13 December.
+NS had 819 targets with fewer than three services. All other NS targets had forecasts.
+On 13 December, five phone projections were missing with two services. Seven were missing with each wider policy.
+The paired table excludes those seven. A live expansion should preserve the last valid distribution if a later load fails.
+
+### Age of the last fix
+
+Each row compares two services with the adaptive budget. The age includes the time since measurement at the start of the test.
+
+| Recording | Scope | Age (s) | Pairs | Energy (m) | Coverage (%) |
+|---|---|---:|---:|---|---|
+| NS, phone | complete | 10–59 | 30 | 91 → 91 | 50/67/93/97 → 50/67/93/97 |
+| NS, phone | complete | 60–299 | 58 | 309 → 310 | 36/79/97/98 → 36/79/97/98 |
+| NS, phone | complete | 300–599 | 27 | 1148 → 1141 | 30/67/93/100 → 30/67/93/100 |
+| NS, phone | complete | 600+ | 50 | 5069 → 5076 | 10/40/86/94 → 14/42/86/94 |
+| NS, phone | partial | 10–59 | 160 | 130 → 126 | 44/69/76/79 → 44/69/79/80 |
+| NS, phone | partial | 60–299 | 307 | 500 → 477 | 34/59/71/80 → 35/61/74/81 |
+| NS, phone | partial | 300–599 | 145 | 1892 → 1782 | 33/51/63/69 → 34/53/67/72 |
+| NS, phone | partial | 600+ | 258 | 6069 → 5924 | 30/53/64/67 → 31/55/64/69 |
+| 13 Dec, phone | complete | 10–59 | 1 | 100 → 100 | 0/0/0/0 → 0/0/0/0 |
+| 13 Dec, phone | complete | 60–299 | 2 | 133 → 133 | 0/50/100/100 → 0/50/100/100 |
+| 13 Dec, phone | complete | 300–599 | 1 | 325 → 325 | 0/100/100/100 → 0/100/100/100 |
+| 13 Dec, phone | complete | 600+ | 1 | 74 → 74 | 0/100/100/100 → 0/100/100/100 |
+| 13 Dec, phone | partial | 10–59 | 65 | 101 → 98 | 71/83/86/92 → 71/83/86/94 |
+| 13 Dec, phone | partial | 60–299 | 139 | 301 → 300 | 56/86/88/93 → 56/86/88/94 |
+| 13 Dec, phone | partial | 300–599 | 64 | 733 → 734 | 44/67/80/86 → 45/70/81/89 |
+| 13 Dec, phone | partial | 600+ | 114 | 2981 → 2935 | 47/68/75/82 → 48/68/75/82 |
+| 13 Dec, badge | partial | 60–299 | 2 | 1575 → 1340 | 0/50/50/50 → 0/50/50/50 |
+| 13 Dec, badge | partial | 300–599 | 1 | 983 → 983 | 100/100/100/100 → 100/100/100/100 |
+| 13 Dec, badge | partial | 600+ | 1 | 2432 → 2432 | 0/0/100/100 → 0/0/100/100 |
+
+### Read cost at eligible starts
+
+Each mean includes searches with at least three distinct proposals, including starts without later references.
+Additional bytes measure the extra windows after the first two, with the same host page cache.
+The omitted share is the mean fraction of initial search weight outside the budget among the first six distinct proposals.
+
+| Recording | Starts | Mean adaptive width | Search (B) | First two (B) | Extra adaptive (B) | Extra through six (B) | Omitted share, two → adaptive |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NS | 200 | 2.34 | 96,343 | 14,950 | 9,912 | 34,222 | 6.84% → 2.57% |
+| 13 Dec | 114 | 2.37 | 51,622 | 16,564 | 2,838 | 28,959 | 9.82% → 3.97% |
+
+The adaptive trial saved 71% and 90% of the additional reads respectively.
+The host build uses 172,352 bytes per full route branch. Four extra branches alone would take about 673 KiB on that build.
+The field trial adds a fixed logging queue and records the alternative keys. It reads zero extra curves.
+Keep the next complete journey for validation. Check both the energy score and coverage before changing the live budget.
+
+### Check the selected trains in the recorded NS replay
+
+Four rider choices followed an automatic search in the same leg.
+The Nice sleeper and the Island Line train both led the search. Two cases need different checks:
+
+* At Paris, the last moving search was 21 minutes and 25 seconds before the scheduled departure of Eurostar 9015.
+  It lacked that service. Test the departure search at a station separately from the moving search.
+* At Waterloo, the two publications of SW164500 to Portsmouth Harbour ranked seventh and eighth.
+  The two live windows held other services. The adaptive trial requested five distinct departures.
+  It included the seventh entry. The rider later chose the eighth.
+  The log links both publications and keeps the selected key and its exact service times separate.
+
+These checks use the recorded selections only after the trial. A retained window lets the model test a service.
+The check measures availability. Use the paired forecasts above to measure position accuracy.

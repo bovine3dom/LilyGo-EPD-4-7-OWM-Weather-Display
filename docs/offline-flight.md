@@ -121,6 +121,70 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 28 | Phone measurement and satellite state at transmission. Each satellite uses two rows. |
 | 29 | [Assist decision](assist-value.md#read-the-decisions). The record includes the two request values and cooldowns. |
 | 30 | Phone sky survey. Each row holds up to 13 directions, elevations and signal strengths. |
+| 31 | Service search result, published count, resident keys, and proposed width for the wider search trial. |
+| 32 | Up to three service proposals, entries on the published page, or entries discarded at capacity. |
+| 33 | Route load attempt, retained calls, vertex use and reason for the end of the window. |
+| 34 | Change in conditional route odds. Includes the source, measurement tick and available Assist request ID. |
+
+### Inspect service decisions
+
+Use a private SD recording. Keep the matching timetable edition to resolve service keys.
+The [reader](../tools/ridebook/route_audit.py) accepts one FIELDLOG session directory or a collected file.
+
+```sh
+umask 077
+python3 tools/ridebook/route_audit.py --ride /private/trip.ride --events /private/decisions.jsonl
+```
+
+Check `missing_rows`, `incomplete_lists`, `unfinished_queries` and `broken_odds_chains` first.
+A file can start inside a log. The reader counts this as `starts_mid_log`.
+The USB command `l` gives the corresponding `ROUTELOG` totals, pending rows, peak queue use and losses.
+The SD writer copies records from an 80 KiB PSRAM queue. It reserves space for receiver data and a forecast.
+The internal flash reserve holds observations and recovery records. Types 31–34 use only SD storage.
+A full queue increments `lost`. A failed SD write increments `discarded` by the number of diagnostic rows in that batch.
+Check these counters before a reboot. A final lost batch can leave the file without a sequence gap.
+
+* Use boot and query to group offers, load attempts and the final search record.
+  Each entry gives the timetable, run, service day, call, score and calendar basis.
+  Moving search keeps the best explanation for each dated service. Its scores use −600 times the log likelihood.
+  A station search scores each distinct service in seconds. Its proposals can span several timetable files.
+  The published page can come from one file. A capacity drop can recur if a later curve proposes the key again.
+* Use `branches` on a load attempt. Zero means the load failed. A positive count means the badge retained a window.
+  The reason can show a limit, a file error or a boundary farther along a usable window.
+* Compare the resident keys with the [adaptive trial](route-odds.md#choose-a-service-budget) in `shadow`.
+  This field gives the keys the trial would request before a geometry check.
+  A second publisher can describe the same departure. `shared_with` gives the first publisher's rank, starting at one.
+  `comparison` checks a later rider choice against the last automatic search in that leg.
+  Use the exact key for identity. Check `proxy_shadow` and `proxy_resident` for the other publication.
+  The rider can select a future departure. Treat this comparison as a diagnostic.
+* Use boot and generation to follow the same resident routes through several searches.
+  The device records `ms` at capture. `tick` is the measurement tick when available.
+  `utc_ms` is optional. A request value of zero means the record lacks a link to Assist.
+  `satellites` can combine several samples. Its tick belongs to the last report in the batch.
+* For two routes, read the natural log of the odds of the first route relative to the second.
+  `before + transition = predicted` and `predicted + change = after`.
+  A split GPS update gives position with course, then the extra speed contribution conditional on that observation.
+  `first` and `second` give the available log likelihoods before the final route weight.
+  Local rail alignment has separate before and after fields. For one route, its conditional probability is one.
+  The motion distribution inside each route can still change. Use types 24 and 25 for position calibration.
+* A launch includes the search observations. Bootstrap fixes can update motion on each service.
+  A rollback restores a previous state. Replay rows then apply its corrected history.
+  Follow the signed changes in sequence. Counting each replay as a fresh witness would duplicate evidence.
+
+The live recorder skips demonstration and saved rides. The host can run the same input twice for an instrumentation check.
+Use the [recorded replay inputs](fusion-lab.md) and a new output file:
+
+```sh
+replay --route-trace "$WORK/journal.ride" "$WORK/checked.ride" < "$WORK/refs" > "$WORK/paired"
+python3 tests/fusion_lab.py report "$WORK/paired"
+python3 tools/ridebook/route_audit.py --ride "$WORK/journal.ride"
+```
+
+The Nice–Shanklin check gave identical forecasts at 693 complete and 168 partial targets. All 861 targets had forecasts.
+The host wrote 6,370 diagnostic rows. It counted 12 searches, 13 window loads and 6,070 odds records.
+Each list and each chain of odds passed the checks. The largest burst used 144 rows.
+The eight-hour storage test added 50,400 diagnostic rows to 86,400 receiver rows and 1,920 full forecasts.
+It recorded every row. The simulated SD commit count rose from 905 to 1,082.
 
 ### Replay inputs
 
