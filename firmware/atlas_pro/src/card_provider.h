@@ -18,6 +18,7 @@ public:
         uint32_t token=0;
         float power=0;
         unsigned generation=UINT32_MAX;
+        uint8_t used=0;
         float effectiveSigma()const{return fix.sigmaM/sqrtf(power);}
     };
     ProviderNoise noise;
@@ -52,7 +53,8 @@ public:
         if(!path.ready())return;
         for(unsigned i=0;i<count;++i){
             auto& p=entry(i);
-            if(p.generation!=path.generation() && path.provider(p.fix,p.power))p.generation=path.generation();
+            if(p.generation!=path.generation()){p.generation=path.generation();p.used=0;}
+            if(p.used!=(1u<<path.branches())-1)path.provider(p.fix,p.power,&p.used);
         }
     }
 };

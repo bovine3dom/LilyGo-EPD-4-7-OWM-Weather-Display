@@ -11,10 +11,10 @@ class PhoneFusion {
     using Path=card::CardPassage;
     using Moment=ridebook::CellSpeeds::Moment;
     template<class Likelihood>
-    static bool condition(Path& path,card::RouteAudit::Source source,card::RouteAudit::Stamp stamp,Likelihood likelihood){
+    static bool condition(Path& path,card::RouteAudit::Source source,card::RouteAudit::Stamp stamp,Likelihood likelihood,unsigned first=0){
         auto at=stamp.tick;
         float gain[Path::Limit]={};bool applied=false;
-        for(unsigned k=0;k<path.branches();++k){
+        for(unsigned k=first;k<path.branches();++k){
             auto& b=path.branch(k);
             auto a=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,at);
             if(!a.fix.utc && !b.trip.fromCall())continue;
@@ -68,7 +68,7 @@ public:
     ridebook::pixel::RangePanel panel;
     ridebook::RadioNoise reception{.28f,25,.25f};
     float geoidM=45,heightSigma=25,unknownM=300,unknownSigma=400,missingPower=.08f;
-    bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX,uint32_t request=0,int64_t utcMs=0){
+    bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX,uint32_t request=0,int64_t utcMs=0,unsigned first=0){
         if(panel.n<2)return false;
         float weight=panel.noise.weight(gap,solutionMs);
         if(!(weight>0))return false;
@@ -90,7 +90,7 @@ public:
             float mid=(left+right)*.5f,x=(right-left)*.387298335f;
             float centre=vote(mid);
             return x>0?(8*centre+5*(vote(mid-x)+vote(mid+x)))/18:centre;
-        });
+        },first);
     }
     bool survey(Path& path,const Sky& s,ridebook::RailRadio& rf,float railMass=1,uint32_t request=0){
         // A complete, empty report differs from an absent callback.

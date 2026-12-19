@@ -2132,6 +2132,30 @@ static void sharedDeparture(){
     assert(std::any_of(buffer+start,buffer+audit.pending,[](auto& r){
         return r.kind==FlightRow::Window && r.flags==RouteAudit::Memory && r.sigma==2;
     }));
+    // Retry an optional read after a receiver, a network observation
+    // and a two-satellite epoch. Neither failure nor subsequent growth
+    // may condition either of the original clocks a second time.
+    paths.observe(fix,true);
+    auto sample=journey.providers.add({fix.stamp(),fix.ms,888,fix.lat*100,fix.lon*100,300,true});
+    assert(sample);journey.providers.condition(paths);assert(sample->used==3);
+    ridebook::pixel::RangeObservation pairObs[2];
+    pointSignals(journey.ranges.filter,paths,0,paths.forecast(fix.ms).chain+50,pairObs);
+    assert(journey.ranges.keep(fix.stamp()+500,fix.ms+500,UINT32_MAX,pairObs,2));
+    assert(journey.useRange() && !journey.useRange());
+    paths.relativeLogGain(-.35f,0);
+    auto old=paths.generation(),original=paths.branch(0).trip.revision,second=paths.branch(1).trip.revision;
+    float ratio=paths.probability(0)/paths.probability(1);
+    atlas.beginFrame();assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false));end();
+    assert(paths.generation()==old && paths.branches()==2 && paths.probability(0)/paths.probability(1)==ratio);
+    paths.serviceBudget(CardPassage::Limit);
+    atlas.beginFrame();assert(paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false));end();
+    assert(paths.generation()==old && paths.branches()==n);
+    int64_t previous[2]{};paths.extend(2,fix,previous);
+    journey.providers.condition(paths);
+    assert(sample->used==(1u<<n)-1 && journey.useRange() && !journey.useRange());
+    assert(paths.branch(0).trip.revision==original && paths.branch(1).trip.revision==second);
+    assert(fabsf(paths.probability(0)/paths.probability(1)-ratio)<.00001f);
+    assert(!audit.lost);
     paths.audit=nullptr;paths.serviceBudget(2);journey.reset();
 }
 static void live(const std::string& assets){

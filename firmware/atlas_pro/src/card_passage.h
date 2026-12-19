@@ -762,30 +762,50 @@ public:
         // Match every dated key before touching a single resident clock.
         // A lower read budget leaves the extra clocks and their evidence
         // intact. The next measurement can make any of them likely again.
-        unsigned slots[Limit]{},used=0,matched=0;
-        if(distinct && wanted<=count && (wanted==count || page.trains[0].moving)){
+        unsigned slots[Limit],used=0,matched=0;
+        std::fill_n(slots,Limit,Limit);
+        if(distinct && (wanted==count || page.trains[0].moving)){
             for(unsigned j=0;j<wanted;++j)for(unsigned k=0;k<count;++k)
                 if(!(used&(1u<<k)) && covers(page.trains[rows[j]],k)){
                     slots[j]=k;used|=1u<<k;++matched;break;
                 }
-            if(matched==wanted){
+            if(matched==wanted || matched==count){
                 omitted=page.total>count || wanted<count;
-                for(unsigned j=0;j<wanted;++j)paths.table(slots[j]).train=page.trains[rows[j]];
+                for(unsigned j=0;j<wanted;++j)if(slots[j]<Limit)
+                    paths.table(slots[j]).train=page.trains[rows[j]];
                 for(unsigned k=0;k<count;++k)
                     for(unsigned h=0;h+1<paths[k].tt.stations;++h)omitted|=paths[k].legs[h].paired();
-                return false;
+                if(matched==wanted)return false;
             }
         }
-        clear();omitted=page.total>wanted;
         if(!opened && !search.begin(files)){
             if(audit)audit->window(page.trains[0],0,0,page.trains[0].match.at.seq,0,0,Log::Lookup,false);
-            return false;
+            omitted=true;return false;
         }
+        // A strict expansion keeps the old clocks, including their full
+        // motion grids. Allocate the search's combined old mass among
+        // them in the ratio given by their posterior. Only new services
+        // receive fresh launch odds. An unavailable extra costs no history.
+        unsigned retained=distinct && matched==count?count:0;
+        float offset=0;
+        if(retained){
+            Weights correction{};
+            for(unsigned k=0;k<count;++k){
+                RouteOdds initial;
+                initial.launch(service(0).train,service(k).train,model,0);
+                correction[k]=-initial.logRatio()-logWeight(k);
+            }
+            offset=logMean(correction);
+        }else clear();
+        omitted=page.total>wanted;
+        if(retained)for(unsigned k=0;k<retained;++k)
+            for(unsigned h=0;h+1<paths[k].tt.stations;++h)omitted|=paths[k].legs[h].paired();
         // A failed extra read cannot displace either of the first two
         // working windows. Try the original runner-up as their fallback.
         rows[wanted]=1;
         for(unsigned j=0;j<wanted+(second!=1);++j){
             if(j==wanted && count>=2)break;
+            if(retained && slots[j]<Limit)continue;
             const auto& t=page.trains[rows[j]];
             bool duplicate=false;
             for(unsigned k=0;k<count;++k)duplicate|=ridebook::sameRun(t.key(),paths.table(k).train.key());
@@ -798,13 +818,15 @@ public:
             else omitted=true;
         }
         paths.release(count);distinct=count>=2;
-        for(unsigned i=1;i<count;++i){
+        if(retained && retained==count)return false;
+        lag.n=0; // Checkpoints describe this exact set of motion grids.
+        for(unsigned i=std::max(1u,retained);i<count;++i){
             auto& first=paths.table(0).train;auto& next=paths.table(i).train;
-            odds[i].launch(first,next,model,0);
+            odds[i].launch(first,next,model,0);odds[i].updateLogOdds(offset);
             if(i==1 && secondLogGain && ridebook::sameRun(first.key(),page.trains[0].key()) &&
                ridebook::sameRun(next.key(),page.trains[second].key()))odds[i].updateLogOdds(-secondLogGain);
         }
-        for(unsigned i=1;i<peers();++i)report(i,Log::Launch,{},0);
+        for(unsigned i=1;i<peers();++i)report(i,Log::Launch,{},i<retained?ratio(i):0);
         return distinct;
     }
     // A station observation sets the service clock, never a receiver fix.
@@ -820,15 +842,18 @@ public:
     }
     // A provider location scores existing trajectories. It has no Doppler
     // and cannot set the trip clock, create a station event or move a GPS anchor.
-    bool provider(const sd::ReceiverEpoch& fix,float power){
+    bool provider(const sd::ReceiverEpoch& fix,float power,uint8_t* used=nullptr){
         if(!count || !(power>0))return false;
         Weights raw,logs;raw.fill(NAN);
         bool applied=false;
         for(unsigned i=0;i<count;++i){
-            if(paths[i].anchor.fix.utc || paths[i].trip.fromCall())
+            if((!used || !(*used&(1u<<i))) && (paths[i].anchor.fix.utc || paths[i].trip.fromCall()))
                 raw[i]=delayed(i,fix,power).logMass;
             logs[i]=model.positionPower*raw[i];
-            applied|=std::isfinite(raw[i]);
+            if(std::isfinite(raw[i])){
+                applied=true;
+                if(used)*used|=1u<<i;
+            }
         }
         if(!applied)return false;
         fillMissing(logs);
@@ -839,11 +864,28 @@ public:
         }
         return true;
     }
+    static bool valid(const sd::ReceiverEpoch& fix){
+        return fix.utc>0 && fix.utc<=UINT32_MAX && fix.fraction<1000 &&
+            fix.sigmaM>=0 && std::isfinite(fix.sigmaM) &&
+            fix.lat>=-9000000 && fix.lat<=9000000 && fix.lon>=-18000000 && fix.lon<=18000000;
+    }
+    // Replay the ordered GPS queue only onto newly appended clocks. The
+    // old clocks, alignment odds and receiver deduplication stay intact.
+    void extend(unsigned first,const sd::ReceiverEpoch& fix,int64_t (&previous)[2]){
+        if(!valid(fix))return;
+        auto& stamp=previous[fix.phone];
+        if(stamp>=fix.stamp())return;
+        auto& noise=positionNoise(fix.phone);
+        float power=noise.power(stamp?(fix.stamp()-stamp)*.001f:INFINITY)*(fix.phone?noise.phonePower:1.f);
+        stamp=fix.stamp();
+        for(unsigned i=1;i<count;++i){
+            Evidence e;
+            if(i>=first && paths[i].tt.covers(uint32_t(fix.utc)))e=update(i,fix,power);
+            report(i,fix.phone?Log::PhoneFix:Log::BadgeFix,Log::Stamp::fix(fix),ratio(i),NAN,e.logMass,Log::Bootstrap);
+        }
+    }
     void observe(const sd::ReceiverEpoch& fix,bool bootstrap=false){
-        if(!count || fix.utc<=0 || fix.utc>UINT32_MAX || fix.fraction>=1000 ||
-           !(fix.sigmaM>=0 && std::isfinite(fix.sigmaM)) ||
-           fix.lat< -9000000 || fix.lat>9000000 ||
-           fix.lon< -18000000 || fix.lon>18000000)return;
+        if(!count || !valid(fix))return;
         // Condition once per receiver and UTC millisecond, including on
         // shortlist replay. Only samples from the same receiver share noise.
         int64_t key=fix.phone?-fix.stamp():fix.stamp();

@@ -15,10 +15,12 @@ class RangeBank {
         int64_t stamp;
         uint32_t at,nearest,request;
         unsigned start,n;
+        float gap=0;
+        unsigned through=0;
     } history[Slots];
     Observation channels[Channels];
     unsigned head=0,count=0,tail=0,used=0,next=0;
-    unsigned generation=UINT32_MAX,blocked=0;
+    unsigned generation=UINT32_MAX,blocked=0,width=0;
     // A timetable reload invalidates rail geometry only. Keep the
     // independent plane cursor so that an epoch conditions each branch
     // once, including pairs received before the first matching service.
@@ -69,7 +71,13 @@ public:
         if(!count)return false;
         if(generation!=path.generation()){
             next=0;generation=path.generation();applied={};blocked=0;
+            for(unsigned i=0;i<count;++i)entry(i).through=0;
+        }else if(width<path.branches()){
+            // Use each old epoch on the added clocks with its original
+            // correlation interval. Preserve the rail and area histories.
+            next=0;blocked=0;
         }
+        width=path.branches();
         bool train=!connection.active && path.ready() && next<count && (!blocked || blocked!=path.revision());
         bool area=!pinned && connection.located && areaNext<count;
         if(!train && !area)return false;
@@ -92,12 +100,15 @@ public:
             if(usedArea)areaApplied.applied(e.stamp);
         }
         if(!train)return usedArea;
-        float gap=applied.gap(e.stamp);
-        if(!gap){++next;return usedArea;}
-        if(!filter.ranges(path,e.at,gap,e.nearest,e.request,e.stamp)){
-            blocked=path.revision();return usedArea;
+        float gap=e.through?e.gap:applied.gap(e.stamp);
+        if(!gap || e.through>=width){++next;return usedArea;}
+        if(!filter.ranges(path,e.at,gap,e.nearest,e.request,e.stamp,e.through)){
+            if(e.through)++next;
+            else blocked=path.revision();
+            return usedArea;
         }
-        applied.applied(e.stamp);++next;blocked=0;return true;
+        if(!e.through)applied.applied(e.stamp);
+        e.gap=gap;e.through=width;++next;blocked=0;return true;
     }
 };
 }

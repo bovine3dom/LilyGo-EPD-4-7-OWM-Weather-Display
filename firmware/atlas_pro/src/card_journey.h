@@ -96,13 +96,17 @@ class CardJourney {
         loadLeg=false;
         if(manual && page.status!=sd::Status::Ok)return;
         bool bootstrap=false;
+        unsigned before=passage.branches(),generation=passage.generation();
         if(!manual && page.total>1){
             if(page.skipped)return;
             bootstrap=passage.prepareCandidates(files,search,page,opened,gain);
         }else passage.prepare(files,search,choice,page.table==choice.source && page.status==sd::Status::Ok && page.total==1,opened);
         if(!passage.ready())return;
         if(start)passage.seed(*start);
-        for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots],bootstrap);
+        if(bootstrap && before && generation==passage.generation() && passage.branches()>before){
+            int64_t previous[2]{};
+            for(unsigned j=0;j<kept;++j)passage.extend(before,recent[(first+j)%Slots],previous);
+        }else for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots],bootstrap);
         providers.condition(passage);refreshWinner();
     }
     uint32_t retryAt=0;
