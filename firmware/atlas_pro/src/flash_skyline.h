@@ -164,7 +164,7 @@ public:
     // branch can see a satellite and the second is in shadow.
     template<class Horizon> unsigned contrast(const Horizon* h,unsigned count,float* votes)const{
         using namespace ridebook::sky;
-        constexpr unsigned MaxSites=6*ridebook::RailView::Sites;
+        constexpr unsigned MaxSites=rail_limits::services*ridebook::RailView::Sites;
         if(count>MaxSites)return 0;
         unsigned signals=0;
         for(unsigned i=0;i<n && count;++i){

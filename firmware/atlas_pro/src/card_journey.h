@@ -16,7 +16,7 @@ namespace badge::card {
 class CardJourney {
     friend class CallSheet;
     friend class RecordedChoice;
-    static constexpr unsigned Slots=80;
+    static constexpr unsigned Slots=80*rail_limits::history;
     sd::ReceiverEpoch pending[Slots];unsigned head=0,count=0;
     sd::StationRide ride;
     RideLookup search;

@@ -98,6 +98,9 @@ public:
         r.predicted=error?-1:int(page.status);
         r.flags=mode|(firstQuery?128:0)|(manual?64:0);firstQuery=false;
         r.sigma=error;r.groups=path.branches();r.listed=error?0:page.n;r.view=width;
+        // The SD roster format holds six clocks. A host stress test
+        // with more clocks uses the text diagnostics instead.
+        if(path.branches()>6){++lost;return;}
         uint32_t keys[12]{};
         for(unsigned i=0;i<path.branches();++i){
             auto key=path.branch(i).trip.selected;

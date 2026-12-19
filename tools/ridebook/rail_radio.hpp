@@ -127,7 +127,7 @@ struct SurfaceReception {
     }
 };
 class RailRadio {
-    static constexpr unsigned Limit=48;
+    static constexpr unsigned Limit=48*rail_limits::history;
     RadioSample data[Limit]{};
     unsigned head=0,n=0;
     int route=-1;

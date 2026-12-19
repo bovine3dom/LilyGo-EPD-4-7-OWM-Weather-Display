@@ -266,10 +266,25 @@ static void snapshot(MapEstimate& e,ridebook::PositionDensity& law,uint32_t now)
         settle(now);e={};
     }
 }
+// Keep the conditional score distinct from the known fraction which
+// fell outside the graph. The proposal count is NOT a probability.
+static void support(const MapEstimate& e,unsigned leg,Time utc){
+    auto& j=*binding::cardRide;
+    auto d=e.density();
+    float local=0,area=0;
+    if(d)for(unsigned i=0;i<d->n;++i){
+        float p=d->paths[i].mass/d->total;
+        if(e.axes.plane(i))area+=p;
+        else if(e.axes.local(i) || !e.axes.dated)local+=p;
+    }
+    printf("Support %u %lld %u %u %u %u %u %u %u %.8g %.8g %.8g\n",leg,(long long)utc,
+           rail_limits::variant,unsigned(j.manual),j.passage.generation(),j.page.total,
+           j.passage.branches(),e.axes.dated,d?d->n:0,d?d->omittedMass:0,local,area);
+}
 template<auto Tracks=forecastTracks> static void score(const MapEstimate& e,const Target& ref,int station){
     if(!e.visible()){puts(" missing");return;}
     auto& law=*e.density();
-    ridebook::EnergyCloud<FlightForecast::Capacity> cloud;double rank=0,total=0;
+    ridebook::EnergyCloud<rail_limits::variant?4096:FlightForecast::Capacity> cloud;double rank=0,total=0;
     double radius=field::norm(e.pose.p-ref.xy)/ref.sigma;
     // Signed ranks use a common pair of axes for ALL forecast points.
     // The local tangent is a map projection, not distance around a curve.
@@ -595,7 +610,7 @@ struct DiscoveryTrial {
     float serviceFixPower=1;
     ridebook::Disruption disruption{};
     ridebook::SharedPace pace{};
-    bool tracks=false;
+    bool tracks=false,traceSupport=false;
     void configureFan()const{
         if(binding::cardNet)binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
     }
@@ -681,6 +696,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         MapEstimate e;ridebook::PositionDensity law;
         snapshot(e,law,uint32_t(r.utc));
         if(diagnose)components(leg,audit.queries,e,r);
+        if(test.traceSupport)support(e,leg,r.utc);
         printf("Recorded %s %u %lld %lld",test.name,leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
         score(e,r,-1);
     }
@@ -753,7 +769,7 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     return true;
 }
-enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps };
+enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps, Reference };
 static constexpr DiscoveryTrial production(const char* name,bool tracks=BranchNoise::jointTrial().conditionalTracks){
     auto test=shared[3];test.name=name;test.tracks=tracks;
     return test;
@@ -780,7 +796,7 @@ static int run(Campaign campaign=Campaign::Standard){
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
     Data d;d.read();unsigned total=0;
     bool schedule=campaign==Campaign::Plan || campaign==Campaign::Field;
-    if((campaign==Campaign::Bank || campaign==Campaign::Gaps) && (experiment!='A' || orderTest || !d.turns.empty() || first<0 || first>=600))
+    if((campaign==Campaign::Bank || campaign==Campaign::Gaps || campaign==Campaign::Reference) && (experiment!='A' || orderTest || !d.turns.empty() || first<0 || first>=600))
         return 2;
     if(schedule){
         // Course proxy inputs reserve GPS samples for synthesised turns.
@@ -805,6 +821,9 @@ static int run(Campaign campaign=Campaign::Standard){
             if(campaign==Campaign::Gaps){
                 for(auto& gap:gaps)
                     automatic(i,l.begin,l.until,d,warmup,first,gap.trial,false,gap.prior);
+            }else if(campaign==Campaign::Reference){
+                auto test=production("all");test.serviceDiagnostics=false;test.traceSupport=true;
+                automatic(i,l.begin,l.until,d,warmup,first,test);
             }else if(campaign==Campaign::Bank){
                 automatic(i,l.begin,l.until,d,warmup,first,production("all"),true);
             }else if(campaign==Campaign::Disruption || campaign==Campaign::Pace){

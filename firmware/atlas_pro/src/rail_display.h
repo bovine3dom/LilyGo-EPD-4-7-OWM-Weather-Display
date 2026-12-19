@@ -12,7 +12,7 @@ namespace card {class Network;}
 struct MapAxes {
     // Each dated service can have two departure phases. Local railway
     // alternatives and the unassigned position keep their own slots.
-    static constexpr unsigned Services=6,Rails=2*Services+field::BeamSize,Slots=Rails+1;
+    static constexpr unsigned Services=rail_limits::services,Rails=2*Services+field::BeamSize,Slots=Rails+1;
     field::Axis origin[Rails]{};
     const void* graph=nullptr;
     field::Pose (*trace)(const void*,field::Axis,float,float*)=nullptr;

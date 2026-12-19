@@ -199,6 +199,8 @@ struct Replay {
                     printf("WaitClock %s %u %lld %.2f %.6f\n",test.name,row.ms,(long long)label->label.utc,
                            s,discovery->departure.moving(120,s));
                 }
+                if(discovery && discovery->traceSupport)
+                    assist_timing::support(e,label->leg,label->label.utc);
                 if(discovery)printf("State %s %u %lld %u %u %u %u %u %u %u %.6f %.6f %s\n",test.name,row.ms,
                     (long long)label->label.utc,unsigned(j.manual),unsigned(j.connection.active),j.visits(),j.page.total,
                     j.passage.branches(),unsigned(j.passage.incomplete()),unsigned(e.speedKnown),
@@ -282,6 +284,12 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             Replay replay{0};replay.discovery=&gap.trial;
             replay.run({gap.trial.name,0,0,gap.prior},rows,refs);
         }
+        return 0;
+    }
+    if(campaign==Campaign::Reference){
+        auto test=assist_timing::production("all");test.serviceDiagnostics=false;test.traceSupport=true;
+        Replay replay{0};replay.discovery=&test;
+        replay.run({"all",0},rows,refs);
         return 0;
     }
     if(campaign==Campaign::FieldReplay){

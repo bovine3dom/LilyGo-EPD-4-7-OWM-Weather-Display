@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include "motion_horizon.hpp"
+#include "estimator_budget.hpp"
 
 namespace field {
 struct V { float x=0, y=0; };
@@ -41,7 +42,7 @@ struct Component {
     Axis origin;Pose mean;float age,speed,cost,xx,xv,vv,travel;
 };
 struct TravelLimit {float epoch=-1,metres=INFINITY,speed=INFINITY;};
-constexpr int BeamSize=6;
+constexpr int BeamSize=rail_limits::graph;
 
 // Local graph proposal before a dated service is available. The filter
 // competes with a fresh start on every fix. Let continuity fade across
@@ -83,7 +84,7 @@ template<class G, bool WideNetwork=false, bool Conditional=false> class Tracker 
         a.p01=(1-w)*a.p01+w*b.p01+w*(1-w)*ds*dv;
         a.p11=(1-w)*a.p11+w*b.p11+w*(1-w)*dv*dv;
     }
-    static constexpr int K=BeamSize, Limit=64;
+    static constexpr int K=BeamSize, Limit=BeamSize>6?256:64;
     std::array<Hyp,K> old{};
     int count=0,misses=0;
     Fix last{};float lastReceived=-1,lastTrain=-1;

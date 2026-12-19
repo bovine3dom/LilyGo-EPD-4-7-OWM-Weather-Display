@@ -92,7 +92,7 @@ class CardPassage {
     static constexpr unsigned Legs=ridebook::Timetable::MaxStations-1,Vertices=4097;
 public:
     static constexpr unsigned Limit=MapAxes::Services;
-    static_assert(Limit==6); // search mask, telemetry and sky scratch
+    static_assert(Limit<=TrainPage::Limit && Limit<=16); // search mask
     RouteAudit* audit=nullptr;
     ClockBatch::Dispatch dispatch=nullptr;
     struct Branch {
@@ -172,7 +172,7 @@ private:
     // changes the trip revision and closes the suffix. Each resident
     // branch has one pinned RunTiming. All storage lives in PSRAM.
     struct ReceptionLag {
-        static constexpr unsigned Block=96;
+        static constexpr unsigned Block=96*rail_limits::history;
         struct Snapshot {
             struct State {
                 ridebook::RunTiming run;
@@ -183,7 +183,7 @@ private:
             Comparisons odds;
         } prior[2];
         ridebook::RadioSample reports[2*Block];
-        static constexpr unsigned Views=8;
+        static constexpr unsigned Views=8*rail_limits::history;
         ridebook::RailView::Field panels[Views][Limit];
         uint32_t request[Views]{};
         uint8_t view[2*Block]; // zero for counts, otherwise panel index + 1

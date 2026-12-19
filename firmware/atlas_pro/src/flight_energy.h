@@ -30,7 +30,7 @@ bool forecastPoints(const MapEstimate& e,Project project,Emit emit){
     };
     if(used+144<=192)return connectionCloud<12,Packed>(a.sigma,point);
     if(used+36<=192)return connectionCloud<6,Packed>(a.sigma,point);
-    return used+16<=512 && connectionCloud<4,Packed>(a.sigma,point);
+    return (rail_limits::variant || used+16<=512) && connectionCloud<4,Packed>(a.sigma,point);
 }
 // Type 18. Freeze map points before the receiver update. The pointers
 // in MapEstimate can change as soon as the application accepts the fix.

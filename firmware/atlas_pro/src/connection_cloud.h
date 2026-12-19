@@ -8,7 +8,6 @@ namespace badge {
 // The recorder can merge more cells to leave room for train branches.
 template<int Side=12,bool Packed=false,class Emit> bool connectionCloud(float sigma,Emit emit){
     using Law=ridebook::MotionLaw;
-    static_assert(Law::Cells==24);
     if(!(sigma>0 && std::isfinite(sigma)))return false;
     static_assert(Side>0 && Side%2==0 && Law::Cells%Side==0);
     constexpr int stride=Law::Cells/Side;

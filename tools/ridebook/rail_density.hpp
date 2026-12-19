@@ -71,7 +71,7 @@ struct PositionDensity {
             return sum;
         }
     };
-    static constexpr unsigned Limit=2*CoastKeys::Limit;
+    static constexpr unsigned Limit=std::max(2*CoastKeys::Limit,2*rail_limits::services+rail_limits::graph+1);
     Path paths[Limit];
     unsigned n=0;
     float total=0;

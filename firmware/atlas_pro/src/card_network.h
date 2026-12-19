@@ -13,9 +13,9 @@ namespace badge::card {
 // Rebuild a small topological graph in local metres. Grade-separated tracks keep their OSM
 // node identities. Neither the paint loop nor prediction follows a pointer back to the card.
 class LocalRails:private RailChart {
-    static constexpr unsigned Bits=13,Nodes=1u<<Bits,Links=7400;
+    static constexpr unsigned Bits=field::BeamSize>6?15:13,Nodes=1u<<Bits,Links=field::BeamSize>6?29600:7400;
     struct Window {field::V centre;float half;};
-    static constexpr unsigned Windows=24;
+    static constexpr unsigned Windows=field::BeamSize>6?96:24;
     Window extra[Windows];unsigned windows=0;
     struct Vertex {field::V xy;uint32_t low;uint16_t high,first;};
     struct Link {uint16_t a,b,nextA,nextB,flags;};
@@ -158,7 +158,7 @@ class Network {
     // Keep a checkpoint before each observation for the live reply window.
     // Longer cache ages condition the leading checkpoint.
     using Bank=field::Tracker<LocalRails,true,true>;
-    static constexpr unsigned Slots=80;
+    static constexpr unsigned Slots=80*rail_limits::history;
     LocalRails rails;Bank tracker{rails};
     mutable ridebook::RailFan<LocalRails> fan{rails};
     mutable ridebook::PositionDensity preview;

@@ -2854,6 +2854,11 @@ int main(int argc,char** argv){
     }
 #endif
     using assist_timing::Campaign;
+    if(argc>=6 && !strcmp(argv[5],"--field-reference")){
+        if(argc==7)return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,false,Campaign::Reference);
+        return argc==6?assist_timing::run(Campaign::Reference):2;
+    }
+    if(rail_limits::variant)return 2;
     if(argc>=7 && !strcmp(argv[5],"--field-gaps")){
         timing_trial::load(argv[6]);
         if(argc==8)return recorded_replay::run(argv[7],false,false,false,nullptr,nullptr,false,Campaign::Gaps);

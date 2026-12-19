@@ -28,7 +28,7 @@ struct TurnNoise {
 // path, including the way it entered a trailing switch. Cache geometry
 // only: each query starts with the original receiver weights and time.
 template<class Graph> class RailFan {
-    static constexpr unsigned K=field::BeamSize,Steps=8192,Roads=256;
+    static constexpr unsigned K=field::BeamSize,Steps=K>6?32768:8192,Roads=K>6?1024:256;
     struct Step {float end;int edge;}; // signed one-based edge, metres from the fix
     struct Road {
         unsigned first,n,parent,child,sibling;

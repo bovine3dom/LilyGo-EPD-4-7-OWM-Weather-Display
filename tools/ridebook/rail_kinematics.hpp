@@ -3,23 +3,31 @@
 #include <algorithm>
 #include <cmath>
 #include "leg_speed.hpp"
+#include "../field_atlas/estimator_budget.hpp"
 
 namespace ridebook {
 // A bounded numerical distribution for progress on one directed rail path.
 // Each cell carries probability, uniformly between its projected endpoints.
 // Equal endpoints put the whole cell at a single position (a platform).
 struct MotionLaw {
-    static constexpr int Half=12,Cells=2*Half;
+    // Subdivide each original interval linearly. This keeps the same
+    // continuous prior when testing quadrature at higher resolution.
+    static constexpr int Divide=rail_limits::divisions,Half=12*Divide,Cells=2*Half;
+    static float knot(const float (&table)[13],int i){
+        int n=std::abs(i-Half);
+        if(n%Divide==0)return table[n/Divide];
+        return table[n/Divide]+(table[n/Divide+1]-table[n/Divide])*(float(n%Divide)/Divide);
+    }
     float cdf[Cells+1]{};
     static float z(int i){
         constexpr float knots[]={0,.2f,.4f,.6f,.8f,1,1.2f,1.5f,1.8f,2.2f,2.6f,3.2f,4};
         // Unit variance for the piecewise uniform reference law.
-        return (i<Half?-1:1)*.99073613f*knots[std::abs(i-Half)];
+        return (i<Half?-1:1)*.99073613f*knot(knots,i);
     }
     static float normal(int i){
         constexpr float c[]={.5f,.57926473f,.65543159f,.72576118f,.78816285f,.84136637f,.88495471f,
                              .93322024f,.96409908f,.98612734f,.99537019f,.99934449f,1};
-        return i<Half?1-c[Half-i]:c[i-Half];
+        float p=knot(c,i);return i<Half?1-p:p;
     }
     // The RF update changes each cell's mass. Convert its original
     // coordinate to a prior quantile before applying a bounded clock.

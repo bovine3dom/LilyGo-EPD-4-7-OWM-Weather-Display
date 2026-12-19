@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_edition.h"
+#include "../../../tools/field_atlas/estimator_budget.hpp"
 #include "route_audit.h"
 #include "elevation.h"
 #include "../../../tools/ridebook/run_plan.hpp"
@@ -76,19 +77,20 @@ struct TrainPage {
     // before geometry reads. The journal keeps this plan at every budget.
     unsigned requestWidth(uint16_t* members=nullptr,uint8_t* sharedWith=nullptr)const{
         static_assert(Limit<=16);
-        unsigned rows[6],kept=0;float sum=0,square=0;
-        for(unsigned j=0;j<n && (kept<6 || sharedWith);++j){
+        constexpr unsigned maxRows=rail_limits::services;
+        unsigned rows[maxRows],kept=0;float sum=0,square=0;
+        for(unsigned j=0;j<n && (kept<maxRows || sharedWith);++j){
             // A second publisher can describe the same departure with
             // different call times. Keep the key and its representative.
             unsigned k=0;
             while(k<kept && !sharedWindow(trains[rows[k]],trains[j]))++k;
             if(sharedWith)sharedWith[j]=k<kept?rows[k]+1:0;
-            if(k<kept || kept==6)continue;
+            if(k<kept || kept==maxRows)continue;
             rows[kept++]=j;
             float w=expf((float(trains[0].match.score)-trains[j].match.score)/600);
             sum+=w;square+=w*w;
         }
-        unsigned width=kept<=2?kept:std::clamp(unsigned(ceilf(sum*sum/square)),2u,kept);
+        unsigned width=kept<=2 || maxRows>6?kept:std::clamp(unsigned(ceilf(sum*sum/square)),2u,kept);
         if(members){
             *members=0;
             for(unsigned k=0;k<width;++k)*members|=uint16_t(1u<<rows[k]);
