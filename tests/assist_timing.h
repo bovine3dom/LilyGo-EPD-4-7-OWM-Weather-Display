@@ -592,13 +592,14 @@ struct DiscoveryTrial {
     bool serviceDiagnostics=false;
     float serviceFixPower=1;
     ridebook::Disruption disruption{};
+    ridebook::SharedPace pace{};
     void configureFan()const{
         if(binding::cardNet)binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
     }
     void apply(CardJourney& j)const{
         j.discoveryNoise(model);j.passage.serviceBudget(budget);
         BranchNoise n;n.passagePower=power;n.serviceFixPower=serviceFixPower;
-        n.disruption=disruption;j.passage.branchNoise(n);
+        n.disruption=disruption;n.pace=pace;j.passage.branchNoise(n);
     }
 };
 static constexpr DiscoveryTrial interruptions[]={
@@ -606,6 +607,12 @@ static constexpr DiscoveryTrial interruptions[]={
     {"instant",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{.08f,0}},
     {"persistent",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{.08f}},
     {"clearance",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{.08f,1200,.5f,90,1}}
+};
+static constexpr DiscoveryTrial shared[]={
+    interruptions[0],
+    {"light",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{},{.1f}},
+    {"shared",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,{},{.4f}},
+    {"queue",{0,0},1,ridebook::departureTrial(),CardPassage::Limit,true,1,interruptions[3].disruption,{.4f}}
 };
 static constexpr DiscoveryTrial searches[]={
     {"all",{0,0}},{"pace",{.9f,0}},{"platform",{0,8}},{"combined",{.9f,8}},
@@ -726,7 +733,7 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     return true;
 }
-static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=false,bool plan=false){
+static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=false,bool plan=false,bool pace=false){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
@@ -751,7 +758,7 @@ static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=fal
         if(experiment=='A'){
             assert(first>=0 && first<600);
             if(interrupt){
-                for(auto test:interruptions)automatic(i,l.begin,l.until,d,warmup,first,test);
+                for(auto test:pace?shared:interruptions)automatic(i,l.begin,l.until,d,warmup,first,test);
             }else if(serviceTrial){
                 // Match the live departure clock. Both arms see the same
                 // request times and the same sequence of delivered fixes.

@@ -99,6 +99,24 @@ static void product(){
         }
     }
 }
+static void sharedPace(){
+    SharedPace model{.4f};
+    float p=model.probability(600);
+    assert(model.probability(0)==0 && model.probability(1)<p && p<model.probability(1800));
+    // Two co-located services with distinct timing. The common regime
+    // returns a fraction of the prior mass. It preserves the total.
+    auto weight=[&](float a,float b,float w){
+        float total=a*w+b*(1-w);
+        float x=expf(model.mix(p,logf(a),logf(total)));
+        float y=expf(model.mix(p,logf(b),logf(total)));
+        assert(fabsf(w*x+(1-w)*y-total)<1.e-6f);
+        return w*x/total;
+    };
+    float cold=weight(.001f,.8f,.55f);
+    assert(cold>.1f && cold<.55f && weight(.8f,.001f,cold)>.55f);
+    // Pure track evidence survives even after a long gap.
+    assert(model.mix(p,-16,-16)==-16 && model.mix(p,0,0)==0);
+}
 static void disruption(){
     // One track, two speeds. The same interruption hypothesis contributes
     // to the phase likelihood and to the marginal for the next measurement.
@@ -400,7 +418,7 @@ static void discovery(){
     assert(fast>slow*(1+stand*n.presence(-300,60)));
 }
 int main(){
-    course();mobility();discovery();disruption();
+    course();mobility();discovery();disruption();sharedPace();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));

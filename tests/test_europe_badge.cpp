@@ -1979,6 +1979,7 @@ static void boardingWithoutFix(){
 // A synthetic southbound fix outside Clapham Junction. Two publishers
 // give different arrival times for one departure. Keep their row numbers
 // and weights while allocating the route windows to different services.
+#include "test_search_window.h"
 static void sharedDeparture(){
     if(feed.parisMinute!=december.parisMinute)return;
     journey.reset();
@@ -2078,6 +2079,7 @@ static void sharedDeparture(){
     MapEstimate mark;ridebook::PositionDensity law;
     assert(paths.position(mark,law,fix.ms+3000,nullptr,false) && mark.visible());
     checkSnapshot(paths,mark);
+    searchWindow(paths,mark,fix.ms+3000);
     float gain[CardPassage::Limit]={};gain[n-1]=30;
     auto last=paths.probability(n-1);
     paths.receptionGain(gain,false,fix.ms+4000,false,0);journey.refreshWinner();
@@ -2784,6 +2786,8 @@ int main(int argc,char** argv){
     if(argc==7 && !strcmp(argv[5],"--discovery"))return recorded_replay::run(argv[6],false,false,true);
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
+    if(argc==7 && !strcmp(argv[5],"--shared-pace"))return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,true,true,true);
+    if(argc==6 && !strcmp(argv[5],"--shared-pace"))return assist_timing::run(true,false,true,false,true);
     if(argc==7 && !strcmp(argv[5],"--disruption"))return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,true,true);
     if(argc==6 && !strcmp(argv[5],"--assist-plan"))return assist_timing::run(true,false,false,true);
     if(argc==6 && !strcmp(argv[5],"--disruption"))return assist_timing::run(true,false,true);

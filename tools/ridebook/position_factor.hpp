@@ -142,6 +142,21 @@ struct AlignmentOdds {
     }
 };
 
+// A timetable can lose resolving power in a long gap. In the shared
+// regime, paths retain their lateral geometry but draw progress from
+// the common predictive distribution, e.g. trains following a queue.
+struct SharedPace {
+    float fraction=0,seconds=600;
+    float probability(float gap)const{
+        return gap>0 && seconds>0?fraction*-expm1f(-gap/seconds):0;
+    }
+    static float mix(float p,float own,float shared){
+        if(!p || !std::isfinite(own) || !std::isfinite(shared))return own;
+        float peak=std::max(own,shared);
+        return peak+logf((1-p)*expf(own-peak)+p*expf(shared-peak));
+    }
+};
+
 // One horizontal observation on a dated run. Integrate the likelihood on
 // the actual position cells, including loops, zero-width platform atoms,
 // both departure phases and the open/tunnel history already in their CDFs.

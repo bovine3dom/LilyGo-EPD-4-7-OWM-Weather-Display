@@ -27,6 +27,7 @@ struct BranchNoise {
     // strongly than it resolves the identity of the service on that track.
     float serviceFixPower=1;
     ridebook::Disruption disruption{};
+    ridebook::SharedPace pace{};
 };
 class RouteOdds {
     float logOdds=0,initial=.5f;
@@ -246,6 +247,28 @@ private:
     }
     ridebook::PositionNoise handset{},onboard=ridebook::PositionNoise::onboard();
     struct Evidence {float nearest=NAN,logMass=NAN,position=NAN;};
+    // Factor the same GPS marginal into track and timing terms. If
+    // timings share a cause, average their conditional likelihoods under
+    // the track-conditioned prior. The mixture preserves total evidence
+    // and the full effect of track geometry. It only changes service odds.
+    void shareTiming(Evidence* obs,const ridebook::PositionFactor& factor,float p)const{
+        Weights geometry,full,position;
+        geometry.fill(NAN);full.fill(NAN);position.fill(NAN);
+        for(unsigned i=0;i<count;++i){
+            auto& e=obs[i];
+            if(!std::isfinite(e.logMass) || !std::isfinite(e.nearest))continue;
+            geometry[i]=factor.weight*logf(factor.likelihood(e.nearest*e.nearest));
+            full[i]=e.logMass;position[i]=e.position;
+        }
+        float common=logMean(geometry);
+        if(!std::isfinite(common))return;
+        float joint=logMean(full)-common,spatial=audit?logMean(position)-common:NAN;
+        for(unsigned i=0;i<count;++i){
+            auto& e=obs[i];
+            e.logMass=model.pace.mix(p,e.logMass,geometry[i]+joint);
+            if(audit)e.position=model.pace.mix(p,e.position,geometry[i]+spatial);
+        }
+    }
     // A cold clock has a route but no motion grid at the observation time.
     // Compare the integrated clocks with one another using their full law.
     // Use the common track-distance likelihood only *between* this group
@@ -927,6 +950,8 @@ public:
         }
         if(!late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
+        if(distinct && !bootstrap && model.pace.fraction>0 && elapsed>0)
+            shareTiming(obs,ridebook::PositionFactor(fix.sigmaM,power,noise),model.pace.probability(elapsed));
         bool mixed=count>2 && !bootstrap && std::any_of(obs,obs+count,[](auto& e){return !std::isfinite(e.logMass);});
         auto identity=model;
         if(distinct)identity.positionPower*=model.serviceFixPower;
