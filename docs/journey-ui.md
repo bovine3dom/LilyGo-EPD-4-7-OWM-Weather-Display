@@ -30,8 +30,8 @@ Treat panel images as private journey data.
 | SD history beyond eight rides | The Europe build writes a file per save on the SD card. The old flash summaries follow the new rides. | Host: 14 saves, a deleted file, a short write and a failed readback. |
 | Replay a saved journey | [Replay](offline-rides.md#replay-a-ride) feeds historical inputs to the regular journey engine. | Badge: SD import, pause, maps, evidence, calls, Next train through all five services, end and return to live GPS. |
 | Station names and replay limits | The [station lookup](../firmware/atlas_pro/src/journey_stations.h) uses the first and last rail legs. | Host: five rates, clock wrap, changes, transfers, a late phone observation and a sleep across arrival. Badge: Nice-Ville to Shanklin, 24 h 31 min. |
-| Network location | Optional Sidecar 1.13 recording. Live fusion awaits field data. | [Home test](phone-assist.md#first-home-trial-18-december-2026): four distinct measurement times. Check calibration on a train. |
-| Phone motion | Optional Sidecar 1.13 recording. Live fusion awaits field data. | Home test: the three-second intervals separated opposite turns. Check handling and turns on a train. |
+| Network location | [Sidecar 1.14](phone-assist.md#network-sharing-in-version-114) can share network positions. The badge uses a separate likelihood for these observations. | [Home test](phone-assist.md#first-home-trial-18-december-2026): four distinct measurement times. Check calibration on a train. |
+| Phone motion | Sidecar 1.17 records during searches or for the whole journey. The [turn experiment](rail-turns.md) runs in host replay. | Android emulator: screen lock and search boundaries. Host: real route geometry and synthetic turns. Check handling and turns on a train. |
 | Between trains | Suspend matching. Keep the journey open. Save connection time separately. | Badge: start and resume during replay. Host: walk beside a railway, gap, resume, start on foot and save. Check a real crossing. |
 | Journey timeline and Träwelling | Planned: leg boundaries, review and optional private drafts. | Test offline edits and duplicate prevention. |
 

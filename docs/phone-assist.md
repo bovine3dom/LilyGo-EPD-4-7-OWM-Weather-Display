@@ -132,6 +132,7 @@ The motion listener has its own lifetime. A cache hit or an early GPS reply leav
 The recorder renews a 60-second CPU wake lock at ten-second checkpoints. Stop and save to release it.
 A log with `continuousMotion: true` has motion ID −1. The three sensor streams use Android elapsed nanoseconds.
 Assist sends its usual radio packets. The motion samples stay in the private phone file.
+Use the [railway turn experiment](rail-turns.md) to compare the same trip with four motion inputs.
 
 ## Phone observation trial in version 1.13
 

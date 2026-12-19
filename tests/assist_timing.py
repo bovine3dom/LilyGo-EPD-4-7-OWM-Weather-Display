@@ -14,16 +14,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools' / 'ridebook'))
 from decode_flight import slots
 from phone_gnss import badge_time_ms, checkpoints
+from phone_sensors import SensorLog
 from utc_windows import instant
 
 
-def observations(stream):
+def observations(stream, sensors=None):
     seen = set()
     for r in checkpoints(stream):
         if r is None:
             raise ValueError('Interrupted phone log')
         if r['type'] == 'start' and r.get('requestsOnly'):
             raise ValueError('Use a continuous recording')
+        if sensors is not None:
+            sensors.observe(r)
         if r['type'] != 'fix' or r.get('mock'):
             continue
         utc = r['utcMs']
@@ -37,6 +40,33 @@ def observations(stream):
         yield (utc, delivered, round(r['lat']*1e7), round(r['lon']*1e7), radius,
                speed if speed is not None and isfinite(speed) else -1,
                angle if angle is not None and isfinite(angle) and 0 <= angle <= 360 else -1)
+
+
+class MotionInputs:
+    """Align the monotonic sensor clock to the first non-reference GPS timestamp."""
+    def __init__(self):
+        self.log = SensorLog([])
+        self.origin = None
+
+    def observe(self, r):
+        if (r['type'] == 'fix' and not r.get('mock') and self.origin is None
+                and r['utcMs'] > 0 and r['utcMs'] % 15000 >= 1000):
+            self.origin = r['utcMs']*1_000_000 - r['elapsedNs']
+        if r['type'] in ('motionStart', 'motion', 'motionEnd'):
+            self.log.observe(r)
+
+    def turns(self, windows):
+        self.log.finish(False)
+        if self.origin is None:
+            raise ValueError('Missing phone clock anchor')
+        for burst in self.log.motion:
+            for s in burst.get('segments', ()):
+                a, b = ((self.origin+s[k])//1_000_000 for k in ('start_ns', 'end_ns'))
+                ready = (self.origin+s['ready_ns']+999999)//1_000_000
+                if b <= a or not any(lo <= a and ready < hi for lo, hi, *_ in windows):
+                    continue
+                yield (a, b, ready, s['right_deg'], s['transverse_deg'], s.get('acceleration_rms_mps2', -1),
+                       max(s['gyro_max_gap_s'], s['gravity_max_gap_s']))
 
 
 def extract(args):
@@ -66,10 +96,10 @@ def extract(args):
         if args.budget or args.live or not args.reference:
             raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
         print('L', end=' ')
-    elif args.policy or args.dwell or args.platforms or args.gps_noise:
+    elif args.policy or args.dwell or args.platforms or args.gps_noise or args.motion:
         if not args.budget:
             raise ValueError('Select the first opportunity with --budget')
-        print('G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D', end=' ')
+        print('M' if args.motion else 'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D', end=' ')
     print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
         print(lo, hi, table, run, day, json.dumps(name, ensure_ascii=False))
@@ -77,10 +107,17 @@ def extract(args):
     def inside(t):
         return any(lo <= t < hi for lo, hi, *_ in windows)
 
+    motion = MotionInputs() if args.motion else None
     with args.phone.open('rb') as stream:
-        for obs in observations(stream):
+        for obs in observations(stream, motion):
             if inside(obs[0]):
                 print('P', *obs)
+    if motion:
+        turns = list(motion.turns(windows))
+        if not turns:
+            raise ValueError('This interval needs gyroscope and gravity samples')
+        for turn in turns:
+            print('M', *turn)
     # A second receiver gives independent references on the validation ride.
     used = set()
     for path in args.reference:
@@ -98,7 +135,8 @@ def extract(args):
 
 ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'arr+30', 'dep+30')
 NOISE = ('raw', 'add10', 'add20', 'add40', 'double', 'both10', 'map20', 'map30', 'mem15', 'mem45', 'map20m15', 'device')
-ARM_NAMES = {'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
+MOTION = ('gps', 'searches', 'whole', 'mirrored')
+ARM_NAMES = {'Turn': MOTION, 'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
              'Dwell': ('original', 'present', 'all-calls', 'traffic'), 'Footprint': ('point', 'spread')}
 
 
@@ -219,7 +257,7 @@ def summarize(lines, replies=None, comparison=None):
     # Match each reference across all arms. Attribute overlapping windows to
     # the closest predicted arrival, with the earlier call as a tie breaker.
     observations = defaultdict(dict)
-    counts, costs = Counter(), Counter()
+    counts, costs, turns = Counter(), Counter(), Counter()
     labels, scenario = None, 0
     for line in lines:
         tokens = line.split()
@@ -229,6 +267,9 @@ def summarize(lines, replies=None, comparison=None):
             scenario += 1
         if tokens[0] in ('Leg', 'Skipped', 'Call', 'Absent', 'Unseeded'):
             counts[tokens[0]] += 1
+        if tokens[0] == 'Turns':
+            for k, value in zip(('applied', 'no_path', 'grid_change', 'overlap', 'invalid'), tokens[2:], strict=True):
+                turns[int(tokens[1]), k] += int(value)
         if tokens[0] == 'Cost':
             _, arm, requests, hits, held = map(int, tokens[1:])
             costs[arm, 'requests'] += requests
@@ -257,7 +298,7 @@ def summarize(lines, replies=None, comparison=None):
         arms = candidates[key]
         if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
-        if labels in (ARM_NAMES['Footprint'], NOISE) and any(a[:2] != arms[0][:2] for a in arms.values()):
+        if labels in (ARM_NAMES['Footprint'], NOISE, MOTION) and any(a[:2] != arms[0][:2] for a in arms.values()):
             raise ValueError('Different input fixes in paired comparison')
         receiver = 'badge' if badge else 'phone'
         if near and not badge:
@@ -270,7 +311,7 @@ def summarize(lines, replies=None, comparison=None):
         scope = 'partial' if any(r[2][0] for r in arms.values()) else 'complete'
         age = arms[0][0]
         band = '<300s' if age < 300000 else '300-599s' if age < 600000 else '600s+'
-        if labels == NOISE and age < 300000:
+        if labels in (NOISE, MOTION) and age < 300000:
             band = '<10s' if age < 10000 else '10-59s' if age < 60000 else '60-299s'
         phase = 'approach' if offset < 0 else 'first-minute' if offset < 60000 else 'later'
         for group in ('all', 'station' if near else 'away', band, f'leg-{leg}'):
@@ -284,6 +325,9 @@ def summarize(lines, replies=None, comparison=None):
               *(f'{name}={counts[name]}' for name in ('position', 'other', 'outside')))
     if scenario:
         print('Replays of the same observations:', scenario+1)
+    if turns:
+        for i, label in enumerate(labels):
+            print(label, 'turns', {k: v for (arm, k), v in turns.items() if arm == i})
     if costs:
         for i, label in enumerate(labels):
             extra = 'checks' if labels[0] in ('previous', 'point') or comparison in ARM_NAMES['Policy'] else 'held'
@@ -323,6 +367,8 @@ if __name__ == '__main__':
     design = make.add_mutually_exclusive_group()
     design.add_argument('--gps-noise', choices=('phone', 'badge'),
                         help='Vary phone GPS noise at fixed --budget times, or use local --reference inputs only')
+    design.add_argument('--motion', action='store_true',
+                        help='Compare GPS alone, turns during searches, all turns and reversed turns with fixed --budget')
     design.add_argument('--offsets', action='store_true', help='Export station axes and receiver samples for station_offsets.py')
     design.add_argument('--platforms', action='store_true', help='Vary the mapped platform footprint with --budget')
     design.add_argument('--policy', action='store_true', help='Compare the old and value-based rules with --budget')

@@ -10,6 +10,7 @@
 #include "../firmware/atlas_pro/src/journey_choice.h"
 #include "../firmware/atlas_pro/src/journey_stations.h"
 #include "../firmware/atlas_pro/src/card_skyline.h"
+#include "../firmware/atlas_pro/src/card_turn.h"
 #include "../firmware/atlas_pro/src/phone_fusion.h"
 #include "../firmware/atlas_pro/src/phone_assist.h"
 #include "../firmware/atlas_pro/src/endurance.h"
@@ -1603,6 +1604,24 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     phone::Sky empty;empty.at=when+4000;
     ridebook::RailRadio receiver;
     assert(link.survey(path,empty,receiver) && !link.survey(path,empty,receiver) && b.trip.revision==revision+1);
+    // A real resident path, a synthetic turn and the same timetable cells.
+    // No receiver fix or new SD access, including for a repeated window.
+    CardTurn turns;
+    ridebook::TurnObservation turn{when+4000,when+7000,0,.2f,.15f,.04f};
+    float peaks[2]={},longest=b.tt.anchors[b.tt.stations-1].chain;
+    for(float s=30;s+90<longest;s+=30){
+        float bend=turns.model.predict(s,s+60,CardTurn::Chord{path,0});
+        if(std::isfinite(bend))peaks[bend>0]=std::max(peaks[bend>0],fabsf(bend));
+    }
+    assert(peaks[0]>2 && peaks[1]>2);
+    auto prior=b.query(turn.end);assert(prior.valid());
+    float beforeSpread=prior.estimate.positionSpread;
+    assert(turns.observe(path,turn)==CardTurn::Applied);
+    assert(turns.observe(path,turn)==CardTurn::Overlap && b.trip.revision==revision+2);
+    auto posterior=b.query(turn.end);assert(posterior.valid());
+    assert(fabsf(posterior.estimate.positionSpread-beforeSpread)>.001f);
+    printf("Curvature: both turn signs; synthetic straight changed spread %.2f -> %.2f m with zero SD mounts\n",
+           beforeSpread,posterior.estimate.positionSpread);
     assert(mounts==m && !b.anchor.fix.utc);
 }
 #ifdef H752_SD_FAST

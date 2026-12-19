@@ -5,7 +5,7 @@ from io import BytesIO, StringIO
 import json
 from types import SimpleNamespace
 import unittest
-from assist_timing import ARMS, ARM_NAMES, compare, diagnose, observations, recorded_replies, scenarios, summarize
+from assist_timing import ARMS, ARM_NAMES, MotionInputs, compare, diagnose, observations, recorded_replies, scenarios, summarize
 
 
 def trace(*rows):
@@ -26,6 +26,33 @@ class Timing(unittest.TestCase):
                          [(1000, 1003, 450000000, 90000000, 700, -1, -1)])
         with self.assertRaises(ValueError):
             list(observations(trace(dict(type='start', requestsOnly=True))))
+
+    def test_motion_uses_measurement_clock_and_waits_for_last_callback(self):
+        anchor = dict(type='fix', utcMs=1000, elapsedNs=0, bootNs=0, lat=45, lon=9, accuracyM=10)
+        rows = [dict(anchor, utcMs=15000), anchor, dict(type='motionStart', id=-1)]
+        for t in (0, 1_000_000_000):
+            for k, z in [('gravity', 9.81), ('gyro', -1)]:
+                rows.append(dict(type='motion', id=-1, sensor=k, elapsedNs=t, bootNs=t+1000001,
+                                 wallMs=7000, x=0, y=0, z=z))
+        sensors = MotionInputs()
+        list(observations(trace(*rows), sensors))
+        self.assertEqual(list(sensors.turns([(0, 2002)])), [])
+        self.assertEqual(list(sensors.turns([(1001, 3000)])), [])
+        self.assertEqual(list(sensors.turns([(0, 3000)])), [(1000, 2000, 2002, 57.2958, 0, -1, 1.)])
+        with self.assertRaises(ValueError):
+            list(MotionInputs().turns([(0, 3000)]))
+
+    def test_turn_trial_matches_identical_fixes(self):
+        rows = [f'Turn 0 0 {i} 0 12345 0 1 4 8000 0 42 0.6' for i in range(4)]
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize([*rows, 'Turns 2 17 2 1 0 0'])
+        self.assertIn("whole turns {'applied': 17, 'no_path': 2, 'grid_change': 1", output.getvalue())
+        self.assertIn('mirrored', output.getvalue())
+        self.assertIn('phone complete <10s targets 1', output.getvalue())
+        for changed in ('4 18000', '5 8000'):
+            with self.assertRaises(ValueError):
+                summarize(rows[:-1] + [rows[-1].replace('4 8000', changed)])
 
     def test_overlap_and_partial(self):
         output = StringIO()

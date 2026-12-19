@@ -12,6 +12,9 @@
 5. Update the conditional distribution inside each route. Project it to the display time. Keep the receiver history separate from the drawing.
 6. Draw the median on the most probable retained route. Project the other paths using their own rails. Use the same cells for the width of the band and the evidence screen.
 
+For the host trial, use the [railway turn likelihood](rail-turns.md#predict-a-signed-turn) on the same cells.
+This trial tests the phone gyroscope against each possible route and motion.
+
 ### Apply a late observation
 
 Use the receiver and UTC millisecond as the observation key. Distinguish the last trip tick from the last position estimate.

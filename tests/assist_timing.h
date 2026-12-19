@@ -19,13 +19,25 @@ struct Fix {
     }
 };
 struct Target {Time utc;field::V xy;float sigma;bool badge;float speed=-1;};
+struct Turn {
+    Time start,end,ready;
+    ridebook::TurnObservation measurement;
+};
 struct Data {
     std::vector<Fix> phone,local;
+    std::vector<Turn> turns;
     std::vector<Target> targets;
     void read(){
         char kind;
         while(std::cin>>kind){
-            if(kind=='L'){
+            if(kind=='M'){
+                Turn t{};auto& m=t.measurement;
+                assert(std::cin>>t.start>>t.end>>t.ready>>m.rightDeg>>m.tiltDeg>>m.accelRms>>m.gapS);
+                assert(t.start<t.end && t.end<=t.ready);
+                if(m.accelRms<0)m.accelRms=NAN;
+                m.start=uint32_t(t.start);m.end=uint32_t(t.end);
+                turns.push_back(t);
+            }else if(kind=='L'){
                 Fix f{};field::V xy;
                 assert(std::cin>>f.utc>>xy.x>>xy.y>>f.radius>>f.speed>>f.bearing);
                 f.delivered=f.utc;f.local=true;
@@ -45,6 +57,9 @@ struct Data {
         auto byTime=[](auto& a,auto& b){return a.utc<b.utc;};
         std::sort(phone.begin(),phone.end(),byTime);std::sort(targets.begin(),targets.end(),byTime);
         std::sort(local.begin(),local.end(),byTime);
+        std::stable_sort(turns.begin(),turns.end(),[](auto& a,auto& b){return a.start<b.start;});
+        // Process a delayed callback before any later interval, as on one writer thread.
+        for(size_t i=1;i<turns.size();++i)turns[i].ready=std::max(turns[i].ready,turns[i-1].ready);
     }
     auto lower(Time t)const{return std::lower_bound(phone.begin(),phone.end(),t,[](auto& f,Time u){return f.utc<u;});}
     const Fix* recent(Time t)const{
@@ -356,7 +371,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     bool footprints=experiment=='F',policies=experiment=='P' || footprints,dwell=experiment=='D';
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
-    bool local=experiment=='L',noiseTest=local || experiment=='G';
+    bool local=experiment=='L',noiseTest=local || experiment=='G',motion=experiment=='M';
     const auto& inputs=local?d.local:d.phone;
     auto it=std::lower_bound(inputs.begin(),inputs.end(),l.begin,[](auto& f,Time u){return f.utc<u;});
     if(it==inputs.end() || it->delivered>=l.until){printf("Unseeded %u\n",leg);return false;}
@@ -371,9 +386,9 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     end();
     // A footprint comparison uses one scheduler and one frozen estimate.
     // Running two separate filter histories can change a later deadline.
-    int arms=noiseTest?int(std::size(noiseTrials)):footprints?1:dwell?4:policies?2:3;
+    int arms=noiseTest?int(std::size(noiseTrials)):footprints?1:(dwell || motion)?4:policies?2:3;
     for(int arm=0;arm<arms;++arm){
-        int lead=noiseTest || dwell || !arm?0:arm==1?90000:30000;
+        int lead=motion || noiseTest || dwell || !arm?0:arm==1?90000:30000;
         bool value=policies && (footprints || arm==1);
         auto noise=noiseTest?noiseTrials[arm]:NoiseTrial{};
         select(t,dwell?arm:-1,noise);PolicyReplay policy;
@@ -381,6 +396,10 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
         auto nextLocal=[&](){return next==inputs.end()?l.until:next->delivered;};
         Time last=t.seed->utc,due=local?nextLocal():t.decision+first,at=0;
         unsigned requests=0,hits=local?1:0,held=0; // Include the first local reading in the input count.
+        CardTurn filter;unsigned outcomes[5]={};
+        auto turn=std::lower_bound(d.turns.begin(),d.turns.end(),t.decision,
+            [](auto& r,Time at){return r.start<at;});
+        Time window=0;
         // The deadlines run through gaps in both reference streams.
         auto target=std::lower_bound(d.targets.begin(),d.targets.end(),t.decision,
             [](auto& r,Time now){return r.utc<now;});
@@ -388,7 +407,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
             if(now==due){
                 if(local){
                     deliver(*next,now,noise);last=next->utc;++next;++hits;due=nextLocal();
-                }else if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;}
+                }else if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;window=at;}
                 else{
                     auto action=policy.decide(value,now,last);
                     if(action==phone::Decision::Search){
@@ -413,6 +432,16 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 policy.planner.result(phone::Locate,now,true,fix,0,fix?phone::Acquired:phone::NoFix);
                 due=now+(value?policy.next(now):600000);at=0;
             }
+            while(motion && turn!=d.turns.end() && turn->ready==now){
+                if(arm>=2 || (arm==1 && turn->start>=window && turn->end<=window+15000)){
+                    // Negative control: preserve activity, magnitude and timing.
+                    // Reverse just the handedness of the angular velocity.
+                    auto reading=turn->measurement;
+                    if(arm==3)reading.rightDeg=-reading.rightDeg;
+                    ++outcomes[filter.observe(binding::cardRide->passage,reading)];
+                }
+                ++turn;
+            }
             while(target!=d.targets.end() && target->utc==now){
                 auto& r=*target++;float nearest=INFINITY;int station=-1;
                 for(auto [seq,site]:stops){
@@ -430,7 +459,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 }
                 ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,now);
                 auto header=[&](int index){
-                    auto label=local?"Local":noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
+                    auto label=motion?"Turn":local?"Local":noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
                     printf("%s %u 0 %d %d %lld 0 %d %u %lld",label,leg,index,r.badge,(long long)now,
                            nearest<=500,hits,(long long)(now-last));
                 };
@@ -439,7 +468,9 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
             }
             now=std::min(due,at?at+15000:l.until);
             if(target!=d.targets.end())now=std::min(now,target->utc);
+            if(motion && turn!=d.turns.end())now=std::min(now,turn->ready);
         }
+        if(motion)printf("Turns %d %u %u %u %u %u\n",arm,outcomes[0],outcomes[1],outcomes[2],outcomes[3],outcomes[4]);
         printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,policies?policy.checks:held);
         if(footprints)printf("Cost %u 1 %u %u %u\n",leg,requests,hits,policy.checks);
     }
@@ -498,7 +529,7 @@ static int run(){
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
     char experiment=char(std::cin.peek());
-    if(experiment=='P' || experiment=='D' || experiment=='O' || experiment=='F' || experiment=='G' || experiment=='L')std::cin.get();
+    if(experiment=='P' || experiment=='D' || experiment=='O' || experiment=='F' || experiment=='G' || experiment=='L' || experiment=='M')std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
