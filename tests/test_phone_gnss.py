@@ -276,6 +276,15 @@ class PhoneForecast(unittest.TestCase):
 
 class Sidecar(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'requires JDK 11 or later')
+    def test_motion_coverage(self):
+        app = Path(__file__).resolve().parents[1] / 'android/rail-sidecar'
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(['javac', '--release', '11', '-d', tmp,
+                            app / 'src/org/railbadge/sidecar/MotionCoverage.java',
+                            app / 'test/MotionCoverageProbe.java'], check=True)
+            subprocess.run(['java', '-ea', '-cp', tmp, 'org.railbadge.sidecar.MotionCoverageProbe'], check=True)
+
+    @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'requires JDK 11 or later')
     def test_android_writer(self):
         app = Path(__file__).resolve().parents[1] / 'android/rail-sidecar'
         seconds = int(os.environ.get('SIDECAR_TEST_SECONDS', '25'))

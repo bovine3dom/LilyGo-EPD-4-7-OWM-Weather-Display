@@ -79,12 +79,16 @@ Each recording starts with both extra sources off.
   During a GPS search, Android also gets one request for a current network position. Android can use mobile data.
 - **Phone motion → During Assist searches** samples the gyroscope, gravity sensor and accelerometer during a GPS search.
 - **Phone motion → Whole recording · 25 Hz** keeps these sensors active between searches and in tunnels.
-  Version 1.17 requests 25 samples per second from each sensor. This option keeps the CPU awake and increases battery use.
+  The app requests 25 samples per second from each sensor. This option keeps the CPU awake and increases battery use.
   It works with either GPS mode. For a separate continuous GPS log, tap **Start recording**, select the motion option and tap **Record**.
 
 For a rail calibration run use **Continuous GPS**, **Network location** and **Whole recording · 25 Hz**.
 Place the phone on a table for part of the trip. Use it normally for the rest.
-Check the motion count after locking the screen for a minute. Motion data stays on the phone until export.
+For whole-recording motion, lock the screen for one minute.
+Check that **Gyro + gravity** in the notification increased by about a minute.
+This timer counts the overlap between the two sensor streams. A gap of at least three seconds interrupts the count.
+The notification identifies a paused or unavailable stream. Other sensors and GPS continue to record.
+The app saves the overlap as `motionOverlapMs` at each checkpoint. Motion data stays on the phone until export.
 The recording options control the private phone file. Choose network sharing separately when you start Assist.
 You can share network positions with the badge while the phone recorder is off.
 The [phone log reader](../../docs/phone-assist.md#phone-observation-trial-in-version-113) reports the extra samples separately.

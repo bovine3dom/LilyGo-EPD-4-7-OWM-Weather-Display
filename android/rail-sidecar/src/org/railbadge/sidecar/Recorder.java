@@ -27,6 +27,7 @@ public final class Recorder extends Service {
             continuousMotion = !trial && command.getBooleanExtra(CONTINUOUS_MOTION, false);
             motion = continuousMotion || (!trial && command.getBooleanExtra(MOTION, false));
         }
+        final MotionCoverage coverage = new MotionCoverage();
         volatile int networkFixes, motionSamples;
         volatile boolean sampling;
         volatile long nextAt;
@@ -78,7 +79,14 @@ public final class Recorder extends Service {
     private void extra(Events.Row row) {
         write(() -> {
             session.line(row.toString());
-            if ("motion".equals(row.optString("type"))) ++state.motionSamples;
+            String type = row.optString("type");
+            if (state.continuousMotion && "motionStart".equals(type))
+                state.coverage.start(row.optBoolean("gyro"), row.optBoolean("gravity"));
+            if ("motion".equals(type)) {
+                ++state.motionSamples;
+                if (state.continuousMotion && row.has("x") && row.has("y") && row.has("z"))
+                    state.coverage.sample(row.optString("sensor"), row.optLong("elapsedNs"));
+            }
             if ("networkLocation".equals(row.optString("type")) && row.has("elapsedNs")
                     && !row.optBoolean("mock") && networkTimes.add(row.optLong("elapsedNs"))) ++state.networkFixes;
         });
@@ -183,7 +191,7 @@ public final class Recorder extends Service {
                 + "  ·  " + state.attempts + " searches  ·  " + state.freshEpochs + " raw epochs";
         if (state.trial) content = (state.nextAt == 0 ? "Sampling" : "Resting")
                 + "  ·  " + state.useful + " of " + state.attempts + " rated 100 m or better";
-        if (state.continuousMotion) content += "  ·  " + state.motionSamples + " motion samples";
+        if (state.continuousMotion) content = state.coverage.status(now) + "  ·  " + content;
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.status)
                 .setContentTitle(state.trial ? "Rail Sidecar GPS test" : state.bursts ? "Rail Sidecar · Requests only" : "Rail Sidecar is recording").setContentIntent(open)
                 .setContentText(content)
@@ -265,16 +273,16 @@ public final class Recorder extends Service {
         session.line(info.toString());
         if (state.continuousMotion) {
             sensors = new SearchSensors(JOURNEY, Long.MAX_VALUE, getSystemService(SensorManager.class), this::extra);
-            if (!sensors.listen(worker) || closed) {
-                close("Motion sensors unavailable. Try recording with phone motion off.");
-                return;
+            boolean listening = sensors.listen(worker);
+            if (closed) return;
+            // Keep GPS and the journal running if a handset lacks motion sensors.
+            // Non-wakeup sensors need this lease during the whole-ride experiment.
+            if (listening) {
+                motionLock = getSystemService(PowerManager.class).newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK, "RailSidecar:Motion");
+                motionLock.setReferenceCounted(false);
+                motionLock.acquire(60000L);
             }
-            // Non-wakeup sensors can stop during CPU suspend. Only the explicit
-            // whole-journey experiment needs this lease. Renew at checkpoints.
-            motionLock = getSystemService(PowerManager.class).newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK, "RailSidecar:Motion");
-            motionLock.setReferenceCounted(false);
-            motionLock.acquire(60000L);
         }
         if (trial != null) probe();
         else if (state.bursts) {
@@ -357,6 +365,7 @@ public final class Recorder extends Service {
     private Events.Row totals(String type) {
         return Events.at(type).v("epochs", state.epochs).v("freshEpochs", state.freshEpochs)
                 .v("fixes", state.fixes).v("marks", state.marks).v("motionSamples", state.motionSamples)
+                .v("motionOverlapMs", state.continuousMotion ? state.coverage.millis() : null)
                 .v("uptimeMs", SystemClock.uptimeMillis()).v("enabled", state.enabled)
                 .v("assist", Assist.running && !Assist.pairing)
                 .v("interactive", getSystemService(PowerManager.class).isInteractive())

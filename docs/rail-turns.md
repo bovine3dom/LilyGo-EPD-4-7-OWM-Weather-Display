@@ -7,10 +7,10 @@ The host replay uses the badge estimator and the Europe SD edition. Live Assist 
 
 ## Record a trial
 
-1. Install Rail Sidecar 1.17 or later. Start Assist. Tap **Record with Assist**.
+1. Install Rail Sidecar 1.18 or later. Start Assist. Tap **Record with Assist**.
 2. Select **Continuous GPS** and **Network location**.
 3. Under **Phone motion**, select **Whole recording · 25 Hz**. Tap **Record**.
-4. Lock the screen for a minute. Check that the motion count increased.
+4. Lock the screen for one minute. Check that **Gyro + gravity** increased by about one minute.
 5. Put the phone on a stable surface for part of the ride. Use the phone normally for another part.
    A mark at each change helps with analysis. The phone can face any direction.
 6. Tap **Stop & save**. Export the file. Keep the corresponding badge recording and the timetable edition.
@@ -32,6 +32,15 @@ A full interval without one of the two required sensors starts a new integral.
 The reader processes about a minute of raw samples at a time. Adjacent blocks share one integration endpoint.
 The last interval of a block can be shorter. Two opposite bends inside one interval can cancel.
 Keep the raw file to test other interval lengths.
+
+The phone shows the duration of overlapping gyroscope and gravity measurements.
+The timer uses sensor time. It excludes gaps of three seconds or more on either stream.
+The recording notification identifies a paused or unavailable stream.
+The live timer is a capture check. Replay also checks that each gyroscope sample has gravity measurements on both sides.
+
+For an interrupted capture, use the exported file with the same replay commands.
+The motion and GPS simulations use the complete gzip checkpoints and report an incomplete tail on standard error.
+A failed checksum stops the simulation.
 
 Use the first GPS time outside the reference set to relate the elapsed clock to UTC.
 Apply each interval only after the callbacks for both endpoints and all other contributing samples.

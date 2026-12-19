@@ -506,7 +506,8 @@ public final class MainActivity extends Activity {
             return;
         }
         String extra = (s.network ? "  ·  " + s.networkFixes + " network positions" : "")
-                + (s.motion ? "  ·  " + s.motionSamples + (s.continuousMotion ? " continuous motion samples" : " motion samples") : "");
+                + (s.continuousMotion ? "  ·  " + s.coverage.status(now)
+                        : s.motion ? "  ·  " + s.motionSamples + " motion samples" : "");
         if (s.bursts) {
             subtitle.setText("Requests only  ·  " + (s.sampling ? "Recording GPS" : "Waiting for badge"));
             message.setTextColor(SOFT);
