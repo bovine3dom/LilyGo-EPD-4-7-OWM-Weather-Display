@@ -41,6 +41,9 @@ int main(){
     auto page=request("#42949672950000512345\r\n");
     assert(page.key=='#' && page.value==UINT32_MAX && page.file==5 && page.first==12345);
     assert(!request("#42949672960000512345").key && !request("#1234567890000x512345").key);
+    send("!wi");auto narrow=request("n2\r");
+    assert(narrow.key==badge::UsbCommand::Windows && narrow.value==2);
+    assert(request("!win6").value==6 && !request("!win3").key && !request("!win6c").key);
     send("!fi");auto fix=request("x4\r");
     assert(fix.key=='!' && fix.value==4);
     send("!ba");auto bat=request("t2\r\n");

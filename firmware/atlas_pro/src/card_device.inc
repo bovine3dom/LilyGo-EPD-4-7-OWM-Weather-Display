@@ -36,18 +36,21 @@ const ridebook::DarwinPrior* runningTrial(){
     return tables?&tables->law:nullptr;
 }
 #endif
+#ifdef H752_WIDE_TRIAL
+// Leave room for a second journey on entering saved replay, the next
+// graph page and a map plane. Each extra clock owns one stable block.
+void* extraClock(size_t bytes){
+    constexpr size_t reserve=sizeof(eur::CardJourney)+sizeof(eur::Network)+field::Plane;
+    return ESP.getFreePsram()>=reserve+bytes?ps_malloc(bytes):nullptr;
+}
+#endif
 bool allocateJourney(){
     if(!cardRide){
         auto p=ps_malloc(sizeof(eur::CardJourney));if(!p)return false;
         cardRide.reset(new(p) eur::CardJourney);
         if(sdOnly && !replay.active())cardRide->passage.audit=liveAudit;
 #ifdef H752_WIDE_TRIAL
-        if(sdOnly)cardRide->passage.serviceBudget(eur::CardPassage::Limit,[](size_t bytes)->void*{
-            // Leave room for a second journey on entering saved replay,
-            // the next graph page and a map plane.
-            constexpr size_t reserve=sizeof(eur::CardJourney)+sizeof(eur::Network)+field::Plane;
-            return ESP.getFreePsram()>=reserve+bytes?ps_malloc(bytes):nullptr;
-        });
+        if(sdOnly)cardRide->passage.serviceBudget(eur::CardPassage::Limit,extraClock);
 #endif
 #ifdef H752_DISCOVERY_TRIAL
         cardRide->discoveryNoise({.9f,8});

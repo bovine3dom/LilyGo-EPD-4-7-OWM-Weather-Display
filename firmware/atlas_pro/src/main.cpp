@@ -880,6 +880,9 @@ void junctionReport(uint32_t now){
     for(unsigned j=0;j<std::min(32u,picker.list.total);++j){auto r=picker.row(j);Serial.printf("CHOICE %u line=%d %s rank=%d to=%s\n",j,r->train.line,r->name,r->rank,r->route.to.name);}
 }
 #include "boarding_device.inc"
+#ifdef H752_WIDE_TRIAL
+#include "wide_probe.inc"
+#endif
 #ifdef H752_ATLAS_PROFILE
 #include "profile_atlas.inc"
 #endif
@@ -1099,6 +1102,9 @@ void input(uint32_t now){
        !(usbTest::window.mode==badge::UsbBattery::Series && command=='l'))return;
 #endif
     switch(command){
+#ifdef H752_WIDE_TRIAL
+        case badge::UsbCommand::Windows:wideProbe(request.value);break;
+#endif
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'r':if(!testOwns)selectView(View::Trip);break;
         case 'M':if(!testOwns)selectView(View::History);break;
