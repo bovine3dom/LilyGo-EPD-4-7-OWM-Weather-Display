@@ -570,6 +570,25 @@ public:
         if(auto d=current(tt,ride,a,now))out=*d;
         else out.clear();
     }
+    // Sample a phase of the current service clock without moving the cache
+    // into the future. Preserve motion ranks across the proposed windows.
+    template<unsigned Count,class Emit>
+    bool preview(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now,
+                 uint32_t ms,bool other,Emit emit)const{
+        auto a=measuredAnchor(tt,ride,live,now);
+        if(n!=1 || !current(tt,ride,a,now))return false;
+        auto& m=modes[0];PhasePosterior base;auto& state=conditional(ride,m,a,base);
+        auto& law=state.law(other);auto q=tt.plan(m.key);
+        Motion move(m,a,now+ms,noise,ride.events);
+        float previous=0;
+        for(unsigned i=0;i<Count;++i){
+            auto f=trajectory(q,m,hint,a,now+ms,other,law.quantile((i+.5f)/Count),move);
+            if(!f.ok)return false;
+            if(i && (f.chain-previous)*f.dir<0)f.chain=previous;
+            previous=f.chain;emit(f);
+        }
+        return true;
+    }
     Forecast ahead(const Timetable& tt,const RideSession& ride,const TunnelAnchor& live,uint32_t now,uint32_t ms)const{
         if(!cached || !envelope.point.ok || !n || winner>=n || tt.tag!=tag || ride.revision!=revision)return {};
         auto a=measuredAnchor(tt,ride,live,now);if(a.at!=anchorAt || a.fix.utc!=anchorUtc)return {};

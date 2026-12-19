@@ -602,6 +602,7 @@ public:
     float leadingWeight()const{return probability(preferred());}
     Branch& active(){return paths[preferred()];}
     Branch& branch(unsigned i){return paths[i];}
+    const Branch& branch(unsigned i)const{return paths[i];}
     void receptionGain(const float* gain,bool sky,uint32_t at,bool repeated,uint32_t request,unsigned samples=0){
         Weights raw,logs;
         raw.fill(NAN);

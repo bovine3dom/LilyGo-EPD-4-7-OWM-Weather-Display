@@ -3,7 +3,7 @@
 // A trial has a known train, one initial observation, and at most one radio
 // window. The station clock and every candidate start are frozen at the seed.
 #include <iomanip>
-#include "../firmware/atlas_pro/src/assist_map.h"
+#include "../firmware/atlas_pro/src/assist_window.h"
 namespace assist_timing {
 using Time=int64_t;
 struct Fix {
@@ -358,7 +358,9 @@ static Time afterCall(Time due,int lag){
 struct PolicyReplay {
     phone::Requests planner;
     eco::Policy eco;
-    unsigned checks=0;
+    unsigned checks=0,offers=0;
+    phone::SearchWindow window;
+    bool plan=false;
     uint32_t next(uint32_t now) const{
         return std::max(2000u,std::min(planner.gps.remaining(now),planner.checkWait(now)));
     }
@@ -379,7 +381,15 @@ struct PolicyReplay {
             return !planner.gps.remaining(now) && eco::phoneOpening(s) &&
                 (age>=600000 || (useful && age>=60000))?phone::Decision::Search:phone::Decision::Wait;
         }
-        return planner.decide(now,age,s,phone::prediction(e),eco.surpriseLevel(now)).action;
+        auto d=planner.decide(now,age,s,phone::prediction(e),eco.surpriseLevel(now));
+        if(plan){
+            auto offer=window.plan(d,planner,&binding::cardRide->passage,e,now,age,false);
+            if(offer.saving>0){
+                ++offers;
+                printf("Offer %lld %u %.3f %.3f\n",(long long)now,offer.wait,offer.saving,d.risk);
+            }
+        }
+        return d.action;
     }
     void before(const Fix& f){
         MapEstimate e;static ridebook::PositionDensity law;
@@ -610,6 +620,9 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
     binding::awayFromGraph=binding::awayFromTable=false;binding::receiverCentre={};
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
     test.apply(j);
+    static FlightRow rows[RouteAudit::Slots];
+    RouteAudit audit;
+    if(test.serviceDiagnostics){audit.buffer=rows;j.passage.audit=&audit;}
     Time last=0,start=begin+1000*offset;
     for(auto& r:d.targets)if(!r.badge && r.utc>=begin && r.utc<until){
         while(start+15000<=r.utc){
@@ -618,6 +631,17 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
                 deliver(*f,start+15000);last=f->utc;
                 if(test.serviceDiagnostics){
                     auto& p=j.passage;
+                    assert(!audit.lost);
+                    for(unsigned i=0;i<audit.pending;++i){
+                        auto& row=rows[i];
+                        if(row.kind!=FlightRow::Odds || row.flags!=RouteAudit::PhoneFix ||
+                           (row.sigma&RouteAudit::Bootstrap))continue;
+                        RouteAudit::Change m;
+                        std::memcpy(&m,reinterpret_cast<uint8_t*>(&row)+24,sizeof m);
+                        printf("Factor %s %u %u %u %u %.6g %.6g %.6g %.6g %.6g\n",test.name,leg,row.utc,
+                               m.generation,row.view?row.view&15:1,m.before,m.after,m.first,m.second,m.position);
+                    }
+                    audit.pending=0;
                     for(unsigned i=0;i<p.branches();++i){
                         auto& b=p.branch(i);auto& key=b.trip.selected;
                         unsigned rank=0;
@@ -639,8 +663,70 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         printf("Recorded %s %u %lld %lld",test.name,leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
         score(e,r,-1);
     }
+    j.passage.audit=nullptr;
 }
-static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=false){
+// No labels reach an automatic run. Only the rider arm receives a train
+// and a common seed. Advance the request clock even across reference gaps.
+static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int offset,bool pinned){
+    Trial seed;
+    if(pinned){
+        auto it=d.lower(leg.begin);
+        if(it==d.phone.end() || it->delivered>=leg.until)return false;
+        seed.seed=&*it;seed.decision=it->delivered;seed.train=leg.train;
+    }
+    Time from=pinned?seed.decision:leg.begin;
+    const char* labels[]={"all","window","splits","stations","portals"};
+    for(unsigned arm=0;arm<std::size(labels);++arm){
+        binding::receiverCentre={};
+        if(pinned)select(seed);
+        else{
+            binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
+            binding::awayFromGraph=binding::awayFromTable=false;
+            assert(binding::allocateJourney());binding::cardRide->bind(atlas.timetableId());
+        }
+        auto& control=interruptions[0];control.apply(*binding::cardRide);
+        PolicyReplay p;p.plan=arm!=0;
+        if(arm==2 || arm==3)p.window.portal=0;
+        if(arm==2 || arm==4)p.window.releaseM=0;
+        if(arm==3 || arm==4)p.window.splitM=0;
+        Time last=pinned?seed.seed->utc:0,next=from+1000*offset,start=0;
+        unsigned requests=0,hits=0;
+        auto it=std::lower_bound(d.targets.begin(),d.targets.end(),from,[](auto& r,Time at){return r.utc<at;});
+        for(Time now=from;now<leg.until;){
+            control.configureFan();
+            if(now==next){
+                if(start){
+                    auto f=d.search(start,warmup);
+                    if(f){p.before(*f);deliver(*f,now);last=f->utc;++hits;}
+                    p.planner.result(phone::Locate,now,true,f,0,f?phone::Acquired:phone::NoFix);
+                    next=now+p.next(now);start=0;
+                }else{
+                    auto action=p.decide(true,now,last?last:now-600000);
+                    if(action==phone::Decision::Search){
+                        p.planner.start(phone::Locate,now);start=now;next=now+15000;++requests;
+                        printf("Start %u %u %lld\n",index,arm,(long long)now);
+                    }else if(action==phone::Decision::Check){
+                        ++p.checks;p.planner.start(phone::CheckCache,now);
+                        p.planner.result(phone::CheckCache,now+3000,true,false,1);
+                        next=now+3000;
+                    }else next=now+p.next(now);
+                }
+            }
+            while(it!=d.targets.end() && it->utc==now){
+                auto& r=*it++;if(r.badge)continue;
+                MapEstimate e;ridebook::PositionDensity law;
+                snapshot(e,law,uint32_t(now));
+                printf("Recorded %s %u %lld %lld",labels[arm],index,
+                       (long long)now,last?(long long)(now-last):-1LL);
+                score(e,r,-1);
+            }
+            now=it==d.targets.end()?next:std::min(next,it->utc);
+        }
+        printf("Cost %u %u %u %u %u %u\n",index,arm,requests,hits,p.checks,p.offers);
+    }
+    return true;
+}
+static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=false,bool plan=false){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
@@ -654,6 +740,14 @@ static int run(bool serviceTrial=false,bool sensitivity=false,bool interrupt=fal
     Data d;d.read();unsigned total=0;
     for(unsigned i=0;i<legs.size();++i){
         auto& l=legs[i];
+        if(plan){
+            assert(first>=0 && first<600);
+            if(experiment!='A'){
+                atlas.beginFrame();bool found=l.identify(d);end();
+                if(!found){printf("Absent %u\n",i);continue;}
+            }
+            total+=windows(i,l,d,warmup,first,experiment!='A');continue;
+        }
         if(experiment=='A'){
             assert(first>=0 && first<600);
             if(interrupt){
