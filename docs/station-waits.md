@@ -8,6 +8,113 @@ The [badge](../tools/ridebook/rail_traffic.hpp) accounts for this from the first
 
 For travel between calls, see [departure history and intermediate timing points](darwin-progress.md).
 
+## Before service identification
+
+The [departure trial](../tools/ridebook/rail_departure.hpp) applies to the local rail part of the position distribution.
+It uses the same coefficients for every railway. A timed route uses the scheduled stop model below.
+The [running-time experiment](darwin-progress.md) has its own switch.
+
+Set `PLATFORMIO_BUILD_FLAGS=-DH752_DEPARTURE_TRIAL` for the Europe SD build.
+The badge uses 14 survival values in flash. It can run offline with any timetable edition.
+The source of the first fit is Darwin, which reports British train movements.
+Other sources can supply actual stop durations. Keep forecast times separate from actual events.
+
+For a public stop of length `d`, a random observation can start at `max(0, d − t)` different seconds
+and still include another observation `t` seconds later. Use seconds throughout:
+
+```text
+J(t) = sum(max(0, d − t)) / sum(d)
+S(t) = b × J(t) + (1 − b) × exp(−t / 300)
+P(clock departure within x | observed stop t) = p × (1 − S(t + x) / S(t))
+```
+
+* Interpolate `J` between the fitted points. Beyond 30 minutes use an inverse-square tail with the same initial slope.
+* Start with `b = 0.5` for public stops. The exponential term allows for other waits, including boarding.
+  The observed duration changes the relative odds of both waits.
+* Use `p = 0.8` for the contribution of the clock. The other 20% keeps the receiver projection.
+  Apply this weight after conditioning on duration. A long wait can precede a departure from the origin.
+  Both weights are trial settings. The public stop fit estimates only `J`.
+* The [stand filter](../tools/ridebook/rail_evidence.hpp) estimates the duration and probability of a continuous stop.
+  Use their product for `t`. A later position without speed reduces this duration with a 180-second decay time.
+  Reprocess the 80-epoch history in measurement order for late fixes. A display update leaves `t` unchanged.
+* The [rail projection](../tools/ridebook/rail_fan.hpp) shares the wait quantiles across possible tracks and display frames.
+  The speed response reduces extra motion as measured speed increases. The off-rail distribution stays separate until the final mixture.
+  Check the [recorded clock values](offline-flight.md#score-a-frozen-european-forecast) against the reference journey.
+
+### Fit and check the public stop curve
+
+Use the [fitter](../tools/ridebook/stop_survival.py) with the archive reader below. Run one job with one thread.
+
+```sh
+python3 tools/ridebook/stop_survival.py --darwin "$ARCHIVE/data/gb_darwin_realtime_push" \
+  --fit 2026-11-16 2026-11-19 2026-11-21 --check 2026-11-26 2026-11-29 2026-12-01
+python3 tools/ridebook/stop_survival.py --fit training.csv --check validation.csv
+```
+
+For other networks, supply `dwell_s` in seconds and an optional `count` for each duration.
+Use one actual arrival and departure pair per public visit. Keep whole services in one set.
+Check the printed values against `publicStop` when changing the fit.
+
+The training dates supplied 172,729 pairs and the check dates supplied 152,037 pairs.
+The reader counted 17,718 incomplete and 1,938 reversed pairs separately.
+The times have minute precision. The 28,075 training and 25,024 check pairs with equal times contribute zero observed seconds.
+The check estimates the time left in a known public stop. The comparison uses a 300-second exponential wait.
+Use the one-dimensional energy score (CRPS) in seconds and central intervals at 50/80/90/95%.
+
+| Observed s | Exposure min | Chance of 120 s more | CRPS, exponential → fitted | Coverage %, exponential → fitted |
+|---:|---:|---:|---:|---|
+| 0 | 206,282 | 16.3% | 117.00 → 53.06 | 26/66/84/92 → 50/80/90/95 |
+| 60 | 79,269 | 25.0% | 127.77 → 81.83 | 29/67/84/92 → 50/80/90/95 |
+| 120 | 33,706 | 40.5% | 145.00 → 125.47 | 39/73/86/92 → 49/80/90/95 |
+| 300 | 10,111 | 60.2% | 203.42 → 201.55 | 47/76/86/91 → 51/81/92/96 |
+| 600 | 3,166 | 70.1% | 320.42 → 308.57 | 41/67/78/85 → 52/82/93/97 |
+
+### Check the full position distribution
+
+Run the [automatic matching tests](fusion-lab.md#allow-a-departure-after-a-stationary-fix) with and without a timed route.
+Compare `all` with `empirical` at the same times. Include phone receiver error. Use mean energy score in metres.
+Coverage targets are 50/80/90/95%. A pair is partial when either distribution is partial.
+
+**Nice to Shanklin, 16–17 December.** All 861 forecasts paired. All 753 forecasts with a rider selection kept the same scores.
+The trial made 36 complete forecasts partial. All 108 automatic pairs were partial.
+An earlier trial conditioned the chance of continued rest on the observed duration too.
+That trial gave 4,002 m and 9/20/22/22% automatic coverage. The field baseline gave 4,028 m and 8/20/21/22%.
+The revised trial gave 3,739 m and 8/23/37/48%. The exponential `leave` trial gave 3,724 m and 8/26/39/50%.
+The host build with the badge switch enabled matched the 861 trial scores, coverage ranks and service states.
+Use this journey for development. Reserve the next journey for validation.
+
+| Scope and fix age | Pairs | Mean score, baseline → trial | Coverage %, baseline → trial |
+|---|---:|---:|---|
+| Complete | 693 | 808 → 808 | 43/65/76/84 → same |
+| Complete, <10 s | 8 | 35 → 35 | 38/63/88/100 → same |
+| Complete, 10–59 s | 113 | 100 → 100 | 46/73/84/91 → same |
+| Complete, 60–299 s | 349 | 603 → 603 | 42/62/72/81 → same |
+| Complete, 300–599 s | 166 | 1,312 → 1,312 | 51/70/78/86 → same |
+| Complete, 600+ s | 57 | 2,110 → 2,110 | 12/58/75/77 → same |
+| Partial | 168 | 3,137 → 2,951 | 20/35/39/41 → 20/36/49/58 |
+| Partial, 10–59 s | 8 | 80 → 80 | 75/88/100/100 → same |
+| Partial, 60–299 s | 58 | 1,264 → 1,230 | 22/45/48/50 → 22/45/48/66 |
+| Partial, 300–599 s | 87 | 4,593 → 4,276 | 16/25/25/26 → 16/28/44/47 |
+| Partial, 600+ s | 15 | 3,565 → 3,444 | 7/20/53/60 → 7/27/60/67 |
+
+**13 December, Switzerland, Italy and France.** Use IC21 667, RE80 25519, IC 641 and C3 86076.
+Simulate 15-second phone requests every ten minutes with a five-second warmup. Pool initial offsets of 0 and 300 seconds.
+Both models missed 98 forecasts. The two offsets use the same journeys. The exponential model scored 1,329 m
+and 40/64/79/84% on the partial pairs. The trial gave a higher score on the eight complete pairs and on long gaps.
+
+| Scope and fix age | Pairs | Mean score, baseline → trial | Coverage %, baseline → trial |
+|---|---:|---:|---|
+| Complete | 8 | 24.86 → 35.52 | 100/100/100/100 → same |
+| Complete, <10 s | 1 | 17.30 → 17.30 | 100/100/100/100 → same |
+| Complete, 10–59 s | 3 | 18.01 → 19.35 | 100/100/100/100 → same |
+| Complete, 60–299 s | 4 | 31.88 → 52.20 | 100/100/100/100 → same |
+| Partial | 1,902 | 1,355 → 1,324 | 40/64/77/83 → 40/64/78/85 |
+| Partial, <10 s | 26 | 22.17 → 22.15 | 92/100/100/100 → same |
+| Partial, 10–59 s | 164 | 74.23 → 74.12 | 54/79/89/96 → 54/79/89/98 |
+| Partial, 60–299 s | 689 | 531 → 520 | 43/64/81/87 → 43/64/82/89 |
+| Partial, 300–599 s | 765 | 1,728 → 1,660 | 34/60/73/78 → 34/61/75/82 |
+| Partial, 600+ s | 258 | 3,397 → 3,404 | 40/60/71/75 → 40/60/71/77 |
+
 ## What the station reports show
 
 Use [the archive reader](../tools/ridebook/dwell_delays.py) with the local datagrabber archives.

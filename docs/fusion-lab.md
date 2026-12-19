@@ -261,7 +261,9 @@ for a separate experiment with a known train.
 The [rail model](../tools/ridebook/rail_fan.hpp) keeps the measured position, time and speed.
 Before it has a service clock, the train can wait or leave in either direction.
 The probability of departure by age `t` seconds is `p × (1 − exp(−t / 300))` at rest.
-Use `wait` for p = 0.45, `leave` for p = 0.80 and `all` for the field value of zero.
+Use `wait` for p = 0.45, `leave` for p = 0.80 and `all` for the baseline value of zero.
+The [`empirical` trial](station-waits.md#before-service-identification) also uses actual stop durations and the measured wait.
+The `WaitClock` rows give the estimated stand in seconds and the probability of departure within two minutes.
 The departure adds a normal acceleration towards 18 m/s. Its effect decreases as measured speed increases.
 The model pairs larger progress with higher quantiles of the original motion distribution.
 At a switch, only the probability that reaches it can take a branch. Graph limits can make the forecast partial.
@@ -290,7 +292,8 @@ The report checks that a second field run gives identical forecasts.
 At rest, all four automatic runs gave 16.97 m and 85/95/97/97% coverage on 142 complete forecasts.
 On the walk all gave 23.98 m and 71/83/89/93% on 82 complete forecasts.
 They gave 21.10 m and 83/97/99/100% on 75 partial forecasts. All queries had forecasts.
-These checks cover up to 90 seconds of silence. Test a long wait on a platform before changing the field value.
+The `empirical` trial reproduced these results. These checks cover up to 90 seconds of silence.
+Use a long platform wait on a new journey to test the trial.
 
 ## Test stationary periods and receiver drift
 

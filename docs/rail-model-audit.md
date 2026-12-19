@@ -489,7 +489,7 @@ Reserve the whole journey for validation. Run these checks before fitting new co
 1. Count the raw observations, phone deliveries, complete, partial and missing forecasts.
    Count skipped [forecast snapshots](offline-flight.md#score-a-frozen-european-forecast) separately.
    Preserve room for raw observations when the SD queue fills.
-2. Compare the [departure model](fusion-lab.md#allow-a-departure-after-a-stationary-fix) during automatic matching.
+2. Compare the [departure trial](station-waits.md#before-service-identification) with both the field and exponential clocks.
    Compare long platform waits with actual departures. Use rider selections to check service identity after each search.
 3. Test [measured phone turns](rail-turns.md) on the same hidden GPS intervals as the field model and mirror control.
    Separate stable and hand-held intervals. The complete motion stream stays in the exported phone file.
@@ -501,7 +501,8 @@ Reserve the whole journey for validation. Run these checks before fitting new co
 
 ### Recorder work
 
-* Keep the time of each forecast query under queue pressure. Count delayed writes and skipped snapshots separately.
+* From `b9475c3`, check the [queue counters](offline-flight.md#score-a-frozen-european-forecast) against gaps in query times.
+  The recorder keeps the original query time. It counts delayed writes and skipped snapshots separately.
 * Save the proposed services, scores, omitted count and retained keys at each search. Record the cause of each route load failure.
 * Log the prior odds for each branch and the changes from position, speed, sky count and terrain.
   Keep the receiver time and the phone request ID. Compare the live weights with the [host replay](fusion-lab.md).

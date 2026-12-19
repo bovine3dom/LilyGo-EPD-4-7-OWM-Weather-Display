@@ -49,7 +49,7 @@ The flash log holds **52,377 records of 80 bytes**. Each record has a CRC. A pow
 
 The field build `4667f93` introduced FAT32 recording for the ride and the receiver survey. The [European build](europe-badge.md) uses the batch sizes below. The flash header above gives permission for both. Leave the badge awake on the live map. It records on battery or USB. Sleep pauses the receiver. An orderly sleep or power-off saves the pending batch first. Wake resumes recording.
 
-The badge creates `/FIELDLOG/<session>/00000001.RID` on the existing filesystem. Each segment holds up to 1 MiB. A restart or recovery from a card error starts a new folder. Each batch contains the same 80-byte records as the flash log. The badge closes the file, opens it again and compares the new bytes with the original records. The writer checks the card after three seconds. In the USB profile, send `l` to request a flush and read the status. Check that `pending=0` before a reset. It then groups up to 192 records per batch. With a flash copy, the timer is two minutes. With records in RAM only, the timer is one minute. A busy bus or map can delay the write. BOOT sleep requests an immediate save. A sudden loss of power can lose the last RAM-only batch.
+The badge creates `/FIELDLOG/<session>/00000001.RID` on the existing filesystem. Each segment holds up to 1 MiB. A restart or recovery from a card error starts a new folder. Each batch contains the same 80-byte records as the flash log. The badge closes the file, opens it again and compares the new bytes with the original records. The writer checks the card after three seconds. In the USB profile, send `l` to request a flush and read the status. Check that `pending=0` before a reset. A batch becomes due at 192 records. With a flash copy, the timer is two minutes. With records in RAM only, the timer is one minute. A busy bus or map can delay the write. BOOT sleep requests an immediate save. A sudden loss of power can lose the last RAM-only batch.
 
 The badge also copies records to internal flash until **24,000 slots remain**. It keeps those slots for a card failure. With a missing or full card, ordinary ride recording continues in flash; satellite packets can use all but the last 12,000 slots. The badge checks the card again after two minutes. It leaves about 16 MiB free on the card. Sudden power loss can cost the latest batch once flash mirroring ends.
 
@@ -458,11 +458,19 @@ A card failure discards derived forecasts from the failed batch. The flash reser
 Send `l` over USB. Check `FORECAST` for queued, empty, partial, invalid, busy and discarded counts.
 `busy` counts skipped forecasts. `pressure` counts skips for space. `unavailable` counts skips before card verification.
 `deferred` counts delayed writes. One delayed write can still save every forecast. `peak` gives the highest queue size in rows.
-Each accepted type 24 header with `listed = 254` saves the previous queue size in `quality` and `signal` (low byte first).
+Each accepted type 24 header with `listed = 254` saves the previous queue size in `quality` and `signals` (low byte first).
 The next three counters cover the interval since the last accepted header, or since boot for the first header.
 Read `good_signals`, `sats_used` and `fourth_cn` as unsigned bytes for pressure, availability skips and deferred writes.
 Each counter stops at 255. Use the USB totals to check larger gaps or the last interval.
-Check `SDRIDE` for verified rows. The [host test](../tests/test_europe_badge.cpp) exercised both 15–16 and
+Check `SDRIDE` for verified rows.
+
+The [departure trial](station-waits.md#before-service-identification) uses the four free service words for a local rail forecast.
+For type 24 with `line = 0` and `date = 0x31545044` (`DPT1`), `station` gives the effective observed stop duration in milliseconds.
+The two chain words give the clock probabilities of departure in 120 and 600 seconds in parts per million.
+These values precede the speed response and the mixture with the off-rail position.
+The scorer counts `departure_clocks` and exports the three values with each matched reference.
+
+The [host test](../tests/test_europe_badge.cpp) exercised both 15–16 and
 16–17 December with edition 19. Each simulated trip supplied 3,876 projections at 15-second intervals.
 They used 3,870,560 bytes before queue limits. The clock changed once during the simulated Channel gap.
 
