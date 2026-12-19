@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_schedule.h"
+#include "clock_workers.h"
 #include <array>
 #include <cstdlib>
 #include <memory>
@@ -86,6 +87,7 @@ public:
     static constexpr unsigned Limit=MapAxes::Services;
     static_assert(Limit==6); // search mask, telemetry and sky scratch
     RouteAudit* audit=nullptr;
+    ClockBatch::Dispatch dispatch=nullptr;
     struct Branch {
         sd::RouteProfile profile;
         ContextWindow context;
@@ -945,9 +947,10 @@ public:
         };
         Evidence obs[Limit];
         float lateral=NAN,local=localRatio();
-        for(unsigned i=0;i<count;++i){
-            obs[i]=apply(i);lateral=fminf(lateral,obs[i].nearest);
-        }
+        // Two alignments of one service can share a RouteCard read
+        // cache. Only independent service windows can locate in parallel.
+        ClockBatch::apply(distinct?dispatch:nullptr,count,[&](unsigned i){obs[i]=apply(i);});
+        for(unsigned i=0;i<count;++i)lateral=fminf(lateral,obs[i].nearest);
         if(!late)
             alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
         if(distinct && !bootstrap && model.pace.fraction>0 && elapsed>0)
@@ -1202,10 +1205,9 @@ public:
         if(!ready())return false;
         unsigned k=preferred(),available=0;
         ridebook::RailQuery other[Limit]{};
-        for(unsigned i=0;i<count;++i){
-            other[i]=paths[i].query(now);
+        ClockBatch::apply(dispatch,count,[&](unsigned i){other[i]=paths[i].query(now);});
+        for(unsigned i=0;i<count;++i)
             if(other[i].valid() && other[i].density->n<=2)available|=1u<<i;
-        }
         if(available && !(available&(1u<<k))){
             for(unsigned i=0;i<count;++i)if((available&(1u<<i)) &&
                   (!(available&(1u<<k)) || logWeight(i)>logWeight(k)))k=i;

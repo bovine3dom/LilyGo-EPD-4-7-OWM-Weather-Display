@@ -30,28 +30,49 @@ void run(unsigned limit){
         bool found=j.tick(fix.ms,sdTerrain.rideFiles());
         sdTerrain.finish(relief);
         auto load=micros()-t;
-        unsigned n=0,total=0,worst=0,mode=0;
+        struct Times {unsigned n=0,total=0,worst=0;uint32_t hash=2166136261u;};
+        Times stats[2];unsigned mode=0;
         float sum=0;
-        for(unsigned i=0;i<16 && path.ready();++i){
-            badge::MapEstimate pose;
-            t=micros();
-            bool visible=path.position(pose,*law,fix.ms+3000+100*i,nullptr,false);
-            unsigned took=micros()-t;
-            if(visible){
-                ++n;total+=took;worst=std::max(worst,took);
-                mode=law->n;
+        // Repeat exactly the same epochs. Reverse order on the warm pass.
+        // The last tick of pass one differs from the first of pass two.
+        for(unsigned pass=0;pass<2;++pass){
+            unsigned dual=warm^pass;auto& m=stats[dual];
+            path.dispatch=dual?eur::ClockWorker::dispatch:nullptr;
+            for(unsigned i=0;i<16 && path.ready();++i){
+                badge::MapEstimate pose;
+                t=micros();
+                bool visible=path.position(pose,*law,fix.ms+3000+100*i,nullptr,false);
+                unsigned took=micros()-t;
+                if(visible){
+                    ++m.n;m.total+=took;m.worst=std::max(m.worst,took);
+                    mode=law->n;
+                    auto add=[&](float x){
+                        uint32_t bits;memcpy(&bits,&x,sizeof bits);
+                        m.hash=(m.hash^bits)*16777619u;
+                    };
+                    add(pose.pose.p.x);add(pose.pose.p.y);add(pose.train.meanSpeed);
+                    for(unsigned k=0;k<mode;++k){
+                        auto& p=law->paths[k];add(p.mass);
+                        for(int j=0;j<=law->N;++j){add(p.x[j]);add(p.law.at(j));}
+                    }
+                }
+                delay(1);
             }
-            delay(1);
         }
+        auto& serial=stats[0];auto& parallel=stats[1];
+        // The last pass used the worker on the cold search.
+        bool dual=path.dispatch!=nullptr;
         fix.ms+=8000;fix.utc+=8;fix.lat-=164;fix.lon-=70;
         t=micros();path.observe(fix);j.refreshWinner();
         auto update=micros()-t;
         for(unsigned k=0;k<path.branches();++k)sum+=path.probability(k);
-        Serial.printf("WIDEBENCH limit=%u warm=%u ok=%u total=%u wanted=%u loaded=%u mass_ppm=%u load_us=%u bytes=%u mounts=%u frames=%u paths=%u mean_us=%u max_us=%u update_us=%u audit=%u lost=%u free=%u largest=%u stack=%u\n",
+        Serial.printf("WIDEBENCH limit=%u warm=%u ok=%u total=%u wanted=%u loaded=%u mass_ppm=%u load_us=%u bytes=%u mounts=%u frames=%u paths=%u mean_us=%u max_us=%u update_us=%u audit=%u lost=%u free=%u largest=%u stack=%u seq_us=%u seq_max=%u dual_update=%u equal=%u worker=%u heap=%u\n",
             limit,warm,unsigned(found && !j.error),unsigned(j.page.total),j.page.requestWidth(),path.branches(),
             unsigned(sum*1000000+.5f),unsigned(load),unsigned(sdTerrain.readBytes-bytes),unsigned(sdTerrain.starts-starts),
-            n,mode,n?total/n:0,worst,unsigned(update),audit.pending,audit.lost,ESP.getFreePsram(),ESP.getMaxAllocPsram(),
-            unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+            parallel.n,mode,parallel.n?parallel.total/parallel.n:0,parallel.worst,unsigned(update),
+            audit.pending,audit.lost,ESP.getFreePsram(),ESP.getMaxAllocPsram(),unsigned(uxTaskGetStackHighWaterMark(nullptr)),
+            serial.n?serial.total/serial.n:0,serial.worst,unsigned(dual),
+            unsigned(serial.n==16 && parallel.n==16 && serial.hash==parallel.hash),eur::ClockWorker::headroom(),ESP.getFreeHeap());
         path.audit=nullptr;
         if(!sdTerrain.timetableId())break;
         delay(1);

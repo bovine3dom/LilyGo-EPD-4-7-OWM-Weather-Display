@@ -662,7 +662,7 @@ public:
                     best=weight;winner=j;envelope.point=f;envelope.departure=m.departure;
                     if(m.departure.call>=0)envelope.departure.waiting=state.probability(!m.departure.held());
                     envelope.reports=state.reports;envelope.views=state.views;
-                    envelope.shift=(state.reports || state.views)?float(f.delay-path(0).delay):0;
+                    envelope.shift=0;
                     envelope.measuredLag=m.lag.at?m.lag.seconds:NAN;
                     envelope.pastEnd=f.next==int(q.n)-1 && f.platform && f.atStation==q.stop(q.n-1).id &&
                         !start && int64_t(a.fix.utc)+(now-a.at)/1000>q.arr(q.n-1)+f.delay+120;
@@ -674,7 +674,10 @@ public:
                 bool wasStopped=false,wasPlatform=false;uint32_t prevStation=0;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);
-                    auto sample=path(z);if(!sample.ok)sample=f;
+                    auto sample=z==middle?f:path(z);
+                    if(preferred && i==MotionLaw::Half && (state.reports || state.views))
+                        envelope.shift=float(f.delay-sample.delay);
+                    if(!sample.ok)sample=f;
                     x[i]=sample.chain;extraHold|=sample.extraHold;
                     // Ordered support, including flat stretches at stations.
                     if(i && (x[i]-x[i-1])*f.dir<0)x[i]=x[i-1];

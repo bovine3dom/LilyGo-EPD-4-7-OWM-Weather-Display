@@ -1980,6 +1980,35 @@ static void boardingWithoutFix(){
 // give different arrival times for one departure. Keep their row numbers
 // and weights while allocating the route windows to different services.
 #include "test_search_window.h"
+#include <thread>
+static void dualClocks(CardPassage& path,uint32_t now){
+    auto both=[](ClockBatch& b){
+        std::thread worker([&]{b.run();});
+        b.run();worker.join();
+    };
+    auto ages={0u,31000u,137500u,420000u,1200000u};
+    auto revision=path.revision();
+    for(auto age:ages){
+        MapEstimate first,second,spare;
+        ridebook::PositionDensity a,b;
+        path.dispatch=nullptr;
+        assert(path.position(first,a,now+age,nullptr,false));
+        // Evict the same-tick cache so the second pass does real work.
+        assert(path.position(spare,b,now+age+1,nullptr,false));
+        path.dispatch=both;
+        assert(path.position(second,b,now+age,nullptr,false));
+        assert(a.n==b.n && a.total==b.total && a.partial==b.partial);
+        assert(first.pose.p.x==second.pose.p.x && first.pose.p.y==second.pose.p.y);
+        assert(first.train.meanSpeed==second.train.meanSpeed && first.train.positionSpread==second.train.positionSpread);
+        for(unsigned j=0;j<a.n;++j){
+            auto& x=a.paths[j];auto& y=b.paths[j];
+            assert(ridebook::sameRun(x.key,y.key) && x.mass==y.mass && x.alternate==y.alternate);
+            for(int i=0;i<=a.N;++i)assert(x.x[i]==y.x[i] && x.law.at(i)==y.law.at(i));
+        }
+    }
+    path.dispatch=nullptr;
+    assert(path.revision()==revision);
+}
 static void sharedDeparture(){
     if(feed.parisMinute!=december.parisMinute)return;
     journey.reset();
@@ -2080,6 +2109,7 @@ static void sharedDeparture(){
     assert(paths.position(mark,law,fix.ms+3000,nullptr,false) && mark.visible());
     checkSnapshot(paths,mark);
     searchWindow(paths,mark,fix.ms+3000);
+    dualClocks(paths,fix.ms+3000);
     float gain[CardPassage::Limit]={};gain[n-1]=30;
     auto last=paths.probability(n-1);
     paths.receptionGain(gain,false,fix.ms+4000,false,0);journey.refreshWinner();
