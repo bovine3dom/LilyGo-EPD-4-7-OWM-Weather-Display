@@ -51,7 +51,12 @@ bool energyPoints(const PositionDensity& d,Project project,Platforms platforms,E
                 if(law.tracks.count()){
                     for(unsigned k=0;k<law.tracks.count();++k){
                         auto v=law.tracks.point(k);
-                        if(!emit(j,v.east,v.north,mass*law.probability(k)))return false;
+                        // Splitting the smallest representable cell across
+                        // platforms can round an individual point to zero.
+                        // As for a zero cell above, keep the full log odds
+                        // in the filter and omit only the zero cloud point.
+                        float w=mass*law.probability(k);
+                        if(w!=0 && !emit(j,v.east,v.north,w))return false;
                     }
                     continue;
                 }

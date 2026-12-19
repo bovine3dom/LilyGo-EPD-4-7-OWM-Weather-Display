@@ -44,6 +44,11 @@ static void stationary(){
     PositionDensity d;d.add({},100,0,1,true);d.tracks={bytes,bytes+31};
     EnergyCloud<64> cloud;assert(cloud.freeze(d,rail) && cloud.size()==2);
     auto a=cloud.score(22,10);assert(close(a.spread,7.5f) && close(a.raw,7.5f));
+    // The tiny alternative is positive, but its two platform atoms
+    // round to zero. The forecast on the main branch stays scoreable.
+    d.add({1,1},100,0,std::numeric_limits<float>::denorm_min(),true);
+    assert(d.n==2 && d.paths[1].mass>0 && cloud.freeze(d,rail));
+    assert(cloud.size()==2 && close(cloud.score(22,10).raw,a.raw));
     d.crossFix={22,40,100,5};assert(cloud.freeze(d,rail));
     auto b=cloud.score(22,40,3);assert(b.raw<2 && b.observed>0);
     // A previous forecast must never survive a failed projection.
