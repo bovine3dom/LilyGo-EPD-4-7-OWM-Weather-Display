@@ -5,7 +5,7 @@
 namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64};
-struct Test {const char* name;unsigned omit,vectorArm=0;};
+struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
@@ -119,6 +119,7 @@ struct Replay {
         using namespace binding;
         cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;receiverCentre={};
         assert(allocateJourney());auto& j=*cardRide;j.bind(atlas.timetableId());
+        j.passage.progressPrior(test.prior);
         if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
         vectorArm=test.vectorArm;
         if(vectorArm)for(bool phone:{false,true})velocity_trial::setCourse(j.passage,phone,vectorArm);
@@ -144,7 +145,7 @@ struct Replay {
             test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved);
     }
 };
-static int run(const char* path,bool vectors=false){
+static int run(const char* path,bool vectors=false,bool darwin=false){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -171,6 +172,13 @@ static int run(const char* path,bool vectors=false){
     assert(std::cin.eof());
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
+    if(darwin){
+        for(unsigned i=0;i<std::size(timing_trial::arms);++i){
+            auto& arm=timing_trial::arms[i];
+            Replay{0}.run({i?arm.name:"all",0,0,i?&arm.model:nullptr},rows,refs);
+        }
+        return 0;
+    }
     if(vectors){
         constexpr const char* names[]={"all","course","strong","opposite","bends","mirror","neutral"};
         static_assert(std::size(names)==velocity_trial::Count);

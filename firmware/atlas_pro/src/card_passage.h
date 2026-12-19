@@ -86,11 +86,11 @@ public:
         sd::CurveVertex points[Vertices];
         ridebook::RunPlan plan()const{return tt.plan(trip.selected);}
         ridebook::RailQuery query(uint32_t now){return fusion.query(tt,trip,anchor,now);}
-        void start(ridebook::RunKey key,bool trafficTrial){
+        void start(ridebook::RunKey key,bool trafficTrial,const ridebook::DarwinPrior* running=nullptr){
             // Reinitialise the session directly in PSRAM, off the UI task stack.
             trip.~RideSession();new(&trip) ridebook::RideSession();
             trip.pin(key);anchor={};pending={};
-            auto noise=ridebook::fieldMotion();
+            auto noise=ridebook::fieldMotion();noise.darwin=running;
             noise.meets=context.traffic();
             if(trafficTrial)noise.dwell={}; // Compare the original crossing-only trial.
             fusion.reset(noise);
@@ -110,6 +110,7 @@ private:
     ContextCard context;
     sd::RouteProfile::Scratch scratch;
     BranchNoise model;
+    const ridebook::DarwinPrior* runningPrior=nullptr;
     ridebook::AlignmentOdds alignment;
     ridebook::PositionDensity localLaw; // scratch in PSRAM, off the UI task stack
     bool distinct=false,omitted=false;
@@ -382,6 +383,8 @@ public:
     const ridebook::PositionNoise& positionNoise(bool phone)const{return phone?handset:onboard;}
     void positionNoise(bool phone,ridebook::PositionNoise model){(phone?handset:onboard)=model;}
     void branchNoise(BranchNoise tuning){model=tuning;}
+    // Bind immutable tables before the first service selection.
+    void progressPrior(const ridebook::DarwinPrior* value){runningPrior=value;}
     void clear(){
         ++version;count=0;last=0;lag.n=0;distinct=omitted=false;alignment={};
         cursor=0;std::fill_n(measured,History,0);
@@ -544,7 +547,7 @@ private:
                 if(!b.profile.load(route,get,b.legs,b.tt.anchors,length,scratch))return 0;
             }
             if(!b.tt.bind(key,s.train.label,calls,length,id,b.profile.speeds(),b.context.tracks()))return 0;
-            b.start(key,trafficTrial);
+            b.start(key,trafficTrial,runningPrior);
         }
         return branches;
     }

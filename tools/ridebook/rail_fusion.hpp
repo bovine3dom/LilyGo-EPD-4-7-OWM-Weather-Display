@@ -66,6 +66,7 @@ struct MotionNoise {
     ClockNoise clock{};
     ViewNoise view{};
     DwellNoise dwell{};
+    const DarwinPrior* darwin=nullptr;
 };
 // Use the very same configuration on the card and in the paired replay.
 // Only a measured anchor gets the wider running process. Keep the prior
@@ -206,7 +207,7 @@ class RailFusion {
                 while(next<h.end && (q.flags(next)&2))++next;
                 if(h.observed)h.utcMs=int64_t(h.observed)*1000;
                 h.at=0;
-                Motion move(m,a,0,noise);
+                Motion move(m,a,0,noise,ride.events);
                 auto within=[&](float z){
                     auto f=trajectory(q,m,h,a,0,false,z,move);
                     return f.ok && (f.chain-q.stop(next).chain)*q.direction()<0;
@@ -327,7 +328,9 @@ class RailFusion {
         bool relative=false;
         SpeedMemory memory;
         const DwellNoise& dwell;
-        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,const MotionNoise& noise):memory(noise.memory),dwell(noise.dwell){
+        RunProgress running;
+        Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,const MotionNoise& noise,const Evidence& events):
+            memory(noise.memory),dwell(noise.dwell),running{noise.darwin,&events}{
             if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
             stopSigma=noise.stopSigma;
             memory.speed=std::min(memory.pace,memory.speed*noise.response.speedMemory(a.mps));
@@ -406,6 +409,7 @@ class RailFusion {
             meet.boarding=m.boarding;
         }
         if(!a.fix.utc && m.throughRank<1)z=MotionLaw{}.quantile(m.throughRank*MotionLaw::percentile(z));
+        auto running=move.running;running.z=z;
         if(m.meets || meet.dwell)meet.quantile=MotionLaw::percentile(z);
         if(!a.fix.utc){
             auto h=hint;
@@ -418,7 +422,7 @@ class RailFusion {
                 float elapsed=(h.clock(now)-1000*q.dep(h.board))*.001f-h.lag;
                 rate-=h.lag/std::max(120.f,elapsed);h.lag=0;
             }
-            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate,false,false,meet,-1,nullptr,NAN,{},{},events);
+            return forecastPhase(q,a,now,NAN,NAN,-1,false,0,&h,rate,false,false,meet,-1,nullptr,NAN,{},{},events,running);
         }
         // The fix locates the train now. Only the additional uncertainty
         // from motion follows the conditional clock. Use the same quantile
@@ -435,19 +439,19 @@ class RailFusion {
         Forecast f;
         if(stop>=0){
             if(hold>0)lag=std::max(lag,float(a.fix.utc-q.dep(stop))+hold);
-            f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true,false,meet,-1,nullptr,NAN,{},{},events);
+            f=forecastPhase(q,a,now,std::max(0.f,lag),NAN,stop,true,0,nullptr,rate,true,false,meet,-1,nullptr,NAN,{},{},events,running);
         }else if(waitHere && m.stay>=0){
             // The arrival time is uncertain. Draw the remaining dwell
             // and the clearance time on this same motion quantile.
             float p=std::max(.00001f,MotionLaw::percentile(z));
             float release=float(a.fix.utc-q.dep(m.departure.call))+(1-p)*m.stay-90*logf(p);
             if(hold>0)release=std::max(release,float(a.fix.utc-q.dep(m.departure.call))+hold);
-            f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true,false,meet,-1,nullptr,NAN,{},{},events);
+            f=forecastPhase(q,a,now,release,NAN,m.departure.call,true,0,nullptr,rate,true,false,meet,-1,nullptr,NAN,{},{},events,running);
         }else{
             bool open=m.traffic.slow>0 && !waitHere;
             auto phase=open?m.traffic.phase(z):TrafficPhase{};
             if(hold>phase.seconds)phase={hold,true};
-            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,plain?&m.alternative:&m.reference,plain?NAN:m.target,phase,move.memory,events);
+            f=forecastPhase(q,a,now,lag,m.pace,open?m.leg:m.departure.call,waitHere,offset,nullptr,rate,false,false,meet,m.leg,plain?&m.alternative:&m.reference,plain?NAN:m.target,phase,move.memory,events,running);
         }
         if(f.ok){
             float first=q.stop(0).chain,last=q.stop(q.n-1).chain;
@@ -459,8 +463,8 @@ class RailFusion {
         return f;
     }
     static void conditionPhase(const RunPlan& q,const Mode& m,const StationHint& hint,const TunnelAnchor& a,
-                               RunTiming& state,const RadioSample& e,const RailPortals& map,int line,MotionNoise noise){
-        Motion move(m,a,e.at,noise);
+                               RunTiming& state,const RadioSample& e,const RailPortals& map,int line,MotionNoise noise,const Evidence& events){
+        Motion move(m,a,e.at,noise,events);
         auto report=e;
         if(a.fix.utc)report.weight*=noise.response.rf(a.mps,(e.at-a.at)*.001f);
         float keep=state.observed && e.memory>0?expf(-.001f*float(e.at-state.lastRf)/e.memory):0;
@@ -533,7 +537,7 @@ public:
             added=std::max(added,rf.n-j);
             for(;j<rf.n;++j){
                 auto& e=rf.event(j);
-                conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line,noise);
+                conditionPhase(q,m,ride.hint,a,*x,e,map,rf.line,noise,ride.events);
                 x->observed=true;x->lastRf=e.at;
             }
         };
@@ -567,7 +571,7 @@ public:
         auto a=measuredAnchor(tt,ride,live,now);if(a.at!=anchorAt || a.fix.utc!=anchorUtc)return {};
         auto& m=modes[winner];PhasePosterior base;auto& state=conditional(ride,m,a,base);
         bool other=state.preferOther();
-        auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law(other).median(),Motion(m,a,now+ms,noise));
+        auto p=trajectory(tt.plan(m.key),m,hint,a,now+ms,other,state.law(other).median(),Motion(m,a,now+ms,noise,ride.events));
         if(ride.displayTrain().run<0)p.next=-1;
         return p;
     }
@@ -577,7 +581,7 @@ public:
                                      uint32_t now,Next next){
         if(!at(tt,ride,live,now).point.ok || winner>=n)return;
         auto a=measuredAnchor(tt,ride,live,now);auto& m=modes[winner];auto q=tt.plan(m.key);
-        PhasePosterior base;auto& state=conditional(ride,m,a,base);Motion move(m,a,now,noise);
+        PhasePosterior base;auto& state=conditional(ride,m,a,base);Motion move(m,a,now,noise,ride.events);
         for(unsigned alt=0;alt<2;++alt){
             auto& law=state.law(alt);float w=state.probability(alt);
             for(int i=0;w>0 && i<MotionLaw::Cells;++i){
@@ -619,7 +623,7 @@ public:
         float best=-1,clock=0,v1=0,v2=0,stopped=0;
         uint32_t heldStation=0;
         for(unsigned j=0;j<n;++j){
-            auto& m=modes[j];auto q=tt.plan(m.key);Motion move(m,a,now,noise);
+            auto& m=modes[j];auto q=tt.plan(m.key);Motion move(m,a,now,noise,ride.events);
             PhasePosterior base;auto& state=conditional(ride,m,a,base);
             for(unsigned alt=0;alt<2;++alt){
                 float weight=m.weight*state.probability(alt);if(!(weight>0))continue;
@@ -640,7 +644,8 @@ public:
                 }
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
                 float previousLag=0,lag1=0,lag2=0;
-                bool bounded=start || m.meets || move.dwell.enabled(),extraHold=false;
+                bool running=noise.darwin && noise.darwin->weight>0;
+                bool bounded=start || m.meets || move.dwell.enabled() || running,extraHold=false;
                 bool wasStopped=false,wasPlatform=false;uint32_t prevStation=0;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);
@@ -669,7 +674,7 @@ public:
                 }
                 posterior.project(m.key,x,law,weight,f.dir,f.platform,alt,platformMass);
                 float spread=start?0:m.spread(a,now-a.at);
-                if(start || extraHold)spread=std::max(spread,sqrtf(std::max(0.f,lag2-lag1*lag1)));
+                if(start || extraHold || running)spread=std::max(spread,sqrtf(std::max(0.f,lag2-lag1*lag1)));
                 clock+=weight*spread;
             }
         }

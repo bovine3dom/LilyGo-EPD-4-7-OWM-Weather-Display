@@ -67,9 +67,11 @@ struct Gyro {
     std::vector<Turn>::const_iterator next,end;
     unsigned applied=0,skipped=0;
     Time cutoff,latest=0;
-    bool mirror;
+    bool mirror,fade;
+    float initial;
     Gyro(const Data& d,Time cut,int arm):next(std::lower_bound(d.turns.begin(),d.turns.end(),cut,
-        [](auto& t,Time time){return t.start<time;})),end(d.turns.end()),cutoff(cut),mirror(arm==2 || arm==4){
+        [](auto& t,Time time){return t.start<time;})),end(d.turns.end()),cutoff(cut),
+        mirror(arm==2 || arm==4 || arm==7),fade(arm==6 || arm==7),initial(filter.model.power){
         if(!arm)next=end;
         if(arm==3 || arm==4)filter.model.power*=.1f;
         if(arm==5)filter.model.coupled=0;
@@ -80,12 +82,16 @@ struct Gyro {
             latest=t.ready;
             auto m=t.measurement;
             if(mirror)m.rightDeg=-m.rightDeg;
+            if(fade){
+                float age=(t.end-cutoff)/300000.f;
+                filter.model.power=initial/(1+age*age);
+            }
             if(filter.observe(binding::cardRide->passage,m)==CardTurn::Applied)++applied;
             else ++skipped;
         }
     }
 };
-static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::vector<Setting>& params,bool gyro){
+static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::vector<Setting>& params,bool gyro,bool darwin){
     unsigned attempts=0,unseeded=0,empty=0,seeds=0;
     for(Time cut=(l.begin+step-1)/step*step;cut+30000<l.until;cut+=step){
         ++attempts;
@@ -98,9 +104,9 @@ static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::v
         for(unsigned i=0;i<params.size();++i){
             // Recreate the graph for each setting. A long projection can
             // page in the next tracks. Keep that state local to one trial.
-            select(t);
+            select(t,-1,{},-1,darwin && i?&timing_trial::arms[i].model:nullptr);
             for(unsigned j=1;j<history.size();++j)deliver(*history[j],history[j]->delivered);
-            if(i && !gyro)params[i].install(binding::cardRide->passage);
+            if(i && !gyro && !darwin)params[i].install(binding::cardRide->passage);
             Gyro sensor(d,cut,gyro?int(i):0);
             for(int h:horizons){
                 Time at=cut+h*1000;
@@ -127,19 +133,24 @@ static unsigned replay(unsigned index,Leg& l,const Data& d,int step,const std::v
     printf("Origins %u %u %u %u %u\n",index,attempts,unseeded,empty,seeds);
     return seeds;
 }
-static int run(){
+static int run(bool darwin=false){
     int step,warmup,mode;unsigned n,count;
-    bool gyro=std::cin.peek()=='I';
-    if(gyro){
+    bool gyro=!darwin && std::cin.peek()=='I';
+    if(darwin){
+        assert(std::cin>>step);
+        printf("Trial %d D",step);n=std::size(timing_trial::arms);
+        for(auto& a:timing_trial::arms)printf(" %s",a.name);
+        puts("");
+    }else if(gyro){
         char tag,source;assert(std::cin>>tag>>step>>source && std::strchr("MKJ",source));
-        printf("Trial %d %c field turn mirror weak weak-mirror neutral\n",step,source);n=6;
+        printf("Trial %d %c field turn mirror weak weak-mirror neutral fade fade-mirror\n",step,source);n=8;
     }else{
         assert(std::cin>>step>>n && n && n<=1024);
         printf("Plan %d %u\n",step,n);
     }
     assert(step>=30 && step<=86400 && step%15==0);
     std::vector<Setting> params(n);
-    if(!gyro){
+    if(!gyro && !darwin){
         for(auto& x:params){x.read();x.describe();}
         auto& p=params.front();auto field=ridebook::fieldMotion();
         assert(p.slow==field.response.scatter.near && p.fast==field.response.scatter.far &&
@@ -158,7 +169,7 @@ static int run(){
     for(unsigned i=0;i<count;++i){
         auto& l=legs[i];
         atlas.beginFrame();bool found=l.identify(d);end();
-        if(found)replay(i,l,d,step*1000,params,gyro);
+        if(found)replay(i,l,d,step*1000,params,gyro,darwin);
         else printf("Absent %u\n",i);
     }
     printf("Finished %u\n",count);

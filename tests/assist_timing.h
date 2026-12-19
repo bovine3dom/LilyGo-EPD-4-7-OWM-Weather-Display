@@ -157,10 +157,11 @@ static void deliver(const Fix& f,Time now,NoiseTrial noise={}){
     binding::cardObserve(r,false,false,uint32_t(now));settle(uint32_t(now));
 }
 // Ablation uses the full badge filter with fixed search instants.
-static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={},int vectorArm=-1){
+static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={},int vectorArm=-1,const ridebook::DarwinPrior* prior=nullptr){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
+    j.passage.progressPrior(prior);
     history::Input in{};in.kind=history::Input::Rider;in.flags=1;in.when=t.decision;in.utc=t.decision/1000;
     auto& h=t.train.match.at;auto& c=in.choice;c.table=t.train.source;c.day=h.key.day;c.run=h.key.run;
     c.sequence=h.seq;c.edition=ridebook::record_crc((const uint8_t*)atlas.timetableId(),64);

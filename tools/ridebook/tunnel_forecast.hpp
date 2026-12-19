@@ -3,6 +3,7 @@
 #include "ride_session.hpp"
 #include "leg_speed.hpp"
 #include "rail_kinematics.hpp"
+#include "darwin_prior.hpp"
 namespace ridebook {
 // Only receiver measurements create anchors. Forecasts are for the display.
 struct TunnelAnchor {Position fix{};uint32_t at=0,station=0,observed=0;float mps=NAN,sigma=12;Position paceFrom{};
@@ -48,7 +49,7 @@ struct CallTimes {uint32_t arrival=0,departure=0;};
 // An explicit start compares waiting at a call with running on its outbound leg.
 inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t now,float lag,float pace,
                               int start,bool waiting,float offset=0,const StationHint* hint=nullptr,float rate=1,bool timedRelease=false,bool restart=false,MeetHold meet={},
-                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={},SpeedMemory memory={},CallTimes* events=nullptr){
+                              int fitted=-1,const LegSpeed* prepared=nullptr,float target=NAN,TrafficPhase traffic={},SpeedMemory memory={},CallTimes* events=nullptr,RunProgress progress={}){
     Forecast out;
     if(q.n<2 || q.typical)return out;
     int dir=q.stop(q.n-1).chain>q.stop(0).chain?1:-1;float s=a.fix.chain;
@@ -83,6 +84,7 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         float along=dir*(s-q.stop(i).chain)+offset;
         s=q.stop(i).chain+dir*std::clamp(along,approach?-a.extent:0.f,dir*(q.stop(i+1).chain-q.stop(i).chain));
     }
+    const float baseRate=rate;
     float used=0,through=NAN;
     bool firstLeg=true;
     auto arrival=[&](unsigned next,float eta,float speed=NAN){
@@ -119,10 +121,17 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                     remaining=meet.release(i,length,remaining,firstLeg,observed,float(origin-q.arr(i)));
             }else if(!firstLeg && meet.exposure)
                 remaining+=meet.extra(i,float(origin-q.dep(i))+used+remaining);
-            if(t<used+remaining){arrival(i+1,used+remaining+q.profile(i,rate).duration);return out;}
-            used+=remaining;platform=false;
+            used+=remaining;
             if(events)events[i].departure=uint32_t(origin+lroundf(used));
         }
+        // One running clock per public leg, including its timing points.
+        // Leave the observed speed and the rider's release interval intact.
+        if(progress.prior && (firstLeg || !(q.flags(i)&2))){
+            float delay=launch?float(origin-q.dep(i))+used:lag;
+            rate=progress.rate(q,i,a.fix.utc,baseRate,delay,launch);
+        }
+        if(launch && t<used){arrival(i+1,used+q.profile(i,rate).duration);return out;}
+        platform=false;
         float span=dir*(q.stop(i+1).chain-q.stop(i).chain),distance=dir*(q.stop(i+1).chain-s);
         auto runtime=q.arr(i+1)-q.dep(i);
         if(!(span>0) || runtime<=0 || ((q.flags(i)|q.flags(i+1))&1))return {};
@@ -160,10 +169,10 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                 leg.finish=q.passageSpeed(i+1,rate);
                 if(!restart && !traffic.seconds && std::isfinite(v)){
                     float bound=4*sqrtf(a.speedVar);
-                    v+=std::clamp(v*(rate-1),-bound,bound);
+                    v+=std::clamp(v*(baseRate-1),-bound,bound);
                 }
             }
-            leg=leg.remaining(distance,v,pace*rate,memory);
+            leg=leg.remaining(distance,v,pace*baseRate,memory);
         }else if(launch && distance!=span)
             leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish,
                                     q.limits?q.limits->direction(dir):nullptr,dir*s);

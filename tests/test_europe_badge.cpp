@@ -2575,6 +2575,7 @@ static int recordedSearches(const char* label){
 #include "rail_range_replay.h"
 #include "mobility_replay.h"
 #include "velocity_course.h"
+#include "darwin_trial.h"
 #include "assist_timing.h"
 #include "recorded_replay.h"
 #include "blackout_replay.h"
@@ -2596,9 +2597,16 @@ int main(int argc,char** argv){
     odds.start(.6f);odds.updateLogOdds(-200);
     odds.segment(600,{});assert(odds.primary()>0 && odds.primary()<.01f);
     odds.updateLogOdds(15);assert(odds.primary()>.99f);
-    assert(argc>=4 && argc<=7);root=argv[1];output=argv[2];assert(book.beginUI());
+    assert(argc>=4 && argc<=8);root=argv[1];output=argv[2];assert(book.beginUI());
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
+    if(argc==8){
+        assert(!strcmp(argv[5],"--darwin-recorded"));
+        timing_trial::load(argv[6]);return recorded_replay::run(argv[7],false,true);
+    }
+    if(argc==7 && !strcmp(argv[5],"--darwin-gaps")){
+        timing_trial::load(argv[6]);return blackout_replay::run(true);
+    }
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
     if(argc==7)return range_replay::compare(argv[5],argv[6]);

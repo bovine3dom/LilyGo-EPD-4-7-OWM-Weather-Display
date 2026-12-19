@@ -140,7 +140,8 @@ def paired(lines):
         if not fields or fields[0] != 'Recorded':
             continue
         _, name, leg, utc, age, status, *rest = fields
-        if name not in MASKS + ('course', 'strong', 'opposite', 'bends', 'mirror', 'neutral'):
+        if name not in MASKS + ('course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
+                                'arrival', 'passing', 'darwin', 'gentle', 'no-trend'):
             raise ValueError('Unknown comparison')
         if name not in arms:
             arms.append(name)
