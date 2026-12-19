@@ -76,6 +76,8 @@ With count weight zero, the complete mean was 845.59 m with 40.7 / 63.8 / 73.8 /
 With both radio inputs removed, it was 856.03 m with 41.0 / 63.8 / 73.8 / 81.6% coverage.
 Removing terrain alone gave the same rounded means as the full run. Test reception on more carriages before changing its weight.
 
+Use the [GPS vector test](rail-turns.md#test-bearings-that-reach-the-badge) to compare heading and signed turns on the same recorded inputs.
+
 ## Create controlled GPS gaps and fit the motion parameters
 
 Use a continuous phone recording. Supply `--leg` for each train. Use `@pin` with `--choices FILE` for a recorded service selection.

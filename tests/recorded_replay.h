@@ -5,7 +5,7 @@
 namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64};
-struct Test {const char* name;unsigned omit;};
+struct Test {const char* name;unsigned omit,vectorArm=0;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
@@ -13,6 +13,8 @@ struct Replay {
     unsigned omit;
     uint32_t last=0,delivered=0;
     phone::SurveyBuffer phoneSky{};
+    velocity_trial::Pairs pairs[2]{};
+    unsigned vectorArm=0;
     unsigned surveys=0;
     bool started=false;
     unsigned local=0,phoneFix=0,network=0,reports=0,directions=0,groups=0,used=0,choices=0,unresolved=0;
@@ -39,6 +41,7 @@ struct Replay {
         if(f.hasCourse){auto a=e.course*.01745329252f;r.course={sinf(a),cosf(a)};}
         bool newest=!hasFix || int32_t(at-last)>0;
         if(newest || !phone){receiverCentre=raw;last=at;hasFix=true;}
+        pairs[phone].observe(cardRide->passage,at,r.course.x,r.course.y,f.hasSpeed?f.speed:NAN,vectorArm);
         cardObserve(r,false,phone && (!newest || (e.flags&1)),e.when);
         ++(phone?phoneFix:local);work(e.when);
     }
@@ -49,6 +52,7 @@ struct Replay {
         switch(e.kind){
         case Input::Fix:fix(e);break;
         case Input::Rider:
+            for(auto& p:pairs)p.reset();
             if(e.flags&64){if(j.connection.active!=!(e.flags&32))j.changeMode(e.when);}
             else if(e.flags&32)j.select(CardJourney::ChangeRow,e.when);
             else if(e.flags&1){
@@ -116,6 +120,8 @@ struct Replay {
         cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;receiverCentre={};
         assert(allocateJourney());auto& j=*cardRide;j.bind(atlas.timetableId());
         if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
+        vectorArm=test.vectorArm;
+        if(vectorArm)for(bool phone:{false,true})velocity_trial::setCourse(j.passage,phone,vectorArm);
         history::Inputs decoder;FlashSkyline scan;CardSkyline sky;
         auto label=refs.begin();
         for(unsigned i=0;i<rows.size();++i){
@@ -128,15 +134,17 @@ struct Replay {
                        hasFix?(long long)uint32_t(row.ms-last):-1LL);
                 assist_timing::score(e,label->label,-1);++label;
             }
-            if(row.kind==5){j.reset();if(cardNet)cardNet->reset();continue;}
+            if(row.kind==5){j.reset();if(cardNet)cardNet->reset();for(auto& p:pairs)p.reset();continue;}
             Input e;if(decoder.read(row,e))feed(e,scan,sky);
         }
         assert(label==refs.end());
+        if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",
+                                pairs[0].applied,pairs[0].unavailable,pairs[1].applied,pairs[1].unavailable);
         fprintf(stderr,"%s: badge=%u phone=%u network=%u ranges=%u immediate=%u surveys=%u phone_skies=%u panels=%u choices=%u unresolved=%u\n",
             test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved);
     }
 };
-static int run(const char* path){
+static int run(const char* path,bool vectors=false){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -163,6 +171,12 @@ static int run(const char* path){
     assert(std::cin.eof());
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
+    if(vectors){
+        constexpr const char* names[]={"all","course","strong","opposite","bends","mirror","neutral"};
+        static_assert(std::size(names)==velocity_trial::Count);
+        for(unsigned i=0;i<std::size(names);++i)Replay{0}.run({names[i],0,i},rows,refs);
+        return 0;
+    }
     for(auto& test:cases){
         if(test.omit && (refs.empty() || (test.omit&present)!=test.omit))continue;
         Replay{test.omit}.run(test,rows,refs);

@@ -24,8 +24,15 @@ public:
     };
     enum Result {Applied,NoPath,CrossedAnchor,Overlap,Invalid};
     Result observe(CardPassage& path,const ridebook::TurnObservation& s){
+        return observe(path,s,model);
+    }
+    template<class Model> Result observe(CardPassage& path,const ridebook::TurnObservation& s,const Model& law){
         if(!s.valid())return Invalid;
         if(started && int32_t(s.start-last)<0)return Overlap;
+        // A batched turn can predate radio reports already on the grid.
+        // Insert it at measurement time. Preserve the radio suffix for the
+        // GPS observation in the same reply, then rebuild on the new cells.
+        bool reordered=path.rewindReception(s.end);
         Result result=NoPath;
         float gain[2]={1,1};
         for(unsigned k=0;k<path.branches();++k){
@@ -44,14 +51,19 @@ public:
             if(!q.valid() || !start.take(*q.density,b.trip.selected))continue;
             auto end=b.query(s.end);
             ridebook::PositionFactor factor(0);
-            if(!end.valid() || !start.score(*end.density,s,model,Chord{path,k},factor))continue;
-            gain[k]=factor.apply(b.trip,anchor.fix.utc,s.end);
+            if(!end.valid() || !start.score(*end.density,s,law,Chord{path,k},factor))continue;
+            // An identity likelihood must preserve the observation clock
+            // and trip revision. A common non-unit gain still scores routes.
+            bool identity=true;
+            for(auto& row:factor.score.phase)for(float w:row)identity&=w==1;
+            if(!identity)gain[k]=factor.apply(b.trip,anchor.fix.utc,s.end);
             result=Applied;
         }
         if(result==Applied){
             path.signalGain(gain[0],gain[1]);
             last=s.end;started=true;
         }
+        if(reordered)path.replayReception();
         return result;
     }
 };

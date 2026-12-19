@@ -3,6 +3,27 @@
 #include "rail_density.hpp"
 
 namespace ridebook {
+// Direction conditional on the measured speed. A wrapped Cauchy mixed
+// with uniform noise, expressed relative to an unknown track bearing.
+// The speed magnitude already has its own likelihood in PositionFactor.
+struct CourseNoise {
+    float weight=0,concentration=.8f,scaleMps=4;
+    struct Law {
+        float east=0,north=0,weight=0,rho=0;
+        float ratio(float x,float y,float length)const{
+            if(!weight || !(length>0))return 1;
+            float cosine=std::clamp((x*east+y*north)/length,-1.f,1.f);
+            return 1+weight*((1-rho*rho)/(1+rho*rho-2*rho*cosine)-1);
+        }
+    };
+    Law observe(float east,float north,float mps)const{
+        if(!(weight>0 && mps>0 && scaleMps>0 && fabsf(concentration)<1) || !std::isfinite(mps))return {};
+        float norm=hypotf(east,north);
+        if(!(norm>0 && std::isfinite(norm)))return {};
+        return {east/norm,north/norm,std::min(1.f,weight),concentration*mps/hypotf(mps,scaleMps)};
+    }
+};
+
 // Distances in local metres. Keep the receiver model separate from the
 // timetable, the process noise and any station-event decision.
 struct PositionNoise {
@@ -13,6 +34,7 @@ struct PositionNoise {
     float recoveryM=1500;     // length scale of that hypothesis
     float speedPower=1,speedMps=2;
     float phonePower=1,lagAcceleration=.55f;
+    CourseNoise course; // Off until the same-epoch direction trial passes.
     // The badge reports a series of correlated fixes. Include unresolved
     // receiver-to-track error here, separately from the reported fix radius.
     // See docs/gps-confidence.md for paired ride replays.

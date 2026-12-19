@@ -1256,13 +1256,24 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                 j.changeMode(tick+1000);assert(!j.useRange());
             }
             ridebook::PositionDensity expected;
-            for(int mode=0;mode<4;++mode){
+            // 4: a neutral turn in the late reply. 5 and 6: an informative
+            // turn with the GPS fix, on time and late respectively.
+            for(int mode=0;mode<7;++mode){
                 auto& j=*binding::cardRide;j.reset();j.manual=true;
                 atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();starts=mounts;
                 auto& b=j.passage.active();b.anchor=seed;b.trip.started=true;
+                auto deliver=[&]{
+                    if(mode>=4){
+                        CardTurn turns;
+                        if(mode==4)turns.model.coupled=0;
+                        assert(turns.observe(j.passage,{tick-3000,tick,3,.2f,.15f,.04f})==CardTurn::Applied);
+                    }
+                    j.passage.observe(cached);
+                };
+                bool onTime=mode==0 || mode==5;
                 for(int i=0;i<198;++i){
                     unsigned at=atExit+(i-131)*5000;
-                    if(!mode && i==120)j.passage.observe(cached);
+                    if(onTime && i==120)deliver();
                     assert(j.radio.sample(at,0,1,7,0,0,0,0,{},.1f));
                     j.condition(at);
                     if(mode==3 && i==151){
@@ -1283,7 +1294,7 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     phone::PhoneFusion other;phone::Sky sky;sky.at=last;
                     assert(other.survey(j.passage,sky,j.phoneRadio));
                 }
-                if(mode)j.passage.observe(cached);
+                if(!onTime)deliver();
                 auto state=b.trip.joint.find(b.trip.selected);
                 assert(state && state->lastRf==last && j.radio.surface().looks==learned);
                 if(mode==2){assert(state->reports==198 && b.anchor.at==seed.at);continue;}
@@ -1296,7 +1307,7 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     assert(state->views==1 && b.trip.joint.views.panels==1);
                     assert(fabsf(law.median()-expected.median())>.01f);continue;
                 }
-                if(!mode)expected=law;
+                if(onTime)expected=law;
                 assert(law.n && law.n==expected.n && law.total==expected.total);
                 for(unsigned k=0;k<law.n;++k){
                     auto &a=law.paths[k],&b=expected.paths[k];assert(a.mass==b.mass);
@@ -1616,6 +1627,10 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     assert(peaks[0]>2 && peaks[1]>2);
     auto prior=b.query(turn.end);assert(prior.valid());
     float beforeSpread=prior.estimate.positionSpread;
+    CardTurn neutral;neutral.model.coupled=0;
+    auto clock=b.trip.joint.at;
+    assert(neutral.observe(path,turn)==CardTurn::Applied);
+    assert(b.trip.joint.at==clock && b.trip.revision==revision+1);
     assert(turns.observe(path,turn)==CardTurn::Applied);
     assert(turns.observe(path,turn)==CardTurn::Overlap && b.trip.revision==revision+2);
     auto posterior=b.query(turn.end);assert(posterior.valid());
@@ -2559,6 +2574,7 @@ static int recordedSearches(const char* label){
 }
 #include "rail_range_replay.h"
 #include "mobility_replay.h"
+#include "velocity_course.h"
 #include "assist_timing.h"
 #include "recorded_replay.h"
 #include "blackout_replay.h"
@@ -2584,12 +2600,14 @@ int main(int argc,char** argv){
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
+    if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
     if(argc==7)return range_replay::compare(argv[5],argv[6]);
     if(argc==6 && !strcmp(argv[5],"--assist-timing"))return assist_timing::run();
     if(argc==6 && !strcmp(argv[5],"--blackouts"))return blackout_replay::run();
     if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();
     if(argc==6 && !strcmp(argv[5],"--rest"))return rest_replay::run();
     rest_replay::check();
+    velocity_trial::check();
     if(argc==6)return recordedSearches(argv[5]);
     assert(!book.diagnostic("PATH").len && !book.diagnostic("SCHD").len && !book.diagnostic("YEAR").len);
     cache();

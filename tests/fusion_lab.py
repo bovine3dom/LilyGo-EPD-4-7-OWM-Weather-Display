@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'ridebook'))
 from decode_flight import ROW, slots
-from phone_gnss import badge_sessions, nearest, project
+from phone_gnss import badge_sessions, badge_time_ms, nearest, project
 from phone_forecast import read_fixes
 from score_cloud import phone_inputs, R68
 from utc_windows import instant
@@ -62,10 +62,50 @@ def targets(data, fixes, windows, counts):
         yield i, leg, stamp, x, y, sigma
 
 
-def prepare(args):
+def intervals(args):
     windows = [(instant(a), instant(b)) for a, b in args.window]
     if any(a >= b for a, b in windows) or any(b > c for (_, b), (c, _) in zip(windows, windows[1:])):
         raise ValueError('Use disjoint train windows in time order')
+    return windows
+
+
+def vector_counts(records, windows):
+    # Diagnostic only. Sort by measurement time within a leg, including
+    # late deliveries. Keep the two receivers and different boots apart.
+    segments, counts = defaultdict(dict), defaultdict(Counter)
+    boundary = 0
+    for r in records:
+        if not r or r.kind == 5 or (r.kind == 4 and r.flags & (32 | 64)):
+            boundary += 1
+        elif r.kind == 1 and r.utc:
+            t = badge_time_ms(r)
+            leg = next((i for i, (a, b) in enumerate(windows) if a <= t < b), None)
+            if leg is not None:
+                key = 'phone' if r.flags & 64 else 'badge'
+                row = segments[r.boot, boundary, leg, key]
+                moving = 0 <= r.course_deg < 360 and r.measured_dmps > 0
+                row[t] = moving or row.get(t, False)
+    for (_, _, _, key), samples in segments.items():
+        prev, s = None, counts[key]
+        s['fixes'] += len(samples)
+        for t in sorted(samples):
+            if samples[t]:
+                s['vectors'] += 1
+                if prev is not None:
+                    gap = t-prev
+                    s['up_to_5s' if gap <= 5000 else '5_to_15s' if gap <= 15000 else 'over_15s'] += 1
+                prev = t
+    return counts
+
+
+def vectors(args):
+    counts = vector_counts(slots(badge_sessions(args.ride)), intervals(args))
+    for receiver in ('badge', 'phone'):
+        print(receiver, dict(counts[receiver]))
+
+
+def prepare(args):
+    windows = intervals(args)
     data = badge_sessions([args.ride])
     counts = Counter()
     refs = list(targets(data, read_fixes(args.phone, [], float('inf')), windows, counts))
@@ -100,7 +140,7 @@ def paired(lines):
         if not fields or fields[0] != 'Recorded':
             continue
         _, name, leg, utc, age, status, *rest = fields
-        if name not in MASKS:
+        if name not in MASKS + ('course', 'strong', 'opposite', 'bends', 'mirror', 'neutral'):
             raise ValueError('Unknown comparison')
         if name not in arms:
             arms.append(name)
@@ -120,6 +160,8 @@ def paired(lines):
     for (leg, _), row in rows.items():
         if set(row) != set(arms):
             raise ValueError('Unpaired observations')
+        if 'neutral' in row and row['all'] != row['neutral']:
+            raise ValueError('Neutral turn likelihood changed the GPS forecast')
         # A receiver ablation can remove nearly all predictions. Keep the
         # remaining paired comparisons independent of that loss of coverage.
         for arm in arms:
@@ -140,7 +182,7 @@ def report(args):
                 yield from stream
     groups, missing = paired(lines())
     print('Missing', dict(missing))
-    print('omission scope group n | full energy_m coverage% 50/80/90/95 | comparison')
+    print('arm scope group n | full energy_m coverage% 50/80/90/95 | comparison')
     for (arm, scope, key), rows in sorted(groups.items()):
         print(arm, scope, key, len(rows), *(tuple(round(x, 2) for x in metrics(v)) for v in zip(*rows)))
 
@@ -201,6 +243,10 @@ if __name__ == '__main__':
     p.add_argument('--phone', type=Path, action='append', default=[])
     p.add_argument('--audit', action='store_true')
     p.set_defaults(fn=prepare)
+    p = cmd.add_parser('vectors')
+    p.add_argument('ride', nargs='+', type=Path)
+    p.add_argument('--window', nargs=2, action='append', required=True)
+    p.set_defaults(fn=vectors)
     p = cmd.add_parser('mobility')
     p.add_argument('ride', type=Path)
     p.add_argument('start')

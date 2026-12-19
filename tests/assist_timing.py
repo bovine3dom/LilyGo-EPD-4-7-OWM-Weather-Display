@@ -97,15 +97,15 @@ def extract(args):
         raise ValueError('Use --handling with --course-proxy')
     if args.offsets:
         print('O', end=' ')
-    if args.gps_noise == 'badge':
+    if args.gps_noise == 'badge' or args.gps_vectors == 'badge':
         if args.budget or args.live or not args.reference:
             raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
-        print('L', end=' ')
-    elif args.policy or args.dwell or args.platforms or args.gps_noise or args.motion or args.course_proxy:
+        print('V' if args.gps_vectors else 'L', end=' ')
+    elif args.policy or args.dwell or args.platforms or args.gps_noise or args.gps_vectors or args.motion or args.course_proxy:
         if not args.budget:
             raise ValueError('Select the first opportunity with --budget')
         design = ('J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
-                  'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D')
+                  'C' if args.gps_vectors else 'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D')
         print(('B' if args.order_test else '')+design, end=' ')
     print(args.warmup * 1000, -1 if args.live else args.budget * 1000, len(windows))
     for lo, hi, table, run, day, name in windows:
@@ -134,7 +134,7 @@ def extract(args):
             t = badge_time_ms(r)
             if inside(t) and t not in used and r.sigma_m and min(r.x_m, r.y_m) > -(1 << 31):
                 used.add(t)
-                if args.gps_noise == 'badge':
+                if args.gps_noise == 'badge' or args.gps_vectors == 'badge':
                     print('L', t, r.x_m, r.y_m, r.sigma_m, r.measured_dmps / 10, r.course_deg)
                 else:
                     print('B', t, r.x_m, r.y_m, r.sigma_m)
@@ -144,8 +144,10 @@ ARMS = ('none', 'early', 'arr-120', 'arr-90', 'arr-60', 'arr-30', 'arrival', 'ar
 NOISE = ('raw', 'add10', 'add20', 'add40', 'double', 'both10', 'map20', 'map30', 'mem15', 'mem45', 'map20m15', 'device')
 MOTION = ('gps', 'searches', 'whole', 'mirrored')
 ORDER = MOTION + ('s-batch', 'batch', 'b-mirror', 'b-weak', 'neutral')
+VECTORS = ('field', 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral')
 ARM_NAMES = {'Turn': MOTION, 'Course': MOTION, 'Handling': MOTION,
              'OrderTurn': ORDER, 'OrderCourse': ORDER, 'OrderHandling': ORDER,
+             'PhoneVector': VECTORS, 'BadgeVector': VECTORS,
              'GPS': NOISE, 'Local': NOISE, 'Score': ARMS, 'Budget': ('as-due', 'hold-90', 'hold-30'), 'Policy': ('previous', 'value'),
              'Dwell': ('original', 'present', 'all-calls', 'traffic'), 'Footprint': ('point', 'spread')}
 
@@ -277,6 +279,9 @@ def summarize(lines, replies=None, comparison=None):
             scenario += 1
         if tokens[0] in ('Leg', 'Skipped', 'Call', 'Absent', 'Unseeded'):
             counts[tokens[0]] += 1
+        if tokens[0] == 'VectorPairs':
+            counts['pairs_applied'] += int(tokens[2])
+            counts['pairs_unavailable'] += int(tokens[3])
         if tokens[0] == 'Turns':
             for k, value in zip(('applied', 'no_path', 'grid_change', 'overlap', 'invalid'), tokens[2:], strict=True):
                 turns[int(tokens[1]), k] += int(value)
@@ -308,9 +313,9 @@ def summarize(lines, replies=None, comparison=None):
         arms = candidates[key]
         if set(arms) != set(range(len(labels))):
             raise ValueError('Missing arm')
-        if labels in (ARM_NAMES['Footprint'], NOISE, MOTION, ORDER) and any(a[:2] != arms[0][:2] for a in arms.values()):
+        if labels in (ARM_NAMES['Footprint'], NOISE, MOTION, ORDER, VECTORS) and any(a[:2] != arms[0][:2] for a in arms.values()):
             raise ValueError('Different input fixes in paired comparison')
-        if labels == ORDER and arms[0] != arms[ORDER.index('neutral')]:
+        if 'neutral' in labels and arms[0] != arms[labels.index('neutral')]:
             raise ValueError('Neutral turn likelihood changed the GPS forecast')
         receiver = 'badge' if badge else 'phone'
         if near and not badge:
@@ -323,7 +328,7 @@ def summarize(lines, replies=None, comparison=None):
         scope = 'partial' if any(r[2][0] for r in arms.values()) else 'complete'
         age = arms[0][0]
         band = '<300s' if age < 300000 else '300-599s' if age < 600000 else '600s+'
-        if labels in (NOISE, MOTION, ORDER) and age < 300000:
+        if labels in (NOISE, MOTION, ORDER, VECTORS) and age < 300000:
             band = '<10s' if age < 10000 else '10-59s' if age < 60000 else '60-299s'
         phase = 'approach' if offset < 0 else 'first-minute' if offset < 60000 else 'later'
         for group in ('all', 'station' if near else 'away', band, f'leg-{leg}'):
@@ -380,6 +385,8 @@ if __name__ == '__main__':
     design = make.add_mutually_exclusive_group()
     design.add_argument('--gps-noise', choices=('phone', 'badge'),
                         help='Vary phone GPS noise at fixed --budget times, or use local --reference inputs only')
+    design.add_argument('--gps-vectors', choices=('phone', 'badge'),
+                        help='Use course conditional on speed from the same GPS measurements')
     design.add_argument('--motion', action='store_true',
                         help='Compare GPS alone, turns during searches, all turns and reversed turns with fixed --budget')
     design.add_argument('--course-proxy', action='store_true', help='Use separate GPS courses as proxy turn measurements')

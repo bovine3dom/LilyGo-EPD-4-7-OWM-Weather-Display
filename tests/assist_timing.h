@@ -157,7 +157,7 @@ static void deliver(const Fix& f,Time now,NoiseTrial noise={}){
     binding::cardObserve(r,false,false,uint32_t(now));settle(uint32_t(now));
 }
 // Ablation uses the full badge filter with fixed search instants.
-static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={}){
+static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={},int vectorArm=-1){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
@@ -178,6 +178,7 @@ static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={}){
         model.mapM=noise.mapM;model.memoryS=noise.memoryS;
         j.passage.positionNoise(!t.seed->local,model);
     }
+    if(vectorArm>=0)velocity_trial::setCourse(j.passage,!t.seed->local,vectorArm);
     deliver(*t.seed,t.decision,noise);
 }
 // Diagnostics only. The reference never enters the router or the filter.
@@ -372,7 +373,8 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     bool footprints=experiment=='F',policies=experiment=='P' || footprints,dwell=experiment=='D';
     // The common seed represents a local fix. The phone is available for
     // its first request after a specified residual cooldown.
-    bool local=experiment=='L',noiseTest=local || experiment=='G';
+    bool local=experiment=='L' || experiment=='V',noiseTest=experiment=='L' || experiment=='G';
+    bool vectorTest=experiment=='V' || experiment=='C';
     bool motion=experiment=='M' || experiment=='K' || experiment=='J';
     const auto& inputs=local?d.local:d.phone;
     auto it=std::lower_bound(inputs.begin(),inputs.end(),l.begin,[](auto& f,Time u){return f.utc<u;});
@@ -389,12 +391,20 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
     // A footprint comparison uses one scheduler and one frozen estimate.
     // Running two separate filter histories can change a later deadline.
     assert(!orderTest || motion);
-    int arms=orderTest?9:noiseTest?int(std::size(noiseTrials)):footprints?1:(dwell || motion)?4:policies?2:3;
+    int arms=orderTest?9:vectorTest?int(velocity_trial::Count):noiseTest?int(std::size(noiseTrials)):
+             footprints?1:(dwell || motion)?4:policies?2:3;
     for(int arm=0;arm<arms;++arm){
-        int lead=motion || noiseTest || dwell || !arm?0:arm==1?90000:30000;
+        int lead=motion || vectorTest || noiseTest || dwell || !arm?0:arm==1?90000:30000;
         bool value=policies && (footprints || arm==1);
         auto noise=noiseTest?noiseTrials[arm]:NoiseTrial{};
-        select(t,dwell?arm:-1,noise);PolicyReplay policy;
+        select(t,dwell?arm:-1,noise,vectorTest?arm:-1);PolicyReplay policy;
+        velocity_trial::Pairs turns;
+        auto pair=[&](const Fix& f){
+            if(!vectorTest || arm<velocity_trial::Bends)return;
+            auto e=f.epoch();
+            turns.observe(binding::cardRide->passage,e.ms,e.courseEast,e.courseNorth,f.speed,arm);
+        };
+        pair(*t.seed);
         auto next=it+1;
         auto nextLocal=[&](){return next==inputs.end()?l.until:next->delivered;};
         Time last=t.seed->utc,due=local?nextLocal():t.decision+first,at=0;
@@ -420,7 +430,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
         for(Time now=t.decision;now<l.until;){
             if(now==due){
                 if(local){
-                    deliver(*next,now,noise);last=next->utc;++next;++hits;due=nextLocal();
+                    pair(*next);deliver(*next,now,noise);last=next->utc;++next;++hits;due=nextLocal();
                 }else if(!policies){at=reserve(now,lead);held+=at>due;due=l.until;window=at;}
                 else{
                     auto action=policy.decide(value,now,last);
@@ -442,7 +452,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 for(auto turn:pending)if(!fix || turn->end<=fix->utc)observe(*turn);
                 if(fix){
                     if(value)policy.before(*fix);
-                    deliver(*fix,now,noise);last=fix->utc;++hits;
+                    pair(*fix);deliver(*fix,now,noise);last=fix->utc;++hits;
                 }
                 for(auto turn:pending)if(fix && turn->end>fix->utc)observe(*turn);
                 pending.clear();
@@ -474,7 +484,8 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
                 }
                 ridebook::PositionDensity law;MapEstimate e;snapshot(e,law,now);
                 auto header=[&](int index){
-                    auto label=experiment=='K'?"Course":experiment=='J'?"Handling":motion?"Turn":local?"Local":
+                    auto label=vectorTest?(local?"BadgeVector":"PhoneVector"):
+                               experiment=='K'?"Course":experiment=='J'?"Handling":motion?"Turn":local?"Local":
                                noiseTest?"GPS":footprints?"Footprint":dwell?"Dwell":policies?"Policy":"Budget";
                     printf("%s%s %u 0 %d %d %lld 0 %d %u %lld",orderTest?"Order":"",label,leg,index,r.badge,(long long)now,
                            nearest<=500,hits,(long long)(now-last));
@@ -486,6 +497,7 @@ static bool sequence(unsigned leg,const Leg& l,const Data& d,int warmup,int firs
             if(target!=d.targets.end())now=std::min(now,target->utc);
             if(motion && turn!=d.turns.end())now=std::min(now,turn->ready);
         }
+        if(vectorTest && arm==velocity_trial::Bends)printf("VectorPairs %u %u %u\n",leg,turns.applied,turns.unavailable);
         if(motion)printf("Turns %d %u %u %u %u %u\n",arm,outcomes[0],outcomes[1],outcomes[2],outcomes[3],outcomes[4]);
         printf("Cost %u %d %u %u %u\n",leg,arm,requests,hits,policies?policy.checks:held);
         if(footprints)printf("Cost %u 1 %u %u %u\n",leg,requests,hits,policy.checks);
@@ -547,7 +559,7 @@ static int run(){
     bool orderTest=std::cin.peek()=='B';
     if(orderTest)std::cin.get();
     char experiment=char(std::cin.peek());
-    if(std::strchr("PDOFGLMKJ",experiment))std::cin.get();
+    if(std::strchr("PDOFGLMKJVC",experiment))std::cin.get();
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
@@ -558,7 +570,7 @@ static int run(){
         auto train=l.train;unsigned prior=0;
         printf("Leg %u %s %u\n",i,train.label,train.run.count);
         if(experiment=='O'){offsets(i,l,d);++total;continue;}
-        if(first>0 || experiment=='L'){total+=sequence(i,l,d,warmup,first,experiment,orderTest);continue;}
+        if(first>0 || experiment=='L' || experiment=='V'){total+=sequence(i,l,d,warmup,first,experiment,orderTest);continue;}
         for(unsigned j=1;j<train.run.count;++j){
             atlas.beginFrame();StopName name;ridebook::DatedCall c;uint32_t id;
             assert(lookup.begin(atlas.rideFiles()) && lookup.readCall(train,int(j)-train.match.at.seq,name,c,id));

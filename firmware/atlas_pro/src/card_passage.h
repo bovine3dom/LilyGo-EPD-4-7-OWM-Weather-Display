@@ -69,6 +69,7 @@ public:
 // A bounded, resident view of a selected run. Each physical alignment has
 // its own distance coordinate. RailFusion owns all timing and motion.
 class CardPassage {
+    friend class CardTurn;
     // Retain every call that fits the service clock, including short
     // suburban legs. Keep the vertex and alternative-path budgets fixed.
     static constexpr unsigned Legs=ridebook::Timetable::MaxStations-1,Vertices=4097;
@@ -168,17 +169,18 @@ private:
     // Split a motion cell at the actual bends in the retained railway.
     // The cell is uniform in route distance, including on a curved leg.
     float cellMean(unsigned index,const ridebook::PositionFactor& factor,field::V raw,float east,
-                   float low,float high,float alongScale=1)const{
+                   float low,float high,ridebook::CourseNoise::Law course,float alongScale=1)const{
         auto& b=paths[index];auto anchors=b.tt.anchors;
         float lastChain=anchors[b.tt.stations-1].chain;
         auto point=[&](float at){
             auto pose=trace({int(index),1,0},at);
             auto v=pose.p-raw;v.x*=east;pose.d.x*=east;
             float norm=field::norm(pose.d);
-            if(alongScale==1 || !norm)return factor.likelihood(field::dot(v,v));
+            auto direction=course.ratio(pose.d.x,pose.d.y,norm);
+            if(alongScale==1 || !norm)return direction*factor.likelihood(field::dot(v,v));
             float along=field::dot(v,pose.d)*alongScale/norm;
             float across=(v.x*pose.d.y-v.y*pose.d.x)/norm;
-            return factor.likelihood(across*across+along*along);
+            return direction*factor.likelihood(across*across+along*along);
         };
         // Atoms and the parts of a back-projection outside the window
         // have a single location, as in trace().
@@ -210,7 +212,9 @@ private:
                 float along=field::dot(v,d)/norm,across=(v.x*d.y-v.y*d.x)/norm;
                 float scale=norm/(p[1].cm-p[0].cm);
                 auto offset=[&](uint32_t at){return alongScale*(along+scale*(at-p[0].cm));};
-                add(z-a,factor.chord(offset(a),offset(z),across));
+                // Integrate course and position on the same chord. A
+                // course difference would reuse these velocity samples.
+                add(z-a,course.ratio(d.x,d.y,norm)*factor.chord(offset(a),offset(z),across));
             }
         }
         return length?sum/length:point(low);
@@ -233,10 +237,11 @@ private:
         auto raw=RailChart::point(fix.lon,fix.lat);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
+        auto course=noise.course.observe(fix.courseEast,fix.courseNorth,fix.kmh/3.6f);
         auto average=[&](float low,float high,unsigned phase,int cell){
             auto travel=factor.previous(speeds->cells[phase][cell],lag,fix.kmh/3.6f);
             float scale=sqrtf(factor.variance/(factor.variance+travel.variance));
-            return travel.weight*scale*cellMean(index,factor,raw,east,low-travel.mean,high-travel.mean,scale);
+            return travel.weight*scale*cellMean(index,factor,raw,east,low-travel.mean,high-travel.mean,course,scale);
         };
         if(!factor.cells(*q.density,b.trip.selected,average))return {};
         factor.apply(b.trip,anchor.fix.utc,at);
@@ -299,8 +304,9 @@ private:
         auto& noise=positionNoise(fix.phone);
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
+        auto course=noise.course.observe(fix.courseEast,fix.courseNorth,fix.kmh/3.6f);
         auto average=[&](float low,float high,unsigned,int){
-            return cellMean(index,factor,raw,east,low,high);
+            return cellMean(index,factor,raw,east,low,high,course);
         };
         bool scored=prior.valid() && factor.cells(*prior.density,b.trip.selected,average,
                                                  b.fusion.velocities(),fix.kmh/3.6f);

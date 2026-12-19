@@ -331,8 +331,29 @@ static void mobility(){
     m.speedPower=m.positionPower=0;
     p.observe(10000,500,3,1.5f,m);assert(fabsf(p.probability()-m.railPrior)<1e-5);
 }
+static void course(){
+    CourseNoise model;
+    assert(model.observe(1,0,20).ratio(1,0,1)==1);
+    model.weight=.5f;
+    auto slow=model.observe(1,0,.2f),fast=model.observe(1,0,30);
+    assert(fast.ratio(-2,0,2)>0 && fast.ratio(-2,0,2)<slow.ratio(-2,0,2));
+    assert(fast.ratio(3,0,3)>slow.ratio(3,0,3) && slow.ratio(3,0,3)>1);
+    assert(fast.ratio(0,0,0)==1 && fast.ratio(0,1,1)>fast.ratio(-1,0,1));
+    for(auto invalid:{model.observe(1,0,0),model.observe(0,0,30),model.observe(1,0,NAN)})
+        assert(invalid.ratio(1,0,1)==1);
+    double sum=0;
+    for(int i=0;i<720;++i)sum+=fast.ratio(cosf(i*.00872664626f),sinf(i*.00872664626f),1);
+    assert(fabs(sum/720-1)<1e-5);
+    float odds=1;
+    for(int i=0;i<5;++i){
+        float r=fast.ratio(1,0,1)/fast.ratio(-1,0,1);
+        odds*=i<2?1/r:r;
+        if(i==1)assert(odds>0 && odds<.1f);
+    }
+    assert(odds>1);
+}
 int main(){
-    mobility();
+    course();mobility();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));

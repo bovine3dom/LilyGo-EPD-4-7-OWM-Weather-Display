@@ -88,8 +88,8 @@ struct TurnStart {
         }
         return true;
     }
-    template<class Chord> bool score(const PositionDensity& end,const TurnObservation& s,
-                                     const TurnModel& model,Chord chord,PositionFactor& factor)const{
+    template<class Chord,class Model> bool score(const PositionDensity& end,const TurnObservation& s,
+                                                 const Model& model,Chord chord,PositionFactor& factor)const{
         if(!s.valid() || !(model.power>0))return false;
         for(unsigned j=0;j<end.n;++j){
             auto& p=end.paths[j];auto& r=phase[p.alternate];

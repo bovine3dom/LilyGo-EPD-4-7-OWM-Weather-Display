@@ -70,6 +70,18 @@ class Timing(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summarize(rows[:-1] + [rows[-1].replace('4 8000', changed)])
 
+    def test_vector_trial_requires_the_same_epochs_and_receiver(self):
+        rows = [f'BadgeVector 0 0 {i} 0 12345 0 1 4 8000 0 42 0.6' for i in range(len(ARM_NAMES['BadgeVector']))]
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize(rows)
+        self.assertIn('opposite', output.getvalue())
+        with self.assertRaisesRegex(ValueError, 'Neutral turn'):
+            summarize(rows[:-1]+[rows[-1].replace('42', '45')])
+        for bad in (rows[-1].replace('8000', '9000'), rows[-1].replace('BadgeVector', 'PhoneVector')):
+            with self.assertRaises(ValueError):
+                summarize(rows[:-1]+[bad])
+
     def test_delayed_turn_controls_use_same_fixes(self):
         rows = [f'OrderCourse 0 0 {i} 0 12345 0 1 4 8000 0 42 0.6' for i in range(9)]
         output = StringIO()

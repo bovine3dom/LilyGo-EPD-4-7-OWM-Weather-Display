@@ -9,7 +9,7 @@ import unittest
 import zlib
 
 from blackouts import BASE, Case, candidates, checked, compare, fit, losses, measurements, report, winner
-from fusion_lab import ROW, paired, rest_scores, targets
+from fusion_lab import ROW, paired, rest_scores, targets, vector_counts
 
 
 def row(kind, utc, flags=0, ms=0):
@@ -44,6 +44,18 @@ class Recorded(unittest.TestCase):
         self.assertEqual(missing['no-badge'], 1)
         with self.assertRaises(ValueError):
             paired(data + data)
+        with self.assertRaisesRegex(ValueError, 'Neutral turn'):
+            paired(data + ['Recorded neutral 2 3000 1000 0 45 .6'])
+
+    def test_vector_intervals_preserve_measurement_order_and_boundaries(self):
+        def fix(utc, phone=False, speed=210, course=38):
+            return SimpleNamespace(utc=utc, boot=1, flags=64 if phone else 0, kind=1,
+                                   measured_dmps=speed, course_deg=course, receiver_tod_ms=0)
+        data = [fix(4), fix(2), fix(4), fix(3, True), fix(5, speed=0), fix(6, course=-1),
+                fix(8, True), None, fix(9), fix(10), fix(21), fix(80)]
+        counts = vector_counts(data, [(0, 10000), (10000, 81000)])
+        self.assertEqual(counts['badge'], dict(fixes=8, vectors=6, up_to_5s=1, **{'5_to_15s': 1, 'over_15s': 1}))
+        self.assertEqual(counts['phone'], dict(fixes=2, vectors=2, up_to_5s=1))
 
     def test_stationary_comparisons_keep_all_arms_together(self):
         rows = [f'Rest 0 {i} 80000 60 .1 .1 {int(i == 2)} 7 .3' for i in range(4)]

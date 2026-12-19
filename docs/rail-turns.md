@@ -170,6 +170,108 @@ Coverage changed from 32.4 / 55.1 / 66.8 / 77.7 to 33.4 / 57.0 / 69.4 / 79.9%.
 The short indoor sample represents one handling pattern. Keep live turn weighting off until a train trial tests measured rotation.
 Compare batched delivery first.
 
+## Test bearings that reach the badge
+
+The continuous phone file contains many more bearings than the badge receives.
+Both receivers already give speed and course. The badge uses direction to find trains.
+These tests change only the evidence for progress on a timed path.
+
+Use the [recorded replay setup](fusion-lab.md#replay-the-evidence-that-reached-the-badge).
+Repeat `--window` for the same train intervals used to prepare the references.
+
+```sh
+python3 tests/fusion_lab.py vectors "$RIDE" --window "$FROM" "$UNTIL"
+replay --recorded-vectors "$WORK/checked.ride" < "$WORK/refs" > "$WORK/vectors"
+python3 tests/fusion_lab.py report "$WORK/vectors"
+```
+
+For the inventory, count distinct epochs by receiver, boot, train interval and change of mode.
+Sort by measurement time. Count a vector when it has a bearing and a positive speed.
+Count gaps between adjacent vectors. Two gaps can share a vector.
+
+| Journey | Receiver | Fixes | Vectors | Gaps ≤5 s | >5 to 15 s | >15 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Nice–Shanklin, five train intervals | Phone | 102 | 94 | 14 | 9 | 67 |
+| Nice–Shanklin, same intervals | Badge | 0 | 0 | 0 | 0 | 0 |
+| IC21 | Badge | 542 | 470 | 446 | 14 | 6 |
+| IC 641 | Badge | 287 | 273 | 255 | 5 | 9 |
+
+Test two uses of the same velocities separately. Keep the existing GPS positions and scalar speeds in each test.
+
+* **Course.** Use the [direction law](../tools/ridebook/position_factor.hpp) conditional on measured speed.
+  Use a wrapped Cauchy distribution mixed with uniform noise. Its concentration is
+  `0.8 × speed / hypot(speed, 4 m/s)`. The concentration approaches zero at rest.
+  Integrate the likelihood ratio with position on each directed rail segment, including for delayed fixes.
+  Apply the existing GPS correlation weight once. Use a mixture weight of 0.35, then 0.8 for `strong`.
+  Reverse the expected direction for `opposite`.
+* **Bends.** Form [disjoint pairs](../tests/velocity_course.h) of advancing measurements on each receiver.
+  Compare their signed change with the change in track direction on the same trajectory.
+  Use a 24 m chord at each end. A reversal changes velocity direction by 180 degrees.
+  Apply the bend just before the second GPS position, while the first grid is still available.
+  Use the product of the two concentrations times `exp(−gap / 30 s)`. Use mixture weight 0.8
+  and likelihood power `1 − exp(−gap / 6 s)`. The `mirror` trial swaps left and right.
+  The `neutral` trial processes the pairs with a constant likelihood.
+  Count a pair as applied when the grid permits the comparison. A long gap can give almost zero influence.
+
+The recorded replay keeps the original delivery sequence, including late arrivals.
+Use the [same withheld references and receiver uncertainty](fusion-lab.md#nice-to-shanklin-1617-december-2026).
+Each row shows mean energy score and coverage at 50, 80, 90 and 95 percent.
+There were 729 complete and 132 partial forecasts. Every reference time had a forecast.
+
+| Nice–Shanklin | Complete (m) | Coverage (%) | Partial (m) | Coverage (%) |
+| --- | ---: | --- | ---: | --- |
+| Field | 854.48 | 40.9 / 63.6 / 73.8 / 81.6 | 3,515.55 | 23.5 / 34.8 / 40.9 / 42.4 |
+| Course | 857.85 | 40.7 / 63.2 / 73.8 / 81.5 | 3,498.92 | 23.5 / 34.8 / 40.9 / 42.4 |
+| Strong | 860.22 | 40.7 / 63.2 / 73.7 / 81.3 | 3,494.95 | 23.5 / 34.8 / 40.9 / 42.4 |
+| Opposite | 853.91 | 40.6 / 63.6 / 73.8 / 81.5 | 3,515.57 | 23.5 / 34.8 / 40.9 / 42.4 |
+| Bends | 854.60 | 40.9 / 63.6 / 73.8 / 81.6 | 3,514.91 | 23.5 / 34.8 / 40.9 / 42.4 |
+| Mirror | 854.37 | 40.9 / 63.6 / 73.8 / 81.6 | 3,514.91 | 23.5 / 34.8 / 40.9 / 42.4 |
+
+| Forecast and fix age | Pairs | Field → bends (m) | Field and bends coverage (%) |
+| --- | ---: | --- | --- |
+| Complete, <10 s | 8 | 35.43 → 35.44 | 37.5 / 62.5 / 87.5 / 100 |
+| Complete, 10–59 s | 113 | 99.99 → 100.02 | 46.0 / 73.5 / 84.1 / 91.2 |
+| Complete, 60–299 s | 361 | 585.75 → 585.85 | 41.3 / 62.1 / 72.0 / 81.4 |
+| Complete, 300–599 s | 188 | 1,453.82 → 1,454.02 | 46.3 / 62.8 / 70.2 / 77.1 |
+| Complete, ≥600 s | 59 | 2,145.04 → 2,145.29 | 11.9 / 57.6 / 74.6 / 76.3 |
+| Partial, 10–59 s | 8 | 79.59 → 79.50 | 75 / 87.5 / 100 / 100 |
+| Partial, 60–299 s | 46 | 1,569.78 → 1,569.33 | 26.1 / 37.0 / 41.3 / 41.3 |
+| Partial, 300–599 s | 65 | 5,292.93 → 5,291.97 | 18.5 / 30.8 / 30.8 / 32.3 |
+| Partial, ≥600 s | 13 | 3,628.08 → 3,628.08 | 7.7 / 15.4 / 53.8 / 61.5 |
+
+The first neutral run changed 248 complete and 15 partial score rows.
+A turn could advance the trip revision and close the radio history before the delayed GPS fix arrived.
+The replay now inserts the turn at its measurement time and reapplies later radio observations.
+An identity likelihood leaves the observation clock intact.
+After this change the neutral control reproduced all 861 field score rows.
+The report checks this condition on every such replay.
+
+### Separate the receivers
+
+Use the [timing replay](assist-timing.md#reproduce-the-test) with `--gps-vectors badge`.
+Supply each badge recording with `--reference`. In this mode the local fixes are inputs.
+The phone supplies withheld positions. For a service label, the first usable search can shorten the test interval.
+Use `--gps-vectors phone --budget 60` for scheduled phone inputs instead.
+Repeat with the other four initial search offsets. These runs share the same journeys.
+
+The badge-only tests used 541 inputs for IC21 and 287 for IC 641.
+RE80 and C3 lacked a local seed. All forecasts on the two seeded legs were complete.
+The table shows mean energy scores in metres. Coverage at all four levels stayed the same for field and bends.
+
+| Service, fix age | Pairs | Field | Course | Bends | Mirror | Field and bends coverage (%) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| IC21, all | 135 | 232.40 | 225.98 | 229.82 | 228.77 | 68.1 / 77.0 / 83.7 / 88.1 |
+| IC21, <10 s | 106 | 28.26 | 28.46 | 28.27 | 28.29 | 67.0 / 78.3 / 82.1 / 84.9 |
+| IC21, 300–599 s | 16 | 691.77 | 639.88 | 670.06 | 661.19 | 100 / 100 / 100 / 100 |
+| IC 641, all | 707 | 10,864.55 | 10,865.52 | 10,864.56 | 10,864.51 | 12.9 / 35.1 / 48.7 / 53.9 |
+| IC 641, <10 s | 58 | 48.67 | 48.66 | 48.66 | 48.67 | 43.1 / 63.8 / 72.4 / 86.2 |
+| IC 641, ≥600 s | 573 | 13,307.57 | 13,308.77 | 13,307.59 | 13,307.53 | 9.1 / 32.3 / 45.7 / 49.4 |
+
+The scheduled phone tests gave field and bend scores within 0.01 m on each journey.
+A successful search supplied one position. Successive searches were about ten minutes apart.
+The mirror control also scored better than bends on IC21.
+Keep the extra direction weight at zero in live use. Test rotations recorded inside reception gaps on a new journey.
+
 ## Implementation checks, 19 December 2026
 
 The signed Android build recorded all three sensors under screen lock in an emulator.
