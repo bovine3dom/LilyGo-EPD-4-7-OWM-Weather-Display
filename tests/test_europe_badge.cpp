@@ -1991,14 +1991,25 @@ static void sharedDeparture(){
     pair=p;std::swap(pair.trains[1],pair.trains[2]);
     assert(pair.secondWindow()==1 && !paths.prepareCandidates(atlas.rideFiles(),lookup,pair,false));
     assert(paths.revision()==rev && mounts==reads);
+    // Adjust the initial log odds once. A repeat lookup preserves the
+    // posterior. An equal and opposite observation restores the old odds.
+    auto other=b.key();float w=paths.primaryWeight();
+    journey.reset();
+    using Gate=ridebook::RouteWeight;
+    constexpr Gate::Stump node{Gate::Speed,100,-1024,1024};
+    journey.routeWeight(&node,1);journey.add(fix);
+    atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
+    float changed=paths.primaryWeight();
+    assert(paths.competing() && changed<w && fabsf(changed-Gate::mass(w,-.5f))<.00001f);
+    assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,p,false,.5f) && paths.primaryWeight()==changed);
+    paths.relativeLogGain(.5f,0);assert(fabsf(paths.primaryWeight()-w)<.00001f);
     // The alternate publication can still be selected and must be
     // exclusive, even when it came from a different table.
-    auto other=b.key();
     assert(journey.select(CardJourney::FirstTrain+1,fix.ms+1000));
     atlas.beginFrame();journey.tick(fix.ms+1500,atlas.rideFiles());end();
     assert(journey.manual && journey.page.total==1 && paths.ready() && !paths.competing());
     assert(ridebook::sameRun(paths.active().trip.selected,other));
-    journey.reset();
+    journey.routeWeight(nullptr,0);journey.reset();
 }
 static void live(const std::string& assets){
     auto tree=data(assets+"/zones_flash.bin");std::vector<uint8_t> scratch(WorldZones::Scratch);
@@ -2579,6 +2590,7 @@ static int recordedSearches(const char* label){
 #include "assist_timing.h"
 #include "recorded_replay.h"
 #include "blackout_replay.h"
+#include "route_bank.h"
 #include "rest_replay.h"
 int main(int argc,char** argv){
     assert(std::abs(range_replay::disk(1.509592,0)-.68)<1e-5);
@@ -2601,12 +2613,15 @@ int main(int argc,char** argv){
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
     if(argc==8){
+        if(!strcmp(argv[5],"--pair-replay"))return recorded_replay::run(argv[7],false,false,false,argv[6]);
         assert(!strcmp(argv[5],"--darwin-recorded"));
         timing_trial::load(argv[6]);return recorded_replay::run(argv[7],false,true);
     }
     if(argc==7 && !strcmp(argv[5],"--darwin-gaps")){
         timing_trial::load(argv[6]);return blackout_replay::run(true);
     }
+    if(argc==7 && !strcmp(argv[5],"--pair-bank"))return route_bank::run(atoi(argv[6]),true);
+    if(argc==7 && !strcmp(argv[5],"--route-bank"))return route_bank::run(atoi(argv[6]));
     if(argc==7 && !strcmp(argv[5],"--discovery"))return recorded_replay::run(argv[6],false,false,true);
     if(argc==7 && !strcmp(argv[5],"--recorded"))return recorded_replay::run(argv[6]);
     if(argc==7 && !strcmp(argv[5],"--recorded-vectors"))return recorded_replay::run(argv[6],true);
@@ -2615,6 +2630,7 @@ int main(int argc,char** argv){
     if(argc==6 && !strcmp(argv[5],"--blackouts"))return blackout_replay::run();
     if(argc==6 && !strcmp(argv[5],"--mobility"))return mobility_replay::compare();
     if(argc==6 && !strcmp(argv[5],"--rest"))return rest_replay::run();
+    if(argc==6 && !strcmp(argv[5],"--rest-departures"))return rest_replay::run(true);
     rest_replay::check();
     velocity_trial::check();
     if(argc==6)return recordedSearches(argv[5]);

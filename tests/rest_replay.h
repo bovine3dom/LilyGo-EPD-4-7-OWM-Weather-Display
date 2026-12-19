@@ -103,15 +103,17 @@ static void check(){
     auto stale=b.prediction(c,r.tick+3600000,true);
     assert(field::norm(stale.centre-c.expected(3600))<.01f);
 }
-static int run(){
+static int run(bool departures=false){
     check();
     auto samples=mobility_replay::readSamples();
     if(samples.empty())return 1;
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
-    for(bool paused:{false,true}){
+    // Rebuild every departure trial from the same raw input. Its geometry
+    // cache can change the next SD request, even with no position update.
+    for(bool paused:{false,true})for(unsigned arm=0;arm<(departures?4u:1u);++arm){
         using namespace binding;
-        cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;
+        cardRide.reset();cardNet.reset();hasFix=awayFromGraph=awayFromTable=false;receiverCentre={};
         assert(allocateJourney());auto& area=cardRide->connection;
         if(paused)cardRide->changeMode(samples.front().r.tick);
         Belief drift,white;white.noise.biasM=0;
@@ -125,12 +127,14 @@ static int run(){
             }
             auto original=area;
             assist_timing::Target label{int64_t(r.utc)*1000,r.raw,r.sigma,true};
-            for(unsigned i=0;i<4;++i){
-                if(i==1)area=white.prediction(original,r.tick,false);
-                if(i>=2)area=drift.prediction(original,r.tick,i==3);
+            for(unsigned i=arm;i<(departures?arm+1:4u);++i){
+                if(departures){
+                    if(cardNet)cardNet->departureNoise({timedPath()?0.f:i==1?.45f:i==2?.8f:0.f});
+                }else if(i==1)area=white.prediction(original,r.tick,false);
+                else if(i>=2)area=drift.prediction(original,r.tick,i==3);
                 MapEstimate e;ridebook::PositionDensity law;
                 cardPosition(e,law,r.tick);
-                printf("Rest %u %u %u %u %.7f %.7f",unsigned(paused),i,r.tick,sample.age,
+                printf("%s %u %u %u %u %.7f %.7f",departures?"Stand":"Rest",unsigned(paused),i,r.tick,sample.age,
                        white.probability,drift.probability);
                 assist_timing::score(e,label,-1);
             }

@@ -30,6 +30,8 @@ class CardJourney {
     sd::ReceiverEpoch recent[Slots];
     unsigned first=0,kept=0;
     MovingSearch moving;
+    const ridebook::RouteWeight::Stump* correction=nullptr;
+    unsigned trees=0;
     int64_t attempted=0;
     bool courseOnly=false;
     bool midRide(RideFiles f){
@@ -65,7 +67,10 @@ class CardJourney {
             staging=page;return false;
         }
         choice=staging.trains[0];error=false;publish();
-        prepareLeg(f,true);condition(b.ms);
+        float gain=0;
+        if(trees && page.n>=2 && !TrainPage::sharedWindow(page.trains[0],page.trains[page.secondWindow()]))
+            gain=ridebook::RouteWeight::correction(page.pairFeatures(b,page.secondWindow()),correction,trees);
+        prepareLeg(f,true,nullptr,gain);condition(b.ms);
         return true;
     }
     void remember(sd::ReceiverEpoch r){
@@ -80,13 +85,13 @@ class CardJourney {
         recent[(first+i)%Slots]=r;
         passage.observe(r);providers.condition(passage);refreshWinner();
     }
-    void prepareLeg(RideFiles files,bool opened=false,const ridebook::StationHint* start=nullptr){
+    void prepareLeg(RideFiles files,bool opened=false,const ridebook::StationHint* start=nullptr,float gain=0){
         loadLeg=false;
         if(manual && page.status!=sd::Status::Ok)return;
         bool bootstrap=false;
         if(!manual && page.total>1){
             if(page.skipped)return;
-            bootstrap=passage.prepareCandidates(files,search,page,opened);
+            bootstrap=passage.prepareCandidates(files,search,page,opened,gain);
         }else passage.prepare(files,search,choice,page.table==choice.source && page.status==sd::Status::Ok && page.total==1,opened);
         if(!passage.ready())return;
         if(start)passage.seed(*start);
@@ -206,6 +211,8 @@ public:
     void condition(uint32_t now){passage.condition(radio,now);refreshWinner();}
     unsigned visits()const{return ride.size();}
     void discoveryNoise(ridebook::DiscoveryNoise model){moving.discovery=model;}
+    // The optional, immutable coefficient table must outlive the journey.
+    void routeWeight(const ridebook::RouteWeight::Stump* model,unsigned n){correction=model;trees=n;}
     static constexpr unsigned ChangeRow=1,FirstTrain=2;
     unsigned rows()const{return list.rows(true);}
     bool hasWork()const{return count || more || loadLeg;}

@@ -3,6 +3,7 @@
 #include "card_edition.h"
 #include "elevation.h"
 #include "../../../tools/ridebook/run_plan.hpp"
+#include "../../../tools/ridebook/route_weight.hpp"
 #include "../../../tools/ridebook/station_ride.hpp"
 
 namespace badge::card {
@@ -47,20 +48,31 @@ struct TrainPage {
     // Allocate the two route windows, without merging feed keys or
     // changing the picker or search weights. Two feeds can publish
     // different arrival times for the same public departure.
-    unsigned secondWindow()const{
-        if(n<3 || !trains[0].moving)return 1;
-        const auto& a=trains[0];
-        if(!a.label[0] || !a.departure || !a.next.utc)return 1;
-        for(unsigned j=1;j<n;++j){
-            const auto& b=trains[j];
-            bool shared=b.moving && b.source!=a.source && b.run.count==a.run.count &&
-                b.match.at.seq==a.match.at.seq && b.departure==a.departure &&
-                b.from.utc==a.from.utc && b.to.utc==a.to.utc &&
-                !strcmp(b.label,a.label) && !strcmp(b.from.name,a.from.name) &&
-                !strcmp(b.to.name,a.to.name) && !strcmp(b.here.name,a.here.name) &&
-                !strcmp(b.next.name,a.next.name);
-            if(!shared)return j;
+    static bool sharedWindow(const CardTrain& a,const CardTrain& b){
+        return a.moving && a.label[0] && a.departure && a.next.utc &&
+            b.moving && b.source!=a.source && b.run.count==a.run.count &&
+            b.match.at.seq==a.match.at.seq && b.departure==a.departure &&
+            b.from.utc==a.from.utc && b.to.utc==a.to.utc &&
+            !strcmp(b.label,a.label) && !strcmp(b.from.name,a.from.name) &&
+            !strcmp(b.to.name,a.to.name) && !strcmp(b.here.name,a.here.name) &&
+            !strcmp(b.next.name,a.next.name);
+    }
+    ridebook::RouteWeight::Features pairFeatures(const sd::ReceiverEpoch& fix,unsigned second)const{
+        using Gate=ridebook::RouteWeight;
+        const auto& a=trains[0];auto& b=trains[second];
+        int32_t gap=INT16_MAX;
+        for(unsigned j=second+1;j<n;++j){
+            if(sharedWindow(a,trains[j]) || sharedWindow(b,trains[j]))continue;
+            gap=trains[j].match.score-a.match.score;break;
         }
+        // Zero forecast age: one likelihood at launch, across all horizons.
+        return {{0,Gate::feature(lroundf(fix.kmh*10/3.6f)),Gate::feature(lroundf(fix.sigmaM)),
+                 Gate::feature(a.match.at.delta),Gate::feature(b.match.score-a.match.score),Gate::feature(gap),
+                 Gate::feature(total),Gate::feature(a.next.utc-a.departure),
+                 Gate::feature(a.next.utc+a.match.at.delta-fix.utc)}};
+    }
+    unsigned secondWindow()const{
+        if(n>=3)for(unsigned j=1;j<n;++j)if(!sharedWindow(trains[0],trains[j]))return j;
         return 1;
     }
 };

@@ -74,6 +74,13 @@ class Recorded(unittest.TestCase):
         self.assertFalse(counts)
         with self.assertRaises(ValueError):
             rest_scores(rows[:-1])
+        stand = [r.replace('Rest', 'Stand') for r in rows]
+        groups, _ = rest_scores(stand)
+        self.assertEqual(groups['automatic', 'partial', '60s', 'leave'], [(7., .3)])
+        with self.assertRaisesRegex(ValueError, 'control'):
+            rest_scores(stand[:-1]+[stand[-1].replace('7 .3', '8 .3')])
+        with self.assertRaisesRegex(ValueError, 'Mixed'):
+            rest_scores(stand+rows)
 
 
 class Blackouts(unittest.TestCase):

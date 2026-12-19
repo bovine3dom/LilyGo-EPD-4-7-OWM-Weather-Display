@@ -560,7 +560,7 @@ public:
     }
     // Search scores already contain the bootstrap observations. Use them
     // once for identity. Replay those fixes only inside each conditional law.
-    bool prepareCandidates(RideFiles files,RideLookup& search,const TrainPage& page,bool opened){
+    bool prepareCandidates(RideFiles files,RideLookup& search,const TrainPage& page,bool opened,float secondLogGain=0){
         if(page.n<2 || page.skipped || page.status!=sd::Status::Ok)return false;
         // Compare each row with its own resident window. A change in the
         // proposal order must preserve radio evidence, measured fixes and odds.
@@ -586,7 +586,14 @@ public:
             else omitted=true;
         }
         distinct=count==2;
-        if(distinct)odds.launch(services[0].train,services[1].train,model,0);
+        if(distinct){
+            odds.launch(services[0].train,services[1].train,model,0);
+            // The correction belongs only to the initial moving-search pair.
+            // A fallback window and a later sensor update have separate laws.
+            if(secondLogGain && ridebook::sameRun(services[0].train.key(),page.trains[0].key()) &&
+               ridebook::sameRun(services[1].train.key(),page.trains[second].key()))
+                odds.updateLogOdds(-secondLogGain);
+        }
         return distinct;
     }
     // A station observation sets the service clock, never a receiver fix.

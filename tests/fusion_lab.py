@@ -148,7 +148,7 @@ def paired(lines):
         if not fields or fields[0] != 'Recorded':
             continue
         _, name, leg, utc, age, status, *rest = fields
-        if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave',
+        if name not in MASKS + ('pace', 'platform', 'combined', 'temper', 'mild', 'flat', 'wait', 'leave', 'tree',
                                 'course', 'strong', 'opposite', 'bends', 'mirror', 'neutral',
                                 'arrival', 'passing', 'darwin', 'gentle', 'no-trend', 'relative', 'increment'):
             raise ValueError('Unknown comparison')
@@ -217,12 +217,16 @@ def mobility(args):
 
 
 def rest_scores(lines):
-    arms = ('field', 'white', 'drift', 'repeat')
+    experiments = {'Rest': ('field', 'white', 'drift', 'repeat'), 'Stand': ('field', 'wait', 'leave', 'neutral')}
+    arms = None
     rows, groups, counts = defaultdict(dict), defaultdict(list), Counter()
     for line in lines:
         r = line.split()
-        if not r or r[0] != 'Rest':
+        if not r or r[0] not in experiments:
             continue
+        if arms and arms != experiments[r[0]]:
+            raise ValueError('Mixed rest experiments')
+        arms = experiments[r[0]]
         _, mode, arm, stamp, age, _, _, status, *other = r
         row = rows['automatic' if mode == '0' else 'between', stamp, int(age)]
         name = arms[int(arm)]
@@ -238,6 +242,8 @@ def rest_scores(lines):
     for (mode, _, age), row in rows.items():
         if len(row) != len(arms):
             raise ValueError('Missing rest comparison')
+        if 'neutral' in row and row['neutral'] != row['field']:
+            raise ValueError('Rest control changed')
         if None in row.values():
             counts['any'] += 1
             continue

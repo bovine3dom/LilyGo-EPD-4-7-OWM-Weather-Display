@@ -18,6 +18,8 @@ struct Replay {
     unsigned surveys=0;
     bool started=false;
     const assist_timing::DiscoveryTrial* discovery=nullptr;
+    const ridebook::RouteWeight::Stump* model=nullptr;
+    unsigned trees=0;
     // Keep the search audit separate from the forecast inputs. A later
     // service choice can label earlier rows only in the analysis pass.
     void trace(const Input& e,uint64_t readBytes)const{
@@ -139,6 +141,7 @@ struct Replay {
         assert(allocateJourney());auto& j=*cardRide;j.bind(atlas.timetableId());
         j.passage.progressPrior(test.prior);
         if(discovery)discovery->apply(j);
+        if(trees)j.routeWeight(model,trees);
         if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
         vectorArm=test.vectorArm;
         if(vectorArm)for(bool phone:{false,true})velocity_trial::setCourse(j.passage,phone,vectorArm);
@@ -173,7 +176,7 @@ struct Replay {
             test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved);
     }
 };
-static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false){
+static int run(const char* path,bool vectors=false,bool darwin=false,bool discovery=false,const char* weights=nullptr){
     std::ifstream input(path,std::ios::binary);assert(input);
     std::vector<FlightRow> rows;
     FlightRow r;unsigned present=0;
@@ -200,6 +203,21 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
     assert(std::cin.eof());
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
+    if(weights){
+        using Gate=ridebook::RouteWeight;
+        auto raw=data(weights);
+        Gate::Stump model[Gate::Limit];
+        assert(raw.size()>=4 && !memcmp(raw.data(),"RP01",4));
+        size_t bytes=raw.size()-4;
+        assert(bytes<=sizeof model && bytes%sizeof(model[0])==0);
+        std::memcpy(model,raw.data()+4,bytes);
+        for(unsigned i=0;i<3;++i){
+            Replay trial{0};trial.discovery=&assist_timing::searches[0];
+            if(i==1){trial.model=model;trial.trees=bytes/sizeof(model[0]);}
+            trial.run({i==0?"all":i==1?"tree":"neutral",0},rows,refs);
+        }
+        return 0;
+    }
     if(discovery){
         for(auto& search:assist_timing::searches){
             Replay trial{0};trial.discovery=&search;trial.run({search.name,0},rows,refs);
