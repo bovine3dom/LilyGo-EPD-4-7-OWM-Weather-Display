@@ -3,6 +3,7 @@
 #include "journey_window.h"
 #include "provider_location.h"
 #include "range_record.h"
+#include "phone_survey.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -11,7 +12,7 @@ namespace badge::history {
 // Sanitize at the recorder boundary. Never copy a predicted position,
 // snapped chainage, service guess or posterior into the replay queue.
 struct Input {
-    enum Kind {Fix, Radio, Rider, Wake, Clock, Directions, Provider, Channel, Kinds} kind;
+    enum Kind {Fix, Radio, Rider, Wake, Clock, Directions, Provider, Channel, Survey, Kinds} kind;
     uint32_t when=0,utc=0,age=0,tod=0;
     int32_t x=0,y=0;
     int16_t speed=-1,course=-1;
@@ -19,6 +20,7 @@ struct Input {
     float phoneRadius=0; // with original Android E7 coordinates in x/y
     ProviderLocation provider;
     phone::RangePiece channel;
+    phone::SurveyPart survey;
     struct Reception {uint8_t systems=0,listed=0,glo=0;int8_t signal=-1,good=-1,quality=-1,used=-1;} rf;
     struct Channels {
         uint32_t words[39]{};
@@ -62,6 +64,9 @@ public:
     bool read(const FlightRow& r,Input& e){
         e={};e.when=r.ms;e.utc=r.utc;
         switch(r.kind){
+        case FlightRow::PhoneSky:
+            if(!e.survey.decode(r))return false;
+            e.kind=Input::Survey;e.utc=0;break;
         case FlightRow::Codes:
         case FlightRow::Channel:
             if(!ranges.take(r,e.channel))return false;

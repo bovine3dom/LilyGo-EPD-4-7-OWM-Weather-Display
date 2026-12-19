@@ -19,6 +19,36 @@ static void batch(Index& track,unsigned file,unsigned start,unsigned n){
         track.batch(7,file,unsigned(out.tellp()),rows,2);out.write((char*)rows,sizeof(rows));
     }
 }
+static void phoneSky(){
+    for(unsigned n:{0u,1u,13u,14u,128u}){
+        phone::Sky s;s.at=UINT32_MAX-20;s.n=n;
+        for(unsigned i=0;i<n;++i){
+            auto& r=s.rays[i];r={uint8_t(i),uint8_t(1+i%90),uint8_t(i%43)};
+            s.seen+=r.cn!=0;s.gl+=r.cn && i%2;s.good+=r.cn>=25;
+        }
+        FlightRow records[10];unsigned count=0;
+        phone::SurveyPart::write(15,100,77,s,n!=0,[&](const FlightRow& r){records[count++]=r;});
+        assert(count==phone::SurveyPart::size(n) && count<=10);
+        phone::SurveyBuffer buffer;Inputs decoder;Input event;
+        for(unsigned j=0;j<count;++j){
+            assert(decoder.read(records[j],event) && event.kind==Input::Survey && !event.utc);
+            assert(event.when==100 && buffer.take(event.survey)==(j+1==count));
+        }
+        auto& got=buffer.sky;
+        assert(got.n==n && got.seen==s.seen && got.good==s.good && got.gl==s.gl && got.at==s.at);
+        assert(!memcmp(got.rays,s.rays,n*sizeof(s.rays[0])) && buffer.terrain()==(n!=0));
+        if(count>1){
+            assert(!buffer.take(event.survey));
+            for(auto field:{&FlightRow::tod,&FlightRow::boot,&FlightRow::ms}){
+                assert(decoder.read(records[0],event) && !buffer.take(event.survey));
+                auto mixed=records[1];++(mixed.*field);
+                assert(decoder.read(mixed,event) && !buffer.take(event.survey));
+                assert(!buffer.next);
+            }
+        }
+        records[0].listed=129;assert(!decoder.read(records[0],event));
+    }
+}
 static void chronology(){
     Timeline clock;clock.start(1000,4000);clock.rate=0;
     FlightRow r;r.ms=6000;r.utc=100000;r.station=65432;r.x=10;r.y=45;r.flags=4;
@@ -143,7 +173,7 @@ int main(int argc,char** argv){
         imported(".");return 0;
     }
     if(argc==2){imported(argv[1]);return 0;}
-    chronology();endpoints();
+    chronology();endpoints();phoneSky();
     auto old=fs::current_path();char temp[]="/tmp/ride-XXXXXX";assert(mkdtemp(temp));fs::current_path(temp);
     fs::create_directories("FIELDLOG/00000007");Header h;unsigned count;
     assert(Files::get(".",0,h,count) && !count);

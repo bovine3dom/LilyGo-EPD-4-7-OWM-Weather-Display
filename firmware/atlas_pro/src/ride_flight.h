@@ -4,7 +4,7 @@
 #include <cstddef>
 namespace badge {
 struct FlightRow {
-    static constexpr uint8_t Forecast=24,Points=25,Provider=26,Codes=27,Channel=28,AssistDecision=29;
+    static constexpr uint8_t Forecast=24,Points=25,Provider=26,Codes=27,Channel=28,AssistDecision=29,PhoneSky=30;
     bool derived()const{return kind==Forecast || kind==Points;}
     uint32_t tag=0x31474c52,boot=0,ms=0,utc=0,tod=UINT32_MAX,date=0,station=0;
     int32_t x=INT32_MIN,y=INT32_MIN,chain=-1,prior=-1;uint32_t age=UINT32_MAX;

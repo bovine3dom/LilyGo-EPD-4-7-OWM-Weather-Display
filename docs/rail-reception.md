@@ -114,7 +114,8 @@ Insert those two epochs into the badge estimator at their original times.
 On 19 withheld positions in a single gap, the mean score changed from 3,378 m to 893 m.
 The last measured position was more than 47 minutes old. All 19 forecasts were complete.
 Both runs gave 100% coverage at all four levels. Treat the results as one correlated example.
-A future trial needs the actual phone observation payloads and a separate journey for validation.
+The [new records](offline-flight.md#replay-inputs) keep individual range groups and phone sky surveys.
+Use a separate journey for validation.
 
 ## Calibrate running speed after a measured position
 

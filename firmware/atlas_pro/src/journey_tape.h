@@ -56,6 +56,7 @@ class Tape {
     uint32_t file=0,offset=0;
 public:
     Timeline clock;
+    phone::SurveyBuffer phoneSky;
     unsigned fixes=0,reports=0,actions=0,unresolved=0,skies=0,votes=0;
     bool open(const Sources& s,const Window& w={}){
         if(!s.valid())return false;
@@ -63,7 +64,7 @@ public:
     }
     void restart(){
         auto speed=clock.rate;clock={};clock.rate=speed;clock.window(limits);
-        decoder={};next=end=span=file=offset=0;fixes=reports=actions=unresolved=skies=votes=0;
+        decoder={};phoneSky.next=0;next=end=span=file=offset=0;fixes=reports=actions=unresolved=skies=votes=0;
     }
     bool empty()const{return next==end;}
     bool ended()const{return empty() && span>=sources.count;}

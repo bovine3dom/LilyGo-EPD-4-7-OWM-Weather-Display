@@ -61,21 +61,26 @@ void rider(const Input& e){
 }
 // Rebuild the badge horizon observation from actual GSV bearings. Orbit
 // predictions or the original matched site would leak a location into this run.
-void directions(const Input& e){
+void directions(const Input& e,const badge::phone::Sky* phone=nullptr){
     ++tape->skies;
 #ifdef H752_GNSS_LAB
     auto files=sdTerrain.rideFiles();
-    if(!timedPath() || !files.refs || !files.refs->sky.bytes ||
-       (hasFix && int32_t(e.tod-lastFix)<12000) || !cardRide->radio.available(e.tod))return;
+    if(!timedPath() || !files.refs || !files.refs->sky.bytes)return;
+    auto& rf=phone?cardRide->phoneRadio:cardRide->radio;
+    auto at=phone?phone->at:e.tod;
+    if((!phone && hasFix && int32_t(at-lastFix)<12000) || !rf.available(at))return;
     if(!skyline){
         auto mem=ps_malloc(sizeof(Skyline));if(!mem)return;
         skyline.reset(new(mem) Skyline);
     }
     auto& scan=skyline->scan;scan.reset();
-    e.channels.each([&](unsigned az,unsigned el,unsigned cn){scan.add(az,el,cn);});
+    scan.missingPower=phone?cardRide->ranges.filter.missingPower:0;
+    if(phone){
+        for(unsigned i=0;i<phone->n;++i){auto r=phone->rays[i];scan.add(2*r.az,r.el,r.cn);}
+    }else e.channels.each([&](unsigned az,unsigned el,unsigned cn){scan.add(az,el,cn);});
     if(!scan.n)return;
     auto start=millis();sdTerrain.beginFrame();
-    bool used=skyline->terrain.condition(cardRide->passage,cardRide->radio,scan,e.tod,files,
+    bool used=skyline->terrain.condition(cardRide->passage,rf,scan,at,files,
         [&](){return e.when;},[&](){return ui.waiting() || millis()-start>=900;});
     sdTerrain.finish(relief);
     if(used){cardRide->refreshWinner();++tape->votes;}
@@ -153,6 +158,15 @@ void pump(uint32_t real){
             return;
         case Input::Provider:cardProvider(e.provider,e.when);return;
         case Input::Directions:directions(e);return;
+        case Input::Survey:
+            if(!t.phoneSky.take(e.survey))break;
+            if(timedPath()){
+                auto& s=t.phoneSky.sky;
+                bool used=cardRide->ranges.filter.survey(cardRide->passage,s,cardRide->phoneRadio,automaticRailMass());
+                if(t.phoneSky.terrain())directions(e,&s);
+                if(used)cardRide->refreshWinner();
+            }
+            return;
         case Input::Clock:break;
         case Input::Kinds:return;
         }

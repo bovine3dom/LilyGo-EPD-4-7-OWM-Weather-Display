@@ -44,9 +44,9 @@ struct Assistance {
         }
         count=kept;
     }
-    void survey(){
-        auto& s=stream.sky;++skies;
-        if(!timedPath())return;
+    bool conditionSurvey(const Sky& s){
+        if(!timedPath())return false;
+        bool attempted=false;
         auto& path=cardRide->passage;
         auto& rf=cardRide->phoneRadio;
         bool changed=fusion.survey(path,s,rf,automaticRailMass());
@@ -57,6 +57,7 @@ struct Assistance {
         auto files=sdTerrain.rideFiles();
         if(s.seen && rf.available(s.at) && !ecoActive && now-s.at<3500 &&
            !ui.waiting() && !receiverBusy() && files.refs && files.refs->sky.bytes){
+            attempted=true;
             scan.reset();scan.missingPower=fusion.missingPower;
             for(unsigned j=0;j<s.n;++j){
                 auto r=s.rays[j];scan.add(r.az*2,r.el,r.cn);
@@ -70,6 +71,17 @@ struct Assistance {
         }
 #endif
         if(changed)cardRide->refreshWinner();
+        return attempted;
+    }
+    void survey(){
+        ++skies;
+        auto& s=stream.sky;
+        uint32_t delivered=millis(); // Terrain reads can finish after the next receiver epoch.
+        bool attempted=conditionSurvey(s);
+        if(rideMedia.room(SurveyPart::size(s.n),badge::RawFlight::Reserve))
+            SurveyPart::write(bootId,delivered,radio::request.id,s,attempted,
+                              [](const badge::FlightRow& r){flightAdd(r);});
+        else ++unrecorded;
     }
     void forecasts(){
         if(queue.forecast.publish(stream.nav.forecast)){

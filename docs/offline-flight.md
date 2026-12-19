@@ -113,8 +113,11 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 27 | Phone GPS code group. The header includes measurement time, delivery time, request ID and number of satellites. |
 | 28 | Phone measurement and satellite state at transmission. Each satellite uses two rows. |
 | 29 | [Assist decision](assist-value.md#read-the-decisions). The record includes the two request values and cooldowns. |
+| 30 | Phone sky survey. Each row holds up to 13 directions, elevations and signal strengths. |
 
 ### Replay inputs
+
+Use the [replay tests](fusion-lab.md) to compare the same journey with one input removed at a time.
 
 Types 26 and 27 store UTC seconds in `utc` and the millisecond part in `chain`.
 Subtract `age_ms` from the arrival tick `ms` to get the measurement tick. Playback keeps the arrival time and the age.
@@ -134,6 +137,16 @@ uncertainty in ns, signal strength, range rate, rate uncertainty and satellite n
 The eight doubles give satellite XYZ (m), velocity XYZ (m/s), clock correction (m) and clock drift (m/s).
 The last fields give forecast age in seconds and the accuracy index. Index 16 means broadcast and 17 means unresolved.
 Playback recalculates the weights from these measurements. The original satellite states keep later orbit downloads out of earlier predictions.
+
+For type 30, `ms` gives the delivery tick and `date` gives the measurement tick on the same clock.
+The request ID uses the same field as type 19. The `station` field counts tracked GLONASS signals.
+The `listed` field counts all directions. The `systems` field counts rows. Number the rows from zero in `sigma_m`.
+Bit 0 identifies this format. Bit 1 records an attempt to compare terrain.
+Read triples from byte 28: half the azimuth in degrees, elevation in degrees and signal strength in dB-Hz.
+Zero strength identifies an untracked direction. A complete empty survey uses one row with `listed=0`.
+The [decoder](../firmware/atlas_pro/src/phone_survey.h) requires all rows from the same observation.
+Playback computes reception and terrain likelihoods again. This format retains the inputs to both calculations.
+The phone log also keeps satellite identities.
 
 For type 4, bit 64 starts **Between trains**. Bits 64 and 32 together resume matching.
 Bit 1 identifies an explicit service selection. The full key uses the source table, `station` and `date`.

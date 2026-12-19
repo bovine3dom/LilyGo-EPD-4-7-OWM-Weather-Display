@@ -2,7 +2,7 @@
 #pragma once
 #include "phone_assist.h"
 #include "phone_forecast.h"
-#include "ride_flight.h"
+#include "phone_survey.h"
 #include "../../../tools/ridebook/phone_orbits.hpp"
 #include <atomic>
 
@@ -62,13 +62,6 @@ public:
         if(tail.load()==h)return false;
         f=frames[h%Limit];head=h+1;return true;
     }
-};
-
-struct Sky {
-    struct Ray {uint8_t az,el,cn;};
-    Ray rays[128];
-    unsigned n=0,seen=0,good=0,gl=0;
-    uint32_t at=0;
 };
 
 // The last acknowledgement can be lost after a complete epoch arrived.

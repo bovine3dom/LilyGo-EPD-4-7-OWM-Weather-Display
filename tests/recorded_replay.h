@@ -12,6 +12,8 @@ struct Reference {unsigned row,leg;assist_timing::Target label;};
 struct Replay {
     unsigned omit;
     uint32_t last=0,delivered=0;
+    phone::SurveyBuffer phoneSky{};
+    unsigned surveys=0;
     bool started=false;
     unsigned local=0,phoneFix=0,network=0,reports=0,directions=0,groups=0,used=0,choices=0,unresolved=0;
     void work(uint32_t now){
@@ -75,15 +77,32 @@ struct Replay {
                               rf.good,rf.quality,rf.glo,tune,open)){++reports;j.condition(e.when);}
             break;
         }
+        case Input::Survey:
         case Input::Directions:{
-            if((omit&Sky) || !timedPath() || (hasFix && int32_t(e.tod-last)<12000) ||
-               !j.radio.available(e.tod))break;
+            bool phone=e.kind==Input::Survey;
+            if(phone){
+                if(!phoneSky.take(e.survey))break;
+                ++surveys;
+                if(!timedPath() || (omit&(Sky|Count))==(Sky|Count))break;
+                auto& fusion=j.ranges.filter;
+                if(omit&Count)fusion.reception.power=0;
+                if(fusion.survey(path,phoneSky.sky,j.phoneRadio,automaticRailMass()))j.refreshWinner();
+                if(!phoneSky.terrain())break;
+            }
+            auto at=phone?phoneSky.sky.at:e.tod;
+            auto& rf=phone?j.phoneRadio:j.radio;
+            if((omit&Sky) || !timedPath() || (!phone && hasFix && int32_t(at-last)<12000) ||
+               !rf.available(at))break;
             auto files=atlas.rideFiles();
             if(!files.refs || !files.refs->sky.bytes)break;
-            scan.reset();e.channels.each([&](unsigned a,unsigned b,unsigned c){scan.add(a,b,c);});
+            scan.reset();scan.missingPower=phone?j.ranges.filter.missingPower:0;
+            if(phone){
+                auto& s=phoneSky.sky;
+                for(unsigned i=0;i<s.n;++i){auto r=s.rays[i];scan.add(2*r.az,r.el,r.cn);}
+            }else e.channels.each([&](unsigned a,unsigned b,unsigned c){scan.add(a,b,c);});
             if(!scan.n)break;
             atlas.beginFrame();
-            if(sky.condition(path,j.radio,scan,e.tod,files,[&](){return e.when;},[]{return false;})){
+            if(sky.condition(path,rf,scan,at,files,[&](){return e.when;},[]{return false;})){
                 ++directions;j.refreshWinner();
             }
             end();break;
@@ -113,8 +132,8 @@ struct Replay {
             Input e;if(decoder.read(row,e))feed(e,scan,sky);
         }
         assert(label==refs.end());
-        fprintf(stderr,"%s: badge=%u phone=%u network=%u ranges=%u immediate=%u surveys=%u skies=%u choices=%u unresolved=%u\n",
-            test.name,local,phoneFix,network,groups,used,reports,directions,choices,unresolved);
+        fprintf(stderr,"%s: badge=%u phone=%u network=%u ranges=%u immediate=%u surveys=%u phone_skies=%u panels=%u choices=%u unresolved=%u\n",
+            test.name,local,phoneFix,network,groups,used,reports,surveys,directions,choices,unresolved);
     }
 };
 static int run(const char* path){
@@ -129,6 +148,7 @@ static int run(const char* path){
         if(r.kind==FlightRow::Codes && r.flags==1)present|=Range|Rate;
         if(r.kind==2)present|=Count;
         if(r.kind==16)present|=Sky;
+        if(r.kind==FlightRow::PhoneSky){present|=Count;if(r.flags&2)present|=Sky;}
         rows.push_back(r);
     }
     assert(input.eof() && !input.gcount() && !rows.empty());
