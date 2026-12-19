@@ -66,6 +66,14 @@ void rangeEvidence(){
         return point(.5f*(a+b)).p.x>1000?3.f:1.f;
     }));
     assert(j.query(30) && j.pose.p.x>1000);
+    TurnNoise n;n.rangeDiffusion=0;
+    Journey frozen(n);
+    assert(frozen.fan.condition(frozen.filter,31,frozen.law,[](auto point,float a,float b,float,const auto&){
+        return point(.5f*(a+b)).p.x>1000?3.f:1.f;
+    }));
+    assert(frozen.query(30) && j.pose.p.x==frozen.pose.p.x);
+    assert(j.query(50) && frozen.query(50));
+    assert(j.pose.p.x>1500 && j.pose.p.x<frozen.pose.p.x);
     assert(j.query(150) && fabsf(j.north()-.5f)<.0001f);
     j.fan.clear();assert(j.query(30) && fabsf(j.pose.p.x-1000)<.01f);
 }

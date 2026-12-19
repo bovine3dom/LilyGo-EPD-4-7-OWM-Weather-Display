@@ -15,6 +15,7 @@ struct RailGoal {
 struct TurnNoise {
     float turn=100,slow=12,minor=2,crossover=1.5f,goal=.75f;
     float speedMemory=180,paceWeight=.35f,scatter=.18f,paceScatter=.18f;
+    float rangeDiffusion=1; // share of independent progress noise after a code burst
     // A von Mises direction likelihood. Sharp turns and crossovers
     // become less plausible with speed. Adjacent lines can share a stop.
     float cost(float speed,float cosine,unsigned flags,float progress)const{
@@ -71,7 +72,20 @@ template<class Graph> class RailFan {
         // A newly available hypothesis gets the marginal likelihood.
         return 0;
     }
-    void posterior(PositionDensity& d,field::Axis* origin){
+    // Conditional on a path, the old distance rank becomes uncertain as
+    // fresh acceleration noise accumulates. A mixture of the same rank
+    // and an independent prior draw matches the OU rank correlation.
+    // Keep the path odds from the observations through later junctions.
+    float diffusion(unsigned root,float t)const{
+        float gap=t-evidence.at;
+        if(!(gap>0 && noise.rangeDiffusion>0))return 0;
+        auto& c=anchors[root];
+        RailCovariance cov{c.xx,c.xv,c.vv};
+        float sigma=std::max(1.f,noise.scatter*c.speed);
+        float rho=cov.after(std::max(0.f,c.age-gap),sigma).correlation(gap,sigma);
+        return std::min(1.f,noise.rangeDiffusion*(1-rho));
+    }
+    void posterior(PositionDensity& d,field::Axis* origin,float t){
         // Recreate the conditional CDF from the untouched kinematic law.
         // Scale all paths together. Keep the known missing fraction.
         float peak=-INFINITY,logs[K][N];
@@ -87,10 +101,13 @@ template<class Graph> class RailFan {
         float total=0;
         for(unsigned j=0;j<d.n;++j){
             auto& p=d.paths[j];float sum=0;
+            float fresh=diffusion(lanes[j].root,t);
+            auto prior=p.law;
             for(int i=0;i<N;++i)p.law.cdf[i+1]=sum+=expf(logs[j][i]-peak);
             total+=sum;p.mass=sum;
             if(!sum)continue;
-            for(int i=1;i<=N;++i)p.law.cdf[i]/=sum;
+            for(int i=1;i<N;++i)p.law.cdf[i]=(1-fresh)*(p.law.cdf[i]/sum)+fresh*prior.at(i);
+            p.law.cdf[N]=1;
             int m=0;while(m+1<N && p.law.at(m+1)<.5f)++m;
             p.chain=p.x[m]+(p.x[m+1]-p.x[m])*((.5f-p.law.at(m))/p.law.mass(m));
             p.sigma=sqrtf(p.secondMoment(p.chain));
@@ -379,7 +396,7 @@ public:
         law.omittedMass=prior>0?std::clamp(1-law.total/prior,0.f,1.f):1;
         law.partial=law.omittedMass>.0001f;
         if(!count)return false;
-        if(conditioned && evidence.n && t>=evidence.at){posterior(law,origin);count=law.n;}
+        if(conditioned && evidence.n && t>=evidence.at){posterior(law,origin,t);count=law.n;}
         // Splitting the upper tail at a future turnout must not pull the
         // median backwards. All exits from this anchor measure progress
         // on the same distance clock. Project it onto a supported point.
