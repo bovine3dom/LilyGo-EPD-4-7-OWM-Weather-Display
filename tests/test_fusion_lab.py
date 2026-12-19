@@ -47,6 +47,15 @@ class Recorded(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'counts'):
             list(checked_requests(rows[:1], costs))
 
+    def test_shifted_requests_keep_the_same_target(self):
+        data = ['Recorded all 2 3000 1000 0 42 .6', 'Recorded junction 2 3000 62000 0 43 .5',
+                'Recorded all 2 4000 2000 0 44 .7', 'Recorded junction 2 4000 400 0 45 .5']
+        groups, _ = paired(data)
+        def count(key):
+            return len(groups['junction', 'complete', key])
+        self.assertEqual((count('<10s'), count('both-<10s')), (2, 1))
+        self.assertEqual((count('trial-newer'), count('control-newer')), (1, 1))
+
     def test_pairwise_comparisons_survive_missing_arm(self):
         data = ['Recorded all 2 3000 1000 0 42 .6', 'Recorded no-badge 2 3000 -1 missing',
                 'Recorded no-phone 2 3000 2000 1 43 .5']

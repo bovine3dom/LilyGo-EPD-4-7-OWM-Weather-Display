@@ -187,6 +187,17 @@ def paired(lines):
                 continue
             scope = 'partial' if a[1] or b[1] else 'complete'
             keys = ['all', group(a[0]), f'leg-{leg}']
+            # The scheduler can shift the whole train of requests. A
+            # fresh control fix can coincide with a stale trial fix.
+            if 'junction' in arms or 'window' in arms:
+                if a[0] == b[0]:
+                    keys.append('same-time')
+                elif min(a[0], b[0]) < 0:
+                    keys.append('one-anchor')
+                else:
+                    keys.append('control-newer' if a[0] < b[0] else 'trial-newer')
+                if group(a[0]) == group(b[0]):
+                    keys.append('both-' + group(a[0]))
             if states:
                 keys.append(states[utc]['all'])
             for key in keys:
