@@ -46,6 +46,10 @@ class Timing(unittest.TestCase):
                    lat=45, lon=9, accuracyM=700)
         self.assertEqual(list(observations(trace(row, row, dict(row, utcMs=1200, mock=True)))),
                          [(1000, 1003, 450000000, 90000000, 700, -1, -1)])
+        speed = dict(row, speedMps=35, speedSigmaMps=8.03, bearingSigmaDeg=61)
+        course = dict(row, utcMs=1100, bearingDeg=17, bearingSigmaDeg=61)
+        self.assertEqual([x[-2:] for x in observations(trace(speed, course), quality=True)],
+                         [(8.03, -1), (-1, 61)])
         with self.assertRaises(ValueError):
             list(observations(trace(dict(type='start', requestsOnly=True))))
 

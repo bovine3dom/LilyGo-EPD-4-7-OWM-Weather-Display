@@ -19,7 +19,7 @@ from course_proxy import CourseProxy
 from utc_windows import instant
 
 
-def observations(stream, sensors=None):
+def observations(stream, sensors=None, quality=False):
     seen = set()
     for r in replay_rows(stream):
         if r['type'] == 'start' and r.get('requestsOnly'):
@@ -36,9 +36,13 @@ def observations(stream, sensors=None):
         # Android elapsed time is independent of handset wall clock changes.
         delivered = utc + max(0, (r['bootNs'] - r['elapsedNs'] + 999999) // 1000000)
         speed, angle = r.get('speedMps'), r.get('bearingDeg')
-        yield (utc, delivered, round(r['lat']*1e7), round(r['lon']*1e7), radius,
-               speed if speed is not None and isfinite(speed) else -1,
-               angle if angle is not None and isfinite(angle) and 0 <= angle <= 360 else -1)
+        speed = speed if speed is not None and isfinite(speed) else -1
+        angle = angle if angle is not None and isfinite(angle) and 0 <= angle <= 360 else -1
+        fix = (utc, delivered, round(r['lat']*1e7), round(r['lon']*1e7), radius, speed, angle)
+        if quality:
+            fix += (r.get('speedSigmaMps', -1) if speed >= 0 else -1,
+                    r.get('bearingSigmaDeg', -1) if angle >= 0 else -1)
+        yield fix
 
 
 class MotionInputs:
@@ -100,6 +104,8 @@ class MotionInputs:
 
 
 def extract(args):
+    if args.motion_quality and args.automatic is None:
+        raise ValueError('Use --motion-quality with --automatic')
     windows = []
     choices = []
     if args.pinned_offset is not None and (not 0 <= args.pinned_offset < 600 or args.budget
@@ -165,9 +171,9 @@ def extract(args):
 
     motion = CourseProxy(args.handling, args.gyro_seed) if args.course_proxy else MotionInputs() if args.motion else None
     with args.phone.open('rb') as stream:
-        for obs in observations(stream, motion):
+        for obs in observations(stream, motion, args.motion_quality):
             if inside(obs[0]) and not (args.course_proxy and motion.reserved(obs[0])):
-                print('P', *obs)
+                print('Q' if args.motion_quality else 'P', *obs)
     if motion:
         turns = list(motion.turns(windows))
         if not turns:
@@ -446,6 +452,8 @@ if __name__ == '__main__':
     make.add_argument('--handling', type=Path, help='Add measured phone motion from a stationary trial to proxy turns')
     make.add_argument('--gyro-seed', type=int, help='Add repeatable gyro bias and white noise to proxy turns')
     make.add_argument('--order-test', action='store_true', help='Compare immediate and batched turn delivery with controls')
+    make.add_argument('--motion-quality', action='store_true',
+                      help='Include Android speed and bearing uncertainty for --field-clocks')
     design.add_argument('--automatic', type=int, metavar='SECONDS',
                         help='Discover services from sparse fixes alone, with this offset to the first phone search')
     design.add_argument('--pinned-offset', type=int, metavar='SECONDS',

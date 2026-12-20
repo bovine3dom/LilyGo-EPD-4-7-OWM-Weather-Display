@@ -86,4 +86,6 @@ struct EpisodeNoise {
 };
 // Prior for an unidentified train. A dated service supplies its own clock.
 inline constexpr EpisodeNoise searchCycle{900,60,.35f};
+// Conditional on a disruption, with the run plan as the undisturbed path.
+inline constexpr EpisodeNoise serviceCycle{90,60,.35f};
 }
