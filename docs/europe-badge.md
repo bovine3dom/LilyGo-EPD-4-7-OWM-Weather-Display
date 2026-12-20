@@ -7,7 +7,7 @@ The European window includes Britain and Ireland. The badge uses the files offli
 
 The round Home key opens the main menu from a map. From a menu or a settings page it returns to the last map.
 The header arrow goes back one level. On battery, [Endurance](endurance.md) powers down touch. Use BOOT to resume live terrain.
-Open **Settings** for [Bluetooth](phone-assist.md), [Date & time](world-clock.md), Walensee replay, Battery test and Sources.
+Open **Settings** for [Bluetooth](phone-assist.md), [Date & time](world-clock.md), Walensee replay, Battery test, Sources and [USB drive](#usb-drive).
 **Position evidence** stays on the main menu.
 
 ## Overview and faster station lookup
@@ -111,10 +111,32 @@ Keep the `h752_gnss` rollback image until the badge passes the physical checks.
 Check the card reader, map, train search, trip replay, logging and sleep on the badge.
 Use the same train estimator for both images.
 
+## USB drive
+
+Use a trusted computer. It can read the entire SD card, including location records.
+Use the USB drive between journeys. A transfer ends the current ride.
+
+1. Connect the badge with a USB data cable. Stop any replay.
+2. Open **Settings → USB drive**. Select the access type:
+   * **Read only**: copy [ride logs](offline-flight.md#export-after-the-ride) to the computer.
+   * **Read & write**: [install an atlas](#install-after-the-unmetered-transfer) from the computer.
+3. Wait for the computer to show **Rail Atlas SD**. The volume can show its original FAT32 label.
+   The badge saves the ride and pauses recording. The drive replaces the USB serial port.
+   If a save fails, the ride stays open. Check the card and open **USB drive** again.
+4. Keep USB connected until the computer completes the transfer and all checks.
+   Use **Eject** on the computer. If the badge still shows **USB drive**, disconnect the cable after ejection.
+   The badge restarts, reads the card again and returns to the map.
+
+The firmware shares a single FAT32 volume with 512-byte sectors. It protects the partition table.
+Only a tap on **Read & write** gives the computer write access.
+The ordinary firmware requires a local action for either access type.
+
 ## Install after the unmetered transfer
 
-1. Save the current trip if you want its summary. Put the badge to sleep. Use a reader to copy `FIELDLOG` to private storage. Keep the original FAT32 filesystem. Allow **5 GiB free** for a first install.
-2. Use the complete edition directory on the computer with the reader. The laptop copy is `~/.cache/lily-field-atlas/europe-20261213-19/`. It includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. Keep the source files on disk until you verify the card.
+1. Use [USB drive](#usb-drive) with **Read & write**. For a large transfer, you can also use a separate reader.
+   To use a reader, save the trip and put the badge to sleep before you remove the card.
+   Copy `FIELDLOG` to private storage. Keep the original FAT32 filesystem. Allow **5 GiB free** for a first install.
+2. Use the complete edition directory on the computer. The laptop copy is `~/.cache/lily-field-atlas/europe-20261213-19/`. It includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. Keep the source files on disk until you verify the card.
 3. Go to the local edition directory. Set `CARD` to the actual mount point. Use Python 3.11 or later. Check the files and plan the copy.
 
    ```sh
@@ -134,7 +156,9 @@ Use the same train estimator for both images.
    It copies the matching `FIELDATLAS/fast/*.lz4` files listed in `SHA256SUMS`.
    A second installation can restore a missing compressed file and keep the same card generation.
    The destination assigns its own generation. An empty destination starts at 1. The installer preserves previous objects and ride logs. Source notices are under `FIELDATLAS/credits/`.
-5. Eject the card through the operating system. Insert it in the sleeping badge. Use the guarded application-only update for the matching `h752_europe` image. Keep the partition table, internal ride records and settings in place.
+5. Eject the drive through the operating system. If you used a separate reader, insert the card in the sleeping badge.
+   If the edition needs a new `h752_europe` image, use the guarded application-only update after the serial port returns.
+   Keep the partition table, internal ride records and settings in place.
 
 ## Check the badge at a desk
 

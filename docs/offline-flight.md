@@ -337,7 +337,7 @@ In one sequence, 20 samples over 57 seconds had the same position to the nearest
 
 ## Export after the ride
 
-For an SD export, put the badge to sleep before you remove the card. Use a card reader to copy `FIELDLOG` to private storage. Run the [card collector](../tools/ridebook/card_ride.py) on a session folder in the copy. It checks record CRCs, marks torn records and creates a new private file.
+Select [Settings → USB drive → Read only](europe-badge.md#usb-drive) and copy `FIELDLOG` to private storage. Eject the drive on the computer. For a separate card reader, put the badge to sleep before you remove the card. Run the [card collector](../tools/ridebook/card_ride.py) on a session folder in the copy. It checks record CRCs, marks torn records and creates a new private file.
 
 ```sh
 python3 tools/ridebook/card_ride.py trip.ride /private/FIELDLOG/C3668AAD
