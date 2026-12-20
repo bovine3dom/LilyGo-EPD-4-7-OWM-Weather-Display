@@ -42,7 +42,7 @@ class PackedTimes {
             return 0;
         }
     };
-    Index tables[RideRefs::Tables];
+    Index tables[2*RideRefs::Tables];
     MapBuf<uint8_t> scratch;
     bool unpack(MapBytes file,unsigned page,unsigned sector,unsigned count,uint8_t* out){
         if(count>6 || sector>=file.len/Sector)return false;
@@ -68,11 +68,12 @@ public:
     template<class Open>
     bool get(const RideRefs& refs,const ObjectRef& ref,unsigned at,void* out,unsigned n,Open open){
         if(n!=Page || at%Page || ref.bytes%Page || at>=ref.bytes)return false;
-        for(unsigned i=0;i<RideRefs::Tables;++i){
-            if(ref.bytes!=refs.times[i].bytes || memcmp(ref.hash,refs.times[i].hash,64))continue;
+        for(unsigned i=0;i<2*RideRefs::Tables;++i){
+            const auto& obj=i<RideRefs::Tables?refs.times[i]:refs.motion[i-RideRefs::Tables];
+            if(ref.bytes!=obj.bytes || memcmp(ref.hash,obj.hash,64))continue;
             auto& t=tables[i];
             if(t.disabled)return false;
-            auto file=open();
+            auto file=open(i>=RideRefs::Tables);
             if(!file.src || (!t.data && !t.open(file,ref)) || file.len!=t.length){
                 t.disabled=true;return false;
             }

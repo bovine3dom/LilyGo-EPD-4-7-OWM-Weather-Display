@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/field_atlas'))
-from pack_times import pack, PAGE, WIDTHS
+from pack_times import pack, PAGE, WIDTHS, MOTION_WIDTHS
 
 
 def test(tmp):
@@ -19,14 +19,16 @@ def test(tmp):
     rng = random.Random(12)
     with source.open('wb') as out:
         for i in range(1037):
-            table = i % len(WIDTHS)
+            motion = i % 2
+            widths = MOTION_WIDTHS if motion else WIDTHS
+            table = (i // 2) % len(widths)
             if not i % 17:
                 out.write(rng.randbytes(PAGE))
             else:
-                width = WIDTHS[table]
+                width = widths[table]
                 rows = b''.join(struct.pack('<I', rng.getrandbits(24)).ljust(width, b'\0')[:width]
                                 for _ in range(4080//width))
-                out.write(struct.pack('<4sIHH', b'RNP1', i, table, 0) + rows + bytes(4))
+                out.write(struct.pack('<4sIHH', b'MVP1' if motion else b'RNP1', i, table, 0) + rows + bytes(4))
     entry = dict(sha256=hashlib.sha256(source.read_bytes()).hexdigest(), bytes=source.stat().st_size)
     exe = tmp/'packed'
     subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-DH752_EUROPE',

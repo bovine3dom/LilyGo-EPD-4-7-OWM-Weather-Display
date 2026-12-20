@@ -45,7 +45,7 @@ class TerrainCard {
 #ifdef H752_SD_FAST
     PackedTimes packed;
     PaintTiles paint;
-    Cursor extra{};
+    Cursor paintOrTimes{},motion{};
     static bool fastRead(const void* ptr,size_t at,void* out,size_t n){
         auto& c=*(Cursor*)ptr;
         auto& card=*c.card;
@@ -54,7 +54,7 @@ class TerrainCard {
         ++card.reads;card.bytes+=got;
         return ok;
     }
-    MapBytes fastFile(const ObjectRef& ref,const char* extension){
+    MapBytes fastFile(const ObjectRef& ref,const char* extension,Cursor& extra){
 #ifdef H752_ATLAS_PROFILE
         if(!profileExtras)return {};
 #endif
@@ -70,7 +70,7 @@ class TerrainCard {
 #endif
     void unmount(){
 #ifdef H752_SD_FAST
-        close(extra);
+        close(paintOrTimes);close(motion);
 #endif
         for(auto& c:cursors)close(c);
         if(proxy!=0xff){f_mount(nullptr,drive,0);ff_diskio_unregister(proxy);proxy=0xff;}
@@ -139,7 +139,7 @@ class TerrainCard {
             if(!connect() || ioMs>=4500)return false;
             uint32_t t=millis();ReadWindow::self().started=t;UINT got=0;
 #ifdef H752_SD_FAST
-            if(packed.get(refs.ride,c.ref,at,out,n,[&](){return fastFile(c.ref,"lz4");})){
+            if(packed.get(refs.ride,c.ref,at,out,n,[&](bool moving){return fastFile(c.ref,"lz4",moving?motion:paintOrTimes);})){
                 ioMs+=millis()-t;return true;
             }
 #endif
@@ -254,7 +254,7 @@ public:
                     auto tile=paint.get(cache,refs,x,y,[&](){
                         if(!connect() || ioMs>=4500)return MapBytes{};
                         if(!used){used=true;start=millis();ReadWindow::self().started=start;}
-                        return fastFile(refs.regions,"p96");
+                        return fastFile(refs.regions,"p96",paintOrTimes);
                     });
                     if(used)ioMs+=millis()-start;
                     return tile;

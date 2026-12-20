@@ -43,11 +43,11 @@ int main(int argc,char** argv){
     assert(argc==5);
     auto src=data(argv[1]),blob=data(argv[2]);
     RideRefs refs{};
-    auto& ref=refs.times[2];
+    auto& ref=refs.motion[2];
     ref.bytes=src.size();assert(strlen(argv[3])==64);strcpy(ref.hash,argv[3]);
     unsigned raw=0;
     PackedTimes pack;
-    auto open=[&](){return MapBytes{blob.data(),blob.size()};};
+    auto open=[&](bool moving){assert(moving);return MapBytes{blob.data(),blob.size()};};
     uint8_t out[4096];
     for(unsigned i=ref.bytes;i;i-=4096){
         if(!pack.get(refs,ref,i-4096,out,4096,open)){++raw;continue;}
@@ -58,6 +58,10 @@ int main(int argc,char** argv){
     assert(!pack.get(refs,ref,ref.bytes,out,4096,open));
     // Page zero uses the original, so the first stored block is page one.
     unsigned first=sd::le32(blob.data()+64)*512;
+    assert(pack.get(refs,ref,4096,out,4096,open));
+    // The timetable with the same source number needs its own failure state.
+    refs.times[2]=ref;refs.times[2].hash[0]^=1;
+    assert(!pack.get(refs,refs.times[2],4096,out,4096,[&](bool moving){assert(!moving);return open(true);}));
     assert(pack.get(refs,ref,4096,out,4096,open));
     for(unsigned offset:{0u,12u,44u,64u,first,first+2,first+4,first+11}){
         pack.clear();blob.at(offset)^=128;

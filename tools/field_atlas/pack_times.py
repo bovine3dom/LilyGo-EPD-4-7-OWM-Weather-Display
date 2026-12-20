@@ -20,6 +20,8 @@ GROUP = 32
 HEADER = 64
 MAX_SECTORS = 6  # Seven buys less than one typical S3 decode.
 WIDTHS = (4, 12, 24, 4, 16, 1, 20, 20, 1)
+MOTION_WIDTHS = (8, 20, 8, 16)
+ROW_WIDTHS = {b'RNP1': WIDTHS, b'MVP1': MOTION_WIDTHS}
 
 
 class Lz4:
@@ -52,10 +54,11 @@ def encode(codec, page, number, shuffle):
     encoded = codec.block(page)
     plain = sectors(8 + len(encoded))
     width = 0
-    if shuffle and page[:4] == b'RNP1':
+    widths = ROW_WIDTHS.get(page[:4])
+    if shuffle and widths:
         table = struct.unpack_from('<H', page, 8)[0]
-        if table < len(WIDTHS) and WIDTHS[table] > 1:
-            w = WIDTHS[table]
+        if table < len(widths) and widths[table] > 1:
+            w = widths[table]
             # Group equal byte positions of consecutive rows. The header and CRC stay in place.
             rows = page[12:-4]
             candidate = codec.block(page[:12] + b''.join(rows[i::w] for i in range(w)) + page[-4:])
@@ -118,13 +121,15 @@ def main():
     parser.add_argument('stage', type=Path)
     parser.add_argument('output', type=Path, help='Local directory for the optional FIELDATLAS/fast tree')
     parser.add_argument('--plain', action='store_true', help='Compare LZ4 alone with the byte-plane filter')
+    parser.add_argument('--motion', action='store_true', help='Pack only the moving-train indexes instead of the station tables')
     args = parser.parse_args()
     root = args.stage / 'FIELDATLAS'
     available = editions(root, check=False)
     if not available:
         parser.error('Select a complete staging directory')
     for key, entry in available[0][2]['layers'].items():
-        if key == 'europe-stations' or key.endswith('-times'):
+        station = key == 'europe-stations' or key.endswith('-times')
+        if (key.endswith('-motion') if args.motion else station):
             h = entry['sha256']
             path = args.output / 'FIELDATLAS' / 'fast' / (h + '.lz4')
             print(key, pack(object_at(root, h), path, entry, not args.plain), flush=True)

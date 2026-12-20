@@ -12,6 +12,7 @@ each command through `sogotf`. Set the thread count to one for each Python comma
 
 ```sh
 python tools/field_atlas/pack_times.py "$STAGE" "$OUT"
+python tools/field_atlas/pack_times.py "$STAGE" "$OUT" --motion
 python tools/field_atlas/paint_tiles.py "$STAGE" "$OUT" --bounds 7.5 46.5 10 48
 python tests/check_packed_times.py
 python tests/check_h3_chunks.py
@@ -27,6 +28,16 @@ Use `pack_times.py --plain` to compare LZ4 alone with the byte filter.
 
 The packer checks the SHA-256 of each input file. It writes one optional
 `FIELDATLAS/fast/<sha256>.lz4` file per timetable object.
+Use the second command to add the spatial indexes for moving trains.
+The reader keeps separate files open for spatial and timetable pages.
+Each index can fall back to its original file independently.
+
+The December atlas needs 279,182,336 extra bytes for five spatial files.
+Their directories use up to 86,016 bytes of PSRAM in total.
+In the Waterloo host trace, the first moving search read 1,958,400 bytes
+with both sets of files. It read 2,933,248 bytes with timetable files only.
+Both searches kept 256 candidates and built five clocks.
+These counts measure file reads. Measure elapsed time on the badge.
 
 * Each group of 32 pages has a four-byte starting sector and 32 three-bit sizes.
   The reader checks the directory and keeps it in PSRAM.
