@@ -730,7 +730,7 @@ private:
     // The branch budget is shared between trains and ambiguous routings.
     // Return the number of usable axes. Each has a separate timing law.
     unsigned load(RideFiles files,RideLookup& search,const CardTrain& t,unsigned slot,
-                  bool alternatives,bool trafficTrial){
+                  bool alternatives,bool trafficTrial,bool& partial){
         auto& s=paths.table(slot);s.first=t.match.at.seq;
         unsigned used=0,branches=1,length=0;
         bool fallback=false,readError=false,limited=false;
@@ -793,7 +793,7 @@ private:
                     auto p=route.shorterPrior();auto x=leg.lengthCm(),y=b.legs[j].lengthCm();
                     odds[1].start(x==y?.5f:x<y?p:1-p);branches=2;
                 }else if(alternatives)b.legs[j]=leg; // Shared chords have a single owner.
-                else if(leg.paired())omitted=true;
+                else if(leg.paired())partial=true;
             }
             for(unsigned k=slot;k<(alternatives?2:slot+1);++k){
                 auto& branch=paths[k];
@@ -832,7 +832,7 @@ public:
         if(identified && !distinct && !omitted && covers(t))return;
         clear();
         if(!identified)return;
-        if(opened || search.begin(files))count=load(files,search,t,0,true,trafficTrial);
+        if(opened || search.begin(files))count=load(files,search,t,0,true,trafficTrial,omitted);
         else if(audit)audit->window(t,0,0,t.match.at.seq,0,0,Log::Lookup,false);
         report(1,Log::Launch,{},0);
     }
@@ -859,12 +859,14 @@ public:
                     slots[j]=k;used|=1u<<k;++matched;break;
                 }
             if(matched==wanted || matched==count){
-                omitted=page.total>count || wanted<count;
                 for(unsigned j=0;j<wanted;++j)if(slots[j]<Limit)
                     paths.table(slots[j]).train=page.trains[rows[j]];
-                for(unsigned k=0;k<count;++k)
-                    for(unsigned h=0;h+1<paths[k].tt.stations;++h)omitted|=paths[k].legs[h].paired();
-                if(matched==wanted)return false;
+                if(matched==wanted){
+                    omitted=page.total>count || wanted<count;
+                    for(unsigned k=0;k<count;++k)
+                        for(unsigned h=0;h+1<paths[k].tt.stations;++h)omitted|=paths[k].legs[h].paired();
+                    return false;
+                }
             }
         }
         if(!opened && !search.begin(files)){
@@ -886,27 +888,31 @@ public:
             }
             offset=logMean(correction);
         }else clear();
-        omitted=page.total>wanted;
-        if(retained)for(unsigned k=0;k<retained;++k)
-            for(unsigned h=0;h+1<paths[k].tt.stations;++h)omitted|=paths[k].legs[h].paired();
+        // A read can call the live projector. Keep count and coverage at
+        // their published values until every new window has finished loading.
+        // After clear() count stays zero throughout a destructive replacement.
+        unsigned built=count;
+        bool partial=page.total>wanted;
+        for(unsigned k=0;k<retained;++k)
+            for(unsigned h=0;h+1<paths[k].tt.stations;++h)partial|=paths[k].legs[h].paired();
         // A failed extra read cannot displace either of the first two
         // working windows. Try the original runner-up as their fallback.
         rows[wanted]=1;
         for(unsigned j=0;j<wanted+(second!=1);++j){
-            if(j==wanted && count>=2)break;
+            if(j==wanted && built>=2)break;
             if(retained && slots[j]<Limit)continue;
             const auto& t=page.trains[rows[j]];
             bool duplicate=false;
-            for(unsigned k=0;k<count;++k)duplicate|=ridebook::sameRun(t.key(),paths.table(k).train.key());
-            if(duplicate){omitted=true;continue;}
-            if(!paths.reserve(count,allocate)){
-                if(audit)audit->window(t,count,0,t.match.at.seq,0,0,Log::Memory,false);
-                omitted=true;break;
+            for(unsigned k=0;k<built;++k)duplicate|=ridebook::sameRun(t.key(),paths.table(k).train.key());
+            if(duplicate){partial=true;continue;}
+            if(!paths.reserve(built,allocate)){
+                if(audit)audit->window(t,built,0,t.match.at.seq,0,0,Log::Memory,false);
+                partial=true;break;
             }
-            if(load(files,search,t,count,false,false))++count;
-            else omitted=true;
+            if(load(files,search,t,built,false,false,partial))++built;
+            else partial=true;
         }
-        paths.release(count);distinct=count>=2;
+        count=built;omitted=partial;paths.release(count);distinct=count>=2;
         if(retained && retained==count)return false;
         lag.n=0; // Checkpoints describe this exact set of motion grids.
         for(unsigned i=std::max(1u,retained);i<count;++i){

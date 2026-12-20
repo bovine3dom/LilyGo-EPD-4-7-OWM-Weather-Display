@@ -2117,9 +2117,12 @@ static void sharedDeparture(){
     assert(!journey.tick(fix.ms,atlas.rideFiles()) && atlas.rideFiles().interrupted());end();
     assert(!journey.error && journey.hasWork() && !journey.page.n && !journey.passage.ready());
     assert(journey.phase==CardJourney::Idle && !atlas.service && audit.pending);
+    // A held picker keeps the pending search without spinning the reader.
+    assert(!journey.hasWork(true) && !journey.tick(fix.ms,atlas.rideFiles(),true));
+    assert(journey.hasWork() && journey.phase==CardJourney::Idle);
     audit={};audit.buffer=buffer;
     atlas.beginFrame();atlas.service=[](){
-        if(journey.phase==CardJourney::Starting)++starts;
+        if(journey.phase==CardJourney::Starting){assert(!journey.passage.ready());++starts;}
         return true;
     };
     assert(journey.tick(fix.ms,atlas.rideFiles()));end();fakeMsStep=0;
@@ -2285,8 +2288,19 @@ static void sharedDeparture(){
     atlas.beginFrame();assert(!paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false));end();
     assert(paths.generation()==old && paths.branches()==2 && paths.probability(0)/paths.probability(1)==ratio);
     paths.serviceBudget(CardPassage::Limit);
-    atlas.beginFrame();assert(paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false));end();
-    assert(paths.generation()==old && paths.branches()==n);
+    // Run the real projection between reads. No frame may see a partial
+    // set of newly loaded clocks or a change to the original posterior.
+    static unsigned samples;static float before;
+    samples=0;before=paths.primaryWeight();fakeMsStep=1;
+    atlas.beginFrame();atlas.service=[](){
+        auto& current=journey.passage;
+        assert(current.branches()==2 && current.primaryWeight()==before && current.incomplete());
+        MapEstimate pose;ridebook::PositionDensity density;
+        assert(current.position(pose,density,66200,nullptr,false) && pose.visible());
+        assert(pose.axes.dated==2 && density.partial);++samples;return true;
+    };
+    assert(paths.prepareCandidates(atlas.rideFiles(),lookup,wide,false));end();fakeMsStep=0;
+    assert(samples && paths.generation()==old && paths.branches()==n);
     int64_t previous[2]{};paths.extend(2,fix,previous);
     journey.providers.condition(paths);
     assert(sample->used==(1u<<n)-1 && journey.useRange() && !journey.useRange());

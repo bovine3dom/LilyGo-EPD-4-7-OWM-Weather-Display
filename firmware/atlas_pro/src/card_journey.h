@@ -238,7 +238,7 @@ public:
     void routeWeight(const ridebook::RouteWeight::Stump* model,unsigned n){correction=model;trees=n;}
     static constexpr unsigned ChangeRow=1,FirstTrain=2;
     unsigned rows()const{return list.rows(true);}
-    bool hasWork()const{return count || more || loadLeg || resumeSearch;}
+    bool hasWork(bool picking=false)const{return count || more || loadLeg || (resumeSearch && !picking);}
     bool changingPage()const{return more;}
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
@@ -325,7 +325,7 @@ public:
     // The caller supplies one short, exclusive read session. A failed transfer keeps the previous
     // published page and pending epoch together. Hold the ranking steady while the rider reads it.
     bool tick(uint32_t now,RideFiles files,bool picking=false,const Network* network=nullptr){
-        if(!hasWork() || (retry && int32_t(now-retryAt)<0))return false;
+        if(!hasWork(picking) || (retry && int32_t(now-retryAt)<0))return false;
         auto log=passage.audit;
         if(loadLeg && !more){
             if(log)log->begin(RouteAudit::Select,{now});

@@ -60,8 +60,10 @@ were on the build host.
 The last two rows apply to `!step`. A sample can leave the ink unchanged.
 The total search time includes the live map and receiver work.
 A touch can interrupt a live lookup. The next lookup reuses the recorded measurement.
-During replacement of an existing clock set, the display keeps its last complete marker.
-Receiver input continues through this commit. The private probe measures first acquisition.
+The picker holds the retry until the rider closes the list.
+When a search adds clocks, the marker continues to use the previous complete set during reads.
+When a replacement needs the storage of the old clocks, the display holds the last complete marker.
+Receiver input continues in both cases. The private probe measures first acquisition.
 
 ### ESP32-S3 measurements
 

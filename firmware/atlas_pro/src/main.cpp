@@ -1830,10 +1830,11 @@ bool serviceTimetable(){
     auto phase=cardRide?cardRide->phase:J::Idle;
     bool input=ui.occupied() || digitalRead(0)==LOW;
     if(input)return phase!=J::Scanning;
-    // Keep an old dated marker intact during in-place clock replacement.
-    // On first acquisition timedPath() keeps using the complete graph law.
+    // A strict expansion keeps the old clocks queryable. Freeze only
+    // while their storage is being reused for unrelated services.
+    if(phase==J::Replacing && !cardRide->passage.ready())return true;
     auto now=millis();
-    if(phase==J::Replacing || now-lastTick<40 || !marker || !vectorBase || splash ||
+    if(now-lastTick<40 || !marker || !vectorBase || splash ||
        (view!=View::Rail && view!=View::Terrain && view!=View::Overview) ||
        ecoActive || redraw || retryPage || manualClear || refreshDue || touchMap || detached)return true;
     lastTick=now;cadence.begin();

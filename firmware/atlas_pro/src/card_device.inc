@@ -76,8 +76,7 @@ bool europeanTimes(){
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
 bool timedPath(){
-    return europeanTimes() && cardRide->phase!=eur::CardJourney::Starting &&
-        cardRide->phase!=eur::CardJourney::Replacing && cardRide->passage.ready();
+    return europeanTimes() && cardRide->passage.ready();
 }
 // The unidentified rail clock ends as soon as the timetable supplies
 // a path. Use the same changeover for forecasts and camera lookahead.
@@ -247,14 +246,15 @@ void cardWork(uint32_t now,bool savedReplay=false){
     }
     uint32_t started=millis();
     bool probe=(awayFromTable || (cardRide && cardRide->manual)) && sdTerrain.canProbe(savedReplay?started:now);
-    bool lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();
+    bool picking=!savedReplay && view==View::Trains && cardPicker;
+    bool lookup=cardRide && cardRide->hasWork(picking) && sdTerrain.timetableId();
     bool network=cardNet && europeanTrack() && cardNet->due(now);
     if(!probe && !lookup && !network)return;
     sdTerrain.beginFrame();
     if(probe && sdTerrain.open(relief)){
         if(!detached && badge::mapView(view))redraw=true;
         network=cardNet && europeanTrack() && cardNet->due(now);
-        lookup=cardRide && cardRide->hasWork() && sdTerrain.timetableId();
+        lookup=cardRide && cardRide->hasWork(picking) && sdTerrain.timetableId();
     }
     if(network){
         // A speculative track read can finish under a stationary camera.
@@ -266,7 +266,7 @@ void cardWork(uint32_t now,bool savedReplay=false){
         auto& j=*cardRide;j.bind(sdTerrain.timetableId());unsigned before=sdTerrain.starts;
         if(view==View::Trains && cardPicker && j.changingPage())ui.load(true);
         if(sdOnly && !replay.active())sdTerrain.service=serviceTimetable;
-        if(j.tick(now,sdTerrain.rideFiles(),!savedReplay && view==View::Trains && cardPicker,cardNet.get())){
+        if(j.tick(now,sdTerrain.rideFiles(),picking,cardNet.get())){
             if(j.error)sdTerrain.invalidate();
             Serial.printf("SDTIMES visits=%u matches=%u shown=%u source=%u status=%s mount=%u elapsed_ms=%u\n",
                 j.visits(),j.page.total,j.page.n,j.page.table,j.error?"read-error":eur::sd::message(j.page.status),sdTerrain.starts-before,unsigned(millis()-started));
