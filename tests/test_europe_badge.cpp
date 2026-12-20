@@ -2951,8 +2951,9 @@ int main(int argc,char** argv){
         for(int seconds:{-300,-1,0,1,5399,5400,5401,21600,43200,64800,86399,86400,1797520095%86400}){
             std::vector<float> original;
             uint32_t keys=0,total=0,bytes=0;
-            for(bool enabled:{false,true}){
-                MotionHours::enabled=enabled;MotionHours::skipped=0;
+            for(unsigned pass=0;pass<3;++pass){
+                MovingSearch::indexed=pass>0;
+                MotionHours::enabled=pass>1;MotionHours::skipped=0;
                 atlas.invalidate();journey.reset();journey.bind(atlas.timetableId());journey.passage.serviceBudget(6);
                 float course=195*.017453293f;
                 sd::ReceiverEpoch fix{5146000,-17300,1797520095/86400*86400+seconds,60000,85,40,true,0,false,sinf(course),cosf(course)};
@@ -2969,12 +2970,13 @@ int main(int argc,char** argv){
                         for(int j=0;j<=law.N;++j){values.push_back(p.x[j]);values.push_back(p.law.at(j));}
                     }
                 }
-                if(!enabled){
+                if(!pass){
                     original=values;keys=journey.candidateHash();total=journey.page.total;bytes=atlas.readBytes-before;
                 }else{
                     assert(total==journey.page.total && keys==journey.candidateHash());
                     assert(original.size()==values.size() && !memcmp(original.data(),values.data(),values.size()*sizeof(float)));
                     unsigned used=atlas.readBytes-before;
+                    if(pass==1){assert(bytes==used);continue;}
                     printf("Hours %d %u %u %u %u %08x %zu\n",seconds,bytes,used,MotionHours::skipped,total,keys,values.size());
                     if(used<bytes)++savings;
                 }

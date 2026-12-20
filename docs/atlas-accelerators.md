@@ -106,7 +106,10 @@ python tests/check_europe_badge.py "$STAGE" --cache "$GRID" --fast "$OUT" --hour
 ```
 
 For the badge, select the [search build](live-service-trial.md#badge-configuration).
-Send `!win6` on USB. Check the cold and warm runs with `hours=0` and `hours=1`.
+Send `!win6` on USB. The probe runs three cold and warm pairs:
+a linear lookup, an indexed lookup, then the indexed lookup with time masks.
+The lookup index uses 2 KiB per journey. It links candidates by feed, service day and run.
+It checks each full key before it combines observations.
 Compare `keys` for the ordered candidates and their weights. Compare `law` for all 16 projected frames.
 The `skipped` counter counts sections of departure lists. Several sections can share one physical page.
 

@@ -20,6 +20,36 @@ class MovingSearch {
     static_assert(sizeof(Point)==8 && sizeof(Arc)==20 && sizeof(Event)==16);
     struct Candidate {sd::Match match;unsigned source;float radius,weight;};
     Candidate list[Capacity],published[Capacity];
+    // The map points into the same bounded shortlist. Always compare the
+    // feed, service day and run, including for entries in the same bucket.
+    struct KeyIndex {
+        static_assert(Capacity<=UINT16_MAX);
+        uint16_t head[Capacity],next[Capacity];
+        static unsigned bucket(unsigned source,sd::Key key){
+            return (key.run*2654435761u+uint32_t(key.day)*31+source)%Capacity;
+        }
+        void clear(){std::fill_n(head,Capacity,Capacity);}
+        void insert(const Candidate& c,unsigned i){
+            auto& first=head[bucket(c.source,c.match.at.key)];
+            next[i]=first;first=i;
+        }
+        void erase(const Candidate& c,unsigned i){
+            auto link=&head[bucket(c.source,c.match.at.key)];
+            while(*link<Capacity && *link!=i)link=&next[*link];
+            if(*link==i)*link=next[i];
+        }
+        unsigned find(const Candidate* rows,unsigned n,unsigned source,sd::Key key)const{
+#if defined(H752_SEARCH_BENCH) || defined(H752_READ_TRACE)
+            if(!indexed){
+                for(unsigned j=0;j<n;++j)if(rows[j].source==source && sd::same(rows[j].match.at.key,key))return j;
+                return Capacity;
+            }
+#endif
+            for(unsigned j=head[bucket(source,key)];j<n;j=next[j])
+                if(rows[j].source==source && sd::same(rows[j].match.at.key,key))return j;
+            return Capacity;
+        }
+    } current,history;
     float presence[Capacity];
     unsigned n=0,kept=0,worst=Capacity;
     uint32_t query=0,previous=0;
@@ -41,26 +71,27 @@ class MovingSearch {
         // Mix a new service with a continuation of the same dated run.
         // On the continuation, replace the timetable prior by the
         // predicted change in delay. Apply the current location only once.
-        if(repeat>0)for(unsigned j=0;j<kept;++j){
-            auto& old=published[j];
-            if(source==old.source && sd::same(old.match.at.key,h.key)){
+        if(repeat>0){
+            unsigned j=history.find(published,kept,source,h.key);
+            if(j<kept){
+                auto& old=published[j];
                 support+=repeat*old.weight*timing.continuation(previous,old.match.at.delta,
                     old.radius,query,h.delta,radius,old.match.at.seq==h.seq);
-                break;
             }
         }
         float weight=quality*support;
         Candidate c{{h,score(weight),false},source,radius,weight};
         // Alternate curves, loops and a cell boundary can name the same
         // run more than once. Keep the best explanation of this passage.
-        for(unsigned j=0;j<n;++j)if(source==list[j].source && sd::same(list[j].match.at.key,h.key)){
+        unsigned j=current.find(list,n,source,h.key);
+        if(j<n){
             if(before(c,list[j])){
                 list[j]=c;
                 if(j==worst)worst=Capacity;
             }
             return;
         }
-        if(n<Capacity){list[n++]=c;return;}
+        if(n<Capacity){current.insert(c,n);list[n++]=c;return;}
         // Keep the best distinct keys across every table. The worst
         // retained rank can only improve, so a dropped key can enter
         // again if another curve gives it a better likelihood.
@@ -68,7 +99,10 @@ class MovingSearch {
         if(worst==Capacity)worst=std::max_element(list,list+n,before)-list;
         bool replace=before(c,list[worst]);
         if(log){auto& dropped=replace?list[worst]:c;log->dropped(dropped.source,dropped.match);}
-        if(replace){list[worst]=c;worst=Capacity;}
+        if(replace){
+            current.erase(list[worst],worst);current.insert(c,worst);
+            list[worst]=c;worst=Capacity;
+        }
     }
     using Prior=ridebook::SchedulePrior;
     // StationCard validates a service span below 14 days. Include the
@@ -184,13 +218,10 @@ class MovingSearch {
         sd::Observation place{at.lat,at.lon,at.utc,sd::Event::Departure};
         unsigned early=std::min<int64_t>(21600,query-at.utc+Prior::Early);
         if(!lookup.visits(place,early,std::min(late,21600),[&](unsigned source,sd::Hit h){
-            for(unsigned j=0;j<n;++j){
-                auto& c=list[j];auto& passage=c.match.at;
-                if(source==c.source && sd::same(h.key,passage.key) && h.seq<=passage.seq){
-                    float support=discovery.presence(passage.delta-h.delta,c.radius);
-                    presence[j]=std::max(presence[j],support);
-                    break;
-                }
+            unsigned j=current.find(list,n,source,h.key);
+            if(j<n && h.seq<=list[j].match.at.seq){
+                float support=discovery.presence(list[j].match.at.delta-h.delta,list[j].radius);
+                presence[j]=std::max(presence[j],support);
             }
             return true;
         }))return;
@@ -201,6 +232,7 @@ class MovingSearch {
     }
 public:
 #if defined(H752_SEARCH_BENCH) || defined(H752_READ_TRACE)
+    inline static bool indexed=true;
     uint32_t fingerprint()const{
         uint32_t hash=2166136261u;
         auto add=[&](uint32_t x){hash=(hash^x)*16777619u;};
@@ -246,7 +278,7 @@ public:
     bool find(RideLookup& lookup,RideFiles f,const sd::ReceiverEpoch& b,
               const sd::ReceiverEpoch* prior,field::TrackNoise noise={},const sd::ReceiverEpoch* start=nullptr,
               RouteAudit* log=nullptr){
-        scanned=false;overflowOffers=0;worst=Capacity;
+        scanned=false;overflowOffers=0;worst=Capacity;current.clear();
         n=0;if(!f.refs || !(prior?usable(*prior,b):directed(b)))return false;
         // A displacement and a reported bearing from the same interval
         // share errors. Use one direction, with the graph's speed response.
@@ -291,7 +323,8 @@ public:
             // Commit history together with the page. A failed transfer
             // or a request for more rows supplies no new measurement.
             previous=query;kept=n;std::copy_n(list,n,published);
-            float total=0;for(unsigned i=0;i<n;++i)total+=published[i].weight;
+            history.clear();
+            float total=0;for(unsigned i=0;i<n;++i){history.insert(published[i],i);total+=published[i].weight;}
             if(total>0)for(unsigned i=0;i<n;++i)published[i].weight/=total;
         }
         return true;

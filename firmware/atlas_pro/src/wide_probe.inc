@@ -193,8 +193,9 @@ void run(unsigned limit,bool sliced){
             serial.n?serial.total/serial.n:0,serial.worst,unsigned(dual),
             unsigned(serial.n==16 && parallel.n==16 && serial.hash==parallel.hash),eur::ClockWorker::headroom(),ESP.getFreeHeap(),preview[1],preview[0],unsigned(planEqual));
 #ifdef H752_SEARCH_BENCH
-        Serial.printf("WIDEBENCH hours=%u warm=%u skipped=%u keys=%08X law=%08X\n",
-            unsigned(eur::MotionHours::enabled),warm,eur::MotionHours::skipped,j.candidateHash(),parallel.hash);
+        Serial.printf("WIDEBENCH hours=%u index=%u warm=%u skipped=%u keys=%08X law=%08X\n",
+            unsigned(eur::MotionHours::enabled),unsigned(eur::MovingSearch::indexed),warm,
+            eur::MotionHours::skipped,j.candidateHash(),parallel.hash);
 #endif
 #ifdef H752_PACK_TRIAL
         if(sdTerrain.probeDir)Serial.printf("WIDEBENCH checksum packed=%u warm=%u law=%08X hits=%u\n",
@@ -220,7 +221,10 @@ void wideProbe(unsigned limit,bool sliced=false,bool pack=false){
 #ifdef H752_SEARCH_BENCH
     if(limit==6 && !sliced && !pack){
         eur::MotionHours::enabled=false;
+        eur::MovingSearch::indexed=false;
         wideTest::run(limit,false);
+        eur::MovingSearch::indexed=true;
+        if(!ui.occupied())wideTest::run(limit,false);
         eur::MotionHours::enabled=true;
         if(ui.occupied()){Serial.println("WIDEBENCH end=interrupted");return;}
     }
