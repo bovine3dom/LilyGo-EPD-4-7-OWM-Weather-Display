@@ -9,7 +9,7 @@ from math import ceil, hypot
 from pathlib import Path
 from statistics import fmean, median
 
-from decode_flight import slots
+from decode_flight import motion_quality, slots
 from phone_link import acquisition_name
 
 U32 = (1 << 32) - 1
@@ -329,10 +329,12 @@ def acquisition_summary(replies):
 def report(data):
     kinds, boots, replies = Counter(), set(), []
     decisions = []
-    gps = Counter(dict.fromkeys(('epochs', 'dated', 'doppler', 'aligned', 'without_projection', 'repeated_epochs'), 0))
+    gps = Counter(dict.fromkeys(('epochs', 'dated', 'doppler', 'aligned', 'without_projection', 'repeated_epochs',
+                                 'phone', 'phone_speed_sigma', 'phone_bearing_sigma'), 0))
     ages = [Errors() for _ in HORIZONS]
     radio, choices = Radio(), Choices()
-    last_rf = last_fix = boot = None
+    last_rf = boot = None
+    recent = {}
     distances, separations, horizons = [], [], []
     scores = []
     accepted_rf, shifts = 0, []
@@ -341,7 +343,8 @@ def report(data):
         if r is None or r.boot != boot or r.kind == 5:
             radio.finish()
             choices.clear()
-            last_rf = last_fix = None
+            last_rf = None
+            recent.clear()
         if r is None:
             damaged += 1
             continue
@@ -374,11 +377,18 @@ def report(data):
                     shifts.append(r.measured_chain_or_unused_m)
         if r.kind != 1:
             continue
+        phone = bool(r.flags & 64)
+        last_fix = recent.get(phone)
         if (last_fix is not None and r.receiver_tod_ms < 86400000 and r.receiver_tod_ms == last_fix.receiver_tod_ms
                 and elapsed(last_fix, r) <= 15000):
             gps['repeated_epochs'] += 1
             continue
-        last_fix = r
+        recent[phone] = r
+        if phone:
+            gps['phone'] += 1
+            speed, bearing = motion_quality(r)
+            gps['phone_speed_sigma'] += speed is not None
+            gps['phone_bearing_sigma'] += bearing is not None
         gps['epochs'] += 1
         gps['dated'] += bool(r.utc)
         gps['doppler'] += r.measured_dmps >= 0

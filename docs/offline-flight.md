@@ -254,7 +254,9 @@ On an unprojected type 1 phone fix, flags 64 and 4 together identify [motion unc
 Read `-1 - measured_chain_or_unused_m` as a value from 1 to 65535.
 The low byte gives the speed code and the high byte gives the bearing code.
 Use `decode_flight.motion_quality(row)` for the two 68% half-widths. An absent value gives `None`.
-The row stays at 80 bytes. A delayed type 1 row can have an earlier tick than the preceding type 19 row.
+The row stays at 80 bytes. In the flight report, compare `gps.phone_speed_sigma` and `gps.phone_bearing_sigma` with `gps.phone`.
+The counts separate the two receivers at the same GPS time.
+A delayed type 1 row can have an earlier tick than the preceding type 19 row.
 Keep the original file order to replay delivery. Use the observation tick to calculate motion.
 For a position request, flag 128 marks an early fix. Flag 64 on a position request marks an independent orbit request.
 For a clock reply, flags 65 identify a short location check. Read `candidates` as 0 for clock only,

@@ -8,7 +8,7 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ridebook'))
-from decode_flight import Reading, ROW, FIELDS, slots, records
+from decode_flight import Reading, ROW, FIELDS, slots, records, motion_quality
 from flight_report import report, stationary, U32, MISSING_XY
 from replay_flight import ASSETS, ENERGY_ASSETS, packed_year, summarize, verify
 from fit_energy import fit
@@ -229,6 +229,18 @@ class FlightReport(unittest.TestCase):
         later['groups']['first_return']['means'].pop('trial')
         with self.assertRaises(ValueError):
             fit([one], [later])
+
+    def test_motion_errors_on_each_receiver(self):
+        both = row(1, 1000, flags=68, measured_chain_or_unused_m=-1-17-256*33)
+        zero = row(1, 2000, flags=68, measured_chain_or_unused_m=-2)
+        legacy = row(1, 3000, flags=64)
+        self.assertEqual(list(map(motion_quality, records(both + zero + legacy))),
+                         [(1, 4), (0, None), (None, None)])
+        # Two receivers can report at the same UTC. A retry of one
+        # measurement still counts once across the other receiver's fix.
+        gps = report(both + row(1, 1000) + both + zero + legacy)['gps']
+        self.assertEqual((gps['epochs'], gps['phone'], gps['repeated_epochs']), (4, 3, 1))
+        self.assertEqual((gps['phone_speed_sigma'], gps['phone_bearing_sigma']), (2, 1))
 
     def test_forecast_precedes_measurement(self):
         a = dict(prior_chain_m=2000, measured_chain_or_unused_m=2020, flags=16, predicted_dmps=150,
