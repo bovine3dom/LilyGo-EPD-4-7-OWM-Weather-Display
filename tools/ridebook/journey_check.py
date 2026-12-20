@@ -20,12 +20,19 @@ class Capture(AssistLog):
         self.beats = []
         self.ids, self.codes, self.ack = set(), set(), set()
         self.wire = Counter()
+        self.sightings, self.links, self.scan_errors = {}, {}, Counter()
 
     def observe(self, r):
         super().observe(r)
         t = r['type']
         if t == 'start':
-            self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion', 'codeAudit')}
+            self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion', 'codeAudit', 'transportAudit')}
+        if t == 'assistSeen':
+            self.sightings[r['callbackNs']] = r
+        elif t == 'assistTransport':
+            self.links[r['callbackNs']] = r
+        elif t == 'assistScanFailed':
+            self.scan_errors[r['code']] += 1
         if t in ('beat', 'stop'):
             self.beats.append(r)
         if t == 'assistRequest':
@@ -49,6 +56,52 @@ class Capture(AssistLog):
                     self.wire['deferred_or_skipped'] += int(not r['queued'])
                 else:
                     self.wire['no_code'] += 1
+
+    def transport(self):
+        """Keep sightings and pre-read failures independent of request IDs."""
+        if not (self.settings.get('transportAudit') or self.sightings or self.links or self.scan_errors):
+            return {}
+        states, outcomes, errors = defaultdict(Counter), Counter(), Counter()
+        samples = defaultdict(list)
+
+        def timing(key, a, b):
+            if a is None or b is None:
+                return
+            if b >= a:
+                samples[key].append((b-a)/1e6)
+            else:
+                errors['clock_order'] += 1
+
+        for callback in self.sightings.keys() | self.links.keys():
+            sight = self.sightings.get(callback)
+            link = self.links.get(callback)
+            state = 'unknown'
+            if sight:
+                state = 'idle' if sight['idle'] else 'awake' if sight['interactive'] else 'screen_off'
+                timing('callback', sight['seenNs'], callback)
+            if link:
+                timing('connect', callback, link.get('connectNs'))
+                timing('services', link.get('connectNs'), link.get('servicesNs'))
+                timing('read', link.get('servicesNs'), link.get('readNs'))
+                if link.get('gatt'):
+                    errors['gatt_'+str(link['gatt'])] += 1
+                if link.get('timeout'):
+                    errors['timeout'] += 1
+                if link.get('ack'):
+                    outcome = 'acknowledged'
+                else:
+                    outcome = next((name for key, name in (('readNs', 'after_read'),
+                                    ('servicesNs', 'after_services'), ('connectNs', 'after_connect'))
+                                    if key in link), 'before_connect')
+            else:
+                outcome = 'incomplete'
+            states[state][outcome] += 1
+            outcomes[outcome] += 1
+        return dict(sightings=len(self.sightings), outcomes=dict(outcomes),
+                    by_phone_state={k: dict(v) for k, v in states.items()},
+                    scan_errors=dict(self.scan_errors), errors=dict(errors),
+                    stage_ms={k: dict(n=len(v), median=round(median(v), 2), maximum=round(max(v), 2))
+                              for k, v in samples.items()})
 
     def continuity(self):
         # Android reports interactivity at a heartbeat, not each sensor
@@ -147,6 +200,8 @@ def link_windows(log, rows):
         elapsed = (r.x_m, r.y_m, r.measured_chain_or_unused_m)
         if any(t < -1 or t > r.age_ms for t in elapsed):
             raise ValueError('Invalid Assist transport timing')
+        if elapsed[1] >= 9000:
+            attempts[what]['connected_after_9s'] += 1
         if elapsed[2] >= 0:
             delays[what].append(elapsed[2])
         if r.quality:
@@ -226,6 +281,8 @@ def inspect(phone, rides):
                            'distinct_epochs', 'gps_l1_pair_epochs', 'gps_l1_difference_only_epochs', 'clock_changes')},
                   turns=dict(segments=len(motion), duration_s=round(sum(x['span_s'] for x in motion), 2),
                              max_gap_s=max((max(x['gyro_max_gap_s'], x['gravity_max_gap_s']) for x in motion), default=None)))
+    if transport := log.transport():
+        result['phone_transport'] = transport
     if rides:
         result['badge'] = badge(log, badge_sessions(rides))
     return result

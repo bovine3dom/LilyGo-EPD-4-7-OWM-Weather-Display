@@ -294,12 +294,20 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `fix` | GPS provider time, elapsed time, coordinates, accuracy and available motion fields |
 | `networkLocation` | Request ID, cache or current lookup, result, provider, position and uncertainty when available |
 | `motionStart`, `motion`, `motionEnd` | Request ID (−1 for the whole recording), registered sensors, raw axes, accuracy and sample time |
+| `assistSeen` | Filtered advertisement time, callback time, signal level and phone power state |
+| `assistTransport`, `assistScanFailed` | Connection, service discovery, encrypted read, reply status and Bluetooth errors |
 | `assistCodes` | Assist receiver time, GPS L1 locks, usable satellite mask and queue result |
 | `assistCodesAck` | Last successful Bluetooth write for a code group, original and current request IDs, measurement UTC, satellite mask and retry flag |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
 | `lastKnown`, `otherFix` | Timing and quality only, for the cache and fixes outside the accepted sample |
+
+Version 1.20 adds `transportAudit: 1`. Record the Assist requests with Assist active.
+Use `callbackNs` to match sightings with connection attempts, even if the request read fails.
+A successful encrypted read supplies the badge request ID. The paired recording report
+shows the phone stages under `phone_transport` and the badge stages under `badge.transport`.
+The scan filter, GPS budget and wake schedule stay the same.
 
 Version 1.19 writes `codeAudit: 1` in the start record. Bit zero of each mask identifies GPS satellite 1.
 The receipt confirms the Bluetooth write. Use the [paired recording check](../../docs/field-twin.md#check-a-recording)

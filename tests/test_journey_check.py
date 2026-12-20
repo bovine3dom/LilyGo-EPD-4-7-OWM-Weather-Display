@@ -39,8 +39,28 @@ class Exchange(unittest.TestCase):
         self.assertEqual(t['check']['failed_after'], {'advertised': 1, 'connected': 1})
         self.assertEqual(t['check']['outcomes']['matched_phone_request'], 1)
         self.assertEqual(t['check']['read_ms']['median'], 11500)
+        self.assertEqual(t['check']['outcomes']['connected_after_9s'], 2)
         self.assertEqual(t['through_last_window'], {'graph_epochs': 9, 'graph_passes': 100})
         self.assertEqual(link_windows(self.log, slots(self.codes())), {})
+
+    def test_failure_before_request_has_no_nonce(self):
+        self.assertEqual(self.log.transport(), {})
+        for ms in (120, 420, 820):
+            self.log.observe(dict(type='assistSeen', bootNs=ms*10**6, callbackNs=ms*10**6,
+                                  seenNs=(ms-20)*10**6, interactive=False, idle=ms == 120))
+        self.log.observe(dict(type='assistTransport', bootNs=320000000, callbackNs=120000000,
+                              gatt=133, timeout=True, ack=False))
+        self.log.observe(dict(type='assistTransport', bootNs=720000000, callbackNs=420000000,
+                              connectNs=520000000, servicesNs=600000000, readNs=630000000, id=22, ack=True))
+        self.log.observe(dict(type='assistScanFailed', bootNs=900000000, code=2))
+        t = self.log.transport()
+        self.assertEqual(t['by_phone_state']['idle'], {'before_connect': 1})
+        self.assertEqual(t['by_phone_state']['screen_off'], {'incomplete': 1, 'acknowledged': 1})
+        self.assertEqual(t['stage_ms']['callback']['median'], 20)
+        self.assertEqual(t['stage_ms']['read']['median'], 30)
+        self.assertEqual(t['errors'], {'gatt_133': 1, 'timeout': 1})
+        self.assertEqual(t['scan_errors'], {2: 1})
+        self.assertEqual(self.log.ids, {22, 23})
 
     def test_incomplete_and_duplicate_satellites(self):
         bad = row(0, 28, 1, b'', groups=2, sigma=2, listed=2)

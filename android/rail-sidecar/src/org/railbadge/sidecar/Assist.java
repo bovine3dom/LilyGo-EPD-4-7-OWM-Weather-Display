@@ -57,8 +57,12 @@ public final class Assist extends Service {
     private final java.util.HashSet<Long> cachedTimes = new java.util.HashSet<>();
     private boolean cacheWrite;
     private long connectedAt, listeningAt, gpsMs;
+    // Elapsed clock only. The badge request ID arrives after encryption.
+    private long scanNs, callbackNs, connectNs, servicesNs, readNs;
+    private int gattResult;
     private String address;
-    private final Runnable timeout = () -> finish("Badge timed out");
+    private boolean timedOut;
+    private final Runnable timeout = () -> { timedOut = true;finish("Badge timed out"); };
     private final Runnable endGPS = this::deadline;
     private void deadline() {
         long now = SystemClock.elapsedRealtime();
@@ -151,10 +155,18 @@ public final class Assist extends Service {
 
     private final ScanCallback scans = new ScanCallback() {
         @Override public void onScanResult(int type, ScanResult result) {
-            if (scanning && address.equals(result.getDevice().getAddress())) connect();
+            if (!scanning || !address.equals(result.getDevice().getAddress())) return;
+            callbackNs = SystemClock.elapsedRealtimeNanos();
+            PowerManager power = getSystemService(PowerManager.class);
+            Recorder.link(Events.at("assistSeen").v("scanNs", scanNs).v("seenNs", result.getTimestampNanos())
+                    .v("callbackNs", callbackNs).v("rssi", result.getRssi()).v("interactive", power.isInteractive())
+                    .v("idle", power.isDeviceIdleMode()));
+            connect();
         }
         @Override public void onScanFailed(int code) {
-            if (scanning) stop("Bluetooth scan failed (" + code + "). Start Assist again.");
+            if (!scanning) return;
+            Recorder.link(Events.at("assistScanFailed").v("scanNs", scanNs).v("code", code));
+            stop("Bluetooth scan failed (" + code + "). Start Assist again.");
         }
     };
     private void scan() {
@@ -163,6 +175,7 @@ public final class Assist extends Service {
             ScanFilter filter = new ScanFilter.Builder().setDeviceAddress(address)
                     .setServiceUuid(new ParcelUuid(AssistPacket.SERVICE)).build();
             scanning = true;
+            scanNs = SystemClock.elapsedRealtimeNanos();
             scanner.startScan(Collections.singletonList(filter),
                     new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build(), scans);
         } catch (RuntimeException e) { stop("Switch on Bluetooth and start Assist again."); }
@@ -212,9 +225,11 @@ public final class Assist extends Service {
         @Override public void onConnectionStateChange(BluetoothGatt g, int result, int state) {
             if (link != g || stopping) return;
             if (result != BluetoothGatt.GATT_SUCCESS || state == BluetoothProfile.STATE_DISCONNECTED) {
+                gattResult = result;
                 finish("Badge disconnected");return;
             }
             if (state == BluetoothProfile.STATE_CONNECTED) {
+                connectNs = SystemClock.elapsedRealtimeNanos();
                 connectedAt = SystemClock.elapsedRealtime();
                 if (pairing) update("Compare the digits on both screens.");
                 main.postDelayed(checkBond, 500);
@@ -223,20 +238,25 @@ public final class Assist extends Service {
         @Override public void onServicesDiscovered(BluetoothGatt g, int result) {
             if (link != g || stopping) return;
             try {
+                gattResult = result;
                 BluetoothGattService service = g.getService(AssistPacket.SERVICE);
                 data = service == null ? null : service.getCharacteristic(AssistPacket.DATA);
+                if (result == BluetoothGatt.GATT_SUCCESS && data != null)
+                    servicesNs = SystemClock.elapsedRealtimeNanos();
                 if (result != BluetoothGatt.GATT_SUCCESS || data == null || !g.readCharacteristic(data))
                     finish("Could not read the badge");
             } catch (RuntimeException e) { stop("Check Bluetooth access."); }
         }
         @Override public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] bytes, int result) {
             if (link != g || c != data || stopping || request != null) return;
-            request = AssistPacket.parse(bytes);
-            if (result != BluetoothGatt.GATT_SUCCESS || request == null ||
-                    pairing != (request.kind == AssistPacket.PAIR)) {
+            gattResult = result;
+            AssistPacket parsed = result == BluetoothGatt.GATT_SUCCESS ? AssistPacket.parse(bytes) : null;
+            if (parsed == null || pairing != (parsed.kind == AssistPacket.PAIR)) {
                 finish("Check pairing on the badge");return;
             }
+            request = parsed;
             if (!pairing) {
+                readNs = SystemClock.elapsedRealtimeNanos();
                 searchStart = searchEnd = 0;
                 cachedBest = acquired = replied = false;
                 reason = detail = 0;
@@ -265,7 +285,7 @@ public final class Assist extends Service {
         }
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int result) {
             if (link != g || c != data || stopping) return;
-            if (result != BluetoothGatt.GATT_SUCCESS) { finish("Badge rejected reply");return; }
+            if (result != BluetoothGatt.GATT_SUCCESS) { gattResult = result;finish("Badge rejected reply");return; }
             if (signalWrite) {
                 SignalOutbox.Codes codes = signals == null ? null : signals.outbox.ack();
                 if (codes != null && Recorder.live != null)
@@ -623,6 +643,16 @@ public final class Assist extends Service {
             signals.outbox.disconnect();
             if (!replied && best != null) pending.keepFix(best.getElapsedRealtimeMillis(), asHistory(best));
         }
+        if (callbackNs != 0) {
+            Events.Row trace = Events.at("assistTransport").v("callbackNs", callbackNs)
+                    .v("gatt", gattResult).v("timeout", timedOut).v("ack", request != null && replied);
+            if (connectNs != 0) trace.v("connectNs", connectNs);
+            if (servicesNs != 0) trace.v("servicesNs", servicesNs);
+            if (request != null) trace.v("readNs", readNs).v("id", Integer.toUnsignedLong(request.id));
+            Recorder.link(trace);
+        }
+        callbackNs = connectNs = servicesNs = readNs = 0;
+        gattResult = 0;timedOut = false;
         if (!pairing && request != null)
             Recorder.link(event("assistEnd").v("ack", replied).v("pending", pending.size())
                     .v("dropped", pending.dropped));
