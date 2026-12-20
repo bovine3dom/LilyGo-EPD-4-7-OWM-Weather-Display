@@ -303,6 +303,10 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
 | `lastKnown`, `otherFix` | Timing and quality only, for the cache and fixes outside the accepted sample |
 
+Version 1.22 sends [speed and bearing uncertainty](../../docs/phone-assist.md#motion-uncertainty-in-version-122)
+with live and cached GPS positions. Check `motionQuality` in `assistRequest` for badge support.
+The app reads the encrypted request twice on position and cache checks. The GPS budget stays the same.
+
 Version 1.21 adds `phaseAudit: 1`. The `sv` mask includes GPS L1 C/A signals with a partial time.
 The `phase` mask identifies these signals. Its `coarse` subset has a time of week with uncertain whole milliseconds.
 The badge uses [code differences](../../docs/phone-assist.md#partial-gps-code-times) in the position distribution.

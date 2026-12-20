@@ -250,7 +250,11 @@ The age field saturates at 4,294,967,295 ms. The original measurement UTC stays 
 The fields `x` and `y` give longitude and latitude in units of 0.0000001 degree.
 Read the bits of `prior` as a binary32 radius in metres. The fields `quality` and `candidates` give the optional miss reason and detail.
 Use type 19 for the exchange and type 1 for the estimator input. Count the measurement once.
-A delayed type 1 row can have an earlier tick than the preceding type 19 row.
+On an unprojected type 1 phone fix, flags 64 and 4 together identify [motion uncertainty](phone-assist.md#motion-uncertainty-in-version-122).
+Read `-1 - measured_chain_or_unused_m` as a value from 1 to 65535.
+The low byte gives the speed code and the high byte gives the bearing code.
+Use `decode_flight.motion_quality(row)` for the two 68% half-widths. An absent value gives `None`.
+The row stays at 80 bytes. A delayed type 1 row can have an earlier tick than the preceding type 19 row.
 Keep the original file order to replay delivery. Use the observation tick to calculate motion.
 For a position request, flag 128 marks an early fix. Flag 64 on a position request marks an independent orbit request.
 For a clock reply, flags 65 identify a short location check. Read `candidates` as 0 for clock only,
@@ -291,7 +295,7 @@ Type 14 uses `systems=1` for the format version. `date` gives the interval in ms
 
 For types 1, 2, 4, 11 and 18, a line value of −3 or less identifies a card service. The table index is `-3 - line`. Read the full 32-bit run number from `station`. The `run` field holds the low 16 bits. Use the same card edition for analysis.
 
-On types 1–8, flags `1`, `2`, `4` and `8` indicate rider selection, confirmation by observations, a rider selection between local tables, and station display mode. On type 1, flag `16` means aligned GPS. Flag `32` marks a departure check, from the first moving sample through the decision. For the latest receiver epoch, the logger reads the satellite counts at UART receipt time. The motion model uses the original fix time. On type 2, `32`, `64` and `128` indicate an available timetable prediction, a supported model speed and predicted platform dwell. A place ID in a sampled fix describes the recorder before that fix. Use type 6 for measured arrival or departure. Compare type 1 observations with earlier forecasts. Use the rider’s service choice as a reference label for a blind replay. A predicted platform stop contributes zero measured dwell.
+On types 1–8, flags `1`, `2` and `8` indicate rider selection, confirmation by observations and station display mode. On type 4, flag `4` indicates a rider selection between local tables. On type 1, flag `16` means aligned GPS. Flag `32` marks a departure check, from the first moving sample through the decision. For the latest receiver epoch, the logger reads the satellite counts at UART receipt time. The motion model uses the original fix time. On type 2, `32`, `64` and `128` indicate an available timetable prediction, a supported model speed and predicted platform dwell. A place ID in a sampled fix describes the recorder before that fix. Use type 6 for measured arrival or departure. Compare type 1 observations with earlier forecasts. Use the rider’s service choice as a reference label for a blind replay. A predicted platform stop contributes zero measured dwell.
 
 Type 9 uses its own flags. Bits 0–3 select the report: identity (0), orbits (1), GPS (2), GLONASS (3), hardware (4), clock (5), geodetic position (6), Earth-centred solution (7), geometry before ranges (8), raw ranges (9), geometry after ranges (10), GPS ephemeris (11) or GLONASS ephemeris (12). A type 9 with `sigma_m` equal to 1 uses `station` for the survey round ID. Bits 4–6 give the result: success (0), timeout (1), rejected (2) or unknown layout (3). Bit 7 records receipt of an acknowledgement, including a rejection. The six value slots are `x`, `y`, `chain`, `prior`, `speed` and `planned`, in that order. On type 9 these are receiver diagnostics. Use `tools/ridebook/nav_health.py` to read their names and to separate missing data from measured zeros.
 

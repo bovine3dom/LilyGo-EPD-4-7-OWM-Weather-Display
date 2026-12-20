@@ -12,6 +12,30 @@ apply to other service types. Assist uses [location and connected device](https:
 
 See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
 
+## Motion uncertainty in version 1.22
+
+[Android](https://developer.android.com/reference/android/location/Location#getSpeedAccuracyMetersPerSecond())
+gives 68% half-widths in m/s and degrees. These values describe speed and bearing separately.
+The position accuracy describes a circle. Only the circle needs the conversion to a one-axis standard deviation.
+
+Sidecar reads the encrypted request twice for a location search or a cache check.
+The first read has the original eight bytes. The second can add a capability byte.
+Bit 0 enables motion uncertainty. The first eight bytes, including the request ID, must agree.
+An eight-byte repeat selects the original frames. Each request still starts at most one GPS search.
+
+On a supported link, GPS headers `0x11` and `0x2a` can carry two extra bytes.
+The first byte gives speed uncertainty. The second gives bearing uncertainty.
+Header lengths are 17 bytes for an ordinary fix or a historical fix and 20 bytes for a fix with an acquisition report.
+The position frame, receiver time, age and network location format stay the same.
+
+* Code 0 means the field is absent. Code 1 represents a measured zero.
+* Encode each half-width `s` as `min(255, 1 + ceil(16 sqrt(s)))`.
+  Decode a positive code `c` as `(c - 1)² / 256`. Values above 252.015625 saturate.
+* The phone log stores the header in `assistReply.clock` or `assistHistory.header`.
+  For a historical position, the writer inserts the age at transmission. Use `ageMs` for the age at enqueue.
+* The [badge log](offline-flight.md) keeps the two codes in the GPS record.
+  [Compare the clock models](graph-motion.md) with the same observations.
+
 ## Acquisition reports in version 1.16
 
 Install the update over the paired app. Start Assist. The badge can use Assist on each live screen, including the menu.
