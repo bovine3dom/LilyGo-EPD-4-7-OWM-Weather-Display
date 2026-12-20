@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../firmware/atlas_pro/src/packed_times.h"
 #include "../firmware/atlas_pro/src/paint_tiles.h"
+#include "../firmware/atlas_pro/src/motion_trial.h"
 #include <cassert>
 #include <fstream>
 #include <vector>
@@ -45,6 +46,22 @@ int main(int argc,char** argv){
     RideRefs refs{};
     auto& ref=refs.motion[2];
     ref.bytes=src.size();assert(strlen(argv[3])==64);strcpy(ref.hash,argv[3]);
+    MotionSample sample;std::vector<uint32_t> pages;
+    for(unsigned j=0;j<src.size()/4096;++j)if(j%13 && (j<480 || j>620))pages.push_back(j);
+    auto read=[&](uint32_t j,uint8_t* out){memcpy(out,src.data()+j*4096,4096);return true;};
+    assert(sample.build(ref,pages.data(),pages.size(),read) && sample.shuffled);
+    PackedTimes trial;unsigned hits=0;
+    for(unsigned j=0;j<src.size()/4096;++j){
+        uint8_t decoded[4096];
+        if(!trial.get(refs,ref,j*4096,decoded,4096,[&](bool){return MapBytes{sample.bytes.get(),sample.size};}))continue;
+        assert(std::binary_search(pages.begin(),pages.end(),j));
+        assert(!memcmp(decoded,src.data()+4096*j,sizeof(decoded)));++hits;
+    }
+    assert(hits==sample.stored && hits>pages.size()/2 && hits<pages.size());
+    assert(!sample.build(ref,pages.data(),1,[](uint32_t,uint8_t*){return false;}) && !sample.bytes);
+    uint32_t bad[]={1,1,2};
+    assert(!sample.build(ref,bad,3,read) && !sample.bytes);
+    bad[0]=ref.bytes/4096;assert(!sample.build(ref,bad,1,read));
     unsigned raw=0;
     PackedTimes pack;
     auto open=[&](bool moving){assert(moving);return MapBytes{blob.data(),blob.size()};};

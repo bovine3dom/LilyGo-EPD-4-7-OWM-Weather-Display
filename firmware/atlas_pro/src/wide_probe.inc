@@ -109,6 +109,9 @@ void run(unsigned limit,bool sliced){
         auto ticks=cadence.samples,frames=cadence.publishes;
         auto t=micros();sdTerrain.beginFrame();
         static Slices progress;
+#ifdef H752_PACK_TRIAL
+        if(sdTerrain.probeDir)sdTerrain.service=serviceReceiver;
+#endif
         if(sliced){
             progress={&j,t,t};
             sdTerrain.service=[](){return progress.pump();};
@@ -186,13 +189,20 @@ void run(unsigned limit,bool sliced){
             audit.pending,audit.lost,ESP.getFreePsram(),ESP.getMaxAllocPsram(),unsigned(uxTaskGetStackHighWaterMark(nullptr)),
             serial.n?serial.total/serial.n:0,serial.worst,unsigned(dual),
             unsigned(serial.n==16 && parallel.n==16 && serial.hash==parallel.hash),eur::ClockWorker::headroom(),ESP.getFreeHeap(),preview[1],preview[0],unsigned(planEqual));
+#ifdef H752_PACK_TRIAL
+        if(sdTerrain.probeDir)Serial.printf("WIDEBENCH checksum packed=%u warm=%u law=%08X hits=%u\n",
+            unsigned(bool(*sdTerrain.probeDir)),warm,parallel.hash,sdTerrain.motionHits);
+#endif
         path.audit=nullptr;
-        if(!sdTerrain.timetableId())break;
+        if(!sdTerrain.timetableId() || ui.occupied())break;
         delay(1);
     }
 }
 }
-void wideProbe(unsigned limit,bool sliced=false){
+#ifdef H752_PACK_TRIAL
+#include "motion_trial.inc"
+#endif
+void wideProbe(unsigned limit,bool sliced=false,bool pack=false){
     if(!ready || !sdOnly || !sdTerrain.timetableId() || testOwns || ecoActive || bench.phase!=badge::Bench::Idle ||
        lowPower || tripped || !rail || replay.active() || ui.occupied() || !screen.isIdle() ||
        h752::supply(battery)!=h752::Supply::Usb || badge::phone::radio::active){
@@ -200,6 +210,10 @@ void wideProbe(unsigned limit,bool sliced=false){
     }
     Serial.printf("WIDEBENCH begin=%u block=%u base=%u free=%u largest=%u\n",limit,unsigned(eur::CardPassage::extraBytes()),
                   unsigned(sizeof(eur::CardJourney)),ESP.getFreePsram(),ESP.getMaxAllocPsram());
+#ifdef H752_PACK_TRIAL
+    if(pack)wideTest::comparePacks();
+    else
+#endif
     if(limit)wideTest::run(limit,sliced);
     else wideTest::graph();
     Serial.printf("WIDEBENCH end=%u free=%u largest=%u\n",limit,ESP.getFreePsram(),ESP.getMaxAllocPsram());

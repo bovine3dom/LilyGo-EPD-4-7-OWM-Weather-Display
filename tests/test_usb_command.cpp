@@ -44,6 +44,7 @@ int main(){
     send("!pe");assert(request("ek\n").key==badge::UsbCommand::CacheCheck);
     assert(!request("!peekc").key && !request("!pek").key);
     assert(request("!step").key==badge::UsbCommand::Slices && !request("!steps").key);
+    assert(request("!pack").key==badge::UsbCommand::PackTrial && !request("!packc").key);
     send("!wi");auto narrow=request("n2\r");
     assert(narrow.key==badge::UsbCommand::Windows && narrow.value==2);
     auto graph=request("!win0");

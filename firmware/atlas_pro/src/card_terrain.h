@@ -61,7 +61,14 @@ class TerrainCard {
         if(extra.open && strcmp(extra.ref.hash,ref.hash))close(extra);
         if(!extra.open){
             char path[110];
-            snprintf(path,sizeof(path),"%sFIELDATLAS/fast/%s.%s",drive,ref.hash,extension);
+            const char* dir="FIELDATLAS/fast";
+#ifdef H752_PACK_TRIAL
+            if(&extra==&motion && probeDir){
+                if(!*probeDir)return {};
+                dir=probeDir;
+            }
+#endif
+            snprintf(path,sizeof(path),"%s%s/%s.%s",drive,dir,ref.hash,extension);
             if(f_open(&extra.f,path,FA_READ)!=FR_OK)return {};
             extra.open=true;extra.ref=ref;extra.card=this;
         }
@@ -136,6 +143,11 @@ class TerrainCard {
             served=millis();
         }
         if(stopped)return false;
+#ifdef H752_PACK_TRIAL
+        if(recordPage && &c==&cursors[3] && n==4096 && !(at%4096))
+            for(unsigned k=0;k<RideRefs::Tables;++k)
+                if(!strcmp(c.ref.hash,refs.ride.motion[k].hash))recordPage(k,at/4096);
+#endif
         if(failed || ioMs>=4500 || cancelled())return false;
         return cache.get(c.ref,at,out,n,[&](){
             // Busy departure boards span multiple bounded transactions.
@@ -149,6 +161,9 @@ class TerrainCard {
             uint32_t t=millis();ReadWindow::self().started=t;UINT got=0;
 #ifdef H752_SD_FAST
             if(packed.get(refs.ride,c.ref,at,out,n,[&](bool moving){return fastFile(c.ref,"lz4",moving?motion:paintOrTimes);})){
+#ifdef H752_PACK_TRIAL
+                if(&c==&cursors[3])++motionHits;
+#endif
                 ioMs+=millis()-t;return true;
             }
 #endif
@@ -195,6 +210,11 @@ public:
     uint32_t hits()const{return cache.hits;}
     const char* timetableId()const{return known && (refs.ride.index.bytes==512 || refs.ride.index.bytes==1024)?refs.digest:nullptr;}
     bool canProbe(uint32_t now)const{return !known && (!tried || now-lastTry>=120000);}
+#ifdef H752_PACK_TRIAL
+    const char* probeDir=nullptr;
+    unsigned motionHits=0;
+    void (*recordPage)(unsigned,uint32_t)=nullptr;
+#endif
     bool (*service)()=nullptr;
     void beginFrame(){service=nullptr;stopped=false;served=millis();attempted=failed=false;ioMs=reads=bytes=slices=0;hitStart=cache.hits;}
     void beginBoard(){beginFrame();slices=24;}

@@ -63,6 +63,9 @@
 #include "usb_battery.h"
 #endif
 #include "card_terrain.h"
+#ifdef H752_PACK_TRIAL
+#include "motion_trial.h"
+#endif
 #include "card_power.h"
 #include "card_calls.h"
 #include "journey_tape.h"
@@ -1106,6 +1109,9 @@ void input(uint32_t now){
 #ifdef H752_WIDE_TRIAL
         case badge::UsbCommand::Windows:wideProbe(request.value);break;
         case badge::UsbCommand::Slices:wideProbe(6,true);break;
+#ifdef H752_PACK_TRIAL
+        case badge::UsbCommand::PackTrial:wideProbe(6,false,true);break;
+#endif
         case badge::UsbCommand::CacheCheck:assist::cacheProbe();break;
 #endif
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
