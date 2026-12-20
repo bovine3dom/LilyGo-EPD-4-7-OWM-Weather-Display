@@ -26,6 +26,9 @@ The report gives counts and time differences. Check these items:
 2. Compare the actions in `file_actions` with the actual changes and wakes. Check `journal` for missing rows.
    `clock_offset` gives phone UTC at receipt minus the previous badge clock projected to receipt.
 3. For each Assist GPS L1 group, compare the receiver time and satellite mask at the phone, Bluetooth write and SD reader.
+   `lock_pair_epochs` counts Assist epochs with simultaneous GPS L1 locks on at least two satellites.
+   `lock_pair_without_codes` counts the subset with fewer than two accepted transmit times.
+   This step comes before the Bluetooth queue. Check the raw tracking flags for millisecond ambiguity.
    `offered_pairs` counts distinct epochs with two or more usable codes during Assist. The continuous recording has a separate count.
    `pair_without_sd` includes deferred offers. `ack_without_sd` identifies a successful write with a missing SD group.
    An SD group can arrive before a retry acknowledgement. Check `fragmented_groups` and `invalid_headers` too.
@@ -136,6 +139,37 @@ and 75 partial pairs (21.10 → 21.91 m, 98.7 → 100%).
 Between trains gave 157 complete pairs (22.56 → 22.47 m, 93.0 → 95.5%).
 The short-age stationary forecasts still have too little spread.
 The short walking gaps often have too much spread. Keep the two tests separate.
+
+### Walking test, 20 December 2026
+
+Build `94185df` used **Between trains**. Sidecar 1.20 used **Requests only**, network location and motion during GPS searches.
+The SD reader verified all 15,186 rows. Restrict the comparison to the phone recording window.
+The badge also made requests outside that window.
+
+* All four cache checks, four GPS searches and one clock exchange reached the badge.
+  Android reported two sightings with the screen off and two in idle mode. The slowest encrypted read took 9.46 s from badge startup of that request.
+* The badge recorded 5,052 consecutive one-second fixes. All 83 sampled decisions during this interval selected **wait**.
+  The next cache check started 51 s after the last local fix. The phone used 52.4 s of GPS in 113 minutes.
+* The phone sent 13 network observations with ten distinct measurement times. The coordinates repeated within two map metres.
+  The phone also sent a cached GPS fix about 66 minutes after measurement. At measurement time the two receivers differed by 17 map metres.
+* Twelve Assist epochs had simultaneous GPS L1 locks. All twelve had fewer than two accepted transmit times.
+  Check [Android's tracking flags](https://developer.android.com/reference/android/location/GnssMeasurement#getReceivedSvTimeNanos()) before interpreting these observations.
+  A GPS L1 C/A code repeats each millisecond. An ambiguous time can constrain a range difference modulo 299,792.458 m.
+  Keep the common receiver clock and the possible whole milliseconds in the observation model.
+
+Use the phone recording start and stop times, rounded down to seconds, for the alternating 90 s walk test.
+The replay used the badge receiver alone. It included the uncertainty of each withheld reading.
+All 138 forecasts in each mode were complete. Each mode had zero partial and zero missing forecasts.
+The same receiver supplied the input and reference positions. Shared errors can increase short-gap coverage.
+
+| Fix age | Pairs | Between trains: mean energy (map m) · coverage 50/80/90/95 (%) | Automatic: mean energy (map m) · coverage 50/80/90/95 (%) |
+|---|---:|---|---|
+| 5 s | 28 | 4.18 · 96.4/100/100/100 | 4.22 · 96.4/100/100/100 |
+| 15 s | 28 | 7.91 · 85.7/92.9/92.9/96.4 | 7.97 · 85.7/89.3/92.9/96.4 |
+| 30 s | 28 | 16.06 · 78.6/85.7/92.9/96.4 | 16.11 · 78.6/85.7/92.9/96.4 |
+| 60 s | 27 | 34.47 · 55.6/81.5/92.6/96.3 | 34.53 · 70.4/81.5/92.6/100 |
+| 90 s | 27 | 56.58 · 40.7/77.8/92.6/100 | 56.63 · 51.9/77.8/92.6/100 |
+| All | 138 | 23.52 · 71.7/87.7/94.2/97.8 | 23.58 · 76.8/87.0/94.2/98.6 |
 
 ## Replay the installed model
 

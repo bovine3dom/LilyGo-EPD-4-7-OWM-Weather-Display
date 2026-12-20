@@ -47,10 +47,17 @@ class Capture(AssistLog):
                 self.ack.add(key)
                 self.wire['retry_acks'] += int(r['retry'])
             else:
-                if sv & ~r['locks']:
+                locks = r['locks']
+                if not 0 <= locks < 2**32:
+                    raise ValueError('Invalid lock mask')
+                if sv & ~locks:
                     raise ValueError('Code without lock')
+                # Count simultaneous locks before the Sidecar time checks.
+                # A missing second code here precedes the Bluetooth queue.
                 self.wire['receiver_epochs'] += 1
-                self.wire['locked_signals'] += r['locks'].bit_count()
+                self.wire['locked_signals'] += locks.bit_count()
+                self.wire['lock_pair_epochs'] += int(locks.bit_count() >= 2)
+                self.wire['lock_pair_without_codes'] += int(locks.bit_count() >= 2 and sv.bit_count() < 2)
                 if sv:
                     self.codes.add(key)
                     self.wire['deferred_or_skipped'] += int(not r['queued'])
@@ -176,6 +183,7 @@ def reconcile(log, data):
                       pair_without_sd=sum(sv.bit_count() >= 2 for _, sv in log.codes-received))
     else:
         counts['pair_without_sd'] = None
+        counts['lock_pair_epochs'] = counts['lock_pair_without_codes'] = None
     return dict(counts)
 
 

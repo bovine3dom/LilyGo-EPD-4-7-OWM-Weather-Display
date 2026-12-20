@@ -62,6 +62,17 @@ class Exchange(unittest.TestCase):
         self.assertEqual(t['scan_errors'], {2: 1})
         self.assertEqual(self.log.ids, {22, 23})
 
+    def test_simultaneous_locks_before_code_selection(self):
+        for i, (locks, sv) in enumerate(((3, 0), (7, 4), (8, 8), (1, 0)), 1):
+            self.log.observe(dict(self.epoch, type='assistCodes', bootNs=i+1,
+                                  locks=locks, sv=sv, queued=bool(sv), utcMs=self.epoch['utcMs']+i))
+        result = reconcile(self.log, self.codes())
+        self.assertEqual((result['lock_pair_epochs'], result['lock_pair_without_codes']), (3, 2))
+        self.assertEqual((result['offered_pairs'], result['pair_without_sd']), (1, 0))
+        for locks in (-1, 1 << 32):
+            with self.assertRaises(ValueError):
+                self.log.observe(dict(self.epoch, type='assistCodes', locks=locks, sv=0, queued=False))
+
     def test_incomplete_and_duplicate_satellites(self):
         bad = row(0, 28, 1, b'', groups=2, sigma=2, listed=2)
         result = reconcile(self.log, self.codes()[:-160]+bad)
@@ -77,7 +88,8 @@ class Exchange(unittest.TestCase):
 
     def test_older_phone_and_offscreen(self):
         log = Capture()
-        self.assertIsNone(reconcile(log, b'')['pair_without_sd'])
+        for key in ('pair_without_sd', 'lock_pair_epochs', 'lock_pair_without_codes'):
+            self.assertIsNone(reconcile(log, b'')[key])
         for i in range(4):
             log.observe(dict(type='beat', interactive=i == 2, assist=True, epochs=i*9,
                              bootNs=i*10**10, motionOverlapMs=i*9980))
