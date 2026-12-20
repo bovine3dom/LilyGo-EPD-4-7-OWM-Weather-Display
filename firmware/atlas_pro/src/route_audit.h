@@ -11,7 +11,7 @@ namespace badge::card {
 class RouteAudit {
 public:
     enum Search : uint8_t { Moving=1, Station, Page, Pin, Select };
-    enum Failure : uint8_t { Ok, NoMatch, SearchRead, MotionRead, DetailRead, StationRead };
+    enum Failure : uint8_t { Ok, NoMatch, SearchRead, MotionRead, DetailRead, StationRead, Interrupted };
     enum Window : uint8_t { Complete, Chronology, NoLayer, Terminal, CallRead, Unmapped,
         Open, Identity, Header, Missing, Uncertain, Invalid, OutsideLeg, Seam, Retain,
         SecondFork, Alternative, AltRetain, TooShort, Clock, Profile, Bind, CallLimit, Lookup, VertexLimit, Memory };

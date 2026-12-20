@@ -397,22 +397,35 @@ bool detached=false,redraw=false,hasFix=true,touchMap=false,sdOnly=false;
 Navigation nav;View& view=nav.view;View pickerParent=View::Rail;unsigned pickerEdition=0;
 ridebook::Timetable timetable;ridebook::PickerEnds ends;ridebook::RideSession trip;
 struct Playback {bool running=false;bool active(){return running;}} replay;
-struct Ui {bool occupied(){return false;}void load(bool){}} ui;
+struct Ui {
+    bool occupied(){return false;}
+    void load(bool){}
+    bool leavingSearch(){return false;}
+    bool type=false;
+    struct Keys {uint8_t keys[3];unsigned edits;};
+    Keys takeEdits(){
+        if(!type || !SPI.active)return {};
+        type=false;return {{18,27,18},3}; // l, backspace, l
+    }
+} ui;
+bool serviceReceiver(){return true;}
+bool serviceTimetable(){return true;}
 #include "../firmware/atlas_pro/src/card_device.inc"
 GpsClock gpsClock;ZoneLatch zone;
 void scanTrains(uint32_t,unsigned&,bool){}
 void flightEvent(uint32_t,uint8_t){}
 void selectView(View v){nav.enter(v);}
 #include "../firmware/atlas_pro/src/boarding_device.inc"
-static unsigned earlyKeyboards=0;
+static unsigned earlyKeyboards=0,partialEdits=0;
 void show(uint32_t){
     auto& screen=stationSearch;
-    assert(view==View::Alight && screen.pending && !screen.count(view) && !screen.text[0] && !SPI.active);
-    ++earlyKeyboards;
+    assert(view==View::Alight && screen.pending && !screen.count(view));
+    if(SPI.active){assert(!strcmp(screen.text,"l"));++partialEdits;}
+    else{assert(!screen.text[0]);++earlyKeyboards;}
     std::vector<uint8_t> fb(field::Plane);CardInk ink{fb.data(),{}};
     const char* fonts[]={"FONT","F024","F032"},*extra[]={"UX16","UX24","UX32"};
     for(int i=0;i<3;i++)ink.faces[i]={book.diagnostic(fonts[i]).p,book.diagnostic(extra[i]).p};
-    screen.paint(ink,view,0);preview::save(fb.data(),output,"to-wait");
+    screen.paint(ink,view,0);preview::save(fb.data(),output,SPI.active?"to-typing":"to-wait");
     redraw=false;
 }
 static void keyboard(){
@@ -439,10 +452,13 @@ static void keyboard(){
     };
     input(Tap::Find);assert(view==View::Board);
     type("paris nord","from-paris");
-    auto before=earlyKeyboards;
+    auto before=earlyKeyboards,started=partialEdits;
+    fakeMsStep=1;ui.type=true;
     input(Tap::Result);assert(view==View::Alight && gpsClock.known);
+    fakeMsStep=0;
+    assert(partialEdits==started+1 && !strcmp(screen.text,"l") && !atlas.service);
     assert(earlyKeyboards==before+1 && !screen.pending && screen.count(view) && redraw);
-    type("london","to-london");
+    type("ondon","to-london");
     input(Tap::Result);assert(view==View::Departures);
     screen.paint(ink,view,0);preview::save(fb.data(),output,"services");
     assert(screen.count(view) && !strcmp(screen.dir.rows[0].train,"9015"));
@@ -1516,6 +1532,12 @@ static void international(){
     journey.reset();
     for(unsigned s=0;s<=360;++s){
         journey.add({start.lat,start.lon,nord-360+s,s*1000,0,8});
+        if(s==8){
+            fakeMsStep=8;atlas.beginFrame();atlas.service=[](){return false;};
+            assert(!journey.tick(s*1000,atlas.rideFiles()) && atlas.rideFiles().interrupted());
+            fakeMsStep=0;end();
+            assert(!journey.error && journey.hasWork() && !journey.visits() && !atlas.service);
+        }
         atlas.beginFrame();bool changed=journey.tick(s*1000,atlas.rideFiles(),s>=120 && s<130);end();
         assert(changed==(s==8 || s==130 || s==250) && !journey.error);
     }
@@ -2085,7 +2107,23 @@ static void sharedDeparture(){
     sd::ReceiverEpoch fix{5146000,-17300,stamp(15,8,17)+15,60000,85,40,true,0,false,sinf(course),cosf(course)};
     fix.request=0xabcdef01;
     journey.add(fix);
-    atlas.beginFrame();assert(journey.tick(fix.ms,atlas.rideFiles()));end();
+    // Pause well inside moving discovery, after remember() has consumed
+    // this receiver epoch. A retry must give the same one bootstrap row.
+    static unsigned calls,starts;
+    calls=starts=0;fakeMs=UINT32_MAX-40;fakeMsStep=1;
+    atlas.beginFrame();atlas.service=[](){
+        assert(journey.phase==CardJourney::Scanning);return ++calls<35;
+    };
+    assert(!journey.tick(fix.ms,atlas.rideFiles()) && atlas.rideFiles().interrupted());end();
+    assert(!journey.error && journey.hasWork() && !journey.page.n && !journey.passage.ready());
+    assert(journey.phase==CardJourney::Idle && !atlas.service && audit.pending);
+    audit={};audit.buffer=buffer;
+    atlas.beginFrame();atlas.service=[](){
+        if(journey.phase==CardJourney::Starting)++starts;
+        return true;
+    };
+    assert(journey.tick(fix.ms,atlas.rideFiles()));end();fakeMsStep=0;
+    assert(starts && journey.phase==CardJourney::Idle && !journey.hasWork());
     auto& p=journey.page;auto& paths=journey.passage;
     unsigned proposed=0,ranked=0,window=0,launch=0,bootstrap=0,summaries=0;
     uint16_t expected=0,shadow=0;

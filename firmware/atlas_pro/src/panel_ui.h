@@ -39,6 +39,8 @@ public:
     bool settled(uint8_t* dst,View view){Guard g(mutex);return !parked && pulse->settled(dst,view);}
     bool waiting(){Guard g(mutex);return pulse->waiting();}
     UiAction take(){Guard g(mutex);return pulse->take(millis());}
+    UiAction takeEdits(){Guard g(mutex);return pulse->takeEdits();}
+    bool leavingSearch(){Guard g(mutex);return pulse->leavingSearch();}
     bool motion(Contacts& c){Guard g(mutex);return pulse->motion(c);}
     void touchEnabled(bool on){Guard g(mutex);touchOn=on;if(!on)pulse->touch(TouchReport::Cancel,{},millis());}
     void panelOff(bool off){Guard g(mutex);pulse->mute(off);}

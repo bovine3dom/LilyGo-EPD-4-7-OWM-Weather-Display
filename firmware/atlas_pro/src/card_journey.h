@@ -33,8 +33,9 @@ class CardJourney {
     const ridebook::RouteWeight::Stump* correction=nullptr;
     unsigned trees=0;
     int64_t attempted=0;
-    bool courseOnly=false;
+    bool courseOnly=false,resumeSearch=false;
     bool midRide(RideFiles f){
+        resumeSearch=false;
         if(!kept || ride.size() || manual || !f.refs || !f.refs->motion[0].bytes)return false;
         auto& b=recent[(first+kept-1)%Slots];
         bool cooling=attempted && b.utc-attempted<(page.n?120:60);
@@ -62,13 +63,19 @@ class CardJourney {
                 if(odds>best){best=odds;start=&a;}
             }
         }
+        auto oldAttempt=attempted;bool oldCourse=courseOnly;
         attempted=b.utc;courseOnly=!prior;
         auto log=passage.audit;
         if(log)log->begin(RouteAudit::Moving,RouteAudit::Stamp::fix(b));
         bool opened=search.begin(f);
         bool found=opened && moving.find(search,f,b,prior,{},start,log);
-        if(!found || !moving.page(search,0,staging,true)){
-            if(log)log->finish(page,passage,!opened?RouteAudit::SearchRead:found?RouteAudit::DetailRead:
+        if(!found || f.interrupted() || !moving.page(search,0,staging,true)){
+            if(f.interrupted()){
+                // remember() already committed the measurement. Retry only
+                // discovery, without replaying it into the current posterior.
+                attempted=oldAttempt;courseOnly=oldCourse;resumeSearch=true;
+            }
+            if(log)log->finish(page,passage,resumeSearch?RouteAudit::Interrupted:!opened?RouteAudit::SearchRead:found?RouteAudit::DetailRead:
                 moving.scanned?RouteAudit::NoMatch:RouteAudit::MotionRead,opened?moving.overflowOffers:0);
             staging=page;return false;
         }
@@ -97,10 +104,13 @@ class CardJourney {
         if(manual && page.status!=sd::Status::Ok)return;
         bool bootstrap=false;
         unsigned before=passage.branches(),generation=passage.generation();
-        if(!manual && page.total>1){
-            if(page.skipped)return;
-            bootstrap=passage.prepareCandidates(files,search,page,opened,gain);
-        }else passage.prepare(files,search,choice,page.table==choice.source && page.status==sd::Status::Ok && page.total==1,opened);
+        if(!manual && page.total>1 && page.skipped)return;
+        // The first complete set can replace the graph. Never expose a
+        // partly built set of clocks, or interrupt its in-place commit.
+        phase=passage.ready()?Replacing:Starting;
+        if(!manual && page.total>1)bootstrap=passage.prepareCandidates(files,search,page,opened,gain);
+        else passage.prepare(files,search,choice,page.table==choice.source && page.status==sd::Status::Ok && page.total==1,opened);
+        phase=Idle;
         if(!passage.ready())return;
         if(start)passage.seed(*start);
         if(bootstrap && before && generation==passage.generation() && passage.branches()>before){
@@ -181,6 +191,8 @@ class CardJourney {
         return uint32_t((stop.utc+(utc?0:60*shift))%86400);
     }
 public:
+    enum Phase {Idle,Scanning,Starting,Replacing};
+    Phase phase=Idle;
     CardPassage passage;
     Connection connection;
     ProviderBank providers;
@@ -226,7 +238,7 @@ public:
     void routeWeight(const ridebook::RouteWeight::Stump* model,unsigned n){correction=model;trees=n;}
     static constexpr unsigned ChangeRow=1,FirstTrain=2;
     unsigned rows()const{return list.rows(true);}
-    bool hasWork()const{return count || more || loadLeg;}
+    bool hasWork()const{return count || more || loadLeg || resumeSearch;}
     bool changingPage()const{return more;}
     void cancelPage(){more=false;error=true;++revision;}
     ridebook::RunKey pinned()const{return manual?key(choice):ridebook::RunKey{};}
@@ -234,7 +246,7 @@ private:
     void clearService(){
         if(passage.audit)passage.audit->newLeg();
         attempted=0;courseOnly=false;moving.reset();
-        head=count=0;loadLeg=retry=manual=error=false;more=ride.size()!=0;
+        head=count=0;resumeSearch=loadLeg=retry=manual=error=false;more=ride.size()!=0;
         radio.clear();phoneRadio.clear();providers.clear();ranges.clear();passage.clear();choice={};staging={};publish();
     }
     void changeTrains(uint32_t now){
@@ -263,7 +275,7 @@ public:
             // Run ordinals belong to one file. Keep measured stops and look them up again.
             attempted=0;courseOnly=false;moving.reset();
             for(auto& o:observed)o={};
-            memcpy(edition,id,65);loadLeg=more=error=retry=false;passage.clear();staging={};
+            memcpy(edition,id,65);resumeSearch=loadLeg=more=error=retry=false;passage.clear();staging={};
             if(manual)staging.table=UINT32_MAX;
             else{choice={};more=ride.size()!=0;}
             publish();
@@ -275,7 +287,7 @@ public:
 private:
     bool pin(RideFiles files,const CardTrain& t,uint32_t now,const ridebook::StationHint* hint){
         if(connection.active)changeMode(now);
-        passage.clear();choice=t;manual=true;loadLeg=retry=more=error=false;
+        passage.clear();choice=t;manual=true;resumeSearch=loadLeg=retry=more=error=false;
         staging={};staging.table=t.source;staging.status=sd::Status::Ok;
         if(passage.audit)passage.audit->begin(RouteAudit::Pin,{now,hint?uint32_t(hint->observed):0});
         publish();prepareLeg(files,true,hint);
@@ -320,6 +332,9 @@ public:
             prepareLeg(files);condition(now);
             if(log)log->finish(page,passage);
         }
+        struct Restore {Phase& p;~Restore(){p=Idle;}} restore{phase};
+        phase=Scanning;
+        if(resumeSearch && !picking && !more)return midRide(files);
         if(!count && !more)return false;
         if(!more && network){
             auto& r=pending[head];
@@ -354,9 +369,11 @@ public:
                 return moving.page(search,after?page.skipped+page.n:0,staging);
             return search.find(ride,staging,pick,manual,page.table,after,log);
         };
-        if(failed || !begin() || !find()){
-            if(log)log->finish(page,passage,failed?RouteAudit::StationRead:!opened?RouteAudit::SearchRead:RouteAudit::DetailRead);
-            ride=before;staging=page;error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
+        if(failed || !begin() || !find() || files.interrupted()){
+            if(log)log->finish(page,passage,files.interrupted()?RouteAudit::Interrupted:failed?RouteAudit::StationRead:!opened?RouteAudit::SearchRead:RouteAudit::DetailRead);
+            ride=before;staging=page;
+            if(files.interrupted())return false;
+            error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
         }
         if(!paging){remember(pending[head]);head=(head+1)%Slots;--count;}
         retry=more=error=false;choice=pick;publish();
@@ -373,7 +390,7 @@ public:
         if(i==ChangeRow){if(connection.active)changeMode(now);else changeTrains(now);return true;}
         if(manual)return true;
         if(i-FirstTrain>=page.n){more=true;retry=false;return false;}
-        choice=page.trains[i-FirstTrain];manual=true;
+        choice=page.trains[i-FirstTrain];manual=true;resumeSearch=false;
         publish();passage.clear();loadLeg=page.table==choice.source && page.total>0 && !page.skipped;
         return true;
     }

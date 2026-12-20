@@ -126,7 +126,16 @@ class TerrainCard {
                 ioMs=millis()-now;return true;}unmount();}}
         ioMs=millis()-now;failed=true;Serial.println("SDTERRAIN state=flash");return false;
     }
+    uint32_t served=0;
+    bool stopped=false;
     bool read(Cursor& c,size_t at,void* out,size_t n){
+        // Yield between complete reads, including PSRAM hits. The callback
+        // must never start another card operation. A pause is not an IO fault.
+        if(service && !stopped && millis()-served>=8){
+            stopped=!service();
+            served=millis();
+        }
+        if(stopped)return false;
         if(failed || ioMs>=4500 || cancelled())return false;
         return cache.get(c.ref,at,out,n,[&](){
             // Busy departure boards span multiple bounded transactions.
@@ -186,7 +195,8 @@ public:
     uint32_t hits()const{return cache.hits;}
     const char* timetableId()const{return known && (refs.ride.index.bytes==512 || refs.ride.index.bytes==1024)?refs.digest:nullptr;}
     bool canProbe(uint32_t now)const{return !known && (!tried || now-lastTry>=120000);}
-    void beginFrame(){attempted=failed=false;ioMs=reads=bytes=slices=0;hitStart=cache.hits;}
+    bool (*service)()=nullptr;
+    void beginFrame(){service=nullptr;stopped=false;served=millis();attempted=failed=false;ioMs=reads=bytes=slices=0;hitStart=cache.hits;}
     void beginBoard(){beginFrame();slices=24;}
     bool open(Terrain& terrain){
         if(terrain.europe.active())return true;
@@ -202,7 +212,7 @@ public:
         return {&refs.ride,this,[](void* ctx,unsigned slot,const ObjectRef& ref,MapBytes& out){
             if(slot>=4 || !ref.bytes)return false;
             out=((TerrainCard*)ctx)->file(slot,ref);return true;
-        },verify};
+        },verify,&stopped};
     }
     CardScenery* scenery(const Page& p){
         target().reusable=false;auto& overlay=target().overlay;
@@ -331,6 +341,7 @@ public:
 #endif
     }
     void finish(Terrain& terrain){
+        service=nullptr;
         terrain.openEurope=nullptr;terrain.regional=nullptr;terrain.regionHeight=nullptr;
         if(terrain.europe.active()){terrain.europe.remove();regions.remove();}
         if(bus || cache.hits!=hitStart){

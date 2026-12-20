@@ -16,6 +16,8 @@ struct RideFiles {
     void* ctx=nullptr;
     bool (*open)(void*,unsigned,const ObjectRef&,MapBytes&)=nullptr;
     bool (*verify)(const char*,size_t,const char*)=nullptr;
+    const bool* stopped=nullptr;
+    bool interrupted()const{return stopped && *stopped;}
 };
 struct NearbyStop {char name[32]{};};
 struct StopName {

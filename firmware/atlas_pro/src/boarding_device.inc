@@ -5,8 +5,17 @@ badge::boarding::Screen stationSearch(regions,places);
 #else
 badge::boarding::Screen stationSearch;
 void show(uint32_t now);
-// Show the keyboard immediately. The touch task can queue fixed keys during
-// the SD scan. Keep all result rows out of the hit map until the scan ends.
+// Paint edits during the scan. Rows and navigation actions stay with
+// the main loop, after the directory is complete and SPI has closed.
+bool serviceKeyboard(){
+    serviceReceiver();
+    auto a=ui.takeEdits();
+    if(a.edits){
+        stationSearch.edit(View::Alight,a.keys,a.edits);nav.sheet=0;
+        redraw=true;show(millis());ui.load(false);
+    }
+    return !ui.leavingSearch();
+}
 void beginDestinations(uint32_t now){
     stationSearch.beginDestinations();selectView(View::Alight);
     show(now);ui.load(false);
@@ -23,11 +32,13 @@ void boardingInput(badge::Target target,uint32_t now,int64_t (*clock)()=badge::c
             if(v==View::Alight)beginDestinations(now);
             else ui.load(true);
             sdTerrain.beginBoard();
+            sdTerrain.service=v==View::Alight?serviceKeyboard:serviceReceiver;
             bool loaded=cardRide && sdTerrain.open(relief) && sdTerrain.timetableId() &&
                 cardRide->board(d,sdTerrain.rideFiles(),s.start,s.observed,s.relation,s.delay);
             sdTerrain.finish(relief);
+            if(v==View::Alight && ui.leavingSearch())return;
             if(!loaded){d.complete=false;d.n=0;open(View::Departures);return;}
-            if(v==View::Alight){s.open(v);redraw=true;return;}
+            if(v==View::Alight){s.finishDestinations();redraw=true;return;}
         }
         if(v==View::Departures)d.filter(s.end,zones);
 #else
@@ -40,6 +51,7 @@ void boardingInput(badge::Target target,uint32_t now,int64_t (*clock)()=badge::c
         if(!replay.active()){
 #ifdef H752_EUROPE
             ui.load(true);sdTerrain.beginBoard();
+            sdTerrain.service=serviceReceiver;
             if((sdTerrain.known || sdTerrain.open(relief)) && sdTerrain.timetableId())d.begin(sdTerrain.rideFiles());
             sdTerrain.finish(relief);
 #endif
@@ -82,6 +94,7 @@ void boardingInput(badge::Target target,uint32_t now,int64_t (*clock)()=badge::c
         else{
 #ifdef H752_EUROPE
             ui.load(true);sdTerrain.beginBoard();
+            sdTerrain.service=serviceReceiver;
             bool ok=sdTerrain.open(relief) && sdTerrain.timetableId() && d.boundTo(sdTerrain.rideFiles());
             if(ok){
                 cardRide->bind(sdTerrain.timetableId());

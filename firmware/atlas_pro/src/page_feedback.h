@@ -171,10 +171,15 @@ public:
         if(now-last<StepMs || !idle)return;
         last=now;++counts.steps;phase=(phase+1)&7;if(mode!=Auto)rim={};send();
     }
+    bool leavingSearch()const{
+        return mode==Queued && (action.kind==UiAction::Home || action.target.tap==Tap::Menu);
+    }
+    UiAction takeEdits(){
+        if(mode!=Editing || !action.edits)return {};
+        auto batch=action;action.edits=0;return batch;
+    }
     UiAction take(uint32_t now){
-        if(mode==Editing && action.edits){
-            auto batch=action;action.edits=0;return batch;
-        }
+        if(mode==Editing)return takeEdits();
         tick(now);if(mode!=Queued || clearing || (!muted && (!seen || now-since<FlashMs)))return {};
         mode=Loading;return action;
     }

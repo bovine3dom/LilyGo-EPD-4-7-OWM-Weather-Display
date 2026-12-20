@@ -75,7 +75,10 @@ bool europeanTimes(){
     return trip.selected.run<0 && cardRide && !replay.active() && (cardRide->manual ||
         (awayFromTable && (sdTerrain.timetableId() || cardRide->visits() || cardRide->error)));
 }
-bool timedPath(){return europeanTimes() && cardRide->passage.ready();}
+bool timedPath(){
+    return europeanTimes() && cardRide->phase!=eur::CardJourney::Starting &&
+        cardRide->phase!=eur::CardJourney::Replacing && cardRide->passage.ready();
+}
 // The unidentified rail clock ends as soon as the timetable supplies
 // a path. Use the same changeover for forecasts and camera lookahead.
 void configureDeparture(){
@@ -225,6 +228,8 @@ bool previewZoom(badge::Page& page,unsigned i){
     if(!sdTerrain.known || !sdTerrain.bounds.contains(c))return false;
     page={int32_t(lroundf(c.x)),int32_t(lroundf(c.y)),at.scale,.6f,.8f,0,0,0,0};return true;
 }
+bool serviceTimetable();
+bool serviceReceiver();
 void cardWork(uint32_t now,bool savedReplay=false){
     if((!hasFix && !(cardRide && (cardRide->manual || cardRide->providers.available()))) || touchMap || ui.occupied())return;
     if(cardRide && cardRide->useRange())
@@ -260,6 +265,7 @@ void cardWork(uint32_t now,bool savedReplay=false){
     if(lookup){
         auto& j=*cardRide;j.bind(sdTerrain.timetableId());unsigned before=sdTerrain.starts;
         if(view==View::Trains && cardPicker && j.changingPage())ui.load(true);
+        if(sdOnly && !replay.active())sdTerrain.service=serviceTimetable;
         if(j.tick(now,sdTerrain.rideFiles(),!savedReplay && view==View::Trains && cardPicker,cardNet.get())){
             if(j.error)sdTerrain.invalidate();
             Serial.printf("SDTIMES visits=%u matches=%u shown=%u source=%u status=%s mount=%u elapsed_ms=%u\n",

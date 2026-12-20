@@ -14,7 +14,7 @@ from decode_flight import ROW, slots
 
 # firmware/atlas_pro/src/route_audit.h. The row kind identifies the wire layout.
 SEARCH = ('', 'moving', 'station', 'page', 'pin', 'select')
-RESULT = ('ok', 'no_match', 'search_read', 'motion_read', 'detail_read', 'station_read')
+RESULT = ('ok', 'no_match', 'search_read', 'motion_read', 'detail_read', 'station_read', 'interrupted')
 STATUS = ('ok', 'outside_area', 'outside_dates', 'no_station', 'too_dense', 'invalid', 'bad_input')
 ROLE = ('', 'proposal', 'published', 'capacity_drop')
 WINDOW = ('complete', 'chronology', 'no_layer', 'terminal', 'call_read', 'unmapped', 'open', 'identity',

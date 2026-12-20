@@ -65,7 +65,21 @@ void graph(){
                   folded,bank->graphPasses-before-folded,unsigned(bank->graphPending(*net)),unsigned(net->closed.used!=0),
                   elapsed,advance/64,unsigned(uxTaskGetStackHighWaterMark(nullptr)));
 }
-void run(unsigned limit){
+// During a private query, animate only the actual rider's distribution.
+// Include the mount and final commit in the maximum service gap.
+struct Slices {
+    eur::CardJourney* job;
+    uint32_t began,last,clocks=0,worst=0,calls=0,work=0,uart=0;
+    void gap(uint32_t t){worst=std::max(worst,uint32_t(t-last));}
+    bool pump(){
+        auto t=micros();gap(t);++calls;
+        if(!clocks && job->phase==eur::CardJourney::Starting)clocks=t-began;
+        if(Serial1.available())++uart;
+        serviceTimetable();last=micros();work+=last-t;
+        return !ui.occupied() && digitalRead(0)!=LOW;
+    }
+};
+void run(unsigned limit,bool sliced){
     using Journey=eur::CardJourney;
     using Law=ridebook::PositionDensity;
     using Audit=eur::RouteAudit;
@@ -92,10 +106,23 @@ void run(unsigned limit){
         eur::sd::ReceiverEpoch fix{5146000,-17300,1797520095,60000,85,40,true,0,false,sinf(course),cosf(course)};
         j.add(fix);
         auto bytes=sdTerrain.readBytes,starts=sdTerrain.starts;
+        auto ticks=cadence.samples,frames=cadence.publishes;
         auto t=micros();sdTerrain.beginFrame();
+        static Slices progress;
+        if(sliced){
+            progress={&j,t,t};
+            sdTerrain.service=[](){return progress.pump();};
+        }
         bool found=j.tick(fix.ms,sdTerrain.rideFiles());
         sdTerrain.finish(relief);
         auto load=micros()-t;
+        if(sliced){
+            progress.gap(t+load);
+            Serial.printf("SLICE warm=%u calls=%u worst_us=%u clocks_at_us=%u service_us=%u uart=%u model=%u painted=%u\n",
+                          warm,progress.calls,progress.worst,progress.clocks,progress.work,progress.uart,
+                          cadence.samples-ticks,cadence.publishes-frames);
+            if(!found || ui.occupied())return;
+        }
         struct Times {unsigned n=0,total=0,worst=0;uint32_t hash=2166136261u;};
         Times stats[2];unsigned mode=0;
         float sum=0;
@@ -165,7 +192,7 @@ void run(unsigned limit){
     }
 }
 }
-void wideProbe(unsigned limit){
+void wideProbe(unsigned limit,bool sliced=false){
     if(!ready || !sdOnly || !sdTerrain.timetableId() || testOwns || ecoActive || bench.phase!=badge::Bench::Idle ||
        lowPower || tripped || !rail || replay.active() || ui.occupied() || !screen.isIdle() ||
        h752::supply(battery)!=h752::Supply::Usb || badge::phone::radio::active){
@@ -173,7 +200,7 @@ void wideProbe(unsigned limit){
     }
     Serial.printf("WIDEBENCH begin=%u block=%u base=%u free=%u largest=%u\n",limit,unsigned(eur::CardPassage::extraBytes()),
                   unsigned(sizeof(eur::CardJourney)),ESP.getFreePsram(),ESP.getMaxAllocPsram());
-    if(limit)wideTest::run(limit);
+    if(limit)wideTest::run(limit,sliced);
     else wideTest::graph();
     Serial.printf("WIDEBENCH end=%u free=%u largest=%u\n",limit,ESP.getFreePsram(),ESP.getMaxAllocPsram());
 }

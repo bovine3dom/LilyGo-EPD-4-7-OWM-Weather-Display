@@ -43,6 +43,7 @@ int main(){
     assert(!request("#42949672960000512345").key && !request("#1234567890000x512345").key);
     send("!pe");assert(request("ek\n").key==badge::UsbCommand::CacheCheck);
     assert(!request("!peekc").key && !request("!pek").key);
+    assert(request("!step").key==badge::UsbCommand::Slices && !request("!steps").key);
     send("!wi");auto narrow=request("n2\r");
     assert(narrow.key==badge::UsbCommand::Windows && narrow.value==2);
     auto graph=request("!win0");

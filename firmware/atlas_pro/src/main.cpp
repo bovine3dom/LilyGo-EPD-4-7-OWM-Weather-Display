@@ -1105,6 +1105,7 @@ void input(uint32_t now){
     switch(command){
 #ifdef H752_WIDE_TRIAL
         case badge::UsbCommand::Windows:wideProbe(request.value);break;
+        case badge::UsbCommand::Slices:wideProbe(6,true);break;
         case badge::UsbCommand::CacheCheck:assist::cacheProbe();break;
 #endif
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
@@ -1549,7 +1550,7 @@ void clearComplete(){
 void present(uint32_t now,bool settle){
     int target=splash?-1-int(View::Sources):badge::mapView(view)?(vectorBase?vectorTarget:current):-1-int(view);
     refreshDue|=refresh.due(now,target);
-    auto page=hitPage();auto result=ui.publish(frame,page,manualClear || refreshDue,settle);
+    auto page=hitPage();auto result=ui.publish(frame,page,!sdTerrain.service && (manualClear || refreshDue),settle);
     if(result.cleared)clearComplete();
     retryPage=!result.painted;if(retryPage)return;
     ++work.paints;
@@ -1803,6 +1804,32 @@ void markerLayer(uint32_t now,const MapEstimate& solution,bool changed,bool manu
         if(!retryPage){++cadence.publishes;cadence.markerMoves+=moved;}
     }
     cadence.end=micros();
+}
+// The timetable lends time back to the application between page reads.
+// Keep ownership of SPI and the journey here. Drain bytes now, then deliver
+// the fixes in the main loop after the search has committed or rolled back.
+bool serviceReceiver(){
+    if(!replay.active() && Serial1.available())drainReceiver(millis());
+    return true;
+}
+bool serviceTimetable(){
+    serviceReceiver();
+    using J=eur::CardJourney;
+    auto phase=cardRide?cardRide->phase:J::Idle;
+    bool input=ui.occupied() || digitalRead(0)==LOW;
+    if(input)return phase!=J::Scanning;
+    // Keep an old dated marker intact during in-place clock replacement.
+    // On first acquisition timedPath() keeps using the complete graph law.
+    auto now=millis();
+    if(phase==J::Replacing || now-lastTick<40 || !marker || !vectorBase || splash ||
+       (view!=View::Rail && view!=View::Terrain && view!=View::Overview) ||
+       ecoActive || redraw || retryPage || manualClear || refreshDue || touchMap || detached)return true;
+    lastTick=now;cadence.begin();
+    auto start=micros();auto live=positionAt(now);cadence.span(cadence.model,start);
+    if(live.visible() && badge::followMargin(displayed.pixel(live.pose.p))>=0)
+        markerLayer(now,live,false,false);
+    else cadence.end=micros();
+    return true;
 }
 #include "endurance_device.inc"
 #include "phone_device.inc"

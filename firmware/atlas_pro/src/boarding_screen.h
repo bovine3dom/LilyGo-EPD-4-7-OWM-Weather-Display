@@ -28,6 +28,7 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
     void beginDestinations(){
         text[0]=0;error=false;end=Count;found=0;pending=true;
     }
+    void finishDestinations(){pending=false;filter(View::Alight);}
     void open(View v){
         text[0]=0;error=pending=standalone=prefilled=false;
         if(v==View::Board){start=Count;observed=0;}
@@ -62,7 +63,7 @@ template<class Index,unsigned Count,unsigned Capacity=Count> struct StationScree
                 text[n++]=clock?Digits[index]:Letters[index];
         }
         text[n]=0;
-        if(!clock)filter(v);
+        if(!clock && !pending)filter(v);
     }
     void key(View v,uint8_t index){edit(v,&index,1);}
     int zoneId(const WorldZones& zones)const{

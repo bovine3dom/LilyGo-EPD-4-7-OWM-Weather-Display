@@ -113,7 +113,8 @@ static void typing(){
         }
         b.hit.rows=247;
         assert(b.ui.waiting() && !b.ui.publish(b.page.data(),b.hit,t));
-        auto batch=b.ui.take(t);
+        auto batch=b.ui.takeEdits();
+        assert(!b.ui.takeEdits().edits && !b.ui.leavingSearch());
         assert(batch.from==View::Alight && batch.edits==4 && batch.keys[0]==2 &&
                batch.keys[1]==5 && batch.keys[2]==27 && batch.keys[3]==6);
         b.hit.rows=6;b.publish(t+5);
@@ -159,6 +160,7 @@ static void typing(){
     b.down(26,660,10);b.up(20);b.down(26,660,35);b.down(88,660,45);b.up(55);
     assert(b.ui.take(57).edits==1); // a drag across keys cancels
     b.down(26,660,61);b.up(70);b.ui.touch(TouchReport::Home,{},71);
+    assert(b.ui.leavingSearch() && !b.ui.takeEdits().edits);
     assert(b.ui.take(180).kind==UiAction::Home && !b.ui.waiting());
     std::cout<<"Keyboard: edits during stalled search, correction, overlapping repaints and stale rows passed.\n";
 }
