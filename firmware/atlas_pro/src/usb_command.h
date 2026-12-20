@@ -5,7 +5,7 @@
 namespace badge {
 struct UsbCommand {
     static constexpr int Battery=256; // Separate from the receiver's !fix command.
-    static constexpr int CardSleep=257,Endurance=258,Import=259,Windows=260,CacheCheck=261,Slices=262,PackTrial=263;
+    static constexpr int CardSleep=257,Endurance=258,Import=259,Windows=260,CacheCheck=261,Slices=262,PackTrial=263,MotionBuild=264;
     int key=0;
     uint32_t value=0,file=0,first=0;
 };
@@ -44,6 +44,9 @@ class UsbInput {
             c.key=UsbCommand::Import;return c;
         }
         if(n==21 && c.key=='#' && decimal(1,10,c.value) && decimal(11,5,c.file) && decimal(16,5,c.first))return c;
+        if(n==5 && c.key=='!' && bytes[1]=='l' && bytes[2]=='z' && bytes[3]=='4' &&
+           (bytes[4]=='a' || bytes[4]=='?' || bytes[4]=='x' || (bytes[4]>='0' && bytes[4]<='4')))
+            return {UsbCommand::MotionBuild,unsigned(bytes[4])};
         if(n==5 && c.key=='!' && bytes[1]=='p' && bytes[2]=='a' && bytes[3]=='c' && bytes[4]=='k')
             return {UsbCommand::PackTrial};
         if(n==5 && c.key=='!' && bytes[1]=='p' && bytes[2]=='e' && bytes[3]=='e' && bytes[4]=='k')

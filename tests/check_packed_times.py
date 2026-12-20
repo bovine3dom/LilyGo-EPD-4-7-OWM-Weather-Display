@@ -53,9 +53,12 @@ def test(tmp):
                 out.write(struct.pack('<4sIHH', b'MVP1' if motion else b'RNP1', i, table, 0) + rows + bytes(4))
     entry = dict(sha256=hashlib.sha256(source.read_bytes()).hexdigest(), bytes=source.stat().st_size)
     exe = tmp/'packed'
-    subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-DH752_EUROPE',
-                    '-Itests/atlas_fake', '-Itests/h752_fake', '-Itests/atlas_sd',
-                    'tests/test_packed_times.cpp', '-llz4', '-o', exe], cwd=ROOT, check=True)
+    flags = ['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-DH752_EUROPE',
+             '-Itests/atlas_fake', '-Itests/h752_fake', '-Itests/atlas_sd']
+    subprocess.run([*flags, 'tests/test_motion_build.cpp', '-llz4', '-lcrypto', '-o', tmp/'builder'],
+                   cwd=ROOT, check=True)
+    subprocess.run([tmp/'builder'], cwd=tmp, check=True)
+    subprocess.run([*flags, 'tests/test_packed_times.cpp', '-llz4', '-o', exe], cwd=ROOT, check=True)
     for shuffle in (False, True):
         s = pack(source, dest, entry, shuffle)
         assert s['raw'] and bool(s.get('shuffled')) == shuffle

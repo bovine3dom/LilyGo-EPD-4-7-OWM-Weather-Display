@@ -58,6 +58,26 @@ int main(int argc,char** argv){
         assert(!memcmp(decoded,src.data()+4096*j,sizeof(decoded)));++hits;
     }
     assert(hits==sample.stored && hits>pages.size()/2 && hits<pages.size());
+    // Simulate writing the SD pack in chunks that cross directory groups.
+    MotionPack stream;assert(stream.begin(ref));
+    std::vector<uint8_t> disk(stream.header+(src.size()/4096)*MotionPack::Block,0xcd);
+    for(unsigned i=0;i<src.size()/4096;){
+        unsigned n=std::min(57u,unsigned(src.size()/4096-i));
+        auto dst=disk.data()+stream.size;unsigned room=MotionPack::Block*n;
+        assert(!stream.append(i,n,nullptr,dst,room-1,read));
+        assert(stream.append(i,n,nullptr,dst,room,read));
+        assert(!stream.append(i,n,nullptr,dst,room,read));
+        i+=n;
+    }
+    assert(stream.finish() && !stream.finish());
+    memcpy(disk.data(),stream.index.get(),stream.header);disk.resize(stream.size);
+    trial.clear();hits=0;
+    for(unsigned j=0;j<src.size()/4096;++j){
+        uint8_t decoded[4096];
+        if(!trial.get(refs,ref,j*4096,decoded,4096,[&](bool){return MapBytes{disk.data(),disk.size()};}))continue;
+        assert(!memcmp(decoded,src.data()+4096*j,sizeof(decoded)));++hits;
+    }
+    assert(hits==stream.stored && hits>src.size()/4096/2);
     assert(!sample.build(ref,pages.data(),1,[](uint32_t,uint8_t*){return false;}) && !sample.bytes);
     uint32_t bad[]={1,1,2};
     assert(!sample.build(ref,bad,3,read) && !sample.bytes);

@@ -63,7 +63,7 @@
 #include "usb_battery.h"
 #endif
 #include "card_terrain.h"
-#ifdef H752_PACK_TRIAL
+#if defined(H752_PACK_TRIAL) || defined(H752_MOTION_BUILD)
 #include "motion_trial.h"
 #endif
 #include "card_power.h"
@@ -887,6 +887,9 @@ void junctionReport(uint32_t now){
 #ifdef H752_WIDE_TRIAL
 #include "wide_probe.inc"
 #endif
+#ifdef H752_MOTION_BUILD
+#include "motion_build.inc"
+#endif
 #ifdef H752_ATLAS_PROFILE
 #include "profile_atlas.inc"
 #endif
@@ -1113,6 +1116,9 @@ void input(uint32_t now){
         case badge::UsbCommand::PackTrial:wideProbe(6,false,true);break;
 #endif
         case badge::UsbCommand::CacheCheck:assist::cacheProbe();break;
+#endif
+#ifdef H752_MOTION_BUILD
+        case badge::UsbCommand::MotionBuild:motionBuild::command(request.value);break;
 #endif
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'r':if(!testOwns)selectView(View::Trip);break;
@@ -1967,6 +1973,9 @@ void loop(){uint32_t now=millis();
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
         assist::tick(millis());
         if(enduranceCycle(millis())){delay(1);return;}
+#ifdef H752_MOTION_BUILD
+        motionBuild::tick(cardSafe);
+#endif
         now=millis(); // Card and radio work can take more than one frame.
         if(now-lastTick>=(manualDirty?32u:40u) && !ui.waiting()){lastTick=now;show(now);
             if((refreshDue || manualClear) && !testOwns && ui.clearIdle())clearComplete();}

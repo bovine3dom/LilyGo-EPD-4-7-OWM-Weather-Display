@@ -9,8 +9,13 @@ using UINT=unsigned;
 constexpr int FR_OK=0,FR_EXIST=1,FR_NO_FILE=2,FR_NO_PATH=3,FA_READ=1,FA_WRITE=2,FA_CREATE_NEW=4,AM_DIR=16;
 inline bool shortWrite=false,badRename=false,badRead=false;
 struct FF_DIR {fs::directory_iterator iter;};
-struct FILINFO {char fname[256];int fattrib;};
+struct FILINFO {char fname[256];int fattrib;unsigned fsize;};
 struct FIL {FILE* f;};
+constexpr int FA_OPEN_EXISTING=0;
+inline int f_stat(const char* p,FILINFO* info){
+    if(!fs::exists(p))return fs::exists(fs::path(p).parent_path())?FR_NO_FILE:FR_NO_PATH;
+    info->fsize=fs::is_regular_file(p)?fs::file_size(p):0;return FR_OK;
+}
 inline int f_mkdir(const char* p){return fs::create_directory(p)?0:FR_EXIST;}
 inline int f_opendir(FF_DIR* d,const char* p){if(!fs::is_directory(p))return FR_NO_PATH;d->iter=fs::directory_iterator(p);return 0;}
 inline int f_readdir(FF_DIR* d,FILINFO* e){
@@ -20,8 +25,8 @@ inline int f_readdir(FF_DIR* d,FILINFO* e){
 }
 inline int f_closedir(FF_DIR*){return 0;}
 inline int f_open(FIL* f,const char* p,int mode){
-    assert(mode==FA_READ || mode==(FA_WRITE|FA_CREATE_NEW));
-    f->f=fopen(p,mode==FA_READ?"rb":"wbx");return f->f?0:FR_NO_FILE;
+    assert(mode==FA_READ || mode==(FA_WRITE|FA_CREATE_NEW) || mode==FA_WRITE);
+    f->f=fopen(p,mode==FA_READ?"rb":mode==FA_WRITE?"r+b":"wbx");return f->f?0:FR_NO_FILE;
 }
 inline int f_close(FIL* f){return fclose(f->f);}
 inline int f_rename(const char* p,const char* to){assert(!fs::exists(to));return badRename?-1:std::rename(p,to);}

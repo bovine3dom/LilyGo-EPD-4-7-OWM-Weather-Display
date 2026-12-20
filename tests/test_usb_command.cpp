@@ -45,6 +45,10 @@ int main(){
     assert(!request("!peekc").key && !request("!pek").key);
     assert(request("!step").key==badge::UsbCommand::Slices && !request("!steps").key);
     assert(request("!pack").key==badge::UsbCommand::PackTrial && !request("!packc").key);
+    send("!lz");auto build=request("4a\r\n");
+    assert(build.key==badge::UsbCommand::MotionBuild && build.value=='a');
+    assert(request("!lz4?").value=='?' && request("!lz4x").value=='x' && request("!lz40").value=='0');
+    assert(!request("!lz4ax").key && !request("!lz45").key && !request("!lz4").key);
     send("!wi");auto narrow=request("n2\r");
     assert(narrow.key==badge::UsbCommand::Windows && narrow.value==2);
     auto graph=request("!win0");

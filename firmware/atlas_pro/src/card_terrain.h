@@ -185,6 +185,16 @@ class TerrainCard {
     }
 public:
     bool closed()const{return !bus && !preparing && raw==0xff && proxy==0xff;}
+#ifdef H752_MOTION_BUILD
+    // Keep the 20 MHz reads on the write-protected disk. Skip the page
+    // cache: source and verification passes must see bytes on the card.
+    template<class Read> bool packRead(Read read){
+        if(!known || !closed())return false;
+        beginFrame();bool ok=connect() && read(drive);
+        release();return ok;
+    }
+    void newPack(){packed.clear();}
+#endif
 #ifdef H752_ATLAS_PROFILE
     bool profileExtras=true;
     const CardTracks& profileTracks()const{return current.rails;}
