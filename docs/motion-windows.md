@@ -14,6 +14,8 @@ The available distance limits the reduction on a short run. The platform clock s
 
 * `timed-cycle` uses the disruption probability on a timetable route. The onset time scale is 90 s.
 * `local-cycle` uses the local track model. The onset time scale is 900 s.
+* [`search-cycle`](graph-motion.md) uses the same local clock until the timetable supplies a route.
+  The local alternatives then use the field settings.
 * `cycle` uses both changes. The hold time scale is 60 s. The extra acceleration limit is 0.35 m/s².
   A single rank links early braking with a longer wait. Check this assumption with more delays.
 

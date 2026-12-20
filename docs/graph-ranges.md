@@ -110,7 +110,7 @@ in at least one comparison. All age groups had zero missing forecasts and zero f
 
 The mean score decreased at each age. The 80% region still covered too few targets.
 For the 13 long-gap badge comparisons it covered one target with partial codes and two with complete times only.
-All 13 forecasts had incomplete track support. Check the missing track mass before increasing the code weight.
+All 13 forecasts had incomplete track support. The [track and motion audit](graph-motion.md) separates branch loss from progress errors.
 The phone had a fix during every burst with a badge reference. The phone comparisons share receiver errors.
 These overlapping trials use the local track model. Reserve the next trip for independent tests of the full journey distribution.
 
