@@ -175,6 +175,7 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `no-queue` | Turn off shared running time and persistent disruption. Keep the other timetable and traffic terms. |
 | `graph-only` | Score the undated railway and walking distribution. Keep the same rider event boundaries. |
 | `turns`, `reverse-turns` | Add recorded turns, or change the sign of each turn as a control. |
+| `accelerometer` | Use [phone vibration and horizontal acceleration](motion-windows.md#use-actual-assist-times). |
 
 For motion, first create a delivery file. A turn must finish before use. The delivery file respects wake and leg boundaries.
 The `all` control keeps the installed inputs. The host adds phone motion only to the named tests.
@@ -261,6 +262,9 @@ All 861 targets had both forecasts. The earlier forecasts matched the field cont
 
 In the separate simulated IC 641 trial at offset zero, 42 of 95 misses in the same partial age group
 had low platform mass near a call with a slow phone reference. Keep these tests separate.
+
+Use the [motion trials](motion-windows.md) to compare braking, waiting and recovery.
+Test the value of phone motion in existing searches and in short extra requests.
 
 ## Test long gaps
 
