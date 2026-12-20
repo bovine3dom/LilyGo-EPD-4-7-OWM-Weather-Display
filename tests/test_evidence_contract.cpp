@@ -447,7 +447,31 @@ static void discovery(){
     // A speed match can overcome earlier support for a different station.
     assert(fast>slow*(1+stand*n.presence(-300,60)));
 }
+static void partialCodes(){
+    using namespace pixel;
+    auto a=ecef(47,8,200),b=ecef(47.005,8,200);
+    auto logOdds=[&](XYZ source,float sigma,float power){
+        RangePanel panel;RangePanel::Reference ref;
+        panel.noise.phasePower=power;
+        for(unsigned i:{0,1}){
+            RangeObservation r;
+            r.xyz=i?XYZ{1.8e7,0,1.96e7}:XYZ{2.6e7,0,5.e6};
+            auto ns=1000000000LL-llround(geometric(source,r.xyz)*1.e9/C);
+            r.m={Code::NoTow|(ns%1000000),0,sigma,12,0,0,i+1};
+            r.ura=RangeObservation::Broadcast;
+            panel.add(r,ref);
+            if(!i)assert(panel.cost(a)==0 && panel.cost(b)==0);
+        }
+        return panel.noise.weight(-1)*(panel.cost(b)-panel.cost(a));
+    };
+    double weak=logOdds(a,700,.5f),strong=logOdds(a,20,.5f);
+    assert(weak>0 && strong>weak && logOdds(a,20,.25f)<strong);
+    assert(logOdds(a,20,0)==0 && std::isfinite(strong));
+    // A later burst favours the other position. Neither has zero mass.
+    assert(weak+logOdds(b,20,.5f)<0);
+}
 int main(){
+    partialCodes();
     course();mobility();discovery();disruption();sharedPace();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);

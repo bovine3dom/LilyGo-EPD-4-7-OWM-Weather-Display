@@ -3,7 +3,6 @@ package org.railbadge.sidecar;
 
 import android.location.*;
 import android.os.SystemClock;
-import java.util.Arrays;
 import java.util.concurrent.Executor;
 
 /** Send signal groups and cached GPS observations within one Assist request.
@@ -47,8 +46,8 @@ final class AssistSignals {
             long now = SystemClock.elapsedRealtime();
             long at = clock.hasElapsedRealtimeNanos() ? clock.getElapsedRealtimeNanos()/1000000 : now;
             if (at > now || now-at > 5000) at = now; // Some HALs repeat the first elapsed time.
-            byte[][] parts = new byte[33][];
-            int n = 0, mask = 0, locks = 0;
+            AssistPacket.Codes codes = new AssistPacket.Codes();
+            int locks = 0;
             for (GnssMeasurement m : e.getMeasurements()) {
                 int sv = m.getSvid(), state = m.getState();
                 if (m.getConstellationType() != GnssStatus.CONSTELLATION_GPS || sv < 1 || sv > 32
@@ -56,26 +55,24 @@ final class AssistSignals {
                         || !m.hasCodeType() || !"C".equals(m.getCodeType())
                         || (state & GnssMeasurement.STATE_CODE_LOCK) == 0) continue;
                 locks |= 1 << (sv-1);
-                if ((state & (GnssMeasurement.STATE_TOW_DECODED | GnssMeasurement.STATE_TOW_KNOWN)) == 0
-                        || (state & GnssMeasurement.STATE_MSEC_AMBIGUOUS) != 0 || (mask & (1 << (sv-1))) != 0) continue;
-                byte[] p = request.code(sv, m.getReceivedSvTimeNanos(), m.getTimeOffsetNanos(),
+                boolean tow = (state & (GnssMeasurement.STATE_TOW_DECODED | GnssMeasurement.STATE_TOW_KNOWN)) != 0;
+                boolean ambiguous = (state & GnssMeasurement.STATE_MSEC_AMBIGUOUS) != 0;
+                codes.add(request.code(sv, m.getReceivedSvTimeNanos(), m.getTimeOffsetNanos(),
                         m.getReceivedSvTimeUncertaintyNanos(), m.getCn0DbHz(),
-                        m.getPseudorangeRateMetersPerSecond(), m.getPseudorangeRateUncertaintyMetersPerSecond());
-                if (p != null) { parts[++n] = p; mask |= 1 << (sv-1); }
+                        m.getPseudorangeRateMetersPerSecond(), m.getPseudorangeRateUncertaintyMetersPerSecond(),
+                        tow, ambiguous));
             }
-            progress.observe(at, Integer.bitCount(locks), n);
+            // Phase alone still leaves room for acquisition of an absolute pair.
+            progress.observe(at, Integer.bitCount(locks), codes.timed());
             long utc = System.currentTimeMillis() - (now-at);
-            boolean queued = false;
-            if (n > 0) {
-                parts[0] = request.header(n, utc);
-                queued = outbox.add(at, Arrays.copyOf(parts, n+1));
-            }
+            boolean queued = codes.mask != 0 && outbox.add(at, codes.frames(request, utc));
             // This callback belongs to the actual Assist request. Continuous
             // reference tracking can receive many additional raw epochs.
             if (Recorder.live != null)
                 Recorder.link(Events.at("assistCodes").v("id", Integer.toUnsignedLong(request.id))
                         .v("utcMs", utc).v("sampleMs", at).v("timeNs", clock.getTimeNanos())
-                        .v("locks", Integer.toUnsignedLong(locks)).v("sv", Integer.toUnsignedLong(mask))
+                        .v("locks", Integer.toUnsignedLong(locks)).v("sv", Integer.toUnsignedLong(codes.mask))
+                        .v("phase", Integer.toUnsignedLong(codes.phase)).v("coarse", Integer.toUnsignedLong(codes.coarse))
                         .v("queued", queued));
             if (queued) pump.run();
         }

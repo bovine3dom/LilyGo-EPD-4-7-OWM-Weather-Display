@@ -489,6 +489,37 @@ A pair can move the centre in one direction. Keep the larger horizontal variance
 Keep at least the prior width for two signals. Keep the growth clock tied to the last position.
 Range rates remain available in the file. The train model uses them with a known track direction.
 
+### Partial GPS code times
+
+Sidecar 1.21 sends each locked GPS L1 C/A signal once per measurement.
+The [Android time field](https://developer.android.com/reference/android/location/GnssMeasurement#getReceivedSvTimeNanos())
+can contain only part of a millisecond or part of a navigation bit.
+The `STATE_MSEC_AMBIGUOUS` flag can also occur with a time of week.
+A code repeats every millisecond. Each possible whole millisecond adds 299,792.458 m to the range.
+
+* Frame `24` keeps the original nanoseconds in bits 0–49. Bit 50 indicates a missing time of week.
+  Bit 51 records the millisecond ambiguity flag. The other fields keep their previous format.
+  Older firmware skips each tagged channel. An earlier app supplies complete times only.
+* The badge uses complete times first. For partial signals it uses a common approximate transmit time
+  to calculate satellite positions. The median comes from complete times, then from coarse times.
+  The fallback uses phone UTC and 75 ms of signal travel. Bit 52 in the ride record identifies this fallback.
+* The [phase calculation](../tools/ridebook/phase_fit.hpp) places range residuals on a circle.
+  The circumference is one code period. The weighted spread stays the same for each possible whole cycle.
+  A common receiver clock rotates all points together. The calculation integrates a shared height error and
+  an error in orbit time. Each satellite's radial velocity converts the time error into a range error.
+  Complete signals supply one reference with their remaining clock and height uncertainty.
+  Range rates keep their own common drift. One signal alone supplies zero range contrast.
+* Initial `RangeNoise` settings: `phaseM` adds 35 m in quadrature. `coarseSeconds` is 0.025 s and
+  `wallSeconds` is 1 s. `phasePower` multiplies the extra code contribution by 0.5.
+  The [common power and timing rules](../tools/ridebook/phone_orbits.hpp) apply to the group.
+  Use held-out trips to check the settings.
+
+Use the [paired recording check](field-twin.md#check-a-recording) for delivery.
+To estimate availability with an earlier app, run `python3 tests/check_code_locks.py "$PHONE"`.
+The test uses the recorded Assist callbacks and acknowledged forecast pages.
+It separates immediate pairs from groups that need a later page. It checks the replay of each resolved group.
+The simulation assumes delivery of each extra Bluetooth write and a single continuous leg.
+
 ### Verify the forecast link
 
 Run the [wire test](../tests/check_gps_forecast.py) with a generated GPS week.

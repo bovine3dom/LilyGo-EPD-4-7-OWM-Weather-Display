@@ -98,6 +98,54 @@ static void persistence(){
     rows[0].ms++;assert(OrbitCache::recover(recovered,rows,4,50,stamp)==2);
     clock.boot++;seal(clock);assert(!OrbitCache::recover(recovered,rows,4,50,stamp));
 }
+static void partialTimes(Epoch e,const Orbits& nav,XYZ truth,XYZ other){
+    auto original=e;
+    RangePanel panel;
+    for(unsigned i=0;i<e.n;++i)e.rows[i].txNs=Code::NoTow|Code::Ambiguous|(e.rows[i].txNs%1000000);
+    // No receiver solution and no decoded time. A shared error in the
+    // wall time acts along the satellite range rates, once per epoch.
+    e.utcMs+=800;
+    RangeObservation saved[4];
+    assert(panel.prepare(e,nav,[&](unsigned i,auto& r){saved[i]=r;}));
+    assert(!panel.timed && panel.n==4);
+    for(auto& r:saved)assert(r.m.txNs&Code::Wall);
+    auto loose=panel.cost(truth);
+    assert(loose<panel.cost(other));
+    panel.noise.wallSeconds=.001f;
+    assert(panel.prepare(e,nav) && panel.cost(truth)>loose);
+    panel.noise={};
+    // A bit sync changes the number of whole milliseconds in the
+    // transmitted value. The code likelihood must stay periodic.
+    e.rows[0].txNs+=13000000;
+    assert(panel.prepare(e,nav) && fabs(panel.cost(truth)-loose)<1.e-9);
+    e.rows[1].txNs=original.rows[1].txNs|Code::Ambiguous;
+    assert(panel.prepare(e,nav,[&](unsigned i,auto& r){saved[i]=r;}));
+    for(auto& r:saved)assert(!(r.m.txNs&Code::Wall));
+    assert(!panel.timed && panel.cost(truth)<panel.cost(other));
+    auto coarse=panel.cost(other);
+    e.utcMs-=800;
+    assert(panel.prepare(e,nav) && panel.cost(other)==coarse);
+    // A phase arriving before the two complete channels must not
+    // become their range reference, even on the opposite side of Sunday.
+    e.rows[1]=original.rows[1];e.rows[3]=original.rows[3];
+    assert(panel.prepare(e,nav) && panel.timed==2);
+    auto mixed=panel.cost(other);
+    assert(panel.cost(truth)<mixed);
+    std::reverse(e.rows,e.rows+e.n);
+    assert(panel.prepare(e,nav) && fabs(panel.cost(other)-mixed)<1.e-8);
+    panel.noise.phasePower=0;
+    auto timed=panel.cost(other);
+    assert(timed<mixed);
+    std::swap(e.rows[1],e.rows[2]);e.n=2;
+    assert(panel.prepare(e,nav) && panel.timed==2 && panel.cost(other)==timed);
+    e.n=3;e.rows[2].txNs=1LL<<55;
+    assert(panel.prepare(e,nav) && panel.n==2);
+    e.utcMs=EpochMs+(week*604800LL-18)*1000+5;
+    e.rows[0].txNs=Code::Ambiguous|(WeekNs-65000000);
+    e.rows[1].txNs=Code::NoTow|3333;
+    auto t=e.timing();
+    assert(!t.wall && t.ns==week*WeekNs-65000000);
+}
 static void test(){
     persistence();
     uint8_t b[8];q.bytes(b);assert(b[2]==15 && b[3]==217);
@@ -186,6 +234,7 @@ static void test(){
         assert(panel.prepare(e,nav) && fabs(panel.cost(other)-loss)<1e-8);
         for(unsigned k=0;k<e.n;++k)e.rows[k].offsetNs-=30000;
     }
+    partialTimes(e,nav,truth,other);
     for(unsigned i=0;i<4;++i){e.rows[i].rate=100*i;e.rows[i].rateSigma=1;}
     assert(panel.prepare(e,nav));double cost=panel.cost(truth);
     for(auto& row:e.rows)row.rate-=67;
@@ -193,7 +242,11 @@ static void test(){
     assert(panel.noise.weight(.5f)<panel.noise.weight(10) && panel.noise.weight(10)<panel.noise.weight(-1));
     // Freeze the satellite state, not the model's likelihood. A later
     // orbit update or different noise setting can never leak into the file.
-    {
+    auto raw=e;
+    for(int mode:{0,1,2}){
+        e=raw;
+        if(mode)for(unsigned i=0;i<e.n;++i)e.rows[i].txNs=Code::NoTow|(e.rows[i].txNs%1000000);
+        if(mode==2)e.rows[0]=raw.rows[0];
         RangeObservation channels[4];
         assert(panel.prepare(e,nav,[&](unsigned i,auto& a){channels[i]=a;}));
         badge::FlightRow rows[9];unsigned at=0;
@@ -219,7 +272,7 @@ static void test(){
         for(unsigned i=0;i<at;++i)if(i!=1)assert(!read.read(rows[i],input)); // torn first satellite
         rows[2].boot++;for(auto& r:rows)assert(!read.read(r,input));
     }
-    e.utcMs+=100000;assert(!panel.prepare(e,nav));
+    e=raw;e.utcMs+=100000;assert(!panel.prepare(e,nav));
     assert(!send(s,3,1,7,1) && nav.ready(stamp)==3);
     SignalQueue queue;queue.reset();
     for(unsigned i=0;i<130;++i)assert(queue.push(f.bytes,20,i)==(i<128));
@@ -231,7 +284,7 @@ static void nearby(){
     // Freeze orbit and clock arithmetic in double, then compare the
     // likelihood across an entire expansion patch, including its corners.
     double worst=0;
-    for(double lat:{0.,47.,72.,-35.})for(double lon:{-2.,8.,134.}){
+    for(int mode:{0,1,2})for(double lat:{0.,47.,72.,-35.})for(double lon:{-2.,8.,134.}){
         auto truth=ecef(lat,lon,300);
         RangePanel panel;RangePanel::Reference ref;
         for(unsigned i=0;i<12;++i){
@@ -240,6 +293,8 @@ static void nearby(){
             o.velocity={-1100.+i*240,2200.,2000.};o.ura=RangeObservation::Broadcast;
             double range=geometric(truth,o.xyz);
             o.m={1000000000000LL-llround(range*1.e9/C),0,15,32,float((o.xyz-truth).dot(o.velocity)/range),.5f,i+1};
+            if(mode==1 || (mode==2 && i%2==0))
+                o.m.txNs=(o.m.txNs%1000000)|Code::NoTow|(mode==1?Code::Wall:0);
             panel.add(o,ref);
             if(i!=1 && i!=11)continue;
             LocalCodes patch(panel);patch.centre(lat,lon,300);
@@ -259,9 +314,79 @@ static void nearby(){
     if(worst>.001)fprintf(stderr,"Local code cost difference: %.8g\n",worst);
     assert(worst<.001);
 }
+// Counterfactual availability with the recorded forecast transfers. Keep
+// unresolved epochs until the next transfer, like the live 64-slot ring.
+static void recordedLocks(){
+    SignalStream stream;RangePanel panel;
+    Epoch pending[64];
+    unsigned first=0,count=0,immediate=0,later=0,single=0,expired=0,phase=0,wall=0;
+    auto ready=[&](const Epoch& e){
+        RangeObservation channels[Epoch::Limit];
+        if(!panel.prepare(e,stream.nav,[&](unsigned i,auto& r){channels[i]=r;}))return false;
+        phase+=panel.timed<2;
+        wall+=e.timing().wall;
+        RangeRecord::Decoder replay;RangePiece p;
+        RangePanel saved;RangePanel::Reference ref;
+        RangeRecord::write(78,10000,809,e,channels,RangeRecord::Eligible,UINT32_MAX,[&](auto r){
+            if(replay.take(r,p))saved.add(p.channel,ref);
+        });
+        auto site=ecef(47,8,300);
+        assert(saved.n==panel.n && saved.timed==panel.timed && saved.cost(site)==panel.cost(site));
+        return true;
+    };
+    for(int n;(n=getchar())!=EOF;){
+        if(!n){
+            uint8_t header[9];assert(fread(header,1,9,stdin)==9);
+            ForecastPage page;page.start=u32(header);
+            for(unsigned i=0;i<header[8];++i){
+                PredictedGps sv;assert(fread(sv.bytes,1,82,stdin)==82);
+                assert(page.add(sv,u32(header+4)));
+            }
+            assert(page.intact());
+            if(!page.newerThan(stream.nav.forecast))continue;
+            stream.nav.forecast=page;
+            unsigned keep=0;
+            for(unsigned j=0;j<count;++j){
+                auto& e=pending[(first+j)%64];
+                if(ready(e))++later;
+                else pending[(first+keep++)%64]=e;
+            }
+            count=keep;
+            continue;
+        }
+        SignalFrame f{};
+        assert(n<=20 && fread(f.bytes,1,n,stdin)==unsigned(n) && SignalFrame::valid(q,f.bytes,n));
+        if(stream.take(f)!=SignalStream::Codes)continue;
+        auto& e=stream.epoch;
+        if(e.n<2){++single;continue;}
+        if(ready(e)){++immediate;continue;}
+        if(count==64){first=(first+1)%64;--count;++expired;}
+        pending[(first+count++)%64]=e;
+    }
+    printf("Single %u, pairs at receipt %u, after later page %u, pending %u, expired %u; "
+           "pairs needing phase %u, wall time only %u\n",single,immediate,later,count,expired,phase,wall);
+}
 int main(int argc,char** argv){
     test();nearby();
+    if(argc==2 && !strcmp(argv[1],"locks")){recordedLocks();return 0;}
     if(argc==1)return 0;
+    if(!strcmp(argv[1],"phase")){
+        Request live=q;live.history=true;
+        SignalStream stream;
+        for(unsigned j=0;j<4;++j){
+            SignalFrame f{50000+j*20,{}};int n=getchar();
+            assert(n>0 && n<=20 && fread(f.bytes,1,n,stdin)==unsigned(n));
+            assert(SignalFrame::valid(live,f.bytes,n));
+            assert(stream.take(f)==(j==3?SignalStream::Codes:SignalStream::None));
+        }
+        auto& e=stream.epoch;
+        assert(getchar()==EOF && e.n==3 && e.at==10000 && e.utcMs==1700000000123LL);
+        assert(e.rows[0].sv==4 && e.rows[0].txNs==(Code::NoTow|Code::Ambiguous|1820012));
+        assert(e.rows[1].sv==28 && e.rows[1].txNs==(Code::Ambiguous|56004929894085LL));
+        assert(e.rows[2].sv==32 && e.rows[2].txNs==56004929894001LL);
+        puts("Retried mixed group: phase, coarse and complete GPS times preserved");
+        return 0;
+    }
     if(!strcmp(argv[1],"retry")){
         Request live=q;live.history=true;
         SignalStream stream;

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "gps_forecast.hpp"
+#include "phase_fit.hpp"
 
 namespace ridebook::pixel {
 // GPS L1 C/A. IS-GPS-200N, figure 20-1 and tables 20-I to 20-IV.
@@ -147,9 +148,18 @@ struct Orbits {
     }
 };
 struct Code {
+    // The phone sets bits 50 and 51 in the seven-byte time. Bit 52 in
+    // the ride file records the source of the coarse satellite state.
+    static constexpr int64_t NoTow=1LL<<50,Ambiguous=1LL<<51,Wall=1LL<<52;
     int64_t txNs=0;
     float offsetNs=0,uncertaintyNs=0,cn=0,rate=0,rateSigma=0;
     unsigned sv=0;
+    int64_t rawNs()const{return txNs&(NoTow-1);}
+    bool phase()const{return txNs&(NoTow|Ambiguous);}
+    bool valid()const{
+        return sv && sv<=32 && !(txNs&~(2*Wall-1)) && rawNs()<WeekNs &&
+               (!(txNs&Wall) || phase()) && uncertaintyNs>=0 && fabs(offsetNs)<WeekNs;
+    }
 };
 struct Epoch {
     static constexpr unsigned Limit=32;
@@ -157,6 +167,25 @@ struct Epoch {
     int64_t utcMs=0;
     unsigned n=0;
     Code rows[Limit];
+    // Estimate a common *transmit* epoch for orbit propagation only. A
+    // partial code never acquires the integer milliseconds of this clock.
+    struct Timing {int64_t ns;bool wall;};
+    Timing timing()const{
+        int64_t gps=(utcMs-EpochMs+18000)*1000000,offsets[Limit];
+        unsigned count=0;bool complete=false;
+        for(unsigned i=0;i<n;++i){
+            auto& m=rows[i];
+            if(!m.valid() || (m.txNs&(Code::NoTow|Code::Wall)) || (complete && m.phase()))continue;
+            auto delta=diffNs(m.rawNs()-gps%WeekNs);
+            delta-=llround(m.offsetNs);
+            if(llabs(delta)>5000000000LL)continue;
+            if(!complete && !m.phase()){complete=true;count=0;}
+            offsets[count++]=delta;
+        }
+        if(!count)return {gps-75000000,true};
+        std::sort(offsets,offsets+count);
+        return {gps+(offsets[(count-1)/2]+offsets[count/2])/2,false};
+    }
 };
 // Freeze the satellite state available at delivery. Retain the original
 // code, range rate, signal strength, uncertainty and orbit provenance so a
@@ -168,27 +197,30 @@ struct RangeObservation {
     int32_t forecastAge=0;
     static constexpr uint32_t Broadcast=16,Unresolved=17;
     uint32_t ura=Unresolved;
-    bool resolve(const Code& code,int64_t utcMs,const Orbits& nav){
+    bool resolve(const Code& code,int64_t utcMs,const Orbits& nav,Epoch::Timing time){
         *this={};m=code;
-        if(!m.sv || m.sv>32 || m.txNs<0 || m.txNs>=WeekNs || !(m.uncertaintyNs>=0) ||
-           !std::isfinite(m.offsetNs) || utcMs<=EpochMs || utcMs/1000>UINT32_MAX)return false;
+        if(!m.valid() || (m.txNs&Code::Wall) || utcMs<=EpochMs || utcMs/1000>UINT32_MAX)return false;
         int64_t gps=(utcMs-EpochMs+18000)*1000000;
-        auto week=(gps-m.txNs+WeekNs/2)/WeekNs;
-        double tx=m.txNs*1.e-9;
-        if(llabs(gps-week*WeekNs-m.txNs)>5000000000LL)return false;
+        int64_t at=gps+diffNs(m.rawNs()-gps%WeekNs);
+        if(m.phase()){
+            at=time.ns+llround(m.offsetNs);
+            if(time.wall)m.txNs|=Code::Wall;
+        }else if(llabs(gps-at)>5000000000LL)return false;
+        auto week=at/WeekNs;
+        double tx=(at%WeekNs)*1.e-9;
         const auto& live=nav.channels[m.sv-1].active;
         Orbit predicted;
         bool broadcast=live.valid(week,tx);
         if(broadcast)ura=Broadcast;
         else{
-            auto utc=week*604800+m.txNs/1000000000+PredictedGps::Origin;
+            auto utc=at/1000000000+PredictedGps::Origin;
             if(!nav.predicted(m.sv,utc))return false;
             auto& r=nav.forecast.records[m.sv-1];
             r.decode(predicted);ura=r.ura();forecastAge=utc-nav.forecast.start;
         }
         auto& e=broadcast?live:predicted;
         xyz=e.transmit(tx,correction);
-        if(m.rateSigma>0 && std::isfinite(m.rate)){
+        if(m.phase() || (m.rateSigma>0 && std::isfinite(m.rate))){
             double plus,minus;
             velocity=e.transmit(tx+.5,plus)-e.transmit(tx-.5,minus);
             drift=plus-minus;
@@ -202,6 +234,8 @@ struct RangeNoise {
     // Use the advertised upper accuracy and a tunable clock drift allowance.
     // The drift term is in metres per day squared. Adjacent epochs share it.
     float forecastScale=1,clockDrift=.20f;
+    // Extra range noise and common orbit-time uncertainty for code locks.
+    float phaseM=35,phasePower=.5f,coarseSeconds=.025f,wallSeconds=1;
     double forecastSigma(unsigned ura,double days)const{
         constexpr float metres[]={2.4f,3.4f,4.85f,6.85f,9.65f,13.65f,24,48,96,192,384,768,1536,3072,6144,12288};
         return hypot(forecastScale*metres[ura],clockDrift*days*days);
@@ -220,8 +254,14 @@ struct RangeNoise {
 // the shared reference satellite contributes once. One code alone is neutral.
 class RangePanel {
     friend class LocalCodes;
-    struct Sample {XYZ xyz,velocity;double range=0,rate=0,precision=0,ratePrecision=0;};
+    struct Sample {
+        XYZ xyz,velocity;
+        double range=0,rate=0,precision=0,ratePrecision=0;
+        float seconds=0,drift=0;
+    };
     Sample obs[Epoch::Limit];
+    double phaseBase=0;
+    double range(unsigned i)const{return obs[i].range+(i<timed?0:phaseBase);}
     template<class T> struct Fit {
         T mean=0,weight=0,cost=0,slope=0,var=0,cov=0;
         // Marginalise a single shared height (or along-track speed) error.
@@ -238,39 +278,72 @@ class RangePanel {
             return T(.5)*std::log1p(var)+std::log1p(std::max(T(0),cost-cov*cov/(1+var))/tail);
         }
     };
+    // Score full codes first. Their receiver-clock and height posterior
+    // supplies one uncertain reference for all the partials. A bad phase
+    // can never wrap a valid absolute difference or erase its likelihood.
+    template<class T> struct Codes {
+        Fit<T> full;
+        PhaseFit<T> phase;
+        T centre=0,scale=1;
+        void addPhase(T residual,T w,T h,T t,bool first){
+            if(first && full.weight>0){
+                centre=full.cov/(1+full.var);scale=1/std::sqrt(1+full.var);
+                phase.add(full.mean,full.weight,0,0);
+            }
+            T delta=h-full.slope;
+            phase.add(residual-delta*centre,w,delta*scale,t);
+        }
+        T loss(const RangeNoise& noise,bool partial)const{
+            return full.loss(noise.tail)+(partial?noise.phasePower*phase.loss(noise.tail):0);
+        }
+    };
 public:
-    unsigned n=0,predictions=0;
+    unsigned n=0,predictions=0,timed=0;
     RangeNoise noise;
     struct Reference {uint32_t seen=0;int64_t first=0;double offset=0;};
     void add(const RangeObservation& r,Reference& ref){
         auto& m=r.m;
-        if(n>=Epoch::Limit || r.ura>RangeObservation::Broadcast || !m.sv || m.sv>32 || (ref.seen&(1u<<(m.sv-1))) ||
-           m.txNs<0 || m.txNs>=WeekNs || !(m.uncertaintyNs>=0) || !std::isfinite(m.offsetNs) ||
+        if(!n){timed=0;phaseBase=0;}
+        if(n>=Epoch::Limit || r.ura>RangeObservation::Broadcast || !m.valid() || (ref.seen&(1u<<(m.sv-1))) ||
            !std::isfinite(m.cn) || !std::isfinite(r.xyz.x+r.xyz.y+r.xyz.z+r.correction))return;
-        if(!n){ref.first=m.txNs;ref.offset=m.offsetNs;}
+        if(m.phase() && !std::isfinite(r.drift+r.velocity.x+r.velocity.y+r.velocity.z))return;
+        if(!m.phase() && !timed){
+            ref.first=m.txNs;ref.offset=m.offsetNs;
+            phaseBase=(ref.first%1000000-ref.offset)*.299792458;
+        }
         ref.seen|=1u<<(m.sv-1);
         double extra=0;
         if(r.ura<RangeObservation::Broadcast){
             extra=noise.forecastSigma(r.ura,r.forecastAge/86400.);++predictions;
         }
-        auto& o=obs[n++];
-        o.xyz=r.xyz;
-        o.range=(double(diffNs(ref.first-m.txNs))+m.offsetNs-ref.offset)*.299792458+r.correction;
+        unsigned index=m.phase()?n:timed++;
+        if(index<n)obs[n]=obs[index];
+        ++n;
+        auto& o=obs[index];
+        o.xyz=r.xyz;o.velocity=r.velocity;
+        o.seconds=0;o.drift=0;
         double error=m.uncertaintyNs*.299792458;
+        if(m.phase()){
+            o.range=(std::remainder(double(m.offsetNs),1.e6)-m.rawNs()%1000000)*.299792458+r.correction;
+            o.seconds=(m.txNs&Code::Wall)?noise.wallSeconds:noise.coarseSeconds;
+            o.drift=r.drift;
+            error=hypot(error,noise.phaseM);
+        }else o.range=(double(diffNs(ref.first-m.txNs))+m.offsetNs-ref.offset)*.299792458+r.correction;
         double fade=noise.weakM*exp(-m.cn/20);
         o.precision=1/(noise.codeM*noise.codeM+error*error+fade*fade+extra*extra);
-        o.ratePrecision=0;
+        o.rate=o.ratePrecision=0;
         if(m.rateSigma>0 && std::isfinite(m.rate+r.drift+r.velocity.x+r.velocity.y+r.velocity.z)){
-            o.velocity=r.velocity;o.rate=m.rate+r.drift;
+            o.rate=m.rate+r.drift;
             o.ratePrecision=1/(noise.rateMps*noise.rateMps+m.rateSigma*m.rateSigma+extra*extra/(3600.*3600.));
         }
     }
     template<class Emit> bool prepare(const Epoch& epoch,const Orbits& nav,Emit emit){
-        n=predictions=0;Reference ref;
-        if(epoch.n>Epoch::Limit || epoch.utcMs<=EpochMs)return false;
+        n=predictions=timed=0;Reference ref;
+        if(epoch.n>Epoch::Limit || epoch.utcMs<=EpochMs || epoch.utcMs/1000>UINT32_MAX)return false;
+        auto time=epoch.timing();
         for(unsigned i=0;i<epoch.n;++i){
             RangeObservation r;
-            if(r.resolve(epoch.rows[i],epoch.utcMs,nav))add(r,ref);
+            if(r.resolve(epoch.rows[i],epoch.utcMs,nav,time))add(r,ref);
             emit(i,r);
         }
         return n>=2;
@@ -279,19 +352,21 @@ public:
         return prepare(epoch,nav,[](unsigned,const RangeObservation&){});
     }
     double cost(XYZ site,XYZ velocity={},float heightSigma=0,XYZ speedError={},bool useRate=true)const{
-        Fit<double> code,drift;
+        Codes<double> code;Fit<double> drift;
         auto up=site*(heightSigma/site.norm());
         for(unsigned i=0;i<n;++i){
             const auto& o=obs[i];
             double distance=geometric(site,o.xyz);
             auto ray=(o.xyz-site)*(1/distance);
-            code.add(o.range-distance,o.precision,ray.dot(up));
+            if(i<timed)code.full.add(o.range-distance,o.precision,ray.dot(up));
+            else code.addPhase(range(i)-distance,o.precision,ray.dot(up),
+                               (ray.dot(o.velocity)-o.drift)*o.seconds,i==timed);
             if(useRate && o.ratePrecision>0){
                 double rate=ray.dot(o.velocity-velocity);
                 drift.add(o.rate-rate,o.ratePrecision,ray.dot(speedError));
             }
         }
-        return code.loss(noise.tail)+noise.ratePower*drift.loss(noise.tail);
+        return code.loss(noise,n>timed)+noise.ratePower*drift.loss(noise.tail);
     }
 };
 }

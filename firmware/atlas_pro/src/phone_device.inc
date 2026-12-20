@@ -17,7 +17,7 @@ struct Assistance {
     CodeHistory codes;
     Historical old;
     bool dirty=false,forecastDirty=false;
-    unsigned predictedPairs=0;
+    unsigned predictedPairs=0,phasePairs=0;
     struct Pending {
         SignalStream::Epoch e;
         uint32_t request,nearest;
@@ -35,7 +35,7 @@ struct Assistance {
     eur::CardSkyline terrain;
 #endif
     void begin(){
-        stream.begin();old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=predictedPairs=0;
+        stream.begin();old={};n=cursor=parts=pairs=used=skies=shadows=peakUs=predictedPairs=phasePairs=0;
         expired=unrecorded=0;
         // Compact the ring in place. Each copy goes into an earlier slot.
         unsigned kept=0;
@@ -164,6 +164,7 @@ struct Assistance {
             s.used=true;codes.applied(e.utcMs);
             if(!ready || !s.nearest)continue;
             ++pairs;predictedPairs+=fusion.panel.predictions>0;
+            phasePairs+=fusion.panel.timed<2;
             if(!allocateJourney() || !cardRide->currentLeg(e.at))continue;
             auto start=micros();
             if(cardRide->ranges.keep(e.utcMs,e.at,s.nearest,resolved,e.n,s.request) && cardRide->useRange())++used;
@@ -173,8 +174,8 @@ struct Assistance {
     }
     void finish(){
         drain();cursor=0;range(true);
-        Serial.printf("PHONE signals nav=%u ready=%u epochs=%u pairs=%u used=%u sky=%u shadows=%u lost=%u peak_us=%u predicted_pairs=%u expired=%u unrecorded=%u\n",
-            parts,stream.nav.ready(int64_t(time(nullptr))*1000),n,pairs,used,skies,shadows,queue.losses.load(),peakUs,predictedPairs,expired,unrecorded);
+        Serial.printf("PHONE signals nav=%u ready=%u epochs=%u pairs=%u used=%u sky=%u shadows=%u lost=%u peak_us=%u predicted_pairs=%u expired=%u unrecorded=%u phase_pairs=%u\n",
+            parts,stream.nav.ready(int64_t(time(nullptr))*1000),n,pairs,used,skies,shadows,queue.losses.load(),peakUs,predictedPairs,expired,unrecorded,phasePairs);
     }
 };
 static badge::MapBuf<Assistance> aid;

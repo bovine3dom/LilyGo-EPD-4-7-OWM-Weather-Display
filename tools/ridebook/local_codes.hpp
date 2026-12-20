@@ -42,8 +42,9 @@ public:
         for(unsigned i=0;i<panel.n;++i){
             auto& o=panel.obs[i];auto& r=signals[i];
             double d=geometric(origin,o.xyz),angle=Omega*d/C;
-            if(!i)common=o.range-d;
-            r.code=float((o.range-d)-common);
+            double residual=panel.range(i)-d;
+            if(!i)common=residual;
+            r.code=float(i<panel.timed?residual-common:std::remainder(residual-common,C*.001));
             r.inverse=1/d;r.weight=o.precision;
             auto ray=(o.xyz-origin)*(1/d);
             r.ray=V::local(ray);r.velocity=V::local(o.velocity);
@@ -61,20 +62,25 @@ public:
         auto tangent=delta*(1/std::max(.1f,sqrtf(delta.dot(delta))));
         auto vertical=(up+(x-up*up.dot(x))*inverseRadius)*height;
         auto square=x.dot(x);
-        RangePanel::Fit<float> code,drift;
+        RangePanel::Codes<float> code;
+        RangePanel::Fit<float> drift;
         for(unsigned i=0;i<panel.n;++i){
             auto& r=signals[i];
             float along=r.gradient.dot(x);
             float residual=r.code+along-.5f*(square-along*along)*r.inverse;
             auto change=(r.ray*along-x)*r.inverse,ray=r.ray+change;
-            code.add(residual,r.weight,ray.dot(vertical));
+            if(i<panel.timed)code.full.add(residual,r.weight,ray.dot(vertical));
+            else{
+                auto& o=panel.obs[i];
+                code.addPhase(residual,r.weight,ray.dot(vertical),(ray.dot(r.velocity)-o.drift)*o.seconds,i==panel.timed);
+            }
             if(r.precision>0){
                 float slope=ray.dot(tangent);
                 drift.add(r.rate-change.dot(r.velocity)+slope*speed,r.precision,slope*sigma);
             }
         }
         auto& noise=panel.noise;
-        return code.loss(noise.tail)+noise.ratePower*drift.loss(noise.tail);
+        return code.loss(noise,panel.n>panel.timed)+noise.ratePower*drift.loss(noise.tail);
     }
 };
 }

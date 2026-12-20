@@ -268,7 +268,7 @@ public final class Recorder extends Service {
         Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
                 .v("linkSchema", 1).v("requestsOnly", state.bursts)
                 .v(NETWORK, state.network).v(MOTION, state.motion).v(CONTINUOUS_MOTION, state.continuousMotion)
-                .v("codeAudit", 1).v("transportAudit", 1);
+                .v("codeAudit", 1).v("transportAudit", 1).v("phaseAudit", 1);
         if (state.trial) {
             trial = new FixTrial(this, state);
             info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);

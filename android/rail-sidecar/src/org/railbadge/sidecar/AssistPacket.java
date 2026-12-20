@@ -166,15 +166,56 @@ final class AssistPacket {
     private static byte scale(double x) {
         return (byte)Math.min(255, Math.ceil(8 * Math.log1p(x) / Math.log(2)));
     }
+    // GPS week nanoseconds use 50 of the 56 bits. Earlier badges skip
+    // out-of-week rows individually, so a mixed epoch retains its timed pair.
+    static final long NO_TOW = 1L << 50, AMBIGUOUS = 1L << 51;
     byte[] code(int sv, long tx, double offset, long sigma, double cn, double rate, double error) {
+        return code(sv, tx, offset, sigma, cn, rate, error, true, false);
+    }
+    byte[] code(int sv, long tx, double offset, long sigma, double cn, double rate, double error,
+                boolean tow, boolean ambiguous) {
         if (!raw || sv < 1 || sv > 32 || tx < 0 || tx >= 604800000000000L
-                || sigma < 0 || !Double.isFinite(offset)) return null;
+                || sigma < 0 || !Float.isFinite((float)offset)) return null;
+        if (!tow) tx |= NO_TOW;
+        if (ambiguous) tx |= AMBIGUOUS;
         ByteBuffer b = start(20, 0x24).put((byte)sv);
         for (int j = 0; j < 7; ++j) b.put((byte)(tx >>> (8*j)));
         boolean velocity = Math.abs(rate) <= 3276.7 && Double.isFinite(error) && error >= 0;
         return b.putShort((short)(Float.floatToIntBits((float)offset) >>> 16)).put(scale(sigma))
                 .put((byte)Math.min(255, Math.max(0, Math.round(cn))))
                 .putShort((short)Math.round(rate * 10)).put(velocity ? scale(Math.max(1, error*100)) : 0).array();
+    }
+
+    // Keep at most one L1 C/A observation for each satellite in a callback.
+    // Prefer a complete time over a coarse time, then a coarse time over phase alone.
+    static final class Codes {
+        private final byte[][] rows = new byte[32][];
+        int mask, phase, coarse;
+
+        void add(byte[] row) {
+            if (row == null) return;
+            int index = row[5] - 1, bit = 1 << index;
+            int flags = (row[12] & 255) >>> 2;
+            boolean timed = flags == 0, tow = (flags & 1) == 0;
+            if ((mask & bit) != 0) {
+                int oldRank = (phase & bit) == 0 ? 2 : (coarse & bit) != 0 ? 1 : 0;
+                int rank = timed ? 2 : tow ? 1 : 0;
+                if (oldRank > rank || (oldRank == rank && (rows[index][15] & 255) <= (row[15] & 255))) return;
+            }
+            mask |= bit;
+            phase = (phase & ~bit) | (timed ? 0 : bit);
+            coarse = (coarse & ~bit) | (!timed && tow ? bit : 0);
+            rows[index] = row;
+        }
+        int timed() { return Integer.bitCount(mask & ~phase); }
+        byte[][] frames(AssistPacket request, long utc) {
+            int n = Integer.bitCount(mask);
+            byte[][] frames = new byte[n + 1][];
+            frames[0] = request.header(n, utc);
+            int i = 0;
+            for (byte[] row : rows) if (row != null) frames[++i] = row;
+            return frames;
+        }
     }
 
     byte[][] sky(int[] rays, int n) {

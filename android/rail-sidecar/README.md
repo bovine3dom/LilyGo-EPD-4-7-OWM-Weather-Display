@@ -296,12 +296,17 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `motionStart`, `motion`, `motionEnd` | Request ID (−1 for the whole recording), registered sensors, raw axes, accuracy and sample time |
 | `assistSeen` | Filtered advertisement time, callback time, signal level and phone power state |
 | `assistTransport`, `assistScanFailed` | Connection, service discovery, encrypted read, reply status and Bluetooth errors |
-| `assistCodes` | Assist receiver time, GPS L1 locks, usable satellite mask and queue result |
+| `assistCodes` | Assist receiver time, GPS L1 locks, satellite masks and queue result |
 | `assistCodesAck` | Last successful Bluetooth write for a code group, original and current request IDs, measurement UTC, satellite mask and retry flag |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
 | `lastKnown`, `otherFix` | Timing and quality only, for the cache and fixes outside the accepted sample |
+
+Version 1.21 adds `phaseAudit: 1`. The `sv` mask includes GPS L1 C/A signals with a partial time.
+The `phase` mask identifies these signals. Its `coarse` subset has a time of week with uncertain whole milliseconds.
+The badge uses [code differences](../../docs/phone-assist.md#partial-gps-code-times) in the position distribution.
+The GPS budget stays the same. A partial pair still permits a search extension.
 
 Version 1.20 adds `transportAudit: 1`. Record the Assist requests with Assist active.
 Use `callbackNs` to match sightings with connection attempts, even if the request read fails.

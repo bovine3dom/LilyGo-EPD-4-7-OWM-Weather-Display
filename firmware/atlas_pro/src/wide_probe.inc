@@ -31,7 +31,9 @@ void graph(){
         double range=geometric(site,r.xyz);
         r.m={1000000000000LL-llround(range*1.e9/C),0,15,32,float((r.xyz-site).dot(r.velocity)/range),.5f,i+1};
     }
-    for(unsigned n:{0u,2u,8u}){
+    for(bool phase:{false,true})for(unsigned n:{0u,2u,8u}){
+        if(phase && !n)continue;
+        if(phase)for(auto& r:rows)r.m.txNs=Code::NoTow|Code::Wall|(r.m.rawNs()%1000000);
         bank->clear();bank->sync(*net);
         unsigned updates=0,total=0,worst=0,frames=0,us=0;
         if(n)for(unsigned j=0;j<4;++j){
@@ -44,9 +46,9 @@ void graph(){
             auto at=micros();if(!net->predict(151+j*.1f,pose))break;
             us+=micros()-at;++frames;delay(1);
         }
-        Serial.printf("WIDEBENCH graph n=%u epochs=%u mean_us=%u max_us=%u frames=%u frame_us=%u stack=%u free=%u\n",
+        Serial.printf("WIDEBENCH graph n=%u epochs=%u mean_us=%u max_us=%u frames=%u frame_us=%u stack=%u free=%u phase=%d\n",
             n,updates,updates?total/updates:0,worst,frames,frames?us/frames:0,
-            unsigned(uxTaskGetStackHighWaterMark(nullptr)),ESP.getFreePsram());
+            unsigned(uxTaskGetStackHighWaterMark(nullptr)),ESP.getFreePsram(),phase);
     }
     // A one-hertz stream used to restart every group at each anchor.
     // Check both the initial compression and the steady-state work.

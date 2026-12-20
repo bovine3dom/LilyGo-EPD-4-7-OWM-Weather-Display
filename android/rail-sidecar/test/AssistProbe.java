@@ -18,9 +18,10 @@ public final class AssistProbe {
                 case "epoch":
                     frames = new byte[][]{request.header(sv, Long.parseLong(a[2]))};break;
                 case "code":
+                    int state = a.length > 8 ? Integer.parseInt(a[8]) : 9;
                     frames = new byte[][]{request.code(sv, Long.parseLong(a[2]), Double.parseDouble(a[3]),
                             Long.parseLong(a[4]), Double.parseDouble(a[5]), Double.parseDouble(a[6]),
-                            Double.parseDouble(a[7]))};break;
+                            Double.parseDouble(a[7]), (state & 16392) != 0, (state & 16) != 0)};break;
                 default: throw new AssertionError();
             }
             for (byte[] p : frames) { out.write(p.length);out.write(p); }
@@ -203,6 +204,26 @@ public final class AssistProbe {
         assert cachePair.length == 2 && cachePair[0].length == 15 && cachePair[1].length == 18;
         AssistPacket.dateHistory(cachePair[0], 600123);
         assert cachePair[0][0] == 0x2a && cachePair[1][0] == 0x2b;
+        AssistPacket.Codes signals = new AssistPacket.Codes();
+        signals.add(cache.code(32, 504123, 10, 3, 25, -30, .1, false, false));
+        signals.add(cache.code(4, 1820012, 10, 4, 24, 50, .5, false, true));
+        signals.add(cache.code(28, 56004929894085L, 10, 5, 15, -140, .3, true, true));
+        assert signals.mask == signals.phase && signals.coarse == 1 << 27 && signals.timed() == 0;
+        AssistPacket.Acquisition search = new AssistPacket.Acquisition();
+        search.observe(14000, 3, signals.timed());
+        assert search.extend(15000);
+        signals.add(cache.code(32, 56004929894001L, 10, 5, 19, -20, .5, true, false));
+        signals.add(cache.code(32, 999, 10, 1, 25, 30, .1, false, false));
+        signals.add(cache.code(4, 604800000000000L, 10, 3, 23, 10, .1, true, false));
+        assert signals.timed() == 1 && signals.phase == ((1 << 27) | 8);
+        if (args.length > 0 && args[0].equals("phase")) {
+            for (byte[] part : signals.frames(cache, 1700000000123L)) {
+                byte[] retry = cache.retry(part, 40000);
+                System.out.write(retry.length);System.out.write(retry);
+            }
+            System.out.flush();
+            return;
+        }
         if (args.length > 0 && args[0].equals("outcomes")) {
             raw[2] = (byte)(128 | 25);
             AssistPacket a = AssistPacket.parse(raw);
