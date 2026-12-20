@@ -21,7 +21,7 @@ from utc_windows import instant
 MASKS = ('all', 'no-badge', 'no-phone', 'no-network', 'no-ranges', 'no-rate', 'no-shadows', 'no-counts', 'no-rf')
 
 
-FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-turns', 'no-graph-ranges')
+FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-turns', 'no-graph-ranges', 'wide-gps')
 
 
 class ReceiptClock:

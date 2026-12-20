@@ -5,13 +5,13 @@
 namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
-           Track=512,Motion=1024,Mirror=2048,GraphCodes=4096};
+           Track=512,Motion=1024,Mirror=2048,GraphCodes=4096,WideGPS=8192};
 struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
 static constexpr Test options[]={{"no-velocity",Velocity},{"no-queue",Queue},{"graph-only",Track},
-    {"turns",Motion},{"reverse-turns",Motion|Mirror},{"no-graph-ranges",GraphCodes}};
+    {"turns",Motion},{"reverse-turns",Motion|Mirror},{"no-graph-ranges",GraphCodes},{"wide-gps",WideGPS}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
 // This sink reads the same queue as the SD writer. Only input rows
 // from the original ride can reach history::Inputs.
@@ -76,6 +76,7 @@ struct Replay {
             field::V p{float(e.x),float(e.y)};
             f.lat=RailChart::latitude(p);f.lon=RailChart::longitude(p);f.sigma=e.sigma;
         }
+        if(omit&WideGPS)f.sigma*=2;
         f.hasPrecision=true;f.utc=e.tod;f.unixSeconds=e.utc;
         f.hasSpeed=e.speed>=0 && !(omit&Velocity);f.hasCourse=e.course>=0 && !(omit&Velocity);
         if(f.hasSpeed)f.speed=e.speed*.1f;
@@ -204,8 +205,10 @@ struct Replay {
                     printf("WaitClock %s %u %lld %.2f %.6f\n",test.name,row.ms,(long long)label->label.utc,
                            s,discovery->departure.moving(120,s));
                 }
-                if(discovery && discovery->traceSupport)
+                if(discovery && discovery->traceSupport){
                     assist_timing::support(e,label->leg,label->label.utc);
+                    assist_timing::gapTrace(e,label->leg,label->label);
+                }
                 if(discovery)printf("State %s %u %lld %u %u %u %u %u %u %u %.6f %.6f %s\n",test.name,row.ms,
                     (long long)label->label.utc,unsigned(j.manual),unsigned(j.connection.active),j.visits(),j.page.total,
                     j.passage.branches(),unsigned(j.passage.incomplete()),unsigned(e.speedKnown),
@@ -246,6 +249,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
         assert(rows.empty() || r.boot==rows[0].boot);
         if(r.kind==1){
             present|=r.flags&64?Phone:Local;
+            present|=WideGPS;
             if(r.speed>=0 || r.course>=0)present|=Velocity;
         }
         if(r.kind==FlightRow::Provider)present|=Provider;
@@ -332,7 +336,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
         }else{
             auto add=[&](Test t){if(t.omit && (t.omit&present)==t.omit)arms.emplace_back(t.name);};
             for(auto t:cases)add(t);
-            for(auto t:options)add(t);
+            for(auto t:options)if(t.omit!=WideGPS)add(t);
         }
         for(auto& arm:arms){
             unsigned bits=0;

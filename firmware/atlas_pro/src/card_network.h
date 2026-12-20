@@ -338,6 +338,8 @@ public:
             replay(i);
         }
     }
+    // Read-only coverage diagnostics. A pending reload belongs to the old anchor.
+    const LocalRails* residentRails()const{return count && !dirty?&rails:nullptr;}
     bool fetchingAnchor()const{return dirty;}
     bool due(uint32_t now)const{
         if(dirty)return !failed || now-attempted>=30000;

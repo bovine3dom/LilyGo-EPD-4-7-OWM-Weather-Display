@@ -193,12 +193,13 @@ static void select(const Trial& t,int dwellArm=-1,NoiseTrial noise={},int vector
 // Diagnostics only. The reference never enters the router or the filter.
 // Distance to the nearest point of any resident timetable curve, including
 // the second alignment. Clip the chords at the actual ends of each leg.
-static float routeDistance(CardPassage& passage,field::V ref){
+static float routeDistance(CardPassage& passage,field::V ref,int branch=-1){
     float east=phone::eastScale(ref),best=INFINITY;
     auto offset=[&](sd::CurveVertex p){
         auto v=RailChart::fine(p.x,p.y)-ref;v.x*=east;return v;
     };
     for(unsigned k=0;k<passage.branches();++k){
+        if(branch>=0 && unsigned(branch)!=k)continue;
         auto& b=passage.branch(k);
         for(unsigned j=0;j+1<b.tt.stations;++j){
             auto& leg=b.legs[j];
@@ -272,6 +273,7 @@ static void snapshot(MapEstimate& e,ridebook::PositionDensity& law,uint32_t now)
         settle(now);e={};
     }
 }
+#include "gap_trace.h"
 // Keep the conditional score distinct from the known fraction which
 // fell outside the graph. The proposal count is NOT a probability.
 static void support(const MapEstimate& e,unsigned leg,Time utc){
@@ -704,7 +706,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         MapEstimate e;ridebook::PositionDensity law;
         snapshot(e,law,uint32_t(r.utc));
         if(diagnose)components(leg,audit.queries,e,r);
-        if(test.traceSupport)support(e,leg,r.utc);
+        if(test.traceSupport){support(e,leg,r.utc);gapTrace(e,leg,r);}
         printf("Recorded %s %u %lld %lld",test.name,leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
         score(e,r,-1);
     }

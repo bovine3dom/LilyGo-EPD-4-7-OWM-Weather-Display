@@ -224,6 +224,44 @@ A second service ran close to a phone fix ten seconds old. Its good alignment ra
 The field model now computes local railway odds for each service. It sums those shares with their identity probabilities.
 This preserves the sleeper identity and gives the fresh position a local route even when the baked route is wrong.
 
+## Identify errors during a gap
+
+Run `--field-reference` as in [the search budget test](estimator-limits.md).
+The probe reads the resident rail graph, selected road prefixes and all loaded service curves after each forecast.
+Supply the original `P` samples from `assist_timing.py extract --automatic 0` for speed on recorded runs.
+Supply the dated choices separately. Omit the diary for journeys without confirmed train identities.
+
+```sh
+replay --field-reference "$WORK/checked.ride" < "$WORK/refs" > "$WORK/probe"
+replay --field-replay "$WORK/checked.ride" wide-gps < "$WORK/refs" > "$WORK/wide"
+python3 tests/gap_report.py "$WORK/probe" --samples "$WORK/automatic" --diary "$WORK/diary" \
+    --compare "$WORK/wide" wide-gps
+```
+
+* `omitted` gives the mean known fraction outside the forecast. `agreement` sums the probability of each rail path
+  times `1/(1+d²/(35²+sigma²))`. Use the shortest distance `d` in metres from the reference to the path.
+  The local probe follows each retained prefix from its anchor. A close path establishes geometric compatibility only.
+* `geometry` compares the retained path and loaded geometry with a reporting tolerance of 100 m plus three reference sigmas.
+  The low-weight group has less than 10% agreement. `progress` uses the outer 5% tails along the marker tangent.
+  Curves, wrong directions and parallel lines can affect this diagnostic.
+* `service` groups the identity probabilities from the diary start. Sum both alignments of a service.
+  A selected train can have high identity probability and use the local graph.
+* `slow-near-call` uses a reference speed below 1 m/s within 250 m plus three sigmas of a resident public call.
+  `low-platform-mass` selects those forecasts with less than 20% scheduled platform probability.
+  A local graph can represent a stop without a timetable. These labels can overlap. They stay outside the filter.
+* The anchor count groups forecasts by leg and last receiver time rounded to a second.
+  Compare the full score and calibration before interpreting individual misses.
+
+On build `4ed3a9d`, 87 partial Nice–Shanklin forecasts at 300–599 s came from 14 anchor times.
+Two gaps on one UK leg supplied 39 of 49 misses at 90%. All 49 had phone speeds of at least 5 m/s.
+Three lacked nearby resident geometry. One other had low agreement. The other 45 had a compatible retained path.
+Doubling the input GPS sigmas changed the mean energy score from 3546 to 3788 map metres.
+Coverage at 50/80/90/95% changed from 16.1/27.6/43.7/69.0 to 16.1/25.3/36.8/67.8%.
+All 861 targets had both forecasts. The earlier forecasts matched the field control at the printed precision.
+
+In the separate simulated IC 641 trial at offset zero, 42 of 95 misses in the same partial age group
+had low platform mass near a call with a slow phone reference. Keep these tests separate.
+
 ## Test long gaps
 
 Set `PRIORS` to the [Darwin table directory](darwin-progress.md) with `arrival-1.dp01` and `pass-1.dp01`.
