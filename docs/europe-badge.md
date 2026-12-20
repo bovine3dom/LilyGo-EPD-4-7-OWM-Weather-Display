@@ -131,6 +131,19 @@ The firmware shares a single FAT32 volume with 512-byte sectors. It protects the
 Only a tap on **Read & write** gives the computer write access.
 The ordinary firmware requires a local action for either access type.
 
+### Check a new USB connection
+
+1. Select **Read & write**. Copy a small file with a unique name to the root of the card.
+2. Eject the drive. Wait for the map. Select **Read only**.
+3. Compare the SHA-256 of the copy with the original on the computer. Eject the drive again.
+4. Remove the test copy at the next write session. Keep the atlas and ride folders intact.
+
+On 20 December 2026, Linux identified the H752-01 as a 29.2 GiB USB drive.
+The disk and the FAT32 partition both reported read-only access.
+The remote session required local permission to mount and eject the drive.
+A 90-second read-only test ended automatically. The serial port returned and the badge verified a new ride log.
+The ordinary firmware keeps the session open until ejection or cable removal.
+
 ## Install after the unmetered transfer
 
 1. Use [USB drive](#usb-drive) with **Read & write**. For a large transfer, you can also use a separate reader.
@@ -154,7 +167,8 @@ The ordinary firmware requires a local action for either access type.
 
    The installer verifies the objects, compressed timetable files and credit files before it publishes the new manifest.
    It copies the matching `FIELDATLAS/fast/*.lz4` files listed in `SHA256SUMS`.
-   A second installation can restore a missing compressed file and keep the same card generation.
+   Each installer run reads an unchanged atlas object once across both manifest slots and the copy plan.
+   The next run checks the objects again. A second installation can restore a missing compressed file and keep the same card generation.
    The destination assigns its own generation. An empty destination starts at 1. The installer preserves previous objects and ride logs. Source notices are under `FIELDATLAS/credits/`.
 5. Eject the drive through the operating system. If you used a separate reader, insert the card in the sleeping badge.
    If the edition needs a new `h752_europe` image, use the guarded application-only update after the serial port returns.
