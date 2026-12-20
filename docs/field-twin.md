@@ -42,6 +42,55 @@ The earlier continuous journey recorded 50,016 raw epochs in 63,937 s of screen-
 That file has the totals for 251 immediate range updates. It lacks individual code groups and gyroscope samples.
 Use a new paired recording to measure their contribution.
 
+### Stationary test, 20 December 2026
+
+The phone ran in requests-only mode for 7 h 20 min. The badge used automatic matching on the live map.
+All 81,912 badge records passed the CRC check. The session includes time before and after the phone recording.
+
+* The badge planned 16 searches and 16 cache checks during the phone recording.
+  The phone recorded 16 searches and 11 checks. All 27 replies reached the badge.
+  Check the five missing exchanges at link setup. Count them separately from GPS failures.
+* The searches used 283 s of phone GPS time. Thirteen gave a fix.
+  In the other three searches, the phone supplied a new network observation each time.
+  Those searches supplied zero usable code pairs.
+* All 55 offered code groups reached the card. The estimator used 52 groups, including 11 with exactly two satellites.
+  Three groups had one satellite each. The 49 network records represented 45 measurement times.
+  All the network positions fit within one map metre on each axis. They can share a large common error.
+* The motion log covered 26,039 s of screen-off intervals. The largest sample gap was 61 ms or less.
+  From 00:00 to 06:30 UTC, the 7,804 segments gave 0.23° of net rotation about gravity.
+  The largest absolute rotation in one segment was 0.014°. Motion was a separate recording for replay.
+* In 430 discharge windows, the badge used 1,049 mAh in 7.22 h. Mean current was 145 mA with the light off.
+  The SD operations took 0.20% of the time. This fraction measures access time only.
+
+The badge recorded zero automatic confirmations and zero departures. One 584 s gap in local fixes exposed a mode error.
+During the gap, two successive network measurements were 473 s apart. The reported position stayed in the same area.
+The [mode calculation](../tools/ridebook/position_factor.hpp) moved the rail probability from 9.2% towards 80% with a 300 s time constant.
+This gave 65.4% before the observation. The new network observation reduced the probability to 61.1%.
+The marker moved 534 map metres to a railway. Two consecutive forecasts favoured that railway.
+After GPS returned, the next forecast gave the railway 1.2%.
+Test the probability of reaching a railway from the previous distribution during a gap. Keep the network observation and its uncertainty.
+
+Use the [repeatability test](assist-value.md#repeatability-at-rest) from 00:00 to 06:30 UTC.
+Use time since boot for the five-minute offset. Take the first forecast per minute through 06:24 UTC.
+All 385 minutes had a forecast. Of 365 complete and 20 partial forecasts, 70 complete and four partial forecasts lacked a reference.
+The receiver supplies both the inputs and the later reference. This check measures repeatability at one site.
+
+| Forecast | Fix age | Pairs | Mean energy score (map m) | Coverage at 50 / 80 / 90 / 95% |
+|---|---|---:|---:|---|
+| Complete | Under 10 s | 256 | 43.72 | 21.9 / 30.5 / 38.3 / 44.9% |
+| Complete | 10–59 s | 17 | 63.04 | 5.9 / 11.8 / 29.4 / 47.1% |
+| Complete | 60–299 s | 19 | 72.82 | 57.9 / 84.2 / 100 / 100% |
+| Complete | 300 s or more | 3 | 81.79 | 100 / 100 / 100 / 100% |
+| Partial | 10–59 s | 7 | 40.57 | 71.4 / 85.7 / 100 / 100% |
+| Partial | 60–299 s | 9 | 49.85 | 88.9 / 88.9 / 88.9 / 88.9% |
+| Both | All | 311 | 47.03 | 27.0 / 36.3 / 45.0 / 51.4% |
+
+As a separate check, take the last forecast at least 30 s before each phone GPS start.
+Use the first fresh phone fix from each search in the same interval. Include the phone accuracy radius.
+The 11 complete pairs with fix ages of 10–59 s gave 61.12 m and 45.5 / 63.6 / 81.8 / 81.8% coverage.
+The one complete pair at 60–299 s gave 80.06 m and 0 / 100 / 100 / 100% coverage.
+The remaining three searches lacked a reference. Keep the next full rail journey for validation.
+
 ## Replay the installed model
 
 Use one intact badge boot. Repeat `--window` for each train interval, in UTC order.

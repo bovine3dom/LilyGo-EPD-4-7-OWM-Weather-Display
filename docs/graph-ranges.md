@@ -100,6 +100,17 @@ An indoor recording supplied nine distinct groups. The final host replay made 28
 The firmware processes one group per work step. Repeated computation still costs time and power.
 The controlled burst tests measure the potential value of those observations. The indoor recording tests delivery.
 
+The [20 December stationary test](field-twin.md#stationary-test-20-december-2026) supplied 52 distinct groups.
+The host completed 638,163 graph evaluations during replay of the full boot. The host finishes pending work between inputs.
+The badge processes one group per work step. Measure completed passes and the age of the latest processed group on the badge.
+Check for repeated restarts at the oldest measurement when new GPS fixes arrive every second.
+
+Use the 311 paired stationary references for the following comparison. All forecasts had a result.
+With and without the local rail updates, the mean energy score and coverage agreed to two decimal places in each age group.
+Removing all range updates kept coverage unchanged. The mean score stayed at 47.09 map metres for the 295 complete forecasts.
+For the 16 partial forecasts it increased from 45.85 to 46.01 map metres.
+The area distribution dominated most forecasts. Test rail accuracy on a separate moving journey.
+
 ## Scores
 
 The rows combine weighted sums from the individual journey reports. Scores can differ by one centimetre due to rounding.
