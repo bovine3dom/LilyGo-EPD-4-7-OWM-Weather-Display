@@ -18,7 +18,10 @@ def pages(raw):
             v=columns if mode&0x80 else block
             stride=mode&0x7f
             if stride:v=v[:stride]+bytes((x-y)&255 for x,y in zip(v[stride:],v))
-            return zlib.compress(v,9),mode
+            # A filtered stream saves flash on some sparse pages. Both
+            # streams use the same decoder and page layout on the badge.
+            filtered=zlib.compressobj(9,strategy=zlib.Z_FILTERED)
+            return min(zlib.compress(v,9),filtered.compress(v)+filtered.flush(),key=len),mode
         columns=b''.join(block[j::8] for j in range(8))
         modes=(0,2,8,0x80,0x81) if len(block)%8==0 else (0,2,8)
         data,mode=min(map(encode,modes),key=lambda p:len(p[0]))
