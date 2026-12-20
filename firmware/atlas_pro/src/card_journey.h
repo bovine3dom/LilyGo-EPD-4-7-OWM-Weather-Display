@@ -233,6 +233,9 @@ public:
     }
     void condition(uint32_t now){passage.condition(radio,now);refreshWinner();}
     unsigned visits()const{return ride.size();}
+#if defined(H752_SEARCH_BENCH) || defined(H752_READ_TRACE)
+    uint32_t candidateHash()const{return moving.fingerprint();}
+#endif
     void discoveryNoise(ridebook::DiscoveryNoise model){moving.discovery=model;}
     // The optional, immutable coefficient table must outlive the journey.
     void routeWeight(const ridebook::RouteWeight::Stump* model,unsigned n){correction=model;trees=n;}

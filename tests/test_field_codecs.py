@@ -14,7 +14,7 @@ sys.path[:0]=[str(ROOT/'tools/field_atlas'),str(ROOT/'tools/ridebook')]
 from compare_log_codecs import compare
 from field_codec_results import report
 from plan_sd_reads import measure, sample_indices
-from fast_atlas import check_cache, station_grid, keys
+from fast_atlas import check_cache, station_grid, keys, motion_hours
 from station_order import distances, point, ranked
 
 
@@ -49,6 +49,38 @@ class FieldCodecs(unittest.TestCase):
                     b'QAT1'+entry(b'KEY2',names[:-2]+b'\xff\xff')):
             with self.assertRaises(ValueError):
                 check_cache(bad)
+
+    def test_motion_hours(self):
+        def fixture(first, last):
+            header = bytearray(4096)
+            struct.pack_into('<4sHH', header, 0, b'MVI1', 1, 4)
+            struct.pack_into('<IIHH', header, 120, 1, 256, 16, 255)
+            seed = zlib.crc32(header[:-4])
+            struct.pack_into('<I', header, 4092, seed)
+            for i, times in enumerate(([first]*255, [last]), 1):
+                page = bytearray(4096)
+                struct.pack_into('<4sIHH', page, 0, b'MVP1', i, 3, len(times))
+                for j, (a, b) in enumerate(times):
+                    struct.pack_into('<II', page, 12+j*16, a, b)
+                struct.pack_into('<I', page, 4092, zlib.crc32(page[:-4], seed))
+                header.extend(page)
+            return header
+        raw = fixture((5399, 5400), (86399, 86400))
+        masks = motion_hours(raw)
+        self.assertEqual(struct.unpack_from('<IHH', masks), (256, 3, 0x8001))
+        long = motion_hours(fixture((0, 90000), (166000, 172801)))
+        self.assertEqual(struct.unpack_from('<IHH', long), (256, 65535, 0xc001))
+        def layer(tag, data):
+            return struct.pack('<4s32sI', b'MH01', tag*32, len(data))+data
+        a, b = layer(b'a', masks), layer(b'b', long)
+        check_cache(b'QAT1'+a+b)
+        for bad in (a+a, a[:-1], a[:-1]+bytes([a[-1]^1]), layer(b'b', long[2:])):
+            with self.assertRaises(ValueError):
+                check_cache(b'QAT1'+bad)
+        raw[-13] ^= 1
+        for bad in (raw, raw[:-1], fixture((1, 1), (2, 4)), fixture((1, 2), (3, 14*86400))):
+            with self.assertRaises(ValueError):
+                motion_hours(bad)
 
     def test_page_read_plan(self):
         self.assertEqual(sample_indices(100,4),[12,37,62,87]);self.assertEqual(sample_indices(2,128),[0,1])

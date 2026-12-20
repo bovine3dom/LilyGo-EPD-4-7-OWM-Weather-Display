@@ -28,10 +28,13 @@ The same SD edition and phone protocol serve both builds.
   When some clocks lack a likelihood, assign them the mean likelihood of the supported clocks, weighted by prior probability.
   This preserves their combined mass. A missing projection makes the forecast partial.
 
-The [USB probe](../firmware/atlas_pro/src/wide_probe.inc) uses a private journey, synthetic measurements and a private journal.
+Use the `h752_search` build for the [USB probe](../firmware/atlas_pro/src/wide_probe.inc).
+The `h752_europe` travel build uses the same search algorithm.
+The probe uses a private journey, synthetic measurements and a private journal.
 Connect USB power. Wait for the SD map to load and for the phone radio to finish.
 Send `l` and check `ROUTELOG` for the configured budget and current resident count.
 Send `!win2` and `!win6` separately. Wait for `WIDEBENCH end` after each command.
+With `h752_search`, `!win6` compares the original scan with the [time masks](atlas-accelerators.md#motion-page-time-masks).
 Repeat in reverse order. A busy reply permits a retry.
 Each run clears the software tile caches, does a moving search, then repeats the search with the cache warm.
 It times 16 projections and a second GPS update per pass. The projection time excludes the display driver.

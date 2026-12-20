@@ -2945,6 +2945,43 @@ int main(int argc,char** argv){
     std::vector<uint8_t> fast;
     if(argc>=5 && *argv[4]){fast=data(argv[4]);quickAtlas={fast.data(),fast.size()};}
 #ifdef H752_READ_TRACE
+    if(argc==6 && !strcmp(argv[5],"--hours-trace")){
+        atlas.beginFrame();assert(atlas.open(dem));end();
+        unsigned savings=0;
+        for(int seconds:{-300,-1,0,1,5399,5400,5401,21600,43200,64800,86399,86400,1797520095%86400}){
+            std::vector<float> original;
+            uint32_t keys=0,total=0,bytes=0;
+            for(bool enabled:{false,true}){
+                MotionHours::enabled=enabled;MotionHours::skipped=0;
+                atlas.invalidate();journey.reset();journey.bind(atlas.timetableId());journey.passage.serviceBudget(6);
+                float course=195*.017453293f;
+                sd::ReceiverEpoch fix{5146000,-17300,1797520095/86400*86400+seconds,60000,85,40,true,0,false,sinf(course),cosf(course)};
+                journey.add(fix);
+                auto before=atlas.readBytes;
+                atlas.beginFrame();bool ok=journey.tick(fix.ms,atlas.rideFiles());end();
+                std::vector<float> values{float(ok),float(journey.error),float(journey.passage.branches())};
+                for(unsigned dt:{3000u,3100u,4500u}){
+                    MapEstimate marker;ridebook::PositionDensity law;
+                    if(!journey.passage.position(marker,law,fix.ms+dt,nullptr,false)){values.push_back(-1);continue;}
+                    values.insert(values.end(),{float(law.n),marker.pose.p.x,marker.pose.p.y,marker.train.meanSpeed});
+                    for(unsigned k=0;k<law.n;++k){
+                        auto& p=law.paths[k];values.push_back(p.mass);
+                        for(int j=0;j<=law.N;++j){values.push_back(p.x[j]);values.push_back(p.law.at(j));}
+                    }
+                }
+                if(!enabled){
+                    original=values;keys=journey.candidateHash();total=journey.page.total;bytes=atlas.readBytes-before;
+                }else{
+                    assert(total==journey.page.total && keys==journey.candidateHash());
+                    assert(original.size()==values.size() && !memcmp(original.data(),values.data(),values.size()*sizeof(float)));
+                    unsigned used=atlas.readBytes-before;
+                    printf("Hours %d %u %u %u %u %08x %zu\n",seconds,bytes,used,MotionHours::skipped,total,keys,values.size());
+                    if(used<bytes)++savings;
+                }
+            }
+        }
+        assert(savings);return 0;
+    }
     if(argc==6 && !strcmp(argv[5],"--cache-trace")){
         atlas.beginFrame();assert(atlas.open(dem));end();
         printf("Sizes %zu %zu %zu\n",sizeof(Network),sizeof(CardJourney),CardPassage::extraBytes());

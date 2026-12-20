@@ -2,6 +2,7 @@
 #pragma once
 #include "card_context.h"
 #include "atlas_cache.h"
+#include "motion_hours.h"
 #include "../../../tools/field_atlas/tracker.hpp"
 #include "../../../tools/ridebook/discovery_noise.hpp"
 
@@ -20,7 +21,7 @@ class MovingSearch {
     struct Candidate {sd::Match match;unsigned source;float radius,weight;};
     Candidate list[Capacity],published[Capacity];
     float presence[Capacity];
-    unsigned n=0,kept=0;
+    unsigned n=0,kept=0,worst=Capacity;
     uint32_t query=0,previous=0;
     float repeat=0;
     static int bin(int x){return x<0?-1-((-x-1)/Step):x/Step;}
@@ -53,7 +54,10 @@ class MovingSearch {
         // Alternate curves, loops and a cell boundary can name the same
         // run more than once. Keep the best explanation of this passage.
         for(unsigned j=0;j<n;++j)if(source==list[j].source && sd::same(list[j].match.at.key,h.key)){
-            if(before(c,list[j]))list[j]=c;
+            if(before(c,list[j])){
+                list[j]=c;
+                if(j==worst)worst=Capacity;
+            }
             return;
         }
         if(n<Capacity){list[n++]=c;return;}
@@ -61,10 +65,10 @@ class MovingSearch {
         // retained rank can only improve, so a dropped key can enter
         // again if another curve gives it a better likelihood.
         ++overflowOffers;
-        auto worst=std::max_element(list,list+n,before);
-        bool replace=before(c,*worst);
-        if(log){auto& dropped=replace?*worst:c;log->dropped(dropped.source,dropped.match);}
-        if(replace)*worst=c;
+        if(worst==Capacity)worst=std::max_element(list,list+n,before)-list;
+        bool replace=before(c,list[worst]);
+        if(log){auto& dropped=replace?list[worst]:c;log->dropped(dropped.source,dropped.match);}
+        if(replace){list[worst]=c;worst=Capacity;}
     }
     using Prior=ridebook::SchedulePrior;
     // StationCard validates a service span below 14 days. Include the
@@ -85,12 +89,20 @@ class MovingSearch {
         }
     }
     bool visits(unsigned source,RideLookup& lookup,sd::StationCard& card,const Arc& arc,
-                float fraction,float quality,const sd::ReceiverEpoch& fix,RouteAudit* log){
+                float fraction,float quality,const sd::ReceiverEpoch& fix,RouteAudit* log,const MotionHours& hours){
         // Read a departure list once, even when two service dates overlap.
         // Entries are sorted by departure. The oldest date has the latest clock.
-        for(unsigned j=0;j<arc.n;++j){
-            Event e;
-            if(!data.copy(Posts,arc.post+j,1,&e) || e.departure>=e.arrival ||
+        const uint8_t* next=nullptr;
+        unsigned end=0;
+        for(unsigned j=0;j<arc.n;){
+            if(j==end){
+                unsigned at=arc.post+j;
+                end=j+std::min(arc.n-j,MotionHours::Events-at%MotionHours::Events);
+                if(hours.skip(at)){j=end;continue;}
+                next=data.block(Posts,at,end-j);if(!next)return false;
+            }
+            Event e;memcpy(&e,next,sizeof e);next+=sizeof e;++j;
+            if(e.departure>=e.arrival ||
                e.arrival>card.maxServiceSeconds() || e.run>=card.runCount())return false;
             if(int(e.departure)>dates[0].t+Prior::Early)break;
             for(unsigned k=0;k<days;++k){
@@ -131,6 +143,8 @@ class MovingSearch {
         auto card=lookup.timetable(source);if(!card)return false;
         if(!card->searchable(fix.utc))return true;
         calendar(*card,fix.utc);if(!days)return true;
+        MotionHours hours(ref,data.rows(Posts));
+        for(unsigned k=0;k<days;++k)hours.include(dates[k].t,Prior::Early,late,card->maxServiceSeconds());
         float scale=east(fix.lat);
         auto local=[&](Point a){return field::V{(x*Step+a.x-fix.lon)*scale,(y*Step+a.y-fix.lat)*North};};
         for(unsigned j=0;j<rows[1];++j){
@@ -158,7 +172,7 @@ class MovingSearch {
                 }
                 u=v;left=right;
             }
-            if(best>0 && !visits(source,lookup,*card,a,fraction,best,fix,log))return false;
+            if(best>0 && !visits(source,lookup,*card,a,fraction,best,fix,log,hours))return false;
         }
         return true;
     }
@@ -186,6 +200,19 @@ class MovingSearch {
         }
     }
 public:
+#if defined(H752_SEARCH_BENCH) || defined(H752_READ_TRACE)
+    uint32_t fingerprint()const{
+        uint32_t hash=2166136261u;
+        auto add=[&](uint32_t x){hash=(hash^x)*16777619u;};
+        auto number=[&](float x){uint32_t bits;memcpy(&bits,&x,4);add(bits);};
+        for(unsigned j=0;j<n;++j){
+            auto& c=list[j];auto& h=c.match.at;
+            add(c.source);add(h.key.run);add(h.key.day);add(h.seq);add(unsigned(h.basis));
+            add(h.delta);add(c.match.score);number(c.weight);number(c.radius);
+        }
+        return hash;
+    }
+#endif
     ridebook::DiscoveryNoise discovery;
     // Counts offers at capacity, including repeat visits to an evicted
     // key. Only the surviving distinct keys become search proposals.
@@ -219,7 +246,7 @@ public:
     bool find(RideLookup& lookup,RideFiles f,const sd::ReceiverEpoch& b,
               const sd::ReceiverEpoch* prior,field::TrackNoise noise={},const sd::ReceiverEpoch* start=nullptr,
               RouteAudit* log=nullptr){
-        scanned=false;overflowOffers=0;
+        scanned=false;overflowOffers=0;worst=Capacity;
         n=0;if(!f.refs || !(prior?usable(*prior,b):directed(b)))return false;
         // A displacement and a reported bearing from the same interval
         // share errors. Use one direction, with the graph's speed response.

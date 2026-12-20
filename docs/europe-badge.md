@@ -7,7 +7,8 @@ The European window includes Britain and Ireland. The badge uses the files offli
 
 The round Home key opens the main menu from a map. From a menu or a settings page it returns to the last map.
 The header arrow goes back one level. On battery, [Endurance](endurance.md) powers down touch. Use BOOT to resume live terrain.
-Open **Settings** for [Bluetooth](phone-assist.md), [Date & time](world-clock.md), Walensee replay, Battery test, Sources and [USB drive](#usb-drive).
+Open **Settings** for [Bluetooth](phone-assist.md), [Date & time](world-clock.md), Walensee replay, Sources and [USB drive](#usb-drive).
+Use the [battery fixture](field-power.md#run-the-overnight-test) for a full power test.
 **Position evidence** stays on the main menu.
 
 ## Overview and faster station lookup
@@ -35,14 +36,15 @@ The tool checks its SHA-256 against the track object. Keep the cache for this ca
 export LILY_FAST_ATLAS="$PWD/firmware/atlas_pro/.pio/europe-fast.bin"
 mkdir -p firmware/atlas_pro/.pio
 python tests/check_wide_rails.py
-python tools/field_atlas/fast_atlas.py "$STAGE/FIELDATLAS" "$LILY_FAST_ATLAS" --rail-pbf "$RAIL_PBF" --compact
+python tools/field_atlas/fast_atlas.py "$STAGE/FIELDATLAS" "$LILY_FAST_ATLAS" --rail-pbf "$RAIL_PBF" --compact --motion-hours
 python tests/check_europe_badge.py "$STAGE" --cache "$LILY_FAST_ATLAS"
 (cd firmware/atlas_pro && pio run -e h752_europe)
 python tests/check_battery_image.py --env h752_europe
 ```
 
-The compact edition 19 cache uses 3,861,485 bytes in the application slot.
-It keeps the ranked search lists and builds the latitude grid in PSRAM.
+The compact edition 19 cache uses 3,861,485 bytes for names and maps.
+The [time masks](atlas-accelerators.md#motion-page-time-masks) add 156,130 bytes. The total is 4,017,615 bytes.
+The badge keeps the ranked search lists in flash and builds the latitude grid in PSRAM.
 This saves 359,640 bytes of flash for Bluetooth. The badge submitted the first keyboard in 274 ms
 and the second in 27 ms with the compact cache.
 The build checks the station records, offsets, search lists, latitude grid and rail chains.

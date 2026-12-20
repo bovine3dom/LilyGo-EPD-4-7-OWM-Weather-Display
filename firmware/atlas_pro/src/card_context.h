@@ -39,22 +39,31 @@ public:
         }
         ok=next*Page==file.len;return ok?p:nullptr;
     }
+    // A view stays valid until the next access to this table or open().
+    const uint8_t* block(unsigned k,uint32_t at,unsigned n){
+        if(!ok || k>=tablesUsed)return nullptr;
+        auto& t=tables[k];
+        uint32_t page=t.first+at/t.cap;
+        unsigned offset=at%t.cap;
+        if(at>=t.n || n>t.n-at || n>t.cap-offset)return nullptr;
+        if(t.loaded!=page){
+            if(reads>=limit)return nullptr;
+            ++reads;t.loaded=0;auto q=t.bytes;
+            if(!file.get(page*Page,q,Page) || memcmp(q,data,4) || sd::le32(q+4)!=page ||
+               sd::le16(q+8)!=k || sd::le16(q+10)!=std::min<uint32_t>(t.cap,t.n-at+offset) ||
+               sd::crc32(q,Page-4,seed)!=sd::le32(q+Page-4))return nullptr;
+            t.loaded=page;
+        }
+        return t.bytes+12+offset*t.size;
+    }
     bool copy(unsigned k,uint32_t at,unsigned rows,void* out){
         if(k>=tablesUsed)return false;
         auto& t=tables[k];auto p=static_cast<uint8_t*>(out);
         if(!ok || at>t.n || rows>t.n-at)return false;
         while(rows){
-            uint32_t page=t.first+at/t.cap;
-            unsigned offset=at%t.cap,n=std::min<unsigned>(rows,t.cap-offset);
-            if(t.loaded!=page){
-                if(reads>=limit)return false;
-                ++reads;t.loaded=0;auto q=t.bytes;
-                if(!file.get(page*Page,q,Page) || memcmp(q,data,4) || sd::le32(q+4)!=page ||
-                   sd::le16(q+8)!=k || sd::le16(q+10)!=std::min<uint32_t>(t.cap,t.n-at+offset) ||
-                   sd::crc32(q,Page-4,seed)!=sd::le32(q+Page-4))return false;
-                t.loaded=page;
-            }
-            memcpy(p,t.bytes+12+offset*t.size,n*t.size);
+            unsigned n=std::min<unsigned>(rows,t.cap-at%t.cap);
+            auto q=block(k,at,n);if(!q)return false;
+            memcpy(p,q,n*t.size);
             p+=n*t.size;at+=n;rows-=n;
         }
         return true;

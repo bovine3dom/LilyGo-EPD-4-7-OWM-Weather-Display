@@ -83,6 +83,33 @@ The probe writes the requested pages to a temporary directory, reads them throug
 the standard decoder and removes the sample. This search used 460 pages.
 The full files can have different seek times. The host packer also uses LZ4 HC.
 
+### Motion page time masks
+
+Use `fast_atlas.py --motion-hours` when you build the [flash cache](europe-badge.md#build-the-flash-cache).
+The host verifies each motion object and each event page. It writes one `MH01` layer per object.
+Each layer has a row count, a 16-bit mask for each page of 255 rows, and a CRC32.
+The directory gives the SHA-256 of the source object. The five layers for edition 19 use 156,130 bytes in flash.
+The card files stay the same.
+
+Each bit covers 90 minutes. The host sets every bit from departure through arrival, including both endpoints.
+Later service days share the same 16 bits. The badge combines the search intervals for all applicable dates.
+It skips a page only if the two masks have zero bits in common.
+The reader checks the exact times, dates and likelihoods of the remaining entries as usual.
+A missing layer, a different source digest, a row count mismatch or a bad CRC selects the full scan.
+
+To compare the two paths on the host, use the same edition, flash cache and LZ4 files:
+
+```sh
+python tests/test_field_codecs.py
+python tests/check_packed_times.py
+python tests/check_europe_badge.py "$STAGE" --cache "$GRID" --fast "$OUT" --hours-trace
+```
+
+For the badge, select the [search build](live-service-trial.md#badge-configuration).
+Send `!win6` on USB. Check the cold and warm runs with `hours=0` and `hours=1`.
+Compare `keys` for the ordered candidates and their weights. Compare `law` for all 16 projected frames.
+The `skipped` counter counts sections of departure lists. Several sections can share one physical page.
+
 ### Edition 19 maintenance trial
 
 On 20 December, the badge used a special `H752_MOTION_BUILD` image and standard LZ4

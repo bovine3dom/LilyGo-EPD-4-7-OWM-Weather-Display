@@ -102,6 +102,52 @@ def station_grid(raw):
     return struct.pack(f'<{count}I{count}H18001H', *offsets, *links, *strips)
 
 
+def motion_hours(raw):
+    """Mark all 90-minute periods that intersect a passage on each MVI1 event page."""
+    if len(raw) < 4096 or raw[:8] != b'MVI1\x01\0\x04\0':
+        raise ValueError('Motion header')
+    seed = zlib.crc32(raw[:4092])
+    first, rows, width, count = struct.unpack_from('<IIHH', raw, 120)
+    pages = (rows+254)//255
+    if (struct.unpack_from('<I', raw, 4092)[0] != seed or not first or
+            (width, count) != (16, 255) or (first+pages)*4096 != len(raw)):
+        raise ValueError('Motion event table')
+    out = bytearray(struct.pack('<I', rows))
+    for i in range(pages):
+        page = raw[(first+i)*4096:(first+i+1)*4096]
+        n = min(count, rows-i*count)
+        if (struct.unpack_from('<4sIHH', page) != (b'MVP1', first+i, 3, n) or
+                zlib.crc32(page[:4092], seed) != struct.unpack_from('<I', page, 4092)[0]):
+            raise ValueError('Motion event page')
+        mask = 0
+        for a, b in struct.iter_unpack('<II8x', page[12:12+n*width]):
+            if not a < b < 14*86400:
+                raise ValueError('Motion event time')
+            # Include both endpoints. Merge the same periods on all service days.
+            lo, hi = a//5400, b//5400
+            mask |= ((1 << min(16, hi-lo+1))-1) << (lo % 16)
+        out.extend(struct.pack('<H', (mask | (mask >> 16)) & 65535))
+    out.extend(struct.pack('<I', zlib.crc32(out)))
+    return out
+
+
+def add_hours(root, layers, cache):
+    """Append one directory for each distinct motion object in the edition."""
+    seen = set()
+    for key, entry in sorted(card.timetable_layers(layers, motion=True)):
+        digest = bytes.fromhex(entry['sha256'])
+        if digest in seen:
+            continue
+        seen.add(digest)
+        raw = card.object_at(root, entry['sha256']).read_bytes()
+        if sha256(raw).digest() != digest:
+            raise ValueError(key)
+        data = motion_hours(raw)
+        cache.extend(struct.pack('<4s32sI', b'MH01', digest, len(data)))
+        cache.extend(data)
+        print(f'MH01 {key}: {len(data):,} bytes')
+
+
 def check_cache(blob):
     """Validate all flash pointers against their station records before linking."""
     if blob[:4] != b'QAT1' or len(blob) > 4400000:
@@ -112,9 +158,15 @@ def check_cache(blob):
             raise ValueError('Short cache directory')
         tag, digest, size = struct.unpack_from('<4s32sI', blob, offset)
         offset += 40
-        if tag in layers or not size or size > len(blob)-offset:
+        key = (tag, digest) if tag == b'MH01' else tag
+        if key in layers or not size or size > len(blob)-offset:
             raise ValueError('Cache layer size or duplicate')
-        layers[tag] = digest, blob[offset:offset+size]
+        data = blob[offset:offset+size]
+        if tag == b'MH01':
+            if (size < 8 or size != 8+2*((struct.unpack_from('<I', data)[0]+254)//255) or
+                    zlib.crc32(data[:-4]) != struct.unpack_from('<I', data, size-4)[0]):
+                raise ValueError('Motion hour directory')
+        layers[key] = digest, data
         offset += size
     if b'RLS1' in layers:
         import wide_rails
@@ -215,7 +267,7 @@ def wide_map(raw):
     return data
 
 
-def build(root, rail_pbf=None, *, compact=False):
+def build(root, rail_pbf=None, *, compact=False, hours=False):
     editions = card.editions(root)
     if not editions:
         raise ValueError('Select a verified FIELDATLAS directory')
@@ -243,6 +295,8 @@ def build(root, rail_pbf=None, *, compact=False):
     if rail_pbf:
         import wide_rails
         include(b'RLS1', 'europe-track', lambda track: wide_rails.build(track, rail_pbf))
+    if hours:
+        add_hours(root, layers, output)
     check_cache(output)
     return output
 
@@ -254,5 +308,7 @@ if __name__ == '__main__':
     p.add_argument('--rail-pbf', type=Path, help='Filtered OSM rail input for the wide vector layer')
     p.add_argument('--compact', action='store_true',
                    help='Build the station grid in PSRAM at first use to leave flash for Bluetooth')
+    p.add_argument('--motion-hours', action='store_true',
+                   help='Include time masks for moving-train searches')
     args = p.parse_args()
-    args.cache.write_bytes(build(args.root, args.rail_pbf, compact=args.compact))
+    args.cache.write_bytes(build(args.root, args.rail_pbf, compact=args.compact, hours=args.motion_hours))

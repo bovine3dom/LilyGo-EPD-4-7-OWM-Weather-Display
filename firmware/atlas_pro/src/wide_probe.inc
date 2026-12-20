@@ -107,6 +107,9 @@ void run(unsigned limit,bool sliced){
         j.add(fix);
         auto bytes=sdTerrain.readBytes,starts=sdTerrain.starts;
         auto ticks=cadence.samples,frames=cadence.publishes;
+#ifdef H752_SEARCH_BENCH
+        eur::MotionHours::skipped=0;
+#endif
         auto t=micros();sdTerrain.beginFrame();
         static Slices progress;
 #ifdef H752_PACK_TRIAL
@@ -189,6 +192,10 @@ void run(unsigned limit,bool sliced){
             audit.pending,audit.lost,ESP.getFreePsram(),ESP.getMaxAllocPsram(),unsigned(uxTaskGetStackHighWaterMark(nullptr)),
             serial.n?serial.total/serial.n:0,serial.worst,unsigned(dual),
             unsigned(serial.n==16 && parallel.n==16 && serial.hash==parallel.hash),eur::ClockWorker::headroom(),ESP.getFreeHeap(),preview[1],preview[0],unsigned(planEqual));
+#ifdef H752_SEARCH_BENCH
+        Serial.printf("WIDEBENCH hours=%u warm=%u skipped=%u keys=%08X law=%08X\n",
+            unsigned(eur::MotionHours::enabled),warm,eur::MotionHours::skipped,j.candidateHash(),parallel.hash);
+#endif
 #ifdef H752_PACK_TRIAL
         if(sdTerrain.probeDir)Serial.printf("WIDEBENCH checksum packed=%u warm=%u law=%08X hits=%u\n",
             unsigned(bool(*sdTerrain.probeDir)),warm,parallel.hash,sdTerrain.motionHits);
@@ -210,6 +217,14 @@ void wideProbe(unsigned limit,bool sliced=false,bool pack=false){
     }
     Serial.printf("WIDEBENCH begin=%u block=%u base=%u free=%u largest=%u\n",limit,unsigned(eur::CardPassage::extraBytes()),
                   unsigned(sizeof(eur::CardJourney)),ESP.getFreePsram(),ESP.getMaxAllocPsram());
+#ifdef H752_SEARCH_BENCH
+    if(limit==6 && !sliced && !pack){
+        eur::MotionHours::enabled=false;
+        wideTest::run(limit,false);
+        eur::MotionHours::enabled=true;
+        if(ui.occupied()){Serial.println("WIDEBENCH end=interrupted");return;}
+    }
+#endif
 #ifdef H752_PACK_TRIAL
     if(pack)wideTest::comparePacks();
     else

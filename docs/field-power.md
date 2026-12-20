@@ -80,6 +80,16 @@ The usual charger policy can start charging when the gauge permits it.
 
 ## Run the overnight test
 
+Use the separate `h752_battery` image. It includes the fixed rail graph, the test schedule and the radio drivers.
+The test draws that graph directly. The `h752_europe` travel image keeps the battery gauge, charging controls and Endurance mode.
+
+Build the fixture with the local Swiss test assets. Check the image before the application-only update.
+
+```sh
+pio run -d firmware/atlas_pro -e h752_battery
+python3 tests/check_battery_image.py --env h752_battery
+```
+
 1. Open **Main menu → Settings → Battery test**. For a full run, start with a well-charged battery. The guard requires at least 30%, 3.50 V and a battery temperature of 5–40 °C throughout. Leave the badge in one place. A window gives the GPS receiver a better chance of a fix.
 2. Unplug USB. Tap **Full: ~2 h 10**. Allow about **38 minutes awake and 90 minutes asleep**. For the sleep measurement alone, tap **Sleep: 90 min**. An SD card is optional. Leave it as it is: the test uses raw reads and preserves the card.
 3. Leave the badge overnight. It saves the results, displays them, and returns to BOOT light sleep after one minute on battery. Tap BOOT to wake it. Use **Stop** or tap S3 to pause the awake test. BOOT can end a timed sleep early. USB insertion ends a battery measurement at the next power check.

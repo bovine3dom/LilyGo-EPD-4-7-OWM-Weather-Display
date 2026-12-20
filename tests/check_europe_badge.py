@@ -70,7 +70,7 @@ def mobility_samples(path, start, end):
 
 
 def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides=(), mobility=None, timing=None,
-          build_only=False):
+          build_only=False, hours=False):
     from compress_zones import build
     import make_ui
     from test_evidence_contract import check as check_evidence
@@ -87,6 +87,7 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
                     '-DH752_EUROPE', '-Itests/atlas_fake', '-Itests/h752_fake', '-Itests/atlas_sd',
                     'tests/test_europe_badge.cpp', tmp / 'ui.o', '-Wl,-z,noexecstack', '-lz', '-lcrypto',
                     *(['-DH752_SD_FAST', '-llz4'] if fast else []),
+                    *(['-DH752_READ_TRACE'] if hours else []),
                     '-o', exe], cwd=ROOT, check=True)
     if build_only:
         return
@@ -95,7 +96,9 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
         env['LILY_TEST_FAST'] = str(fast.resolve())
     command = [exe, edition.resolve(), tmp, tmp, cache.resolve() if cache else '']
     payload = None
-    if timing:
+    if hours:
+        command.append('--hours-trace')
+    elif timing:
         command.append('--assist-timing')
         payload = timing.read_bytes()
     elif mobility:
@@ -120,6 +123,7 @@ if __name__ == '__main__':
     parser.add_argument('--preview-dir', type=Path)
     parser.add_argument('--lab-dir', type=Path, help='Build and keep a host estimator for repeated private replays')
     parser.add_argument('--cache', type=Path)
+    parser.add_argument('--hours-trace', action='store_true', help='Compare moving searches with and without page masks')
     parser.add_argument('--fast', type=Path, help='Directory that contains the optional FIELDATLAS/fast tree')
     parser.add_argument('--journey', nargs=4, metavar=('LOG', 'TRAIN', 'START', 'END'),
                         help='Score the moving shortlist on one Rail Sidecar recording in [START, END)')
@@ -142,14 +146,17 @@ if __name__ == '__main__':
         parser.error('Supply a known train and recording with --journey')
     if args.ride and not args.ranges:
         parser.error('Use --ride with --ranges')
-    if sum(map(bool, (args.preview_dir, args.lab_dir, args.journey, args.mobility, args.assist_timing))) > 1:
+    if args.hours_trace and not args.cache:
+        parser.error('Supply a cache with --motion-hours')
+    if sum(map(bool, (args.preview_dir, args.lab_dir, args.journey, args.mobility, args.assist_timing, args.hours_trace))) > 1:
         parser.error('Choose one preview or replay')
     if args.lab_dir:
         args.lab_dir.mkdir(parents=True, exist_ok=True)
         check(args.edition, args.lab_dir, args.cache, args.fast, build_only=True)
         sys.exit(0)
     with tempfile.TemporaryDirectory() as d:
-        check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride, args.mobility, args.assist_timing)
+        check(args.edition, Path(d), args.cache, args.fast, args.journey, args.ranges, args.ride, args.mobility,
+              args.assist_timing, hours=args.hours_trace)
         if args.preview_dir:
             from PIL import Image
             args.preview_dir.mkdir(exist_ok=True, parents=True)

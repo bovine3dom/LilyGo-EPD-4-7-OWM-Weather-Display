@@ -2,6 +2,7 @@
 #include "../firmware/atlas_pro/src/packed_times.h"
 #include "../firmware/atlas_pro/src/paint_tiles.h"
 #include "../firmware/atlas_pro/src/motion_trial.h"
+#include "../firmware/atlas_pro/src/motion_hours.h"
 #include <cassert>
 #include <fstream>
 #include <vector>
@@ -39,8 +40,46 @@ static void coast(){
     assert(!get(2));
 }
 
+static void hours(){
+    // Two 255-row event pages and one last row. Exercise every bin,
+    // a midnight crossing, and the same bin on the next service day.
+    uint8_t bytes[4+40+14]{};
+    quickAtlas={bytes,sizeof bytes};
+    memcpy(bytes,"QAT1MH01",8);
+    ObjectRef ref{};ref.bytes=4*4096;memset(ref.hash,'0',64);
+    auto put=[](uint8_t* d,uint32_t v){memcpy(d,&v,4);};
+    put(bytes+40,14);
+    auto body=bytes+44;
+    put(body,511);put(body+4,0x80000001);body[8]=2;
+    put(body+10,sd::crc32(body,10));
+    for(unsigned i=0;i<32;++i){
+        MotionHours m(ref,511);
+        m.include(5400*i,0,0,172800);
+        assert(m.skip(254)==(i%16!=0) && m.skip(255)==(i%16!=15) && m.skip(510)==(i%16!=1));
+    }
+    MotionHours midnight(ref,511);
+    midnight.include(86399,1,6364,172800);
+    assert(!midnight.skip(0) && !midnight.skip(509) && midnight.skip(510));
+    midnight.include(5400,0,0,172800);
+    assert(!midnight.skip(510));
+    MotionHours start(ref,511);
+    start.include(-300,300,6364,172800);
+    assert(!start.skip(0) && start.skip(255));
+    MotionHours finish(ref,511);
+    finish.include(86400+6364,300,6364,86400);
+    assert(!finish.skip(0) && finish.skip(255));
+    auto fallback=[&](unsigned rows){
+        MotionHours m(ref,rows);m.include(40000,0,0,172800);
+        assert(!m.skip(0) && !m.skip(255));
+    };
+    fallback(512);
+    ref.hash[1]='a';fallback(511);ref.hash[1]='0';
+    body[4]^=1;fallback(511);
+    quickAtlas={};fallback(511);
+}
+
 int main(int argc,char** argv){
-    coast();
+    coast();hours();
     assert(argc==5);
     auto src=data(argv[1]),blob=data(argv[2]);
     RideRefs refs{};
