@@ -83,6 +83,12 @@ to `PLATFORMIO_BUILD_FLAGS`. The travel image needs only the LZ4 reader.
 The badge can build the motion files from its existing edition. It uses standard LZ4.
 The host can make smaller files with LZ4 HC.
 
+An edition 19 host check ran both encoders on all five motion files.
+The badge encoder used 294,942,720 bytes. Of the 168,765 pages, it encoded
+168,751 and selected the original file for 14. The LZ4 HC encoder selected
+the original for four pages. The firmware decoder restored every encoded page
+byte for byte with both encoders.
+
 1. Connect USB power. Keep the battery at 20% or more. Leave the badge on the live map.
 2. Send `l`. Check for a verified SD log and a reported free space value.
    Allow at least 520 MiB free for edition 19.
