@@ -122,6 +122,24 @@ class Sensors(unittest.TestCase):
         self.assertTrue(all(s['ready_ns'] >= s['end_ns']+800001 for s in parts))
         self.assertTrue(all(s['acceleration_rms_mps2'] == 0 for s in parts))
 
+    def test_vibration_and_horizontal_acceleration_ignore_orientation(self):
+        def measure(upside):
+            rows = [dict(type='motionStart', bootNs=0, id=1)]
+            for i in range(76):
+                t = i*40_000_000
+                for name, a in [('gyro', (0., 0., 0.)), ('gravity', (0., 0., 9.81)),
+                                ('accel', (.5, .1*(-1)**i, 9.81))]:
+                    x, y, z = (a[2], a[1], -a[0]) if upside else a
+                    rows.append(dict(type='motion', sensor=name, elapsedNs=t, bootNs=t+100_000,
+                                     wallMs=t//1000000, x=x, y=y, z=z, id=1))
+            return inspect(*rows)[0]['search_sensors']['motion'][0]['segments'][0]
+        a, b = measure(True), measure(False)
+        for part in (a, b):
+            self.assertEqual(part['horizontal_mps2'], .5)
+            self.assertAlmostEqual(part['vibration_mps2'], .1*2**.5, places=5)
+            self.assertEqual(part['accel_max_gap_s'], .04)
+            self.assertGreaterEqual(part['ready_ns'], part['end_ns']+100_000)
+
     def test_clock_gap_does_not_create_turns_in_sleep(self):
         events = list(turn((0, 0, 1)))
         later = [dict(r, elapsedNs=r['elapsedNs']+3_600_000_000_000, bootNs=r['bootNs']+3_600_000_000_000,

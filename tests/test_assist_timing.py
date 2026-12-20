@@ -106,6 +106,21 @@ class Timing(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(MotionInputs().turns([(0, 3000)]))
 
+    def test_clock_sources_and_incomplete_searches(self):
+        data = MotionInputs()
+        reply = dict(type='assistReply', kind=2, id=1, bootNs=9_000_000_000, utcMs=13000,
+                     startNs=3_000_000_000, endNs=8_000_000_000)
+        data.observe(reply)
+        data.observe(dict(reply, kind=1, id=2, utcMs=10000))
+        data.observe(dict(reply, id=3, startNs=0))
+        data.observe(dict(reply, id=3, startNs=0, utcMs=10100))
+        self.assertEqual(data.searches, [(3_000_000_000, 8_000_000_000, 9_000_000_000)])
+        self.assertEqual(data.receipt_offsets(), {1: 0, 2: 3000})  # no GPS anchor
+        gps = MotionInputs()
+        gps.observe(reply)
+        gps.observe(dict(type='fix', utcMs=10000, elapsedNs=9_000_000_000))
+        self.assertEqual(gps.receipt_offsets(), {1: -3000})
+
     def test_turn_trial_matches_identical_fixes(self):
         rows = [f'Turn 0 0 {i} 0 12345 0 1 4 8000 0 42 0.6' for i in range(4)]
         output = StringIO()

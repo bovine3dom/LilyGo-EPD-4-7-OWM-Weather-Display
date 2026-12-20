@@ -22,31 +22,34 @@ MASKS = ('all', 'no-badge', 'no-phone', 'no-network', 'no-ranges', 'no-rate', 'n
 
 
 FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-turns', 'no-graph-ranges', 'wide-gps',
-                      'timed-cycle', 'local-cycle', 'cycle')
+                      'timed-cycle', 'local-cycle', 'cycle', 'in-search', 'one-burst', 'continuous-imu', 'burst-control',
+                      'arrival-order', 'probe-only', 'accelerometer')
 
 
 class ReceiptClock:
     """Map a live sampling tick to UTC using the latest earlier Assist exchange."""
-    def __init__(self):
+    def __init__(self, adjustments=None):
         self.offset = None
+        self.adjustments = adjustments or {}
 
     def observe(self, r):
         if r.kind == 13:
             self.offset = None
         elif (r.kind == 19 and r.utc and r.flags & 3 != 3 and not r.flags & 128
               and r.age_ms <= 0x7fffffff and 0 <= r.measured_chain_or_unused_m < 1000):
-            self.offset = r.utc*1000+r.measured_chain_or_unused_m+r.age_ms-r.ms
+            shift = self.adjustments.get(r.receiver_tod_ms, 0)
+            self.offset = r.utc*1000+r.measured_chain_or_unused_m+r.age_ms-r.ms+shift
 
     def time(self, r):
         return r.ms+self.offset if self.offset is not None else r.utc*1000+r.receiver_tod_ms
 
 
-def motion_rows(records, turns, counts, sync=False):
+def motion_rows(records, turns, counts, sync=False, adjustments=None):
     """Use a prior clock sample and wait for delivery. Drop spans across a discontinuity."""
     turns = iter(turns)
     pending = next(turns, None)
-    origin = floor = boot = prior = None
-    clock = ReceiptClock()
+    origin = floor = boot = prior = endpoint = None
+    clock = ReceiptClock(adjustments)
     for i, row in enumerate(records):
         if not row or (boot is not None and boot != row.boot):
             raise ValueError('Use one intact badge boot at a time')
@@ -62,6 +65,7 @@ def motion_rows(records, turns, counts, sync=False):
         now = clock.time(row)
         if origin is None or abs(now-row.ms-origin) > 1000:
             counts['clock_spans'] += 1
+            endpoint = None
             floor = now
         origin = now-row.ms
         while pending and pending[2] <= now:
@@ -73,8 +77,15 @@ def motion_rows(records, turns, counts, sync=False):
             if start < floor or start < origin:
                 counts['across_boundary'] += 1
             else:
-                counts['delivered'] += 1
-                yield i, ready-origin, start-origin, end-origin, *values
+                # A new clock sample can shift the same boundary by a few
+                # milliseconds. Map each shared endpoint once, in order.
+                tick = endpoint[1] if endpoint and start == endpoint[0] else start-origin
+                if tick >= end-origin:
+                    counts['clock_overlap'] += 1
+                else:
+                    counts['delivered'] += 1
+                    endpoint = end, end-origin
+                    yield i, ready-origin, tick, end-origin, *values
             pending = next(turns, None)
     counts['after_clock'] += int(pending is not None) + sum(1 for _ in turns)
 
@@ -87,8 +98,9 @@ def motion(args):
         for row in replay_rows(stream):
             sensors.observe(row)
     counts = Counter()
-    turns = sensors.turns(intervals(args))
-    for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts, args.sync_receipts):
+    offsets = sensors.receipt_offsets() if args.sync_receipts else None
+    turns = sensors.turns(intervals(args), dynamics=args.activity, searches_only=args.in_search)
+    for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts, args.sync_receipts, offsets):
         print(*sample)
     print(dict(counts), file=sys.stderr)
     if not counts['delivered']:
@@ -255,8 +267,9 @@ def paired(lines, baseline='all'):
             raise ValueError('Different rider choices in the search trials')
         if set(row) != set(arms):
             raise ValueError('Unpaired observations')
-        if 'neutral' in row and row['all'] != row['neutral']:
-            raise ValueError('Neutral control changed the GPS forecast')
+        for control in ('neutral', 'burst-control'):
+            if control in row and row['all'] != row[control]:
+                raise ValueError('Neutral control changed the GPS forecast')
         # A receiver ablation can remove nearly all predictions. Keep the
         # remaining paired comparisons independent of that loss of coverage.
         for arm in arms:
@@ -284,12 +297,26 @@ def paired(lines, baseline='all'):
     return groups, counts
 
 
-def checked_requests(lines, costs):
+def checked_requests(lines, costs, activity=None):
     """Check each scheduler history before pooling independent starts."""
     starts, seen = defaultdict(list), set()
+    trials = defaultdict(dict)
     for line in lines:
         fields = line.split()
-        if fields[:1] == ['Start']:
+        if fields[:1] == ['Activity']:
+            _, arm, leg, *values = fields
+            searches, probes, offered, applied, local, invalid, skipped, duration = map(int, values)
+            used = applied + local + skipped
+            if (arm in trials[leg] or probes > searches or min(map(int, values)) < 0
+                    or (probes and arm not in ('one-burst', 'burst-control', 'probe-only'))
+                    or (arm == 'burst-control' and (used or invalid > offered))
+                    or (arm != 'burst-control' and used + invalid != offered)):
+                raise ValueError('Invalid activity counts')
+            trials[leg][arm] = searches, duration, offered
+            if activity is not None:
+                activity[arm].update(searches=searches, probes=probes, offered=offered, applied=applied,
+                                     local=local, invalid=invalid, skipped=skipped, duration_ms=duration)
+        elif fields[:1] == ['Start']:
             _, leg, arm, stamp = fields
             history = starts[leg, arm]
             if history and int(stamp) - history[-1] < 615000:
@@ -306,6 +333,11 @@ def checked_requests(lines, costs):
         yield line
     if starts:
         raise ValueError('Missing request counts')
+    for runs in trials.values():
+        if (set(runs) != {'in-search', 'one-burst', 'burst-control', 'continuous-imu', 'arrival-order', 'probe-only'}
+                or len({v[:2] for v in runs.values()}) != 1
+                or runs['in-search'] != runs['arrival-order']):
+            raise ValueError('Unpaired activity schedules')
 
 
 def report(args):
@@ -315,15 +347,18 @@ def report(args):
             with path.open(encoding='latin-1') as stream:
                 yield from stream
     groups, missing, costs = defaultdict(list), Counter(), defaultdict(Counter)
+    activity = defaultdict(Counter)
     runs = [[path] for path in args.outputs] if args.pool else [args.outputs]
     for run in runs:
-        part, counts = paired(checked_requests(lines(run), costs), args.baseline)
+        part, counts = paired(checked_requests(lines(run), costs, activity), args.baseline)
         missing.update(counts)
         for key, values in part.items():
             groups[key].extend(values)
     print('Missing', dict(missing))
     for arm, counts in sorted(costs.items()):
         print('Requests', arm, dict(counts))
+    for arm, counts in sorted(activity.items()):
+        print('Motion', arm, dict(counts))
     print('arm scope group n |', args.baseline, 'energy_m coverage% 50/80/90/95 | comparison')
     for (arm, scope, key), rows in sorted(groups.items()):
         print(arm, scope, key, len(rows), *(tuple(round(x, 2) for x in metrics(v)) for v in zip(*rows)))
@@ -400,6 +435,8 @@ if __name__ == '__main__':
     p.add_argument('phone', type=Path)
     p.add_argument('--window', nargs=2, action='append', required=True)
     p.add_argument('--sync-receipts', action='store_true')
+    p.add_argument('--activity', action='store_true', help='Add vibration and horizontal acceleration')
+    p.add_argument('--in-search', action='store_true', help='Batch only samples inside completed phone GPS searches')
     p.set_defaults(fn=motion)
     p = cmd.add_parser('vectors')
     p.add_argument('ride', nargs='+', type=Path)

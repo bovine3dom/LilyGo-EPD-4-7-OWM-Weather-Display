@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "card_passage.h"
-#include "../../../tools/ridebook/rail_turn.hpp"
+#include "../../../tools/ridebook/rail_activity.hpp"
 
 namespace badge::card {
 // Replay-only adapter. Use the same SD curves, branches, clock and position
@@ -27,6 +27,42 @@ public:
         return observe(path,s,model);
     }
     template<class Model> Result observe(CardPassage& path,const ridebook::TurnObservation& s,const Model& law){
+        return condition(path,s,false,[&](auto& b,unsigned k,ridebook::PositionFactor& factor,uint32_t){
+            ridebook::TurnStart start;
+            auto q=b.query(s.start);
+            if(!q.valid() || !start.take(*q.density,b.trip.selected))return false;
+            auto end=b.query(s.end);
+            return end.valid() && start.score(*end.density,s,law,Chord{path,k},factor);
+        });
+    }
+    Result activity(CardPassage& path,const ridebook::CarriageSample& s,const ridebook::ActivityNoise& model={}){
+        if(!s.valid() || !(model.power>0))return Invalid;
+        auto y=model.likelihood(s);
+        return condition(path,s.span,true,[&](auto& b,unsigned,ridebook::PositionFactor& factor,uint32_t start){
+            auto q=b.query(start);
+            auto first=b.fusion.velocities();
+            if(!q.valid() || !first)return false;
+            bool present[2]{};
+            for(unsigned i=0;i<q.density->n;++i)present[q.density->paths[i].alternate]=true;
+            // Each query reuses the clock's scratch buffer. Pair speeds
+            // on the SAME departure phase and motion rank at both times.
+            auto from=*first;
+            auto end=b.query(s.span.end);
+            auto to=b.fusion.velocities();
+            if(!end.valid() || !to)return false;
+            // A re-anchor inside the interval preserves its vibration
+            // evidence. Shorten its exposure and marginalise acceleration:
+            // a speed change across different grids is not measurable.
+            factor.weight=y.weight*float(s.span.end-start)/(s.span.end-s.span.start);
+            return factor.cells(*end.density,b.trip.selected,[&](float,float,unsigned phase,int cell){
+                auto final=to->moment(phase,cell);
+                if(start!=s.span.start || !present[phase])return y.ratio(final.mean);
+                return y.cell(from.moment(phase,cell),final);
+            }) && factor.score.valid();
+        });
+    }
+private:
+    template<class Score> Result condition(CardPassage& path,const ridebook::TurnObservation& s,bool partial,Score score){
         if(!s.valid())return Invalid;
         if(started && int32_t(s.start-last)<0)return Overlap;
         // A batched turn can predate radio reports already on the grid.
@@ -41,17 +77,15 @@ public:
             if(!anchor.fix.utc && !b.trip.fromCall())continue;
             // A re-grid can give the same cell index a different meaning.
             // Preserve the interval for diagnosis instead of joining grids.
-            if((anchor.fix.utc && int32_t(s.start-anchor.at)<0) ||
-               (!anchor.fix.utc && b.trip.hint.clock(s.start)<1000ll*b.trip.hint.observed)){
+            auto start=s.start;
+            if(partial && anchor.fix.utc && int32_t(start-anchor.at)<0 && int32_t(s.end-anchor.at)>0)start=anchor.at;
+            if((anchor.fix.utc && int32_t(start-anchor.at)<0) ||
+               (!anchor.fix.utc && b.trip.hint.clock(start)<1000ll*b.trip.hint.observed)){
                 if(result!=Applied)result=CrossedAnchor;
                 continue;
             }
-            ridebook::TurnStart start;
-            auto q=b.query(s.start);
-            if(!q.valid() || !start.take(*q.density,b.trip.selected))continue;
-            auto end=b.query(s.end);
             ridebook::PositionFactor factor(0);
-            if(!end.valid() || !start.score(*end.density,s,law,Chord{path,k},factor))continue;
+            if(!score(b,k,factor,start))continue;
             // An identity likelihood must preserve the observation clock
             // and trip revision. A common non-unit gain still scores routes.
             bool identity=true;

@@ -5,8 +5,8 @@
 namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
-           Track=512,Motion=1024,Mirror=2048,GraphCodes=4096,WideGPS=8192};
-struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;};
+           Track=512,Motion=1024,Mirror=2048,GraphCodes=4096,WideGPS=8192,Accel=16384};
+struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;float vibration=NAN,horizontal=NAN;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
@@ -192,7 +192,9 @@ struct Replay {
                 auto d=(*motion)[sent++];
                 if(!j.currentLeg(d.turn.start) || j.connection.active){++turns[5];continue;}
                 if(omit&Mirror)d.turn.rightDeg=-d.turn.rightDeg;
-                auto result=filter.observe(j.passage,d.turn);++turns[result];
+                auto result=omit&Accel?filter.activity(j.passage,{d.turn,d.vibration,d.horizontal}):
+                    filter.observe(j.passage,d.turn);
+                ++turns[result];
                 if(result==CardTurn::Applied)j.refreshWinner();
             }
             if(label!=refs.end() && label->row==i){
@@ -311,25 +313,33 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
     }
     if(campaign==Campaign::FieldReplay){
         std::vector<Delivery> motion;
-        if(auto file=std::getenv("LILY_FIELD_MOTION")){
+        auto activity=std::getenv("LILY_FIELD_ACTIVITY");
+        if(activity && std::getenv("LILY_FIELD_MOTION"))return 2;
+        if(auto file=activity?activity:std::getenv("LILY_FIELD_MOTION")){
             std::ifstream in(file);assert(in);
             Delivery d{};auto& m=d.turn;
             while(in>>d.row){
                 assert(in>>d.at>>m.start>>m.end>>m.rightDeg>>m.tiltDeg>>m.accelRms>>m.gapS);
                 if(m.accelRms<0)m.accelRms=NAN;
+                if(activity){
+                    assert(in>>d.vibration>>d.horizontal);
+                    if(d.vibration<0)d.vibration=NAN;
+                    if(d.horizontal<0)d.horizontal=NAN;
+                }
                 assert(m.valid() && d.row<rows.size() && int32_t(rows[d.row].ms-d.at)>=0 &&
                        int32_t(d.at-m.end)>=0 && (motion.empty() || (motion.back().row<=d.row &&
                        int32_t(d.at-motion.back().at)>=0)));
                 motion.push_back(d);
             }
             assert(in.eof() && !motion.empty());
-            present|=Motion|Mirror;
+            present|=activity?Accel:Motion|Mirror;
         }
         present|=Queue|Track;
         std::vector<std::string> arms{"all"};
         auto lookup=[](const std::string& token){
             for(auto t:cases)if(token==t.name)return t.omit;
             for(auto t:options)if(token==t.name)return t.omit;
+            if(token=="accelerometer")return unsigned(Accel);
             return 0u;
         };
         if(masks){
@@ -344,6 +354,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             auto add=[&](Test t){if(t.omit && (t.omit&present)==t.omit)arms.emplace_back(t.name);};
             for(auto t:cases)add(t);
             for(auto t:options)if(t.omit!=WideGPS)add(t);
+            if(activity)arms.emplace_back("accelerometer");
         }
         for(auto& arm:arms){
             unsigned bits=0;
@@ -357,7 +368,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             auto trial=assist_timing::production(arm.c_str());
             if(bits&Queue){trial.disruption={};trial.pace={};}
             Replay replay{bits};replay.discovery=&trial;
-            if(bits&Motion)replay.motion=&motion;
+            if(bits&(Motion|Accel))replay.motion=&motion;
             replay.run({trial.name,bits},rows,refs);
         }
         return 0;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../tools/ridebook/rail_turn.hpp"
+#include "../tools/ridebook/rail_activity.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -112,7 +112,27 @@ static void reverse(){
     start.clear();start.add(train,100,10,1,false);
     assert(!t.score(start,s,TurnModel{},circle,f));
 }
+static void activity(){
+    ActivityNoise noise;
+    CarriageSample sample{{100,3100,0,.1f,.1f,.04f},.012f,.02f};
+    assert(sample.valid());
+    auto quiet=noise.likelihood(sample);
+    assert(quiet.ratio(0)>1 && quiet.ratio(30)<1 && quiet.ratio(30)>0);
+    sample.vibration=.1f;
+    auto moving=noise.likelihood(sample);
+    assert(moving.ratio(0)<1 && moving.ratio(30)>1);
+    sample.horizontal=.31f;
+    auto ramp=noise.likelihood(sample);
+    assert(ramp.cell({1,0},{3,0})==ramp.cell({3,0},{1,0}));
+    assert(ramp.ratio(2,2)>ramp.ratio(2,0));
+    sample.span.tiltDeg=45;
+    auto hand=noise.likelihood(sample);
+    assert(hand.ratio(30)>1 && hand.ratio(30)<moving.ratio(30));
+    sample.vibration=NAN;
+    assert(sample.valid() && noise.likelihood(sample).ratio(0)==1);
+    sample.horizontal=NAN;assert(!sample.valid());
+}
 int main(){
-    geometry();confidence();phases();evolving();reverse();
+    geometry();confidence();phases();evolving();reverse();activity();
     puts("Rail turns: winding, reversal, gaps, handling, phases and recovery passed.");
 }

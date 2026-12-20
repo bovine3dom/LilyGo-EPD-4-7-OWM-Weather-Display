@@ -62,6 +62,32 @@ class Recorded(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'delivery'):
             list(motion_rows(records, turns[1:2]+turns[:1], Counter()))
 
+    def test_phone_elapsed_clock_preserves_search_at_a_clock_switch(self):
+        def event(kind, ms, utc, key=0, flags=0):
+            return SimpleNamespace(kind=kind, ms=ms, utc=utc, receiver_tod_ms=key, flags=flags,
+                                   age_ms=0, boot=1, measured_chain_or_unused_m=0)
+        rows = [event(19, 1000, 2, 1), event(24, 2000, 3), event(19, 3000, 7, 2),
+                event(24, 5000, 9), event(19, 6000, 17, 3, 3), event(19, 6100, 19, 4, 128),
+                event(19, 6980, 11, 5), event(24, 8000, 12)]
+        turns = [(3100, 5100, 5600, 2.), (5100, 8100, 8700, 4.)]
+        counts = Counter()
+        out = list(motion_rows(rows, turns, counts, True, {2: -3000, 5: -3000}))
+        self.assertEqual(counts, dict(clock_spans=1, delivered=2, after_clock=0))
+        self.assertEqual(out, [(3, 4600, 2100, 4100, 2.), (7, 7680, 4100, 7080, 4.)])
+        self.assertEqual(list(motion_rows(rows, turns, Counter(), True)), [])
+
+    def test_activity_schedule_and_budget(self):
+        trials = ['in-search', 'one-burst', 'continuous-imu', 'arrival-order', 'probe-only']
+        rows = [f'Activity {name} 2 3 {int(name == "one-burst")} 4 2 1 0 1 1750000' for name in trials]
+        rows.append('Activity burst-control 2 3 1 4 0 0 0 0 1750000')
+        counts = defaultdict(Counter)
+        self.assertEqual(list(checked_requests(rows, {}, counts)), rows)
+        self.assertEqual(counts['one-burst']['probes'], 1)
+        for bad in (rows[:-1], rows+rows, rows[:-1]+[rows[-1].replace('3 1', '3 4')],
+                    [rows[0].replace('4 2', '5 3')]+rows[1:]):
+            with self.assertRaisesRegex(ValueError, 'activity'):
+                list(checked_requests(bad, {}))
+
     def test_search_clock(self):
         rows = ['Start 0 1 1000', 'Start 0 1 616000', 'Cost 0 1 2 0 1 1']
         costs = defaultdict(Counter)

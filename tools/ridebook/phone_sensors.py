@@ -32,9 +32,15 @@ def motion_summary(samples, received):
                     ready = max(received[kind, t], received['gravity', a], received['gravity', b])
                     yield t, vector, g, ready, (b-a)/1e9
 
-    acc = [(t, dist(a, g)**2, ready) for t, a, g, ready, _ in aligned('accel')]
+    acc = []
+    for t, a, g, ready, gap in aligned('accel'):
+        # Resolve the component in the horizontal plane. Retain the vector
+        # until after averaging, so vibration contributes little to thrust.
+        scale = sum(x*y for x, y in zip(a, g))/sum(y*y for y in g)
+        horizontal = tuple(x-scale*y for x, y in zip(a, g))
+        acc.append((t, dist(a, g)**2, ready, a, horizontal, gap))
     if acc:
-        out['acceleration_rms_mps2'] = round(sqrt(fmean(v for _, v, _ in acc)), 4)
+        out['acceleration_rms_mps2'] = round(sqrt(fmean(v[1] for v in acc)), 4)
     # Reporting windows only. A hand movement at the start of a search
     # should remain distinguishable from a steady middle or an opposite turn.
     width = WINDOW_NS
@@ -73,18 +79,29 @@ def motion_summary(samples, received):
         prev = t, up, tilt, ready, gap
     if max_dt:
         energy = defaultdict(list)
-        for t, value, ready in acc:
+        for sample in acc:
+            t, _, ready = sample[:3]
             if first <= t <= prev[0]:
                 i = min(len(windows)-1, (t-first)//width)
-                energy[i].append(value)
+                energy[i].append(sample)
                 windows[i]['ready_ns'] = max(windows[i]['ready_ns'], ready)
         for i, part in enumerate(windows):
             part['offset_s'] = (part['start_ns']-first)/1e9
             part['span_s'] = round((part['end_ns']-part['start_ns'])/1e9, 4)
             for name in ('right_deg', 'transverse_deg', 'gyro_max_gap_s', 'gravity_max_gap_s'):
                 part[name] = round(part[name], 4)
-            if energy[i]:
-                part['acceleration_rms_mps2'] = round(sqrt(fmean(energy[i])), 4)
+            rows = energy[i]
+            if rows:
+                part['acceleration_rms_mps2'] = round(sqrt(fmean(v[1] for v in rows)), 4)
+                part['horizontal_mps2'] = round(hypot(*(fmean(axis) for axis in zip(*(v[4] for v in rows)))), 5)
+                gaps = [rows[0][0]-part['start_ns'], part['end_ns']-rows[-1][0]]
+                gaps.extend(b[0]-a[0] for a, b in zip(rows, rows[1:]))
+                part['accel_max_gap_s'] = round(max(max(gaps)/1e9, max(v[5] for v in rows)), 5)
+                if len(rows) > 1:
+                    # High-pass energy at the recording rate. No differences
+                    # across segment boundaries or separate Assist windows.
+                    square = fmean(dist(a[3], b[3])**2 for a, b in zip(rows, rows[1:]))
+                    part['vibration_mps2'] = round(sqrt(.5*square), 5)
         out['segments'] = windows
         # Android uses right-handed angular velocity. A positive compass turn is clockwise.
         out.update(start_ns=first, end_ns=prev[0],

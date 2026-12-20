@@ -46,6 +46,8 @@ class MotionInputs:
     def __init__(self):
         self.log = SensorLog([])
         self.origin = None
+        self.searches = []
+        self.replies = {}
 
     def observe(self, r):
         if (r['type'] == 'fix' and not r.get('mock') and self.origin is None
@@ -53,19 +55,48 @@ class MotionInputs:
             self.origin = r['utcMs']*1_000_000 - r['elapsedNs']
         if r['type'] in ('motionStart', 'motion', 'motionEnd'):
             self.log.observe(r)
+        if r['type'] == 'assistReply' and r.get('bootNs', 0) > 0:
+            if r.get('kind') == 2 and 0 < r.get('startNs', 0) < r.get('endNs', 0):
+                self.searches.append((r['startNs'], r['endNs'], max(r['bootNs'], r['endNs'])))
+            if 'id' in r and r.get('utcMs', 0) > 0:
+                stamp = r['utcMs']*1_000_000 - r['bootNs']
+                if self.replies.setdefault(r['id'], stamp) != stamp:
+                    self.replies[r['id']] = None  # Ambiguous request ID.
 
-    def turns(self, windows):
+    def receipt_offsets(self):
+        # Replies use GPS time for a fix and Android wall time otherwise.
+        # Put both on the same elapsed-time axis as the sensor callbacks.
+        epochs = {k: v for k, v in self.replies.items() if v is not None}
+        if self.origin is None and epochs:
+            self.origin = next(iter(epochs.values()))
+        return {k: round((self.origin-v)/1_000_000) for k, v in epochs.items()}
+
+    def turns(self, windows, dynamics=False, searches_only=False):
         self.log.finish(False)
         if self.origin is None:
             raise ValueError('Missing phone clock anchor')
+        searches = iter(sorted(self.searches))
+        current = next(searches, None)
         for burst in self.log.motion:
             for s in burst.get('segments', ()):
                 a, b = ((self.origin+s[k])//1_000_000 for k in ('start_ns', 'end_ns'))
-                ready = (self.origin+s['ready_ns']+999999)//1_000_000
+                receipt = s['ready_ns']
+                if searches_only:
+                    while current and current[1] <= s['start_ns']:
+                        current = next(searches, None)
+                    if not current or s['start_ns'] < current[0] or receipt > current[1]:
+                        continue
+                    receipt = current[2]
+                ready = (self.origin+receipt+999999)//1_000_000
                 if b <= a or not any(lo <= a and ready < hi for lo, hi, *_ in windows):
                     continue
-                yield (a, b, ready, s['right_deg'], s['transverse_deg'], s.get('acceleration_rms_mps2', -1),
-                       max(s['gyro_max_gap_s'], s['gravity_max_gap_s']))
+                gap = max(s['gyro_max_gap_s'], s['gravity_max_gap_s'])
+                if dynamics:
+                    yield (a, b, ready, s['right_deg'], s['transverse_deg'], s.get('acceleration_rms_mps2', -1),
+                           max(gap, s.get('accel_max_gap_s', 0)), s.get('vibration_mps2', -1),
+                           s.get('horizontal_mps2', -1))
+                else:
+                    yield (a, b, ready, s['right_deg'], s['transverse_deg'], s.get('acceleration_rms_mps2', -1), gap)
 
 
 def extract(args):

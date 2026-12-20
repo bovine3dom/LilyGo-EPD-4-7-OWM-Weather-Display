@@ -23,14 +23,31 @@ struct Turn {
     Time start,end,ready;
     ridebook::TurnObservation measurement;
 };
+struct Activity {
+    Time start,end,ready;
+    ridebook::CarriageSample sample;
+};
 struct Data {
+    std::vector<Activity> motion;
     std::vector<Fix> phone,local;
     std::vector<Turn> turns;
     std::vector<Target> targets;
-    void read(){
+    void read(bool activity=false){
         char kind;
         while(std::cin>>kind){
-            if(kind=='M' || kind=='K'){
+            if(kind=='D'){
+                assert(activity);
+                Activity a{};auto& m=a.sample;auto& s=m.span;
+                assert(std::cin>>a.start>>a.end>>a.ready>>s.rightDeg>>s.tiltDeg>>s.accelRms>>s.gapS
+                       >>m.vibration>>m.horizontal);
+                assert(a.start<a.end && a.end<=a.ready && (motion.empty() || a.start>=motion.back().end));
+                s.start=uint32_t(a.start);s.end=uint32_t(a.end);
+                if(s.accelRms<0)s.accelRms=NAN;
+                if(m.vibration<0)m.vibration=NAN;
+                if(m.horizontal<0)m.horizontal=NAN;
+                if(!motion.empty())a.ready=std::max(a.ready,motion.back().ready);
+                motion.push_back(a);
+            }else if(kind=='M' || kind=='K'){
                 Turn t{};auto& m=t.measurement;
                 assert(std::cin>>t.start>>t.end>>t.ready>>m.rightDeg>>m.tiltDeg>>m.accelRms>>m.gapS);
                 if(kind=='K')assert(std::cin>>m.extraSigmaDeg);
@@ -659,8 +676,9 @@ static constexpr DiscoveryTrial searches[]={
 // Start with an empty badge. Only the time window reaches the trial:
 // even a service name or an adjusted start from Leg::identify leaks the answer.
 #include "service_trace.h"
+#include "motion_trial.h"
 static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmup,int offset,DiscoveryTrial test,
-                      bool diagnose=false,const ridebook::DarwinPrior* progress=nullptr){
+                      bool diagnose=false,const ridebook::DarwinPrior* progress=nullptr,unsigned activity=0){
     binding::cardRide.reset();binding::cardNet.reset();binding::hasFix=false;
     binding::awayFromGraph=binding::awayFromTable=false;binding::receiverCentre={};
     assert(binding::allocateJourney());auto& j=*binding::cardRide;j.bind(atlas.timetableId());
@@ -669,11 +687,15 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
     RouteAudit audit;
     if(test.serviceDiagnostics){audit.buffer=rows;j.passage.audit=&audit;}
     Time last=0,start=begin+1000*offset;
+    MotionTrial motion(activity,d,begin,start,until);
     for(auto& r:d.targets)if(!r.badge && r.utc>=begin && r.utc<until){
         while(start+15000<=r.utc){
-            if(auto f=d.search(start,warmup)){
+            auto f=d.search(start,warmup);
+            if(activity){test.configureFan();motion.advance(start+15000,f?f->utc:0);}
+            if(f){
                 auto before=atlas.readBytes;
                 deliver(*f,start+15000);last=f->utc;
+                if(activity){test.configureFan();motion.advance(start+15000);}
                 if(test.serviceDiagnostics){
                     auto& p=j.passage;
                     assert(!audit.lost);
@@ -706,6 +728,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         }
         assert(!j.manual && !j.connection.active);
         test.configureFan();
+        if(activity)motion.advance(r.utc);
         MapEstimate e;ridebook::PositionDensity law;
         snapshot(e,law,uint32_t(r.utc));
         if(diagnose)components(leg,audit.queries,e,r);
@@ -713,6 +736,7 @@ static void automatic(unsigned leg,Time begin,Time until,const Data& d,int warmu
         printf("Recorded %s %u %lld %lld",test.name,leg,(long long)r.utc,last?(long long)(r.utc-last):-1LL);
         score(e,r,-1);
     }
+    if(activity)motion.report(leg,test.name);
     j.passage.audit=nullptr;
 }
 // No labels reach an automatic run. Only the rider arm receives a train
@@ -782,7 +806,7 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     return true;
 }
-enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps, Reference, Regimes };
+enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps, Reference, Regimes, Activity };
 static constexpr DiscoveryTrial production(const char* name,bool tracks=BranchNoise::jointTrial().conditionalTracks){
     auto test=shared[3];test.name=name;test.tracks=tracks;
     return test;
@@ -810,6 +834,10 @@ static int run(Campaign campaign=Campaign::Standard){
     atlas.beginFrame();assert(atlas.open(dem));end();
     binding::sdOnly=binding::replay.running=true;binding::view=View::Rail;
     int warmup,first;unsigned count;
+    bool activity=campaign==Campaign::Activity;
+    if(activity){
+        if(std::cin.get()!='D' || std::cin.get()!=' ')return 2;
+    }
     bool orderTest=std::cin.peek()=='B';
     if(orderTest)std::cin.get();
     char experiment=char(std::cin.peek());
@@ -817,7 +845,9 @@ static int run(Campaign campaign=Campaign::Standard){
     assert(std::cin>>warmup>>first>>count && warmup>=0 && warmup<15000 && first>=-1 && count);
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
-    Data d;d.read();unsigned total=0;
+    Data d;d.read(activity);unsigned total=0;
+    if(activity && (experiment!='A' || orderTest || d.motion.empty() || !d.turns.empty() || first<0 || first>=600))
+        return 2;
     bool schedule=campaign==Campaign::Plan || campaign==Campaign::Field;
     if((campaign==Campaign::Bank || campaign==Campaign::Gaps || campaign==Campaign::Reference || campaign==Campaign::Regimes) && (experiment!='A' || orderTest || !d.turns.empty() || first<0 || first>=600))
         return 2;
@@ -841,7 +871,12 @@ static int run(Campaign campaign=Campaign::Standard){
         }
         if(experiment=='A'){
             assert(first>=0 && first<600);
-            if(campaign==Campaign::Gaps){
+            if(activity){
+                for(unsigned mode=0;mode<std::size(MotionTrial::arms);++mode){
+                    auto t=production(MotionTrial::arms[mode]);t.serviceDiagnostics=false;
+                    automatic(i,l.begin,l.until,d,warmup,first,t,false,nullptr,mode);
+                }
+            }else if(campaign==Campaign::Gaps){
                 for(auto& gap:gaps)
                     automatic(i,l.begin,l.until,d,warmup,first,gap.trial,false,gap.prior);
             }else if(campaign==Campaign::Regimes){
