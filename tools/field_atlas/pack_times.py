@@ -116,23 +116,30 @@ def pack(src, dest, entry, shuffle=True):
     return dict(pages=pages, index=len(index), bytes=length, **stats)
 
 
+def layers(entries, motion=False, stations=False):
+    for key, entry in entries.items():
+        station = key == 'europe-stations' or key.endswith('-times')
+        if (station and not motion) or (key.endswith('-motion') and not stations):
+            yield key, entry
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', type=Path)
     parser.add_argument('output', type=Path, help='Local directory for the optional FIELDATLAS/fast tree')
     parser.add_argument('--plain', action='store_true', help='Compare LZ4 alone with the byte-plane filter')
-    parser.add_argument('--motion', action='store_true', help='Pack only the moving-train indexes instead of the station tables')
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument('--motion', action='store_true', help='Pack only the moving-train indexes')
+    subset.add_argument('--stations', action='store_true', help='Pack only the station tables')
     args = parser.parse_args()
     root = args.stage / 'FIELDATLAS'
     available = editions(root, check=False)
     if not available:
         parser.error('Select a complete staging directory')
-    for key, entry in available[0][2]['layers'].items():
-        station = key == 'europe-stations' or key.endswith('-times')
-        if (key.endswith('-motion') if args.motion else station):
-            h = entry['sha256']
-            path = args.output / 'FIELDATLAS' / 'fast' / (h + '.lz4')
-            print(key, pack(object_at(root, h), path, entry, not args.plain), flush=True)
+    for key, entry in layers(available[0][2]['layers'], args.motion, args.stations):
+        h = entry['sha256']
+        path = args.output / 'FIELDATLAS' / 'fast' / (h + '.lz4')
+        print(key, pack(object_at(root, h), path, entry, not args.plain), flush=True)
 
 
 if __name__ == '__main__':

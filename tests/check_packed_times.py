@@ -12,9 +12,31 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/field_atlas'))
 from pack_times import pack, PAGE, WIDTHS, MOTION_WIDTHS
+from card import install, editions
+
+
+def selection(tmp):
+    # The normal card preparation must include discovery as well as station lookups.
+    stage = tmp/'stage'
+    stage.mkdir()
+    tables = {'europe-stations', 'great-britain-times'}
+    spatial = {'europe-motion', 'great-britain-motion'}
+    files = {}
+    for key in tables | spatial | {'europe-geometry', 'ride-index'}:
+        files[key] = tmp/key
+        files[key].write_bytes(key.encode().ljust(PAGE, b'\0'))
+    install(stage, files)
+    entries = editions(stage/'FIELDATLAS')[0][2]['layers']
+    for flag, keys in [([], tables | spatial), (['--motion'], spatial), (['--stations'], tables)]:
+        out = tmp/(flag[0] if flag else 'both')
+        subprocess.run([sys.executable, ROOT/'tools/field_atlas/pack_times.py', stage, out, *flag],
+                       check=True, stdout=subprocess.DEVNULL)
+        actual = {f.stem for f in (out/'FIELDATLAS/fast').glob('*.lz4')}
+        assert actual == {entries[key]['sha256'] for key in keys}
 
 
 def test(tmp):
+    selection(tmp)
     source, dest = tmp/'source', tmp/'pack'
     rng = random.Random(12)
     with source.open('wb') as out:

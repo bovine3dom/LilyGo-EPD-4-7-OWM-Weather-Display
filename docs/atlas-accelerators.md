@@ -12,7 +12,6 @@ each command through `sogotf`. Set the thread count to one for each Python comma
 
 ```sh
 python tools/field_atlas/pack_times.py "$STAGE" "$OUT"
-python tools/field_atlas/pack_times.py "$STAGE" "$OUT" --motion
 python tools/field_atlas/paint_tiles.py "$STAGE" "$OUT" --bounds 7.5 46.5 10 48
 python tests/check_packed_times.py
 python tests/check_h3_chunks.py
@@ -28,7 +27,9 @@ Use `pack_times.py --plain` to compare LZ4 alone with the byte filter.
 
 The packer checks the SHA-256 of each input file. It writes one optional
 `FIELDATLAS/fast/<sha256>.lz4` file per timetable object.
-Use the second command to add the spatial indexes for moving trains.
+The default build includes station tables and spatial indexes for moving trains.
+For an existing card with station files, use `pack_times.py "$STAGE" "$OUT" --motion`.
+Use `--stations` for the station tables alone.
 The reader keeps separate files open for spatial and timetable pages.
 Each index can fall back to its original file independently.
 
@@ -37,7 +38,7 @@ Their directories use up to 86,016 bytes of PSRAM in total.
 In the Waterloo host trace, the first moving search read 1,958,400 bytes
 with both sets of files. It read 2,933,248 bytes with timetable files only.
 Both searches kept 256 candidates and built five clocks.
-These counts measure file reads. Measure elapsed time on the badge.
+These counts measure file reads. See the [badge timings](#moving-search-on-20-december-2026).
 
 * Each group of 32 pages has a four-byte starting sector and 32 three-bit sizes.
   The reader checks the directory and keeps it in PSRAM.
@@ -50,6 +51,29 @@ These counts measure file reads. Measure elapsed time on the badge.
 * The existing cache holds decoded pages. The timetable reader checks the
   edition, page identity, and original CRC as usual. A failed sidecar read
   selects the original page and disables that accelerator until cache reset.
+
+### Moving search on 20 December 2026
+
+The H752-01 ran two pairs of cold and warm Waterloo searches per configuration.
+Both configurations used compressed station tables. The probe cleared the software
+cache before each cold pass. Each warm pass repeated the same request.
+
+| Motion source | Cold time | Cold bytes | Warm time | Warm bytes |
+|---|---:|---:|---:|---:|
+| Original | 2,978 ms | 2,933,248 | 645–646 ms | 94,208 |
+| LZ4 sample | 2,666–2,757 ms | 2,003,456 | 560–583 ms | 46,592 |
+
+Each pass found 256 candidates, selected five services and projected seven paths.
+All 16 frames per pass gave the same combined checksum for the marker, speed and
+path distributions on one core and two cores. All eight passes saved 153 audit rows each.
+
+To repeat the test, build with `LILY_SD_FAST=1`, `-DH752_WIDE_TRIAL`,
+`-DH752_DUAL_CLOCKS` and `-DH752_PACK_TRIAL`. Connect USB power.
+Use a card with at least 32 MiB free and a battery charge of 20% or more.
+Send `!pack` and wait for `WIDEBENCH pack ok=1` and `cleanup=1`.
+The probe writes the requested pages to a temporary directory, reads them through
+the standard decoder and removes the sample. This search used 460 pages.
+The full files can have different seek times. The host packer also uses LZ4 HC.
 
 ## Map chunks
 
