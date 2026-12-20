@@ -20,10 +20,15 @@ The rider can stay in automatic mode. The search interval and the phone recordin
    The phone solution shares error with its ranges. Use the same-epoch guard and proximity weight for both rail models.
 
 The [bank](../firmware/atlas_pro/src/card_ranges.h) holds 64 groups or 384 channels, whichever fills first.
-An insert in the past, a new anchor or a change to the graph can require fresh likelihoods.
+During a gap, retain the path and motion rank likelihoods. When a receiver fix passes the group time,
+integrate the earlier observation at five normal quadrature points per directed edge.
+Keep the edge odds, mean distance, mean speed and joint covariance. The next fix carries these moments through the track graph.
+This approximation replaces the detailed shape within an edge. A separate receiver checkpoint supports corrections.
+A late insertion, a revised shared solution or a change of geometry can require fresh likelihoods.
 The previous projection is cleared before a rebuild. A display query reads the existing likelihoods.
 A group that leaves the buffer can still affect the current projection until the next rebuild.
-Use the journal for a longer record. The local update redistributes the retained mass.
+Use the journal for a longer record. The timetable retains access to the original groups in the bank.
+The local update redistributes the retained mass.
 The graph search and its [known omitted mass](estimator-limits.md) still limit the result.
 
 ## Blinded experiment
@@ -101,11 +106,14 @@ The firmware processes one group per work step. Repeated computation still costs
 The controlled burst tests measure the potential value of those observations. The indoor recording tests delivery.
 
 The [20 December stationary test](field-twin.md#stationary-test-20-december-2026) supplied 52 distinct groups.
-The host completed 638,163 graph evaluations during replay of the full boot. The host finishes pending work between inputs.
-The badge processes one group per work step. Measure completed passes and the age of the latest processed group on the badge.
-Check for repeated restarts at the oldest measurement when new GPS fixes arrive every second.
+The original host replay completed 638,163 graph evaluations during the full boot.
+The extended check also queries the map before each phone fix and during the 584 s gap.
+With those same queries the original host made 638,204 evaluations.
+The checkpoint version made 1,060 and used all 52 groups. The host finishes pending work between inputs.
+The badge processes one group per work step. Use `!win0` to check 64 consecutive fixes after the final synthetic burst.
+Check `first=4`, `repeated=0`, `pending=0` and `closed=1`.
 
-Use the 311 paired stationary references for the following comparison. All forecasts had a result.
+The following comparison uses the original model and 311 paired stationary references. All forecasts had a result.
 With and without the local rail updates, the mean energy score and coverage agreed to two decimal places in each age group.
 Removing all range updates kept coverage unchanged. The mean score stayed at 47.09 map metres for the 295 complete forecasts.
 For the 16 partial forecasts it increased from 45.85 to 46.01 map metres.

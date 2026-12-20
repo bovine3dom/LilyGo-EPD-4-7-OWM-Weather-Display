@@ -48,6 +48,22 @@ void graph(){
             n,updates,updates?total/updates:0,worst,frames,frames?us/frames:0,
             unsigned(uxTaskGetStackHighWaterMark(nullptr)),ESP.getFreePsram());
     }
+    // A one-hertz stream used to restart every group at each anchor.
+    // Check both the initial compression and the steady-state work.
+    unsigned before=bank->graphPasses,folded=0,elapsed=0,advance=0;
+    for(unsigned i=0;i<64;++i){
+        auto at=micros();
+        net->observe({125.f+i,eur::RailChart::point(-17300,5146000),{},15,true,0});
+        advance+=micros()-at;
+        at=micros();
+        for(unsigned j=0;j<4 && bank->graph(*net);++j){}
+        elapsed+=micros()-at;
+        if(!i)folded=bank->graphPasses-before;
+        delay(1);
+    }
+    Serial.printf("WIDEBENCH forward first=%u repeated=%u pending=%u closed=%u vote_us=%u fix_us=%u stack=%u\n",
+                  folded,bank->graphPasses-before-folded,unsigned(bank->graphPending(*net)),unsigned(net->closed.used!=0),
+                  elapsed,advance/64,unsigned(uxTaskGetStackHighWaterMark(nullptr)));
 }
 void run(unsigned limit){
     using Journey=eur::CardJourney;

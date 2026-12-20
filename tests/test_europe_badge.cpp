@@ -671,6 +671,26 @@ static void replayRide(const std::string& assets){
     // The vehicle changes its public number at the join. Keep one dated identity.
     assert(strstr(j.choice.label,"11448") && !strcmp(j.stops.names[5],"Sargans"));
     assert(!strcmp(j.stops.names[0],"Murg") && j.stops.visits[0].observed_ms()>=20000);
+    // Repeated badge fixes at a stand locate X+B. An independent
+    // phone fix can resolve the receiver bias without moving the clock.
+    {
+        Connection a;
+        RideReading r{};r.sigma=6;r.kmh=0;r.tick=1000;r.raw={20,0};
+        for(int i=0;i<300;++i){r.tick+=1000;a.observe(r);}
+        assert(a.stationary(r.tick)>.7f && a.cross<0 && a.variance>25);
+        assert(a.variance+a.biasVariance+2*a.cross<a.variance);
+        auto before=a.variance;
+        auto at=r.tick;r.tick-=1000;r.raw.x=0;r.fromPhone=true;
+        a.observe(r);
+        assert(a.epoch==at && a.centre.x<10 && a.bias.x>5 && a.variance<before);
+        r.tick=at;r.raw.x=20;r.fromPhone=false;r.kmh=54;r.course={1,0};
+        for(int i=0;i<12;++i){
+            r.tick+=1000;r.raw.x+=15;a.observe(r);
+            assert(a.variance*a.biasVariance+.001f>=a.cross*a.cross);
+        }
+        assert(a.stationary(r.tick)<.01f && a.velocity.x>14);
+        assert(a.growth(600)>a.growth(60));
+    }
     // A transfer can start beside a platform and continue on a ferry.
     // Real receiver records survive; the rail graph and dwell list stay still.
     uint32_t t=first+1300000;j.changeMode(t);assert(j.connection.active && !j.passage.ready() && !j.page.n);
@@ -1232,6 +1252,26 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     assert(j.ranges.graphPending(rails) && j.ranges.graph(rails));
                     rails.departureNoise(ridebook::departureTrial());
                     assert(!j.ranges.graphPending(rails) && j.ranges.graphEpochs==2);
+                    // The next anchor closes the live group once. Every
+                    // later receiver update transports its posterior.
+                    rails.observe({tick*.001f+1,pos,{},15,true,0});
+                    assert(j.ranges.graph(rails) && rails.closed.used==part.utcMs);
+                    unsigned passes=j.ranges.graphPasses;
+                    for(int t=2;t<=100;++t){
+                        rails.observe({tick*.001f+t,pos,{},15,true,0});
+                        assert(!j.ranges.graphPending(rails));
+                    }
+                    assert(j.ranges.graphPasses==passes && j.ranges.graphEpochs==2);
+                    // An out-of-order anchor invalidates the compressed
+                    // prefix. A shared solution removes its vote.
+                    rails.observe({tick*.001f+80.5f,pos,{},10,true,0},true);
+                    assert(j.ranges.graphPending(rails) && j.ranges.graph(rails));
+                    assert(!j.ranges.graphPending(rails) && rails.closed.used==part.utcMs);
+                    j.ranges.solution(part.utcMs);
+                    assert(!j.ranges.graphPending(rails) && !rails.closed.used);
+                    // Keep the original raw group for the timed-route test.
+                    j.ranges.clear();
+                    assert(j.ranges.keep(part.utcMs,tick,UINT32_MAX,pair,2));
                 }
                 auto sample=j.providers.add(net);assert(sample && sample->power>0 && sample->power<1);
                 assert(!j.providers.add(net));

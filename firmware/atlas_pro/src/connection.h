@@ -3,6 +3,7 @@
 #include "rail_display.h"
 #include "connection_cloud.h"
 #include "ride_fix.h"
+#include "../../../tools/ridebook/rail_evidence.hpp"
 
 namespace badge::card {
 // Conditional on travel away from the mapped railway. Keep this law
@@ -11,7 +12,29 @@ struct Connection {
     struct Noise {
         float motionMps=.4f,velocitySeconds=40,sharedMetres=6,providerTail=4;
         float turning=.32f,wander=1.6f,unknownMps=2;
+        float badgeBiasM=35,biasS=180,movingS=10,settleS=60;
+        float velocityS=10,changeMps=3,precisionM=15;
+        ridebook::StandNoise stand{.08f,240,6,6,.6f,15,2};
     } noise;
+    // Joint moments for physical location X and a persistent badge error B.
+    // Badge GPS sees X+B. Phone, network and code observations see X.
+    // Keep the negative covariance: repeated readings locate X+B much
+    // more precisely than X, even when the reported accuracy is small.
+    ridebook::StandFilter still;
+    field::V bias{},courseMean{};
+    float biasVariance=0,cross=0,precision=0;
+    uint32_t courseAt=0;
+    float stationary(uint32_t now)const{
+        if(!still.last)return 0;
+        float gap=float(int32_t(now/1000+1-still.last));
+        float settled=noise.settleS>0?still.seconds/(still.seconds+noise.settleS):1.f;
+        return still.probability*settled*expf(-std::max(0.f,gap)/noise.stand.persistence);
+    }
+    void boundMoments(){
+        variance=std::max(0.f,variance);biasVariance=std::max(0.f,biasVariance);
+        float limit=sqrtf(variance*biasVariance);
+        cross=std::clamp(cross,-limit,limit);
+    }
     // Only receiver records can seed the measured graph on resumption.
     RideReading latest{};
     bool active=false,located=false,haveReading=false,speedKnown=false;
@@ -30,7 +53,10 @@ struct Connection {
     float growth(float seconds)const{
         float speed=speedKnown?noise.motionMps+noise.turning*field::norm(velocity)*
             (1-expf(-seconds/noise.velocitySeconds)):noise.unknownMps;
-        return hypotf(noise.wander*sqrtf(seconds),speed*seconds);
+        // Marginalise a stand which can end during the gap. A long
+        // silence restores the full travel uncertainty.
+        float same=stationary(epoch)*expf(-seconds/noise.stand.persistence);
+        return hypotf(noise.wander*sqrtf(seconds),speed*seconds*sqrtf(std::max(0.f,1-same)));
     }
     field::V expected(float dt)const{
         return centre+velocity*(noise.velocitySeconds*(1-expf(-dt/noise.velocitySeconds)));
@@ -43,27 +69,65 @@ struct Connection {
         int32_t delta=located?int32_t(r.tick-epoch):0;
         float dt=fabsf(float(delta))*.001f;
         float drift=growth(dt),obs=r.sigma*r.sigma;
-        if(!located){centre=r.raw;variance=obs;}
-        else{
+        bool onboard=!provider && !r.fromPhone;
+        bool measured=!provider && r.kmh>=0 && std::isfinite(r.kmh);
+        if(delta>=0 && measured){
+            // A consistent walking velocity survives this average. An
+            // abrupt change or a long gap favours the new Doppler sample.
+            auto v=r.course*(r.kmh/3.6f);
+            auto change=courseMean-v;
+            float memory=courseAt && noise.velocityS>0?
+                expf(-float(uint32_t(r.tick-courseAt))*.001f/noise.velocityS):0;
+            float u=noise.changeMps*noise.changeMps;
+            courseMean=v+change*(u>0?memory*u/(u+field::dot(change,change)):0);
+            courseAt=r.tick;
+            float speed=field::dot(r.course,r.course)>0?field::norm(courseMean):r.kmh/3.6f;
+            still.observe(r.tick/1000+1,speed,r.raw.x,r.raw.y,r.sigma,noise.stand);
+        }
+        if(onboard && delta>=0)precision=r.sigma;
+        float rest=stationary(delta>=0?r.tick:epoch);
+        float memory=noise.movingS+(noise.biasS-noise.movingS)*rest;
+        float retain=expf(-dt/memory);
+        // Poor reception increases the part of the badge error that
+        // persists across fixes. A provider radius belongs to that
+        // provider alone and cannot change this scale.
+        float sky=noise.precisionM>0?precision/hypotf(precision,noise.precisionM):1;
+        float scale=noise.badgeBiasM*noise.badgeBiasM*rest*sky*sky;
+        if(!located){
+            biasVariance=scale;cross=onboard?-scale:0;
+            centre=r.raw;variance=obs-cross;
+        }else{
             auto prior=delta>0?expected(dt):centre;
-            if(delta>=0)variance+=drift*drift;
-            else obs+=drift*drift;
-            auto error=r.raw-prior;
-            float total=variance+obs+noise.sharedMetres*noise.sharedMetres;
-            float gain=variance/total;
+            float h=onboard?1.f:0.f;
+            if(delta>=0){
+                variance+=drift*drift;
+                bias=bias*retain;cross*=retain;
+                biasVariance=retain*retain*biasVariance+(1-retain*retain)*scale;
+            }else{
+                // Regress the earlier receiver error on the current one.
+                // Keep both clocks at the latest observation.
+                h*=retain;obs+=drift*drift+(onboard?(1-retain*retain)*scale:0);
+            }
+            auto error=r.raw-prior-bias*h;
+            float dx=variance+h*cross,db=cross+h*biasVariance;
+            float total=std::max(0.f,dx+h*db)+obs+noise.sharedMetres*noise.sharedMetres;
+            float gain=dx/total;
             // A moved access point can give a confident but distant result.
             // Retain a mixture of the prior and the ordinary update, including
             // the extra variance when the two disagree.
             float square=field::dot(error,error);
             float trust=provider?1/(1+square/(noise.providerTail*total)):1;
             centre=prior+error*(trust*gain);
-            variance=variance*(1-trust*gain)+.5f*trust*(1-trust)*gain*gain*square;
+            bias=bias+error*(trust*db/total);
+            float reduce=trust*(1-.5f*(1-trust)*square/total)/total;
+            variance-=reduce*dx*dx;biasVariance-=reduce*db*db;cross-=reduce*dx*db;
+            boundMoments();
         }
         if(!located || delta>=0){
             if(provider)velocity=velocity*expf(-dt/noise.velocitySeconds);
             else{
-                speedKnown=std::isfinite(r.kmh) && r.kmh>=0;
-                velocity=speedKnown?r.course*(r.kmh/3.6f):field::V{};
+                speedKnown=measured;
+                velocity=measured?courseMean*(1-rest):field::V{};
             }
             epoch=r.tick;located=true;
         }
@@ -91,8 +155,12 @@ struct Connection {
         double wide=.5*(xx+yy+hypot(xx-yy,2*xy));
         if(signals==2)wide=std::max(wide,double(projected));
         float gain=delta<0?base/projected:1.f;
-        centre=centre+field::V{float(gain*x),float(gain*y)};
-        variance=std::max(0.f,float(variance+gain*gain*(wide-projected)));
+        auto shift=field::V{float(gain*x),float(gain*y)};
+        float slope=base>0?cross/base:0;
+        float change=float(gain*gain*(wide-projected));
+        centre=centre+shift;bias=bias+shift*slope;
+        variance+=change;cross+=change*slope;biasVariance+=change*slope*slope;
+        boundMoments();
         return true;
     }
     bool position(MapEstimate& e,ridebook::PositionDensity& d,uint32_t now,float area=1,float rail=0)const{

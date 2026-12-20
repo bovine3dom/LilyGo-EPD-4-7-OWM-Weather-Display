@@ -283,6 +283,18 @@ The badge requires LE Secure Connections with numeric comparison and one bond.
 The GATT characteristic requires authenticated encryption for reads and writes.
 The Android service filters scans by the saved address and the service UUID.
 It releases the connection and wake lock after each request. The badge stops its controller.
+
+The cache check and the automatic GPS search each allow 12 s for discovery.
+After connection, the cache check allows 16 s from controller startup or 6 s from the encrypted read, whichever ends later.
+The phone can wait 3 s for a network location. The cache profile keeps the GPS duration at zero.
+
+Use the [paired recording check](field-twin.md#check-a-recording) to inspect `badge.transport`.
+Each type 36 record describes a search or a cache check, including attempts that ended before a phone read.
+The result distinguishes startup failure, timeout, controller error, disconnection, cancellation and delivery.
+The three times give milliseconds from radio startup to advertising, connection and request read.
+A value of −1 means the stage was absent. Compare `matched_phone_request` with the attempts in the phone recording interval.
+The attempt counts cover all supplied badge files. The graph counters cover work through the last recorded window of each boot.
+The type 19 reply records give the separate receiver results.
 Use the paired badge near the phone for the first test. The clock comes from the device that sends the reply.
 
 - A normal map keeps the badge GPS running. After one minute without a fix, ask for a missing estimate,
