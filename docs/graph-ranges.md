@@ -87,10 +87,39 @@ from 48.5% to 58.4%. The score rose from 3115 to 3116 m. The badge comparisons s
 Use motion noise for the field test. Check each gap on the next journey before tuning the power.
 Keep the [receiver memory settings](receiver-memory.md) for now.
 
+## Partial code times: IC 641, 20 December replay
+
+The test used the 13 December 2026 recording from 15:04 to 19:07 UTC.
+It compared complete times against the same measurements plus partial times and their rates.
+The host advanced the observation cursor after each update, as the live range bank does.
+Two controls checked the isolation of the comparisons. With complete signals only, both bursts gave identical scores.
+With fewer than two complete signals in each epoch, the complete-time result matched the seed alone.
+
+Each cell gives mean energy score in metres and coverage at 50/80/90/95%, including receiver uncertainty.
+The rows include all paired forecasts with a resolved partial signal. The partial count describes incomplete track support
+in at least one comparison. All age groups had zero missing forecasts and zero failed updates.
+
+| Reference | Age since seed (s) | Pairs | Partial | Complete times | With partial times |
+|---|---:|---:|---:|---|---|
+| Badge | 150–179 | 25 | 24 | 754.72 · 16/32/36/40 | 645.90 · 16/40/52/60 |
+| Badge | 300–329 | 23 | 22 | 1370.37 · 21.7/34.8/43.5/47.8 | 1306.43 · 21.7/30.4/52.2/60.9 |
+| Badge | 600–629 | 13 | 13 | 4660.55 · 0/15.4/15.4/15.4 | 4480.16 · 0/7.7/15.4/15.4 |
+| Phone | 150–179 | 311 | 195 | 409.39 · 33.8/57.6/71.4/77.5 | 361.29 · 32.5/56.3/69.1/77.8 |
+| Phone | 300–329 | 295 | 201 | 1409.59 · 26.4/50.2/61.4/68.8 | 1353.99 · 24.4/48.8/63.4/70.2 |
+| Phone | 600–629 | 266 | 235 | 3715.16 · 21.4/48.9/58.3/64.3 | 3666.35 · 20.7/47.0/58.3/63.5 |
+
+The mean score decreased at each age. The 80% region still covered too few targets.
+For the 13 long-gap badge comparisons it covered one target with partial codes and two with complete times only.
+All 13 forecasts had incomplete track support. Check the missing track mass before increasing the code weight.
+The phone had a fix during every burst with a badge reference. The phone comparisons share receiver errors.
+These overlapping trials use the local track model. Reserve the next trip for independent tests of the full journey distribution.
+
 ## Check the ESP32-S3
 
-With the wide USB tests enabled, send `!win0` on USB power. The benchmark loads a private graph.
-It measures four synthetic groups of each size and 16 projections per case. The timing excludes graph loading and panel drawing.
+Build with `H752_SEARCH_BENCH` or `H752_PACK_TRIAL` for the USB benchmark. Send `!win0` on USB power.
+The benchmark loads a private graph. It measures four synthetic groups of each size and 16 projections per case.
+Check `phase=0` for complete times and `phase=1` for the wall-clock phase calculation.
+The timing excludes graph loading and panel drawing.
 Two runs on the same board gave these mean times in milliseconds:
 
 | Work | Initial build `5b03d51` | Field build `dd58cf1` |
