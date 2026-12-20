@@ -121,6 +121,21 @@ class Timing(unittest.TestCase):
         gps.observe(dict(type='fix', utcMs=10000, elapsedNs=9_000_000_000))
         self.assertEqual(gps.receipt_offsets(), {1: -3000})
 
+    def test_search_motion_waits_for_callback_and_reply(self):
+        sensors = MotionInputs()
+        sensors.observe(dict(type='assistReply', kind=2, id=1, bootNs=11_000_000_000, utcMs=11000,
+                             startNs=2_000_000_000, endNs=10_000_000_000))
+        sensors.receipt_offsets()
+        def segment(a, b, delay=0):
+            return dict(start_ns=a*10**9, end_ns=b*10**9, ready_ns=b*10**9+delay,
+                        right_deg=0, transverse_deg=1, gyro_max_gap_s=.04, gravity_max_gap_s=.06,
+                        accel_max_gap_s=.08, horizontal_mps2=.2, vibration_mps2=.1)
+        sensors.log.motion = [dict(segments=[segment(1, 4), segment(4, 7), segment(7, 10, 1)])]
+        def samples(until):
+            return list(sensors.turns([(0, until)], dynamics=True, searches_only=True))
+        self.assertEqual(samples(11000), [])
+        self.assertEqual(samples(11001), [(4000, 7000, 11000, 0, 1, -1, .08, .1, .2)])
+
     def test_turn_trial_matches_identical_fixes(self):
         rows = [f'Turn 0 0 {i} 0 12345 0 1 4 8000 0 42 0.6' for i in range(4)]
         output = StringIO()

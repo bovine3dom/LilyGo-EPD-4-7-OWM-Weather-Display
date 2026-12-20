@@ -174,7 +174,7 @@ struct Replay {
         if(vectorArm)for(bool phone:{false,true})velocity_trial::setCourse(j.passage,phone,vectorArm);
         history::Inputs decoder;FlashSkyline scan;CardSkyline sky;
         auto label=refs.begin();
-        CardTurn filter;unsigned sent=0,turns[6]={};
+        CardTurn filter;unsigned sent=0,turns[6]={},trackSamples=0;
         auto graph=[&](MapEstimate& e,ridebook::PositionDensity& law,uint32_t now){
             if(!(omit&Track) || j.connection.active){assist_timing::snapshot(e,law,now);return;}
             // Inspect the parallel, undated rail and walking law, while
@@ -192,10 +192,17 @@ struct Replay {
                 auto d=(*motion)[sent++];
                 if(!j.currentLeg(d.turn.start) || j.connection.active){++turns[5];continue;}
                 if(omit&Mirror)d.turn.rightDeg=-d.turn.rightDeg;
-                auto result=omit&Accel?filter.activity(j.passage,{d.turn,d.vibration,d.horizontal}):
-                    filter.observe(j.passage,d.turn);
-                ++turns[result];
-                if(result==CardTurn::Applied)j.refreshWinner();
+                if((omit&Accel) && !timedPath()){
+                    if(discovery)discovery->configureFan();
+                    auto result=assist_timing::MotionTrial::track({d.turn,d.vibration,d.horizontal});
+                    ++turns[result];
+                    if(result==CardTurn::Applied)++trackSamples;
+                }else{
+                    auto result=omit&Accel?filter.activity(j.passage,{d.turn,d.vibration,d.horizontal}):
+                        filter.observe(j.passage,d.turn);
+                    ++turns[result];
+                    if(result==CardTurn::Applied)j.refreshWinner();
+                }
             }
             if(label!=refs.end() && label->row==i){
                 assert(row.kind==FlightRow::Forecast);
@@ -229,8 +236,8 @@ struct Replay {
         if(journal)journal->log.drain(*journal);
         if(motion){
             assert(sent==motion->size());
-            fprintf(stderr,"%s: turns=%u applied=%u no_path=%u anchor=%u overlap=%u invalid=%u transfer=%u\n",
-                    test.name,sent,turns[0],turns[1],turns[2],turns[3],turns[4],turns[5]);
+            fprintf(stderr,"%s: turns=%u applied=%u no_path=%u anchor=%u overlap=%u invalid=%u transfer=%u graph_applied=%u\n",
+                    test.name,sent,turns[0],turns[1],turns[2],turns[3],turns[4],turns[5],trackSamples);
         }
         assert(label==refs.end());
         if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",

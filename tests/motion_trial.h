@@ -40,6 +40,19 @@ struct MotionTrial {
         }
         return w>0?4*std::max(0.f,q-m*m/w):0;
     }
+    static CardTurn::Result track(const ridebook::CarriageSample& s,const ridebook::ActivityNoise& model={}){
+        // The graph supplies speed along each road and motion rank.
+        // Without an acceleration profile, only vibration is informative.
+        if(!s.valid())return CardTurn::Invalid;
+        auto& net=binding::cardNet;
+        if(!net || !std::isfinite(s.vibration))return CardTurn::NoPath;
+        auto y=model.likelihood(s);
+        bool applied=net->condition(s.span.end,[&](auto,float,float,float v,const auto&,float lag){
+            float memory=lag>0?(model.correlationS>0?expf(-lag/model.correlationS):0):1;
+            return powf(y.ratio(v),y.weight*memory);
+        });
+        return applied?CardTurn::Applied:CardTurn::NoPath;
+    }
     void apply(const Activity& a){
         ++offered;
         if(!a.sample.valid()){++invalid;return;}
@@ -48,16 +61,8 @@ struct MotionTrial {
         if(binding::timedPath()){
             if(filter.activity(j.passage,a.sample,noise)==CardTurn::Applied){j.refreshWinner();++applied;}
             else ++skipped;
-        }else{
-            auto& net=binding::cardNet;
-            // No service clock: only speed is available along each local
-            // trajectory. Keep the same joint road and motion-rank weights.
-            auto y=noise.likelihood(a.sample);
-            if(net && net->condition(a.sample.span.end,[&](auto,float,float,float v,const auto&,float lag){
-                return powf(y.ratio(v),y.weight*expf(-lag/noise.correlationS));
-            }))++local;
-            else ++skipped;
-        }
+        }else if(track(a.sample,noise)==CardTurn::Applied)++local;
+        else ++skipped;
     }
     // Deliver the batch in measurement order. A fix in the middle
     // of the request can supply a new spatial anchor for the later samples.
