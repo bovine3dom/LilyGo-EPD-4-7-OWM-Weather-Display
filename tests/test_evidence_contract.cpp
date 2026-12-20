@@ -145,6 +145,12 @@ static void disruption(){
     moving=reading(20,1);
     state.condition(601000,moving.disrupted,moving.marginal,0);
     assert(state.posterior<state.base && state.predict(1201000)>state.posterior);
+    v.disruption=v.slowTail=.08f;v.dependence=.6f;v.interruption=0;
+    for(auto& row:v.cells)for(int k=0;k<MotionLaw::Cells;++k)
+        row[k]={MotionLaw::normal(k)<.08f?0.f:20.f,1.f};
+    ignored=reading(0,0);stop=reading(0,1);moving=reading(20,1);
+    assert(fabsf(ignored.disrupted/ignored.marginal-.08f)<1.e-6f);
+    assert(stop.disrupted>stop.marginal*.08f && moving.disrupted<moving.marginal*.08f);
 }
 static void tuning(){
     RunKey train{1,20261214};

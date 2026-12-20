@@ -273,6 +273,7 @@ public:
                 return vote(location,a,b,speed,c,std::max(0.f,-dt));
             });
     }
+    void episodeNoise(ridebook::EpisodeNoise model){fan.episodes=model;}
     void departureNoise(ridebook::DepartureNoise model){
         // The distances associated with the quantiles change when the
         // service clock takes over from the unidentified departure clock.

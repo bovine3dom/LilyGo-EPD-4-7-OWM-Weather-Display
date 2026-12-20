@@ -200,6 +200,13 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
                                     q.limits?q.limits->direction(dir):nullptr,dir*s);
         float dur=leg.duration;
 #if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
+        // A measured crawl already has a clearance law. The next
+        // possible incident starts on the remaining running clock.
+        if(!restricted && std::isfinite(progress.episode.onset)){
+            auto peak=std::max({leg.start,leg.knot,leg.goal,leg.finish});
+            incidentLoss=progress.episode.leg(dur,peak,incident);
+            restricted=incidentLoss>0;
+        }
         dur+=incidentLoss;
 #endif
         firstLeg=false;
@@ -217,6 +224,9 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             if(anchored){
                 if(measured)out.scheduleMps=reference.passage(span-distance+p.metres).mps;
                 out.blend=dt<leg.brakeAt;
+#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
+                if(clock.rate<1 && progress.episode.brake>0)out.blend=false;
+#endif
                 if(out.blend && measured){
                     float raw=std::max(0.f,1-dt/leg.first);
                     if(std::isfinite(a.mps))out.gpsWeight=raw;

@@ -40,7 +40,14 @@ template<class Graph> class RailFan {
     struct Motion {
         float centre,spread,low,high,speed;
         const float* extra=nullptr;
-        float at(int i)const{return centre+spread*MotionLaw::z(i)+(extra?extra[i]:0.f);}
+        float origin=0,baseSpread=0;
+        float at(int i)const{
+            // A stopped path can have many identical knots. Store these
+            // directly. Subtracting a large cruise prediction and adding
+            // it back can reverse adjacent knots by one float step.
+            if(baseSpread>0)return extra[i]+(centre-origin)+std::max(0.f,spread-baseSpread)*MotionLaw::z(i);
+            return centre+spread*MotionLaw::z(i)+(extra?extra[i]:0.f);
+        }
     };
     float advance[2*K][MotionLaw::Cells+1];
     field::Component anchors[2*K];
@@ -249,7 +256,15 @@ template<class Graph> class RailFan {
     }
 public:
     DepartureNoise departure;
+    EpisodeNoise episodes;
     float observedStand=0;
+    RunningRestriction::Sample running(const field::Component& c,float u,float shift=0)const{
+        auto draw=episodes.draw(u);
+        if(!std::isfinite(draw.onset))return {c.age,1};
+        RunningRestriction clock;
+        if(!draw.leg(INFINITY,std::max(c.speed,c.speed+shift),clock))return {c.age,1};
+        return clock.at(c.age);
+    }
     explicit RailFan(const Graph& graph,TurnNoise model={}):g(graph),noise(model){}
     void forgetEvidence(){evidence.n=0;}
     void clear(){forgetEvidence();used=n=0;request=0;boundary=-1;std::fill_n(roots,2*K,0);}
@@ -294,7 +309,9 @@ public:
                 float speed=lane.motion.speed;
                 if(lane.motion.extra){
                     float wait=.5f*(clock.wait[i]+clock.wait[i+1]);
-                    speed=anchor.speed+departure.progress(anchor.age-wait,anchor.speed).mps;
+                    speed=anchor.speed+(departure.probability>0?departure.progress(anchor.age-wait,anchor.speed).mps:0);
+                    if(episodes.enabled())
+                        speed+=anchor.speed*(running(anchor,.5f*(MotionLaw::normal(i)+MotionLaw::normal(i+1))).rate-1);
                 }
                 float v=vote(point,x,y,speed,anchor);
                 if(!(v>0 && std::isfinite(v)))return false;
@@ -351,11 +368,30 @@ public:
             // acceleration noise, but starts with zero position error.
             float drift=paceTime*noise.paceScatter*m.speed;
             m.spread=sqrtf(cov.after(c.age,std::max(1.f,noise.scatter*c.speed)).xx+drift*drift);
-            if(waiting && c.age>0){
+            if((waiting || episodes.enabled()) && c.age>0){
                 // Couple a larger receiver quantile with earlier departure.
+                // Integrate an in-flight interruption on the moving portion
+                // only. A possible departure from rest has its own clock.
+                float last=-INFINITY;
                 for(int j=0;j<=MotionLaw::Cells;++j){
-                    auto extra=departure.progress(c.age-clock.wait[j],c.speed);
+                    auto extra=waiting?departure.progress(c.age-clock.wait[j],c.speed):LegSpeed::Point{};
                     advance[i][j]=extra.metres;
+                    if(episodes.enabled()){
+                        auto episode=running(c,MotionLaw::normal(j),shift);
+                        float t=episode.progress,f=-expm1f(-t/noise.speedMemory);
+                        float elapsed=t-noise.speedMemory*f,v=c.speed+shift*f;
+                        float error=elapsed*noise.paceScatter*v;
+                        float spread=sqrtf(cov.after(t,std::max(1.f,noise.scatter*c.speed)).xx+error*error);
+                        float position=t*c.speed+elapsed*shift+spread*MotionLaw::z(j)+extra.metres;
+                        // As for the service bank, keep the cells ordered.
+                        last=std::max(last,position);
+                        advance[i][j]=last;
+                        if(j==MotionLaw::Half){
+                            m.speed=v*episode.rate;
+                            m.origin=m.centre=last;
+                            m.baseSpread=m.spread;
+                        }
+                    }
                     if(j==MotionLaw::Half)m.speed+=extra.mps;
                 }
                 m.extra=advance[i];

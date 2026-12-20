@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "ride_session.hpp"
-#include "rail_kinematics.hpp"
+#include "rail_episode.hpp"
 
 namespace ridebook {
 // A restrictive signal or a queue can stop a train between calls. The
@@ -11,6 +11,7 @@ struct Disruption {
     float base=0,memoryS=1200,occupation=.5f,buildS=90,clearance=0;
     float posterior=0,anchored=0;
     uint32_t at=0;
+    EpisodeNoise episodes{};
     float predict(uint32_t now)const{
         if(!base || !at || memoryS<=0)return base;
         return base+(posterior-base)*expf(-.001f*std::max(0,int32_t(now-at))/memoryS);
@@ -30,6 +31,15 @@ struct CellSpeeds {
     struct Moment {float mean=0,variance=0;};
     Moment cells[2][MotionLaw::Cells];
     float disruption=0,interruption=0;
+    // In the trajectory trial the lower ranks carry the disruption.
+    // Fractionally split the boundary cell. The likelihood already sees
+    // both the delay and the slow speed, so omit the old zero-speed mixture.
+    float slowTail=0,dependence=0;
+    float disruptedGiven(int cell)const{
+        float a=MotionLaw::normal(cell),b=MotionLaw::normal(cell+1);
+        float fraction=std::clamp((slowTail-a)/(b-a),0.f,1.f);
+        return disruption+dependence*(fraction-slowTail);
+    }
     Moment moment(unsigned phase,int i)const{
         auto m=cells[phase][i];
         float p=disruption*interruption;

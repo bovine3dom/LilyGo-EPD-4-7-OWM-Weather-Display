@@ -296,6 +296,13 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
         }
         return 0;
     }
+    if(campaign==Campaign::Regimes){
+        for(auto& test:assist_timing::regimes()){
+            Replay replay{0};replay.discovery=&test;
+            replay.run({test.name,0},rows,refs);
+        }
+        return 0;
+    }
     if(campaign==Campaign::Reference){
         auto test=assist_timing::production("all");test.serviceDiagnostics=false;test.traceSupport=true;
         Replay replay{0};replay.discovery=&test;

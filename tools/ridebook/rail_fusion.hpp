@@ -331,9 +331,10 @@ class RailFusion {
         bool relative=false;
         SpeedMemory memory;
         const DwellNoise& dwell;
+        const Disruption& disruption;
         RunProgress running;
         Motion(const Mode& m,const TunnelAnchor& a,uint32_t now,const MotionNoise& noise,const Evidence& events):
-            memory(noise.memory),dwell(noise.dwell),running{noise.darwin,&events}{
+            memory(noise.memory),dwell(noise.dwell),disruption(noise.disruption),running{noise.darwin,&events}{
             if(!a.fix.utc){fraction=noise.fraction;tau=noise.seconds;return;}
             stopSigma=noise.stopSigma;
             memory.speed=std::min(memory.pace,memory.speed*noise.response.speedMemory(a.mps));
@@ -413,6 +414,8 @@ class RailFusion {
         }
         if(!a.fix.utc && m.throughRank<1)z=MotionLaw{}.quantile(m.throughRank*MotionLaw::percentile(z));
         auto running=move.running;running.z=z;
+        if(a.fix.utc && move.disruption.episodes.enabled())
+            running.episode=move.disruption.episodes.draw(MotionLaw::percentile(z),move.disruption.predict(a.at));
         if(m.meets || meet.dwell)meet.quantile=MotionLaw::percentile(z);
         if(!a.fix.utc){
             auto h=hint;
@@ -645,6 +648,14 @@ public:
         checked=now;cached=true;envelope={};posterior.clear();posterior.partial=partial;
         speeds.disruption=noise.disruption.predict(now);
         speeds.interruption=speeds.disruption && a.fix.utc?noise.disruption.interruption((now-a.at)*.001f):0;
+        speeds.slowTail=0;
+        if(a.fix.utc && noise.disruption.episodes.enabled()){
+            auto& d=noise.disruption;
+            float age=(now-a.at)*.001f;
+            speeds.slowTail=d.predict(a.at);
+            speeds.dependence=d.memoryS>0?expf(-age/d.memoryS)*-expm1f(-age/d.episodes.onsetS):0;
+            speeds.interruption=0;
+        }
         float best=-1,clock=0,v1=0,v2=0,stopped=0;
         uint32_t heldStation=0;
         for(unsigned j=0;j<n;++j){
@@ -670,7 +681,7 @@ public:
                 float x[MotionLaw::Cells+1],previous=0,platformMass=0;
                 float previousLag=0,lag1=0,lag2=0;
                 bool running=noise.darwin && noise.darwin->weight>0;
-                bool bounded=start || m.meets || move.dwell.enabled() || running,extraHold=false;
+                bool bounded=start || m.meets || move.dwell.enabled() || running || speeds.slowTail,extraHold=false;
                 bool wasStopped=false,wasPlatform=false;uint32_t prevStation=0;
                 for(int i=0;i<=MotionLaw::Cells;++i){
                     float z=MotionLaw::z(i);

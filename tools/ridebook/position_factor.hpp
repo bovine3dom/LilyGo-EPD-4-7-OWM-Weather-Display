@@ -282,7 +282,9 @@ struct PositionFactor {
                 if(spatial)*spatial+=mass*(weight==1?l:powf(l,weight));
                 float joint=doppler?l*noise.speedLikelihood(v,speeds->cells[p.alternate][cell]):l;
                 float tempered=weight==1?joint:powf(joint,weight);
-                if(regime){
+                if(regime && speeds->slowTail>0){
+                    disrupted+=mass*tempered*speeds->disruptedGiven(cell);
+                }else if(regime){
                     // Two operating states share the same position cells.
                     // Mix their powered *joint* likelihoods once. The second
                     // marginal is the numerator for the regime posterior.

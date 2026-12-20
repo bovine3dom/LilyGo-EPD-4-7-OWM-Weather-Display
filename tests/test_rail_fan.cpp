@@ -202,6 +202,60 @@ void departure(){
     assert(j.query(180) && j.pose.v==v);
     assert(j.query(180,6,{{2000,0},18,true}) && j.pose.v==0);
 }
+void episodes(){
+    // One uninterrupted time coordinate for running, braking, waiting
+    // and recovering. Repaint frequency cannot change a sampled incident.
+    EpisodeNoise model{200,80,.5f};
+    auto sampled=model.draw(.1f);
+    RunningRestriction clock;
+    auto first=sampled.onset,delay=sampled.leg(400,20,clock);
+    assert(first>0 && delay>40 && !sampled.leg(100,20,clock));
+    auto still=clock.at(first+50);
+    assert(!still.rate && still.progress==clock.at(first+55).progress);
+    assert(clock.at(first-1).rate==1 && clock.at(400+delay).rate==1);
+    assert(fabsf(clock.at(400+delay).progress-400)<.001f);
+    float previous=0;
+    for(int t=1;t<=700;++t){
+        auto a=clock.at(t);
+        assert(a.progress>=previous-.0001f && a.rate>=0 && a.rate<=1);
+        assert(fabsf(a.rate-clock.at(t-1).rate)*20<=.5001f);
+        previous=a.progress;
+    }
+    auto shortLeg=model.draw(.1f);
+    assert(!shortLeg.leg(10,20,clock) && shortLeg.onset==first-10);
+    auto loss=shortLeg.leg(15,20,clock);
+    assert(loss>0 && clock.depth<1 && fabsf(clock.at(15+loss).progress-15)<.001f);
+    assert(!std::isfinite(model.draw(.6f,.2f).onset));
+    Journey j,base;j.fan.episodes={900};
+    for(float t:{0,1,10,30,120,240,600,120}){
+        assert(j.query(t) && base.query(t));
+        for(unsigned i=0;i<j.law.n;++i){
+            auto& p=j.law.paths[i];
+            for(int k=0;k<j.law.N;++k)assert(p.x[k]<=p.x[k+1] && p.law.mass(k)>=-1.e-6f);
+        }
+        if(t==0)assert(j.pose.p.x==base.pose.p.x);
+        if(t==240)assert(j.law.paths[0].low<base.law.paths[0].low);
+    }
+    // Large position uncertainty can collapse successive ranks onto
+    // the same slow tail. A plateau must stay sorted at float precision.
+    for(float speed:{1.23f,7.85f,18.3f,56.9f}){
+        Journey train;train.filter.reset();
+        train.filter.update({1,{250,0},{speed,0},17});
+        train.fan.episodes={900};
+        for(int t=3;t<=750;t+=7){
+            assert(train.query(t));
+            for(unsigned k=0;k<train.law.n;++k){
+                auto& p=train.law.paths[k];assert(std::is_sorted(p.x,p.x+MotionLaw::Cells+1));
+            }
+        }
+    }
+    // The range-rate likelihood sees both moving and held trajectories.
+    float slow=100,fast=0;
+    assert(j.fan.condition(j.filter,241,j.law,[&](auto,float,float,float v,const auto&){
+        slow=std::min(slow,v);fast=std::max(fast,v);return 1.f;
+    }));
+    assert(slow==0 && fast==25);
+}
 void frontier(){
     Journey j;j.graph.cut=1;
     assert(j.query(10) && j.fan.pending()==1 && !j.law.partial);
@@ -212,4 +266,4 @@ void frontier(){
     assert(j.query(160) && j.pose.p.x>4100 && !j.law.partial);
 }
 }
-int main(){rangeEvidence();motion();evidence();rejoin();departure();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}
+int main(){rangeEvidence();motion();evidence();rejoin();departure();episodes();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}
