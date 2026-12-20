@@ -639,10 +639,12 @@ struct DiscoveryTrial {
     ridebook::SharedPace pace{};
     bool tracks=false,traceSupport=false;
     ridebook::EpisodeNoise episodes{};
+    bool searchOnly=false;
     void configureFan()const{
         if(!binding::cardNet)return;
-        binding::cardNet->departureNoise(binding::timedPath()?ridebook::DepartureNoise{}:departure);
-        binding::cardNet->episodeNoise(episodes);
+        bool timed=binding::timedPath();
+        binding::cardNet->departureNoise(timed?ridebook::DepartureNoise{}:departure);
+        binding::cardNet->episodeNoise(searchOnly && timed?ridebook::EpisodeNoise{}:episodes);
     }
     BranchNoise tuning()const{
         BranchNoise n;n.passagePower=power;n.serviceFixPower=serviceFixPower;
@@ -818,8 +820,10 @@ static auto regimes(){
         if(onset)t.episodes={onset,60,.35f};
         return t;
     };
-    return std::array<DiscoveryTrial,4>{{trial("all",false,0),trial("timed-cycle",true,0),
-                                        trial("local-cycle",false,900),trial("cycle",true,900)}};
+    auto search=trial("search-cycle",false,0);
+    search.episodes=range_replay::searchCycle;search.searchOnly=true;
+    return std::array<DiscoveryTrial,5>{{trial("all",false,0),trial("timed-cycle",true,0),
+                                        trial("local-cycle",false,900),trial("cycle",true,900),search}};
 }
 // Use the same controls and timing laws for real and simulated exchanges.
 struct GapTrial {DiscoveryTrial trial;const ridebook::DarwinPrior* prior=nullptr;};

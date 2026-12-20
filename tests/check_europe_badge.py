@@ -110,7 +110,7 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
         if ranges:
             from range_replay import experiment
             wire = tmp / 'signals.bin'
-            payload = experiment(Path(path), start, end, wire, rides, graph=label == '--graph-ranges')
+            payload = experiment(Path(path), start, end, wire, rides, graph=label in ('--graph-ranges', '--graph-motion'))
             command.append(wire)
         else:
             payload = b''.join(phone_samples(path, start, end))
@@ -131,16 +131,19 @@ if __name__ == '__main__':
                         help='Withhold badge GPS in alternating blocks in [START, END)')
     parser.add_argument('--assist-timing', type=Path, help='Replay the station trials from tests/assist_timing.py')
     parser.add_argument('--ranges', action='store_true', help='Compare raw ranges with a fixed train and a withheld target')
-    parser.add_argument('--graph-ranges', nargs=3, metavar=('LOG', 'START', 'END'),
-                        help='Compare raw ranges on local tracks with a withheld target and unknown train')
+    graph = parser.add_mutually_exclusive_group()
+    graph.add_argument('--graph-ranges', nargs=3, metavar=('LOG', 'START', 'END'),
+                       help='Compare raw ranges on local tracks with a withheld target and unknown train')
+    graph.add_argument('--graph-motion', nargs=3, metavar=('LOG', 'START', 'END'),
+                       help='Compare running and interruption forecasts and inspect track support')
     parser.add_argument('--ride', type=Path, action='append', default=[],
                         help='Use local badge fixes as targets for --ranges. Repeat for separate boots.')
     args = parser.parse_args()
-    if args.graph_ranges:
+    if args.graph_ranges or args.graph_motion:
         if args.journey or args.ranges:
             parser.error('Choose the local graph or a specific train')
-        path, start, end = args.graph_ranges
-        args.journey = (path, '--graph-ranges', start, end)
+        path, start, end = args.graph_ranges or args.graph_motion
+        args.journey = (path, '--graph-motion' if args.graph_motion else '--graph-ranges', start, end)
         args.ranges = True
     if args.ranges and not args.journey:
         parser.error('Supply a known train and recording with --journey')

@@ -255,6 +255,19 @@ void episodes(){
         slow=std::min(slow,v);fast=std::max(fast,v);return 1.f;
     }));
     assert(slow==0 && fast==25);
+    // A weak range-rate preference for low speed shifts progress even
+    // without a position fix. A stronger running observation can undo it.
+    j.fan.departure=departureTrial();j.fan.forgetEvidence();
+    auto progress=[&](){assert(j.query(240));return j.pose.p.x;};
+    auto observe=[&](float tilt){
+        assert(j.fan.condition(j.filter,241,j.law,[&](auto,float,float,float v,const auto&){
+            return expf(tilt*v/25);
+        }));
+        return progress();
+    };
+    float prior=progress();
+    assert(observe(-.1f)<prior);
+    assert(observe(.4f)>prior);
 }
 void frontier(){
     Journey j;j.graph.cut=1;

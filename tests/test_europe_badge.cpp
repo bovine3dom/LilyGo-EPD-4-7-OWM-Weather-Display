@@ -2925,6 +2925,7 @@ static int recordedSearches(const char* label){
 #include "route_bank.h"
 #include "rest_replay.h"
 int main(int argc,char** argv){
+    range_replay::checkSupport();
     assert(std::abs(range_replay::disk(1.509592,0)-.68)<1e-5);
     assert(range_replay::disk(1,1)<range_replay::disk(1,0));
     positionEvidence();forecastCamera();
@@ -3010,6 +3011,8 @@ int main(int argc,char** argv){
         if(argc==7)return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,false,Campaign::Reference);
         return argc==6?assist_timing::run(Campaign::Reference):2;
     }
+    if(argc==7 && !strcmp(argv[5],"--graph-motion") && (rail_limits::variant==0 || rail_limits::variant==2))
+        return range_replay::graph(argv[6],true);
     if(rail_limits::variant)return 2;
     if(argc==6 && !strcmp(argv[5],"--field-activity"))return assist_timing::run(Campaign::Activity);
     if(argc>=6 && !strcmp(argv[5],"--field-regimes")){

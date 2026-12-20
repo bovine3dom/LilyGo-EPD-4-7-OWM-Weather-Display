@@ -119,9 +119,11 @@ struct Summary {
         puts("");
     }
 };
-// The graph gets neither a service nor a destination. Load the same reachable
-// edges for all arms, using only the seed and the forecast horizon.
-static int graph(const char* wire){
+#include "graph_support.h"
+// The graph gets neither a service nor a destination. Only the seed and
+// forecast horizon determine the edges reachable under each motion prior.
+static int graph(const char* wire,bool motion=false){
+    MotionPair movement[3][3];
     auto epochs=decode(wire);
     atlas.beginFrame();assert(atlas.open(dem));end();
     static Network net;
@@ -143,27 +145,27 @@ static int graph(const char* wire){
         for(auto it=first;it!=epochs.end() && it->utc<t+135000;++it)
             if(it->received<=target.utc)available.push_back(&*it);
         bool burst=!available.empty();group.bursts+=burst;
-        net.reset();
-        float a=degrees*.017453293f,v=kmh/3.6f;
-        net.observe({1,RailChart::point(lon,lat),{sinf(a)*v,cosf(a)*v},
-                     ridebook::PositionNoise::android(radius),true,v},true,t);
         uint32_t ms=1000+target.utc-t;
-        auto project=[&](Score& s){
-            MapEstimate e;ridebook::PositionDensity law;
-            return e.network(law,net,ms*.001f,"card-track") && evaluate(e,law,target,s);
+        auto prepare=[&](){
+            net.reset();
+            float a=degrees*.017453293f,v=kmh/3.6f;
+            net.observe({1,RailChart::point(lon,lat),{sinf(a)*v,cosf(a)*v},
+                         ridebook::PositionNoise::android(radius),true,v},true,t);
+            bool ready=false;
+            while(net.due(ms)){
+                atlas.beginFrame();bool loaded=net.refresh(ms,atlas.trackFile());end();
+                if(!loaded)break;
+                field::Pose probe;ready=net.predict(ms*.001f,probe);
+            }
+            return ready;
         };
-        bool ready=false;
-        while(net.due(ms)){
-            atlas.beginFrame();bool loaded=net.refresh(ms,atlas.trackFile());end();
-            if(!loaded)break;
-            field::Pose probe;ready=net.predict(ms*.001f,probe);
-        }
-        Score results[Arms];bool ok=ready && project(results[Baseline]);
-        if(!ok){++group.missing[burst];continue;}
-        if(!burst){group.silent[results[Baseline].partial].add(results[Baseline]);continue;}
-        bool phase=std::any_of(available.begin(),available.end(),[](auto p){return p->all.timed<p->all.n;});
-        for(int arm=Pair;arm<Arms && ok;++arm){
-            // The identical seed, track graph and motion prior survive the reset.
+        auto project=[&](Score& s,GraphSupport* probe=nullptr){
+            MapEstimate e;ridebook::PositionDensity law;
+            if(!e.network(law,net,ms*.001f,"card-track") || !evaluate(e,law,target,s))return false;
+            if(probe)probe->measure(net,e,law,target);
+            return true;
+        };
+        auto apply=[&](int arm){
             net.rangeVersion(arm);
             phone::PhoneFusion link;
             int64_t previous=0;
@@ -176,14 +178,38 @@ static int graph(const char* wire){
                 if(arm==CodeOnly)link.panel.noise.ratePower=0;
                 if(arm==LongMemory)link.panel.noise.seconds=30;
                 float gap=previous?(it->utc-previous)*.001f:-1.f;
-                if(!link.graph(net,uint32_t(1000+it->utc-t),gap)){++group.failed;ok=false;break;}
+                if(!link.graph(net,uint32_t(1000+it->utc-t),gap))return false;
                 // The live RangeBank advances this cursor after each update.
                 // rangeVersion uses it to clear the previous arm's evidence.
                 net.codes.through=net.codes.used=it->utc;
                 if(arm==Pair || arm==All)break;
                 previous=it->utc;
             }
-            if(ok)ok=project(results[arm]);
+            return true;
+        };
+        if(motion){
+            // A different motion prior can request different track windows.
+            // Rebuild each arm from the same seed, including all range votes.
+            MotionPair::Result pair[2];
+            for(unsigned k=0;k<2;++k){
+                net.episodeNoise(k?searchCycle:ridebook::EpisodeNoise{});
+                auto& r=pair[k];
+                if(!prepare() || !project(r.before,burst?nullptr:&r.support))continue;
+                if(burst)r.valid=apply(Burst) && project(r.after,&r.support);
+                else{r.after=r.before;r.valid=true;}
+            }
+            movement[bin][burst].add(pair);
+            if(burst && noFix)movement[bin][2].add(pair);
+            continue;
+        }
+        Score results[Arms];bool ok=prepare() && project(results[Baseline]);
+        if(!ok){++group.missing[burst];continue;}
+        if(!burst){group.silent[results[Baseline].partial].add(results[Baseline]);continue;}
+        bool phase=std::any_of(available.begin(),available.end(),[](auto p){return p->all.timed<p->all.n;});
+        for(int arm=Pair;arm<Arms && ok;++arm){
+            // The identical seed, track graph and motion prior survive the reset.
+            if(!apply(arm)){++group.failed;ok=false;break;}
+            ok=project(results[arm]);
         }
         if(!ok){++group.missing[1];continue;}
         // Negative controls for independence between successive arms.
@@ -204,6 +230,11 @@ static int graph(const char* wire){
     }
     unsigned scored=0;
     for(unsigned bin=0;bin<3;++bin){
+        if(motion){
+            for(unsigned i=0;i<2;++i)scored+=movement[bin][i].report(ages[bin],i);
+            movement[bin][2].report(ages[bin],2);
+            continue;
+        }
         auto& g=byAge[bin];
         printf("Age %u–%u s: %u seeds, %u bursts, missing with burst %u (failed update %u), without burst %u\n",
                ages[bin],ages[bin]+30,g.seeds,g.bursts,g.missing[1],g.failed,g.missing[0]);
