@@ -518,7 +518,8 @@ namespace assist {
 badge::phone::Panel panel;
 void restore();
 void screenChange();
-void launch(badge::phone::Kind,bool automatic=false);
+void launch(badge::phone::Kind,bool automatic=false,bool diagnostic=false);
+void cacheProbe();
 void tripReset(uint32_t);
 void reportOrbits();
 void button(badge::Target);
@@ -1104,6 +1105,7 @@ void input(uint32_t now){
     switch(command){
 #ifdef H752_WIDE_TRIAL
         case badge::UsbCommand::Windows:wideProbe(request.value);break;
+        case badge::UsbCommand::CacheCheck:assist::cacheProbe();break;
 #endif
         case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'r':if(!testOwns)selectView(View::Trip);break;

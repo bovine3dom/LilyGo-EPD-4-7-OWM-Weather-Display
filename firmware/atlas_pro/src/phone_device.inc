@@ -263,8 +263,9 @@ bool save(unsigned pref){
 }
 // Record the final link stage even if Android never reads the request.
 // Keep transport results separate from GPS outcomes in the reply log.
+static bool usbCheck=false;
 void linkWindow(Kind kind,LinkEnd result){
-    if((kind!=Locate && kind!=CheckCache) || replay.active() || !rideMedia.room(1,badge::RawFlight::Reserve))return;
+    if((kind!=Locate && kind!=CheckCache) || replay.active())return;
     uint32_t now=millis();
     bool opened=result!=LinkEnd::StartFailed;
     auto delayMs=[&](uint32_t t){return opened && t?int32_t(t-radio::started):-1;};
@@ -274,15 +275,20 @@ void linkWindow(Kind kind,LinkEnd result){
     row.flags=kind;row.quality=int8_t(result);row.tod=opened?radio::request.id:0;
     row.age=opened?now-radio::started:0;
     row.x=delayMs(radio::advertisedAt);row.y=delayMs(radio::connectedAt);row.chain=delayMs(radio::requestedAt);
+    row.signal=usbCheck?1:0;
+    Serial.printf("PHONE link usb=%u kind=%u result=%u adv_ms=%d connected_ms=%d read_ms=%d end_ms=%u\n",
+                  unsigned(usbCheck),unsigned(kind),unsigned(result),int(row.x),int(row.y),int(row.chain),unsigned(row.age));
+    if(!rideMedia.room(1,badge::RawFlight::Reserve))return;
     if(cardRide){
         row.date=cardRide->ranges.graphEpochs;row.station=cardRide->ranges.graphPasses;
     }
     flightAdd(row);
 }
-void launch(Kind kind,bool background){
+void launch(Kind kind,bool background,bool diagnostic){
     if(radio::active)return;
+    usbCheck=diagnostic && kind==CheckCache;
     newSample=false;
-    if(kind==Locate || kind==CheckCache)planner.start(kind,millis());
+    if(!usbCheck && (kind==Locate || kind==CheckCache))planner.start(kind,millis());
     const bool eligible=sdOnly && kind!=Pair;
     if(eligible){loadCache();allocate();}
     bool need=eligible && kind!=CheckCache && aid && (kind==Sync || !gpsClock.known ||
@@ -292,7 +298,7 @@ void launch(Kind kind,bool background){
     if(eligible)startupSync=true;
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
        !radio::start(kind,false,kind==Locate && !background,signals?&signals->queue:nullptr,need)){
-        if(kind==Locate || kind==CheckCache)planner.result(kind,millis(),false,false);
+        if(!usbCheck && (kind==Locate || kind==CheckCache))planner.result(kind,millis(),false,false);
         linkWindow(kind,LinkEnd::StartFailed);
         state(Error);return;
     }
@@ -300,6 +306,19 @@ void launch(Kind kind,bool background){
         radio::onStop=[](LinkEnd result){linkWindow(radio::request.kind,result);};
     automatic=background;advertised=false;replyAt=0;state(Search);
 }
+#ifdef H752_WIDE_TRIAL
+// Exercise discovery, encryption and the cache reply without requesting GPS
+// or training the scheduler on manually selected sampling intervals.
+void cacheProbe(){
+    static uint32_t last=0;
+    auto now=millis();
+    if(!sdOnly || !ready || !panel.enabled || !panel.linked || radio::active || ui.occupied() ||
+       !screen.isIdle() || ecoActive || testOwns || tripped || lowPower || replay.active() ||
+       bench.phase!=badge::Bench::Idle || h752::supply(battery)!=h752::Supply::Usb ||
+       (last && now-last<40000)){Serial.println("PHONE check busy");return;}
+    last=now;launch(CheckCache,true,true);
+}
+#endif
 // Binding, forgetting a device and manual clock sync belong to the phone
 // page. GPS and automatic transfers belong to the running journey.
 void screenChange(){
@@ -452,7 +471,7 @@ void tick(uint32_t now){
         else if(radio::request.forecast && aid->count)aid->range(true);
         if(radio::request.raw || radio::request.forecast)reportOrbits();
         const auto& r=radio::reply;
-        if(kind==Locate || kind==CheckCache)
+        if(!usbCheck && (kind==Locate || kind==CheckCache))
             planner.result(kind,millis(),ok,newSample,r.checked,r.reason);
         if(ok){state(Received);receive(r,millis());}
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);

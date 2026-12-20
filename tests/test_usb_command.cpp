@@ -41,6 +41,8 @@ int main(){
     auto page=request("#42949672950000512345\r\n");
     assert(page.key=='#' && page.value==UINT32_MAX && page.file==5 && page.first==12345);
     assert(!request("#42949672960000512345").key && !request("#1234567890000x512345").key);
+    send("!pe");assert(request("ek\n").key==badge::UsbCommand::CacheCheck);
+    assert(!request("!peekc").key && !request("!pek").key);
     send("!wi");auto narrow=request("n2\r");
     assert(narrow.key==badge::UsbCommand::Windows && narrow.value==2);
     auto graph=request("!win0");

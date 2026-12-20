@@ -140,7 +140,7 @@ def link_windows(log, rows):
             continue
         if r.flags not in (2, 3) or not 0 <= r.quality < len(outcomes):
             raise ValueError('Invalid Assist transport result')
-        what = 'search' if r.flags == 2 else 'check'
+        what = 'search' if r.flags == 2 else 'usb_check' if r.signals == 1 else 'check'
         attempts[what][outcomes[r.quality]] += 1
         if r.quality != 1 and r.receiver_tod_ms in log.ids:
             attempts[what]['matched_phone_request'] += 1

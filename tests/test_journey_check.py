@@ -24,17 +24,18 @@ class Exchange(unittest.TestCase):
         return header + b''.join(row(0, 28, status, b'', groups=2, sigma=i, listed=(2, 32)[i//2]) for i in range(4))
 
     def test_discovery_and_encrypted_read_are_distinct(self):
-        def attempt(request, result, milestones):
-            # Byte 65 is the signed result code. The other fields through
-            # byte 69 are unused by this diagnostics record.
+        def attempt(request, result, milestones, usb=False):
+            # Byte 65 is the signed result code. Byte 66 marks a USB trial.
             fields = bytearray(46)
             struct.pack_into('<Iiii', fields, 0, 100, *milestones)
             struct.pack_into('<I', fields, 20, 13200)
             fields[41] = result
+            fields[42] = int(usb)
             return row(request, 36, 3, fields, query=9)
         data = (attempt(101, 2, (120, -1, -1)) + attempt(102, 4, (98, 10200, -1)) +
-                attempt(22, 0, (110, 10800, 11500)))
+                attempt(22, 0, (110, 10800, 11500)) + attempt(24, 0, (85, 900, 1100), usb=True))
         t = link_windows(self.log, slots(data))
+        self.assertEqual(t['usb_check']['read_ms']['median'], 1100)
         self.assertEqual(t['check']['failed_after'], {'advertised': 1, 'connected': 1})
         self.assertEqual(t['check']['outcomes']['matched_phone_request'], 1)
         self.assertEqual(t['check']['read_ms']['median'], 11500)
