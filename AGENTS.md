@@ -3,6 +3,10 @@ Before asking the user to press RST, start a foreground USB watcher that checks 
 
 Make unsigned commits as you work.
 
+## Atlas updates
+
+Build the timetable indexes and compressed files on the host. Include them in the verified atlas transfer. Use the badge to read the finished files.
+
 ## Position accuracy
 
 Always use both the [mean energy score](docs/offline-flight.md#score-the-position-distribution) of the full predicted distributions and their calibration to judge accuracy. Compare versions at the same times against the same withheld observations. Include receiver uncertainty. Report observed coverage at several probability levels and by time since the last fix. Report missing and partial forecasts separately. Use marker errors only as secondary diagnostics. Reserve whole journeys for validation after tuning.

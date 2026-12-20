@@ -65,6 +65,9 @@ sogotf --cpu shared --threads 1 --memory-mib 10500 --approx-execution-time 1050 
 Check the reports under `$DATA/refresh/`. Use a new work directory for the next build.
 Each timetable has its own station numbers and run numbers.
 The tool rebuilds the routes, station index, keyboard, context, motion index and source notices together.
+Install the LZ4 shared library on the build host. The publisher builds the compressed station
+and motion files there. It links verified files from the previous edition for unchanged tables.
+Check `timetable_packs` and `packed_bytes` in the edition report.
 Run the [badge replay](europe-badge.md) before installation.
 
 ## Check the 13 December 2026 import

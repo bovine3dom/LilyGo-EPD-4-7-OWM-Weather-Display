@@ -12,7 +12,7 @@ import struct
 import tempfile
 import zlib
 
-from card import editions, object_at
+from card import editions, object_at, timetable_layers
 
 PAGE = 4096
 SECTOR = 512
@@ -116,13 +116,6 @@ def pack(src, dest, entry, shuffle=True):
     return dict(pages=pages, index=len(index), bytes=length, **stats)
 
 
-def layers(entries, motion=False, stations=False):
-    for key, entry in entries.items():
-        station = key == 'europe-stations' or key.endswith('-times')
-        if (station and not motion) or (key.endswith('-motion') and not stations):
-            yield key, entry
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', type=Path)
@@ -136,7 +129,7 @@ def main():
     available = editions(root, check=False)
     if not available:
         parser.error('Select a complete staging directory')
-    for key, entry in layers(available[0][2]['layers'], args.motion, args.stations):
+    for key, entry in timetable_layers(available[0][2]['layers'], args.motion, args.stations):
         h = entry['sha256']
         path = args.output / 'FIELDATLAS' / 'fast' / (h + '.lz4')
         print(key, pack(object_at(root, h), path, entry, not args.plain), flush=True)

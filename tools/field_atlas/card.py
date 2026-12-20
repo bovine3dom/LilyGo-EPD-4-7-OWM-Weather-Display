@@ -50,7 +50,39 @@ def editions(root,check=True):
     return sorted(good,reverse=True)
 
 
-def install(mount,layers,dry=False,checkpoint=lambda _:None):
+def timetable_layers(entries, motion=False, stations=False):
+    for key, entry in entries.items():
+        station = key == 'europe-stations' or key.endswith('-times')
+        if (station and not motion) or (key.endswith('-motion') and not stations):
+            yield key, entry
+
+
+def packed_tables(root, layers):
+    """Select only publisher-checked files bound to objects in this edition."""
+    sums = root.parent / 'SHA256SUMS'
+    if not sums.is_file():
+        return {}
+    wanted = {f"FIELDATLAS/fast/{e['sha256']}.lz4": e for _, e in timetable_layers(layers)}
+    packs = {}
+    for line in sums.read_text().splitlines():
+        checksum, _, name = line.partition('  ')
+        if name not in wanted:
+            continue
+        entry = wanted[name]
+        h = entry['sha256']
+        path = root / 'fast' / (h + '.lz4')
+        if h in packs or not HASH.fullmatch(checksum) or not path.is_file() or digest(path) != checksum:
+            raise ValueError(f'Check the packed timetable file: {name}')
+        with path.open('rb') as f:
+            header = f.read(44)
+        if (header[:4] != b'TP01' or int.from_bytes(header[4:8], 'little') != entry['bytes']
+                or int.from_bytes(header[8:12], 'little') != path.stat().st_size or header[12:].hex() != h):
+            raise ValueError(f'Check the packed timetable source: {name}')
+        packs[h] = path, checksum
+    return packs
+
+
+def install(mount,layers,dry=False,checkpoint=lambda _:None,*,companions=()):
     if not mount.is_dir() or not layers:raise ValueError('select a mounted directory and at least one layer')
     root=mount/'FIELDATLAS';old=editions(root)
     if not old and any((root/f'edition{i}.json').exists() for i in (0,1)):raise ValueError('recover the existing card before installing')
@@ -62,27 +94,35 @@ def install(mount,layers,dry=False,checkpoint=lambda _:None):
         h=digest(path);entries[key]={'sha256':h,'bytes':n};target=object_at(root,h)
         if target.is_file() and target.stat().st_size==n and digest(target)==h:continue
         objects[h]=(path,n)
-    needed=sum(n for _,n in objects.values());print(f'{needed:,} new data bytes; {len(objects)} changed objects.')
-    if entries==prev['layers']:return gen
-    m={'format':1,'generation':gen+1,'layers':entries}
+    copies=[(source,object_at(root,h),n,h,'object') for h,(source,n) in objects.items()]
+    for source,dest,h in companions:
+        n=source.stat().st_size
+        if dest.is_file() and dest.stat().st_size==n and digest(dest)==h:continue
+        copies.append((source,dest,n,h,'companion'))
+    needed=sum(item[2] for item in copies)
+    print(f'{needed:,} new data bytes; {len(objects)} changed objects; {len(copies)-len(objects)} companion files.')
+    changed=entries!=prev['layers']
+    if not changed and not copies:return gen
+    m={'format':1,'generation':gen+int(changed),'layers':entries}
     data=body({'edition':m,'sha256':hashlib.sha256(body(m)).hexdigest()})+b'\n'
-    if 'europe-terrain' in entries and (len(data)>16384 or gen>=0x7fffffff):
+    if 'europe-terrain' in entries and (len(data)>16384 or m['generation']>0x7fffffff):
         raise ValueError('Edition exceeds the badge manifest limit')
     reserve=20*CHUNK if 'ride-index' in entries else CHUNK
     if shutil.disk_usage(mount).free<needed+reserve:raise ValueError('more free space is required for this edition')
-    if dry:return gen+1
+    if dry:return m['generation']
     root.mkdir(exist_ok=True);sync_dir(mount)
-    for h,(source,n) in objects.items():
-        dest=object_at(root,h);dest.parent.mkdir(parents=True,exist_ok=True)
+    for source,dest,n,h,kind in copies:
+        dest.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=dest.parent,suffix='.part',delete=False) as temp:
             path=Path(temp.name)
         try:
             with source.open('rb') as src,path.open('wb') as out:
                 shutil.copyfileobj(src,out,CHUNK);out.flush();os.fsync(out.fileno())
             if path.stat().st_size!=n or digest(path)!=h:raise ValueError('layer verification failed')
-            path.replace(dest);sync_dir(dest.parent);sync_dir(dest.parent.parent);checkpoint('object')
+            path.replace(dest);sync_dir(dest.parent);sync_dir(dest.parent.parent);checkpoint(kind)
         finally:path.unlink(missing_ok=True)
     sync_dir(root)
+    if not changed:return gen
     dest=root/f'edition{1-slot}.json'
     with tempfile.NamedTemporaryFile(dir=root,suffix='.part',delete=False) as f:
         temp=Path(f.name);f.write(data);f.flush();os.fsync(f.fileno())
@@ -99,7 +139,8 @@ def copy_edition(source,mount,generation,apply=False):
     root=source/'FIELDATLAS';ed=editions(root)
     if not ed or ed[0][0]!=generation:raise ValueError('Check the requested source edition and all its objects')
     layers={k:object_at(root,v['sha256']) for k,v in ed[0][2]['layers'].items()}
-    notes=[]
+    companions=[(p,mount/'FIELDATLAS'/'fast'/p.name,checksum)
+                for p,checksum in packed_tables(root,ed[0][2]['layers']).values()]
     for key,label,ext in (('terrain-credits','Mapterhorn','txt'),('scenery-credits','Scenery','txt'),
                           ('rail-notices','Rail','md'),('rail-sources','Sources','json'),
                           ('planet-rail-credits','Timetables','gz'),('trenitalia-credits','Trenitalia','md'),
@@ -108,18 +149,8 @@ def copy_edition(source,mount,generation,apply=False):
         if note:
             alias=mount/'FIELDATLAS'/'credits'/(label+'-'+note.stem+'.'+ext)
             if alias.exists() and digest(alias)!=note.stem:raise ValueError('Recover the existing credit file first')
-            notes.append((note,alias))
-    gen=install(mount,layers,dry=not apply)
-    for note,alias in notes:
-        if not apply or alias.exists():continue
-        alias.parent.mkdir(exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=alias.parent,suffix='.part',delete=False) as t:tmp=Path(t.name)
-        try:
-            with tmp.open('wb') as out,note.open('rb') as src:shutil.copyfileobj(src,out,CHUNK);out.flush();os.fsync(out.fileno())
-            if digest(tmp)!=note.stem:raise ValueError('Credit file verification')
-            tmp.replace(alias);sync_dir(alias.parent);sync_dir(alias.parent.parent)
-        finally:tmp.unlink(missing_ok=True)
-    return gen
+            companions.append((note,alias,note.stem))
+    return install(mount,layers,dry=not apply,companions=companions)
 
 
 if __name__=='__main__':

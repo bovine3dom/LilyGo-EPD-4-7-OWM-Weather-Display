@@ -12,7 +12,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/field_atlas'))
 from pack_times import pack, PAGE, WIDTHS, MOTION_WIDTHS
-from card import install, editions
+from card import install, editions, copy_edition, packed_tables
+from host_edition import publish
 
 
 def selection(tmp):
@@ -33,6 +34,53 @@ def selection(tmp):
                        check=True, stdout=subprocess.DEVNULL)
         actual = {f.stem for f in (out/'FIELDATLAS/fast').glob('*.lz4')}
         assert actual == {entries[key]['sha256'] for key in keys}
+
+    # The published directory travels to a laptop that only has Python.
+    ready, target = tmp/'ready', tmp/'card'
+    _, slot, previous = editions(stage/'FIELDATLAS')[0]
+    stats = publish(stage/'FIELDATLAS', previous, slot, 2, ready, {})
+    assert stats['timetable_packs'] == 4 and stats['packed_bytes'] > 0
+    target.mkdir()
+    ride = target/'FIELDLOG'
+    ride.mkdir()
+    (ride/'saved').write_bytes(b'ride')
+    cmd = [sys.executable, '-I', ready/'card.py', 'from-edition', ready, target, '--generation', '2']
+    subprocess.run(cmd, check=True)
+    root = target/'FIELDATLAS'
+    assert not root.exists()
+    subprocess.run([*cmd, '--apply'], check=True)
+    packs = packed_tables(ready/'FIELDATLAS', entries)
+    assert len(packs) == 4
+    for src, _ in packs.values():
+        assert (root/'fast'/src.name).read_bytes() == src.read_bytes()
+
+    # Repair one missing pack even when the atlas generation stays the same.
+    src, _ = packs[entries['europe-motion']['sha256']]
+    dest = root/'fast'/src.name
+    dest.unlink()
+    assert copy_edition(ready, target, 2) == 1 and not dest.exists()
+    assert copy_edition(ready, target, 2, True) == 1 and dest.read_bytes() == src.read_bytes()
+    assert len(editions(root)) == 1 and (ride/'saved').read_bytes() == b'ride'
+
+    # Keep verified packs for unchanged sources. Exclude superseded names.
+    later = tmp/'later'
+    replacement = tmp/'new'
+    replacement.write_bytes(b'next'.ljust(PAGE, b'\0'))
+    _, slot, previous = editions(ready/'FIELDATLAS')[0]
+    publish(ready/'FIELDATLAS', previous, slot, 3, later, {'europe-motion': replacement})
+    newer = later/'FIELDATLAS/fast'
+    assert not (newer/src.name).exists()
+    for path, _ in packs.values():
+        if path != src:
+            assert path.samefile(newer/path.name)
+    latest = newer/(hashlib.sha256(replacement.read_bytes()).hexdigest()+'.lz4')
+    latest.write_bytes(latest.read_bytes()[:-1]+b'!')
+    try:
+        copy_edition(later, target, 3, True)
+        raise AssertionError('Check the packed payload before publication')
+    except ValueError as exc:
+        assert 'packed timetable' in str(exc)
+    assert len(editions(root)) == 1 and not (root/'fast'/latest.name).exists()
 
 
 def test(tmp):

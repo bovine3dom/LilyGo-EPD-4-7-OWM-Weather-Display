@@ -4,6 +4,7 @@ import hashlib
 import shutil
 
 import card
+import pack_times
 
 
 def publish(root, previous, slot, generation, ready, changes):
@@ -29,8 +30,24 @@ def publish(root, previous, slot, generation, ready, changes):
     (dest / f'edition{1-slot}.json').write_bytes(manifest)
     if card.editions(dest) != [(generation, 1-slot, edition)]:
         raise ValueError('Output object verification failed')
+    # Publish both kinds of lookup file on the build host. A timetable
+    # object's digest also identifies its accelerator across generations.
+    existing = card.packed_tables(root, layers)
+    packed = {}
+    for _, entry in card.timetable_layers(layers):
+        h = entry['sha256']
+        if h in packed:
+            continue
+        path = dest / 'fast' / (h + '.lz4')
+        if h in existing:
+            path.parent.mkdir(exist_ok=True)
+            path.hardlink_to(existing[h][0].resolve(strict=True))
+        else:
+            pack_times.pack(card.object_at(dest, h), path, entry)
+        packed[h] = path.stat().st_size
     shutil.copyfile(card.__file__, ready / 'card.py')
     files = sorted(p for p in ready.rglob('*') if p.is_file())
     (ready / 'SHA256SUMS').write_text(''.join(f'{card.digest(p)}  {p.relative_to(ready)}\n' for p in files))
     return dict(generation=generation, sha256=digest, objects=len(layers),
-                bytes=sum(r['bytes'] for r in layers.values()))
+                bytes=sum(r['bytes'] for r in layers.values()),
+                timetable_packs=len(packed), packed_bytes=sum(packed.values()))

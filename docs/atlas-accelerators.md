@@ -27,7 +27,10 @@ Use `pack_times.py --plain` to compare LZ4 alone with the byte filter.
 
 The packer checks the SHA-256 of each input file. It writes one optional
 `FIELDATLAS/fast/<sha256>.lz4` file per timetable object.
-The default build includes station tables and spatial indexes for moving trains.
+The [atlas publisher](../tools/field_atlas/host_edition.py) builds station tables
+and spatial indexes for moving trains on the host. It includes their LZ4 files
+in `SHA256SUMS`. Use the supplied [card installer](europe-badge.md#install-after-the-unmetered-transfer)
+to copy both sets. The separate packer commands above are for local trials.
 For an existing card with station files, use `pack_times.py "$STAGE" "$OUT" --motion`.
 Use `--stations` for the station tables alone.
 The reader keeps separate files open for spatial and timetable pages.
@@ -75,13 +78,11 @@ The probe writes the requested pages to a temporary directory, reads them throug
 the standard decoder and removes the sample. This search used 460 pages.
 The full files can have different seek times. The host packer also uses LZ4 HC.
 
-### Prepare the card in the badge
+### Edition 19 maintenance trial
 
-Use a card reader for the fastest installation. For a card that stays in the badge,
-build the Europe image with `LILY_SD_FAST=1` and add `-DH752_MOTION_BUILD`
-to `PLATFORMIO_BUILD_FLAGS`. The travel image needs only the LZ4 reader.
-The badge can build the motion files from its existing edition. It uses standard LZ4.
-The host can make smaller files with LZ4 HC.
+On 20 December, the badge used a special `H752_MOTION_BUILD` image and standard LZ4
+for a one-time installation without a card reader. For future updates, use the
+host publisher with LZ4 HC. The travel image needs only the LZ4 reader.
 
 An edition 19 host check ran both encoders on all five motion files.
 The badge encoder used 294,942,720 bytes. Of the 168,765 pages, it encoded
@@ -89,14 +90,8 @@ The badge encoder used 294,942,720 bytes. Of the 168,765 pages, it encoded
 the original for four pages. The firmware decoder restored every encoded page
 byte for byte with both encoders.
 
-1. Connect USB power. Keep the battery at 20% or more. Leave the badge on the live map.
-2. Send `l`. Check for a verified SD log and a reported free space value.
-   Allow at least 520 MiB free for edition 19.
-3. Send `!lz4a` to build missing motion files in order of increasing source size.
-   To select one source, use `!lz40` for Europe, `!lz41` for Great Britain,
-   `!lz42` for Irish Rail, `!lz43` for Northern Ireland or `!lz44` for Trenitalia.
-4. Send `!lz4?` for progress. Keep the card in the badge until `MOTION done`.
-   Use `!lz4x` to stop after the current chunk. A new command skips installed files.
+For a job in progress, send `!lz4?` for status. Keep USB power connected
+and the card in the badge until `MOTION done`. Use `!lz4x` to stop after the current chunk.
 
 The job reads up to 256 KiB per step. The map and recorder can use the card between steps.
 The badge compares the source SHA-256 with the atlas manifest. It then reads the entire

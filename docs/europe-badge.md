@@ -48,9 +48,8 @@ and the second in 27 ms with the compact cache.
 The build checks the station records, offsets, search lists, latitude grid and rail chains.
 The badge compares each source digest with the mounted card manifest.
 If the name table changes, the badge reads the new directory from the SD card.
-Prepare [compressed station tables and moving-train indexes](atlas-accelerators.md#timetable-pages)
-for faster SD reads with the same cache. The normal timetable pack contains both sets.
-You can also [build the motion files on the badge](atlas-accelerators.md#prepare-the-card-in-the-badge).
+The host publisher includes [compressed station tables and moving-train indexes](atlas-accelerators.md#timetable-pages)
+for faster SD reads with the same cache. Use `LILY_SD_FAST=1` for the reader.
 
 ### Check the wide railway map
 
@@ -131,7 +130,10 @@ Use the same train estimator for both images.
    python3 card.py verify "$CARD"
    ```
 
-   The installer verifies each changed object before it publishes the new manifest. The destination assigns its own generation. An empty destination starts at 1. The installer preserves previous objects and ride logs. Source notices are under `FIELDATLAS/credits/`.
+   The installer verifies the objects, compressed timetable files and credit files before it publishes the new manifest.
+   It copies the matching `FIELDATLAS/fast/*.lz4` files listed in `SHA256SUMS`.
+   A second installation can restore a missing compressed file and keep the same card generation.
+   The destination assigns its own generation. An empty destination starts at 1. The installer preserves previous objects and ride logs. Source notices are under `FIELDATLAS/credits/`.
 5. Eject the card through the operating system. Insert it in the sleeping badge. Use the guarded application-only update for the matching `h752_europe` image. Keep the partition table, internal ride records and settings in place.
 
 ## Check the badge at a desk
