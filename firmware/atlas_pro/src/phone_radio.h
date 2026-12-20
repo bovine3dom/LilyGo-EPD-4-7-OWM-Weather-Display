@@ -25,7 +25,9 @@ static std::atomic<bool> confirmed{false},bonded{false},gone{false},removed{fals
 static std::atomic<int> number{-1},authReport{-1};
 static bool active=false;
 static uint32_t started;
-static std::atomic<uint32_t> requestedAt{0};
+static std::atomic<uint32_t> advertisedAt{0},connectedAt{0},requestedAt{0};
+// The app task installs a one-shot recorder after successful start.
+static void (*onStop)(LinkEnd)=nullptr;
 inline void check(esp_err_t err){if(err!=ESP_OK)failed=true;}
 inline void gap(esp_gap_ble_cb_event_t event,esp_ble_gap_cb_param_t* p){
     if(event==ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT){advertising=false;return;}
@@ -41,7 +43,8 @@ inline void gap(esp_gap_ble_cb_event_t event,esp_ble_gap_cb_param_t* p){
         check(esp_ble_gap_start_advertising(&params));break;
     }
     case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
-        if(p->adv_start_cmpl.status==ESP_BT_STATUS_SUCCESS)advertising=true;else failed=true;
+        if(p->adv_start_cmpl.status==ESP_BT_STATUS_SUCCESS){advertisedAt=millis();advertising=true;}
+        else failed=true;
         break;
     case ESP_GAP_BLE_SEC_REQ_EVT:
         // New pairing is available only on the explicit pairing page. A
@@ -100,7 +103,7 @@ inline void gatt(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
     case ESP_GATTS_CONNECT_EVT:
         if(connected || gone){esp_ble_gatts_close(iface,p->connect.conn_id);break;}
         connection=p->connect.conn_id;memcpy(peer,p->connect.remote_bda,6);
-        advertising=false;connected=true;
+        connectedAt=millis();advertising=false;connected=true;
         check(esp_ble_set_encryption(peer,ESP_BLE_SEC_ENCRYPT_MITM));break;
     case ESP_GATTS_READ_EVT:{
         auto& r=p->read;
@@ -131,10 +134,11 @@ inline void confirm(bool yes){
     if(!active || number.exchange(-1)<0 || !connected)return;
     confirmed=yes;check(esp_ble_confirm_reply(peer,yes));if(!yes)failed=true;
 }
-inline void stop(){
+inline void stop(LinkEnd result=LinkEnd::Cancelled){
     if(!active)return;
     if(number>=0)confirm(false);
     closing=true;
+    if(onStop){onStop(result);onStop=nullptr;}
     if(connected)esp_ble_gatts_close(server,connection);
     if(advertising)esp_ble_gap_stop_advertising();
     for(unsigned i=0;i<50 && (connected || advertising);++i)delay(10);
@@ -150,7 +154,7 @@ inline bool start(Kind kind,bool forget=false,bool manual=false,SignalQueue* sig
     queue=signals;if(queue)queue->reset();
     bool positions=queue && (kind==Locate || kind==CheckCache);
     active=true;started=millis();request={kind,esp_random(),manual,queue && kind==Locate,positions,forecast && queue,positions,kind==Locate && !manual};
-    requestedAt=0;reply={};number=-1;authReport=-1;
+    advertisedAt=0;connectedAt=0;requestedAt=0;reply={};number=-1;authReport=-1;
     closing=false;connected=false;advertising=false;failed=false;done=false;
     confirmed=false;bonded=false;gone=false;removed=false;
     esp_bt_controller_config_t cfg=BT_CONTROLLER_INIT_CONFIG_DEFAULT();

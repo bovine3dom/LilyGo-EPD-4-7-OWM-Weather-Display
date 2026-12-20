@@ -12,6 +12,7 @@ namespace badge::phone {
 // CheckCache is local. On the wire it is a zero-duration SYNC. An older
 // phone sends a clock, so even a mixed installation cannot trigger GPS.
 enum Kind : uint8_t {Pair=0, Sync=1, Locate=2, CheckCache=3};
+enum class LinkEnd : uint8_t {Delivered,StartFailed,Expired,RadioError,Disconnected,Cancelled};
 enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Located, ClockOnly, SearchingGPS, Miss, Coarse, Limited, Reserve, Disabled, Unavailable, Stale, Local, Received};
 // Keep radio availability, acquisition and position delivery distinct.
 // A cached position can accompany a refusal or a real search miss.
@@ -39,7 +40,14 @@ struct Request {
     unsigned seconds()const{return kind!=Locate?0:manual?45:adaptive()?25:15;}
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
         if(kind==Pair)return 100000;
-        if(kind==CheckCache)return connected?16000:9000;
+        if(kind==CheckCache){
+            // Give the locked phone the same discovery time as Locate.
+            // A late encrypted read still needs the provider's 3 s window
+            // and time to send both the history and the final reply.
+            if(!connected)return 12000;
+            if(!readAt || int32_t(now-readAt)<0)return 16000;
+            return std::max(16000u,uint32_t(readAt-start)+6000u);
+        }
         if(raw && kind==Locate && readAt && int32_t(now-readAt)>=0)
             return uint32_t(readAt-start)+(seconds()+10)*1000u;
         if(!manual)return kind==Sync?30000:connected?36000:12000;

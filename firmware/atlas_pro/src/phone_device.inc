@@ -261,6 +261,24 @@ bool save(unsigned pref){
     if(!badge::savePreference("phone",uint8_t(pref))){state(Error);return false;}
     restore();return true;
 }
+// Record the final link stage even if Android never reads the request.
+// Keep transport results separate from GPS outcomes in the reply log.
+void linkWindow(Kind kind,LinkEnd result){
+    if((kind!=Locate && kind!=CheckCache) || replay.active() || !rideMedia.room(1,badge::RawFlight::Reserve))return;
+    uint32_t now=millis();
+    bool opened=result!=LinkEnd::StartFailed;
+    auto delayMs=[&](uint32_t t){return opened && t?int32_t(t-radio::started):-1;};
+    badge::FlightRow row;
+    row.kind=badge::FlightRow::PhoneWindow;row.ms=now;row.boot=bootId;row.view=uint8_t(view);
+    if(gpsClock.known)row.utc=uint32_t(time(nullptr));
+    row.flags=kind;row.quality=int8_t(result);row.tod=opened?radio::request.id:0;
+    row.age=opened?now-radio::started:0;
+    row.x=delayMs(radio::advertisedAt);row.y=delayMs(radio::connectedAt);row.chain=delayMs(radio::requestedAt);
+    if(cardRide){
+        row.date=cardRide->ranges.graphEpochs;row.station=cardRide->ranges.graphPasses;
+    }
+    flightAdd(row);
+}
 void launch(Kind kind,bool background){
     if(radio::active)return;
     newSample=false;
@@ -275,8 +293,11 @@ void launch(Kind kind,bool background){
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
        !radio::start(kind,false,kind==Locate && !background,signals?&signals->queue:nullptr,need)){
         if(kind==Locate || kind==CheckCache)planner.result(kind,millis(),false,false);
+        linkWindow(kind,LinkEnd::StartFailed);
         state(Error);return;
     }
+    if(kind==Locate || kind==CheckCache)
+        radio::onStop=[](LinkEnd result){linkWindow(radio::request.kind,result);};
     automatic=background;advertised=false;replyAt=0;state(Search);
 }
 // Binding, forgetting a device and manual clock sync belong to the phone
@@ -423,7 +444,8 @@ void tick(uint32_t now){
         if(!expired && !radio::failed && !radio::gone && (!complete || now-replyAt<800))return;
         auto kind=radio::request.kind;
         bool ok=complete && !radio::failed && panel.linked;
-        radio::stop();
+        radio::stop(ok?LinkEnd::Delivered:radio::failed?LinkEnd::RadioError:
+                    radio::gone?LinkEnd::Disconnected:expired?LinkEnd::Expired:LinkEnd::Cancelled);
         if(radio::request.forecast)aid->forecasts();
         if(kind==CheckCache && radio::request.history)aid->drain();
         if(radio::request.raw){aid->finish();saveCache();}

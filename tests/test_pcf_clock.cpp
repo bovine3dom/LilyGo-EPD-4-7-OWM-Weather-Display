@@ -50,6 +50,10 @@ static void link(){
     Reply invalid;report[15]=255;assert(!invalid.take(manual,report,18,100));
     Request cache{CheckCache,q.id,false,false,true,false,true};cache.bytes(b);
     assert(b[0]==1 && b[1]==Sync && !b[2] && b[3]==22 && !cache.adaptive());
+    assert(cache.timeout(9500,0,0,false)==12000);
+    assert(cache.timeout(12000,0,0,true)==16000);
+    assert(cache.timeout(15000,0,14000,true)==20000);
+    assert(cache.timeout(100,UINT32_MAX-14000,50,true)==20051);
     Reply checked;
     assert(!checked.take(cache,c,15,100)); // GPS reply forbidden
     report[15]=3;assert(!checked.take(cache,report,16,100));

@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'ridebook'))
-from journey_check import Capture, reconcile
+from journey_check import Capture, link_windows, reconcile
 from test_route_audit import row
 from fusion_lab import ReceiptClock
 from decode_flight import slots
@@ -22,6 +22,24 @@ class Exchange(unittest.TestCase):
     def codes(self, status=1):
         header = row(23, 27, status, b'', groups=2)
         return header + b''.join(row(0, 28, status, b'', groups=2, sigma=i, listed=(2, 32)[i//2]) for i in range(4))
+
+    def test_discovery_and_encrypted_read_are_distinct(self):
+        def attempt(request, result, milestones):
+            # Byte 65 is the signed result code. The other fields through
+            # byte 69 are unused by this diagnostics record.
+            fields = bytearray(46)
+            struct.pack_into('<Iiii', fields, 0, 100, *milestones)
+            struct.pack_into('<I', fields, 20, 13200)
+            fields[41] = result
+            return row(request, 36, 3, fields, query=9)
+        data = (attempt(101, 2, (120, -1, -1)) + attempt(102, 4, (98, 10200, -1)) +
+                attempt(22, 0, (110, 10800, 11500)))
+        t = link_windows(self.log, slots(data))
+        self.assertEqual(t['check']['failed_after'], {'advertised': 1, 'connected': 1})
+        self.assertEqual(t['check']['outcomes']['matched_phone_request'], 1)
+        self.assertEqual(t['check']['read_ms']['median'], 11500)
+        self.assertEqual(t['through_last_window'], {'graph_epochs': 9, 'graph_passes': 100})
+        self.assertEqual(link_windows(self.log, slots(self.codes())), {})
 
     def test_incomplete_and_duplicate_satellites(self):
         bad = row(0, 28, 1, b'', groups=2, sigma=2, listed=2)

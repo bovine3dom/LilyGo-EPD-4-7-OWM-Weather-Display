@@ -126,6 +126,45 @@ def reconcile(log, data):
     return dict(counts)
 
 
+def link_windows(log, rows):
+    """Report transport attempts separately from receiver acquisitions.
+
+    Include attempts outside the phone export. Only the request ID links
+    an attempt to a phone read, even across badge clock adjustments.
+    """
+    outcomes = ('delivered', 'start_failed', 'timeout', 'radio_error', 'disconnected', 'cancelled')
+    attempts, stages, delays = defaultdict(Counter), defaultdict(Counter), defaultdict(list)
+    counters = {}
+    for r in rows:
+        if not r or r.kind != 36:
+            continue
+        if r.flags not in (2, 3) or not 0 <= r.quality < len(outcomes):
+            raise ValueError('Invalid Assist transport result')
+        what = 'search' if r.flags == 2 else 'check'
+        attempts[what][outcomes[r.quality]] += 1
+        if r.quality != 1 and r.receiver_tod_ms in log.ids:
+            attempts[what]['matched_phone_request'] += 1
+        elapsed = (r.x_m, r.y_m, r.measured_chain_or_unused_m)
+        if any(t < -1 or t > r.age_ms for t in elapsed):
+            raise ValueError('Invalid Assist transport timing')
+        if elapsed[2] >= 0:
+            delays[what].append(elapsed[2])
+        if r.quality:
+            stage = next((name for t, name in zip(reversed(elapsed), ('read', 'connected', 'advertised'))
+                          if t >= 0), 'startup')
+            stages[what][stage] += 1
+        counters[r.boot] = r.date, r.station
+    result = {}
+    for what, counts in attempts.items():
+        result[what] = dict(outcomes=dict(counts), failed_after=dict(stages[what]))
+        if delays[what]:
+            result[what]['read_ms'] = dict(median=median(delays[what]), maximum=max(delays[what]))
+    if counters:
+        result['through_last_window'] = dict(graph_epochs=sum(x for x, _ in counters.values()),
+                                             graph_passes=sum(x for _, x in counters.values()))
+    return result
+
+
 def badge(log, data):
     delivery = log.deliveries(slots(data))
     times, actions, unique, offsets = {}, Counter(), defaultdict(set), []
@@ -171,7 +210,8 @@ def badge(log, data):
     codes = reconcile(log, data)
     if delivery.get('matched_epochs') and codes['recorded'] == 0:
         codes['missing_replay_inputs'] = True
-    return dict(link=delivery, clock_offset=clock, matched_model_epochs={k: len(v) for k, v in unique.items()},
+    return dict(link=delivery, transport=link_windows(log, slots(data)), clock_offset=clock,
+                matched_model_epochs={k: len(v) for k, v in unique.items()},
                 file_actions=dict(actions), journal=route_audit.report(data)['counts'], codes=codes)
 
 
