@@ -16,6 +16,7 @@ struct Input {
     uint32_t when=0,utc=0,age=0,tod=0;
     int32_t x=0,y=0;
     int16_t speed=-1,course=-1;
+    field::MotionQuality uncertainty{};
     uint8_t flags=0,sigma=0;
     float phoneRadius=0; // with original Android E7 coordinates in x/y
     ProviderLocation provider;
@@ -89,7 +90,7 @@ public:
             e.kind=Input::Clock;e.utc+=(uint64_t(r.age)+uint32_t(r.chain)%1000)/1000;break;
         case 1:
             if(r.x==INT32_MIN || r.y==INT32_MIN)return false;
-            e.kind=Input::Fix;e.flags=r.flags&64;e.tod=r.tod;
+            e.kind=Input::Fix;e.flags=r.flags&64;e.tod=r.tod;e.uncertainty=r.motionQuality();
             e.x=r.x;e.y=r.y;e.speed=r.speed;e.course=r.course;e.sigma=r.sigma;
             if(e.flags && r.utc && r.utc==phoneStamp){
                 e.when=phoneMs;if(historical)e.flags|=1;phoneStamp=0;

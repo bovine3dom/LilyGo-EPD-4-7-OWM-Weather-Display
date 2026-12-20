@@ -2,6 +2,7 @@
 #pragma once
 #include "../../../tools/ridebook/ride_record.hpp"
 #include <cstddef>
+#include "../../../tools/field_atlas/motion_quality.hpp"
 namespace badge {
 struct FlightRow {
     // Reserve a wide forecast and a full receiver survey at the flush threshold.
@@ -15,6 +16,19 @@ struct FlightRow {
     int16_t speed=-1,planned=-1,predicted=-1,course=-1,delay=INT16_MIN;uint16_t run=65535,candidates=0,spread=65535;
     int8_t line=-1,quality=-1,signal=-1,good=-1,used=-1,fourth=-1;uint8_t kind=0,flags=0,sigma=255,groups=0,listed=255,view=0;
     uint32_t crc=0;
+    // SD phone fixes have no route projection. Flag bit 2 assigns
+    // the unused chainage to the two receiver errors. Keep it negative
+    // so old readers still recognise an unprojected measurement.
+    void motionQuality(field::MotionQuality q){
+        if(kind!=1 || !(flags&64) || chain!=-1 || !q.present())return;
+        flags|=4;
+        chain=-1-int32_t(q.speed+(q.bearing<<8));
+    }
+    field::MotionQuality motionQuality()const{
+        if(kind!=1 || (flags&68)!=68 || chain>=-1 || chain< -65536)return {};
+        unsigned packed=-1-chain;
+        return {uint8_t(packed),uint8_t(packed>>8)};
+    }
 };
 static_assert(sizeof(FlightRow)==80 && offsetof(FlightRow,crc)==76);
 // IO points only at the inactive, explicitly checked firmware slot. No erase operation exists.

@@ -406,7 +406,7 @@ void receive(const Reply& r,uint32_t now,bool historical){
     f.lat=r.lat*1e-7;f.lon=r.lon*1e-7;f.hasPrecision=true;
     f.sigma=ridebook::PositionNoise::android(r.radius);
     f.utc=stamp%86400000;f.unixSeconds=stamp/1000;
-    f.hasSpeed=r.speed!=65535;f.hasCourse=r.bearing!=255;
+    f.hasSpeed=r.speed!=65535;f.hasCourse=r.bearing!=255;f.uncertainty=r.uncertainty;
     if(f.hasSpeed)f.speed=r.speed*.01f;
     if(f.hasCourse)f.course=r.bearing*2;
     phoneObservation(f,r.tick(),now,historical,radio::request.id);

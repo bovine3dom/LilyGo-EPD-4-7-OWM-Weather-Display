@@ -72,8 +72,15 @@ static void chronology(){
     float radius=3080;memcpy(&r.prior,&radius,sizeof(radius));
     assert(!read.read(r,e)); // history on its own cannot set the clock
     r.kind=1;r.flags=64;r.ms-=r.age;r.x=r.y=33;r.speed=-1;
+    assert(!r.motionQuality().present());
+    r.chain=-1;r.motionQuality({73,118});
+    assert(r.chain<0 && (r.flags&4));
     assert(read.read(r,e) && e.kind==Input::Fix && e.flags==65 && e.when==7000 && e.age==200000);
     assert(e.phoneRadius==radius && e.x==10 && e.y==45 && !e.choice.run);
+    assert(e.uncertainty.speed==73 && e.uncertainty.bearing==118);
+    auto legacy=r;legacy.flags=64;assert(!legacy.motionQuality().present());
+    legacy.chain=40;legacy.motionQuality({1,1});
+    assert(legacy.chain==40 && !legacy.motionQuality().present());
     clock.advance(4001,true);assert(!clock.due(e));
     clock.advance(5001,false);assert(clock.due(e) && clock.utc()==100001);
     ProviderLocation p{99801012,uint32_t(7500-200000),131,510123456,-30012345,1250,true};

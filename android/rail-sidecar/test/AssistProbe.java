@@ -224,6 +224,29 @@ public final class AssistProbe {
             System.out.flush();
             return;
         }
+        if (args.length > 0 && args[0].equals("quality")) {
+            raw[2] = (byte)(128 | 25);
+            byte[] capabilities = Arrays.copyOf(raw, 9);
+            capabilities[8] = 1;
+            AssistPacket legacyLink = AssistPacket.negotiated(raw, raw);
+            AssistPacket a = AssistPacket.negotiated(raw, capabilities);
+            assert a.motion && a.report && a.history && !legacyLink.motion;
+            capabilities[7]++;
+            assert AssistPacket.negotiated(raw, capabilities) == null;
+            byte[] clock = a.outcome(1700000600246L, "UTC", true, AssistPacket.ACQUIRED, 12);
+            assert legacyLink.withMotion(clock, 7, 42).length == 18;
+            assert a.withMotion(clock, Float.NaN, -1).length == 18;
+            System.out.write(a.withMotion(clock, 7.25f, 90));
+            System.out.write(a.location(45, 0, 100, 42, 42, 300));
+            byte[][] pair = a.historical(1700000000123L, 45, 0, 400, 0, Float.NaN);
+            pair[0] = a.withMotion(pair[0], 0, Float.NaN);
+            assert legacyLink.retry(pair[0], 42).length == 15;
+            for (byte[] part : pair) System.out.write(a.retry(part, 600123));
+            System.out.write(a.withMotion(a.clock(1700000600246L, "UTC", true), Float.NaN, 180));
+            System.out.write(a.location(45, 0, 100, Float.NaN, 42, 300));
+            System.out.flush();
+            return;
+        }
         if (args.length > 0 && args[0].equals("outcomes")) {
             raw[2] = (byte)(128 | 25);
             AssistPacket a = AssistPacket.parse(raw);

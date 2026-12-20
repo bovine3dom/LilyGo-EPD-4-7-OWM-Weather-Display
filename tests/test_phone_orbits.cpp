@@ -370,6 +370,31 @@ int main(int argc,char** argv){
     test();nearby();
     if(argc==2 && !strcmp(argv[1],"locks")){recordedLocks();return 0;}
     if(argc==1)return 0;
+    if(!strcmp(argv[1],"quality")){
+        Request live=q;live.history=live.report=true;
+        uint8_t bytes[20]{},header[9]{};
+        assert(live.read(bytes,false)==8 && live.read(header,true)==9 && header[8]==1 && !memcmp(bytes,header,8));
+        auto get=[&](unsigned n){assert(fread(bytes,1,n,stdin)==n);return bytes;};
+        Reply r;
+        assert(r.take(live,get(20),20,1000) && !r.complete && r.reason==Acquired);
+        assert(r.take(live,get(20),20,1010) && r.stamp()==1700000599946LL);
+        assert(r.uncertainty.speed==field::MotionQuality::encode(7.25f));
+        assert(r.uncertainty.bearing==field::MotionQuality::encode(90));
+        SignalQueue queue;SignalFrame frame{};Historical history;
+        for(unsigned n:{17,18}){
+            assert(SignalFrame::valid(live,get(n),n));
+            assert(queue.push(bytes,n,1100) && queue.pop(frame));
+            assert(history.take(frame)==(n==18));
+        }
+        assert(history.fix.uncertainty.speed==1 && !history.fix.uncertainty.bearing);
+        assert(history.fix.stamp()==1700000000123LL && history.fix.age==600123);
+        r={};live.manual=true;
+        assert(r.take(live,get(17),17,1200) && r.take(live,get(20),20,1210));
+        assert(!r.uncertainty.speed && r.uncertainty.bearing==field::MotionQuality::encode(180));
+        assert(getchar()==EOF);
+        puts("Phone motion uncertainty: automatic, historical retry and manual passed");
+        return 0;
+    }
     if(!strcmp(argv[1],"phase")){
         Request live=q;live.history=true;
         SignalStream stream;

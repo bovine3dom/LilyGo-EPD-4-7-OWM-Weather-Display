@@ -160,14 +160,14 @@ void cardObserve(const badge::RideReading& r,bool onGraph,bool deferred=false,ui
         // A cached sample can precede boot. Convert the tick difference
         // first so it appears before the newest graph epoch at t >= 0.
         float t=deferred?float(int64_t(delivered)-uint32_t(delivered-r.tick))*.001f:r.tick*.001f;
-        if(cardNet)cardNet->observe({t,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f},r.fromPhone,
+        if(cardNet)cardNet->observe({t,r.raw,r.course*v,r.sigma,measured,measured?v:-1.f,r.uncertainty},r.fromPhone,
                                     int64_t(r.utc)*1000+r.tod%1000);
     }
     if(!awayFromTable && !cardRide && !trip.place.id)return;
     if(!allocateJourney())return;
     eur::sd::ReceiverEpoch epoch{r.latE5,r.lonE5,r.utc,r.tick,r.kmh,r.sigma,r.fromPhone,
                                  uint16_t(r.tod%1000),deferred,r.course.x,r.course.y};
-    epoch.request=r.request;
+    epoch.request=r.request;epoch.uncertainty=r.uncertainty;
     if(!awayFromTable && cardRide->buffering())cardRide->field(epoch,timetable,trip.place.id);
     else cardRide->add(epoch);
 }

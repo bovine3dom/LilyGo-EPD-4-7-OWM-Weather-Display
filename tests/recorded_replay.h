@@ -79,6 +79,7 @@ struct Replay {
         if(omit&WideGPS)f.sigma*=2;
         f.hasPrecision=true;f.utc=e.tod;f.unixSeconds=e.utc;
         f.hasSpeed=e.speed>=0 && !(omit&Velocity);f.hasCourse=e.course>=0 && !(omit&Velocity);
+        if(!(omit&Velocity))f.uncertainty=e.uncertainty;
         if(f.hasSpeed)f.speed=e.speed*.1f;
         if(f.hasCourse)f.course=e.course;
         auto raw=book.project(f.lon,f.lat);uint32_t at=e.when-e.age;

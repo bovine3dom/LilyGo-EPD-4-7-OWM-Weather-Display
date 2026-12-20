@@ -16,7 +16,7 @@ final class AssistPacket {
     static final int CACHED = 8, ACQUIRED = 9;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, forecast, history, adaptive, network, check, report;
+    final boolean manual, extended, raw, forecast, history, adaptive, network, check, report, motion;
     // A check is a zero-duration SYNC. Earlier apps send only the clock.
     static final int CHECK_PROFILE = 22;
     static final int NETWORK_TIME = 0x28, NETWORK_POSITION = 0x29;
@@ -26,6 +26,7 @@ final class AssistPacket {
 
     private AssistPacket(ByteBuffer input) {
         // A legacy orbit-only request is now a clock sync. It never starts GPS.
+        motion = input.limit() == 9 && (input.get(8) & 1) != 0;
         kind = input.get(1);
         id = input.getInt(4);
         int seconds = input.get(2) & 255;
@@ -50,6 +51,29 @@ final class AssistPacket {
         if (value == null || value.length != 8 || value[0] != 1 || value[1] < PAIR || value[1] > POSITION)
             return null;
         return new AssistPacket(ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN));
+    }
+
+    // The second encrypted read can add a capability byte. An older
+    // badge returns the same eight bytes on both reads.
+    static AssistPacket negotiated(byte[] first, byte[] again) {
+        if (parse(first) == null || again == null || (again.length != 8 && again.length != 9)
+                || !Arrays.equals(first, 0, 8, again, 0, 8)) return null;
+        return new AssistPacket(ByteBuffer.wrap(again).order(ByteOrder.LITTLE_ENDIAN));
+    }
+
+    private static int motionCode(float v) {
+        if (!Float.isFinite(v) || v < 0) return 0;
+        return (int)Math.min(255, 1 + Math.ceil(16 * Math.sqrt(v)));
+    }
+    byte[] withMotion(byte[] header, float speedSigmaMps, float bearingSigmaDeg) {
+        if (!motion || (header[0] != 0x11 && header[0] != HISTORY_TIME)) return header;
+        int speed = motionCode(speedSigmaMps), bearing = motionCode(bearingSigmaDeg);
+        if ((speed | bearing) == 0) return header;
+        int n = header.length;
+        byte[] frame = Arrays.copyOf(header, n + 2);
+        frame[n] = (byte)speed;
+        frame[n + 1] = (byte)bearing;
+        return frame;
     }
 
     private ByteBuffer start(int n, int type) {
@@ -157,7 +181,7 @@ final class AssistPacket {
     byte[] retry(byte[] frame, long ageMs) {
         if (frame[0] == 0x23)
             return start(16, 0x27).put(frame[5]).putInt((int)ageMs).put(frame, 8, 6).array();
-        byte[] copy = frame.clone();
+        byte[] copy = frame[0] == HISTORY_TIME && !motion ? Arrays.copyOf(frame, 15) : frame.clone();
         ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putInt(1, id);
         if (copy[0] == HISTORY_TIME || copy[0] == NETWORK_TIME) dateHistory(copy, ageMs);
         return copy;

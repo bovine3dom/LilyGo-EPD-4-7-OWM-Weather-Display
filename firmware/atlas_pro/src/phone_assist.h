@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cmath>
 #include "pcf_clock.h"
+#include "../../../tools/field_atlas/motion_quality.hpp"
 
 namespace badge::phone {
 // Each transfer fits a default ATT MTU. The request id belongs to one radio window.
@@ -65,6 +66,14 @@ struct Request {
         if(kind==Locate)out[3]|=128|(raw?64:0)|(network && raw && history?32:0);
         for(int i=0;i<4;i++)out[4+i]=uint8_t(id>>(8*i));
     }
+    // Keep the first encrypted read unchanged. Sidecar 1.22 repeats
+    // the read to get capabilities for this nonce, before starting GPS.
+    unsigned read(uint8_t* out,bool repeat)const{
+        bytes(out);
+        if(!repeat || (kind!=Locate && kind!=CheckCache))return 8;
+        out[8]=1; // motion uncertainty on fix headers
+        return 9;
+    }
 };
 struct Reply {
     int64_t utcMs=0;uint32_t zone=0,at=0;
@@ -72,6 +81,7 @@ struct Reply {
     float radius=0;
     uint16_t speed=65535;uint32_t age=0;
     uint8_t bearing=255;
+    field::MotionQuality uncertainty{};
     Reason reason=None;uint16_t detail=0;
     bool complete=false;
     uint8_t checked=0; // 0: legacy clock, 1: GPS cache, 2: network sharing enabled
@@ -79,6 +89,8 @@ struct Reply {
     // own elapsed age relative to this time. Never date a cached fix as new.
     bool take(Request req,const uint8_t* p,unsigned n,uint32_t now){
         if(complete || n<5 || u32(p+1)!=req.id)return false;
+        bool quality=req.kind==Locate && p[0]==0x11 && (n==17 || n==20);
+        if(quality)n-=2;
         bool status=req.report && !req.manual && req.kind==Locate;
         bool report=req.kind==Locate && n==18 && ((req.manual && p[0]==0x10) ||
             (status && (p[0]==0x10 || p[0]==0x11)));
@@ -91,6 +103,7 @@ struct Reply {
                    (p[15]==Acquired && p[0]!=0x11))return false;
                 reason=Reason(p[15]);detail=u16(p+16);
             }
+            if(quality)uncertainty={p[n],p[n+1]};
             utcMs=1000LL*u32(p+5)+u16(p+9);zone=u32(p+11);at=now;
             complete=p[0]==0x10;return true;
         }
@@ -108,6 +121,8 @@ struct Reply {
         if(lat< -900000000 || lat>900000000 || lon< -1800000000 || lon>1800000000 ||
            !(radius>0) || !std::isfinite(radius) || (speed!=65535 && speed>14000) ||
            (bearing!=255 && bearing>=180))return false;
+        if(speed==65535)uncertainty.speed=0;
+        if(bearing==255)uncertainty.bearing=0;
         complete=true;return true;
     }
     // Type 19 joins one Android exchange to its delivery decision. Keep

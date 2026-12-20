@@ -14,7 +14,7 @@ struct SignalFrame {
         if(n<5 || u32(p+1)!=req.id || *p<0x20 || *p>0x2b)return false;
         if(req.kind==CheckCache){if(*p<0x28)return false;}
         else if(!req.raw || req.kind!=Locate)return false;
-        if(*p>=0x2a)return req.history && n==(*p==0x2a?15:18);
+        if(*p>=0x2a)return req.history && (*p==0x2a?(n==15 || n==17):n==18);
         if(*p>=0x28)return req.history && req.network && (*p==0x28?(n==20 && p[19]<=1):n==18);
         if(*p==0x27)return req.adaptive() && n==16 && u32(p+6)<=INT32_MAX;
         constexpr uint8_t sizes[]={20,20,20,14,20,8,20};
@@ -36,6 +36,8 @@ struct Historical {
         if((*p!=0x2a && *p!=0x28) || !PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
         network=*p==0x28;sample=network?u32(p+15):0;cached=network && p[19];
         fix={};fix.at=frame.at;fix.age=u32(p+11);
+        // SignalQueue zero-fills the legacy 15-byte GPS header.
+        if(!network)fix.uncertainty={p[15],p[16]};
         fix.utcMs=1000LL*u32(p+5)+u16(p+9)+fix.age;
         expected=*p+1;return false;
     }

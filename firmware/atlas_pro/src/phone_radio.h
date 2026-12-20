@@ -111,7 +111,10 @@ inline void gatt(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
         bool ok=connected && r.conn_id==connection && r.handle==handle && !r.offset && !failed &&
                 (request.kind!=Pair || bonded);
         esp_gatt_rsp_t rsp{};rsp.attr_value.handle=r.handle;
-        if(ok){rsp.attr_value.len=8;request.bytes(rsp.attr_value.value);if(!requestedAt)requestedAt=millis();}
+        if(ok){
+            rsp.attr_value.len=request.read(rsp.attr_value.value,requestedAt!=0);
+            if(!requestedAt)requestedAt=millis();
+        }
         check(esp_ble_gatts_send_response(iface,r.conn_id,r.trans_id,ok?ESP_GATT_OK:ESP_GATT_INSUF_AUTHORIZATION,&rsp));break;
     }
     case ESP_GATTS_WRITE_EVT:{

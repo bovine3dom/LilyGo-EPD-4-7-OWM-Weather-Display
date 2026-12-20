@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "gnss_sky.h"
+#include "../../../tools/field_atlas/motion_quality.hpp"
 #include "altimeter.h"
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 namespace badge {
-struct NavFix {double lat=0,lon=0;float speed=0,course=0,sigma=8;uint32_t utc=0,unixSeconds=0;bool hasSpeed=false,hasCourse=false,hasPrecision=false;};
+struct NavFix {double lat=0,lon=0;float speed=0,course=0,sigma=8;uint32_t utc=0,unixSeconds=0;bool hasSpeed=false,hasCourse=false,hasPrecision=false;field::MotionQuality uncertainty{};};
 // A position-only report can precede the measured speed for the same second.
 struct SpeedReading {
     float speed=-1;uint32_t at=0;

@@ -41,6 +41,7 @@ public final class Assist extends Service {
     private long searchStart, searchEnd;
     private PowerManager.WakeLock wake;
     private AssistPacket request;
+    private byte[] firstRead;
     private byte[] second;
     private AssistSignals signals;
     private final SignalOutbox.Pending pending = new SignalOutbox.Pending();
@@ -250,7 +251,16 @@ public final class Assist extends Service {
         @Override public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] bytes, int result) {
             if (link != g || c != data || stopping || request != null) return;
             gattResult = result;
-            AssistPacket parsed = result == BluetoothGatt.GATT_SUCCESS ? AssistPacket.parse(bytes) : null;
+            AssistPacket parsed = result != BluetoothGatt.GATT_SUCCESS ? null : firstRead == null
+                    ? AssistPacket.parse(bytes) : AssistPacket.negotiated(firstRead, bytes);
+            if (firstRead == null && parsed != null && !pairing
+                    && (parsed.kind == AssistPacket.POSITION || parsed.check)) {
+                firstRead = bytes.clone();
+                try {
+                    if (g.readCharacteristic(c)) return;
+                } catch (RuntimeException ignored) { /* Use the original request. */ }
+                firstRead = null;
+            }
             if (parsed == null || pairing != (parsed.kind == AssistPacket.PAIR)) {
                 finish("Check pairing on the badge");return;
             }
@@ -264,6 +274,7 @@ public final class Assist extends Service {
                 Recorder.link(event("assistRequest").v("manual", request.manual)
                         .v("windowMs", request.duration).v("targetM", request.target).v("check", request.check)
                         .v("extended", request.extended).v("rawLink", request.raw).v("history", request.history)
+                        .v("motionQuality", request.motion)
                         .v("forecast", request.forecast).v("records", forecast == null ? 0 : forecast.count));
             }
             if (forecast != null) {
@@ -370,9 +381,16 @@ public final class Assist extends Service {
                 && request.supported(fix.getAccuracy(), now - fix.getElapsedRealtimeMillis())
                 && fix.getTime() >= 1577836800000L && fix.getTime() < 2147483647000L;
     }
+    private byte[] withMotion(byte[] header, Location fix) {
+        return request.withMotion(header,
+                fix.hasSpeed() && fix.hasSpeedAccuracy() ? fix.getSpeedAccuracyMetersPerSecond() : Float.NaN,
+                fix.hasBearing() && fix.hasBearingAccuracy() ? fix.getBearingAccuracyDegrees() : Float.NaN);
+    }
     private byte[][] asHistory(Location fix) {
-        return request.historical(fix.getTime(), fix.getLatitude(), fix.getLongitude(), fix.getAccuracy(),
+        byte[][] pair = request.historical(fix.getTime(), fix.getLatitude(), fix.getLongitude(), fix.getAccuracy(),
                 fix.hasSpeed() ? fix.getSpeed() : Float.NaN, fix.hasBearing() ? fix.getBearing() : Float.NaN);
+        if (pair != null) pair[0] = withMotion(pair[0], fix);
+        return pair;
     }
     private void historical(Location fix, long now) {
         if (!request.history || fix == null || fix.isMock() || !fix.hasAccuracy()
@@ -381,7 +399,8 @@ public final class Assist extends Service {
         if (pair == null) return;
         cachedTimes.add(fix.getTime());
         Recorder.link(event("assistHistory").v("utcMs", fix.getTime()).v("fixNs", fix.getElapsedRealtimeNanos())
-                .v("ageMs", now - fix.getElapsedRealtimeMillis()).v("position", Base64.encodeToString(pair[1], Base64.NO_WRAP)));
+                .v("ageMs", now - fix.getElapsedRealtimeMillis()).v("header", Base64.encodeToString(pair[0], Base64.NO_WRAP))
+                .v("position", Base64.encodeToString(pair[1], Base64.NO_WRAP)));
         signals.outbox.priorityAt(fix.getElapsedRealtimeMillis(), pair);
         pump();
     }
@@ -603,6 +622,7 @@ public final class Assist extends Service {
             deliveryStatus = request.check ? "Checked locations" : "Clock sent";
             clock = request.check ? request.checked(utc, zone, shareNetwork) :
                     request.outcome(utc, zone, second != null, acquired ? AssistPacket.ACQUIRED : reason, detail);
+            if (second != null) clock = withMotion(clock, best);
         }
         if (!pairing) {
             Events.Row sent = event("assistReply").v("utcMs", utc)
@@ -661,7 +681,7 @@ public final class Assist extends Service {
         ending = signalWrite = cacheWrite = networkWrite = waitingMtu = false;
         lastNetwork = -1;
         cachedTimes.clear();
-        BluetoothGatt old = link;link = null;request = null;best = null;second = null;data = null;
+        BluetoothGatt old = link;link = null;request = null;firstRead = null;best = null;second = null;data = null;
         if (old != null) {
             try { old.disconnect(); } catch (RuntimeException ignored) {}
             try { old.close(); } catch (RuntimeException ignored) {}

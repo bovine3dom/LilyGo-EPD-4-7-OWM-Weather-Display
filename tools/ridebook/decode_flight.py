@@ -18,6 +18,14 @@ FIELDS = ('tag boot ms utc receiver_tod_ms date station x_m y_m measured_chain_o
 Reading = namedtuple('Reading', FIELDS)
 
 
+def motion_quality(row):
+    """Return speed (m/s) and bearing (degrees) 68% half-widths for a phone fix."""
+    codes = -1 - row.measured_chain_or_unused_m
+    if row.kind != 1 or row.flags & 68 != 68 or not 1 <= codes <= 65535:
+        return None, None
+    return tuple((v-1)**2/256 if v else None for v in (codes & 255, codes >> 8))
+
+
 def slots(data):
     """Keep a damaged slot as a boundary for time-series analysis."""
     if len(data) % ROW.size:

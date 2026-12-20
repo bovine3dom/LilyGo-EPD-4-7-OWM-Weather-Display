@@ -11,6 +11,7 @@ struct RideReading {
     int32_t latE5=0,lonE5=0;float coarse=0;
     float shift=0,velocity=NAN;ridebook::RailCovariance filter{};bool fromPhone=false;
     uint32_t request=0;
+    field::MotionQuality uncertainty{};
     // Carry the single Kalman update for this receiver epoch across a gap.
     // The raw point still supplies the trip journal and timetable comparison.
     template<class Tracker> void filtered(const Tracker& t,const field::Pose& pose){
@@ -79,8 +80,10 @@ inline RideReading rideReading(const NavFix& r,uint32_t tick,field::V raw,Locati
     bool aligned=loc.lateral2<=strip*strip && (r.speed<=2 || (r.hasCourse && loc.dir!=0));
     // An unreported precision can support navigation; it cannot establish a stationary position cluster.
     float sigma=!r.hasSpeed && !r.hasPrecision?std::max(r.sigma,35.f):r.sigma;
-    return {r.utc,tick,r.unixSeconds,line,r.hasSpeed?r.speed*3.6f:NAN,sigma,raw,loc,aligned,{},
+    RideReading reading{r.utc,tick,r.unixSeconds,line,r.hasSpeed?r.speed*3.6f:NAN,sigma,raw,loc,aligned,{},
             int32_t(std::lround(r.lat*1e5)),int32_t(std::lround(r.lon*1e5))};
+    reading.uncertainty=r.uncertainty;
+    return reading;
 }
 // The marker can use GGA as soon as it arrives. The recorder waits briefly for the Doppler
 // speed/date from RMC. Measure a receiver epoch once, even across separate UART drains.

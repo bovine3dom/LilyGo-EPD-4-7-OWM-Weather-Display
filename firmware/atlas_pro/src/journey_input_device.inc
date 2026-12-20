@@ -31,7 +31,7 @@ void fix(const Input& e){
         f.lat=eur::RailChart::latitude(p);f.lon=eur::RailChart::longitude(p);f.sigma=e.sigma;
     }
     f.hasPrecision=true;f.utc=e.tod;f.unixSeconds=e.utc;
-    f.hasSpeed=e.speed>=0;f.hasCourse=e.course>=0;
+    f.hasSpeed=e.speed>=0;f.hasCourse=e.course>=0;f.uncertainty=e.uncertainty;
     if(f.hasSpeed)f.speed=e.speed*.1f;
     if(f.hasCourse)f.course=e.course;
     uint32_t measured=e.when-e.age;
