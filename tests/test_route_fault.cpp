@@ -77,4 +77,19 @@ int main(int argc,char** argv){
         fault=pg;if(!pg)assert(!start());else assert(start() && query()==PathStatus::Invalid);
     }
     fault=-1;assert(start() && query()==PathStatus::Ok);
+    // Compare the sequential cursor with a fresh binary search, including
+    // a section boundary, a backward seek and a different vehicle.
+    unsigned step=0;
+    for(unsigned i:{1u,2u,0u,2u,1u,0u,1u}){
+        auto r=run;if(++step==7)++r.vehicle;
+        CurveLeg reference;uint8_t flags2;
+        assert(other.open(read,file.size(),ed,sh));
+        auto status=other.leg(read,r,i,reference,flags2);
+        assert(card.leg(read,r,i,leg,flags)==status && flags==flags2);
+        if(status!=PathStatus::Ok)continue;
+        assert(leg.lengthCm()==reference.lengthCm());
+        CurvePosition q{};
+        assert(card.position(read,leg,0,p)==other.position(read,reference,0,q));
+        assert(p.latE6==q.latE6 && p.lonE6==q.lonE6);
+    }
 }

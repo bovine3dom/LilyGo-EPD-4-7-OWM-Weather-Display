@@ -43,6 +43,9 @@ class RouteCard {
     struct Tab {uint32_t off=0,n=0;uint16_t size=0,cap=0;};
     struct Section {uint32_t vehicle,service;uint16_t at,n;uint32_t pattern;};
     Tab tab[Tables];alignas(4) uint8_t buf[Page]{};
+    // Consecutive calls usually use the same section or its successor.
+    // Keep an index, never a pointer into the single shared page.
+    uint32_t lastVehicle=0,lastCall=0,upper=0;
     uint32_t page=UINT32_MAX,seed=0,epoch=0,firstRouted=UINT32_MAX,shortWeight=0;bool ok=false,waypoints=false;
     static bool span(uint32_t p,uint32_t n,uint32_t total){return p<=total && n<=total-p;}
     static int32_t wrap(int32_t v){return v>180000000?v-360000000:v< -180000000?v+360000000:v;}
@@ -82,7 +85,7 @@ class RouteCard {
     uint32_t reads=0;
     bool annotated()const{return ok && tab[Ranges].off;}
     float shorterPrior()const{return shortWeight*.0001f;}
-    void remove(){ok=false;page=UINT32_MAX;if(!++epoch)++epoch;}
+    void remove(){ok=false;upper=0;page=UINT32_MAX;if(!++epoch)++epoch;}
     // The local atlas manifest supplies both hashes. A new station object has a new object hash.
     template<class Read> bool open(Read& rd,uint64_t bytes,const uint8_t (&edition)[32],const uint8_t (&station)[32]){
         remove();reads=1;tab[Ranges]=tab[Limits]={};
@@ -116,10 +119,22 @@ class RouteCard {
         out={};flags=0;if(!ok)return PathStatus::Invalid;
         if(run.count<2 || call>=unsigned(run.count)-1 || unsigned(run.section)+run.count-1>65535)return PathStatus::OutsideLeg;
         uint32_t absolute=run.section+call,lo=0,hi=tab[Sections].n;Section s{};
+        auto before=[&](){return s.vehicle<run.vehicle || (s.vehicle==run.vehicle && s.at<=absolute);};
+        if(upper && lastVehicle==run.vehicle && lastCall+1==absolute){
+            lo=upper;
+            // Seek the same upper bound as the binary search. Fall back
+            // to the remaining range if several sections start together.
+            for(unsigned n=0;n<2 && lo<hi;++n){
+                if(!section(rd,lo,s))return PathStatus::Invalid;
+                if(!before()){hi=lo;break;}
+                ++lo;
+            }
+        }
         while(lo<hi){auto mid=lo+(hi-lo)/2;if(!section(rd,mid,s))return PathStatus::Invalid;
-            if(s.vehicle<run.vehicle || (s.vehicle==run.vehicle && s.at<=absolute))lo=mid+1;else hi=mid;}
+            if(before())lo=mid+1;else hi=mid;}
         if(!lo)return PathStatus::Missing;
         if(!section(rd,lo-1,s))return PathStatus::Invalid;
+        upper=lo;lastVehicle=run.vehicle;lastCall=absolute;
         if(s.vehicle!=run.vehicle || s.service!=run.service || s.at<run.section || s.at>absolute || absolute+1>=uint32_t(s.at)+s.n ||
            uint32_t(s.at)+s.n>uint32_t(run.section)+run.count)return PathStatus::Missing;
         auto p=row(rd,Patterns,s.pattern);if(!p)return PathStatus::Invalid;
