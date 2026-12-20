@@ -65,10 +65,15 @@ cache before each cold pass. Each warm pass repeated the same request.
 |---|---:|---:|---:|---:|
 | Original | 2,978 ms | 2,933,248 | 645–646 ms | 94,208 |
 | LZ4 sample | 2,666–2,757 ms | 2,003,456 | 560–583 ms | 46,592 |
+| Full LZ4 files (one pair) | 2,645 ms | 1,996,288 | 565 ms | 46,592 |
+
+The full-file pair used the installed edition 19 files after verification.
+A separate run with display and receiver work between search steps took 3,126 ms cold and 697 ms warm.
+The longest steps took 57.6 ms cold and 28.8 ms warm.
 
 Each pass found 256 candidates, selected five services and projected seven paths.
 All 16 frames per pass gave the same combined checksum for the marker, speed and
-path distributions on one core and two cores. All eight passes saved 153 audit rows each.
+path distributions on one core and two cores. Each pass saved all 153 audit rows.
 
 To repeat the test, build with `LILY_SD_FAST=1`, `-DH752_WIDE_TRIAL`,
 `-DH752_DUAL_CLOCKS` and `-DH752_PACK_TRIAL`. Connect USB power.
