@@ -232,6 +232,18 @@ static void fusedMotion(){
     TunnelAnchor entry{{Day+36040,2000,1,0},123,0,0,50};RailFusion expressBank;
     auto cruising=expressBank.at(fast.tt,expressRide,entry,120123);
     assert(fabsf(cruising.point.speed-62.81f)<.01f && cruising.speedSpread>6 && cruising.positionSpread>650 && cruising.positionSpread<800 && cruising.speedKnown);
+    // A possible interruption on the selected express must change
+    // distance AND speed on the same cells. A no-delay rank still runs.
+    RailFusion incident;
+    Disruption d{.08f};d.episodes=serviceCycle;incident.disruption(d);
+    auto law=incident.query(fast.tt,expressRide,entry,180123);
+    auto regular=expressBank.query(fast.tt,expressRide,entry,180123);
+    assert(law.valid() && regular.valid() && law.density->n==1);
+    auto& p0=law.density->paths[0];auto& normal=regular.density->paths[0];
+    assert(p0.x[1]<normal.x[1] && p0.x[MotionLaw::Half]==normal.x[MotionLaw::Half]);
+    auto speeds=incident.velocities();assert(speeds && !speeds->interruption && speeds->slowTail==d.base);
+    assert(speeds->moment(0,0).mean==0 && speeds->moment(0,MotionLaw::Half).mean>0);
+    assert(!expressRide.meter.visit_count && !expressRide.events.n);
     auto end=expressBank.at(fast.tt,expressRide,entry,800123);
     assert(end.point.platform && end.pastEnd && !end.speedKnown && end.positionSpread==0 && !innovation(end,25000,6,1,0).ok);
 }

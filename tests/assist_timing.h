@@ -817,8 +817,9 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     return true;
 }
 enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps, Reference, Regimes, Clocks, Activity };
-static constexpr DiscoveryTrial production(const char* name,bool tracks=BranchNoise::jointTrial().conditionalTracks){
+static constexpr DiscoveryTrial production(const char* name,bool tracks=BranchNoise::clockTrial().conditionalTracks){
     auto test=shared[3];test.name=name;test.tracks=tracks;
+    test.disruption=BranchNoise::clockTrial().disruption;
     test.episodes=ridebook::searchCycle;test.searchOnly=true;
     return test;
 }
@@ -827,7 +828,7 @@ static auto regimes(){
         auto t=production(name);t.serviceDiagnostics=false;
         // Reconstruct the pre-interruption control for the factorial trial.
         t.episodes={};t.searchOnly=false;
-        if(service)t.disruption.episodes=ridebook::serviceCycle;
+        t.disruption.episodes=service?ridebook::serviceCycle:ridebook::EpisodeNoise{};
         if(onset)t.episodes={onset,60,.35f};
         return t;
     };

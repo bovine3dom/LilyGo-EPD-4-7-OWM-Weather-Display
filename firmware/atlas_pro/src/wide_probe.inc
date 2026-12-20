@@ -95,7 +95,7 @@ void run(unsigned limit,bool sliced){
     if(!ride){Serial.println("WIDEBENCH allocation");return;}
     auto& j=*ride;auto& path=j.passage;
 #ifdef H752_JOINT_TRIAL
-    path.branchNoise(eur::BranchNoise::jointTrial());
+    path.branchNoise(eur::BranchNoise::clockTrial());
 #endif
     // The test already holds a second journey when a live ride exists.
     path.serviceBudget(limit,[](size_t bytes){return clockBlock(bytes,bool(cardRide));});

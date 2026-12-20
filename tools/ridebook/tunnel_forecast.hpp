@@ -141,11 +141,9 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
         // motion cells and frames until the anchor or the service changes.
         auto reference=measured && i==fitted && prepared?*prepared:q.profile(i,measured?1:rate,launch?NAN:through);
         auto leg=reference;
-#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
         RunningRestriction incident;
         bool restricted=false;
         float incidentLoss=0;
-#endif
         if(anchored){
             float v=restart?0:a.mps;
             if(traffic.seconds>0){
@@ -199,7 +197,6 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             leg=LegSpeed::scheduled(distance,float(runtime)/rate,0,leg.finish,
                                     q.limits?q.limits->direction(dir):nullptr,dir*s);
         float dur=leg.duration;
-#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
         // A measured crawl already has a clearance law. The next
         // possible incident starts on the remaining running clock.
         if(!restricted && std::isfinite(progress.episode.onset)){
@@ -208,25 +205,18 @@ inline Forecast forecastPhase(const RunPlan& q,const TunnelAnchor& a,uint32_t no
             restricted=incidentLoss>0;
         }
         dur+=incidentLoss;
-#endif
         firstLeg=false;
         if(t<used){arrival(i+1,used+dur,leg.finish);return out;}
         if(t<used+dur){
             float dt=t-used;
-#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
             auto clock=restricted?incident.at(dt):RunningRestriction::Sample{dt,1};
             dt=clock.progress;auto p=leg.at(dt);p.mps*=clock.rate;
-#else
-            auto p=leg.at(dt);
-#endif
             out.platform=false;out.atStation=0;out.chain=s+dir*std::clamp(p.metres,0.f,distance);
             out.speed=p.mps;out.scheduleMps=p.mps;
             if(anchored){
                 if(measured)out.scheduleMps=reference.passage(span-distance+p.metres).mps;
                 out.blend=dt<leg.brakeAt;
-#if !defined(ARDUINO_ARCH_ESP32) || defined(H752_DARWIN_TRIAL)
                 if(clock.rate<1 && progress.episode.brake>0)out.blend=false;
-#endif
                 if(out.blend && measured){
                     float raw=std::max(0.f,1-dt/leg.first);
                     if(std::isfinite(a.mps))out.gpsWeight=raw;

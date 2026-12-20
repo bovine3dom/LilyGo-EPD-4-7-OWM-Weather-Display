@@ -36,6 +36,11 @@ struct BranchNoise {
         n.pace={.4f};n.conditionalTracks=true;
         return n;
     }
+    static constexpr BranchNoise clockTrial(){
+        auto n=jointTrial();
+        n.disruption.episodes=ridebook::serviceCycle;
+        return n;
+    }
 };
 class RouteOdds {
     float logOdds=0,initial=.5f;

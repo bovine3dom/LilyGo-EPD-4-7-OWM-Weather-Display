@@ -48,13 +48,7 @@ struct RunningRestriction {
 // platform clock; a new running episode cannot displace its departure.
 struct EpisodeNoise {
     float onsetS=0,holdS=60,brake=.35f;
-    bool enabled()const{
-#if defined(ARDUINO_ARCH_ESP32) && !defined(H752_DARWIN_TRIAL) && !defined(H752_DEPARTURE_TRIAL)
-        return false;
-#else
-        return onsetS>0 && holdS>0 && brake>0;
-#endif
-    }
+    bool enabled()const{return onsetS>0 && holdS>0 && brake>0;}
     struct Draw {
         float onset=INFINITY,wait=0,brake=0;
         // Spend the delay once, including across intermediate timing
