@@ -48,7 +48,9 @@ and the second in 27 ms with the compact cache.
 The build checks the station records, offsets, search lists, latitude grid and rail chains.
 The badge compares each source digest with the mounted card manifest.
 If the name table changes, the badge reads the new directory from the SD card.
-See [SD accelerators](atlas-accelerators.md) to enable compressed reads with the same cache.
+Prepare [compressed station tables and moving-train indexes](atlas-accelerators.md#timetable-pages)
+for faster SD reads with the same cache. The normal timetable pack contains both sets.
+You can also [build the motion files on the badge](atlas-accelerators.md#prepare-the-card-in-the-badge).
 
 ### Check the wide railway map
 

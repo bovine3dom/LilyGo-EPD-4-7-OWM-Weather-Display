@@ -75,6 +75,30 @@ The probe writes the requested pages to a temporary directory, reads them throug
 the standard decoder and removes the sample. This search used 460 pages.
 The full files can have different seek times. The host packer also uses LZ4 HC.
 
+### Prepare the card in the badge
+
+Use a card reader for the fastest installation. For a card that stays in the badge,
+build the Europe image with `LILY_SD_FAST=1` and add `-DH752_MOTION_BUILD`
+to `PLATFORMIO_BUILD_FLAGS`. The travel image needs only the LZ4 reader.
+The badge can build the motion files from its existing edition. It uses standard LZ4.
+The host can make smaller files with LZ4 HC.
+
+1. Connect USB power. Keep the battery at 20% or more. Leave the badge on the live map.
+2. Send `l`. Check for a verified SD log and a reported free space value.
+   Allow at least 520 MiB free for edition 19.
+3. Send `!lz4a` to build missing motion files in order of increasing source size.
+   To select one source, use `!lz40` for Europe, `!lz41` for Great Britain,
+   `!lz42` for Irish Rail, `!lz43` for Northern Ireland or `!lz44` for Trenitalia.
+4. Send `!lz4?` for progress. Keep the card in the badge until `MOTION done`.
+   Use `!lz4x` to stop after the current chunk. A new command skips installed files.
+
+The job reads up to 256 KiB per step. The map and recorder can use the card between steps.
+The badge compares the source SHA-256 with the atlas manifest. It then reads the entire
+temporary file back, compares the directory and checks the compressed payload SHA-256.
+A rename publishes each verified file in `FIELDATLAS/fast`. The badge can use it immediately.
+After an interruption, a `Pxxxxxxx.TMP` file can remain in that directory.
+The reader ignores these files. The status line identifies the temporary file for inspection.
+
 ## Map chunks
 
 The [H3 cell layout](https://h3geo.org/docs/library/index/cell/) uses seven
