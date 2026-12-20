@@ -142,15 +142,11 @@ Across all 13 seeds, reported speed uncertainty ranged from 0.59 to 7.31 m/s. Be
 The 18:56:00 UTC seed had the smallest uncertainties for speed and bearing. The control still put most probability beyond the target.
 A good measurement of 80 km/h at departure can precede a slow approach to the next station.
 
-[Sidecar](../android/rail-sidecar/src/org/railbadge/sidecar/Events.java) records both uncertainties.
-The [Assist packet](../android/rail-sidecar/src/org/railbadge/sidecar/AssistPacket.java) sends position accuracy, speed and bearing.
-The [local tracker](../tools/field_atlas/tracker.hpp) starts a new track hypothesis with speed variance 4 m²/s².
-Its initial speed standard deviation is 2 m/s for both precise and uncertain measurements.
-
-Test receiver uncertainty and a possible change in train speed separately.
-One describes the measurement at the start of the gap. The other describes motion during the gap.
-Keep the measured speed and bearing. Compare a range of possible initial speeds and headings using the reported uncertainties.
-Use the same withheld observations and the same raw signals to score the change.
+[Sidecar 1.22](phone-assist.md#motion-uncertainty-in-version-122) sends both uncertainties.
+The [local tracker](../tools/field_atlas/tracker.hpp) adds the reported speed variance to the initial variance of 4 m²/s².
+Bearing uncertainty reduces the weight of the measured direction. The [clock comparison](interruption-clocks.md)
+separates receiver error at the start of the gap from possible changes in speed during the gap.
+Use `--graph-quality` in place of `--graph-motion` to repeat the test.
 
 ## Check the full journey
 
@@ -176,4 +172,4 @@ Only 39 of 6,922 partial pairs changed at the recorded precision. At 600 s and a
 Their score and coverage were 3175.17 · 21.1/49.0/63.0/75.4 for both models.
 
 The overlapping windows measure the local motion law. Several windows share the same stop.
-Keep this change in replay. Use the next whole journey to test progress with actual Assist bursts before and after identification.
+Use the next whole journey to test [the two operating modes](interruption-clocks.md) with actual Assist bursts before and after identification.

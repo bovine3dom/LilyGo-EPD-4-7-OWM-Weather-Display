@@ -16,7 +16,8 @@ The available distance limits the reduction on a short run. The platform clock s
 * `local-cycle` uses the local track model. The onset time scale is 900 s.
 * [`search-cycle`](graph-motion.md) uses the same local clock until the timetable supplies a route.
   The local alternatives then use the field settings.
-* `cycle` uses both changes. The hold time scale is 60 s. The extra acceleration limit is 0.35 m/s².
+* [`split-cycle`](interruption-clocks.md) uses `search-cycle` during search. Each dated service then uses `timed-cycle`.
+* `cycle` uses both changes at the same time. The hold time scale is 60 s. The extra acceleration limit is 0.35 m/s².
   A single rank links early braking with a longer wait. Check this assumption with more delays.
 
 ```sh
@@ -28,7 +29,7 @@ replay --field-regimes < "$WORK/automatic" > "$WORK/auto.0"
 On IC 641, the combined change reduced the partial mean energy score from 1363 to 1315 map m.
 Coverage at 90% rose from 78.6% to 82.7%. The recorded Nice–Shanklin complete pairs also improved.
 The recorded partial pairs gave a higher score. At 300–599 s it increased from 3546 to 3698 map m.
-Coverage at 90% rose from 43.7% to 47.1%. Keep this change in replay for the next journey.
+Coverage at 90% rose from 43.7% to 47.1%. Use `split-cycle` for the badge build. Keep `cycle` for comparison.
 
 ## Compare motion samples
 
