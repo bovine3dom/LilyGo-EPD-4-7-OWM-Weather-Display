@@ -260,10 +260,16 @@ public:
     float observedStand=0;
     RunningRestriction::Sample running(const field::Component& c,float u,float shift=0)const{
         auto draw=episodes.draw(u);
-        if(!std::isfinite(draw.onset))return {c.age,1};
+        if(draw.onset>=c.age)return {c.age,1};
         RunningRestriction clock;
         if(!draw.leg(INFINITY,std::max(c.speed,c.speed+shift),clock))return {c.age,1};
         return clock.at(c.age);
+    }
+    // A code observation selects a motion rank, including its speed.
+    // Use this same clock for the marker after the observation.
+    float rankSpeed(const field::Component& c,float u,float wait)const{
+        float extra=departure.probability>0?departure.progress(c.age-wait,c.speed).mps:0;
+        return extra+c.speed*(episodes.enabled()?running(c,u).rate:1);
     }
     explicit RailFan(const Graph& graph,TurnNoise model={}):g(graph),noise(model){}
     void forgetEvidence(){evidence.n=0;}
@@ -309,9 +315,7 @@ public:
                 float speed=lane.motion.speed;
                 if(lane.motion.extra){
                     float wait=.5f*(clock.wait[i]+clock.wait[i+1]);
-                    speed=anchor.speed+(departure.probability>0?departure.progress(anchor.age-wait,anchor.speed).mps:0);
-                    if(episodes.enabled())
-                        speed+=anchor.speed*(running(anchor,.5f*(MotionLaw::normal(i)+MotionLaw::normal(i+1))).rate-1);
+                    speed=rankSpeed(anchor,.5f*(MotionLaw::normal(i)+MotionLaw::normal(i+1)),wait);
                 }
                 float v=vote(point,x,y,speed,anchor);
                 if(!(v>0 && std::isfinite(v)))return false;
@@ -367,22 +371,29 @@ public:
             // gap. Its integrated variance grows faster than transient
             // acceleration noise, but starts with zero position error.
             float drift=paceTime*noise.paceScatter*m.speed;
-            m.spread=sqrtf(cov.after(c.age,std::max(1.f,noise.scatter*c.speed)).xx+drift*drift);
+            float scatter=std::max(1.f,noise.scatter*c.speed);
+            m.spread=sqrtf(cov.after(c.age,scatter).xx+drift*drift);
             if((waiting || episodes.enabled()) && c.age>0){
                 // Couple a larger receiver quantile with earlier departure.
                 // Integrate an in-flight interruption on the moving portion
                 // only. A possible departure from rest has its own clock.
-                float last=-INFINITY;
+                float last=-INFINITY,cruise=c.age*c.speed+paceTime*shift;
                 for(int j=0;j<=MotionLaw::Cells;++j){
                     auto extra=waiting?departure.progress(c.age-clock.wait[j],c.speed):LegSpeed::Point{};
                     advance[i][j]=extra.metres;
                     if(episodes.enabled()){
                         auto episode=running(c,MotionLaw::normal(j),shift);
-                        float t=episode.progress,f=-expm1f(-t/noise.speedMemory);
-                        float elapsed=t-noise.speedMemory*f,v=c.speed+shift*f;
-                        float error=elapsed*noise.paceScatter*v;
-                        float spread=sqrtf(cov.after(t,std::max(1.f,noise.scatter*c.speed)).xx+error*error);
-                        float position=t*c.speed+elapsed*shift+spread*MotionLaw::z(j)+extra.metres;
+                        // Ranks before brake onset share the ordinary
+                        // projection. Reuse its covariance on each frame.
+                        float base=cruise,spread=m.spread,v=c.speed+shift*fade;
+                        if(episode.progress<c.age){
+                            float t=episode.progress,f=-expm1f(-t/noise.speedMemory);
+                            float elapsed=t-noise.speedMemory*f;
+                            v=c.speed+shift*f;base=t*c.speed+elapsed*shift;
+                            float error=elapsed*noise.paceScatter*v;
+                            spread=sqrtf(cov.after(t,scatter).xx+error*error);
+                        }
+                        float position=base+spread*MotionLaw::z(j)+extra.metres;
                         // As for the service bank, keep the cells ordered.
                         last=std::max(last,position);
                         advance[i][j]=last;
@@ -445,6 +456,11 @@ public:
         if(marker)*marker=centre;
         pose=trace(bank,origin[0],centre);
         pose.v=m.speed;pose.state=anchor.mean.state;
+        if(conditioned && evidence.n && t>=evidence.at && m.extra && episodes.enabled() &&
+           !goal.known && !(goal.cruise>0)){
+            float u=retained(m,centre+m.centre);
+            pose.v=rankSpeed(anchor,u,waiting?departure.wait(u,observedStand):INFINITY);
+        }
         if(anchor.age>field::UnassistedSeconds || last(lead.road).end<m.centre)pose.state=field::Stale;
         return true;
     }

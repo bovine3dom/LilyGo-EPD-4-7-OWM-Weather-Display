@@ -11,7 +11,7 @@ void graph(){
     if(!net || !bank){Serial.println("WIDEBENCH graph allocation");return;}
     new(net.get()) eur::Network;
     new(bank.get()) eur::RangeBank;
-    net->departureNoise(ridebook::departureTrial());
+    net->searchMotion(true);
     float a=195*.017453293f,v=85/3.6f;
     net->observe({1,eur::RailChart::point(-17300,5146000),{sinf(a)*v,cosf(a)*v},40,true,v});
     field::Pose pose;

@@ -811,11 +811,14 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
 enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps, Reference, Regimes, Activity };
 static constexpr DiscoveryTrial production(const char* name,bool tracks=BranchNoise::jointTrial().conditionalTracks){
     auto test=shared[3];test.name=name;test.tracks=tracks;
+    test.episodes=ridebook::searchCycle;test.searchOnly=true;
     return test;
 }
 static auto regimes(){
     auto trial=[](const char* name,bool service,float onset){
         auto t=production(name);t.serviceDiagnostics=false;
+        // Reconstruct the pre-interruption control for the factorial trial.
+        t.episodes={};t.searchOnly=false;
         if(service)t.disruption.episodes={90,60,.35f};
         if(onset)t.episodes={onset,60,.35f};
         return t;

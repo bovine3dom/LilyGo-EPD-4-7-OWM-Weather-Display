@@ -49,7 +49,7 @@ struct RunningRestriction {
 struct EpisodeNoise {
     float onsetS=0,holdS=60,brake=.35f;
     bool enabled()const{
-#if defined(ARDUINO_ARCH_ESP32) && !defined(H752_DARWIN_TRIAL)
+#if defined(ARDUINO_ARCH_ESP32) && !defined(H752_DARWIN_TRIAL) && !defined(H752_DEPARTURE_TRIAL)
         return false;
 #else
         return onsetS>0 && holdS>0 && brake>0;

@@ -82,7 +82,7 @@ bool timedPath(){
 // a path. Use the same changeover for forecasts and camera lookahead.
 void configureDeparture(){
 #ifdef H752_DEPARTURE_TRIAL
-    if(sdOnly && cardNet)cardNet->departureNoise(timedPath()?ridebook::DepartureNoise{}:ridebook::departureTrial());
+    if(sdOnly && cardNet)cardNet->searchMotion(!timedPath());
 #endif
 }
 float automaticRailMass(){

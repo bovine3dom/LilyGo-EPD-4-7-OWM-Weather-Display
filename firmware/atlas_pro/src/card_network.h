@@ -273,7 +273,17 @@ public:
                 return vote(location,a,b,speed,c,std::max(0.f,-dt));
             });
     }
-    void episodeNoise(ridebook::EpisodeNoise model){fan.episodes=model;}
+    void episodeNoise(ridebook::EpisodeNoise model){
+        auto& e=fan.episodes;
+        if(codes.used && (e.onsetS!=model.onsetS || e.holdS!=model.holdS || e.brake!=model.brake)){
+            codes=closed;fan.forgetEvidence();
+        }
+        e=model;
+    }
+    void searchMotion(bool search){
+        departureNoise(search?ridebook::departureTrial():ridebook::DepartureNoise{});
+        episodeNoise(search?ridebook::searchCycle:ridebook::EpisodeNoise{});
+    }
     void departureNoise(ridebook::DepartureNoise model){
         // The distances associated with the quantiles change when the
         // service clock takes over from the unidentified departure clock.

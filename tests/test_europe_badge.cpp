@@ -1268,6 +1268,12 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     assert(j.ranges.graphPending(rails) && j.ranges.graph(rails));
                     rails.departureNoise(ridebook::departureTrial());
                     assert(!j.ranges.graphPending(rails) && j.ranges.graphEpochs==2);
+                    // Changing only the running clock must replay open
+                    // codes once. Repainting keeps this same posterior.
+                    rails.searchMotion(true);
+                    assert(j.ranges.graphPending(rails) && j.ranges.graph(rails));
+                    rails.searchMotion(true);
+                    assert(!j.ranges.graphPending(rails) && j.ranges.graphEpochs==2);
                     // The next anchor closes the live group once. Every
                     // later receiver update transports its posterior.
                     rails.observe({tick*.001f+1,pos,{},15,true,0});

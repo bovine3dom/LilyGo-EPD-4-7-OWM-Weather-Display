@@ -268,6 +268,12 @@ void episodes(){
     float prior=progress();
     assert(observe(-.1f)<prior);
     assert(observe(.4f)>prior);
+    // Strong evidence for a hold must move both the marker and its
+    // speed off the original cruising rank. A later vote can undo it.
+    float held=observe(-16);
+    assert(held<prior && j.pose.v<1);
+    assert(j.query(240) && j.pose.p.x==held && j.pose.v<1);
+    assert(observe(18)>prior && j.pose.v>24);
 }
 void frontier(){
     Journey j;j.graph.cut=1;
