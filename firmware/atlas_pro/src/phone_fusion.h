@@ -73,7 +73,7 @@ public:
     // a common height error and Doppler error over each candidate tangent.
     // The graph and timetable are alternative conditional distributions.
     float graphPower=1,graphRateSigma=4;
-    bool graph(card::Network& net,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX){
+    bool graph(card::Network& net,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX,int64_t stamp=0){
         float power=graphPower*panel.noise.weight(gap,solutionMs);
         if(panel.n<2 || !(power>0))return false;
         using Chart=card::RailChart;
@@ -108,7 +108,7 @@ public:
             if(!(offset>0))return middle;
             float left=sample(mid-offset),right=sample(mid+offset);
             return (8*middle+5*(left+right))/18;
-        });
+        },stamp);
     }
     bool ranges(Path& path,uint32_t at,float gap,uint32_t solutionMs=UINT32_MAX,uint32_t request=0,int64_t utcMs=0,unsigned first=0){
         if(panel.n<2)return false;

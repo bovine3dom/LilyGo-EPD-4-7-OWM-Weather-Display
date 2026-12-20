@@ -80,7 +80,11 @@ public:
         for(unsigned i=0;i<count;++i){
             auto& e=entry(i);
             auto near=uint32_t(std::min<int64_t>(e.nearest,std::llabs(e.stamp-stamp)));
-            if(near!=e.nearest){e.nearest=near;++version;}
+            if(near!=e.nearest){
+                auto& n=filter.panel.noise;
+                if(!near || n.weight(-1,near)!=n.weight(-1,e.nearest))++version;
+                e.nearest=near;
+            }
         }
     }
     // A code group can constrain local rails before a timetable search.
@@ -108,7 +112,7 @@ public:
         load(e);
         float gap=cursor.used?(e.stamp-cursor.used)*.001f:-1;
         if(filter.panel.n>=2){
-            if(!filter.graph(net,e.at,gap,e.nearest)){
+            if(!filter.graph(net,e.at,gap,e.nearest,e.stamp)){
                 // An unavailable graph waits for the next load. A clock
                 // correction can also reorder boot ticks; retry that group
                 // on the next projection and let later UTC epochs proceed.

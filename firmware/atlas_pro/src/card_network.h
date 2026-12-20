@@ -162,7 +162,12 @@ class Network {
     LocalRails rails;Bank tracker{rails};
     mutable ridebook::RailFan<LocalRails> fan{rails};
     mutable ridebook::PositionDensity preview;
-    void resetFan(){fan.clear();codes={};}
+    // Keep an untouched receiver checkpoint for late inserts, revised
+    // phone solutions and graph reloads. Only the conditioned bank is
+    // projected. Forward fixes propagate the earlier code likelihoods.
+    std::optional<Bank> conditioned;
+    const Bank& positionBank()const{return conditioned?*conditioned:tracker;}
+    void resetFan(){fan.clear();codes={};closed={};conditioned.reset();}
     bool blocked=false;
     struct Entry {field::Fix fix;bool phone;std::optional<Bank> prior;int64_t key=0;float residual=NAN;bool provider=false;
         float distance=NAN;ridebook::MobilityOdds mode;
@@ -203,7 +208,10 @@ class Network {
         }
     }
     void replay(unsigned start){
-        resetFan();blocked=false;
+        bool forward=start && start+1==count && entry(start).fix.t>entry(start-1).fix.t;
+        if(forward){fan.clear();codes=closed;}
+        else resetFan();
+        blocked=false;
         bool measured=false;
         for(unsigned j=0;j<start;++j)measured|=!entry(j).provider;
         if(!start && beforeLoad){tracker.earlier(rails.project(*beforeLoad));beforeLoad.reset();}
@@ -211,8 +219,12 @@ class Network {
             auto& e=entry(i);e.prior.emplace(tracker);
             auto fix=rails.project(e.fix);
             bool external=e.provider && measured;
-            if(external)tracker.earlier(fix,true);
-            else tracker.update(fix,i && (entry(i-1).phone!=e.phone || entry(i-1).provider!=e.provider));
+            auto advance=[&](Bank& b){
+                if(external)b.earlier(fix,true);
+                else b.update(fix,i && (entry(i-1).phone!=e.phone || entry(i-1).provider!=e.provider));
+            };
+            advance(tracker);
+            if(conditioned)advance(*conditioned);
             if(!std::isfinite(e.distance))e.distance=rails.distance(fix.p,external?-1:tracker.nearestMetres);
             e.mode=i?entry(i-1).mode:initial;
             e.mode.observe(fix.t,e.distance,fix.sigma,speed(fix),mobility);
@@ -228,21 +240,34 @@ class Network {
     }
 public:
     ridebook::MobilityNoise mobility;
-    // The local rail likelihood depends on the active graph, the current
-    // fix and the measurement time. Changing any of these rebuilds the
-    // projection from the original observations, never from a map pose.
-    struct Cursor {unsigned revision=0;int64_t through=0,used=0;bool waiting=false;} codes;
+    // The closed prefix lives in the Kalman beam. Later observations
+    // retain the full path and rank likelihood until the next fix.
+    struct Cursor {unsigned revision=0;int64_t through=0,used=0;bool waiting=false;} codes,closed;
     void rangeVersion(unsigned v){
-        if(codes.revision!=v){codes={v};fan.forgetEvidence();}
+        if(codes.revision!=v){
+            if(codes.used || conditioned)resetFan();
+            codes=closed={v};
+        }
     }
     bool canScore()const{return count && !dirty && !codes.waiting;}
-    template<class Vote> bool condition(uint32_t tick,Vote vote){
+    template<class Vote> bool condition(uint32_t tick,Vote vote,int64_t stamp=0){
         if(!canScore())return false;
         float start=entry(anchor()).fix.t;
         auto ms=uint32_t(std::llround(double(start)*1000.));
         float dt=int32_t(tick-ms)*.001f;
+        if(stamp && dt<0 && codes.used==closed.used){
+            if(!conditioned)conditioned.emplace(tracker);
+            auto& bank=*conditioned;
+            bool applied=bank.conditionPast([&](const field::Component& c,float offset){
+                auto location=[&](float x){return rails.chart(bank.trace(c.origin,x,nullptr));};
+                return vote(location,offset,offset,c.speed,c,-dt);
+            });
+            if(applied){
+                closed={codes.revision,stamp,stamp};fan.clear();return true;
+            }
+        }
         fan.observedStand=fan.departure.publicShare>0?observedStand():0;
-        return fan.condition(tracker,start+std::max(0.f,dt),preview,
+        return fan.condition(positionBank(),start+std::max(0.f,dt),preview,
             [&](auto trace,float a,float b,float speed,const field::Component& c){
                 auto location=[&](float x){return rails.chart(trace(x));};
                 return vote(location,a,b,speed,c,std::max(0.f,-dt));
@@ -255,7 +280,7 @@ public:
         if(codes.used && (d.probability!=model.probability || d.waitSeconds!=model.waitSeconds ||
            d.cruise!=model.cruise || d.slowMps!=model.slowMps ||
            d.directionSeconds!=model.directionSeconds || d.publicShare!=model.publicShare)){
-            codes={};fan.forgetEvidence();
+            codes=closed;fan.forgetEvidence();
         }
         d=model;
     }
@@ -331,7 +356,7 @@ public:
         replay(0);dirty=false;return true;
     }
     bool component(float t,int i,field::Component& out,field::TravelLimit limit={})const{
-        if(!count || dirty || !tracker.component(t,i,out,limit))return false;
+        if(!count || dirty || !positionBank().component(t,i,out,limit))return false;
         out.mean=rails.chart(out.mean);return true;
     }
     bool distribution(float t,unsigned slots,ridebook::RailGoal goal,ridebook::PositionDensity& d,
@@ -339,14 +364,15 @@ public:
         if(!count || dirty)return false;
         if(goal.known)goal.next=rails.ground(goal.next);
         fan.observedStand=fan.departure.publicShare>0?observedStand():0;
-        if(!fan.project(tracker,t,slots,goal,d,origin,pose,marker))return false;
+        if(!fan.project(positionBank(),t,slots,goal,d,origin,pose,marker))return false;
         pose=rails.chart(pose);return true;
     }
     bool relative(field::Axis a,field::Axis b,float& zero,int& sign)const{
         return tracker.relative(a,b,zero,sign);
     }
     field::Pose trace(field::Axis a,float s,float* reached)const{
-        return rails.chart(fan.routed(a)?fan.trace(tracker,a,s,reached):tracker.trace(a,s,reached));
+        auto& bank=positionBank();
+        return rails.chart(fan.routed(a)?fan.trace(bank,a,s,reached):bank.trace(a,s,reached));
     }
     field::Pose sweep(field::Axis a,float s,field::TraceSpan& span)const{
         if(fan.routed(a))return trace(a,s,nullptr);
@@ -354,7 +380,7 @@ public:
         if(span.position(s,point)){
             auto pose=span.pose;pose.p=rails.chartPoint(point);return pose;
         }
-        span.pose=rails.chart(tracker.trace(a,s,nullptr,&span));return span.pose;
+        span.pose=rails.chart(positionBank().trace(a,s,nullptr,&span));return span.pose;
     }
     bool predict(float t,field::Pose& pose,ridebook::RailGoal goal={})const{
         field::Axis a[field::BeamSize];

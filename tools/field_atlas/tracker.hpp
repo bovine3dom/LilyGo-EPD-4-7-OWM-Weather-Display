@@ -142,6 +142,48 @@ public:
     bool wideMatch()const{return WideNetwork && count && old[0].remote && old[0].verified;}
     void reset(){count=misses=visits=0;started=standing=false;last={};lastReceived=lastTrain=-1;
         nearest=-1;nearestMetres=-1;cursor={};before.epoch=retainedAt=-1;retainedCount=0;}
+    // Close an earlier observation into the current directed-edge
+    // hypotheses. Integrate along-track position with five normal
+    // quadrature nodes and carry its covariance with speed. The next
+    // receiver update transports these moments through the switches.
+    template<class Likelihood> bool conditionPast(Likelihood likelihood){
+        if(!count || !old[0].verified)return false;
+        constexpr float x[]={-2.85697001f,-1.35562618f,0,1.35562618f,2.85697001f};
+        constexpr float w[]={.01125741f,.22207592f,.53333333f,.22207592f,.01125741f};
+        auto next=old;
+        for(int i=0;i<count;++i){
+            auto& h=next[i];
+            if(!h.verified)continue;
+            Component c;
+            if(!component(last.t,i,c,{},true))return false;
+            float sd=sqrtf(std::max(0.f,h.p00));
+            float z=0,m=0,v=0;
+            for(unsigned k=0;k<5;++k){
+                float p=w[k]*likelihood(c,sd*x[k]);
+                if(!(p>0 && std::isfinite(p)))return false;
+                z+=p;m+=p*x[k];v+=p*x[k]*x[k];
+            }
+            m/=z;v=std::max(0.f,v/z-m*m);
+            float slope=sd>0?h.p01/sd:0;
+            auto edge=g.edge(h.id);
+            float len=norm(g.node(edge.b)-g.node(edge.a));
+            h.s=std::clamp(h.s+h.dir*sd*m,0.f,len);
+            h.v=std::max(0.f,h.v+slope*m);
+            h.p00*=v;h.p01*=v;
+            h.p11=std::max(0.f,h.p11+slope*slope*(v-1));
+            h.cost-=logf(z);
+        }
+        // Keep equal hypotheses in their original order.
+        for(int i=1;i<count;++i){
+            Hyp h=next[i];int j=i;
+            while(j && next[j-1].cost>h.cost){next[j]=next[j-1];--j;}
+            next[j]=h;
+        }
+        float base=next[0].cost;
+        for(int i=0;i<count;++i)next[i].cost-=base;
+        old=next;cursor={};before.epoch=-1;
+        return true;
+    }
     // The sample predates the replay buffer. Condition the oldest
     // checkpoint instead of discarding its entire measurement history.
     // A weak external location may also follow the newest receiver fix.

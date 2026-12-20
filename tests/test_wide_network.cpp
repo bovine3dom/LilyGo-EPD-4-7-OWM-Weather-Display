@@ -59,6 +59,19 @@ int main(){
     conditional.update(obs(0,200));
     assert(conditional.component(0,0,a) && conditional.component(0,1,b));
     assert(a.mean.p.y==0 && b.mean.p.y==430 && b.cost>0 && b.cost<2);
+    // Closing a delayed likelihood can favour the other parallel track
+    // and shift its position. A failed vote leaves the beam untouched.
+    auto likelihood=[](const Component& c,float x){
+        return (c.mean.p.y>0?5.f:1.f)*expf(.025f*x);
+    };
+    float along=b.mean.p.x;
+    assert(conditional.conditionPast(likelihood));
+    assert(conditional.component(0,0,a) && a.mean.p.y==430 && a.mean.p.x>along);
+    assert(a.xx>0 && a.vv>0 && a.xx*a.vv>=a.xv*a.xv);
+    assert(!conditional.conditionPast([](const Component& c,float){return c.mean.p.y>0?2.f:NAN;}));
+    assert(conditional.component(0,0,b) && a.cost==b.cost && a.mean.p.x==b.mean.p.x);
+    assert(conditional.conditionPast([](const Component& c,float){return c.mean.p.y>0?.01f:1.f;}));
+    assert(conditional.component(0,0,a) && a.mean.p.y==0);
     conditional.update(obs(20,429));
     assert(conditional.component(20,0,a) && a.mean.p.y==430);
     conditional.reset();auto weak=obs(0,1200);weak.sigma=600;weak.velocity={15,16};
