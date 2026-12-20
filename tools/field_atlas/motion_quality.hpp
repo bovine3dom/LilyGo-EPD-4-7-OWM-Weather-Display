@@ -23,6 +23,14 @@ struct MotionCalibration {
         float reported=speedScale*MotionQuality::sigma(q.speed);
         return floorMps*floorMps+reported*reported;
     }
+    // Precision of a speed contrast relative to its intrinsic scale.
+    // 40 ± 5 m/s still strongly separates a train from a walk. At
+    // 1 ± 5 m/s the same measurement is much less informative.
+    float confidence(float v,float scale,MotionQuality q)const{
+        if(!q.speed)return 1;
+        float contrast=v*v+scale*scale;
+        return contrast/(contrast+variance(0,q));
+    }
     // Average a cosine over a wrapped normal bearing. Axis alignment
     // uses cos²(theta), hence harmonic 2. Directed motion uses 1.
     float alignment(MotionQuality q,int harmonic=1)const{

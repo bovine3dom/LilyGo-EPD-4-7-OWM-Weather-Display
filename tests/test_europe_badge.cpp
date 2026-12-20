@@ -706,6 +706,11 @@ static void replayRide(const std::string& assets){
         }
         assert(a.stationary(r.tick)<.01f && a.velocity.x>14);
         assert(a.growth(600)>a.growth(60));
+        Connection clear,broad;
+        r.fromPhone=true;clear.observe(r);
+        r.uncertainty={field::MotionQuality::encode(5),field::MotionQuality::encode(100)};
+        broad.observe(r);
+        assert(broad.velocity.x>0 && broad.velocity.x<clear.velocity.x && broad.growth(60)>clear.growth(60));
     }
     // A transfer can start beside a platform and continue on a ferry.
     // Real receiver records survive; the rail graph and dwell list stay still.

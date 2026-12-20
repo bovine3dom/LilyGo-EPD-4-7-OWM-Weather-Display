@@ -203,7 +203,7 @@ class Network {
             float scale=cosf((47.1f+f.p.y/111132.f)*.01745329252f)/.680720869f;
             if(!(scale>0))continue;
             s.x=(s.x-f.p.x)*scale;
-            s.observe(epoch(f),speed(f),0,f.p.y,f.sigma);
+            s.observe(epoch(f),speed(f),0,f.p.y,f.sigma,{},f.uncertainty);
             s.x=f.p.x+s.x/scale;
         }
     }
@@ -227,7 +227,7 @@ class Network {
             if(conditioned)advance(*conditioned);
             if(!std::isfinite(e.distance))e.distance=rails.distance(fix.p,external?-1:tracker.nearestMetres);
             e.mode=i?entry(i-1).mode:initial;
-            e.mode.observe(fix.t,e.distance,fix.sigma,speed(fix),mobility);
+            e.mode.observe(fix.t,e.distance,fix.sigma,speed(fix),mobility,fix.uncertainty);
             if(external)continue;
             measured|=!e.provider;
             e.residual=NAN;
@@ -319,7 +319,7 @@ public:
         if(!i && count==Slots){
             // Overflow outside the lag window: keep the current epoch and
             // fold the older sample into the first checkpoint on replay.
-            initial.observe(fix.t,rails.distance(rails.ground(fix.p)),fix.sigma,speed(fix),mobility);
+            initial.observe(fix.t,rails.distance(rails.ground(fix.p)),fix.sigma,speed(fix),mobility,fix.uncertainty);
             if(!dirty){
                 tracker.~Bank();new(&tracker) Bank(*entry(0).prior);
                 tracker.earlier(rails.project(fix));replay(0);

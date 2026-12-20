@@ -98,7 +98,8 @@ struct MobilityNoise {
     float railM=12,areaM=120,tail=4,positionPower=1;
     float walkMps=1.4f,walkSigma=.55f,walkOdds=16;
     float slowMps=2,fastMps=18,speedPower=1;
-    float evidence(float distance,float sigma,float speed)const{
+    field::MotionCalibration motion{};
+    float evidence(float distance,float sigma,float speed,field::MotionQuality quality={})const{
         float gain=0;
         if(std::isfinite(distance) && distance>=0 && sigma>=0 && std::isfinite(sigma)){
             float a=sigma*sigma+railM*railM,b=sigma*sigma+areaM*areaM;
@@ -109,7 +110,7 @@ struct MobilityNoise {
         // area law. Fast motion increasingly favours the railway.
         if(speed>=0 && std::isfinite(speed)){
             float z=(speed-walkMps)/walkSigma;
-            gain+=speedPower*(log1pf(speed*speed/(slowMps*slowMps))-log1pf(speed*speed/(fastMps*fastMps))
+            gain+=speedPower*motion.confidence(speed,slowMps,quality)*(log1pf(speed*speed/(slowMps*slowMps))-log1pf(speed*speed/(fastMps*fastMps))
                               -log1pf(walkOdds*expf(-.5f*z*z)));
         }
         return gain;
@@ -122,7 +123,7 @@ struct MobilityOdds {
         float u=expf(-fabsf(logRail));
         return ((logRail>=0)==rail?1:u)/(1+u);
     }
-    void observe(float t,float distance,float sigma,float speed,const MobilityNoise& m){
+    void observe(float t,float distance,float sigma,float speed,const MobilityNoise& m,field::MotionQuality quality={}){
         float dt=t-at;
         bool first=!std::isfinite(at);
         float change=first || !(m.switchS>0)?1:-expm1f(-std::max(0.f,dt)/m.switchS);
@@ -135,7 +136,7 @@ struct MobilityOdds {
         float board=change*m.railPrior*access,leave=change*(1-m.railPrior);
         float a=(1-leave)*probability()+board*probability(false);
         float b=(1-board)*probability(false)+leave*probability();
-        logRail=logf(a)-logf(b)+power*m.evidence(distance,sigma,speed);
+        logRail=logf(a)-logf(b)+power*m.evidence(distance,sigma,speed,quality);
         if(first || dt>0){
             at=t;previousM=distance;previousSigma=sigma;previousSpeed=speed;
         }

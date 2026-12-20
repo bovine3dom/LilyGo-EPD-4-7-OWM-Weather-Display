@@ -458,7 +458,7 @@ private:
         // A broad position can leave the old cells in use. Retain the
         // speed for the next re-grid. Keep this epoch out of its own prior.
         auto raw=RailChart::point(fix.lon,fix.lat);
-        b.pending.observe(uint32_t(fix.utc),fix.kmh/3.6f,raw.x,raw.y,fix.sigmaM);
+        b.pending.observe(uint32_t(fix.utc),fix.kmh/3.6f,raw.x,raw.y,fix.sigmaM,{},fix.uncertainty);
         auto& route=paths.table(distinct?index:0).route;
         auto offline=[](uint32_t,uint8_t*){return false;};
         sd::CurvePosition xy{fix.lat*10,fix.lon*10};

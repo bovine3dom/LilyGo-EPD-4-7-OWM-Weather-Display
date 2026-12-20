@@ -11,8 +11,9 @@ struct TrafficHistory {
     Sample samples[Count]{};
     unsigned next=0;
     StandFilter pause;
-    void observe(uint32_t utc,float v,float x,float y,float sigma=10,const StandNoise& tune={}){
-        pause.observe(utc,v,x,y,sigma,tune);
+    void observe(uint32_t utc,float v,float x,float y,float sigma=10,const StandNoise& tune={},
+                 field::MotionQuality quality={}){
+        pause.observe(utc,v,x,y,sigma,tune,quality);
         if(!utc || !(v>=0 && v<=TrainRates::Top))return;
         auto last=samples[(next+Count-1)%Count].utc;
         if(last && utc<=last+1)return;

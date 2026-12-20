@@ -136,6 +136,16 @@ static void motionAccuracy(){
     };
     float odds=ratio(noisy,30);
     assert(1<odds && odds<ratio(base,30) && odds*ratio(base,20)<1);
+    StandFilter exact,uncertain;
+    exact.observe(100,0,0,0,12);
+    uncertain.observe(100,0,0,0,12,{},q);
+    assert(uncertain.probability>StandNoise{}.stationary && uncertain.probability<exact.probability);
+    uncertain.observe(200,20,0,0,12);
+    assert(uncertain.probability<StandNoise{}.stationary);
+    MobilityNoise mobility;
+    float walk=mobility.evidence(NAN,5,1.4f,q);
+    assert(walk<0 && walk>mobility.evidence(NAN,5,1.4f));
+    assert(walk+mobility.evidence(NAN,5,30,q)>0);
     base.motion={0,0};
     assert(base.forMotion(q).speedMps==base.speedMps && base.forMotion(q).course.weight==base.course.weight);
 }

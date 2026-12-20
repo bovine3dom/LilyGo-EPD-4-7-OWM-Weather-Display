@@ -206,7 +206,8 @@ public:
                 // At a fork, the distance beyond the last shared point
                 // is uncertain too. Long gaps give nearly uniform votes.
                 float unknown=travel+reached;
-                float var=sigma*sigma+h.p00+dt*dt*(h.p11+dv*dv/3)+unknown*unknown;
+                float extra=fix.speedMeasured && fix.speedOnly>=0?.25f*noise.motion.variance(0,fix.uncertainty):0;
+                float var=sigma*sigma+h.p00+dt*dt*(h.p11+dv*dv/3+extra)+unknown*unknown;
                 h.cost+=noise.tail*log1pf(dot(delta,delta)/(2*var));
                 int j=i;
                 while(j && beam[j-1].cost>h.cost){beam[j]=beam[j-1];--j;}

@@ -41,14 +41,14 @@ struct Connection {
     uint32_t boundary=0,epoch=0;
     uint64_t completed=0;
     field::V centre{},velocity{};
-    float variance=0;
+    float variance=0,velocityError=0;
     uint64_t elapsed(uint32_t now)const{return completed+(active?uint32_t(now-boundary):0);}
     void toggle(uint32_t now){
         if(active)completed+=uint32_t(now-boundary);
         active=!active;boundary=now;
         // A mode change imposes identity, not a new receiver observation.
         // Keep the fused centre (including provider and range evidence).
-        if(active){velocity={};speedKnown=false;}
+        if(active){velocity={};velocityError=0;speedKnown=false;}
     }
     float growth(float seconds)const{
         float speed=speedKnown?noise.motionMps+noise.turning*field::norm(velocity)*
@@ -56,7 +56,9 @@ struct Connection {
         // Marginalise a stand which can end during the gap. A long
         // silence restores the full travel uncertainty.
         float same=stationary(epoch)*expf(-seconds/noise.stand.persistence);
-        return hypotf(noise.wander*sqrtf(seconds),speed*seconds*sqrtf(std::max(0.f,1-same)));
+        float ordinary=hypotf(noise.wander*sqrtf(seconds),speed*seconds*sqrtf(std::max(0.f,1-same)));
+        return velocityError>0?hypotf(ordinary,velocityError*noise.velocitySeconds*
+                                     -expm1f(-seconds/noise.velocitySeconds)):ordinary;
     }
     field::V expected(float dt)const{
         return centre+velocity*(noise.velocitySeconds*(1-expf(-dt/noise.velocitySeconds)));
@@ -82,7 +84,7 @@ struct Connection {
             courseMean=v+change*(u>0?memory*u/(u+field::dot(change,change)):0);
             courseAt=r.tick;
             float speed=field::dot(r.course,r.course)>0?field::norm(courseMean):r.kmh/3.6f;
-            still.observe(r.tick/1000+1,speed,r.raw.x,r.raw.y,r.sigma,noise.stand);
+            still.observe(r.tick/1000+1,speed,r.raw.x,r.raw.y,r.sigma,noise.stand,r.uncertainty);
         }
         if(onboard && delta>=0)precision=r.sigma;
         float rest=stationary(delta>=0?r.tick:epoch);
@@ -124,10 +126,18 @@ struct Connection {
             boundMoments();
         }
         if(!located || delta>=0){
-            if(provider)velocity=velocity*expf(-dt/noise.velocitySeconds);
-            else{
+            if(provider){
+                float fade=expf(-dt/noise.velocitySeconds);
+                velocity=velocity*fade;velocityError*=fade;
+            }else{
                 speedKnown=measured;
-                velocity=measured?courseMean*(1-rest):field::V{};
+                auto& motion=noise.stand.motion;
+                float heading=motion.alignment(r.uncertainty);
+                velocity=measured?courseMean*((1-rest)*heading):field::V{};
+                // Marginalise direction and speed. Keep the missing
+                // squared velocity of the mean vector in the spread.
+                velocityError=measured && r.uncertainty.present()?(1-rest)*sqrtf(
+                    motion.variance(0,r.uncertainty)+field::dot(courseMean,courseMean)*(1-heading*heading)):0;
             }
             epoch=r.tick;located=true;
         }

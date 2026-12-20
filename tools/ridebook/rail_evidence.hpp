@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "../field_atlas/motion_quality.hpp"
 
 namespace ridebook {
 // Anchor-independent calibration. Distances and times use metres and seconds.
@@ -21,11 +22,12 @@ struct Response {
 struct StandNoise {
     float stationary=.08f, persistence=180, correlation=3;
     float slowOdds=18, speed=1.5f, dispersion=15, exitSpeed=5;
+    field::MotionCalibration motion{};
 };
 struct StandFilter {
     uint32_t last=0;
     float x=0,y=0,variance=0,probability=0,seconds=0;
-    void observe(uint32_t utc,float v,float east,float north,float sigma,const StandNoise& n={}){
+    void observe(uint32_t utc,float v,float east,float north,float sigma,const StandNoise& n={},field::MotionQuality quality={}){
         if(utc<=last || !(v>=0 && std::isfinite(v)) || !std::isfinite(east) || !std::isfinite(north) ||
            !(sigma>=0 && std::isfinite(sigma)))return;
         float dt=utc-last,stay=0,enter=n.stationary,move=1-enter;
@@ -52,6 +54,7 @@ struct StandFilter {
         variance=(1-continuation)*sigma*sigma+continuation*variance;
         float z=v/n.speed,ratio=n.slowOdds/((1+z*z)*(1+z*z));
         float weight=last?-expm1f(-dt/n.correlation):1.f;
+        weight*=n.motion.confidence(v,n.speed,quality);
         float stop=(stay+enter)*powf(ratio,weight);
         probability=stop/(stop+move);last=utc;
     }
