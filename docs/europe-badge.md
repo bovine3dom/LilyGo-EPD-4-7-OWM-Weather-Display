@@ -44,6 +44,8 @@ python tests/check_battery_image.py --env h752_europe
 
 The compact edition 19 cache uses 3,861,485 bytes for names and maps.
 The [time masks](atlas-accelerators.md#motion-page-time-masks) add 156,130 bytes. The total is 4,017,615 bytes.
+The `h752_europe` travel image at `94185df` uses 6,326,512 bytes with this cache, both clock cores and the joint trial.
+The application slot has 227,088 bytes free. The [search probe](live-service-trial.md#badge-configuration) uses a separate build.
 The badge keeps the ranked search lists in flash and builds the latitude grid in PSRAM.
 This saves 359,640 bytes of flash for Bluetooth. The badge submitted the first keyboard in 274 ms
 and the second in 27 ms with the compact cache.

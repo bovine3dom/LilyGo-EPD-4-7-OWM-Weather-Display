@@ -113,6 +113,32 @@ It checks each full key before it combines observations.
 Compare `keys` for the ordered candidates and their weights. Compare `law` for all 16 projected frames.
 The `skipped` counter counts sections of departure lists. Several sections can share one physical page.
 
+#### Results on the H752-01, 20 December 2026
+
+The badge ran three sequences with build `94185df` and the installed edition 19 LZ4 files.
+Each sequence used the same order. The table gives median times for the Waterloo query.
+All three variants read events in page blocks and reuse the lowest retained rank until it changes.
+
+| Candidate lookup | Cold time | Cold bytes | Warm time | Warm bytes |
+|---|---:|---:|---:|---:|
+| Linear | 2,640 ms | 1,996,288 | 552 ms | 46,592 |
+| Indexed | 2,616 ms | 1,996,288 | 540 ms | 46,592 |
+| Indexed with time masks | 2,446 ms | 1,848,320 | 404 ms | 0 |
+
+The masks skipped 80 list sections. The smaller working set stayed in PSRAM for the repeat search.
+All three repeats with masks kept the SD bus off for this query.
+Three more pairs with `!step` included display and receiver work. Their median times were 2,909 ms cold and 550 ms warm.
+The longest service gaps were 67.9 ms cold and 12.5 ms warm. The earlier cold gap was 57.6 ms.
+
+All 24 searches gave the same 256 ranked candidates and weights (`keys=93E13EBC`).
+Five clocks produced seven paths. All 16 projected frames matched across configurations and cores (`law=1009B9B1`).
+The audit lost zero rows. The live journal recorded zero test searches.
+
+The host compared 13 times around midnight, bin boundaries and daytime services with the LZ4 HC files.
+The masks reduced reads from 22,693,888 to 20,305,920 bytes in total.
+Each case gave matching candidate checksums and byte-identical position samples at three projection times.
+The Nice–Shanklin replay matched all 3,514 recorded forecast, state and candidate rows from the earlier build.
+
 ### Edition 19 maintenance trial
 
 On 20 December, the badge used a special `H752_MOTION_BUILD` image and standard LZ4
