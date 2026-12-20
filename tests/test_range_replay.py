@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from range_replay import experiment, forecast, latency, trials
+from range_replay import experiment, forecast, latency, locked_epoch, trials
 from test_phone_gnss import block, slot
 from utc_windows import instant
 
@@ -26,6 +26,17 @@ class RangeReplay(unittest.TestCase):
                              struct.pack('<IBIIB', 1234, 0, 1797396882, 1797501000, 1) + bytes(82))
             with self.assertRaises(ValueError):
                 forecast(dict(page, records=2))
+
+    def test_locks_with_unresolved_time(self):
+        lock = dict(system=1, hz=1575420000, code='C', sv=28, state=17, txNs=1200, txSigmaNs=33, offsetNs=0)
+        raw = dict(clock=dict(elapsedNs=5010000000), bootNs=5110000000, wallMs=1700000000000,
+                   signals=[lock, dict(lock, sv=4, state=19), dict(lock, state=16409, txNs=56004929894085),
+                            dict(lock, sv=11, state=0), dict(lock, sv=2, code='Q')])
+        utc, rows = locked_epoch(raw)
+        self.assertEqual(utc, 1699999999900)
+        self.assertEqual([(m['sv'], m['state']) for m in rows], [(4, 19), (28, 16409)])
+        raw['clock']['elapsedNs'] = 1
+        self.assertEqual(locked_epoch(raw)[0], raw['wallMs'])
 
     def test_blind_window(self):
         seeds = {0: (0,), 30000: (30000,), 60000: (60000,)}

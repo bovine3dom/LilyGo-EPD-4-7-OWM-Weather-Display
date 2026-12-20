@@ -57,6 +57,11 @@ python3 tests/check_europe_badge.py "$EDITION" --cache "$CACHE" --fast "$FAST" \
 * **Two once** uses the two strongest usable signals in the first epoch. **All once** uses that whole epoch.
   **Burst** uses the available signals throughout the 15 s window. Later epochs use the actual gap and a 12 s memory.
   **Code only** removes range rate from the burst. **30 s memory** changes the correlation time within the burst.
+* The graph replay uses the Sidecar 1.21 time and lock rules. **Complete times only** removes
+  [partial GPS times](phone-assist.md#partial-gps-code-times) and their range rates.
+  An epoch with fewer than two remaining signals contributes zero weight in this comparison.
+  **Phase available** reports the paired subset where at least one resolved partial signal entered the burst.
+  The two comparisons use the same positions, measurement times and orbit pages.
 
 The badge references cover IC 21 and IC 641 on 13 December 2026.
 The phone comparisons also use RE80, the sleeper and the UK rail interval on 16–17 December.

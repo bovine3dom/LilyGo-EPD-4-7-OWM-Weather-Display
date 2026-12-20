@@ -73,6 +73,23 @@ class Exchange(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.log.observe(dict(self.epoch, type='assistCodes', locks=locks, sv=0, queued=False))
 
+    def test_partial_locks_and_resolved_pairs(self):
+        log = Capture()
+        log.observe(dict(type='start', bootNs=0, codeAudit=1, phaseAudit=1))
+        sample = dict(self.epoch, type='assistCodes', locks=self.epoch['sv'], phase=2, coarse=2, queued=True)
+        log.observe(sample)
+        # One ambiguous time on satellite 2, one absolute time on satellite 32.
+        data = row(self.epoch['id'], 27, 1, b'', groups=2)
+        data += b''.join(row(0, 28, 1, b'', groups=2, sigma=i, listed=(2, 32)[i//2],
+                             query=1 << 19 if i == 0 else 0) for i in range(4))
+        result = reconcile(log, data+data)
+        for key in ('phase_signals', 'coarse_signals', 'pair_needs_phase', 'recorded_with_phase', 'eligible_only_with_phase'):
+            self.assertEqual(result[key], 1, key)
+        self.assertEqual(result['lock_pair_without_codes'], 0)
+        for change in (dict(phase=4), dict(coarse=1 << 31), dict(phase=-1)):
+            with self.assertRaises(ValueError):
+                log.observe(dict(sample, **change))
+
     def test_incomplete_and_duplicate_satellites(self):
         bad = row(0, 28, 1, b'', groups=2, sigma=2, listed=2)
         result = reconcile(self.log, self.codes()[:-160]+bad)

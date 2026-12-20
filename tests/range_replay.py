@@ -2,13 +2,14 @@
 """Make blinded range trials from one continuous Sidecar recording."""
 import base64
 from bisect import bisect_left
-from math import isfinite
+from math import ceil, isfinite, log2
 import struct
 import subprocess
 
 from check_phone_orbits import encoder
 from decode_flight import slots
-from phone_gnss import badge_sessions, badge_time_ms, checkpoints, project
+from phone_gnss import (CODE_LOCK, GPS, MSEC_AMBIGUOUS, TOW, WEEK_NS,
+                        badge_sessions, badge_time_ms, checkpoints, project)
 from phone_lnav import code_epoch, unpack
 from utc_windows import instant
 
@@ -47,6 +48,27 @@ def latency(row, clock, utc=None):
     return max(0, row['wallMs'] - (row['utcMs'] if utc is None else utc))
 
 
+def locked_epoch(row):
+    """Simulate the Assist callback using the elapsed clock and Android wall time."""
+    clock = row['clock']
+    now = row['bootNs']//1000000
+    age = now-clock.get('elapsedNs', row['bootNs'])//1000000
+    utc = row['wallMs']-(age if 0 <= age <= 5000 else 0)
+    best = {}
+    for m in row['signals']:
+        sv, state = m['sv'], m['state']
+        if (m['system'] != GPS or not 1 <= sv <= 32 or not state & CODE_LOCK or m.get('code') != 'C'
+                or abs(m.get('hz', 0)-1575420000) > 1000000 or not 0 <= m['txNs'] < WEEK_NS
+                or m['txSigmaNs'] < 0 or not isfinite(m['offsetNs'])):
+            continue
+        # Use the same time preference and quantised uncertainty as AssistPacket.Codes.
+        rank = (2 if not state & TOW else int(bool(state & MSEC_AMBIGUOUS)),
+                min(255, ceil(8*log2(1+m['txSigmaNs']))))
+        if sv not in best or rank < best[sv][0]:
+            best[sv] = rank, m
+    return utc, [best[sv][1] for sv in sorted(best)]
+
+
 def experiment(path, start, end, wire, rides, graph=False):
     lo, hi = instant(start), instant(end)
     if lo >= hi:
@@ -79,18 +101,21 @@ def experiment(path, start, end, wire, rides, graph=False):
                 inputs.append('nav {sv} {subId} {status} {data}'.format(**r))
                 ticks.extend([r['bootNs'] // 1000000] * 3)
             elif r['type'] == 'raw':
-                utc, _, rows = code_epoch(r)
+                if graph:
+                    utc, rows = locked_epoch(r)
+                else:
+                    utc, _, rows = code_epoch(r)
                 if utc is None or not lo <= utc < hi or len(rows) < 2 or utc in seen:
                     continue
                 seen.add(utc)
                 if graph:
                     # Private host framing. Keep the receiver timestamp in
                     # the original packets and add the callback latency.
-                    lag = latency(r, r['clock'], utc)
+                    lag = r['wallMs']-utc
                     ticks.append(struct.pack('<IB', min(0xffffffff, lag), 255))
                 inputs.append(f'epoch {len(rows)} {utc}')
                 for m in rows:
-                    inputs.append('code {sv} {txNs} {offsetNs} {txSigmaNs} {cn0} {rateMps} {rateSigmaMps}'.format(**m))
+                    inputs.append('code {sv} {txNs} {offsetNs} {txSigmaNs} {cn0} {rateMps} {rateSigmaMps} {state}'.format(**m))
                 ticks.extend([r['bootNs'] // 1000000] * (1 + len(rows)))
     if rides:
         for r in slots(badge_sessions(rides)):

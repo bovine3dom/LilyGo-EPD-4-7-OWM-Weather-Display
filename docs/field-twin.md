@@ -29,6 +29,11 @@ The report gives counts and time differences. Check these items:
    `lock_pair_epochs` counts Assist epochs with simultaneous GPS L1 locks on at least two satellites.
    `lock_pair_without_codes` counts the subset with fewer than two accepted transmit times.
    This step comes before the Bluetooth queue. Check the raw tracking flags for millisecond ambiguity.
+   With Sidecar 1.21, `pair_needs_phase` counts pairs that depend on partial times.
+   Check `recorded_with_phase` for SD groups with a partial time. Check `eligible_only_with_phase`
+   for distinct eligible groups with at least two resolved satellites and fewer than two complete times.
+   The USB `phase_pairs` counter reports such groups during the latest request.
+   Use `matched_model_epochs` and the graph counters to check application to a position distribution.
    `offered_pairs` counts distinct epochs with two or more usable codes during Assist. The continuous recording has a separate count.
    `pair_without_sd` includes deferred offers. `ack_without_sd` identifies a successful write with a missing SD group.
    An SD group can arrive before a retry acknowledgement. Check `fragmented_groups` and `invalid_headers` too.
@@ -145,6 +150,7 @@ The short walking gaps often have too much spread. Keep the two tests separate.
 Build `94185df` used **Between trains**. Sidecar 1.20 used **Requests only**, network location and motion during GPS searches.
 The SD reader verified all 15,186 rows. Restrict the comparison to the phone recording window.
 The badge also made requests outside that window.
+The rider estimated the walk at 13:45–14:45 UTC. The indoor and outdoor boundaries are uncertain.
 
 * All four cache checks, four GPS searches and one clock exchange reached the badge.
   Android reported two sightings with the screen off and two in idle mode. The slowest encrypted read took 9.46 s from badge startup of that request.
@@ -156,6 +162,14 @@ The badge also made requests outside that window.
   Check [Android's tracking flags](https://developer.android.com/reference/android/location/GnssMeasurement#getReceivedSvTimeNanos()) before interpreting these observations.
   A GPS L1 C/A code repeats each millisecond. An ambiguous time can constrain a range difference modulo 299,792.458 m.
   Keep the common receiver clock and the possible whole milliseconds in the observation model.
+
+The [Sidecar 1.21 replay](../tests/check_code_locks.py) used the 57 recorded locks and the two acknowledged forecast transfers.
+It matched every nonempty Assist callback. Seven groups had a pair at receipt.
+The first five groups needed the page that arrived at 13:44:39 UTC. The replay then resolved all five.
+Six of the twelve groups had a coarse time of week. Six used the phone wall clock.
+Five other groups each had one satellite. Each resolved pair survived a ride record round trip.
+The new packets would add 17 headers and 57 channel writes, or 1,378 bytes of Bluetooth payload before retries.
+Both bursts were outside the estimated walk interval. Use these results for availability and transport planning.
 
 Use the phone recording start and stop times, rounded down to seconds, for the alternating 90 s walk test.
 The replay used the badge receiver alone. It included the uncertainty of each withheld reading.

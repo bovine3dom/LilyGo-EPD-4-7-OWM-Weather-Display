@@ -26,7 +26,7 @@ class Capture(AssistLog):
         super().observe(r)
         t = r['type']
         if t == 'start':
-            self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion', 'codeAudit', 'transportAudit')}
+            self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion', 'codeAudit', 'transportAudit', 'phaseAudit')}
         if t == 'assistSeen':
             self.sightings[r['callbackNs']] = r
         elif t == 'assistTransport':
@@ -52,8 +52,14 @@ class Capture(AssistLog):
                     raise ValueError('Invalid lock mask')
                 if sv & ~locks:
                     raise ValueError('Code without lock')
+                phase, coarse = r.get('phase', 0), r.get('coarse', 0)
+                if phase & ~sv or coarse & ~phase:
+                    raise ValueError('Invalid phase mask')
                 # Count simultaneous locks before the Sidecar time checks.
                 # A missing second code here precedes the Bluetooth queue.
+                self.wire['phase_signals'] += phase.bit_count()
+                self.wire['coarse_signals'] += coarse.bit_count()
+                self.wire['pair_needs_phase'] += int(sv.bit_count() >= 2 and (sv & ~phase).bit_count() < 2)
                 self.wire['receiver_epochs'] += 1
                 self.wire['locked_signals'] += locks.bit_count()
                 self.wire['lock_pair_epochs'] += int(locks.bit_count() >= 2)
@@ -135,6 +141,7 @@ class Capture(AssistLog):
 def groups(rows, ids, counts):
     """Reassemble both halves of each channel. Keep incomplete fragments visible."""
     header, part, mask, previous = None, 0, 0, None
+    phase = resolved = 0
     for r in rows:
         if header is not None:
             if (r and r.kind == 28 and (r.boot, r.ms, r.utc, r.flags, r.systems) ==
@@ -142,10 +149,17 @@ def groups(rows, ids, counts):
                     and r.sigma_m == part and 1 <= r.listed <= 32
                     and (r.listed == previous if part % 2 else not mask & (1 << (r.listed-1)))):
                 previous = r.listed
-                mask |= 1 << (previous-1)
+                bit = 1 << (previous-1)
+                mask |= bit
+                # RangeRecord: the first half starts with the 64-bit time.
+                # The last four bytes of the second half give the orbit type.
+                if not part % 2 and (r.date >> 18) & 3:
+                    phase |= bit
+                if part % 2 and 0 <= r.line <= 16 and not (r.quality or r.signals or r.good_signals):
+                    resolved |= bit
                 part += 1
                 if part == 2*header.systems:
-                    yield (header.utc*1000+header.measured_chain_or_unused_m, mask), header.flags
+                    yield (header.utc*1000+header.measured_chain_or_unused_m, mask), header.flags, phase, resolved
                     header = None
                 continue
             counts['fragmented_groups'] += 1
@@ -158,6 +172,7 @@ def groups(rows, ids, counts):
             counts['invalid_headers'] += 1
             continue
         header, part, mask = r, 0, 0
+        phase = resolved = 0
     if header:
         counts['fragmented_groups'] += 1
 
@@ -165,8 +180,14 @@ def groups(rows, ids, counts):
 def reconcile(log, data):
     counts = Counter()
     stages = defaultdict(set)
-    for key, status in groups(slots(data), log.ids, counts):
+    phases, paired = set(), set()
+    for key, status, phase, resolved in groups(slots(data), log.ids, counts):
         stages[key].add(status)
+        if phase:
+            phases.add(key)
+            if status == 1 and resolved.bit_count() >= 2 and (resolved & ~phase).bit_count() < 2:
+                paired.add(key)
+    counts.update(recorded_with_phase=len(phases), eligible_only_with_phase=len(paired))
     # The same code can first lack ephemerides, then acquire them. A
     # retry can arrive even if the original acknowledgement was lost.
     received = set(stages)

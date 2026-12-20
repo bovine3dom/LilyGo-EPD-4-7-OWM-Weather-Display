@@ -126,9 +126,9 @@ static int graph(const char* wire){
     atlas.beginFrame();assert(atlas.open(dem));end();
     static Network net;
     net.departureNoise(ridebook::departureTrial());
-    enum {CodeOnly=Count,LongMemory,Arms};
+    enum {CodeOnly=Count,LongMemory,TimedOnly,Arms};
     struct Group {
-        Summary scores[2][Arms]{},quiet[2][Arms]{},silent[2]{};
+        Summary scores[2][Arms]{},quiet[2][Arms]{},silent[2]{},phase[2][2]{};
         unsigned seeds=0,bursts=0,missing[2]{},failed=0;
     } byAge[3];
     constexpr unsigned ages[]={150,300,600};
@@ -161,6 +161,7 @@ static int graph(const char* wire){
         Score results[Arms];bool ok=ready && project(results[Baseline]);
         if(!ok){++group.missing[burst];continue;}
         if(!burst){group.silent[results[Baseline].partial].add(results[Baseline]);continue;}
+        bool phase=std::any_of(available.begin(),available.end(),[](auto p){return p->all.timed<p->all.n;});
         for(int arm=Pair;arm<Arms && ok;++arm){
             // The identical seed, track graph and motion prior survive the reset.
             net.rangeVersion(arm);
@@ -168,17 +169,34 @@ static int graph(const char* wire){
             int64_t previous=0;
             for(auto it:available){
                 link.panel=arm==Pair?it->pair:it->all;
+                if(arm==TimedOnly){
+                    link.panel.n=link.panel.timed;
+                    if(link.panel.n<2)continue;
+                }
                 if(arm==CodeOnly)link.panel.noise.ratePower=0;
                 if(arm==LongMemory)link.panel.noise.seconds=30;
                 float gap=previous?(it->utc-previous)*.001f:-1.f;
                 if(!link.graph(net,uint32_t(1000+it->utc-t),gap)){++group.failed;ok=false;break;}
+                // The live RangeBank advances this cursor after each update.
+                // rangeVersion uses it to clear the previous arm's evidence.
+                net.codes.through=net.codes.used=it->utc;
                 if(arm==Pair || arm==All)break;
                 previous=it->utc;
             }
             if(ok)ok=project(results[arm]);
         }
         if(!ok){++group.missing[1];continue;}
+        // Negative controls for independence between successive arms.
+        auto same=[&](int a,int b){
+            assert(results[a].energy==results[b].energy && results[a].rank==results[b].rank);
+        };
+        if(!phase)same(TimedOnly,Burst);
+        if(std::none_of(available.begin(),available.end(),[](auto p){return p->all.timed>=2;}))same(TimedOnly,Baseline);
         bool partial=false;for(auto& r:results)partial|=r.partial;
+        if(phase){
+            group.phase[partial][0].add(results[TimedOnly]);
+            group.phase[partial][1].add(results[Burst]);
+        }
         for(int arm=0;arm<Arms;++arm){
             group.scores[partial][arm].add(results[arm]);
             if(noFix)group.quiet[partial][arm].add(results[arm]);
@@ -193,10 +211,13 @@ static int graph(const char* wire){
             puts(i?"Partial in at least one arm:":"Complete:");
             g.silent[i].report("No usable burst in any arm");
             scored+=g.scores[i][Baseline].n;
+            g.phase[i][0].report("Phase available, complete times only");
+            g.phase[i][1].report("Phase available, with partial codes");
             for(auto s:{g.scores[i],g.quiet[i]}){
                 if(s==g.quiet[i])puts("Subset with no phone position during the burst:");
                 s[Baseline].report("No codes");s[Pair].report("Two satellites once");
                 s[All].report("All satellites once");s[Burst].report("All satellites for 15 s");
+                s[TimedOnly].report("Burst with complete times only");
                 s[CodeOnly].report("Burst without rate");s[LongMemory].report("Burst with 30 s memory");
             }
         }
