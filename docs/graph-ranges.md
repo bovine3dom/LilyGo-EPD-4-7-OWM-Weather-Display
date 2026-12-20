@@ -113,6 +113,12 @@ The checkpoint version made 1,060 and used all 52 groups. The host finishes pend
 The badge processes one group per work step. Use `!win0` to check 64 consecutive fixes after the final synthetic burst.
 Check `first=4`, `repeated=0`, `pending=0` and `closed=1`.
 
+Two runs on build `4ed3a9d` passed all four checks. The first fix integrated four groups.
+The next 63 fixes carried their effects forward. The satellite work took 20.28 / 21.00 ms
+in total across 64 fixes. The separate receiver update took 22.64 / 22.68 ms per fix.
+During the preceding gap, a group of two satellites took 12.13 / 12.12 ms on average.
+A group of eight took 19.43 / 21.48 ms.
+
 The following comparison uses the original model and 311 paired stationary references. All forecasts had a result.
 With and without the local rail updates, the mean energy score and coverage agreed to two decimal places in each age group.
 Removing all range updates kept coverage unchanged. The mean score stayed at 47.09 map metres for the 295 complete forecasts.

@@ -91,6 +91,52 @@ The 11 complete pairs with fix ages of 10–59 s gave 61.12 m and 45.5 / 63.6 / 
 The one complete pair at 60–299 s gave 80.06 m and 0 / 100 / 100 / 100% coverage.
 The remaining three searches lacked a reference. Keep the next full rail journey for validation.
 
+### Recheck the stationary test with build `4ed3a9d`
+
+Use the original inputs and the same withheld references. The 311 repeat observations,
+12 phone observations and earlier walk helped select the noise settings.
+Use a separate journey to assess accuracy after tuning.
+
+* [Boarding](../tools/ridebook/position_factor.hpp): multiply the transition from the area to the railway by a reach probability.
+  Use the previous distance to the nearest track, the accuracy, elapsed time and measured speed.
+  Keep a 45 m platform scale and 0.85 m/s access scale. A fast rider can cover more distance.
+  In the 584 s gap, rail probability at the two affected forecasts fell from 61.1% to 26.6%.
+  The marker stayed in the area distribution.
+* [Area motion](../firmware/atlas_pro/src/connection.h): estimate physical position and badge GPS bias together.
+  A badge fix measures their sum. Phone GPS, network positions and code differences measure the physical position.
+  Preserve the covariance through updates. The stand probability and duration control the bias size,
+  its memory, velocity and the growth of position uncertainty. A change in the velocity vector speeds up the response to movement.
+  The phone IMU remains a separate recording.
+* [Graph updates](graph-ranges.md#check-the-esp32-s3): carry the likelihood of earlier code groups in the directed track hypotheses.
+  Check the first application count separately from the computation count.
+* [Transport](phone-assist.md): check `badge.transport` for attempts that ended before the phone read.
+  The earlier recording has only the plans and replies. The exact cause of the five missing checks remains unknown.
+
+The columns give mean energy score in map metres and coverage at 50 / 80 / 90 / 95%.
+The host finishes pending work between inputs. Compare the two host runs.
+A pair is partial when either forecast is partial. Every reference had both forecasts.
+The seven additional gap queries check the rail transition only. They share a reference and stay outside the score.
+
+| Reference | Forecast | Fix age | Pairs | Earlier | Updated |
+|---|---|---|---:|---|---|
+| Later badge | Complete | Under 10 s | 256 | 43.70 · 21.9/30.1/38.3/44.9 | 41.33 · 29.7/46.1/57.4/63.3 |
+| Later badge | Complete | 10–59 s | 17 | 63.12 · 5.9/11.8/29.4/47.1 | 62.15 · 11.8/35.3/41.2/47.1 |
+| Later badge | Complete | 60–299 s | 19 | 72.96 · 57.9/84.2/100/100 | 62.07 · 47.4/68.4/84.2/84.2 |
+| Later badge | Complete | 300 s or more | 3 | 81.83 · 100/100/100/100 | 50.19 · 100/100/100/100 |
+| Later badge | Partial | 10–59 s | 7 | 40.45 · 71.4/85.7/100/100 | 39.51 · 71.4/85.7/85.7/85.7 |
+| Later badge | Partial | 60–299 s | 9 | 50.06 · 88.9/88.9/88.9/88.9 | 40.39 · 88.9/88.9/88.9/88.9 |
+| Later badge | All | All | 311 | 47.03 · 27.0/36.0/45.0/51.4 | 43.75 · 33.1/49.5/60.1/65.3 |
+| Later phone | Complete | All | 12 | 62.71 · 41.7/66.7/83.3/83.3 | 57.75 · 50.0/83.3/83.3/83.3 |
+| Nice–Shanklin | Complete | All | 693 | 804.79 · 42.7/65.4/76.3/84.1 | 804.79 · 42.7/65.4/76.3/84.1 |
+| Nice–Shanklin | Partial | All | 168 | 2480.58 · 19.6/36.3/50.6/75.6 | 2477.17 · 19.6/36.3/50.6/75.6 |
+
+The [alternating 90 s walk test](fusion-lab.md) gave 157 reference pairs in each mode.
+Automatic matching gave 82 complete pairs (23.98 → 23.08 m, 90% coverage 89.0 → 91.5%)
+and 75 partial pairs (21.10 → 21.91 m, 98.7 → 100%).
+Between trains gave 157 complete pairs (22.56 → 22.47 m, 93.0 → 95.5%).
+The short-age stationary forecasts still have too little spread.
+The short walking gaps often have too much spread. Keep the two tests separate.
+
 ## Replay the installed model
 
 Use one intact badge boot. Repeat `--window` for each train interval, in UTC order.
