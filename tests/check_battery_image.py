@@ -21,11 +21,11 @@ def parts(data):
     assert pos==len(data);return out
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--env',choices=('h752_rail','h752_gnss','h752_codec','h752_europe'),default='h752_rail');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--env',choices=('h752_rail','h752_gnss','h752_codec','h752_battery','h752_europe','h752_search'),default='h752_rail');a=p.parse_args()
     directory=HERE/'firmware/atlas_pro';build=directory/'.pio/build'/a.env
     app=(build/'firmware.bin').read_bytes()
     assert len(app)<=0x640000
-    if a.env=='h752_europe':
+    if a.env in ('h752_europe','h752_search'):
         ui=(directory/'ui.bin').read_bytes()
         assert parts(ui).keys()=={b'PROJ',b'FONT',b'F024',b'F032',b'UX16',b'UX24',b'UX32',b'INFO'}
         assert len(zlib.decompress(parts(ui)[b'INFO']))==64800
@@ -36,12 +36,14 @@ def main():
             if data.is_file():assert data.read_bytes() not in app,tag
         quick=(directory/'quick.bin').read_bytes()
         assert quick[:4]==b'QAT1' and quick in app
+        assert b'BT2 screen ready' not in app
+        if a.env=='h752_search':assert b'WIDEBENCH begin=' in app
         print(f'UI {len(ui):,} B. Edition-bound cache {len(quick):,} B.')
     else:
-        check_field(directory,app)
+        check_field(directory,app,a.env=='h752_battery')
     check_partitions(build,app)
 
-def check_field(directory,app):
+def check_field(directory,app,fixture=False):
     full=(directory/'book.bin').read_bytes()
     packed=(directory/'book_flash.bin').read_bytes();a,b=parts(full),parts(packed)
     for key in (b'IMGS',b'PRT2'):
@@ -78,7 +80,10 @@ def check_field(directory,app):
             b[old]=bytes(v)
         assert len(b[old])==size;extra+=size
     assert a==b and len(app)<=0x640000 and full not in app
-    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','speeds','tracks','heights','portals','swiss','zones_flash','scenic','lakes','terrain','close')]):
+    terrain=(directory/'terrain.bin').read_bytes()
+    if fixture:assert b'BT2 screen ready' in app and terrain not in app
+    else:assert app.count(terrain)==1
+    for blob in (packed,*[(directory/(name+'.bin')).read_bytes() for name in ('travel','speeds','tracks','heights','portals','swiss','zones_flash','scenic','lakes','close')]):
         assert app.count(blob)==1
     print(f'{len(a)} source sections verified. Net flash saving {len(full)+sum(len(a[k]) for k in (b"PLCS",b"ENDS",b"RPLY",b"YEAR"))-len(packed):,} B. Maximum extra PSRAM {extra:,} B.')
 

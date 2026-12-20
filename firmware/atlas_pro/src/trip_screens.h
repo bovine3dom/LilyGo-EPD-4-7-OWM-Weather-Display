@@ -57,9 +57,11 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
     c.text(32,122,16,"MAPS");c.text(32,379,16,"RIDE");c.text(32,638,16,"TOOLS");
     }
     const char* names[]={"Zoom map","Overview map","Terrain map","Endurance map","Trip details","Matching trains",savedReplay?"Replay controls":"Saved rides","Reset trip",
-                         "Position evidence","Settings","Power off","","","Bluetooth","Date & time",savedReplay?"Stop replay":"Walensee replay","Battery test","Sources"
+                         "Position evidence","Settings","Power off","","","Bluetooth","Date & time",savedReplay?"Stop replay":"Walensee replay",
 #ifdef H752_EUROPE
-                         ,"USB drive"
+                         "Sources","USB drive"
+#else
+                         "Battery test","Sources"
 #endif
     };
     static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Count));

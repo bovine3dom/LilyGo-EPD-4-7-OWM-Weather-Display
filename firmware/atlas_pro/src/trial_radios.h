@@ -13,6 +13,7 @@
 #include <esp_bt.h>
 #include <atomic>
 #include "battery_trial.h"
+#include "radio_pins.h"
 namespace badge::trial {
 // Only command-complete events are consumed. Discard all advertisements and received frames.
 inline std::atomic<uint32_t> ack{0};
@@ -28,14 +29,10 @@ inline bool command(uint8_t* packet,unsigned len){
     do{auto v=ack.load();if((v&0xffffff00)==expect)return (v&255)==0;delay(1);}while(millis()-t<1500);
     return false;
 }
-struct Peripherals {
-    static constexpr int SdCs=12,LoraCs=46;
+struct Peripherals:RadioPins {
     bool wifi=false,wifiLoop=false,bt=false,bus=false,lora=false,slow=false;unsigned cpu=0;uint8_t card=0xff;
     int reference=INT16_MIN;uint32_t sectors=0,lastRead=UINT32_MAX;alignas(4) uint8_t block[4096];
     Module module{LoraCs,10,1,47,SPI};SX1262 sx{&module};
-    static void deselect(){pinMode(SdCs,OUTPUT);digitalWrite(SdCs,HIGH);pinMode(LoraCs,OUTPUT);digitalWrite(LoraCs,HIGH);}
-    // Release lines to the unpowered radio. Select both devices high before the shared supply comes up.
-    static void releasePins(){for(int p:{14,21,13,1,10,47,LoraCs})pinMode(p,INPUT);pinMode(SdCs,INPUT_PULLUP);}
     void spi(){deselect();SPI.begin(14,21,13);bus=true;}
     bool beginWifi(){
         auto e=esp_netif_init();if(e!=ESP_OK && e!=ESP_ERR_INVALID_STATE)return false;

@@ -7,7 +7,7 @@ project=Path(env.subst('$PROJECT_DIR')).resolve()
 sys.path.insert(0,str(project))
 from compress_book import compress
 from compress_zones import build
-if env.subst('$PIOENV') != 'h752_europe':
+if env.subst('$PIOENV') not in ('h752_europe','h752_search'):
     compress(project)
 else:
     # A plain build uses the SD edition for all reads. Select a matching

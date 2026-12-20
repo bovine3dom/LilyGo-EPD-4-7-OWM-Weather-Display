@@ -10,14 +10,7 @@ void trialListen(bool on){
 }
 unsigned trialNext=0;bool testOwns=false,touchPaused=false,panelPaused=false,testNapNext=false,restLater=false,restoreFault=false;
 uint32_t restAt=0,clearBucket=0;const char* trialNote="";int trialState=-1;
-void sleepNow(bool timerTest=false,bool testNap=false,bool resultRest=false,uint32_t seconds=3);
-void present(uint32_t now,bool settle=false);
-void changedView();
 unsigned actualLight(){return ecoActive?0:testOwns?btst::Settings[btst::Plan[trialRun.step]].light:light.level;}
-bool trialSafe(const h752::Sample& s){
-    return h752::supply(s)==h752::Supply::Battery && !tripped && !lowPower && !(s.fault&0x7f) &&
-        !(s.battery&0x0c40) && s.soc>=30 && s.soc<=100 && s.temp>=2782 && s.temp<=3132 && s.mv>=3500;
-}
 int trialAvailability(){
     return restoreFault?4:!swiss.ready()?3:h752::supply(battery)==h752::Supply::Usb?1:trialSafe(battery)?0:2;
 }

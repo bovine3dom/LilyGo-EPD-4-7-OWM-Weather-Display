@@ -3,7 +3,7 @@
 // supply comparison. The UART and the shared SPI bus both reach the radio rail.
 void releaseRadioPins(){
     Serial1.end();pinMode(43,INPUT);pinMode(44,INPUT);
-    btst::Peripherals::releasePins();
+    badge::RadioPins::releasePins();
 }
 bool canParkCard(){
     return sdTerrain.closed() && rideMedia.synced && !rideMedia.pending && !rideMedia.errors;
@@ -18,7 +18,7 @@ void parkRadioPins(){
     digitalWrite(13,LOW);pinMode(13,OUTPUT);
 }
 void openRadioPort(){
-    btst::Peripherals::deselect();
+    badge::RadioPins::deselect();
     pinMode(13,INPUT);pinMode(14,INPUT);
     Serial1.setRxBufferSize(4096);Serial1.begin(baud,SERIAL_8N1,44,43);baudAt=millis();
 }

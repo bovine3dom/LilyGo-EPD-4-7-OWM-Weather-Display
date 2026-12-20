@@ -3,9 +3,11 @@
 #include <cstdint>
 namespace badge {
 enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance,Board,Alight,Departures,SetClock,Evidence,Settings,Phone,Calls,Playback,UsbDrive};
-enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Evidence,Settings,Power,Dim,Bright,Phone,Clock,Replay,BatteryTest,Sources,
+enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Evidence,Settings,Power,Dim,Bright,Phone,Clock,Replay,
 #ifdef H752_EUROPE
-    UsbDrive,
+    Sources,UsbDrive,
+#else
+    BatteryTest,Sources,
 #endif
     Count};
 enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff,ToggleReplay,ToggleDensity};
@@ -72,8 +74,9 @@ struct Navigation {
             case Choice::Clock:enter(View::SetClock);break;
 #ifdef H752_EUROPE
             case Choice::UsbDrive:enter(View::UsbDrive);break;
-#endif
+#else
             case Choice::BatteryTest:enter(View::BatteryTest);break;
+#endif
             case Choice::Evidence:enter(View::Evidence);break;
             case Choice::Sources:enter(View::Sources);break;case Choice::Power:enter(View::Power);break;
             case Choice::Dim:return Act::Dim;case Choice::Bright:return Act::Bright;

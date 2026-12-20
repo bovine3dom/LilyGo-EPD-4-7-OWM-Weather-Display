@@ -57,8 +57,13 @@
 #include "phone_fusion.h"
 #include "assist_window.h"
 #include "phone_cache.h"
+#include "radio_pins.h"
+#ifndef H752_EUROPE
 #include "trial_store.h"
 #include "trial_radios.h"
+#include "trial_map.h"
+#include "trial_schedule.h"
+#endif
 #ifdef H752_ATLAS_PROFILE
 #include "sd_sleep_probe.h"
 #include "usb_battery.h"
@@ -74,8 +79,6 @@
 #include "journey_stations.h"
 #include "journey_playback.h"
 #include "card_network.h"
-#include "trial_map.h"
-#include "trial_schedule.h"
 #ifdef H752_PAGE_CODECS
 #include "page_codecs.h"
 #endif
@@ -467,7 +470,24 @@ void exportPower(){
 void stopBench();
 void selectView(View);
 #include "usb_data_device.inc"
+void sleepNow(bool timerTest=false,bool testNap=false,bool resultRest=false,uint32_t seconds=3);
+void present(uint32_t now,bool settle=false);
+void changedView();
+#if !defined(H752_EUROPE) || defined(H752_ATLAS_PROFILE)
+bool trialSafe(const h752::Sample& s){
+    return h752::supply(s)==h752::Supply::Battery && !tripped && !lowPower && !(s.fault&0x7f) &&
+        !(s.battery&0x0c40) && s.soc>=30 && s.soc<=100 && s.temp>=2782 && s.temp<=3132 && s.mv>=3500;
+}
+#endif
+#ifndef H752_EUROPE
 #include "trial_device.inc"
+int trialTraceTag(){return testOwns?32+int(trialRun.step):int(bench.phase);}
+#else
+// The full radio/power trial needs the fixture atlas in the internal-flash image.
+constexpr bool testOwns=false;
+unsigned actualLight(){return ecoActive?0:light.level;}
+int trialTraceTag(){return int(bench.phase);}
+#endif
 #include "radio_power_device.inc"
 #ifdef H752_ATLAS_PROFILE
 badge::card::SleepProbe sdSleep;
@@ -479,7 +499,6 @@ bool sdSleepSafe(const h752::Sample& s){
 }
 #endif
 #include "next_camera_device.inc"
-int trialTraceTag(){return testOwns?32+int(trialRun.step):int(bench.phase);}
 badge::CardPower cardPower;
 void measureCardPower(int remaining){
     if(!ready || testOwns || ecoActive || bench.phase!=badge::Bench::Idle || replay.active() ||
@@ -515,7 +534,9 @@ void powerCheck(){
                      ready && !lowPower && !tripped && battery.valid() && battery.soc>=30 && view==View::Menu);
         benchTransition(old);
     }
+#ifndef H752_EUROPE
     trialReading(battery,millis());
+#endif
 }
 #include "rtc_device.inc"
 namespace assist {
@@ -539,8 +560,10 @@ void changedView(){
     if(view!=View::Endurance){reserve.automatic=false;enduranceStop();}
     if(view==View::Endurance)detached=false;
     ui.load(true);
+#ifndef H752_EUROPE
     if(replay.active() && view==View::BatteryTest)toggleReplay(millis());
     if(view!=View::BatteryTest)leaveTrial("Test paused. Resume when ready.");
+#endif
     chartGesture.end();scrollSheet.forget();touchMap=false;splash=false;cardVisible=false;redraw=true;
     offAlert=badge::OffPage::Battery;offDrawn=badge::OffPage::Unknown;
 }
@@ -568,13 +591,17 @@ void peripheralsOn(){
 void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     if(!ready || esp_sleep_enable_ext0_wakeup(GPIO_NUM_0,0)!=ESP_OK)return;
     if(saved::tape){toggleReplay(millis());selectView(nav.lastMap);}
-    badge::phone::radio::stop();rtc::update(millis());ui.load(true);leaveTrial("Test paused for sleep.");stopBench();
+    badge::phone::radio::stop();rtc::update(millis());ui.load(true);stopBench();
+#ifndef H752_EUROPE
+    leaveTrial("Test paused for sleep.");
     btst::Nap nap;bool full=testNap && trialHead.valid() && !trialHead.closed && trialNext==btst::Steps;
     if(testNap && !trialSafe(h752::sample())){esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);trialFault("Check battery power before sleep.");redraw=true;return;}
+#endif
     rtc_gpio_pullup_en(GPIO_NUM_0);rtc_gpio_pulldown_dis(GPIO_NUM_0);
     // Keep octal PSRAM alive with the map, the ink ledger and the open ride.
     esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO,ESP_PD_OPTION_ON);
     wakePressed=false;attachInterrupt(digitalPinToInterrupt(0),catchWake,FALLING);
+#ifndef H752_EUROPE
     if(testNap || resultRest){
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(testNap)badge::drawTrialSleep(ink);else{
@@ -582,7 +609,9 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
             badge::drawTrial(ink,pending?trialRun.result:trialLast,trialSleep,0,false,"Asleep. BOOT to wake.",pending,pending?trialNext:0);
         }
         ui.park();screen.paint(frame);
-    }else{
+    }else
+#endif
+    {
     if(splash || !badge::mapView(view) || redraw || current<0 || twoRows){
         badge::CardInk ink{frame,{faces[0],faces[1],faces[2]}};
         if(sdOnly){
@@ -595,12 +624,14 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     book.flag(frame,"BOOT to wake");book.status(frame,line);book.clock(frame,"");ui.park();screen.paint(frame);
     }
     auto before=h752::sample();int rem=h752::readReg(h752::Gauge,0x10,2);
+#ifndef H752_EUROPE
     if(testNap){
         nap.id=full?trialHead.id:esp_random()|1u;nap.boot=bootId;nap.before=nap.latest=rem;
         if(!trialSafe(before) || !trialStore.put("napstart",nap)){
             detachInterrupt(digitalPinToInterrupt(0));esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
             rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);ui.wake(frame);trialFault("Sleep test could not start.");redraw=true;return;}
     }
+#endif
 #ifdef H752_ATLAS_PROFILE
     bool compareSd=sdSleep.armed && !timerTest && !testNap && !resultRest && !reserve.retrying &&
                    !replay.active() && !testOwns && rail && trialSafe(before);
@@ -623,8 +654,10 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
 #endif
     while(napOk && !wakePressed && digitalRead(0)!=LOW){
         int64_t interval=timerTest?std::min(seconds,20u)*1000000LL:watchdog?20000000LL:60000000LL;
+#ifndef H752_EUROPE
         if(testNap){int64_t left=int64_t(btst::SleepMs)*1000-(esp_timer_get_time()-start);if(left<=0)break;
             interval=std::min(left,interval);}
+#endif
 #ifdef H752_ATLAS_PROFILE
         if(sdSleep.active)interval=sdSleep.PeriodUs;
 #endif
@@ -638,6 +671,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
 #ifdef H752_ATLAS_PROFILE
         if(sdSleep.active)sdSleep.sample(millis(),sdSleepSafe(check),check.ma,check.avg,check.mv);
 #endif
+#ifndef H752_EUROPE
         if(testNap){
             if(!trialSafe(check)){napOk=false;break;}
             uint32_t elapsed=(esp_timer_get_time()-start)/1000;
@@ -646,6 +680,7 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
                 if(!trialStore.put("napstart",nap)){napOk=false;break;}
             }
         }
+#endif
         rtc_gpio_deinit(GPIO_NUM_0);pinMode(0,INPUT_PULLUP);
     }
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
@@ -672,6 +707,8 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
         auto r=flightBase(now,13);r.age=std::min<uint64_t>(gap,UINT32_MAX);r.x=napCurrent<0?INT32_MIN:int16_t(napCurrent);r.y=napPins;
         r.speed=rem;r.flags=uint8_t(cause);flightAdd(r);
     }
+    baudAt=now;
+#ifndef H752_EUROPE
     if(testNap){
         btst::SleepResult s{btst::SleepTag,nap.id,uint32_t(gap),nap.before,rem};
         if(napOk && err==ESP_OK && cause==ESP_SLEEP_WAKEUP_TIMER && trialSafe(after) && s.valid() && trialStore.put("sleep",s)){
@@ -680,8 +717,8 @@ void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
         }else{trialNote="Sleep interrupted or gauge unavailable. Try again.";
             if(!wakePressed && cause==ESP_SLEEP_WAKEUP_TIMER){restLater=true;restAt=now;}}
     }
-    baudAt=now;
     if(resultRest)trialNote="Check saved test results.";
+#endif
     nav.enter(testNap || resultRest?View::BatteryTest:nav.lastMap);changedView();++sleepCount;
     Serial.printf("POWER resumed cause=%d err=%d gap_ms=%llu\n",int(cause),int(err),(unsigned long long)gap);powerReport();
 }
@@ -885,7 +922,7 @@ void junctionReport(uint32_t now){
     for(unsigned j=0;j<std::min(32u,picker.list.total);++j){auto r=picker.row(j);Serial.printf("CHOICE %u line=%d %s rank=%d to=%s\n",j,r->train.line,r->name,r->rank,r->route.to.name);}
 }
 #include "boarding_device.inc"
-#ifdef H752_WIDE_TRIAL
+#if defined(H752_SEARCH_BENCH) || defined(H752_PACK_TRIAL)
 #include "wide_probe.inc"
 #endif
 #ifdef H752_MOTION_BUILD
@@ -935,12 +972,16 @@ void apply(badge::Act action,uint32_t now){
     }
     if(action==badge::Act::ToggleReplay){toggleReplay(now);return;}
     if(action==badge::Act::ToggleDensity){toggleDensity();return;}
+#ifndef H752_EUROPE
     if(action==badge::Act::TestNext || action==badge::Act::TestSelect){
         restLater=false;
         if(testOwns){leaveTrial("Test paused. Resume when ready.");return;}
         if(action==badge::Act::TestNext){nav.sheet=(nav.sheet+1)%3;return;}
         if(nav.sheet%3==2)selectView(View::Settings);else startTrial(nav.sheet%3==1);
-    }else if(action==badge::Act::Save)splitTrip(now);
+        return;
+    }
+#endif
+    if(action==badge::Act::Save)splitTrip(now);
     else if(action==badge::Act::ListTrains){pickerParent=View::Trip;scanTrains(now,nav.sheet,true);}
     else if(action==badge::Act::PickTrain && cardPicker){if(pickCardTrain(nav.sheet,now))selectView(pickerParent);}
     else if(action==badge::Act::PickTrain && picker.select(nav.sheet,[&](badge::NamedTrain k){if(adoptTrain(k,now,true))return true;scanTrains(now,nav.sheet,true);return false;})){
@@ -1023,9 +1064,12 @@ bool touchInput(uint32_t now){
     if(a.kind==badge::UiAction::S3){
         if(view==View::Trains && a.duration<badge::Navigation::Hold){nav.sheet=a.target.i;changedView();}
         else if(view==View::Trains && a.target.tap==badge::Tap::Train)pickDisplayed(a.target.i,now);
+#ifndef H752_EUROPE
         else if(view==View::BatteryTest && !testOwns && trialState!=0 && a.target.tap==badge::Tap::Menu){
             if(a.duration>=badge::Navigation::Hold)selectView(View::Settings);else{nav.sheet=2;changedView();}
-        }else apply(nav.release(a.duration,now),now);
+        }
+#endif
+        else apply(nav.release(a.duration,now),now);
         return true;
     }
     auto t=a.target;
@@ -1048,8 +1092,10 @@ bool touchInput(uint32_t now){
             else selectView(view==View::Trains && badge::mapView(pickerParent)?pickerParent:View::Menu);
             break;
         case Tap::Keep:selectView(View::Menu);break;
+#ifndef H752_EUROPE
         case Tap::TestStop:leaveTrial("Test paused. Resume when ready.");break;
         case Tap::TestAwake:case Tap::TestSleep:startTrial(t.tap==Tap::TestSleep);break;
+#endif
         case Tap::PowerOff:apply(badge::Act::PowerOff,now);break;
         case Tap::ResetOnly:if(view==View::Confirm && !nav.timeout(now))splitTrip(now,false);changedView();break;
         case Tap::Save:if(view==View::Confirm && !nav.timeout(now))apply(badge::Act::Save,now);break;
@@ -1120,18 +1166,23 @@ void input(uint32_t now){
        !(usbTest::window.mode==badge::UsbBattery::Series && command=='l'))return;
 #endif
     switch(command){
-#ifdef H752_WIDE_TRIAL
+#if defined(H752_SEARCH_BENCH) || defined(H752_PACK_TRIAL)
         case badge::UsbCommand::Windows:wideProbe(request.value);break;
         case badge::UsbCommand::Slices:wideProbe(6,true);break;
 #ifdef H752_PACK_TRIAL
         case badge::UsbCommand::PackTrial:wideProbe(6,false,true);break;
 #endif
+#endif
+#ifdef H752_WIDE_TRIAL
         case badge::UsbCommand::CacheCheck:assist::cacheProbe();break;
 #endif
 #ifdef H752_MOTION_BUILD
         case badge::UsbCommand::MotionBuild:motionBuild::command(request.value);break;
 #endif
-        case 'd':if(!testOwns)selectView(View::BatteryTest);break;case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
+#ifndef H752_EUROPE
+        case 'd':if(!testOwns)selectView(View::BatteryTest);break;
+#endif
+        case 'g':if(replay.active())toggleReplay(now);detached=false;selectView(View::Rail);break;
         case 'r':if(!testOwns)selectView(View::Trip);break;
         case 'M':if(!testOwns)selectView(View::History);break;
         case 'O':if(!testOwns && ready && h752::supply(battery)==h752::Supply::Usb){
@@ -1177,11 +1228,16 @@ void input(uint32_t now){
         }else Serial.println("SDPINS busy");
         break;
 #endif
-        case 'b':trialExport();printNap();enduranceReport();
+        case 'b':
+#ifndef H752_EUROPE
+            trialExport();printNap();
+#endif
+            enduranceReport();
 #ifdef H752_ATLAS_PROFILE
             sdSleep.report();
 #endif
             exportPower();break;
+#if !defined(H752_EUROPE) || defined(H752_ATLAS_PROFILE)
         case 'B':if(!testOwns && trace && ready && battery.valid() && !tripped && !lowPower && battery.soc>=30 &&
                     !ecoActive && !replay.active() && rail && bench.phase==badge::Bench::Idle){
             selectView(View::Menu);bench.arm(now);Serial.println("BENCH armed: unplug USB within two minutes; leave menu open");
@@ -1191,7 +1247,12 @@ void input(uint32_t now){
 #ifdef H752_ATLAS_PROFILE
             sdSleep.armed=false;usbTest::cancel();
 #endif
-            stopBench();leaveTrial("Test paused. Resume when ready.");break;
+            stopBench();
+#ifndef H752_EUROPE
+            leaveTrial("Test paused. Resume when ready.");
+#endif
+            break;
+#endif
 #ifdef H752_EUROPE
         case badge::UsbCommand::DrivePage:
             if(!testOwns && view==View::Settings){nav.focus=badge::Choice::UsbDrive;selectView(View::UsbDrive);}
@@ -1308,7 +1369,10 @@ void input(uint32_t now){
                 lastPoll=now;rxProbe.poll([](const uint8_t* d,size_t n){Serial1.write(d,n);});Serial.println("RX read-only poll sent");
             }break;
         case '?':powerReport();if(!testOwns){gnssReport(now);receiverReport();}probe.report(now);
-            Serial.printf("BENCH ready_storage=%u heap_free=%u psram_free=%u\n",trialStore.room(),ESP.getFreeHeap(),ESP.getFreePsram());break;
+#ifndef H752_EUROPE
+            Serial.printf("BENCH ready_storage=%u heap_free=%u psram_free=%u\n",trialStore.room(),ESP.getFreeHeap(),ESP.getFreePsram());
+#endif
+            break;
     }
 }
 // Only the state that preceded this measurement can predict it. A late
@@ -1572,9 +1636,11 @@ badge::HitPage hitPage(){
     if(view==View::Evidence)p.rows=evidence.density.n;
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
     p.extra=view==View::Trains?cardPicker && cardRide && !cardRide->connection.active:twoRows;p.canDrag=badge::mapView(p.view) && (sdOnly?sdTerrain.known:swiss.ready()) && current>=0;p.manual=detached && manualView==view;
-    p.testing=testOwns;p.canStart=trialState==0;p.canOff=offDrawn==badge::OffPage::Battery;
+    p.testing=testOwns;p.canOff=offDrawn==badge::OffPage::Battery;
 #ifdef H752_EUROPE
-    if(view==View::UsbDrive)p.canStart=driveDrawn==DrivePage::Ready;
+    p.canStart=view==View::UsbDrive && driveDrawn==DrivePage::Ready;
+#else
+    p.canStart=trialState==0;
 #endif
     return p;
 }
@@ -1611,7 +1677,9 @@ void show(uint32_t now){
         if(!splash || millis()-cardAt<5500 || ui.occupied())return;
         bootRadioStage("splash-to-map");selectView(View::Rail);
     }
+#ifndef H752_EUROPE
     if(view==View::BatteryTest){trialShow(now);return;}
+#endif
     if(view==View::Power && offDrawn!=offState())redraw=true;
 #ifdef H752_EUROPE
     if(view!=View::UsbDrive)driveFailed=false;
@@ -1917,7 +1985,9 @@ void setup(){
     if(!swiss.begin(swissStart,size_t(swissEnd-swissStart))){Serial.println("MAP rail pack unavailable");return;}
     else Serial.printf("MAP CH ready nodes=%u edges=%u relief_m=%u psram_free=%u\n",swiss.nodeCount(),swiss.edgeCount(),swiss.cellSize(),ESP.getFreePsram());
     if(swiss.ready())Serial.printf("MAP scenic ready=%d\n",int(swiss.beginScenery(scenicStart,size_t(scenicEnd-scenicStart))));
+#ifndef H752_BATTERY_FIXTURE
     relief.core.open({terrainStart,size_t(terrainEnd-terrainStart),nullptr});
+#endif
     auto fs=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_SPIFFS,"spiffs");
     if(fs)relief.detail.open({fs,fs->size,[](const void* part,size_t off,void* out,size_t len){
         return esp_partition_read(static_cast<const esp_partition_t*>(part),off,out,len)==ESP_OK;}});
@@ -1957,7 +2027,11 @@ void setup(){
     bootRadioStage("before-panel");if(!screen.begin()){Serial.println("ATLAS display init failed");return;}
     screen.clear();refresh.reset(millis());bootRadioStage("after-clear");
     if(!ui.begin()){Serial.println("ATLAS input allocation failed");return;}
-    ui.load(false);loadTrial();bool armed=flight.resume();
+    ui.load(false);
+#ifndef H752_EUROPE
+    loadTrial();
+#endif
+    bool armed=flight.resume();
     if(sdOnly)rideCard.verified=saved::verified;
     rideMedia.start(bootId,(badge::FlightRow*)ps_malloc(decltype(rideMedia)::Slots*sizeof(badge::FlightRow)),armed);
     if(sdOnly && armed)startRouteAudit();
@@ -1982,8 +2056,11 @@ void loop(){uint32_t now=millis();
     if(ready){
         if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
         if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
+#ifndef H752_EUROPE
         if(testOwns){trialUart(now);trialStep(now);}
-        else{gps(now);auto tick=rideNow(now);rideEpochs.drain(tick,recordRide);trip.idle(rideEpochs.observedThrough(tick));
+        else
+#endif
+        {gps(now);auto tick=rideNow(now);rideEpochs.drain(tick,recordRide);trip.idle(rideEpochs.observedThrough(tick));
             if(!sdOnly){throughTick(now);if(!ui.waiting())junctionVote(now);}}
         now=millis();bool cardSafe=!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting();
         if(cardSafe){flightVerifyTick();cardWork(now);}
@@ -1999,9 +2076,11 @@ void loop(){uint32_t now=millis();
 #ifdef H752_GNSS_LAB
         shadowTick(millis());
 #endif
+#ifndef H752_EUROPE
         if(testNapNext && view==View::BatteryTest){testNapNext=false;sleepNow(false,true);return;}
         if(restLater && view==View::BatteryTest && now-restAt>=60000){
             restLater=false;if(h752::supply(h752::sample())!=h752::Supply::Usb){sleepNow(false,false,true);return;}}
+#endif
         assist::tick(millis());
         if(enduranceCycle(millis())){delay(1);return;}
 #ifdef H752_MOTION_BUILD
