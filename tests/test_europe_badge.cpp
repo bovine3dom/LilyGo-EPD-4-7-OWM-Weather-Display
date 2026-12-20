@@ -3011,6 +3011,7 @@ int main(int argc,char** argv){
         if(argc==7)return recorded_replay::run(argv[6],false,false,false,nullptr,nullptr,false,Campaign::Reference);
         return argc==6?assist_timing::run(Campaign::Reference):2;
     }
+    if(argc==7 && !strcmp(argv[5],"--graph-quality"))return range_replay::graph(argv[6],true,true);
     if(argc==7 && !strcmp(argv[5],"--graph-motion") && (rail_limits::variant==0 || rail_limits::variant==2))
         return range_replay::graph(argv[6],true);
     if(rail_limits::variant)return 2;

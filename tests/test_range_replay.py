@@ -59,7 +59,8 @@ class RangeReplay(unittest.TestCase):
     def test_independent_receiver(self):
         start, end = '2026-12-13T10:00:00Z', '2026-12-13T10:04:00Z'
         t = instant(start)
-        fix = dict(type='fix', utcMs=t, lat=47, lon=9, accuracyM=300, speedMps=22, bearingDeg=180)
+        fix = dict(type='fix', utcMs=t, lat=47, lon=9, accuracyM=300, speedMps=22, bearingDeg=180,
+                   speedSigmaMps=7.25, wallMs=t)
         with tempfile.TemporaryDirectory() as work:
             phone, ride, wire = (Path(work) / p for p in ('phone.gz', 'badge.ride', 'signals'))
             phone.write_bytes(block(dict(fix, utcMs=t-50), fix, dict(fix, utcMs=t+122000, mock=True),
@@ -74,6 +75,9 @@ class RangeReplay(unittest.TestCase):
                 self.assertEqual(sample[0], str(t).encode())
                 self.assertEqual(sample[6:], [str(t+152000).encode(), b'123', b'-234', b'20', b'1'])
                 self.assertEqual(run.call_args.kwargs['input'], b'')
+                quality = experiment(phone, start, end, wire, [ride], graph=True, quality=True).split()
+                self.assertEqual(quality[6:8], [b'7.25', b'-1'])
+                self.assertEqual(quality[:6] + quality[8:], sample)
 
 
 if __name__ == '__main__':

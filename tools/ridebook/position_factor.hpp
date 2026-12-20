@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "rail_density.hpp"
+#include "../field_atlas/motion_quality.hpp"
 
 namespace ridebook {
 // Direction conditional on the measured speed. A wrapped Cauchy mixed
@@ -36,6 +37,13 @@ struct PositionNoise {
     float phonePower=1,lagAcceleration=.55f;
     CourseNoise course; // Off until the same-epoch direction trial passes.
     float speedMemoryS=0; // Zero shares the horizontal correlation time.
+    field::MotionCalibration motion{};
+    PositionNoise forMotion(field::MotionQuality q)const{
+        auto n=*this;
+        if(q.speed)n.speedMps=sqrtf(motion.variance(speedMps,q));
+        n.course.weight*=motion.alignment(q);
+        return n;
+    }
     // The outer exponent tempers the joint likelihood. Adjust the inner
     // Doppler exponent so the net exponent uses its own correlation time.
     PositionNoise forGap(float age)const{

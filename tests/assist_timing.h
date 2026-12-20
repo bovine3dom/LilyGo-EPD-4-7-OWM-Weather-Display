@@ -821,7 +821,7 @@ static auto regimes(){
         return t;
     };
     auto search=trial("search-cycle",false,0);
-    search.episodes=range_replay::searchCycle;search.searchOnly=true;
+    search.episodes=ridebook::searchCycle;search.searchOnly=true;
     return std::array<DiscoveryTrial,5>{{trial("all",false,0),trial("timed-cycle",true,0),
                                         trial("local-cycle",false,900),trial("cycle",true,900),search}};
 }

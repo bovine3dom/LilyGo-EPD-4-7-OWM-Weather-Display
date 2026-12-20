@@ -286,6 +286,7 @@ public:
                              :field::V{b.courseEast,b.courseNorth};
         motion=motion*(1/field::norm(motion));
         float concentration=noise.bearing(b.kmh/3.6f);
+        if(!prior)concentration*=noise.motion.alignment(b.uncertainty);
         // Publish the top keys only after a complete scan of all tables.
         query=b.utc;
         // A new draw gives each of the previous keys equal prior mass.

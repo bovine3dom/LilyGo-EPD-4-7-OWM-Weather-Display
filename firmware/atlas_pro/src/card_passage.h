@@ -418,7 +418,7 @@ private:
     Evidence delayed(unsigned index,const sd::ReceiverEpoch& fix,float power,float gap=INFINITY){
         auto& b=paths[index];auto anchor=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,fix.ms);
         if(!anchor.fix.utc && !b.trip.fromCall())return update(index,fix,power,gap);
-        auto noise=positionNoise(fix.phone).forGap(gap);
+        auto noise=positionNoise(fix.phone).forGap(gap).forMotion(fix.uncertainty);
         auto& h=b.trip.hint;
         auto origin=anchor.fix.utc?anchor.at:h.at+uint32_t(int64_t(h.observed)*1000-h.utcMs);
         auto at=int32_t(fix.ms-origin)<0?origin:fix.ms;
@@ -502,7 +502,7 @@ private:
         bool dated=a.fix.utc?int32_t(fix.ms-a.at)>=0 &&
             std::abs(fix.utc-a.fix.utc-int64_t((fix.ms-a.at)/1000))<=3:b.trip.fromCall();
         auto prior=dated?b.query(fix.ms):ridebook::RailQuery{};
-        auto noise=positionNoise(fix.phone).forGap(gap);
+        auto noise=positionNoise(fix.phone).forGap(gap).forMotion(fix.uncertainty);
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
         auto course=noise.course.observe(fix.courseEast,fix.courseNorth,fix.kmh/3.6f);
@@ -569,6 +569,8 @@ private:
         // Even when a fix cannot supply a new centre, its likelihood
         // belongs on the previous cells. One epoch gets one update.
         if(b.anchor.at==fix.ms && b.anchor.fix.utc==fix.utc){
+            if(!b.anchor.station && fix.kmh>=0 && fix.uncertainty.speed)
+                b.anchor.speedVar=noise.motion.variance(1,fix.uncertainty);
             b.trip.traffic=b.pending;
             // Keep the hold clock fixed on retained cells. Only a new
             // spatial anchor can start another clearance trajectory.

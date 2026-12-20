@@ -2,6 +2,7 @@
 #pragma once
 #include "station_search.hpp"
 #include "station_still.hpp"
+#include "../field_atlas/motion_quality.hpp"
 namespace ridebook::sd {
 // Feed only measured GNSS epochs with a valid date, measured speed and position accuracy.
 // The public ride meter owns dwell statistics. This class supplies evidence for the card query.
@@ -15,6 +16,7 @@ struct ReceiverEpoch {
     float courseEast=0,courseNorth=0;
     float networkM=NAN; // local rail residual for this measurement, before extrapolation
     uint32_t request=0; // Original Assist request, including deferred measurements.
+    field::MotionQuality uncertainty{};
     int64_t stamp()const{return utc*1000+fraction;}
 };
 class StationRide {

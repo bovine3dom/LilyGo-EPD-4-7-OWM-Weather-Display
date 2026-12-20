@@ -69,7 +69,7 @@ def locked_epoch(row):
     return utc, [best[sv][1] for sv in sorted(best)]
 
 
-def experiment(path, start, end, wire, rides, graph=False):
+def experiment(path, start, end, wire, rides, graph=False, quality=False):
     lo, hi = instant(start), instant(end)
     if lo >= hi:
         raise ValueError('The end time must follow the start time')
@@ -93,6 +93,8 @@ def experiment(path, start, end, wire, rides, graph=False):
                     bins.add(t // 30000)
                     seeds[t] = (t, round(r['lat']*1e5), round(r['lon']*1e5),
                                 round(speed*100)*.036, radius, round(angle/2)*2)
+                    if quality:
+                        seeds[t] += (r.get('speedSigmaMps', -1), r.get('bearingSigmaDeg', -1))
             elif r['type'] == 'assistReply' and 'forecastCasic' in r and r['wallMs'] < hi:
                 # A page received before boarding can still cover this ride.
                 # Preserve receipt order, including callbacks in the same second.

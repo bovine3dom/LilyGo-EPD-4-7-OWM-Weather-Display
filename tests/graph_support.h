@@ -2,7 +2,6 @@
 // Included inside range_replay. Inspect a committed forecast while its graph
 // is resident. The target never selects a tile, branch or measurement.
 #pragma once
-constexpr ridebook::EpisodeNoise searchCycle{900,60,.35f};
 struct GraphSupport {
     bool loaded=false,path=false,cell=false;
     float ahead=0,behind=0,omitted=0;
@@ -74,10 +73,10 @@ struct MotionPair {
     MotionSummary arms[2];
     unsigned attempted=0,missing[2]{},partial=0;
     struct Result {Score before,after;GraphSupport support;bool valid=false;};
-    void add(const Result (&pair)[2]){
+    void add(const Result (&pair)[2],bool matched=true){
         ++attempted;
         for(unsigned k=0;k<2;++k)missing[k]+=!pair[k].valid;
-        if(!pair[0].valid || !pair[1].valid)return;
+        if(!matched || !pair[0].valid || !pair[1].valid)return;
         bool incomplete=false;
         for(unsigned k=0;k<2;++k){
             auto& r=pair[k];

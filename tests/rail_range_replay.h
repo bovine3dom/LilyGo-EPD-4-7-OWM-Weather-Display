@@ -122,8 +122,8 @@ struct Summary {
 #include "graph_support.h"
 // The graph gets neither a service nor a destination. Only the seed and
 // forecast horizon determine the edges reachable under each motion prior.
-static int graph(const char* wire,bool motion=false){
-    MotionPair movement[3][3];
+static int graph(const char* wire,bool motion=false,bool quality=false){
+    MotionPair movement[2][3][3];
     auto epochs=decode(wire);
     atlas.beginFrame();assert(atlas.open(dem));end();
     static Network net;
@@ -135,7 +135,14 @@ static int graph(const char* wire,bool motion=false){
     } byAge[3];
     constexpr unsigned ages[]={150,300,600};
     int64_t t;int lat,lon;float kmh,radius,degrees;Target target;bool noFix;
-    while(std::cin>>t>>lat>>lon>>kmh>>radius>>degrees>>target.utc>>target.xy.x>>target.xy.y>>target.sigma>>noFix){
+    while(std::cin>>t>>lat>>lon>>kmh>>radius>>degrees){
+        field::MotionQuality reported{},used{};
+        if(quality){
+            float speed,bearing;
+            if(!(std::cin>>speed>>bearing))return 2;
+            reported={field::MotionQuality::encode(speed),field::MotionQuality::encode(bearing)};
+        }
+        if(!(std::cin>>target.utc>>target.xy.x>>target.xy.y>>target.sigma>>noFix))return 2;
         auto age=target.utc-t;
         unsigned bin=age<300000?0:age<600000?1:2;
         assert(age>=1000*ages[bin] && age<1000*(ages[bin]+30));
@@ -150,7 +157,7 @@ static int graph(const char* wire,bool motion=false){
             net.reset();
             float a=degrees*.017453293f,v=kmh/3.6f;
             net.observe({1,RailChart::point(lon,lat),{sinf(a)*v,cosf(a)*v},
-                         ridebook::PositionNoise::android(radius),true,v},true,t);
+                         ridebook::PositionNoise::android(radius),true,v,used},true,t);
             bool ready=false;
             while(net.due(ms)){
                 atlas.beginFrame();bool loaded=net.refresh(ms,atlas.trackFile());end();
@@ -190,16 +197,24 @@ static int graph(const char* wire,bool motion=false){
         if(motion){
             // A different motion prior can request different track windows.
             // Rebuild each arm from the same seed, including all range votes.
-            MotionPair::Result pair[2];
-            for(unsigned k=0;k<2;++k){
-                net.episodeNoise(k?searchCycle:ridebook::EpisodeNoise{});
-                auto& r=pair[k];
-                if(!prepare() || !project(r.before,burst?nullptr:&r.support))continue;
-                if(burst)r.valid=apply(Burst) && project(r.after,&r.support);
-                else{r.after=r.before;r.valid=true;}
+            MotionPair::Result pairs[2][2];
+            bool matched=true;
+            for(int q=0;q<=int(quality);++q){
+                if(q)used=reported;
+                for(unsigned k=0;k<2;++k){
+                    net.episodeNoise(k?ridebook::searchCycle:ridebook::EpisodeNoise{});
+                    auto& r=pairs[q][k];
+                    if(prepare() && project(r.before,burst?nullptr:&r.support)){
+                        if(burst)r.valid=apply(Burst) && project(r.after,&r.support);
+                        else{r.after=r.before;r.valid=true;}
+                    }
+                    matched&=r.valid;
+                }
             }
-            movement[bin][burst].add(pair);
-            if(burst && noFix)movement[bin][2].add(pair);
+            for(int q=0;q<=int(quality);++q){
+                movement[q][bin][burst].add(pairs[q],matched);
+                if(burst && noFix)movement[q][bin][2].add(pairs[q],matched);
+            }
             continue;
         }
         Score results[Arms];bool ok=prepare() && project(results[Baseline]);
@@ -231,8 +246,11 @@ static int graph(const char* wire,bool motion=false){
     unsigned scored=0;
     for(unsigned bin=0;bin<3;++bin){
         if(motion){
-            for(unsigned i=0;i<2;++i)scored+=movement[bin][i].report(ages[bin],i);
-            movement[bin][2].report(ages[bin],2);
+            for(int q=0;q<=int(quality);++q){
+                if(quality)puts(q?"Reported motion uncertainty:":"Fixed motion uncertainty:");
+                for(unsigned i=0;i<2;++i)scored+=movement[q][bin][i].report(ages[bin],i);
+                movement[q][bin][2].report(ages[bin],2);
+            }
             continue;
         }
         auto& g=byAge[bin];

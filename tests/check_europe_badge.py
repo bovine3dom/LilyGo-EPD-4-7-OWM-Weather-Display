@@ -110,7 +110,8 @@ def check(edition, tmp, cache=None, fast=None, journey=None, ranges=False, rides
         if ranges:
             from range_replay import experiment
             wire = tmp / 'signals.bin'
-            payload = experiment(Path(path), start, end, wire, rides, graph=label in ('--graph-ranges', '--graph-motion'))
+            payload = experiment(Path(path), start, end, wire, rides, graph=label.startswith('--graph-'),
+                                 quality=label == '--graph-quality')
             command.append(wire)
         else:
             payload = b''.join(phone_samples(path, start, end))
@@ -136,14 +137,17 @@ if __name__ == '__main__':
                        help='Compare raw ranges on local tracks with a withheld target and unknown train')
     graph.add_argument('--graph-motion', nargs=3, metavar=('LOG', 'START', 'END'),
                        help='Compare running and interruption forecasts and inspect track support')
+    graph.add_argument('--graph-quality', nargs=3, metavar=('LOG', 'START', 'END'),
+                       help='Compare both motion priors with and without Android motion uncertainty')
     parser.add_argument('--ride', type=Path, action='append', default=[],
                         help='Use local badge fixes as targets for --ranges. Repeat for separate boots.')
     args = parser.parse_args()
-    if args.graph_ranges or args.graph_motion:
+    if args.graph_ranges or args.graph_motion or args.graph_quality:
         if args.journey or args.ranges:
             parser.error('Choose the local graph or a specific train')
-        path, start, end = args.graph_ranges or args.graph_motion
-        args.journey = (path, '--graph-motion' if args.graph_motion else '--graph-ranges', start, end)
+        path, start, end = args.graph_ranges or args.graph_motion or args.graph_quality
+        label = '--graph-quality' if args.graph_quality else '--graph-motion' if args.graph_motion else '--graph-ranges'
+        args.journey = (path, label, start, end)
         args.ranges = True
     if args.ranges and not args.journey:
         parser.error('Supply a known train and recording with --journey')

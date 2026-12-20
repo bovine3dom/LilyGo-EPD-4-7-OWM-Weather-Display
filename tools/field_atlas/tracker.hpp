@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include "motion_horizon.hpp"
+#include "motion_quality.hpp"
 #include "estimator_budget.hpp"
 
 namespace field {
@@ -17,7 +18,7 @@ inline float dot(V a,V b) { return a.x*b.x+a.y*b.y; }
 inline float norm(V a) { return std::sqrt(dot(a,a)); }
 struct Edge { int a,b; uint8_t flags; };
 // speedMeasured is false for position-only epochs. speedOnly carries receiver speed without a course.
-struct Fix { float t; V p,velocity; float sigma; bool speedMeasured=true; float speedOnly=-1; };
+struct Fix { float t; V p,velocity; float sigma; bool speedMeasured=true; float speedOnly=-1; MotionQuality uncertainty{}; };
 enum State { Tracked, Fork, Stale, Free, Coasting };
 struct Pose { V p,d; float v; int edge; State state; };
 
@@ -50,7 +51,8 @@ constexpr int BeamSize=rail_limits::graph;
 struct TrackNoise {
     float gapSeconds=5,resetCost=14,lockedCost=24;
     float tail=1.6f,headingCost=3,headingSpeed=2,restSeconds=6;
-    float acceleration=2,doppler=1;
+    float acceleration=2,doppler=1,initialMps=2;
+    MotionCalibration motion{};
     float survival(float seconds)const{
         float x=seconds/gapSeconds;return expf(-x*x*x*x);
     }
@@ -240,6 +242,10 @@ public:
             float v=fix.speedMeasured?fix.speedOnly:prior.v>0?prior.v:useful?d/dt:0;
             fix.velocity=dir*v;speed=norm(fix.velocity);
         }
+        auto quality=fix.speedMeasured?fix.uncertainty:MotionQuality{};
+        float seedVar=noise.motion.variance(noise.initialMps,quality);
+        float measuredVar=noise.motion.variance(noise.doppler,quality);
+        float heading=(WideNetwork?noise.bearing(speed):speed>2?3.f:0.f)*noise.motion.alignment(quality,2);
         float keep=WideNetwork?noise.survival(dt):float(dt<=3.f);
         if(!keep){count=0;misses=0;standing=false;lastTrain=-1;}
         bool locked=count && old[0].verified;
@@ -304,7 +310,6 @@ public:
                 }
             }
             // A heavy-tailed error model tolerates reflected GNSS signals. It keeps graph continuity competitive.
-            float heading=WideNetwork?noise.bearing(speed):speed>2?3.f:0.f;
             float score=power*(noise.tail*std::log1p(d2/(2*sigma*sigma))+heading*(1-cosA*cosA))
                 +((e.flags&2)?1.f:0)+(wide?1.f:0)+(onPlan?0.f:.6f)+(remote?3.f:0.f);
             for(int i=0;i<n;++i) if(samples[i].id==id) return;
@@ -343,7 +348,7 @@ public:
         for(int i=0;i<n;++i) {
             const auto& m=samples[i];
             float resetCost=!WideNetwork && m.wide && locked?std::numeric_limits<float>::infinity():m.score+(count?reset:0.f);
-            next[i]={m.id,m.dir,m.s,speed,resetCost,sigma*sigma,0,4,!m.wide,m.remote};
+            next[i]={m.id,m.dir,m.s,speed,resetCost,sigma*sigma,0,seedVar,!m.wide,m.remote};
         }
         for(int j=0;n && j<count;++j) {
             const auto& h=old[j]; float expected=(speed+h.v)*.5f*dt;
@@ -372,9 +377,9 @@ public:
                 float pos=err*(1-A/var), v=h.v-B*err/var;
                 C-=B*B/var; B*=1-A/var; A*=1-A/var;
                 if(fix.speedMeasured){
-                    float r=noise.doppler*noise.doppler,sv=C+r,dv=speed-v;pos+=B/sv*dv;v+=C/sv*dv;
+                    float r=measuredVar,sv=C+r,dv=speed-v;pos+=B/sv*dv;v+=C/sv*dv;
                     A-=B*B/sv;B*=r/sv;C*=r/sv;
-                    if(speed<.5f)v=0;
+                    if(!quality.speed && speed<.5f)v=0;
                 }
                 Hyp k{m.id,m.dir,std::clamp(m.s+m.dir*pos,0.f,m.len),std::max(0.f,v),cost,A,B,C,true,m.remote};
                 if constexpr(WideNetwork){if(m.remote){k.fixes=uint8_t(std::min(255,int(h.fixes)+1));k.travel=h.travel+d;

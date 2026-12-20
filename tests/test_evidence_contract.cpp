@@ -117,6 +117,28 @@ static void sharedPace(){
     // Pure track evidence survives even after a long gap.
     assert(model.mix(p,-16,-16)==-16 && model.mix(p,0,0)==0);
 }
+static void motionAccuracy(){
+    using Q=field::MotionQuality;
+    assert(!Q::encode(NAN) && !Q::encode(-1) && Q::encode(0)==1);
+    for(int i=1;i<=255;++i)assert(Q::encode(Q::sigma(i))==i);
+    for(float x:{.003f,.06f,1.f,7.23f,90.f,180.f})assert(Q::sigma(Q::encode(x))>=x);
+    assert(Q::encode(400)==255);
+    PositionNoise base;base.course.weight=.5f;
+    Q q{Q::encode(8),Q::encode(65)};
+    auto noisy=base.forMotion(q);
+    assert(base.forMotion({}).speedMps==base.speedMps);
+    assert(noisy.speedMps>8 && noisy.course.weight>0 && noisy.course.weight<base.course.weight);
+    assert(base.motion.alignment(q,2)<base.motion.alignment(q));
+    // A broad observation still changes the odds of two speeds. A
+    // precise observation in the other direction can reverse the odds.
+    auto ratio=[](PositionNoise n,float speed){
+        return n.speedLikelihood(speed,{30,1})/n.speedLikelihood(speed,{20,1});
+    };
+    float odds=ratio(noisy,30);
+    assert(1<odds && odds<ratio(base,30) && odds*ratio(base,20)<1);
+    base.motion={0,0};
+    assert(base.forMotion(q).speedMps==base.speedMps && base.forMotion(q).course.weight==base.course.weight);
+}
 static void disruption(){
     // One track, two speeds. The same interruption hypothesis contributes
     // to the phase likelihood and to the marginal for the next measurement.
@@ -471,7 +493,7 @@ static void partialCodes(){
     assert(weak+logOdds(b,20,.5f)<0);
 }
 int main(){
-    partialCodes();
+    partialCodes();motionAccuracy();
     course();mobility();discovery();disruption();sharedPace();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);

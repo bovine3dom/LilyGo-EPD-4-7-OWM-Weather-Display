@@ -84,4 +84,6 @@ struct EpisodeNoise {
         return {-onsetS*log1pf(-p),-holdS*logf(p),brake};
     }
 };
+// Prior for an unidentified train. A dated service supplies its own clock.
+inline constexpr EpisodeNoise searchCycle{900,60,.35f};
 }
