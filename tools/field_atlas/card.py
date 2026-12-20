@@ -31,7 +31,24 @@ def sync_dir(path):
 def object_at(root,h):return root/'objects'/h[:2]/(h+'.bin')
 
 
+def _checked(path, size, expected, seen):
+    """Reuse a completed read of an unchanged object during this card scan."""
+    st = path.stat()
+    if st.st_size != size:
+        return False
+    if seen is None:
+        return True
+    key = path, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+    if key not in seen:
+        seen[key] = digest(path)
+    return seen[key] == expected
+
+
 def editions(root,check=True):
+    return _editions(root, {} if check else None)
+
+
+def _editions(root, seen):
     good=[]
     for slot in (0,1):
         try:
@@ -44,7 +61,7 @@ def editions(root,check=True):
                 h=entry['sha256'];n=entry['bytes']
                 if not NAME.fullmatch(key) or not HASH.fullmatch(h) or type(n)!=int or not 0<n<=MAX_OBJECT:raise ValueError()
                 f=object_at(root,h)
-                if f.stat().st_size!=n or check and digest(f)!=h:raise ValueError()
+                if not _checked(f,n,h,seen):raise ValueError()
             good.append((m['generation'],slot,m))
         except (OSError,ValueError,TypeError,KeyError):continue
     return sorted(good,reverse=True)
@@ -84,7 +101,10 @@ def packed_tables(root, layers):
 
 def install(mount,layers,dry=False,checkpoint=lambda _:None,*,companions=()):
     if not mount.is_dir() or not layers:raise ValueError('select a mounted directory and at least one layer')
-    root=mount/'FIELDATLAS';old=editions(root)
+    # One USB scan covers both manifest slots and the proposed installation.
+    # Each invocation starts fresh. Always hash newly written files separately.
+    seen={}
+    root=mount/'FIELDATLAS';old=_editions(root,seen)
     if not old and any((root/f'edition{i}.json').exists() for i in (0,1)):raise ValueError('recover the existing card before installing')
     gen,slot,prev=old[0] if old else (0,1,{'layers':{}})
     entries=dict(prev['layers']);objects={}
@@ -92,7 +112,7 @@ def install(mount,layers,dry=False,checkpoint=lambda _:None,*,companions=()):
         n=path.stat().st_size
         if not NAME.fullmatch(key) or not path.is_file() or not 0<n<=MAX_OBJECT:raise ValueError('select a local layer of 1 byte to 1 GiB')
         h=digest(path);entries[key]={'sha256':h,'bytes':n};target=object_at(root,h)
-        if target.is_file() and target.stat().st_size==n and digest(target)==h:continue
+        if target.is_file() and _checked(target,n,h,seen):continue
         objects[h]=(path,n)
     copies=[(source,object_at(root,h),n,h,'object') for h,(source,n) in objects.items()]
     for source,dest,h in companions:

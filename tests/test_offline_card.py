@@ -31,6 +31,26 @@ class Offline(unittest.TestCase):
             object_at(root,current['layers']['map']['sha256']).write_bytes(b'bad rails')
             self.assertEqual(editions(root)[0][2],first)
             self.assertEqual(ride.read_bytes(),b'ride')
+    def test_usb_scan_reads_shared_objects_once(self):
+        import card
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d);target=base/'card';target.mkdir()
+            rails=base/'rails';rails.write_bytes(b'rails')
+            times=base/'times';times.write_bytes(b'old')
+            install(target,{'map':rails,'times':times})
+            times.write_bytes(b'new')
+            install(target,{'times':times})
+            root=target/'FIELDATLAS'
+            shared=object_at(root,card.digest(rails))
+            with patch('card.digest',wraps=card.digest) as reads:
+                self.assertEqual(install(target,{'map':rails,'times':times},dry=True),2)
+                self.assertEqual(sum(call.args==(shared,) for call in reads.call_args_list),1)
+            # Equal length and an earlier valid plan must still trigger a fresh check.
+            shared.write_bytes(b'wrong')
+            self.assertEqual(len(editions(root,check=False)),2)
+            self.assertFalse(editions(root))
+            with self.assertRaisesRegex(ValueError,'recover'):
+                install(target,{'map':rails,'times':times})
     def test_prepared_edition_is_opt_in(self):
         with tempfile.TemporaryDirectory() as d:
             base=Path(d);stage=base/'stage';target=base/'scratch';stage.mkdir();target.mkdir()
