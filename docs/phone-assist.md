@@ -295,6 +295,17 @@ The three times give milliseconds from radio startup to advertising, connection 
 A value of −1 means the stage was absent. Compare `matched_phone_request` with the attempts in the phone recording interval.
 The attempt counts cover all supplied badge files. The graph counters cover work through the last recorded window of each boot.
 The type 19 reply records give the separate receiver results.
+
+With a paired phone, USB power and the wide trial build, send `!peek` for one cache check.
+Allow at least 40 seconds between checks. A busy reply means the radio test stayed idle.
+Read `PHONE link` for the stage times. The flight log uses byte 66 of type 36 to flag a USB check.
+The report groups these attempts under `usb_check`. The badge keeps useful observations.
+The scheduler learns from automatic checks only.
+
+On 20 December, seven USB checks reached the phone. Two other commands returned busy.
+The encrypted reads took 0.99–2.88 seconds from controller startup. Each request specified zero GPS seconds.
+The preceding overnight capture had eleven phone requests for sixteen planned cache checks.
+That build predates the stage log. The five missing requests still need a locked-phone test.
 Use the paired badge near the phone for the first test. The clock comes from the device that sends the reply.
 
 - A normal map keeps the badge GPS running. After one minute without a fix, ask for a missing estimate,

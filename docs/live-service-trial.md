@@ -37,6 +37,32 @@ Each run clears the software tile caches, does a moving search, then repeats the
 It times 16 projections and a second GPS update per pass. The projection time excludes the display driver.
 Check `loaded`, `mass_ppm`, `frames`, `lost`, free PSRAM and the stack watermark.
 
+### Search responsiveness on 20 December
+
+Send `!step` to repeat the six-clock budget test with application work between SD reads.
+The search uses the private journey. The display continues to use the rider's live distribution.
+`SLICE` reports the number of service calls, the longest gap outside those calls,
+time to the first clock read, total service time, UART drains, map samples and frame submissions.
+
+The Waterloo search selected five clocks from 256 candidates. All four passes
+gave seven paths, equal sequential and dual-core distributions, and zero lost audit records.
+The SD card had the station accelerator. The [motion files](atlas-accelerators.md#timetable-pages)
+were on the build host.
+
+| Badge test, two passes per state | Cold | Warm |
+|---|---:|---:|
+| Original search, `4ed3a9d` | 3.114–3.116 s | 0.819–0.822 s |
+| Section cursor, `c54ae07` | 2.923–2.926 s | 0.603–0.605 s |
+| Cursor and application work, `abb304c` | 3.379–3.433 s | 0.727–0.732 s |
+| Live map samples during each search | 73–74 | 15 |
+| Longest gap outside service calls | 55–59 ms | 36 ms |
+
+The last two rows apply to `!step`. A sample can leave the ink unchanged.
+The total search time includes the live map and receiver work.
+A touch can interrupt a live lookup. The next lookup reuses the recorded measurement.
+During replacement of an existing clock set, the display keeps its last complete marker.
+Receiver input continues through this commit. The private probe measures first acquisition.
+
 ### ESP32-S3 measurements
 
 Build `9c444ad` ran on the badge with its Europe card. The same moving search proposed 256 services.
