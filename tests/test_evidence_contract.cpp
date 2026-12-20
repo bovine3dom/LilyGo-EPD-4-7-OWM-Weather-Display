@@ -371,6 +371,23 @@ static void mobility(){
     assert(fabsf(m.evidence(300,500,-1))<.05f && m.evidence(300,500,-1)>m.evidence(300,80,-1));
     assert(m.evidence(0,8,1.4f)<m.evidence(0,8,0));
     assert(m.evidence(NAN,5,25)>0 && m.evidence(NAN,5,-1)==0);
+    assert(m.reachable(60,500,5,0)<m.reachable(500,500,5,0));
+    assert(m.reachable(60,500,5,0)<m.reachable(60,500,200,0));
+    assert(m.reachable(60,500,5,0)<m.reachable(60,500,5,20));
+    assert(m.reachable(60,500,5,0)>0 && m.reachable(60,NAN,5,0)==1);
+    // A repeated, broad network observation after a gap must not put
+    // a stationary rider hundreds of metres away on the railway.
+    MobilityOdds remote,platform;
+    remote.at=platform.at=0;remote.logRail=platform.logRail=logf(.09f/.91f);
+    remote.previousM=500;platform.previousM=5;
+    remote.previousSigma=platform.previousSigma=80;
+    remote.observe(473,500,173,-1,m);platform.observe(473,500,173,-1,m);
+    assert(remote.probability()<.4f && platform.probability()>.5f);
+    auto delayed=remote;
+    delayed.observe(12,2,7,20,m);
+    assert(delayed.previousM==500 && delayed.at==473 && delayed.logRail>remote.logRail);
+    for(int i=0;i<10;++i)remote.observe(474+i,5,6,25,m);
+    assert(remote.probability()>.99f);
     MobilityOdds p;
     for(int i=0;i<100;++i)p.observe(i,420,7,1.3f,m);
     assert(p.probability()>0 && p.probability()<.01f);

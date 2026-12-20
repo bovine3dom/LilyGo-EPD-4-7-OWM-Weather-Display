@@ -77,6 +77,16 @@ struct PositionNoise {
 // the existing conditional alignment and train laws divide that mass.
 struct MobilityNoise {
     float railPrior=.8f,switchS=300,sharedS=6;
+    // Probability of covering the distance to a boarding point from
+    // the previous area hypothesis. Heavy tails allow faster transfers.
+    float accessMps=.85f,platformM=45,motionS=40,reachPower=1;
+    float reachable(float dt,float metres,float sigma,float speed)const{
+        if(!(metres>0 && sigma>=0 && reachPower>0))return 1;
+        float drift=accessMps*dt;
+        float travel=speed>0 && motionS>0?speed*motionS*-expm1f(-dt/motionS):0;
+        float scale=platformM*platformM+sigma*sigma+drift*drift+travel*travel;
+        return expf(-reachPower*log1pf(metres*metres/std::max(1.f,scale)));
+    }
     float railM=12,areaM=120,tail=4,positionPower=1;
     float walkMps=1.4f,walkSigma=.55f,walkOdds=16;
     float slowMps=2,fastMps=18,speedPower=1;
@@ -99,6 +109,7 @@ struct MobilityNoise {
 };
 struct MobilityOdds {
     float at=NAN,logRail=0;
+    float previousM=NAN,previousSigma=0,previousSpeed=-1;
     float probability(bool rail=true)const{
         float u=expf(-fabsf(logRail));
         return ((logRail>=0)==rail?1:u)/(1+u);
@@ -109,10 +120,17 @@ struct MobilityOdds {
         float change=first || !(m.switchS>0)?1:-expm1f(-std::max(0.f,dt)/m.switchS);
         float power=first || !(m.sharedS>0)?1:-expm1f(-fabsf(dt)/m.sharedS);
         if(dt<0 && m.switchS>0)power*=expf(dt/m.switchS);
-        float a=(1-change)*probability()+change*m.railPrior;
-        float b=(1-change)*probability(false)+change*(1-m.railPrior);
+        // Only area -> rail requires reaching a track. A train which
+        // was already on the railway retains its own survival probability.
+        float access=first || dt<=0 || !(m.positionPower>0)?1:
+            m.reachable(dt,previousM,previousSigma,previousSpeed);
+        float board=change*m.railPrior*access,leave=change*(1-m.railPrior);
+        float a=(1-leave)*probability()+board*probability(false);
+        float b=(1-board)*probability(false)+leave*probability();
         logRail=logf(a)-logf(b)+power*m.evidence(distance,sigma,speed);
-        if(first || dt>0)at=t;
+        if(first || dt>0){
+            at=t;previousM=distance;previousSigma=sigma;previousSpeed=speed;
+        }
     }
 };
 
