@@ -36,6 +36,7 @@
 #include "trip_strip.h"
 #include "boot_tap.h"
 #include "usb_command.h"
+#include "usb_drive.h"
 #include "badge_clock.h"
 #include "panel_ui.h"
 #include "swiss_map.h"
@@ -890,6 +891,9 @@ void junctionReport(uint32_t now){
 #ifdef H752_MOTION_BUILD
 #include "motion_build.inc"
 #endif
+#ifdef H752_EUROPE
+#include "usb_drive_device.inc"
+#endif
 #ifdef H752_ATLAS_PROFILE
 #include "profile_atlas.inc"
 #endif
@@ -1009,6 +1013,13 @@ bool touchInput(uint32_t now){
         else selectView(View::Trip);
         return true;
     }
+#ifdef H752_EUROPE
+    if(view==View::UsbDrive){
+        if(a.target.tap==badge::Tap::UsbRead || a.target.tap==badge::Tap::UsbWrite)shareCard(a.target.tap==badge::Tap::UsbWrite);
+        else selectView(View::Settings);
+        return true;
+    }
+#endif
     if(a.kind==badge::UiAction::S3){
         if(view==View::Trains && a.duration<badge::Navigation::Hold){nav.sheet=a.target.i;changedView();}
         else if(view==View::Trains && a.target.tap==badge::Tap::Train)pickDisplayed(a.target.i,now);
@@ -1181,6 +1192,14 @@ void input(uint32_t now){
             sdSleep.armed=false;usbTest::cancel();
 #endif
             stopBench();leaveTrial("Test paused. Resume when ready.");break;
+#ifdef H752_EUROPE
+        case badge::UsbCommand::DrivePage:
+            if(!testOwns && view==View::Settings){nav.focus=badge::Choice::UsbDrive;selectView(View::UsbDrive);}
+            break;
+#ifdef H752_USB_PROBE
+        case badge::UsbCommand::DriveProbe:shareCard(false,true);break;
+#endif
+#endif
         case 'p':selectView(View::Power);break; // open confirmation only
         case 'e':if(!testOwns)selectView(view==View::Endurance?View::Terrain:View::Endurance);break;
         case 'z':if(view==View::Endurance)selectView(View::Terrain);sleepNow(true);return; // three-second timer test; BOOT can also wake it
@@ -1553,7 +1572,11 @@ badge::HitPage hitPage(){
     if(view==View::Evidence)p.rows=evidence.density.n;
     if(view==View::Trains)p.rows=cardPicker?cardRide->rows():picker.list.rows(picker.pinned.run>=0);
     p.extra=view==View::Trains?cardPicker && cardRide && !cardRide->connection.active:twoRows;p.canDrag=badge::mapView(p.view) && (sdOnly?sdTerrain.known:swiss.ready()) && current>=0;p.manual=detached && manualView==view;
-    p.testing=testOwns;p.canStart=trialState==0;p.canOff=offDrawn==badge::OffPage::Battery;return p;
+    p.testing=testOwns;p.canStart=trialState==0;p.canOff=offDrawn==badge::OffPage::Battery;
+#ifdef H752_EUROPE
+    if(view==View::UsbDrive)p.canStart=driveDrawn==DrivePage::Ready;
+#endif
+    return p;
 }
 void clearComplete(){
     ++work.clears;refresh.reset(millis());Serial.printf("PANEL full clear + repaint (%s)\n",manualClear?"manual":"activity");
@@ -1590,6 +1613,10 @@ void show(uint32_t now){
     }
     if(view==View::BatteryTest){trialShow(now);return;}
     if(view==View::Power && offDrawn!=offState())redraw=true;
+#ifdef H752_EUROPE
+    if(view!=View::UsbDrive)driveFailed=false;
+    else if(driveDrawn!=driveState())redraw=true;
+#endif
     if(!badge::mapView(view)){
         if(view==View::Trains && !cardPicker && !ui.occupied() && picker.due(trip,sightings,now)){
             ui.load(false);scanTrains(now,nav.sheet);redraw=true;}
@@ -1613,6 +1640,9 @@ void show(uint32_t now){
             if(redraw)Serial.printf("BELIEF page paths=%u source=%s\n",evidence.density.n,evidence.source);
         }
         else if(view==View::Power){offDrawn=offState();badge::drawPower(ink,offDrawn);}
+#ifdef H752_EUROPE
+        else if(view==View::UsbDrive){driveDrawn=driveState();badge::drawDrive(ink,driveDrawn);}
+#endif
         else if(view==View::Confirm){
             bool card=europeanTimes();
             badge::drawConfirm(ink,trip,timetable,modelNow,card?cardRide->choice.label:nullptr,card?&cardRide->stops:nullptr);
@@ -1941,7 +1971,7 @@ void loop(){uint32_t now=millis();
     if(ready){input(now);now=millis();}
     // A BOOT timer may have returned solely to save the trip. Check power
     // before scheduling a new basemap or receiver search.
-    if(now-lastPower>=(view==View::Power?1000u:5000u)){
+    if(now-lastPower>=((view==View::Power || view==View::UsbDrive)?1000u:5000u)){
         lastPower=now;powerCheck();
         if(ready && reserveTick(millis()))return;
         if(!testOwns){rtc::update(millis());gnssReport(now);if(sleepCount)powerReport();}

@@ -41,6 +41,13 @@ int main(){
     auto page=request("#42949672950000512345\r\n");
     assert(page.key=='#' && page.value==UINT32_MAX && page.file==5 && page.first==12345);
     assert(!request("#42949672960000512345").key && !request("#1234567890000x512345").key);
+    assert(request("!driv").key==badge::UsbCommand::DrivePage);
+    assert(!request("!drive").key && !request("!writ").key);
+#ifdef H752_USB_PROBE
+    assert(request("!disk").key==badge::UsbCommand::DriveProbe);
+#else
+    assert(!request("!disk").key);
+#endif
     send("!pe");assert(request("ek\n").key==badge::UsbCommand::CacheCheck);
     assert(!request("!peekc").key && !request("!pek").key);
     assert(request("!step").key==badge::UsbCommand::Slices && !request("!steps").key);

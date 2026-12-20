@@ -57,7 +57,11 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
     c.text(32,122,16,"MAPS");c.text(32,379,16,"RIDE");c.text(32,638,16,"TOOLS");
     }
     const char* names[]={"Zoom map","Overview map","Terrain map","Endurance map","Trip details","Matching trains",savedReplay?"Replay controls":"Saved rides","Reset trip",
-                         "Position evidence","Settings","Power off","","","Bluetooth","Date & time",savedReplay?"Stop replay":"Walensee replay","Battery test","Sources"};
+                         "Position evidence","Settings","Power off","","","Bluetooth","Date & time",savedReplay?"Stop replay":"Walensee replay","Battery test","Sources"
+#ifdef H752_EUROPE
+                         ,"USB drive"
+#endif
+    };
     static_assert(sizeof(names)/sizeof(*names)==unsigned(Choice::Count));
     unsigned end=unsigned(settings?Choice::Count:Choice::Dim);
     for(unsigned i=settings?unsigned(Choice::Phone):0;i<end;++i){
@@ -70,6 +74,40 @@ template<class C> void drawMenu(C& c,Choice focus,unsigned light=0,bool replay=f
     }
     if(!settings)for(int i=-24;i<=24;++i){int w=1+int(10*expf(-.009f*i*i));c.box(459+i,700-w,1,2*w+1);}
     c.text(32,924,16,"Tap S3: next    Hold S3: open    BOOT: sleep");
+}
+enum class DrivePage {Connect,Replay,Busy,Ready,Failed,Read,Write,StartError};
+template<class C> void drawDrive(C& c,DrivePage state){
+    bool active=state==DrivePage::Read || state==DrivePage::Write;
+    bool error=state==DrivePage::StartError;
+    header(c,"USB drive",!active && !error);
+    if(active || error){
+        c.text(32,162,32,error?"USB connection failed":state==DrivePage::Write?"Read & write":"Read only");
+        c.text(32,232,24,"Recording paused.");
+        if(error){c.text(32,352,24,"Restarting the badge...");return;}
+        c.box(32,320,476,1);
+        c.text(32,366,24,"Eject Rail Atlas SD on the computer.");
+        c.text(32,418,24,"Then unplug the cable if needed.");
+        c.text(32,514,24,"The badge will restart.");
+        return;
+    }
+    c.text(32,152,24,"Save this ride and pause recording.");
+    c.text(32,208,24,"The computer can see the whole card,");
+    c.text(32,244,24,"including your ride history.");
+    c.box(32,320,476,1);
+    bool ready=state==DrivePage::Ready;
+    if(ready){
+        c.text(32,364,24,"Read only: copy rides.");
+        c.text(32,420,24,"Read & write: update the atlas.");
+        c.text(32,524,24,"Eject the drive to restart the badge.");
+        outline(c,Keep);c.text(86,695,24,"Read only");
+        outline(c,SaveButton);c.text(316,695,24,"Read & write");
+    }else{
+        c.text(32,364,24,state==DrivePage::Connect?"Connect USB to a computer.":
+            state==DrivePage::Replay?"Stop the replay in Settings.":
+            state==DrivePage::Failed?"Check the card and try again.":"Waiting for the card...");
+        if(state==DrivePage::Failed)c.text(32,420,24,"Your ride is still open.");
+    }
+    foot(c,"Tap S3: back",ready?"Hold S3: read only":"");
 }
 enum class OffPage {Battery,Usb,Unknown,SaveError,SwitchError};
 template<class C> void drawPower(C& c,OffPage state){

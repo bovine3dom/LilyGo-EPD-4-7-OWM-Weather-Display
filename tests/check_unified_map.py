@@ -60,6 +60,7 @@ def run(tmp,edition=None):
     test('sd-sleep','test_sd_sleep.cpp',[])
     test('sd-park','test_sd_park.cpp',[])
     test('usb-command','test_usb_command.cpp',[])
+    test('usb-drive','test_usb_drive.cpp',[],['-DH752_EUROPE'])
     test('usb-battery','test_usb_battery.cpp',[])
     power=tmp/'sd-power.ride'
     test('ride-media','test_ride_media.cpp',[power])

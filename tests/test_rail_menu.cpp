@@ -525,6 +525,14 @@ int main(int argc,char** argv){
         if(state==OffPage::Usb)c.save(folder,"power-usb");
         if(state==OffPage::Battery)c.save(folder,"power-battery");
     }
+    for(auto state:{DrivePage::Connect,DrivePage::Replay,DrivePage::Busy,DrivePage::Ready,
+                    DrivePage::Failed,DrivePage::Read,DrivePage::Write,DrivePage::StartError}){
+        drawDrive(c,state);
+        assert(c.says("Read & write")== (state==DrivePage::Ready || state==DrivePage::Write));
+        assert(c.says("Read only")== (state==DrivePage::Ready || state==DrivePage::Read));
+        if(state==DrivePage::Ready)c.save(folder,"usb-drive");
+        if(state==DrivePage::Write)c.save(folder,"usb-write");
+    }
     drawOff(c);assert(c.says("Powered off"));c.save(folder,"powered-off");
     RideSession empty;drawConfirm(c,empty,tt,5000);drawTrip(c,empty,tt,3000000,Notice::None);
     ambiguousCard(c,tt);auto ride=observations(tt);drawConfirm(c,ride,tt,ride.lastAt);c.save(folder,"reset-trip");

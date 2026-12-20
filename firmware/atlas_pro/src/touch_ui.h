@@ -17,7 +17,7 @@ inline constexpr HitRect DensityButton{32,852,476,70},PathList{32,314,476,164};
 inline constexpr HitRect Locate{474,6,60,60},Spinner{6,36,20,20};
 inline HitRect trainRow(unsigned i){return {30,180+int(i%5)*120,480,88};}
 inline constexpr HitRect TestStop{374,864,134,64};
-enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths,Relation,Delay,PhoneLeft,PhoneRight,PhoneAuto,PhoneFix,ResetOnly,Calls,CallPage,ReplayRide,Player,Seek,Connection};
+enum class Tap {None,Menu,Row,Dim,Bright,Train,Page,Keep,Save,Picker,Follow,PowerOff,TestAwake,TestSleep,TestStop,Find,Key,Result,Prev,Next,Any,Density,Paths,Relation,Delay,PhoneLeft,PhoneRight,PhoneAuto,PhoneFix,ResetOnly,Calls,CallPage,ReplayRide,Player,Seek,Connection,UsbRead,UsbWrite};
 inline constexpr HitRect ConnectionButton{30,761,480,72};
 inline HitRect playbackKey(unsigned i){
     if(i<5)return {30+97*int(i),330,92,76};
@@ -94,6 +94,11 @@ inline Target hit(View v,int x,int y,unsigned sheet,unsigned trainRows,bool twoR
         }
         if(v!=View::Departures)for(unsigned i=0;i<(v==View::SetClock?12u:28u);++i)
             if(keyRect(v,i).hit(x,y))return {Tap::Key,i};
+        return {};
+    }
+    if(v==View::UsbDrive){
+        if(Keep.hit(x,y))return {Tap::UsbRead};
+        if(SaveButton.hit(x,y))return {Tap::UsbWrite};
         return {};
     }
     if(v==View::Power){if(Keep.hit(x,y))return {Tap::Keep};if(SaveButton.hit(x,y))return {Tap::PowerOff};return {};}

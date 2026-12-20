@@ -2,8 +2,12 @@
 #pragma once
 #include <cstdint>
 namespace badge {
-enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance,Board,Alight,Departures,SetClock,Evidence,Settings,Phone,Calls,Playback};
-enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Evidence,Settings,Power,Dim,Bright,Phone,Clock,Replay,BatteryTest,Sources,Count};
+enum class View {Rail,Overview,Terrain,Trip,Trains,History,Confirm,Menu,Sources,Power,BatteryTest,Endurance,Board,Alight,Departures,SetClock,Evidence,Settings,Phone,Calls,Playback,UsbDrive};
+enum class Choice {Rail,Overview,Terrain,Endurance,Trip,Trains,History,Reset,Evidence,Settings,Power,Dim,Bright,Phone,Clock,Replay,BatteryTest,Sources,
+#ifdef H752_EUROPE
+    UsbDrive,
+#endif
+    Count};
 enum class Act {None,TestNext,TestSelect,Save,ListTrains,PickTrain,Dim,Bright,PowerOff,ToggleReplay,ToggleDensity};
 enum class Notice {None,Saved,Empty,Failed};
 inline bool mapView(View v){return v==View::Rail || v==View::Terrain || v==View::Overview || v==View::Endurance;}
@@ -46,7 +50,7 @@ struct Navigation {
         }
         if(view==View::Trains){if(duration>=Hold)return Act::PickTrain;++sheet;return Act::None;}
         if((view==View::History && duration<Hold) || (view==View::Trip && duration>=Hold)){++sheet;return Act::None;}
-        if(view==View::Phone || view==View::Sources){enter(View::Settings);return Act::None;}
+        if(view==View::Phone || view==View::Sources || view==View::UsbDrive){enter(View::Settings);return Act::None;}
         if(!menuView(view)){
             switch(view){
                 case View::Rail:focus=Choice::Rail;break;case View::Overview:focus=Choice::Overview;break;
@@ -66,6 +70,9 @@ struct Navigation {
             case Choice::Settings:enter(View::Settings);break;
             case Choice::Phone:enter(View::Phone);break;
             case Choice::Clock:enter(View::SetClock);break;
+#ifdef H752_EUROPE
+            case Choice::UsbDrive:enter(View::UsbDrive);break;
+#endif
             case Choice::BatteryTest:enter(View::BatteryTest);break;
             case Choice::Evidence:enter(View::Evidence);break;
             case Choice::Sources:enter(View::Sources);break;case Choice::Power:enter(View::Power);break;
