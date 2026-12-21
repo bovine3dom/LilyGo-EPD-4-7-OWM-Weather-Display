@@ -257,6 +257,11 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `graph-only` | Score the undated railway and walking distribution. Keep the same rider event boundaries. |
 | `turns`, `reverse-turns` | Add recorded turns, or change the sign of each turn as a control. |
 | `accelerometer` | Use [phone vibration and horizontal acceleration](motion-windows.md#use-actual-assist-times). |
+| `renew`, `slow-renew` | Allow a new service choice near a platform, with a 600 or 3,600 s time scale. |
+| `refresh`, `station-bank` | Update the boarding query after a return to the same stop, or load up to six station candidates. |
+| `bearing`, `reverse-bearing` | Apply course to the service likelihood or reverse that term for a control. |
+
+Use the [boarding recovery tests](boarding-recovery.md) for the Newport trace and the `--field-platforms` procedure.
 
 For motion, first create a delivery file. A turn must finish before use. The delivery file respects wake and leg boundaries.
 The `all` control keeps the installed inputs. The host adds phone motion only to the named tests.

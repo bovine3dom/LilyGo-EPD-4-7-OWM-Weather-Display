@@ -168,7 +168,8 @@ Coverage changed from 41.8/68.4/71.5/73.4% to 41.8/67.7/71.5/73.4%.
 Over all 1,116 pairs the control scored 760.00 · 46.1/68.9/74.6/80.6. Turns gave 742.12 · 41.1/63.5/74.2/82.5.
 As a sensitivity check, remove the 28 Newport pairs. The scores on the other 1,088 references were
 513.30 · 47.2/70.7/76.6/82.6 and 556.26 · 42.2/65.2/76.0/84.4.
-Inspect retained directions and service weights when a train leaves a busy station. A turn can only distinguish trajectories the model still represents.
+The [boarding recovery trial](boarding-recovery.md) traces this error to an apparent departure during the wait.
+It tests the service odds and the choice of routes to keep in memory. This later work uses the journey for development.
 
 ## Isolate measured turns during controlled gaps
 
