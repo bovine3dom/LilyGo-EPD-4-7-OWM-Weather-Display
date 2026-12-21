@@ -844,7 +844,10 @@ void playControl(badge::Target target,uint32_t now){
     if(target.tap==badge::Tap::Player && target.i==2){
         toggleReplay(now);selectView(nav.lastMap);return;
     }
-    if(target.tap==badge::Tap::Player && !target.i){selectView(nav.lastMap);return;}
+    if(target.tap==badge::Tap::Player && !target.i){
+        if(!c.priming || c.error || c.finished){selectView(nav.lastMap);return;}
+        c.skip=badge::history::Timeline::None;c.paused=false;redraw=true;return;
+    }
     if(target.tap==badge::Tap::Menu){selectView(View::Menu);return;}
     if(target.tap==badge::Tap::Player && (c.finished || c.error)){
         clearSource(now);cardRide->reset();cardNet.reset();receiverCentre={};lastFix=0;
@@ -1664,9 +1667,13 @@ void present(uint32_t now,bool settle){
 }
 void show(uint32_t now){
     const auto modelNow=rideNow(now);
-    // Leave the spinner on the previous screen during the silent lead-in.
+    // Short openings go straight to the map. Publish the regular controls
+    // on long ones so the panel can accept Pause and Stop during the lead-in.
     if(saved::tape && saved::tape->clock.priming && badge::mapView(view) &&
-       !saved::tape->clock.error && !saved::tape->clock.finished)return;
+       !saved::tape->clock.error && !saved::tape->clock.finished){
+        if(!saved::tape->clock.showOpening(now))return;
+        selectView(View::Playback);
+    }
     if(splash || view==View::Sources){
         if(!cardVisible){
             ui.load(false);
@@ -2056,15 +2063,24 @@ void loop(){uint32_t now=millis();
     if(ready){
         if(retryPage && !ecoActive && !ui.occupied()){redraw=true;cardVisible=false;retryPage=false;}
         if(redraw && !ecoActive && !testOwns && !ui.waiting()){lastTick=millis();show(lastTick);}now=millis();
+        // A replay seek can have thousands of epochs ready. Preserve the
+        // receiver → meter → atlas ordering, yielding between short slices.
+        const uint32_t slice=now;
+        bool cardSafe;
+        for(unsigned pass=0;;++pass){
 #ifndef H752_EUROPE
-        if(testOwns){trialUart(now);trialStep(now);}
-        else
+            if(testOwns){trialUart(now);trialStep(now);}
+            else
 #endif
-        {gps(now);auto tick=rideNow(now);rideEpochs.drain(tick,recordRide);trip.idle(rideEpochs.observedThrough(tick));
-            if(!sdOnly){throughTick(now);if(!ui.waiting())junctionVote(now);}}
-        now=millis();bool cardSafe=!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting();
-        if(cardSafe){flightVerifyTick();cardWork(now);}
-        else if(sdOnly && replay.active() && !testOwns && !lowPower && !tripped && !ui.waiting())cardWork(rideNow(now),bool(saved::tape));
+            {gps(now);auto tick=rideNow(now);rideEpochs.drain(tick,recordRide);trip.idle(rideEpochs.observedThrough(tick));
+                if(!sdOnly){throughTick(now);if(!ui.waiting())junctionVote(now);}}
+            now=millis();cardSafe=!testOwns && rail && !lowPower && !tripped && !replay.active() && bench.phase==badge::Bench::Idle && !receiverBusy() && !ui.waiting();
+            if(cardSafe){flightVerifyTick();cardWork(now);}
+            else if(sdOnly && replay.active() && !testOwns && !lowPower && !tripped && !ui.waiting())cardWork(rideNow(now),bool(saved::tape));
+            if(!saved::tape || !saved::tape->clock.catchingUp() || saved::tape->empty() ||
+               pass>=31 || testOwns || lowPower || tripped || touchMap || ui.occupied())break;
+            now=millis();if(now-slice>=8)break;
+        }
         if(view==View::Trains && cardPicker && cardRide->changingPage() && now-cardPageAt>5000){
             cardRide->cancelPage();redraw=true;
         }

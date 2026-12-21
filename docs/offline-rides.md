@@ -203,7 +203,11 @@ The other fields describe the complete recording.
 6. Tap **Stop** to return to the live receiver. At the end, use **Restart** to repeat the ride.
 
 Playback starts at the first station and stops at the last station when the badge can identify both ends.
-The badge processes earlier observations while the loading indicator turns. The trip clock starts at the first visible frame.
+On a long opening, **Replay controls** shows the recorded UTC time and the percentage of recorded time
+processed before boarding. The percentage can jump across a sleep interval.
+Use **Pause** to hold the reader or **Stop** to return to the live ride.
+**Map** resumes the opening and cancels a pending seek. The first map appears at the boarding station.
+The trip clock starts there. The position estimate keeps the earlier observations.
 A selection enters the estimator at the original tap time. **Next train** and **Next fix** stop at the same end point.
 The player keeps walks, transfers and sleep gaps between the two stations. It uses the full recording if the limits are unknown.
 

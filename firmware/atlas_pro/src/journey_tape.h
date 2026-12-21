@@ -7,7 +7,9 @@ namespace badge::history {
 // RID rows remain on the card. Only the section of a file belonging to
 // the journey may enter the input queue. Close SPI before invoking fusion.
 class Reader {
+public:
     static constexpr unsigned Block=128;
+private:
     FlightRow buffer[Block];
 public:
     template<class Next> bool read(const char* drive,uint32_t folder,uint32_t file,uint32_t& at,uint32_t limit,Next consume){
@@ -47,15 +49,24 @@ public:
     }
 };
 class Tape {
-    static constexpr unsigned Capacity=128;
+    // A decoded event has space for every possible payload, including 39
+    // directions. Keep verified 80-byte rows instead and decode on demand.
+    static constexpr unsigned Capacity=5*Reader::Block,MaxRead=16*Reader::Block;
     Reader reader;
-    Input queue[Capacity];Inputs decoder;
+    FlightRow queue[Capacity];
+    Inputs decoder;
+    Input events[2];
     Sources sources;
     Window limits;
-    unsigned next=0,end=0,span=0;
-    uint32_t file=0,offset=0;
+    unsigned next=0,end=0,active=0;
+    struct Cursor {unsigned span=0;uint32_t file=0,offset=0;} cursor;
+    void decode(){
+        active^=1; // pump still owns the preceding event until its next consume()
+        while(next<end && !decoder.read(queue[next],events[active]))++next;
+    }
 public:
     Timeline clock;
+    unsigned fills=0,rows=0,readMs=0;
     phone::SurveyBuffer phoneSky;
     unsigned fixes=0,reports=0,actions=0,unresolved=0,skies=0,votes=0;
     bool open(const Sources& s,const Window& w={}){
@@ -64,25 +75,31 @@ public:
     }
     void restart(){
         auto speed=clock.rate;clock={};clock.rate=speed;clock.window(limits);
-        decoder={};phoneSky.next=0;next=end=span=file=offset=0;fixes=reports=actions=unresolved=skies=votes=0;
+        fills=rows=readMs=0;decoder={};phoneSky.next=0;cursor={};next=end=active=0;fixes=reports=actions=unresolved=skies=votes=0;
     }
     bool empty()const{return next==end;}
-    bool ended()const{return empty() && span>=sources.count;}
-    const Input& peek()const{return queue[next];}
-    void consume(){++next;}
+    bool ended()const{return empty() && cursor.span>=sources.count;}
+    const Input& peek()const{return events[active];}
+    void consume(){++next;decode();}
     bool fill(const char* drive){
         if(!empty() || ended())return true;
-        next=end=0;
-        while(span<sources.count && end<Capacity){
-            auto s=sources.spans[span];
-            if(!file){file=s.first;offset=s.begin;}
-            if(!reader.read(drive,s.folder,file,offset,file==s.last?s.end:0,[&](const FlightRow& r,uint32_t){
-                if(decoder.read(r,queue[end]))++end;
-                return end<Capacity;
+        // Commit the cursor and decoder together after the entire read and
+        // close succeed. A slower retry can then use exactly the same bytes.
+        auto at=cursor;unsigned kept=0,seen=0;
+        auto room=[&](){return kept+Reader::Block<=Capacity && seen+Reader::Block<=MaxRead;};
+        while(at.span<sources.count && room()){
+            auto s=sources.spans[at.span];
+            if(!at.file){at.file=s.first;at.offset=s.begin;}
+            unsigned batch=0;
+            if(!reader.read(drive,s.folder,at.file,at.offset,at.file==s.last?s.end:0,[&](const FlightRow& r,uint32_t){
+                // Reader checks the CRC even on output rows. Stop on a read
+                // boundary so the next mount never rereads a partial block.
+                if(!r.derived())queue[kept++]=r;
+                ++seen;return ++batch%Reader::Block || room();
             }))return false;
-            if(!offset){if(file==s.last){file=0;++span;}else ++file;}
+            if(!at.offset){if(at.file==s.last){at.file=0;++at.span;}else ++at.file;}
         }
-        return true;
+        ++fills;rows+=seen;cursor=at;next=0;end=kept;decode();return true;
     }
 };
 // Import uses the actual NVS record and the original SD files. The USB

@@ -6,6 +6,7 @@
 static void* ps_malloc(size_t n){return malloc(n);}
 static uint32_t esp_random(){static uint32_t next=67;return ++next;}
 #include "../firmware/atlas_pro/src/journey_tape.h"
+#include "../firmware/atlas_pro/src/journey_playback.h"
 using namespace badge;
 using namespace badge::history;
 static void batch(Index& track,unsigned file,unsigned start,unsigned n){
@@ -136,6 +137,72 @@ static void endpoints(){
     assert(!c.due(e) && c.finished && !c.skip && c.utc()==w.to.utc);
     w.from.name[39]='?';assert(!w.valid());
 }
+static void opening(){
+    auto w=example();w.from.tick=5000;w.to.tick=10000;
+    Timeline c;c.window(w);c.start(UINT32_MAX-400,w.from.tick-10000);
+    assert(c.catchingUp() && c.progress()==0 && !c.showOpening(398) && c.showOpening(399));
+    Input e;e.kind=Input::Radio;e.when=0;
+    assert(c.due(e) && c.progress()==50);
+    playKey(c,{Tap::Player,1});e.when=4999;
+    assert(c.paused && !c.catchingUp() && !c.due(e) && c.progress()==50);
+    playKey(c,{Tap::Seek,6});
+    assert(c.catchingUp() && c.due(e) && c.progress()==99);
+    e.when=5500;
+    assert(!c.due(e) && !c.showOpening(5000) && c.catchingUp() && c.tick==5000);
+    e.kind=Input::Rider;e.flags=1;assert(c.due(e) && !c.catchingUp());
+}
+static void streaming(){
+    // Retry a failed second file in a batch. Split a phone pair over a
+    // refill. The first complete block contains only verified model outputs.
+    fs::create_directories("FIELDLOG/00000008");
+    const char* first="FIELDLOG/00000008/00000001.RID";
+    const char* second="FIELDLOG/00000008/00000002.RID";
+    constexpr unsigned page=Reader::Block;
+    auto emit=[](std::ofstream& f,FlightRow r){
+        auto p=reinterpret_cast<const uint8_t*>(&r);
+        r.crc=~Import::update(~0u,p,76);
+        assert(r.crc==ridebook::record_crc(p,76));
+        f.write((char*)&r,sizeof(r));
+    };
+    FlightRow r;r.boot=8;r.ms=9000;r.kind=r.Forecast;
+    {
+        std::ofstream f(first,std::ios::binary);
+        for(unsigned i=0;i<16*page;++i)emit(f,r);
+        r.kind=2;
+        for(unsigned i=0;i<4*page;++i){r.ms=10000+i;emit(f,r);}
+    }
+    auto write=[&](bool corrupt){
+        std::ofstream f(second,std::ios::binary);
+        r.kind=2;
+        for(unsigned i=0;i<page-1;++i){r.ms=10000+4*page+i;emit(f,r);}
+        r.kind=19;r.flags=27;r.utc=123456;r.ms=12000;r.x=10;r.y=45;r.age=5000;
+        float radius=101;memcpy(&r.prior,&radius,sizeof(radius));
+        if(corrupt)f.write((char*)&r,sizeof(r));else emit(f,r);
+        r.kind=1;r.flags=64;r.ms-=r.age;r.x=r.y=33;emit(f,r);
+        r.kind=2;r.ms=13000;emit(f,r);
+    };
+    Sources s;s.add(8,1,0,20*page);s.add(8,2,0,page+2);
+    Tape tape;assert(tape.open(s));
+    assert(tape.fill(".") && tape.empty() && !tape.ended());
+    write(true);assert(!tape.fill(".") && tape.empty() && tape.rows==16*page);
+    write(false);
+    for(unsigned pass=0;pass<2;++pass){
+        if(pass){tape.restart();assert(!tape.fills && !tape.rows);}
+        unsigned count=0;
+        while(!tape.ended()){
+            assert(tape.fill("."));
+            while(!tape.empty()){
+                const auto& e=tape.peek();tape.consume();
+                if(count==5*page-1){
+                    assert(e.kind==Input::Fix && e.flags==65 && e.when==12000 && e.age==5000);
+                    assert(e.phoneRadius==101 && e.x==10 && e.y==45);
+                }else assert(e.kind==Input::Radio && e.when==(count==5*page?13000:10000+count));
+                ++count;
+            }
+        }
+        assert(count==5*page+1 && tape.fills==3 && tape.rows==21*page+2);
+    }
+}
 static void imported(const char* root){
     fs::current_path(root);Header h;Snapshot s;unsigned count;
     assert(Files::get(".",0,h,count) && count && h.frames);
@@ -180,9 +247,9 @@ int main(int argc,char** argv){
         imported(".");return 0;
     }
     if(argc==2){imported(argv[1]);return 0;}
-    chronology();endpoints();phoneSky();
+    chronology();endpoints();phoneSky();opening();
     auto old=fs::current_path();char temp[]="/tmp/ride-XXXXXX";assert(mkdtemp(temp));fs::current_path(temp);
-    fs::create_directories("FIELDLOG/00000007");Header h;unsigned count;
+    streaming();fs::create_directories("FIELDLOG/00000007");Header h;unsigned count;
     assert(Files::get(".",0,h,count) && !count);
     Index track;batch(track,1,1,250);batch(track,2,251,50);
     assert(track.visible==300 && track.size()==300);

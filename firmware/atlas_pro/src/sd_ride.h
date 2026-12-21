@@ -9,11 +9,11 @@
 #include <diskio_impl.h>
 namespace badge::card {
 struct RideDisk {
-    BYTE raw=0xff;RideVolume vol{};
+    BYTE raw=0xff;RideVolume vol{};bool readOnly=false;
     static RideDisk& self(){static RideDisk d;return d;}
     static DSTATUS status(BYTE){return self().raw==0xff?STA_NOINIT:0;}
     static DRESULT read(BYTE,BYTE* p,DWORD at,UINT n){auto& d=self();return p && n<=256 && span(at,n,d.vol.count)?disk_read(d.raw,p,d.vol.start+at,n):RES_PARERR;}
-    static DRESULT write(BYTE,const BYTE* p,DWORD at,UINT n){auto& d=self();return p && at && n<=256 && span(at,n,d.vol.count)?disk_write(d.raw,p,d.vol.start+at,n):RES_WRPRT;}
+    static DRESULT write(BYTE,const BYTE* p,DWORD at,UINT n){auto& d=self();return !d.readOnly && p && at && n<=256 && span(at,n,d.vol.count)?disk_write(d.raw,p,d.vol.start+at,n):RES_WRPRT;}
     static DRESULT ioctl(BYTE,BYTE op,void* p){auto& d=self();switch(op){case CTRL_SYNC:return disk_ioctl(d.raw,CTRL_SYNC,nullptr);
         case GET_SECTOR_COUNT:if(p){*(DWORD*)p=d.vol.count;return RES_OK;}break;case GET_SECTOR_SIZE:if(p){*(WORD*)p=512;return RES_OK;}break;
         case GET_BLOCK_SIZE:if(p){*(DWORD*)p=1;return RES_OK;}break;}return RES_PARERR;}
@@ -21,6 +21,8 @@ struct RideDisk {
 // Mount only on the main task. The read-only atlas, LoRa and ride writer take separate turns on SPI.
 class RideCard {
     using Row=FlightRow;static constexpr unsigned CS=12,Lora=46,Segment=1024*1024;
+    static constexpr unsigned WriteHz=4000000;
+    unsigned playbackHz=20000000; // match the read-only atlas
     uint32_t volId=0,volStart=0,volCount=0,session=0,seq=0,fileBytes=0;
     Row first{},tail{};
     bool issue(const char* why,FRESULT fr=FR_OK){reason=why;result=int(fr);return false;}
@@ -72,10 +74,19 @@ public:
     void (*verified)(uint32_t,uint32_t,uint32_t,const Row*,unsigned)=nullptr;
     // Use the same partition guard and free space reserve for the journey archive.
     // A failed history read must leave the recorder's append position intact.
-    template<class Use> bool volume(unsigned upcoming,Use use){
+    template<class Use> bool volume(unsigned upcoming,Use use){return access(upcoming,use,false);}
+    // Only the playback tape can retry a read from its uncommitted cursor.
+    template<class Use> bool playback(Use use){
+        if(access(0,use,true))return true;
+        if(playbackHz==WriteHz)return false;
+        playbackHz=WriteHz;
+        return access(0,use,true);
+    }
+private:
+    template<class Use> bool access(unsigned upcoming,Use use,bool reading){
         uint32_t start=millis();
         digitalWrite(Lora,HIGH);pinMode(Lora,OUTPUT);digitalWrite(CS,HIGH);pinMode(CS,OUTPUT);SPI.begin(14,21,13);
-        BYTE raw=sdcard_init(CS,&SPI,4000000),proxy=0xff;char drive[]="0:";bool mounted=false;auto& d=RideDisk::self();FATFS fs{};
+        BYTE raw=sdcard_init(CS,&SPI,reading?playbackHz:WriteHz),proxy=0xff;char drive[]="0:";bool mounted=false;auto& d=RideDisk::self();FATFS fs{};
         auto work=[&](){if(raw==0xff || disk_initialize(raw)&(STA_NOINIT|STA_NODISK|STA_PROTECT))return issue("card-unavailable");
             uint32_t sectors=sdcard_num_sectors(raw);RideVolume v;
             if(!rideVolume(sectors,[&](uint32_t at,uint8_t* b){return at<sectors && disk_read(raw,b,at,1)==RES_OK;},v))return issue("volume");
@@ -85,7 +96,7 @@ public:
             if(VolToPart[proxy].pd!=proxy || VolToPart[proxy].pt)return issue("drive-map");
 #endif
             static const ff_diskio_impl_t ops={RideDisk::status,RideDisk::status,RideDisk::read,RideDisk::write,RideDisk::ioctl};
-            d={raw,v};ff_diskio_register(proxy,&ops);drive[0]=char('0'+proxy);mounted=true;auto rc=f_mount(&fs,drive,1);
+            d={raw,v,reading};ff_diskio_register(proxy,&ops);drive[0]=char('0'+proxy);mounted=true;auto rc=f_mount(&fs,drive,1);
             if(rc!=FR_OK)return issue("mount",rc);
             if(fs.fs_type!=FS_FAT32 || fs.volbase!=0 || fs.n_fatent<65527 || !fs.csize)return issue("filesystem");
             if(upcoming && !enough(proxy,fs,upcoming))return false;
@@ -94,6 +105,7 @@ public:
         if(raw!=0xff)sdcard_uninit(raw);digitalWrite(CS,HIGH);digitalWrite(Lora,HIGH);SPI.end();lastMs=millis()-start;
         ++starts;activeMs+=lastMs;return ok;
     }
+public:
     bool commit(uint32_t boot,const Row* rows,unsigned n){
         if(!rows || !n || n>Row::BatchRows)return issue("batch");
         bool ok=volume(n*sizeof(Row),[&](const char* drive){

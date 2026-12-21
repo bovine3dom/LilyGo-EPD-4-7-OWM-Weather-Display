@@ -96,14 +96,17 @@ void pump(uint32_t real){
     if(busy || c.paused || lowPower || tripped)return;
     for(unsigned n=0;n<12;++n){
         if(t.empty() && !t.ended()){
-            if(!rideCard.volume(0,[&](const char* drive){return t.fill(drive);})){
+            const auto before=millis();
+            if(!rideCard.playback([&](const char* drive){return t.fill(drive);})){
                 c.error=true;redraw=true;status();return;
             }
+            t.readMs+=millis()-before;
         }
         if(t.ended()){
             rideEpochs.finish(recordRide);c.finished=true;c.skip=Timeline::None;
             redraw=true;status();return;
         }
+        if(t.empty())return; // A bounded read can contain only output or fragments.
         auto& e=t.peek();auto skip=c.skip;
         if(!c.started)c.start(real,e.when);
         bool lead=c.priming;
@@ -118,7 +121,11 @@ void pump(uint32_t real){
                 new(&cardRide->stops) badge::MeasuredStops;
                 cardRide->connection.completed=0;
                 if(cardRide->connection.active)cardRide->connection.boundary=c.tick;
-                c.last=millis();redraw=true;status();
+                c.last=millis();
+                Serial.printf("INPUT ready elapsed_ms=%u fills=%u rows=%u read_ms=%u\n",
+                    unsigned(c.last-c.openingAt),t.fills,t.rows,t.readMs);
+                if(view==View::Playback && !c.skip)selectView(nav.lastMap);
+                redraw=true;status();
             }else if(c.finished){rideEpochs.finish(recordRide);redraw=true;status();}
             return;
         }

@@ -126,13 +126,19 @@ struct Timeline {
     enum Skip {None,NextTrain,NextFix} skip=None;
     unsigned rate=2;
     uint32_t tick=0,last=0,target=0,datedAt=0,stamp=0;
-    uint32_t firstTick=0,lastTick=0;
+    uint32_t firstTick=0,lastTick=0,openingAt=0,leadTick=0;
     bool started=false,paused=false,finished=false,error=false,trimmed=false,priming=false;
     void window(const Window& w){
         trimmed=priming=w.valid();firstTick=w.from.tick;lastTick=w.to.tick;
     }
     uint32_t utc()const{return stamp?stamp+(tick-datedAt)/1000:0;}
-    void start(uint32_t now,uint32_t first){tick=target=first;last=now;started=true;}
+    void start(uint32_t now,uint32_t first){tick=target=leadTick=first;last=openingAt=now;started=true;}
+    bool catchingUp()const{return (priming || skip!=None) && !paused && !finished && !error;}
+    bool showOpening(uint32_t now)const{return started && priming && !finished && !error && now-openingAt>=800;}
+    unsigned progress()const{
+        if(!started || int32_t(firstTick-leadTick)<=0)return 0;
+        return std::min(99u,unsigned(uint64_t(tick-leadTick)*100/(firstTick-leadTick)));
+    }
     void advance(uint32_t now,bool busy){
         if(!busy && !paused && !finished && !error && !priming)target+=(now-last)*speeds[rate];
         last=now;

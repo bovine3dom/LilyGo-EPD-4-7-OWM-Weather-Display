@@ -19,8 +19,9 @@ inline void controls(CardInk& ink,const Timeline& c,unsigned fixes,unsigned repo
         ink.text(r.x+r.w/2-6*int(strlen(s)),r.y+r.h/2-12,24,s);
     };
     char line[52];time_t stamp=c.utc();tm civil{};
+    if(c.priming)snprintf(line,sizeof(line),"Opening  %u%%",c.progress());
     ink.text(32,138,24,c.error?"Read error":c.finished?"End of ride":c.paused?"Paused":
-        c.skip==Timeline::NextTrain?"Seeking next train":c.skip?"Seeking next fix":"Playing");
+        c.priming?line:c.skip==Timeline::NextTrain?"Seeking next train":c.skip?"Seeking next fix":"Playing");
     if(stamp && gmtime_r(&stamp,&civil) && std::strftime(line,sizeof(line),"%d %b  %H:%M:%S UTC",&civil))
         ink.text(32,184,32,line);
     ink.box(32,256,476,2);

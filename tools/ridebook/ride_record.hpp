@@ -9,8 +9,21 @@ namespace ridebook {
 struct Identity {uint32_t sequence;uint64_t start_utc;uint32_t service_date,run;uint64_t feed_tag;const char* label;};
 constexpr size_t MaxRecord=64+31+13*RideMeter::Slots;
 inline uint32_t record_crc(const uint8_t* p,size_t n){
+    // A long replay verifies several MB before the first station. Fold a
+    // byte at a time with the same reflected polynomial as the RID writer.
+    struct Table {
+        uint32_t entries[256]{};
+        constexpr Table(){
+            for(unsigned i=0;i<256;++i){
+                uint32_t v=i;
+                for(int b=0;b<8;++b)v=(v>>1)^((0u-(v&1u))&0xedb88320u);
+                entries[i]=v;
+            }
+        }
+    };
+    static constexpr Table table{};
     uint32_t v=~0u;
-    for(size_t i=0;i<n;++i){v^=p[i];for(int b=0;b<8;++b)v=(v>>1)^((0u-(v&1u))&0xedb88320u);}
+    for(size_t i=0;i<n;++i)v=table.entries[(v^p[i])&255]^(v>>8);
     return ~v;
 }
 inline size_t encode_record(uint8_t* out,size_t capacity,const RideMeter& m,const Identity& id,

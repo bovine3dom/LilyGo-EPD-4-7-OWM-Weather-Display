@@ -162,9 +162,33 @@ For an older selection, use the public departure before the tap. Use the last ar
 A recorded station visit supplies the observed time when available. Mark timetable times with `~`.
 
 The limits control the screen and replay meter. The estimator receives the original input stream in time order.
-Process earlier inputs behind the loading indicator. Keep the route estimate and reset the replay meter at the first station.
+Process earlier inputs in short groups. After 0.8 s, show **Replay controls** with the progress through recorded time.
+Keep the route estimate and reset the replay meter at the first station.
 Stop before the first input after arrival, even when **Next train** crosses a sleep interval.
 The start and end names stay outside the positioning model.
+
+### Open a long recording
+
+The Shanklin–Neath file starts the evening before the journey. The first measured station is at tick 40,077,253.
+The [timeline](../firmware/atlas_pro/src/journey_input.h) processes 25,716 inputs before the first map.
+These include 15,828 positions, 6,158 reception reports, 1,268 direction surveys and a wake after a 24-minute gap.
+The station pair and both limits already occur in the journey header.
+
+The [reader](../firmware/atlas_pro/src/journey_tape.h) verifies the checksum of each row in the batch.
+It keeps compact rows and decodes each input in order. A refill stops on a read boundary.
+A failed read leaves the previous cursor and decoder in place for a retry.
+The [card driver](../firmware/atlas_pro/src/sd_ride.h) requests 20 MHz for these read-only transfers.
+It retries at 4 MHz after an error. The writer continues at 4 MHz.
+During opening and seeking, the badge processes up to 32 receiver passes in one loop.
+It checks for touch input and an 8 ms time limit between passes. One card transaction can take longer.
+
+For a badge check, open **Saved rides** and tap **Replay** on a long recording.
+Check that **Opening** advances, **Pause** holds the clock and **Stop** restores the live ride.
+Open the same recording again and let it reach the map. Read the serial `INPUT ready` line.
+Compare `elapsed_ms`, successful `fills`, verified `rows` and `read_ms`. The time includes pauses and ends before map drawing.
+Check the first station, the first service selection and the last station against the original recording.
+
+### Review journey limits
 
 For the next screen, show the legs and transfers between these limits. Let the rider correct boarding and arrival separately.
 Keep the original event, the correction time and the effective call. Retain the complete recording for comparison.
