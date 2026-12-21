@@ -37,6 +37,7 @@ Use [Rail Sidecar 1.19 with continuous GPS and motion at 25 Hz](offline-flight.m
 Keep the phone still relative to the carriage for part of the trip. Use it normally for another part.
 Use a full recording for calibration. The replay can select short intervals from that recording.
 Use requests-only sessions to measure acquisition time and battery use separately.
+See [the accelerometer-only test](imu-events.md) for measured stops, departures, handling, contact delay and power.
 
 [Phone sensor processing](../tools/ridebook/phone_sensors.py) uses intervals of up to three seconds.
 It measures vibration from the differences between adjacent acceleration vectors.

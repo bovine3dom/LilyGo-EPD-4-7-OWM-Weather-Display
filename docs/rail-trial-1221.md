@@ -80,7 +80,7 @@ AUC is the probability that a random moving sample has more vibration than a ran
 For high tilt, the combined AUC fell to 0.601. The [fixed vibration likelihood](../tools/ridebook/rail_activity.hpp)
 uses 0.018 m/s² at rest and about 0.075 m/s² at 30 m/s. Vibration alone favoured 30 m/s over rest
 in 716 of 839 stopped intervals, including all 668 on the two mainland trains. The handling probability reduces its weight.
-An adaptive baseline for each ride and phone placement is a useful next test.
+The [follow-up stop and departure test](imu-events.md) uses slower changes in acceleration and a separate handling adjustment.
 
 For a moving train, compare the magnitude of mean horizontal acceleration with the GPS speed change.
 Use at least 0.35 m/s² for braking or acceleration and up to 0.10 m/s² for steady speed.
