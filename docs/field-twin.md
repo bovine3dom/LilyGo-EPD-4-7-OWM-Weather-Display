@@ -213,11 +213,14 @@ A pair means two or more GPS L1 satellites in one group. Count a pair as depende
 In six of the eleven searches without a fix, every pair needed phase. Nine searches supplied a current network observation.
 The [host replay](../tests/check_code_locks.py) started with an empty orbit cache and used the five acknowledged forecast transfers.
 The separate raw recorder captured 406 of 408 paired callbacks. The replay resolved 394 at receipt and 12 after a forecast arrived.
-Use the SD journal to check actual receipt, resolution and use in the position distribution.
+The [paired SD check](rail-trial-1221.md#check-the-recording) found all 469 groups and 408 immediate updates.
+This includes all 275 updates that needed partial phase. All 35 accepted positions had a matching fix record.
 
 ## Replay the installed model
 
 Use one intact badge boot. Repeat `--window` for each train interval, in UTC order.
+Match the card manifest generation to the [recorded choices](rail-trial-1221.md#add-imu-data-to-the-recorded-inputs).
+Check the `choices` count and `unresolved=0` on standard error.
 `--sync-receipts` uses the last available Assist clock sample for reference and turn timestamps.
 A wake clears the adjustment. Use the same setting for both commands. Omit the option for the original reference times.
 

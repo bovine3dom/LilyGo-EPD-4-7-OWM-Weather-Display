@@ -4,6 +4,7 @@
 Use this experiment to test whether a series of bends can locate a train during a GPS gap.
 The [phone](../android/rail-sidecar/README.md#record-with-assist) records the measurements.
 The host replay uses the badge estimator and the Europe SD edition. Live Assist keeps its usual packets.
+See the [21 December field results](rail-trial-1221.md) for measured turns, train stops and position scores.
 
 ## Record a trial
 
