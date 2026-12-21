@@ -13,7 +13,6 @@
 #include "world_zones.h"
 #include "../../../tools/ridebook/route_profile.hpp"
 #include "../../../tools/ridebook/position_factor.hpp"
-#include "../../../tools/ridebook/common_track.hpp"
 #include "../../../tools/ridebook/rail_view.hpp"
 
 namespace badge::card {
@@ -32,7 +31,6 @@ struct BranchNoise {
     ridebook::SharedPace pace{};
     bool conditionalTracks=false;
     ridebook::BoardingNoise boarding{};
-    ridebook::CommonTrack common{};
     static constexpr BranchNoise jointTrial(){
         BranchNoise n;
         n.disruption={.08f,1200,.5f,90,1};
@@ -311,25 +309,7 @@ private:
         return i+1<n && (!i || i+2<n || s.first+n==t.run.count) && calls[i].departure==t.departure;
     }
     ridebook::PositionNoise handset{},onboard=ridebook::PositionNoise::onboard();
-    struct Evidence {float nearest=NAN,logMass=NAN,position=NAN,lag=NAN,chain=NAN;};
-    void shareTrack(Evidence* obs,const ridebook::PositionFactor& factor,float east)const{
-        auto& m=model.common;
-        std::array<ridebook::CommonTrack::Section,Limit> sections;
-        for(unsigned i=0;i<count;++i){
-            auto& e=obs[i];
-            if(!(e.chain>=0 && e.nearest>=0) || !std::isfinite(e.logMass))continue;
-            auto a=trace({int(i),1,e.chain},-m.probeM),b=trace({int(i),1,e.chain},m.probeM);
-            if(a.edge<0 || b.edge<0)continue;
-            float lateral=factor.weight*logf(factor.likelihood(e.nearest*e.nearest));
-            if(std::isfinite(lateral))
-                sections[i]={a.p.x*east,a.p.y,b.p.x*east,b.p.y,logWeight(i),lateral,e.logMass,e.position};
-        }
-        m.pool(sections,count);
-        for(unsigned i=0;i<count;++i)if(std::isfinite(sections[i].joint)){
-            obs[i].logMass=sections[i].joint;
-            obs[i].position=sections[i].position;
-        }
-    }
+    struct Evidence {float nearest=NAN,logMass=NAN,position=NAN,lag=NAN;};
     // Factor the same GPS marginal into track and timing terms. If
     // timings share a cause, average their conditional likelihoods under
     // the track-conditioned prior. The mixture preserves total evidence
@@ -545,7 +525,6 @@ private:
             if(peak<.90f*total)unique=false;
         }
         Evidence result{nearest,NAN};
-        if(unique)result.chain=hits[best].chain;
         const auto& a=b.anchor;
         // The observation belongs at its own tick, before any extrapolation
         // for Bluetooth latency. An epoch from a different clock starts afresh.
@@ -1076,8 +1055,6 @@ public:
         bool renewed=!late && boarding(fix,bootstrap?0:elapsed,prior);
         if(distinct && !bootstrap && model.pace.fraction>0 && elapsed>0)
             shareTiming(obs,ridebook::PositionFactor(fix.sigmaM,power,noise),model.pace.probability(elapsed));
-        if(distinct && !bootstrap && !late && model.common.fraction>0)
-            shareTrack(obs,ridebook::PositionFactor(fix.sigmaM,power,noise),cosf(fix.lat*1.745329252e-7f)/.680720869f);
         bool mixed=count>2 && !bootstrap && std::any_of(obs,obs+count,[](auto& e){return !std::isfinite(e.logMass);});
         auto identity=model;
         if(distinct)identity.positionPower*=model.serviceFixPower;

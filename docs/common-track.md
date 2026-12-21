@@ -5,12 +5,14 @@ At Newport two trains took the same track towards Cardiff. A position on that tr
 The two trains had different timetables. Each clock gave a different chance of reaching that point at that time.
 A delay on the line could affect both clocks.
 
-Use the [combined boarding trial](boarding-recovery.md#test-three-changes-separately) as the control.
-Keep the change in this test off in the field. Reserve a new complete journey for validation.
+**Decision: remove shared timing and the zero count-weight switch.** The extra timing mixture increased the Newport position score.
+A zero direct weight also removed the distinction between two different routes. The badge still uses satellite counts.
+This report records the [combined boarding control](boarding-recovery.md#test-three-changes-separately) and the results at revision `4f59053`.
+Use that revision for the source links and commands below.
 
 ## Share part of the timing evidence
 
-[CommonTrack](../tools/ridebook/common_track.hpp) acts on the likelihood of each new GPS measurement.
+`CommonTrack` in `tools/ridebook/common_track.hpp` at that revision acts on the likelihood of each new GPS measurement.
 [CardPassage](../firmware/atlas_pro/src/card_passage.h) keeps the full position and motion update within each train.
 Use a forward measurement with a resolved location on each route. Keep the existing rules for late measurements,
 initial search observations, cold clocks and ambiguous matches.
@@ -145,7 +147,8 @@ The next test should compare the predicted positions and cover of each train at 
 
 ## Repeat the comparison
 
-Use [the same card generation and input files](boarding-recovery.md#repeat-the-tests). Check the `StationMass` rows for runs `843667` and `844502`.
+Use a separate checkout at `4f59053` and [the same card generation and input files](boarding-recovery.md#repeat-the-tests).
+Check the `StationMass` rows for runs `843667` and `844502`.
 For the GPS-only test on 21 December, add `,$base+common-track+no-network+no-rf+no-ranges` to `arms`.
 For the count test, add `,$base+clock-counts,$base+common-track+clock-counts,$base+common-track+no-counts`.
 

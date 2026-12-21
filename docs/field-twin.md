@@ -253,7 +253,6 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `no-ranges`, `no-rate` | Remove phone codes and rates together, or remove only the rate likelihood. |
 | `no-graph-ranges` | Remove code and rate updates on the local railway. Keep the service and walking updates. |
 | `no-counts`, `no-shadows`, `no-rf` | Remove reception counts, directional terrain evidence, or both. |
-| `clock-counts` | Keep badge satellite counts in each motion estimate. Set their direct weight between timetable branches to zero. |
 | `no-queue` | Turn off shared running time and persistent disruption. Keep the other timetable and traffic terms. |
 | `graph-only` | Score the undated railway and walking distribution. Keep the same rider event boundaries. |
 | `turns`, `reverse-turns` | Add recorded turns, or change the sign of each turn as a control. |
@@ -261,7 +260,6 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `renew`, `slow-renew` | Allow a new service choice near a platform, with a 600 or 3,600 s time scale. |
 | `refresh`, `station-bank` | Update the boarding query after a return to the same stop, or load up to six station candidates. |
 | `bearing`, `reverse-bearing` | Apply course to the service likelihood or reverse that term for a control. |
-| `half-common`, `common-track` | [Share GPS timing evidence](common-track.md) between services on the same directed track. |
 
 Use the [boarding recovery tests](boarding-recovery.md) for the Newport trace and the `--field-platforms` procedure.
 
