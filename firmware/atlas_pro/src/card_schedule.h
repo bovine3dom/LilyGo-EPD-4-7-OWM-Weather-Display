@@ -269,8 +269,13 @@ public:
     // Prefer a close planet match. A better regional fit can beat a train that needs a large delay.
     // Keep a query in a single identity space: a run index from one file means nothing in another.
     bool find(const sd::StationRide& ride,TrainPage& result,CardTrain& choice,bool manual,
-              unsigned source=UINT32_MAX,const sd::Match* after=nullptr,RouteAudit* audit=nullptr){
+              unsigned source=UINT32_MAX,const sd::Match* after=nullptr,RouteAudit* audit=nullptr,
+              const sd::Observation& presence={}){
         auto log=ride.observations();unsigned n=ride.size();if(!n)return false;
+        sd::Observation proposed[sd::StationSearch::History];
+        if(!manual && presence.utc>log[0].utc && (n==1 || presence.utc<log[1].utc)){
+            std::copy_n(log,n,proposed);proposed[0]=presence;log=proposed;
+        }
         result={};result.status=sd::Status::OutsideDates;
         sd::StationSearch::Observer observer{audit,source,[](void* p,unsigned table,const sd::Match& m){
             static_cast<RouteAudit*>(p)->offer(table,m);

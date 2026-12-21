@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <array>
 #include "rail_density.hpp"
 #include "../field_atlas/motion_quality.hpp"
 
@@ -195,6 +196,32 @@ struct SharedPace {
         if(!p || !std::isfinite(own) || !std::isfinite(shared))return own;
         float peak=std::max(own,shared);
         return peak+logf((1-p)*expf(own-peak)+p*expf(shared-peak));
+    }
+};
+
+// At a platform the rider can still board another train.
+// Between measurements allow a fresh choice, conditional on
+// the PREVIOUS location and speed. A new fix supplies its likelihood once.
+struct BoardingNoise {
+    float memoryS=0,radiusM=150,speedMps=2;
+    bool refresh=false,wide=false;
+    float exposure(float distance2,float sigma,float speed,field::MotionQuality quality={})const{
+        if(!(radiusM>0 && speedMps>0 && distance2>=0 && sigma>=0 && speed>=0))return 0;
+        // Mean of Gaussian platform and slow-motion kernels under the
+        // receiver errors. A broad fix has less authority at the centre.
+        float r2=radiusM*radiusM,v=r2+sigma*sigma;
+        float s2=field::MotionCalibration{}.variance(speedMps,quality);
+        return (r2/v)*(speedMps/sqrtf(s2))*expf(-.5f*(distance2/v+speed*speed/s2));
+    }
+    // Mix once across all resident services. The same transition on
+    // individual pairs would depend on the choice of reference service.
+    template<size_t N> bool predict(std::array<float,N>& mass,unsigned n,float previous,float elapsed)const{
+        if(n<2 || n>N || !(memoryS>0 && elapsed>0 && previous>0))return false;
+        float k=previous*-expm1f(-elapsed/memoryS);
+        float share=k/n;
+        if(!(share>0))return false; // Preserve even log odds beyond the float probability range.
+        for(unsigned i=0;i<n;++i)mass[i]=(1-k)*mass[i]+share;
+        return true;
     }
 };
 

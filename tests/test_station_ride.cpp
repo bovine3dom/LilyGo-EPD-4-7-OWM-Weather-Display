@@ -176,6 +176,24 @@ int main(int argc, char **argv) {
     for (int s = 100; s < 115; ++s)
         assert(!A(s, 0));
     assert(admissions == 1);
+    {
+        auto copy = ride;
+        auto version = copy.revision();
+        Observation proposal{};
+        auto next = [&](int s) {
+            assert(!copy.measured({4700000, 800000, t + s, tick + uint32_t(s) * 1000, 0, 5}, near));
+            return copy.laterPresence(proposal);
+        };
+        // A new settled cluster after an apparent departure can refresh
+        // the search. Keep both the original visit and its measured time.
+        for (int s = 115; s <= 250; ++s)
+            assert(next(s) == (s == 130 || s == 250));
+        assert(proposal.utc == t + 250 && proposal.event == Event::Present && !copy.laterPresence(proposal));
+        assert(copy.revision() == version && copy.size() == 1 && admissions == 1);
+        assert(copy.observations()[0].utc == t + 10 && copy.observations()[0].event == Event::Departure);
+        copy.gap();
+        assert(!next(410)); // a single later position gives no settled cluster
+    }
     assert(!B(400, 0) && !B(405, 0)); // two isolated fixes do not make a station stop
     ride.gap();
     assert(!fix(600, 4701000, 802000, 0, 100));
@@ -184,6 +202,8 @@ int main(int argc, char **argv) {
         assert(!B(s, 0));
     assert(B(1148, 0) && ride.size() == 2 && ride.observations()[1].event == Event::Arrival);
     assert(admissions == 2 && ride.observations()[1].utc == t + 1140);
+    Observation elsewhere{};
+    assert(!ride.laterPresence(elsewhere));
     {
         auto next = ride;
         int64_t start, last;

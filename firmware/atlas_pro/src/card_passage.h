@@ -30,6 +30,7 @@ struct BranchNoise {
     ridebook::Disruption disruption{};
     ridebook::SharedPace pace{};
     bool conditionalTracks=false;
+    ridebook::BoardingNoise boarding{};
     static constexpr BranchNoise jointTrial(){
         BranchNoise n;
         n.disruption={.08f,1200,.5f,90,1};
@@ -63,6 +64,7 @@ public:
         return ((logOdds<0)==bool(slot)?1:x)/(1+x);
     }
     float primary()const{return probability(0);}
+    void redraw(float first,float other){logOdds=logf(first)-logf(other);}
     float logRatio()const{return logOdds;}
     void updateLogOdds(float delta){if(std::isfinite(delta))logOdds+=delta;}
     void launch(const CardTrain& first,const CardTrain& second,const BranchNoise& model,int64_t utc){
@@ -172,6 +174,7 @@ private:
     // Each log ratio refers to the same slot zero. Normalise together
     // only at a query. A tiny branch can recover from later evidence.
     Comparisons odds;
+    float platform=0;
     // A cached fix can land between two surveys. Keep only the contiguous
     // suffix of badge counts and sky profiles. Any other observation
     // changes the trip revision and closes the suffix. Each resident
@@ -227,6 +230,27 @@ private:
         for(unsigned i=0;i<count;++i)sum+=(w[i]=expf(logWeight(i)-peak));
         for(unsigned i=0;i<count;++i)w[i]/=sum;
         return w;
+    }
+    // Moving discovery has its own continuation model. A pinned service
+    // can only change alignment. Keep the pre-transition odds for the log.
+    bool boarding(const sd::ReceiverEpoch& fix,float elapsed,Weights& before){
+        if(!distinct || !(model.boarding.memoryS>0) || service(0).train.moving)return false;
+        auto mass=weights();
+        bool changed=model.boarding.predict(mass,count,platform,elapsed);
+        if(changed)for(unsigned i=1;i<count;++i){
+            before[i]=odds[i].logRatio();
+            odds[i].redraw(mass[0],mass[i]);
+        }
+        platform=0;
+        for(unsigned i=0;i<count;++i){
+            auto& at=service(i).train.here;
+            if(!at.mapped())continue;
+            float x=(fix.lon-at.lon)*1.1132f*cosf(fix.lat*1.745329252e-7f);
+            float y=(fix.lat-at.lat)*1.1132f;
+            platform+=model.boarding.exposure(x*x+y*y,fix.sigmaM,fix.kmh/3.6f,fix.uncertainty);
+        }
+        platform/=count;
+        return changed;
     }
     // P(route i) = P(service i) P(retained geometry | i). The remaining
     // mass has a common local rail law. Normalise in log space so even
@@ -616,7 +640,7 @@ public:
     static constexpr size_t extraBytes(){return sizeof(Extra);}
     void clear(){
         ++version;count=0;last=lastCold=0;lag.n=0;distinct=omitted=false;alignment={};track={};
-        cursor=0;std::fill_n(measured,History,0);
+        platform=0;cursor=0;std::fill_n(measured,History,0);
         for(auto& s:paths.data)s.route.remove();
         paths.release(2);
         zoneCheck=0;
@@ -849,7 +873,8 @@ public:
         if(page.n<2 || page.skipped || page.status!=sd::Status::Ok)return false;
         unsigned second=page.secondWindow();
         unsigned rows[Limit+1]{0,second},wanted=2;
-        if(budget>2 && page.trains[0].moving){
+        bool adaptive=page.trains[0].moving || model.boarding.wide;
+        if(budget>2 && adaptive){
             uint16_t mask;unsigned n=std::min(budget,page.requestWidth(&mask));
             for(unsigned j=second+1;j<page.n && wanted<n;++j)
                 if(mask&(1u<<j))rows[wanted++]=j;
@@ -860,7 +885,7 @@ public:
         // intact. The next measurement can make any of them likely again.
         unsigned slots[Limit],used=0,matched=0;
         std::fill_n(slots,Limit,Limit);
-        if(distinct && (wanted==count || page.trains[0].moving)){
+        if(distinct && (wanted==count || adaptive)){
             for(unsigned j=0;j<wanted;++j)for(unsigned k=0;k<count;++k)
                 if(!(used&(1u<<k)) && covers(page.trains[rows[j]],k)){
                     slots[j]=k;used|=1u<<k;++matched;break;
@@ -1026,6 +1051,8 @@ public:
                     track[i].observe(fix.stamp(),obs[i].nearest,fix.networkM,fix.sigmaM,power,noise,model.alignment);
             }else alignment.observe(fix.stamp(),lateral,fix.networkM,fix.sigmaM,power,noise,model.alignment);
         }
+        Weights prior{};
+        bool renewed=!late && boarding(fix,bootstrap?0:elapsed,prior);
         if(distinct && !bootstrap && model.pace.fraction>0 && elapsed>0)
             shareTiming(obs,ridebook::PositionFactor(fix.sigmaM,power,noise),model.pace.probability(elapsed));
         bool mixed=count>2 && !bootstrap && std::any_of(obs,obs+count,[](auto& e){return !std::isfinite(e.logMass);});
@@ -1036,7 +1063,7 @@ public:
         // on slot zero. The search already used bootstrap fixes for identity.
         for(unsigned i=1;i<peers();++i){
             auto& d=obs[0];auto& e=obs[i];auto& pair=odds[i];
-            float before=ratio(i),transition=before,position=NAN;
+            float before=renewed?prior[i]:ratio(i),transition=before,position=NAN;
             uint8_t flags=(bootstrap?Log::Bootstrap:0)|(late?Log::Late:0);
             if(i<count && !(bootstrap && distinct)){
                 if(!distinct && std::isfinite(d.nearest) && std::isfinite(e.nearest))pair.segment(elapsed,model);

@@ -19,6 +19,7 @@ class CardJourney {
     static constexpr unsigned Slots=80*rail_limits::history;
     sd::ReceiverEpoch pending[Slots];unsigned head=0,count=0;
     sd::StationRide ride;
+    sd::Observation presence{};
     RideLookup search;
     TrainPage staging;
     CardTrain automatic;
@@ -248,7 +249,7 @@ public:
 private:
     void clearService(){
         if(passage.audit)passage.audit->newLeg();
-        attempted=0;courseOnly=false;moving.reset();
+        attempted=0;courseOnly=false;moving.reset();presence={};
         head=count=0;resumeSearch=loadLeg=retry=manual=error=false;more=ride.size()!=0;
         radio.clear();phoneRadio.clear();providers.clear();ranges.clear();passage.clear();choice={};staging={};publish();
     }
@@ -352,13 +353,16 @@ public:
         bool opened=false,failed=false;
         auto begin=[&](){if(!opened)opened=search.begin(files);return opened;};
         bool paging=more,changed=false;auto before=ride;NearbyStop station;
+        auto proposed=presence;
         if(!paging){
             changed=ride.measured(pending[head],[&](const sd::Observation& o){
                 auto s=begin()?search.near(o,&station):sd::Status::Invalid;
                 failed=s==sd::Status::Invalid;
                 return s==sd::Status::Ok || s==sd::Status::TooDense;
             });
-            if(!failed && !changed && (manual || picking || !ride.refreshBoarding())){
+            bool refresh=!failed && !changed && !manual && !picking && (ride.refreshBoarding() ||
+                (passage.branchNoise().boarding.refresh && ride.laterPresence(proposed)));
+            if(!failed && !changed && !refresh){
                 remember(pending[head]);measure(false,station);head=(head+1)%Slots;--count;
                 return !picking && midRide(files);
             }
@@ -370,7 +374,7 @@ public:
         auto find=[&](){
             if(paging && !ride.size() && choice.moving)
                 return moving.page(search,after?page.skipped+page.n:0,staging);
-            return search.find(ride,staging,pick,manual,page.table,after,log);
+            return search.find(ride,staging,pick,manual,page.table,after,log,proposed);
         };
         if(failed || !begin() || !find() || files.interrupted()){
             if(log)log->finish(page,passage,files.interrupted()?RouteAudit::Interrupted:failed?RouteAudit::StationRead:!opened?RouteAudit::SearchRead:RouteAudit::DetailRead);
@@ -379,7 +383,7 @@ public:
             error=true;retry=!paging;retryAt=now+30000;more=false;++revision;return true;
         }
         if(!paging){remember(pending[head]);head=(head+1)%Slots;--count;}
-        retry=more=error=false;choice=pick;publish();
+        retry=more=error=false;presence=proposed;choice=pick;publish();
         if(!after){prepareLeg(files,true);condition(now);}
         else refreshWinner();
         if(!paging)measure(changed,station);

@@ -383,6 +383,36 @@ static void passages(){
     timing.change=1;assert(timing.repeatOdds(600)==0);
     timing.clock.disruption=0;assert(timing.likelihood(3660,30)==0);
 }
+static void boarding(){
+    BoardingNoise n;
+    float previous=n.exposure(0,5,0);
+    std::array<float,3> mass{0,1,0};
+    assert(previous>0 && previous<1 && !n.predict(mass,3,previous,60));
+    n.memoryS=600;
+    assert(!n.predict(mass,3,previous,0) && !n.predict(mass,3,0,60));
+    assert(!n.predict(mass,1,previous,60) && !n.predict(mass,4,previous,60));
+    float distant=n.exposure(600*600,5,0),fast=n.exposure(0,5,12);
+    assert(distant>0 && distant<previous && fast>0 && fast<distant);
+    assert(n.exposure(0,100,0)<previous && n.exposure(600*600,100,0)>distant);
+    field::MotionQuality uncertain{field::MotionQuality::encode(5),0};
+    assert(n.exposure(0,5,12,uncertain)>fast && n.exposure(0,5,0,uncertain)<previous);
+    // A weak chance to choose again moves the odds. A subsequent fix
+    // can restore a branch that had rounded to zero in the display.
+    auto odds=[&](float here,float elapsed){
+        auto w=mass;assert(n.predict(w,3,here,elapsed));
+        assert(w[0]==w[2] && fabsf(w[0]+w[1]+w[2]-1)<1e-6f);
+        return logf(w[0])-logf(w[1]);
+    };
+    float weak=odds(fast,1),near=odds(previous,1);
+    assert(-85<weak && weak<near && near<0 && near+12>0);
+    assert(odds(previous,10)>near);
+    n.memoryS*=6;assert(odds(previous,1)<near);
+    // Split the same elapsed time with no extra likelihoods. Leave
+    // scratch slots outside the live set untouched.
+    auto split=mass;
+    assert(n.predict(split,2,1,1) && n.predict(split,2,1,9) && n.predict(mass,2,1,10));
+    assert(fabsf(mass[0]-split[0])<1e-6f && mass[2]==0 && split[2]==0);
+}
 static void alignment(){
     AlignmentNoise model;PositionNoise pos;
     auto first=[&](float scheduled,float nearby,float sigma,float power=1.f){
@@ -509,6 +539,6 @@ int main(){
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));
     assert(ranges.weight(1,500)<ranges.weight(20,500) && ranges.weight(20,500)<ranges.weight(20));
-    recovery();weak();timing();product();tuning();receptionLearning();railIntegral();passages();alignment();
+    recovery();weak();timing();product();tuning();receptionLearning();railIntegral();passages();alignment();boarding();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }

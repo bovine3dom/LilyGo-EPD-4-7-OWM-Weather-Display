@@ -105,6 +105,17 @@ class StationRide {
         return phase == AtStop && count == 1 && log[0].event == Event::Present &&
                lastStill.utc - log[0].utc >= 120 && remember(lastStill, true);
     }
+    // After an apparent departure, another settled cluster can still
+    // describe the same platform. Advance only the timetable proposal.
+    // The visit log keeps the original measured event and dwell.
+    bool laterPresence(Observation &proposal) const {
+        if (phase != Ignored || !held || count != 1 || log[0].event != Event::Departure ||
+            lastStill.utc - std::max(log[0].utc, proposal.utc) < 120 ||
+            squareDistance(lastStill, lastPlace) > 200.f * 200.f)
+            return false;
+        proposal = lastStill;
+        return true;
+    }
     const Observation *observations() const { return log; }
     uint32_t revision() const { return version; }
     // Restore only recorded GNSS evidence. Motion and candidate identities belong to the current session.
