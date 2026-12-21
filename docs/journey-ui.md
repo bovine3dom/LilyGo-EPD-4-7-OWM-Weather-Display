@@ -182,6 +182,33 @@ It retries at 4 MHz after an error. The writer continues at 4 MHz.
 During opening and seeking, the badge processes up to 32 receiver passes in one loop.
 It checks for touch input and an 8 ms time limit between passes. One card transaction can take longer.
 
+### Check the Neath opening
+
+The host compared revisions `877a2e9` and `2cf276d`. Start each tape with the station limits from the same
+header or verified cache. Count through the first event after the boarding tick. Leave that event for playback.
+Measure the reader, checksum, decoder and timeline with cached files. Exclude the estimator and screen.
+Use one warm-up and seven timed passes. Repeat the comparison in reverse order.
+
+| Before the first map | Previous | Batched |
+|---|---:|---:|
+| Inputs applied | 25,716 | 25,716 |
+| Card sessions for the tape | 201 | 77 |
+| File reads | 911 | 835 |
+| Bytes read, including read-ahead | 9,283,280 | 8,516,400 |
+| Minimum transfer time at requested clock | 18.57 s | 3.41 s |
+| Host median time, first comparison | 85.61 ms | 22.41 ms |
+| Host median time, reverse comparison | 86.52 ms | 22.18 ms |
+
+The transfer calculation uses eight bits per byte. Card setup, filesystem traffic, commands, retries and calculation add time.
+The 105,411 journal rows before the first map also require 19,438 receiver passes.
+The badge used to return to the outer loop after each pass. The new loop groups ready passes.
+
+Reading to the end of all four saved files gave the same 44,934 decoded inputs in the same order.
+The full Neath file used 106 sessions in place of 281. The Nice–Shanklin file used 31 in place of 69.
+The separate [field replay](field-twin.md) produced identical output files for 21 December with both boarding models.
+The [archive tests](../tests/test_journey_archive.cpp) include a read error in the second file of one batch,
+a phone measurement split across two batches and progress across a clock wrap.
+
 For a badge check, open **Saved rides** and tap **Replay** on a long recording.
 Check that **Opening** advances, **Pause** holds the clock and **Stop** restores the live ride.
 Open the same recording again and let it reach the map. Read the serial `INPUT ready` line.
