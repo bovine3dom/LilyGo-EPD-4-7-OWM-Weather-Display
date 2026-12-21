@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import base64
 from pathlib import Path
 import struct
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'ridebook'))
-from journey_check import Capture, link_windows, reconcile
+from journey_check import Capture, Positions, link_windows, reconcile
 from test_route_audit import row
 from fusion_lab import ReceiptClock
 from decode_flight import slots
@@ -61,6 +62,48 @@ class Exchange(unittest.TestCase):
         self.assertEqual(t['errors'], {'gatt_133': 1, 'timeout': 1})
         self.assertEqual(t['scan_errors'], {2: 1})
         self.assertEqual(self.log.ids, {22, 23})
+
+    def test_position_burst_matches_measurements_across_retries(self):
+        samples = Positions()
+        for ms in (123, 456, 789):
+            samples.observe(dict(type='fix', id=4, mock=False, utcMs=1700000000000+ms))
+
+        def encode(fmt, *values):
+            return base64.b64encode(struct.pack('<'+fmt, *values)).decode()
+
+        dated = dict(type='assistHistory', burst=True, id=4, utcMs=1700000000123,
+                     position=encode('BIiiH3x', 0x2b, 4, 45, -4, 0x42c8),
+                     header=encode('BI10xBB', 0x2a, 4, 17, 81))
+        samples.observe(dated)
+        samples.observe(dict(type='assistHistoryAck', id=5, utcMs=dated['utcMs'], burst=True))
+        samples.observe(dict(type='assistReply', id=4, utcMs=1700000001056,
+                             position=encode('BIiiH3xH', 0x13, 4, 45, -4, 0x42c8, 600),
+                             clock=encode('BI13xBB', 0x11, 4, 17, 81)))
+        samples.observe(dict(type='assistEnd', id=4, ack=True))
+        summary = samples.summary(True)
+        self.assertEqual((summary['offers'], summary['distinct'], summary['missing_samples']), (3, 2, 1))
+        self.assertEqual((summary['burst_acks'], summary['final_acks']), (1, 1))
+        self.assertNotIn('missing_samples', samples.summary(False))
+
+        def receipt(nonce, ms, flags):
+            return row(nonce, 19, flags, struct.pack('<Iiiif', 0, -4, 45, ms, 100.))
+
+        def gps(ms, bearing=81):
+            return row(ms, 1, 68, struct.pack('<12xi', -1-17-256*bearing))
+
+        blob = receipt(5, 123, 27) + gps(123) + receipt(4, 456, 26) + gps(456)
+        result = samples.journal(slots(blob))
+        self.assertEqual((result['distinct_saved'], result['acknowledged_without_delivery']), (2, 0))
+        self.assertEqual(result['differences'], {})
+        incomplete = receipt(5, 123, 27) + bytes(80) + gps(123)
+        result = samples.journal(slots(incomplete))
+        self.assertEqual((result['accepted_without_fix'], result['acknowledged_without_delivery']), (1, 1))
+        result = samples.journal(slots(receipt(4, 456, 26) + gps(456, 80)))
+        self.assertEqual(result['differences'], {'motion_uncertainty': 1})
+        del dated['header']
+        samples.observe(dated)
+        with self.assertRaises(ValueError):
+            samples.observe(dict(dated, id=7))
 
     def test_simultaneous_locks_before_code_selection(self):
         for i, (locks, sv) in enumerate(((3, 0), (7, 4), (8, 8), (1, 0)), 1):

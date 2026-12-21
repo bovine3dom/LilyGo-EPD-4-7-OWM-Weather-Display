@@ -12,6 +12,34 @@ apply to other service types. Assist uses [location and connected device](https:
 
 See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
 
+## GPS search sequences in version 1.23
+
+The phone holds one GPS position for the final reply. Each newer measurement moves the preceding one to the dated queue.
+Late measurements enter that queue directly. A repeated UTC millisecond identifies the same sample.
+A callback can include several positions. The app processes the whole batch before the usual early stop.
+Badges that support a single position receive the fix with the smallest reported radius.
+
+Each intermediate position uses two writes, `0x2a` and `0x2b`, on the existing connection.
+The queue sends complete position pairs in arrival order. It finishes an active satellite group first.
+The badge applies dated observations to the distribution at their measurement times.
+The final reply can advance the trip clock. The separate continuous reference recording stays on the phone.
+
+Use the [paired recording check](field-twin.md#check-a-recording).
+
+* In **Requests only**, check `positions.search_samples`, `offered_samples` and `missing_samples`.
+  These counts use distinct measurement times. Offers include later cache reports.
+* Check `positions.burst` against `burst_acks` and `final_acks`. Each retry uses a new request ID.
+  `assistHistoryAck` confirms the second Bluetooth write. A lost acknowledgement can cause a repeat.
+* Check `badge.positions` for received and accepted deliveries, saved fixes and missing records.
+  Compare copies by request ID and measurement UTC. Count each saved UTC once in `distinct_saved`.
+  `differences` checks the coordinates, horizontal radius and both motion uncertainty fields.
+
+Run `python3 tests/check_phone_orbits.py "$PHONE"` on a requests-only log.
+The test delays all writes to the end of each search and substitutes fixed coordinates.
+The [overnight recording](field-twin.md#overnight-test-2021-december-2026-phone-recording) supplied 125 GPS samples.
+Version 1.22 offered 35 distinct recorded samples. The 1.23 host replay decoded 96 dated samples and 29 final positions.
+The replay tests the packet path. Measure Bluetooth latency and SD delivery during a live journey.
+
 ## Motion uncertainty in version 1.22
 
 [Android](https://developer.android.com/reference/android/location/Location#getSpeedAccuracyMetersPerSecond())
@@ -99,7 +127,7 @@ A position with a reported radius of 25 m or less ends the search immediately.
 The badge and phone negotiate this feature with duration 25 and raw profile 23 or 24.
 An earlier version on either device keeps the 15-second automatic limit.
 
-The [outbox](../android/rail-sidecar/src/org/railbadge/sidecar/SignalOutbox.java) keeps up to 32 unacknowledged observations in RAM during Assist.
+The [outbox](../android/rail-sidecar/src/org/railbadge/sidecar/SignalOutbox.java) keeps up to 128 unacknowledged observations in RAM during Assist.
 It keeps positions and groups of two or more simultaneous GPS codes. Sky surveys and broadcast fragments use the live link only.
 A later automatic search uses spare Bluetooth capacity after current measurements and the forecast.
 Each search can retry up to eight groups within 33 writes. A retry sends a complete group with a new request ID.
@@ -344,7 +372,7 @@ Use the paired badge near the phone for the first test. The clock comes from the
   Version 1.10 also sends older cached positions as separate [historical observations](#use-a-cached-position).
   A new GPS search needs 15% phone charge. Automatic requests use the [search budget](#automatic-searches-in-version-112).
   **Request GPS fix** on the Bluetooth page gets up to 45 seconds and skips the ten-minute interval.
-  At 25 m or better the phone replies immediately. With the extended link it keeps the best radius until the deadline.
+  At 25 m or better the phone finishes the current batch and replies. The extended link can send the full search sequence.
   Legacy links use a 60 m maximum radius.
   The phone allows 90 seconds of GPS per rolling hour. It returns unused time after an early stop.
 - The phone sends UTC, the time zone key and an optional position with age, accuracy, speed and bearing.
@@ -390,7 +418,7 @@ The phone calculates age from [elapsed time since boot](https://developer.androi
 The badge uses the original measurement UTC and subtracts age from the receive tick.
 The sample can predate badge startup. A trip reset separates earlier observations from the new trip.
 The last trip tick, measured dwell, current time and time zone retain their values.
-The notification counts acknowledged history pairs as **historical**. **Fixes** counts the ordinary position replies.
+The notification counts cached pairs as **historical**. **Fixes** counts intermediate search positions and final position replies.
 With recording active, match `assistHistory` to a type 19 row by request ID and measurement UTC.
 The offline scorer excludes these phone positions from independent reference data.
 

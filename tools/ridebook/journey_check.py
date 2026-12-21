@@ -2,21 +2,113 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check Sidecar continuity, receiver exchange and SD evidence without printing locations."""
 import argparse
+import base64
 from collections import Counter, defaultdict
 import json
+import struct
 from pathlib import Path
 from statistics import median
 
-from decode_flight import slots
+from decode_flight import motion_quality, slots
 from phone_gnss import badge_sessions, read_session
 from phone_link import AssistLog
 import route_audit
+
+
+class Positions:
+    """Keep the measurement UTC separate from the nonce of each GPS delivery."""
+    def __init__(self):
+        self.samples, self.dated, self.burst, self.acks = set(), set(), set(), set()
+        self.packets, self.final, self.original = {}, {}, {}
+
+    def observe(self, r):
+        kind = r['type']
+        if kind == 'fix' and 'id' in r and not r['mock']:
+            self.samples.add(r['utcMs'])
+        elif kind == 'assistHistoryAck':
+            key = r['id'], r['utcMs']
+            self.acks.add(key)
+            if key not in self.packets and r['utcMs'] in self.original:
+                # A retry changes the nonce and keeps the original sample.
+                self.packets[key] = self.original[r['utcMs']]
+                self.dated.add(key)
+                if r.get('burst'):
+                    self.burst.add(key)
+        elif kind == 'assistEnd' and r['ack'] and r['id'] in self.final:
+            self.acks.add((r['id'], self.final[r['id']]))
+        elif kind in ('assistHistory', 'assistReply') and r.get('position'):
+            old = kind == 'assistHistory'
+            p = base64.b64decode(r['position'], validate=True)
+            # Sidecar before 1.22 archived only the second history frame.
+            h = base64.b64decode(r.get('header', '') if old else r['clock'], validate=True)
+            if (len(p) != (18 if old else 20) or len(h) not in ((0, 15, 17) if old else (15, 17, 18, 20))
+                    or (h and h[0] != (0x2a if old else 0x11)) or p[0] not in ((0x2b,) if old else (0x12, 0x13))
+                    or any(int.from_bytes(b[1:5], 'little') != r['id'] for b in (h, p) if b)):
+                raise ValueError('Invalid Assist GPS frames')
+            # The final reply clock includes the elapsed age. A dated
+            # header already contains the original measurement UTC.
+            stamp = r['utcMs'] if old else r['utcMs']-int.from_bytes(p[18:20], 'little')
+            key = r['id'], stamp
+            if old:
+                self.dated.add(key)
+                if r.get('burst'):
+                    self.burst.add(key)
+            else:
+                self.final[r['id']] = stamp
+            lat, lon, radius = struct.unpack_from('<iiH', p, 5)
+            radius_bits = radius << 16 if p[0] != 0x12 else int.from_bytes(struct.pack('<f', radius), 'little')
+            codes = h[-2:] if len(h) in (17, 20) else (0, 0)
+            self.packets[key] = (lon, lat, radius_bits, tuple((c-1)**2/256 if c else None for c in codes))
+            self.original[stamp] = self.packets[key]
+
+    def summary(self, requests_only):
+        epochs = {t for _, t in self.packets}
+        result = dict(offers=len(self.packets), distinct=len(epochs), dated=len(self.dated),
+                      burst=len(self.burst), burst_acks=len(self.burst & self.acks),
+                      final_acks=len(self.acks & set(self.final.items())))
+        # A continuous reference trace has a different listener. Only a
+        # requests-only recording enumerates the callbacks in the search.
+        if requests_only:
+            result.update(search_samples=len(self.samples), offered_samples=len(self.samples & epochs),
+                          missing_samples=len(self.samples - epochs))
+        return result
+
+    def journal(self, rows):
+        received, accepted, stored = set(), set(), set()
+        pending = None
+        errors = Counter()
+        for r in rows:
+            if r is None:
+                pending = None
+            elif r.kind == 19:
+                pending = None
+                key = r.receiver_tod_ms, r.utc*1000+r.measured_chain_or_unused_m
+                if not r.flags & 8 or key not in self.packets:
+                    continue
+                received.add(key)
+                if (r.x_m, r.y_m, r.prior_chain_m) != self.packets[key][:3]:
+                    errors['position_or_radius'] += 1
+                if r.flags & 16:
+                    accepted.add(key)
+                    pending = r.boot, key
+            elif pending and r.kind == 1 and r.flags & 64:
+                boot, key = pending
+                pending = None
+                if r.boot == boot and r.utc*1000+r.receiver_tod_ms % 1000 == key[1]:
+                    stored.add(key)
+                    if motion_quality(r) != self.packets[key][3]:
+                        errors['motion_uncertainty'] += 1
+        return dict(deliveries=len(received), accepted=len(accepted), saved_fixes=len(stored),
+                    acknowledged_without_delivery=len((self.acks & self.packets.keys())-received),
+                    accepted_without_fix=len(accepted-stored), distinct_saved=len({t for _, t in stored}),
+                    differences=dict(errors))
 
 
 class Capture(AssistLog):
     def __init__(self):
         super().__init__()
         self.settings = {}
+        self.positions = Positions()
         self.beats = []
         self.ids, self.codes, self.ack = set(), set(), set()
         self.wire = Counter()
@@ -24,6 +116,7 @@ class Capture(AssistLog):
 
     def observe(self, r):
         super().observe(r)
+        self.positions.observe(r)
         t = r['type']
         if t == 'start':
             self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion', 'codeAudit', 'transportAudit', 'phaseAudit')}
@@ -295,6 +388,7 @@ def badge(log, data):
     if delivery.get('matched_epochs') and codes['recorded'] == 0:
         codes['missing_replay_inputs'] = True
     return dict(link=delivery, transport=link_windows(log, slots(data)), clock_offset=clock,
+                positions=log.positions.journal(slots(data)),
                 matched_model_epochs={k: len(v) for k, v in unique.items()},
                 file_actions=dict(actions), journal=route_audit.report(data)['counts'], codes=codes)
 
@@ -306,6 +400,7 @@ def inspect(phone, rides):
     chunks = report.get('search_sensors', {}).get('motion', [])
     motion = [s for c in chunks for s in c.get('segments', ())]
     result = dict(settings=log.settings, progress=log.continuity(), requests=dict(log.counts),
+                  positions=log.positions.summary(log.requests_only),
                   session={k: report[k] for k in ('duration_s', 'closed', 'incomplete_tail', 'gps_fix_times',
                            'distinct_epochs', 'gps_l1_pair_epochs', 'gps_l1_difference_only_epochs', 'clock_changes')},
                   turns=dict(segments=len(motion), duration_s=round(sum(x['span_s'] for x in motion), 2),

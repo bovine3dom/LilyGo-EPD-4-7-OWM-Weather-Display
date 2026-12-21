@@ -39,7 +39,11 @@ With version 1.12 and a compatible badge, saved time can give a developing satel
 **Request GPS fix** can start immediately. It uses up to 45 seconds.
 Both modes share a limit of 90 seconds per rolling hour. The phone measures the search time in milliseconds. Each start costs at least one second.
 
-If Bluetooth stops during a transfer, Assist keeps up to 32 unsent positions or groups of simultaneous GPS measurements in memory.
+Sidecar 1.23 sends each distinct valid GPS position from an Assist search to a badge that supports dated positions.
+It sends the newest sample in the final reply. The earlier samples keep their measurement times and uncertainties.
+The GPS budget stays the same. A separate continuous recording stays on the phone.
+
+If Bluetooth stops during a transfer, Assist keeps up to 128 unsent positions or groups of simultaneous GPS measurements in memory.
 It can send them during the next automatic search. The badge uses the original measurement time.
 Stopping Assist clears the queue. Use **Requests only** to keep a separate file for analysis.
 
@@ -296,12 +300,16 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `motionStart`, `motion`, `motionEnd` | Request ID (−1 for the whole recording), registered sensors, raw axes, accuracy and sample time |
 | `assistSeen` | Filtered advertisement time, callback time, signal level and phone power state |
 | `assistTransport`, `assistScanFailed` | Connection, service discovery, encrypted read, reply status and Bluetooth errors |
+| `assistHistory`, `assistHistoryAck` | Dated GPS offer and successful write. The `burst` flag identifies an intermediate fix from a search. |
 | `assistCodes` | Assist receiver time, GPS L1 locks, satellite masks and queue result |
 | `assistCodesAck` | Last successful Bluetooth write for a code group, original and current request IDs, measurement UTC, satellite mask and retry flag |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
 | `lastKnown`, `otherFix` | Timing and quality only, for the cache and fixes outside the accepted sample |
+
+Version 1.23 provides a [position delivery check](../../docs/phone-assist.md#gps-search-sequences-in-version-123).
+Compare each GPS sample with the offered positions, acknowledgements and SD records.
 
 Version 1.22 sends [speed and bearing uncertainty](../../docs/phone-assist.md#motion-uncertainty-in-version-122)
 with live and cached GPS positions. Check `motionQuality` in `assistRequest` for badge support.
