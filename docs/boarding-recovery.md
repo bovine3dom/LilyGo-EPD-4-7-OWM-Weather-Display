@@ -116,7 +116,7 @@ and 0.28% to `GW632100`. Both go to Cardiff. The selected train continues beyond
 This distinction matters. GPS can resolve the direction much better than the service on a common section of line.
 With GPS alone, the same trial gave `GW632100` 3.12% at 13:30:37. With all inputs and double GPS position sigmas,
 it gave 32.89%. The wider sigmas raised the whole-journey partial score from 500.68 to 772.07 m.
-Test shared timing errors between trains on the same track separately from receiver accuracy.
+See [the test of shared timing errors between trains on the same track](common-track.md).
 
 | Newport fix age | Pairs | Installed model | Combined |
 |---|---:|---|---|

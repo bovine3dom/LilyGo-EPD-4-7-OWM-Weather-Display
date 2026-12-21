@@ -260,6 +260,7 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `renew`, `slow-renew` | Allow a new service choice near a platform, with a 600 or 3,600 s time scale. |
 | `refresh`, `station-bank` | Update the boarding query after a return to the same stop, or load up to six station candidates. |
 | `bearing`, `reverse-bearing` | Apply course to the service likelihood or reverse that term for a control. |
+| `half-common`, `common-track` | [Share GPS timing evidence](common-track.md) between services on the same directed track. |
 
 Use the [boarding recovery tests](boarding-recovery.md) for the Newport trace and the `--field-platforms` procedure.
 
