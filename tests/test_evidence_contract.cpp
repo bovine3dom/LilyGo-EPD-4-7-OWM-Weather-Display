@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Exercise the live observation laws without a timetable, SD image or GPS log.
 #include "../tools/ridebook/position_factor.hpp"
+#include "../tools/ridebook/common_track.hpp"
 #include "../tools/ridebook/rail_clock.hpp"
 #include "../tools/ridebook/discovery_noise.hpp"
 #include "../tools/ridebook/portal_factor.hpp"
@@ -383,6 +384,46 @@ static void passages(){
     timing.change=1;assert(timing.repeatOdds(600)==0);
     timing.clock.disruption=0;assert(timing.likelihood(3660,30)==0);
 }
+static void commonTrack(){
+    using Track=CommonTrack;
+    using Rows=std::array<Track::Section,4>;
+    Track model{.9f};
+    // Two trains share a section, a third crosses it in reverse.
+    Rows rows{{{-120,0,120,0,logf(.7f),-.1f,-1,-.4f},
+               {-120,0,120,0,logf(.2f),-.1f,-12,-8},
+               {120,0,-120,0,logf(.1f),-.1f,-5,-3},{}}};
+    auto total=[](const Rows& r,bool spatial=false){
+        float mass=0;
+        for(auto& s:r)if(std::isfinite(s.joint))mass+=expf(s.prior+(spatial?s.position:s.joint));
+        return mass;
+    };
+    auto changed=rows;model.pool(changed,4);
+    assert(changed[1].joint>rows[1].joint && changed[1].joint<changed[0].joint);
+    assert(fabsf(changed[2].joint-rows[2].joint)<1e-5f && std::isnan(changed[3].joint));
+    for(bool spatial:{false,true})assert(fabsf(total(changed,spatial)-total(rows,spatial))<1e-6f);
+    // Geometry still distinguishes the same trains. A shared residual
+    // under both timetables leaves the lateral likelihood ratio intact.
+    auto same=rows;same[1].geometry=-11.1f;model.pool(same,2);
+    assert(fabsf(same[0].joint-same[1].joint-11)<1e-5f);
+    auto weak=rows;Track{.005f}.pool(weak,2);
+    assert(weak[1].joint>rows[1].joint && weak[1].joint<changed[1].joint);
+    auto neutral=rows;Track{}.pool(neutral,4);assert(neutral[1].joint==rows[1].joint);
+    // A weak train can recover when the measured tracks separate.
+    auto fork=changed;
+    for(unsigned i=0;i<3;++i)fork[i].prior+=fork[i].joint;
+    fork[0].joint=-10;fork[1].joint=-1;fork[1].y1=350;
+    model.pool(fork,2);
+    assert(fork[1].prior<fork[0].prior && fork[1].prior+fork[1].joint>fork[0].prior+fork[0].joint);
+    // Soft overlaps at a junction preserve total evidence, even when
+    // the reference service changes and the third prior rounds to zero.
+    rows[2].x0=-120;rows[2].x1=120;rows[2].y1=50;rows[2].prior=-120;
+    rows[1].y1=10;rows[1].geometry=-1;
+    auto permuted=rows;std::swap(permuted[0],permuted[2]);
+    float before=total(rows);
+    model.pool(rows,3);model.pool(permuted,3);
+    assert(fabsf(total(rows)-before)<1e-6f);
+    for(unsigned i=0;i<3;++i)assert(fabsf(rows[i].joint-permuted[2-i].joint)<1e-5f);
+}
 static void boarding(){
     BoardingNoise n;
     float previous=n.exposure(0,5,0);
@@ -539,6 +580,6 @@ int main(){
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));
     assert(ranges.weight(1,500)<ranges.weight(20,500) && ranges.weight(20,500)<ranges.weight(20));
-    recovery();weak();timing();product();tuning();receptionLearning();railIntegral();passages();alignment();boarding();
+    recovery();weak();timing();product();tuning();receptionLearning();railIntegral();passages();alignment();boarding();commonTrack();
     puts("Soft evidence: phase recovery, accumulated odds, joint product and tuning passed.");
 }
