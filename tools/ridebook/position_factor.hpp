@@ -203,8 +203,8 @@ struct SharedPace {
 // Between measurements allow a fresh choice, conditional on
 // the PREVIOUS location and speed. A new fix supplies its likelihood once.
 struct BoardingNoise {
-    float memoryS=0,radiusM=150,speedMps=2;
-    bool refresh=false,wide=false;
+    float memoryS=600,radiusM=150,speedMps=2;
+    bool refresh=true,wide=true;
     float exposure(float distance2,float sigma,float speed,field::MotionQuality quality={})const{
         if(!(radiusM>0 && speedMps>0 && distance2>=0 && sigma>=0 && speed>=0))return 0;
         // Mean of Gaussian platform and slow-motion kernels under the

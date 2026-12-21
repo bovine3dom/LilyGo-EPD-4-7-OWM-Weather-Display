@@ -6,7 +6,8 @@ It kept two trains. Small differences in how well their routes fit the positions
 The phone then gave strong evidence for the other direction. Even that evidence left the wrong train in front.
 
 The combined trial recovered the direction. It still gave too much probability to one of two trains on the same track.
-Keep the trial settings for development. Reserve a new complete journey for validation.
+The combined settings now run in the badge code and the host replay. The recorded badge used build `15c6901`.
+Reserve a new complete journey for validation. Check the station read time and the receiver queue on the next badge run.
 
 ## Trace the recorded decision
 
@@ -59,7 +60,8 @@ Both interventions are diagnostic. The trials below keep every recorded input.
 
 ## Test three changes separately
 
-The default settings preserve the installed behaviour. [The host replay](../tests/recorded_replay.h) can enable each change.
+Revision `2d67d74` tested each change separately. The [host replay](../tests/recorded_replay.h) now compares
+the combined settings (`all`) with the earlier behaviour (`prior-boarding`).
 The parameters apply at every station. The later rider choice supplies an audit label only for earlier observations.
 
 - **`renew`** gives the rider a chance to choose another train while near a platform.
@@ -193,6 +195,16 @@ Use [the field replay procedure](field-twin.md#replay-the-installed-model) with 
 For 21 December, use [the three rail windows](rail-trial-1221.md) and `--sync-receipts`.
 Check `choices=2 unresolved=0`. Both train choices occur after the relevant automatic searches.
 
+Use the current code for the two settings:
+
+```sh
+replay --field-replay "$WORK/checked.ride" prior-boarding < "$WORK/refs" > "$WORK/boarding"
+python3 tests/fusion_lab.py report --baseline prior-boarding "$WORK/boarding"
+```
+
+All 2,639 paired forecasts in the two journeys and the earlier station tests reproduced the scores and coverage
+of the original comparison. For the individual changes, use revision `2d67d74`:
+
 ```sh
 arms=renew,slow-renew,refresh,renew+refresh,station-bank,renew+station-bank
 arms=$arms,refresh+station-bank,renew+refresh+station-bank,bearing,reverse-bearing
@@ -214,7 +226,7 @@ Use one `--leg` per interval. The test reads the time limits only. It starts wit
 ```sh
 python3 tests/assist_timing.py extract "$PHONE" --leg "$FROM" "$UNTIL" - --automatic 0 > "$WORK/input"
 replay --field-platforms < "$WORK/input" > "$WORK/platforms.1"
-python3 tests/fusion_lab.py report --pool "$WORK"/platforms.*
+python3 tests/fusion_lab.py report --baseline prior-boarding --pool "$WORK"/platforms.*
 ```
 
 `Platform` gives the trial, start index, leg, first and last input UTC in ms, input count, visits, matches, loaded paths and target count.

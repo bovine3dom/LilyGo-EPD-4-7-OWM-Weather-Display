@@ -387,8 +387,9 @@ static void boarding(){
     BoardingNoise n;
     float previous=n.exposure(0,5,0);
     std::array<float,3> mass{0,1,0};
-    assert(previous>0 && previous<1 && !n.predict(mass,3,previous,60));
-    n.memoryS=600;
+    assert(previous>0 && previous<1 && n.refresh && n.wide && n.memoryS==600);
+    auto frozen=n;frozen.memoryS=0;
+    assert(!frozen.predict(mass,3,previous,60));
     assert(!n.predict(mass,3,previous,0) && !n.predict(mass,3,0,60));
     assert(!n.predict(mass,1,previous,60) && !n.predict(mass,4,previous,60));
     float distant=n.exposure(600*600,5,0),fast=n.exposure(0,5,12);

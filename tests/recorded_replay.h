@@ -6,7 +6,7 @@ namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
            Track=512,Motion=1024,Mirror=2048,GraphCodes=4096,WideGPS=8192,Accel=16384,
-           Renew=32768,SlowRenew=65536,Bearing=131072,ReverseBearing=262144,Refresh=524288,StationBank=1048576};
+           PriorBoarding=32768,Bearing=131072,ReverseBearing=262144};
 struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;float vibration=NAN,horizontal=NAN;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
@@ -172,8 +172,7 @@ struct Replay {
         if(journal)j.passage.audit=&journal->log;
         j.passage.progressPrior(test.prior);
         if(discovery)discovery->apply(j);
-        if(omit&(Renew|SlowRenew|Refresh|StationBank))
-            assist_timing::boardingTrial(j,omit&Renew,omit&SlowRenew,omit&Refresh,omit&StationBank);
+        if(omit&PriorBoarding)assist_timing::priorBoarding(j);
         if(trees)j.routeWeight(model,trees);
         if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
         if(omit&GraphCodes)j.ranges.filter.graphPower=0;
@@ -348,17 +347,14 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             assert(in.eof() && !motion.empty());
             present|=activity?Accel:Motion|Mirror;
         }
-        present|=Queue|Track|Renew|SlowRenew|Refresh|StationBank;
+        present|=Queue|Track|PriorBoarding;
         if(present&Velocity)present|=Bearing|ReverseBearing;
         std::vector<std::string> arms{"all"};
         auto lookup=[](const std::string& token){
             for(auto t:cases)if(token==t.name)return t.omit;
             for(auto t:options)if(token==t.name)return t.omit;
             if(token=="accelerometer")return unsigned(Accel);
-            if(token=="station-bank")return unsigned(StationBank);
-            if(token=="refresh")return unsigned(Refresh);
-            if(token=="renew")return unsigned(Renew);
-            if(token=="slow-renew")return unsigned(SlowRenew);
+            if(token=="prior-boarding")return unsigned(PriorBoarding);
             if(token=="bearing")return unsigned(Bearing);
             if(token=="reverse-bearing")return unsigned(ReverseBearing);
             return 0u;
@@ -390,8 +386,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             if(bits&Queue){trial.disruption={};trial.pace={};}
             Replay replay{bits};replay.discovery=&trial;
             if(bits&(Motion|Accel))replay.motion=&motion;
-            if((bits&Renew && bits&SlowRenew) ||
-               (bits&(Bearing|ReverseBearing) && ((bits&Velocity) || (bits&Bearing && bits&ReverseBearing))))return 2;
+            if((bits&(Bearing|ReverseBearing)) && ((bits&Velocity) || (bits&Bearing && bits&ReverseBearing)))return 2;
             unsigned direction=bits&Bearing?velocity_trial::Course:bits&ReverseBearing?velocity_trial::Opposite:velocity_trial::Field;
             replay.run({trial.name,bits,direction},rows,refs);
         }
