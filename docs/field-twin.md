@@ -185,6 +185,36 @@ The same receiver supplied the input and reference positions. Shared errors can 
 | 90 s | 27 | 56.58 · 40.7/77.8/92.6/100 | 56.63 · 51.9/77.8/92.6/100 |
 | All | 138 | 23.52 · 71.7/87.7/94.2/97.8 | 23.58 · 76.8/87.0/94.2/98.6 |
 
+### Overnight test, 20–21 December 2026: phone recording
+
+Sidecar 1.22 recorded **Requests only** from 21:41 to 06:45 UTC. The file closed with all gzip checksums correct.
+The phone recorded 88 Bluetooth sightings. Of 86 sightings with the screen off, 84 led to a reply acknowledgement.
+Both screen-on sightings succeeded. Android reported zero sightings in device idle mode.
+At 23:28:19 UTC, GATT status 147 preceded a successful cache check three seconds later.
+At 05:49:00 UTC, the phone saw the badge and waited 25 s for a connection. Both failures preceded the request read.
+Use the badge transport records to count attempts, including advertisements the phone missed.
+
+The 46 cache checks used zero GPS starts. The 40 searches used 586 s of GPS request time.
+Each successful request read negotiated motion uncertainty. Decode the [two error fields](phone-assist.md#motion-uncertainty-in-version-122)
+from `assistReply.clock` and `assistHistory.header`. Match `fixNs` to `fix.elapsedNs` before comparing values.
+All 29 fresh position replies carried speed uncertainty. The 28 with a bearing also carried bearing uncertainty.
+The 86 historical frames represented 29 distinct samples. Six added a sample from the recording that a final reply omitted.
+One sample came from before recording. Of 125 GPS samples in the file, 90 stayed on the phone as positions.
+Raw measurements from the same searches can share errors with those positions. Reserve independent targets for scoring.
+
+Join `assistCodesAck` to `assistCodes` by measurement UTC and satellite mask. All 469 nonempty groups had an acknowledgement.
+A pair means two or more GPS L1 satellites in one group. Count a pair as dependent on phase if `sv & ~phase` has fewer than two bits set.
+
+| GPS result | Searches | Searches with a pair | Pairs | Exactly two satellites | Pairs dependent on phase |
+|---|---:|---:|---:|---:|---:|
+| Fresh fix | 29 | 29 | 305 | 47 | 189 |
+| No fix | 11 | 11 | 103 | 42 | 86 |
+
+In six of the eleven searches without a fix, every pair needed phase. Nine searches supplied a current network observation.
+The [host replay](../tests/check_code_locks.py) started with an empty orbit cache and used the five acknowledged forecast transfers.
+The separate raw recorder captured 406 of 408 paired callbacks. The replay resolved 394 at receipt and 12 after a forecast arrived.
+Use the SD journal to check actual receipt, resolution and use in the position distribution.
+
 ## Replay the installed model
 
 Use one intact badge boot. Repeat `--window` for each train interval, in UTC order.
