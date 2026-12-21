@@ -16,9 +16,8 @@ from phone_sensors import SensorLog
 from utc_windows import instant
 
 
-def compare(ref, s, lo, hi):
+def speed_bracket(ref, start, end, lo, hi):
     """Use a GPS bracket for the entire interval, including its fractional ends."""
-    start, end = s['start_ns'], s['end_ns']
     a, b = ref.bracket(start), ref.bracket(end)
     if not a or not b:
         return 'no_bracket'
@@ -41,6 +40,14 @@ def compare(ref, s, lo, hi):
 
     motion = 'moving' if min(speeds) >= 5 else 'stopped' if max(speeds) < 1 else 'slow'
     change = (velocity(b)-velocity(a))*1e9/(end-start)
+    return motion, change
+
+
+def compare(ref, s, lo, hi):
+    info = speed_bracket(ref, s['start_ns'], s['end_ns'], lo, hi)
+    if isinstance(info, str):
+        return info
+    motion, change = info
     row = dict(state=motion, change=change, vibration=s.get('vibration_mps2'),
                horizontal=s.get('horizontal_mps2'), yaw=s['right_deg'], tilt=s['transverse_deg'])
     if motion == 'moving':
