@@ -256,6 +256,35 @@ final class AssistPacket {
         return packets;
     }
 
+    // Reserve one sample for the final position, which advances the trip clock.
+    // Return the other samples for dated delivery on the same connection.
+    // The badge identifies a GPS epoch by UTC and orders it by elapsed time.
+    final class FixWindow<T> {
+        private final java.util.HashSet<Long> dated = new java.util.HashSet<>();
+        private long stamp, elapsed;
+        private float radius;
+        T last;
+        boolean cached;
+
+        T offer(T sample, long utc, long at, float accuracy, boolean eligible, boolean fromCache) {
+            if (dated.contains(utc)) return null;
+            boolean same = last != null && stamp == utc;
+            if (!eligible || (history && last != null && !same && at < elapsed)) {
+                return history && !same && dated.add(utc) ? sample : null;
+            }
+            // Single-position receivers retain the tightest radius. Repeated
+            // callbacks for one epoch can also refine its pending observation.
+            if (last != null && (same || !history) && radius < accuracy) return null;
+            T send = null;
+            if (history && last != null && !same) {
+                dated.add(stamp);
+                send = last;
+            }
+            last = sample;stamp = utc;elapsed = at;radius = accuracy;cached = fromCache;
+            return send;
+        }
+    }
+
     // One entry per search. Pack the elapsed start tick above the number
     // of milliseconds charged. Keep a charge until its end is an hour old.
     static final class Budget {

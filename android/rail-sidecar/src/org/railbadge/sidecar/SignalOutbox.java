@@ -12,7 +12,7 @@ final class SignalOutbox {
         final long at;
         final byte[][] parts;
         int next;
-        boolean retry;
+        boolean retry, burst;
         Group(long at, byte[][] parts) { this.at = at;this.parts = parts; }
         boolean network() { return parts[0][0] == AssistPacket.NETWORK_TIME; }
         boolean history() { return network() || parts[0][0] == AssistPacket.HISTORY_TIME; }
@@ -20,6 +20,9 @@ final class SignalOutbox {
 
     /** One paired device for the lifetime of the Assist service. */
     static final class Pending {
+        // Leave space for a 45-second manual search with one position and
+        // one raw group per second, plus earlier retries and network fixes.
+        static final int CAPACITY = 128;
         private final ArrayDeque<Group> groups = new ArrayDeque<>();
         int dropped;
         int size() { return groups.size(); }
@@ -28,7 +31,7 @@ final class SignalOutbox {
             // and an orbit broadcast each have a separate, live time base.
             if (g.history()) forget(g.at, g.network());
             else if (g.parts[0][0] != 0x23 || g.parts.length < 3) return;
-            if (size() == 32) { groups.removeFirst();++dropped; }
+            if (size() == CAPACITY) { groups.removeFirst();++dropped; }
             g.next = 0;
             g.retry = true;
             groups.addLast(g);
@@ -44,7 +47,8 @@ final class SignalOutbox {
 
     private final AssistPacket request;
     private final Pending pending;
-    private final ArrayDeque<Group> queue = new ArrayDeque<>();
+    private final ArrayDeque<Group> queue = new ArrayDeque<>(), positions = new ArrayDeque<>();
+    private Group current;
     private int queued, retryFrames;
     int writes, skipped, retries;
 
@@ -65,12 +69,15 @@ final class SignalOutbox {
         return true;
     }
     void priorityAt(long at, byte[][] parts) {
-        pending.forget(at, parts[0][0] == AssistPacket.NETWORK_TIME);
-        Group current = queue.peek();
-        if (current != null && current.next > 0) queue.remove();
-        queue.addFirst(new Group(at, parts));
-        if (current != null && current.next > 0) queue.addFirst(current);
-        queued += parts.length;
+        priorityAt(at, parts, false);
+    }
+    void priorityAt(long at, byte[][] parts, boolean burst) {
+        Group g = new Group(at, parts);
+        g.burst = burst;
+        pending.forget(at, g.network());
+        // FIFO within the priority lane, even for one batched GPS callback.
+        // Leave the raw queue allowance intact and finish the in-flight group.
+        positions.addLast(g);
     }
     private void retry(long now) {
         while (retries < 8 && pending.size() > 0) {
@@ -89,8 +96,12 @@ final class SignalOutbox {
         }
     }
     byte[] take(long now, boolean listening) {
-        if (queue.isEmpty() && listening && request.adaptive) retry(now);
-        Group g = queue.peek();
+        if (current == null) current = positions.pollFirst();
+        if (current == null) {
+            if (queue.isEmpty() && listening && request.adaptive) retry(now);
+            current = queue.pollFirst();
+        }
+        Group g = current;
         if (g == null) return null;
         long age = Math.max(0, now - g.at);
         byte[] frame = g.parts[g.next++];
@@ -103,8 +114,15 @@ final class SignalOutbox {
                 frame[7] = (byte)(age >>> 8);
             }
         }
-        --queued;++writes;
+        if (!g.history() || g.retry) --queued;
+        ++writes;
         return frame;
+    }
+    // Read only while acknowledging the second frame of a dated GPS fix.
+    boolean burstFix() { return current.burst; }
+    long fixUtc() {
+        ByteBuffer b = ByteBuffer.wrap(current.parts[0]).order(ByteOrder.LITTLE_ENDIAN);
+        return Integer.toUnsignedLong(b.getInt(5))*1000 + b.getShort(9);
     }
     // Only the final successful GATT write completes a group. Track the
     // original observation across reconnects, including a lost last ACK.
@@ -122,14 +140,16 @@ final class SignalOutbox {
         }
     }
     Codes ack() {
-        Group g = queue.peek();
+        Group g = current;
         if (g == null || g.next != g.parts.length) return null;
-        queue.remove();
+        current = null;
         return g.parts[0][0] == 0x23 ? new Codes(g) : null;
     }
     void disconnect() {
         // A lost acknowledgement can mean that the entire group arrived.
         // The badge recognises the original measurement UTC on a retry.
+        if (current != null) { pending.keep(current);current = null; }
+        while (!positions.isEmpty()) pending.keep(positions.remove());
         while (!queue.isEmpty()) pending.keep(queue.remove());
     }
 }

@@ -28,6 +28,42 @@ public final class AssistProbe {
         }
         out.flush();
     }
+    // One line per recorded callback. A blank line ends a search. Delay
+    // all writes until that boundary to test a backlog of position pairs.
+    private static void bursts(AssistPacket request) throws java.io.IOException {
+        java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
+        java.io.BufferedOutputStream out = new java.io.BufferedOutputStream(System.out);
+        SignalOutbox.Pending pending = new SignalOutbox.Pending();
+        SignalOutbox queue = new SignalOutbox(request, pending);
+        AssistPacket.FixWindow<String[]> fixes = request.new FixWindow<>();
+        for (String line; (line=in.readLine()) != null;) {
+            if (!line.isEmpty()) {
+                String[] a = line.split(" ");
+                String[] prev = fixes.offer(a, Long.parseLong(a[0]), Long.parseLong(a[1]),
+                        Float.parseFloat(a[2]), true, false);
+                if (prev != null) {
+                    byte[][] pair = request.historical(Long.parseLong(prev[0]), 45, -4, Float.parseFloat(prev[2]),
+                            Float.parseFloat(prev[3]), Float.parseFloat(prev[4]));
+                    pair[0] = request.withMotion(pair[0], Float.parseFloat(prev[5]), Float.parseFloat(prev[6]));
+                    queue.priorityAt(Long.parseLong(prev[1])/1000000, pair, true);
+                }
+                continue;
+            }
+            String[] last = fixes.last;
+            long now = Long.parseLong(last[1])/1000000 + 300;
+            for (byte[] p; (p = queue.take(now, false)) != null;) {
+                out.write(p.length);out.write(p);queue.ack();
+            }
+            byte[] header = request.outcome(Long.parseLong(last[0])+300, "UTC", true, AssistPacket.ACQUIRED, 12);
+            header = request.withMotion(header, Float.parseFloat(last[5]), Float.parseFloat(last[6]));
+            byte[] fix = request.location(45, -4, Float.parseFloat(last[2]), Float.parseFloat(last[3]),
+                    Float.parseFloat(last[4]), 300);
+            out.write(header.length);out.write(header);out.write(fix.length);out.write(fix);
+            fixes = request.new FixWindow<>();
+        }
+        assert fixes.last == null && pending.size() == 0;
+        out.flush();
+    }
     public static void main(String[] args) throws java.io.IOException {
         byte[] sync = {1, 1, 0, 22, 52, 18, (byte)205, (byte)171};
         AssistPacket check = AssistPacket.parse(sync);
@@ -222,6 +258,12 @@ public final class AssistProbe {
                 System.out.write(retry.length);System.out.write(retry);
             }
             System.out.flush();
+            return;
+        }
+        if (args.length > 0 && args[0].equals("bursts")) {
+            raw[2] = (byte)(128 | 25);
+            byte[] caps = Arrays.copyOf(raw, 9);caps[8] = 1;
+            bursts(AssistPacket.negotiated(raw, caps));
             return;
         }
         if (args.length > 0 && args[0].equals("quality")) {

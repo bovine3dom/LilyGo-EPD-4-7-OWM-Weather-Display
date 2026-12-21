@@ -77,21 +77,65 @@ public final class OutboxProbe {
         c.disconnect();
         assert pending.size() == 0;
     }
+    private static void fixes() {
+        AssistPacket.FixWindow<Integer> window = first.new FixWindow<>();
+        assert window.offer(1, UTC, AT, 35, true, true) == null && window.cached;
+        assert window.offer(2, UTC+2, AT+2, 300, true, false) == 1 && !window.cached;
+        assert window.offer(3, UTC+1, AT+1, 41, true, false) == 3; // late
+        assert window.offer(4, UTC+1, AT+1, 41, true, false) == null;
+        assert window.offer(5, UTC+2, AT+2, 275, true, false) == null && window.last == 5;
+        assert window.offer(6, UTC+3, AT+3, 5, false, false) == 6 && window.last == 5;
+        assert window.offer(7, UTC+4, AT+4, 800, true, false) == 5 && window.last == 7;
+        AssistPacket legacy = AssistPacket.parse(new byte[]{1,2,15,(byte)217,1,2,3,4});
+        window = legacy.new FixWindow<>();
+        assert window.offer(1, UTC, AT, 30, true, false) == null;
+        assert window.offer(2, UTC+1, AT+1, 90, true, false) == null && window.last == 1;
+        assert window.offer(3, UTC+2, AT+2, 18, true, false) == null && window.last == 3;
+
+        SignalOutbox.Pending pending = new SignalOutbox.Pending();
+        SignalOutbox a = new SignalOutbox(first, pending);
+        assert a.add(AT, epoch(0));
+        assert a.take(AT, true)[0] == 0x23;
+        for (int i=0; i<45; ++i)
+            a.priorityAt(AT+i, first.historical(UTC+i, 45, -4, 300, 30, 90), true);
+        for (int i=1; i<=10; ++i) assert a.add(AT+i, epoch(i));
+        // Finish the in-flight group before sending the queued positions.
+        a.ack();
+        assert a.take(AT+50, false)[0] == 0x24;a.ack();
+        assert a.take(AT+60, false)[0] == 0x24;assert a.ack() != null;
+        assert a.take(AT+75, false)[0] == 0x2a;a.ack();
+        assert a.take(AT+80, false)[0] == 0x2b && a.burstFix() && a.fixUtc() == UTC;
+        a.disconnect(); // lost final ACK
+        assert pending.size() == 55 && pending.dropped == 0;
+        for (int i=0; i<45;) {
+            SignalOutbox b = new SignalOutbox(next, pending);
+            while (i<45 && b.take(NOW, true) != null) {
+                b.ack();
+                assert b.take(NOW+1, false)[0] == 0x2b;
+                assert b.burstFix() && b.fixUtc() == UTC+i;
+                b.ack();++i;
+            }
+            assert b.retries > 0;b.disconnect();
+        }
+        assert pending.size() == 10;
+    }
     public static void main(String[] args) {
+        fixes();
         for (int i = 0; i <= 3; ++i) { disconnect(i, false);disconnect(i, true); }
         SignalOutbox.Pending pending = new SignalOutbox.Pending();
         SignalOutbox a = new SignalOutbox(first, pending);
-        for (int i = 0; i < 40; ++i) assert a.add(AT+i, epoch(i)) == (i < 11);
-        assert a.skipped == 29;
+        int limit = SignalOutbox.Pending.CAPACITY;
+        for (int i = 0; i < limit+8; ++i) assert a.add(AT+i, epoch(i)) == (i < 11);
+        assert a.skipped == limit-3;
         a.disconnect();
-        assert pending.size() == 32 && pending.dropped == 8;
+        assert pending.size() == limit && pending.dropped == 8;
         SignalOutbox b = new SignalOutbox(next, pending);
         while (b.take(NOW, true) != null) b.ack();
-        assert b.retries == 8 && b.writes == 24 && pending.size() == 24;
+        assert b.retries == 8 && b.writes == 24 && pending.size() == limit-8;
         assert b.take(NOW, false) == null;
         b.disconnect();
         SignalOutbox c = new SignalOutbox(next, pending);
-        assert c.take(NOW+Integer.MAX_VALUE, true) == null && pending.dropped == 32;
+        assert c.take(NOW+Integer.MAX_VALUE, true) == null && pending.dropped == limit;
         pending.keepFix(AT, fix());pending.keepFix(AT, fix());
         assert pending.size() == 1;
         c.priorityAt(AT, fix());

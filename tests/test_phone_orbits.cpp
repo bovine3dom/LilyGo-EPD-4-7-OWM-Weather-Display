@@ -370,6 +370,33 @@ int main(int argc,char** argv){
     test();nearby();
     if(argc==2 && !strcmp(argv[1],"locks")){recordedLocks();return 0;}
     if(argc==1)return 0;
+    if(!strcmp(argv[1],"bursts")){
+        Request live=q;live.history=live.report=true;
+        SignalQueue queue;SignalFrame frame{};Historical old;Reply reply;PhoneHistory seen;
+        for(int n;(n=getchar())!=EOF;){
+            uint8_t bytes[20];
+            assert(n>0 && n<=20 && fread(bytes,1,n,stdin)==unsigned(n));
+            bool dated=bytes[0]>=0x2a;
+            if(dated){
+                assert(SignalFrame::valid(live,bytes,n) && queue.push(bytes,n,90000) && queue.pop(frame));
+                if(!old.take(frame))continue;
+            }else{
+                assert(reply.take(live,bytes,n,90000));
+                if(!reply.complete)continue;
+                assert(reply.reason==Acquired);
+            }
+            const Reply& obs=dated?old.fix:reply;
+            assert(obs.position() && obs.lat==450000000 && obs.lon==-40000000);
+            assert(seen.insert(obs) && !seen.insert(obs));
+            badge::FlightRow row;row.kind=1;row.flags=64;row.motionQuality(obs.uncertainty);
+            auto error=row.motionQuality();
+            printf("%lld %u %u %u %u %u %u %.9g\n",(long long)obs.stamp(),unsigned(dated),
+                   obs.age,unsigned(obs.speed),unsigned(obs.bearing),unsigned(error.speed),unsigned(error.bearing),obs.radius);
+            reply={};
+        }
+        assert(!old.expected && !reply.utcMs);
+        return 0;
+    }
     if(!strcmp(argv[1],"quality")){
         Request live=q;live.history=live.report=true;
         uint8_t bytes[20]{},header[9]{};

@@ -33,11 +33,11 @@ public final class Assist extends Service {
     private BluetoothGattCharacteristic data;
     private LocationManager gps;
     private LocationListener listener;
-    private Location best;
+    private AssistPacket.FixWindow<Location> positions;
     private AssistPacket.Budget budget;
     private int boot, reason, detail, bestRadius;
     private String deliveryStatus;
-    private boolean stale, cachedBest, acquired, replied;
+    private boolean stale, acquired, replied;
     private long searchStart, searchEnd;
     private PowerManager.WakeLock wake;
     private AssistPacket request;
@@ -55,7 +55,6 @@ public final class Assist extends Service {
     private boolean shareNetwork, networkWrite;
     private SearchSensors networkLookup;
     private long lastNetwork = -1;
-    private final java.util.HashSet<Long> cachedTimes = new java.util.HashSet<>();
     private boolean cacheWrite;
     private long connectedAt, listeningAt, gpsMs;
     // Elapsed clock only. The badge request ID arrives after encryption.
@@ -75,7 +74,7 @@ public final class Assist extends Service {
             main.postDelayed(endGPS, remaining);
             return;
         }
-        respond(best);
+        respond();
     }
     private final Runnable mtuTimeout = this::beginReply;
 
@@ -265,10 +264,11 @@ public final class Assist extends Service {
                 finish("Check pairing on the badge");return;
             }
             request = parsed;
+            positions = request.new FixWindow<>();
             if (!pairing) {
                 readNs = SystemClock.elapsedRealtimeNanos();
                 searchStart = searchEnd = 0;
-                cachedBest = acquired = replied = false;
+                acquired = replied = false;
                 reason = detail = 0;
                 if (request.forecast) forecast = OrbitJob.transfer(request.id);
                 Recorder.link(event("assistRequest").v("manual", request.manual)
@@ -298,11 +298,16 @@ public final class Assist extends Service {
             if (link != g || c != data || stopping) return;
             if (result != BluetoothGatt.GATT_SUCCESS) { gattResult = result;finish("Badge rejected reply");return; }
             if (signalWrite) {
+                if (cacheWrite) {
+                    boolean burst = signals.outbox.burstFix();
+                    if (burst) ++fixes;else ++cachedSent;
+                    Recorder.link(event("assistHistoryAck").v("utcMs", signals.outbox.fixUtc()).v("burst", burst));
+                    cacheWrite = false;
+                }
                 SignalOutbox.Codes codes = signals == null ? null : signals.outbox.ack();
                 if (codes != null && Recorder.live != null)
                     Recorder.link(event("assistCodesAck").v("source", codes.source)
                             .v("utcMs", codes.utc).v("sv", codes.sv).v("retry", codes.retry));
-                if (cacheWrite) { ++cachedSent;cacheWrite = false; }
                 if (networkWrite) { ++networkSent;networkWrite = false; }
                 signalWrite = false;pump();return;
             }
@@ -318,8 +323,8 @@ public final class Assist extends Service {
             }
             replied = true;
             ++replies;
-            if (best != null) ++fixes;
-            String message = best == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(best.getAccuracy()) + " m";
+            if (positions.last != null) ++fixes;
+            String message = positions.last == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(positions.last.getAccuracy()) + " m";
             if (forecast != null) message += " · " + forecast.count + " orbits";
             finish(message);
         }
@@ -331,7 +336,7 @@ public final class Assist extends Service {
         if (link == null || request == null || stopping) return;
         if (request.check) { checkLocations(); return; }
         if (request.kind == AssistPacket.POSITION) { locate(); if (!ending && listener != null) pump(); }
-        else respond(null);
+        else respond();
     }
     private boolean book(long[] starts) {
         SharedPreferences.Editor e = prefs(this).edit().putInt("boot", boot);
@@ -376,10 +381,14 @@ public final class Assist extends Service {
             default: return "Check GPS access and precise location";
         }
     }
-    private boolean usable(Location fix, long now) {
-        return fix != null && !fix.isMock() && fix.hasAccuracy()
-                && request.supported(fix.getAccuracy(), now - fix.getElapsedRealtimeMillis())
+    private boolean valid(Location fix, long now) {
+        return fix != null && !fix.isMock() && fix.hasAccuracy() && fix.getAccuracy() > 0
+                && Float.isFinite(fix.getAccuracy()) && fix.getElapsedRealtimeMillis() <= now
+                && Math.abs(fix.getLatitude()) <= 90 && Math.abs(fix.getLongitude()) <= 180
                 && fix.getTime() >= 1577836800000L && fix.getTime() < 2147483647000L;
+    }
+    private boolean usable(Location fix, long now) {
+        return valid(fix, now) && request.supported(fix.getAccuracy(), now - fix.getElapsedRealtimeMillis());
     }
     private byte[] withMotion(byte[] header, Location fix) {
         return request.withMotion(header,
@@ -392,17 +401,22 @@ public final class Assist extends Service {
         if (pair != null) pair[0] = withMotion(pair[0], fix);
         return pair;
     }
-    private void historical(Location fix, long now) {
-        if (!request.history || fix == null || fix.isMock() || !fix.hasAccuracy()
-                || fix.getElapsedRealtimeMillis() > now || cachedTimes.contains(fix.getTime())) return;
+    private void offer(Location fix, long now, boolean eligible, boolean cached) {
+        if (!valid(fix, now)) return;
+        boolean previousCached = positions.cached;
+        Location dated = positions.offer(fix, fix.getTime(), fix.getElapsedRealtimeNanos(),
+                fix.getAccuracy(), eligible, cached);
+        if (positions.last == fix) pending.forgetFix(fix.getElapsedRealtimeMillis());
+        if (dated != null) queueDated(dated, now, dated == fix ? !cached : !previousCached);
+    }
+    private void queueDated(Location fix, long now, boolean burst) {
         byte[][] pair = asHistory(fix);
         if (pair == null) return;
-        cachedTimes.add(fix.getTime());
         Recorder.link(event("assistHistory").v("utcMs", fix.getTime()).v("fixNs", fix.getElapsedRealtimeNanos())
-                .v("ageMs", now - fix.getElapsedRealtimeMillis()).v("header", Base64.encodeToString(pair[0], Base64.NO_WRAP))
+                .v("burst", burst).v("ageMs", now - fix.getElapsedRealtimeMillis())
+                .v("header", Base64.encodeToString(pair[0], Base64.NO_WRAP))
                 .v("position", Base64.encodeToString(pair[1], Base64.NO_WRAP)));
-        signals.outbox.priorityAt(fix.getElapsedRealtimeMillis(), pair);
-        pump();
+        signals.outbox.priorityAt(fix.getElapsedRealtimeMillis(), pair, burst);
     }
     private void networkPosition(Location f, boolean cached) {
         if (!shareNetwork || ending || stopping || link == null || signals == null || f.isMock()
@@ -420,14 +434,15 @@ public final class Assist extends Service {
     // Separate from locate(): a check has no GPS reservation, GPS listener,
     // motion burst, forecast download or extension. All fixes are dated.
     private final Runnable finishCheck = () -> {
-        if (request != null && request.check) respond(null);
+        if (request != null && request.check) respond();
     };
     private void checkLocations() {
         signals = new AssistSignals(gps, request, this::pump, pending);
         shareNetwork = prefs(this).getBoolean(SHARE_NETWORK, false);
         try {
             Location f = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-            historical(f, SystemClock.elapsedRealtime());
+            offer(f, SystemClock.elapsedRealtime(), false, true);
+            pump();
         } catch (RuntimeException ignored) { /* Network and clock still work. */ }
         if (link == null) return;
         if (shareNetwork) {
@@ -448,7 +463,7 @@ public final class Assist extends Service {
                 return;
             }
         }
-        respond(null);
+        respond();
     }
     private void locate() {
         reason = AssistPacket.FAULT;
@@ -468,50 +483,43 @@ public final class Assist extends Service {
             Location cached = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             long now = SystemClock.elapsedRealtime();
             boolean fresh = usable(cached, now) && now - cached.getElapsedRealtimeMillis() <= 5000;
-            boolean immediate = fresh && cached.getAccuracy() <= request.target;
-            if (!immediate) {
-                historical(cached, now);
-                if (link == null) return;
+            offer(cached, now, fresh, true);
+            if (fresh && cached.getAccuracy() <= request.target) {
+                reason = AssistPacket.CACHED;
+                respond();return;
             }
-            if (fresh) {
-                best = cached;cachedBest = true;
-                if (immediate) {
-                    reason = AssistPacket.CACHED;
-                    pending.forgetFix(cached.getElapsedRealtimeMillis());
-                    respond(best);return;
-                }
-            }
-            if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond(best);return; }
-            if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond(best);return; }
-            if (!reserveGPS()) { respond(best);return; }
+            if (charge < 15) { reason = AssistPacket.LOW_BATTERY;respond();return; }
+            if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) { reason = AssistPacket.GPS_OFF;respond();return; }
+            if (!reserveGPS()) { respond();return; }
             window = budget.duration;extendedSearch = false;
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, window + 7000L);
             wake.acquire(window + 9000L);
             listener = new LocationListener() {
                 @Override public void onLocationChanged(Location fix) {
+                    onLocationChanged(Collections.singletonList(fix));
+                }
+                @Override public void onLocationChanged(java.util.List<Location> batch) {
                     if (listener != this || link == null || stopping) return;
-                    Recorder.assistFix(fix);
+                    // Finish the delivered batch before an early stop. Only
+                    // callbacks to this Assist listener enter the outbox.
                     long tick = SystemClock.elapsedRealtime();
-                    if (fix.getElapsedRealtimeMillis() < listeningAt) {
-                        historical(fix, tick);
-                        if (link == null) return;
-                    }
-                    if (tick - listeningAt >= window) { respond(best);return; }
-                    if (!usable(fix, tick) || fix.getElapsedRealtimeMillis() < listeningAt - 5000) {
-                        long age = tick - fix.getElapsedRealtimeMillis();
-                        if (age > 5000) stale = true;
-                        else if (age >= 0 && !fix.isMock() && fix.hasAccuracy() && !request.extended) {
+                    boolean done = tick - listeningAt >= window;
+                    for (Location fix : batch) {
+                        Recorder.assistFix(fix);
+                        long at = fix.getElapsedRealtimeMillis();
+                        boolean eligible = usable(fix, tick) && at >= listeningAt - 5000;
+                        offer(fix, tick, eligible, at < listeningAt);
+                        if (eligible) {
+                            acquired |= at >= listeningAt;
+                            done |= fix.getAccuracy() <= request.target || !request.extended;
+                        } else if (tick - at > 5000) stale = true;
+                        else if (at <= tick && !fix.isMock() && fix.hasAccuracy() && !request.extended) {
                             int radius = Math.min(65535, (int)Math.ceil(fix.getAccuracy()));
                             if (bestRadius == 0 || radius < bestRadius) bestRadius = radius;
                         }
-                        return;
                     }
-                    if (fix.getElapsedRealtimeMillis() >= listeningAt) acquired = true;
-                    if (!usable(best, tick) || fix.getAccuracy() <= best.getAccuracy()) {
-                        best = fix;cachedBest = false;
-                    }
-                    if (best.getAccuracy() <= request.target || !request.extended) respond(best);
+                    if (done) respond();else pump();
                 }
             };
             searchStart = SystemClock.elapsedRealtimeNanos();
@@ -534,7 +542,7 @@ public final class Assist extends Service {
             detail = (budget.duration + 999) / 1000;
             update("Looking for a fix · up to " + detail + " s");
             main.postDelayed(endGPS, request.adaptive ? Math.min(window, AssistPacket.SLOT) : window);
-        } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(best); }
+        } catch (RuntimeException e) { reason = AssistPacket.FAULT;respond(); }
     }
     private void releaseGPS() {
         main.removeCallbacks(endGPS);
@@ -558,10 +566,9 @@ public final class Assist extends Service {
     private Events.Row event(String type) {
         return Events.at(type).v("id", Integer.toUnsignedLong(request.id)).v("kind", request.kind);
     }
-    private void respond(Location fix) {
+    private void respond() {
         if (ending || link == null) return;
         releaseGPS();
-        best = fix;
         ending = true;
         pump();
     }
@@ -569,11 +576,18 @@ public final class Assist extends Service {
         if (signalWrite || link == null || stopping) return;
         long now = SystemClock.elapsedRealtime();
         SignalOutbox out = signals == null ? null : signals.outbox;
+        // If a slow link ages the last sample out of the short reply,
+        // deliver it with the original UTC and the full history age.
+        if (ending && positions.last != null && !usable(positions.last, now)) {
+            if (request.history) queueDated(positions.last, now, !positions.cached);
+            positions.last = null;stale = true;
+            if (acquired) { acquired = false;reason = AssistPacket.STALE; }
+        }
         byte[] p = out == null ? null : out.take(now, false);
         // Keep measured observations ahead of the optional forecast. A slow
         // default-MTU connection must leave time for the final position.
         if (p == null && forecast != null) {
-            if (ending && best != null && SystemClock.elapsedRealtime() - best.getElapsedRealtimeMillis()
+            if (ending && positions.last != null && now - positions.last.getElapsedRealtimeMillis()
                     > request.duration + 4200L) forecast = null;
             else p = forecast.next(mtu);
         }
@@ -596,25 +610,24 @@ public final class Assist extends Service {
             write(p);return;
         }
         // Sample the clock after the last raw write has completed.
-        if (ending) sendReply(best);
+        if (ending) sendReply(now);
     }
-    private void sendReply(Location fix) {
-        long now = SystemClock.elapsedRealtime();
-        best = request.kind == AssistPacket.POSITION && usable(fix, now) ? fix : null;
+    private void sendReply(long now) {
+        Location fix = positions.last;
         long utc = System.currentTimeMillis();
-        if (best != null) {
-            long age = now - best.getElapsedRealtimeMillis();
-            second = request.location(best.getLatitude(), best.getLongitude(), best.getAccuracy(),
-                    best.hasSpeed() ? best.getSpeed() : Float.NaN, best.hasBearing() ? best.getBearing() : Float.NaN, age);
-            if (second != null) utc = best.getTime() + age;
-            else best = null;
+        if (fix != null) {
+            long age = now - fix.getElapsedRealtimeMillis();
+            second = request.location(fix.getLatitude(), fix.getLongitude(), fix.getAccuracy(),
+                    fix.hasSpeed() ? fix.getSpeed() : Float.NaN, fix.hasBearing() ? fix.getBearing() : Float.NaN, age);
+            if (second != null) utc = fix.getTime() + age;
+            else { positions.last = fix = null;stale = true; }
         }
         String zone = TimeZone.getDefault().getID();
         byte[] clock;
         if (request.kind == AssistPacket.POSITION && second == null) {
             if (reason == AssistPacket.NO_FIX) {
                 if (bestRadius > 0) { reason = AssistPacket.WIDE;detail = bestRadius; }
-                else if (stale || fix != null) reason = AssistPacket.STALE;
+                else if (stale) reason = AssistPacket.STALE;
             }
             deliveryStatus = missed();
             clock = request.miss(utc, zone, reason, detail);
@@ -622,18 +635,18 @@ public final class Assist extends Service {
             deliveryStatus = request.check ? "Checked locations" : "Clock sent";
             clock = request.check ? request.checked(utc, zone, shareNetwork) :
                     request.outcome(utc, zone, second != null, acquired ? AssistPacket.ACQUIRED : reason, detail);
-            if (second != null) clock = withMotion(clock, best);
+            if (second != null) clock = withMotion(clock, fix);
         }
         if (!pairing) {
             Events.Row sent = event("assistReply").v("utcMs", utc)
                     .v("clock", Base64.encodeToString(clock, Base64.NO_WRAP))
-                    .v("reason", best == null ? reason : 0).v("detail", best == null ? detail : 0);
+                    .v("reason", fix == null ? reason : 0).v("detail", fix == null ? detail : 0);
             if (request.kind == AssistPacket.POSITION)
                 sent.v("acquisition", acquired ? AssistPacket.ACQUIRED : reason);
             if (searchStart != 0) sent.v("startNs", searchStart).v("endNs", searchEnd)
                     .v("reservedMs", window).v("extendedSearch", extendedSearch);
-            if (best != null) sent.v("fixNs", best.getElapsedRealtimeNanos()).v("cached", cachedBest)
-                    .v("accuracyM", best.getAccuracy()).v("position", Base64.encodeToString(second, Base64.NO_WRAP));
+            if (fix != null) sent.v("fixNs", fix.getElapsedRealtimeNanos()).v("cached", positions.cached)
+                    .v("accuracyM", fix.getAccuracy()).v("position", Base64.encodeToString(second, Base64.NO_WRAP));
             if (signals != null) sent.v("writes", signals.outbox.writes).v("skipped", signals.outbox.skipped)
                     .v("retries", signals.outbox.retries)
                     .v("navSV", Integer.bitCount(signals.heard));
@@ -661,7 +674,8 @@ public final class Assist extends Service {
         releaseGPS();stopScan();
         if (signals != null) {
             signals.outbox.disconnect();
-            if (!replied && best != null) pending.keepFix(best.getElapsedRealtimeMillis(), asHistory(best));
+            if (!replied && positions.last != null)
+                pending.keepFix(positions.last.getElapsedRealtimeMillis(), asHistory(positions.last));
         }
         if (callbackNs != 0) {
             Events.Row trace = Events.at("assistTransport").v("callbackNs", callbackNs)
@@ -680,8 +694,7 @@ public final class Assist extends Service {
         signals = null; forecast = null; mtu = 23;
         ending = signalWrite = cacheWrite = networkWrite = waitingMtu = false;
         lastNetwork = -1;
-        cachedTimes.clear();
-        BluetoothGatt old = link;link = null;request = null;firstRead = null;best = null;second = null;data = null;
+        BluetoothGatt old = link;link = null;request = null;firstRead = null;positions = null;second = null;data = null;
         if (old != null) {
             try { old.disconnect(); } catch (RuntimeException ignored) {}
             try { old.close(); } catch (RuntimeException ignored) {}

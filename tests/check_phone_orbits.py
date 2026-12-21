@@ -8,6 +8,7 @@ errors only. The reference sees the same navigation messages as the badge.
 import argparse
 import math
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,48 @@ def encoder(directory):
     return ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
 
 
+def check_bursts(path, bridge, reader):
+    """Use Assist callbacks only. Continuous recording has an independent GPS listener."""
+    windows = {}
+    with path.open('rb') as src:
+        for r in checkpoints(src):
+            if not r:
+                continue
+            if r['type'] == 'start' and not r.get('requestsOnly'):
+                return
+            if r['type'] == 'fix' and 'id' in r and not r['mock'] and r.get('accuracyM', 0) > 0:
+                windows.setdefault(r['id'], []).append(r)
+    if not windows:
+        return
+    inputs, expected = [], []
+    for batch in windows.values():
+        unique = {}
+        for r in batch:
+            inputs.append(' '.join(str(r.get(k, 'NaN')) for k in ('utcMs', 'elapsedNs', 'accuracyM', 'speedMps',
+                          'bearingDeg', 'speedSigmaMps', 'bearingSigmaDeg')) + '\n')
+            unique.setdefault(r['utcMs'], r)
+        inputs.append('\n')
+        last = max(unique.values(), key=lambda r: r['elapsedNs'])
+        now = last['elapsedNs']//1000000+300
+        expected.extend((r, now-r['elapsedNs']//1000000, r is not last) for r in unique.values())
+    wire = subprocess.run([*bridge[:-1], 'bursts'], input=''.join(inputs).encode(), check=True,
+                          stdout=subprocess.PIPE).stdout
+    lines = subprocess.run([reader, 'bursts'], input=wire, check=True, stdout=subprocess.PIPE).stdout.splitlines()
+    assert len(lines) == len(expected)
+
+    def code(v):
+        return 0 if v is None else min(255, 1+math.ceil(16*math.sqrt(struct.unpack('f', struct.pack('f', v))[0])))
+
+    for line, (r, age, dated) in zip(lines, expected):
+        utc, history, received_age, speed, bearing, sv, sb, radius = line.split()
+        assert (int(utc), int(history), int(received_age)) == (r['utcMs'], dated, age)
+        assert int(sv) == code(r.get('speedSigmaMps')) and int(sb) == code(r.get('bearingSigmaDeg'))
+        assert abs(float(radius)/r['accuracyM']-1) < .008
+        assert abs(int(speed)/100-r['speedMps']) < .0051 if 'speedMps' in r else int(speed) == 65535
+        assert abs((int(bearing)*2-r['bearingDeg']+180)%360-180) <= 1.001 if 'bearingDeg' in r else int(bearing) == 255
+    print(f'{len(lines)} distinct positions: {len(windows)} final, {len(lines)-len(windows)} dated, {len(wire)} framed bytes')
+
+
 def compare(paths, directory):
     reader = directory / 'probe'
     subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
@@ -41,6 +84,7 @@ def compare(paths, directory):
         subprocess.run([reader, kind], input=dated.stdout, check=True)
     reference = Broadcasts()
     for path in paths:
+        check_bursts(path, bridge, reader)
         inputs, expected, broadcasts = [], {}, []
         for file in paths[:paths.index(path)+1]:
             with file.open('rb') as src:
