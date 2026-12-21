@@ -816,13 +816,14 @@ static bool windows(unsigned index,const Leg& leg,const Data& d,int warmup,int o
     }
     return true;
 }
-enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps, Reference, Regimes, Clocks, Activity };
+enum class Campaign { Standard, Wide, Power, Disruption, Pace, Plan, Field, Bank, FieldReplay, Gaps, Reference, Regimes, Clocks, Activity, Platforms };
 static constexpr DiscoveryTrial production(const char* name,bool tracks=BranchNoise::clockTrial().conditionalTracks){
     auto test=shared[3];test.name=name;test.tracks=tracks;
     test.disruption=BranchNoise::clockTrial().disruption;
     test.episodes=ridebook::searchCycle;test.searchOnly=true;
     return test;
 }
+#include "platform_trial.h"
 static auto regimes(){
     auto trial=[](const char* name,bool service,float onset){
         auto t=production(name);t.serviceDiagnostics=false;
@@ -873,6 +874,11 @@ static int run(Campaign campaign=Campaign::Standard){
     std::vector<Leg> legs(count);
     for(auto& l:legs)assert((std::cin>>l.begin>>l.until>>l.source>>l.run>>l.day>>std::quoted(l.label)) && l.begin<l.until);
     Data d;d.read(activity);unsigned total=0;
+    if(campaign==Campaign::Platforms){
+        if(experiment!='A' || orderTest || first || !d.turns.empty())return 2;
+        for(unsigned i=0;i<legs.size();++i)total=platforms(i,legs[i],d,total);
+        return total?0:1;
+    }
     if(activity && (experiment!='A' || orderTest || d.motion.empty() || !d.turns.empty() || first<0 || first>=600))
         return 2;
     bool schedule=campaign==Campaign::Plan || campaign==Campaign::Field;

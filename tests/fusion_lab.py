@@ -24,7 +24,8 @@ MASKS = ('all', 'no-badge', 'no-phone', 'no-network', 'no-ranges', 'no-rate', 'n
 FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-turns', 'no-graph-ranges', 'wide-gps',
                       'timed-cycle', 'local-cycle', 'cycle', 'search-cycle', 'split-cycle', 'quality', 'search', 'split',
                       'in-search', 'one-burst', 'continuous-imu',
-                      'burst-control', 'arrival-order', 'probe-only', 'accelerometer')
+                      'burst-control', 'arrival-order', 'probe-only', 'accelerometer',
+                      'renew', 'slow-renew', 'refresh', 'station-bank', 'bearing', 'reverse-bearing')
 
 
 class ReceiptClock:

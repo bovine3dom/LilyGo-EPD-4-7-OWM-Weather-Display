@@ -3026,6 +3026,7 @@ int main(int argc,char** argv){
     if(argc==7 && !strcmp(argv[5],"--graph-motion") && (rail_limits::variant==0 || rail_limits::variant==2))
         return range_replay::graph(argv[6],true);
     if(rail_limits::variant)return 2;
+    if(argc==6 && !strcmp(argv[5],"--field-platforms"))return assist_timing::run(Campaign::Platforms);
     if(argc==6 && !strcmp(argv[5],"--field-activity"))return assist_timing::run(Campaign::Activity);
     if(argc==6 && !strcmp(argv[5],"--field-clocks"))return assist_timing::run(Campaign::Clocks);
     if(argc>=6 && !strcmp(argv[5],"--field-regimes")){

@@ -125,6 +125,18 @@ class Recorded(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Neutral control'):
             paired(data + ['Recorded neutral 2 3000 1000 0 45 .6'])
 
+    def test_platform_trials(self):
+        names = ('all', 'renew', 'slow-renew', 'refresh', 'renew+refresh', 'bearing',
+                 'renew+reverse-bearing', 'station-bank', 'renew+refresh+station-bank')
+        rows = [f'Recorded {arm} 3 15000 7000 1 43 .5' for arm in names]
+        samples = [f'Received {arm} 3 8050 8000' for arm in names]
+        groups, missing = paired(rows + samples)
+        self.assertFalse(missing)
+        for arm in names:
+            self.assertEqual(groups[arm, 'partial', '<10s'], [((43., .5), (43., .5))])
+        with self.assertRaisesRegex(ValueError, 'phone samples'):
+            paired(rows + samples[:-1])
+
     def test_discovery_uses_the_same_inputs(self):
         rows = ['Recorded all 2 3000 1000 0 42 .6', 'Recorded combined 2 3000 1000 1 32 .4']
         states = ['State all 810 3000 0 0', 'State combined 810 3000 0 0']
