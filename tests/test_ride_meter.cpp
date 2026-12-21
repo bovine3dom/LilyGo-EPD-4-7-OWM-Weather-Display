@@ -10,7 +10,12 @@ int main(){
     StationGate g;Anchor a[]={{111,100,0,0},{222,900,800,0}};
     assert(g.locate(a,2,110,15,0,9)==111);
     assert(g.locate(a,2,350,240,40,9)==111);
-    assert(!g.locate(a,2,110,20,0,70));assert(!g.locate(a,2,100,550,0,9));
+    // Test the footprint including receiver uncertainty. A broad fix can
+    // still support the platform near its centre.
+    assert(g.locate(a,2,110,20,0,70)==111);
+    assert(g.locate(a,2,110,320,0,9)==111);
+    assert(!g.locate(a,2,110,320,0,120));
+    assert(!g.locate(a,2,110,20,0,300));assert(!g.locate(a,2,100,550,0,9));
     Anchor b[]={{111,100,0,0},{222,180,80,0}};assert(!g.locate(b,2,145,30,0,4));
 
     RideMeter m;for(int t=0;t<5;++t)m.fix(t*1000,60,0);
