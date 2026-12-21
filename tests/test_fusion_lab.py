@@ -128,7 +128,7 @@ class Recorded(unittest.TestCase):
     def test_platform_trials(self):
         names = ('all', 'renew', 'slow-renew', 'refresh', 'renew+refresh', 'bearing',
                  'renew+reverse-bearing', 'station-bank', 'renew+refresh+station-bank',
-                 'renew+refresh+station-bank+common-track', 'half-common')
+                 'renew+refresh+station-bank+common-track', 'half-common', 'common-track+clock-counts')
         rows = [f'Recorded {arm} 3 15000 7000 1 43 .5' for arm in names]
         samples = [f'Received {arm} 3 8050 8000' for arm in names]
         groups, missing = paired(rows + samples)

@@ -253,6 +253,7 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `no-ranges`, `no-rate` | Remove phone codes and rates together, or remove only the rate likelihood. |
 | `no-graph-ranges` | Remove code and rate updates on the local railway. Keep the service and walking updates. |
 | `no-counts`, `no-shadows`, `no-rf` | Remove reception counts, directional terrain evidence, or both. |
+| `clock-counts` | Keep badge satellite counts in each motion estimate. Set their direct weight between timetable branches to zero. |
 | `no-queue` | Turn off shared running time and persistent disruption. Keep the other timetable and traffic terms. |
 | `graph-only` | Score the undated railway and walking distribution. Keep the same rider event boundaries. |
 | `turns`, `reverse-turns` | Add recorded turns, or change the sign of each turn as a control. |

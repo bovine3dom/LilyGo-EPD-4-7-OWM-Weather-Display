@@ -84,10 +84,70 @@ The 28 Newport forecasts share one gap. The score rose from 794.89 to 832.11 m. 
 In the automatic starts the gain came from Nice–Shanklin. Its partial score fell from 1855.64 to 1710.44 m.
 The IC 641 score rose from 3756.74 to 3779.38 m. The single IC21 667 start gave 6042.51 and 6053.85 m.
 
+## Trace the extra service confidence
+
+A count of visible satellites can support an open section or a covered section. It can change progress within a train's clock.
+The integral over that clock can also change the odds between trains. A position error at the entrance to a covered section
+can have a large effect on these odds.
+
+Use `clock-counts` to set `BranchNoise::radioPower` to zero in the [host replay](../tests/recorded_replay.h).
+This removes the **direct** badge count likelihood ratio between timetable branches.
+Keep the count evidence on the motion cells of each train. Keep the phone surveys, terrain, range and rate updates.
+Later observations can still distinguish the changed motion distributions.
+Use `no-counts` to remove both badge and phone count likelihoods throughout the filter.
+
+The table gives probabilities at the 13:30:37 measurement. Each row starts with the combined boarding trial.
+The two services share the Cardiff direction. Their sum gives support for those two trains in the loaded set.
+
+| Additional change | Selected `GW632100` | Other `GW850400` | Sum |
+|---|---:|---:|---:|
+| Control | 0.28% | 99.40% | 99.68% |
+| `clock-counts` | 1.36% | 97.84% | 99.20% |
+| `common-track` | 5.11% | 94.62% | 99.73% |
+| `common-track+clock-counts` | **27.41%** | **71.87%** | **99.28%** |
+| `common-track+no-counts` | 28.93% | 70.38% | 99.30% |
+| `common-track+no-shadows` | 5.11% | 94.62% | 99.73% |
+| `common-track+no-network` | 5.12% | 94.61% | 99.73% |
+| `common-track+no-rate` | 5.30% | 94.42% | 99.72% |
+| `common-track+no-ranges` | 9.29% | 90.10% | 99.38% |
+
+With shared GPS timing, most of the count effect on service identity came from the direct badge ratio.
+At 13:29:50 the selected and other trains had 5.60% and 36.59%. Removing that ratio gave 7.10% and 6.79%.
+The count evidence had already separated the trains before the faster GPS measurement.
+The effects interact. Use the source removal tests to locate the effect. Keep the original data for the estimate.
+
+### Check the position cost on 21 December
+
+The same 930 complete and 186 partial pairs had zero missing forecasts. The two `clock-counts` tests gave the control
+score and coverage on complete pairs in every age group to the precision above. Removing both count sources gave
+514.12 · 48.9/70.9/77.5/84.3 on complete pairs. Its complete results by age were:
+
+| Fix age | Count | Common track + no counts |
+|---|---:|---|
+| Under 10 s | 42 | 30.25 · 50.0/71.4/76.2/85.7 |
+| 10–59 s | 165 | 103.35 · 50.9/73.3/78.2/87.9 |
+| 60–299 s | 552 | 505.79 · 48.4/69.0/75.0/81.0 |
+| 300–599 s | 171 | 1056.20 · 48.5/74.3/85.4/91.2 |
+
+| Partial fix age | Count | Clock counts | Common track + clock counts | Common track + no counts |
+|---|---:|---|---|---|
+| Under 10 s | 27 | 49.41 · 55.6/70.4/74.1/77.8 | 49.41 · 55.6/70.4/74.1/77.8 | 49.39 · 55.6/70.4/74.1/77.8 |
+| 10–59 s | 24 | 53.51 · 50.0/87.5/87.5/87.5 | 53.57 · 50.0/87.5/87.5/87.5 | 53.55 · 50.0/87.5/87.5/87.5 |
+| 60–299 s | 79 | 271.94 · 50.6/79.7/82.3/86.1 | 305.71 · 55.7/79.7/82.3/86.1 | 305.97 · 55.7/79.7/82.3/86.1 |
+| 300–599 s | 55 | 1177.52 · 25.5/60.0/63.6/63.6 | 1255.37 · 25.5/60.0/63.6/63.6 | 1258.57 · 25.5/60.0/63.6/63.6 |
+| 600 s or more | 1 | 2809.54 · 0/0/0/0 | 2809.31 · 0/0/0/0 | 2805.81 · 0/0/0/0 |
+| All | 186 | 492.87 · 43.5/73.1/75.8/78.0 | 530.24 · 45.7/73.1/75.8/78.0 | 531.28 · 45.7/73.1/75.8/78.0 |
+
+With both changes the Newport score rose to 1057.84 · 67.9/100/100/100 on its 28 pairs.
+The other 158 partial pairs improved from 448.54 to 436.75 m with coverage of 41.8/68.4/71.5/74.1%.
+A service label that fits better can still move a forecast away from the reference.
+The next test should compare the predicted positions and cover of each train at the survey time.
+
 ## Repeat the comparison
 
 Use [the same card generation and input files](boarding-recovery.md#repeat-the-tests). Check the `StationMass` rows for runs `843667` and `844502`.
 For the GPS-only test on 21 December, add `,$base+common-track+no-network+no-rf+no-ranges` to `arms`.
+For the count test, add `,$base+clock-counts,$base+common-track+clock-counts,$base+common-track+no-counts`.
 
 ```sh
 base=renew+refresh+station-bank

@@ -7,7 +7,7 @@ using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
            Track=512,Motion=1024,Mirror=2048,GraphCodes=4096,WideGPS=8192,Accel=16384,
            Renew=32768,SlowRenew=65536,Bearing=131072,ReverseBearing=262144,Refresh=524288,StationBank=1048576,
-           Common=2097152,HalfCommon=4194304};
+           Common=2097152,HalfCommon=4194304,ClockCounts=8388608};
 struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;float vibration=NAN,horizontal=NAN;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
@@ -176,6 +176,13 @@ struct Replay {
         if(omit&(Renew|SlowRenew|Refresh|StationBank|Common|HalfCommon))
             assist_timing::boardingTrial(j,omit&Renew,omit&SlowRenew,omit&Refresh,omit&StationBank,
                                           omit&Common?.9f:omit&HalfCommon?.5f:0);
+        if(omit&ClockCounts){
+            auto noise=j.passage.branchNoise();
+            // Keep the full reception update on every motion law.
+            // Isolate the separate likelihood ratio between services.
+            noise.radioPower=0;
+            j.passage.branchNoise(noise);
+        }
         if(trees)j.routeWeight(model,trees);
         if(omit&Rate)j.ranges.filter.panel.noise.ratePower=0;
         if(omit&GraphCodes)j.ranges.filter.graphPower=0;
@@ -351,6 +358,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             present|=activity?Accel:Motion|Mirror;
         }
         present|=Queue|Track|Renew|SlowRenew|Refresh|StationBank|Common|HalfCommon;
+        if(present&Count)present|=ClockCounts;
         if(present&Velocity)present|=Bearing|ReverseBearing;
         std::vector<std::string> arms{"all"};
         auto lookup=[](const std::string& token){
@@ -358,6 +366,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             for(auto t:options)if(token==t.name)return t.omit;
             if(token=="accelerometer")return unsigned(Accel);
             if(token=="common-track")return unsigned(Common);
+            if(token=="clock-counts")return unsigned(ClockCounts);
             if(token=="half-common")return unsigned(HalfCommon);
             if(token=="station-bank")return unsigned(StationBank);
             if(token=="refresh")return unsigned(Refresh);
@@ -394,7 +403,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             if(bits&Queue){trial.disruption={};trial.pace={};}
             Replay replay{bits};replay.discovery=&trial;
             if(bits&(Motion|Accel))replay.motion=&motion;
-            if((bits&Renew && bits&SlowRenew) || (bits&Common && bits&HalfCommon) ||
+            if((bits&Renew && bits&SlowRenew) || (bits&Common && bits&HalfCommon) || (bits&Count && bits&ClockCounts) ||
                (bits&(Bearing|ReverseBearing) && ((bits&Velocity) || (bits&Bearing && bits&ReverseBearing))))return 2;
             unsigned direction=bits&Bearing?velocity_trial::Course:bits&ReverseBearing?velocity_trial::Opposite:velocity_trial::Field;
             replay.run({trial.name,bits,direction},rows,refs);
