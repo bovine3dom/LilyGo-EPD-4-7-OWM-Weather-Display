@@ -36,7 +36,7 @@ public final class MainActivity extends Activity {
     private AssociationInfo pendingBadge;
     private boolean wasActive, starting;
     private String recordMode = Recorder.START;
-    private boolean network, motion, continuousMotion;
+    private boolean network, motion, continuousMotion, monitor;
     private String selected;
     private static volatile boolean exporting;
     private final Runnable refresh = new Runnable() {
@@ -114,6 +114,7 @@ public final class MainActivity extends Activity {
             network = saved.getBoolean(Recorder.NETWORK);
             motion = saved.getBoolean(Recorder.MOTION);
             continuousMotion = saved.getBoolean(Recorder.CONTINUOUS_MOTION);
+            monitor = saved.getBoolean(Recorder.MONITOR);
         }
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -151,7 +152,7 @@ public final class MainActivity extends Activity {
         primary = action("Start recording", v -> {
             if (Recorder.live != null) { send(Recorder.STOP);return; }
             recordMode = Recorder.START;
-            network = motion = continuousMotion = false;
+            network = motion = continuousMotion = monitor = false;
             recordingOptions();
         });
         tint(primary, MINT, BG);
@@ -248,22 +249,26 @@ public final class MainActivity extends Activity {
         add(content, text("Phone motion", 16, MINT, true), 16);
         RadioGroup timing = new RadioGroup(this);
         RadioButton off = new RadioButton(this), searches = new RadioButton(this), whole = new RadioButton(this);
+        RadioButton batched = new RadioButton(this);
         off.setText("Off");
+        batched.setText("Train motion · batched");
         searches.setText("During Assist searches");
         whole.setText("Whole recording · 25 Hz");
         timing.addView(off);
+        timing.addView(batched);
         if (linked) timing.addView(searches);
         timing.addView(whole);
         off.setChecked(true);
         add(content, timing, 2);
-        add(content, text("Continuous motion keeps the processor awake and uses more battery. "
-                + "Motion data stays in this log.", 14, SOFT, false), 0);
+        add(content, text("Train motion checks for rolling and quiet periods. It lets the phone sleep. "
+                + "Whole recording keeps the processor awake. Motion stays on this phone.", 14, SOFT, false), 0);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         new AlertDialog.Builder(this).setTitle(linked ? "Record with Assist" : "Start recording").setView(scroll)
                 .setPositiveButton("Record", (d, i) -> {
                     recordMode = bursts.isChecked() ? Recorder.BURSTS : Recorder.START;
                     network = locations.isChecked();
+                    monitor = batched.isChecked();
                     continuousMotion = whole.isChecked();
                     motion = continuousMotion || searches.isChecked();
                     requestStart();
@@ -289,6 +294,7 @@ public final class MainActivity extends Activity {
         out.putBoolean(Recorder.NETWORK, network);
         out.putBoolean(Recorder.MOTION, motion);
         out.putBoolean(Recorder.CONTINUOUS_MOTION, continuousMotion);
+        out.putBoolean(Recorder.MONITOR, monitor);
     }
 
     private boolean allowed(String permission) {
@@ -401,7 +407,7 @@ public final class MainActivity extends Activity {
         Intent command = new Intent(this, Recorder.class).setAction(action);
         if (Recorder.START.equals(action) || Recorder.BURSTS.equals(action))
             command.putExtra(Recorder.NETWORK, network).putExtra(Recorder.MOTION, motion)
-                    .putExtra(Recorder.CONTINUOUS_MOTION, continuousMotion);
+                    .putExtra(Recorder.CONTINUOUS_MOTION, continuousMotion).putExtra(Recorder.MONITOR, monitor);
         try {
             if (Recorder.isStart(action)) startForegroundService(command);
             else startService(command);
@@ -506,7 +512,7 @@ public final class MainActivity extends Activity {
             return;
         }
         String extra = (s.network ? "  ·  " + s.networkFixes + " network positions" : "")
-                + (s.continuousMotion ? "  ·  " + s.coverage.status(now)
+                + (s.monitor ? "\n" + s.monitorStatus(now) : s.continuousMotion ? "  ·  " + s.coverage.status(now)
                         : s.motion ? "  ·  " + s.motionSamples + " motion samples" : "");
         if (s.bursts) {
             subtitle.setText("Requests only  ·  " + (s.sampling ? "Recording GPS" : "Waiting for badge"));

@@ -4,7 +4,7 @@
 import argparse
 from bisect import bisect_left
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from math import dist, hypot, isfinite, log, sqrt
 from pathlib import Path
@@ -213,20 +213,76 @@ def evaluate(fixes, motion, windows, length=7, threshold=.2, contacts=()):
     return dict(counts=dict(counts), blocks=len(motion), trials=result)
 
 
-def inspect(path, windows, period=0, length=7, threshold=.2):
+def screen_off(edges, motion, searches):
+    """Use complete lock periods. Any intervening plug event breaks a pair."""
+    for a, b in zip(edges, edges[1:]):
+        if a['edge'] != 'android.intent.action.SCREEN_OFF' or b['edge'] != 'android.intent.action.SCREEN_ON':
+            continue
+        start, end = a['bootNs'], b['bootNs']
+        if end <= start or a['interactive'] or not b['interactive']:
+            continue
+        span = end-start
+        def overlap(lo, hi):
+            return max(0, min(hi, end)-max(lo, start))
+        covered = sum(overlap(m.start, m.start+STEP) for m in motion)
+        gps = sum(overlap(lo, hi) for lo, hi in searches)
+        period = dict(seconds=round(span/S, 3), awake_s=(b['uptimeMs']-a['uptimeMs'])/1000,
+                      covered_s=round(covered/S, 3), assist_gps_s=round(gps/S, 3), mAh=None, mA=None)
+        if all(r.get('charging') is False and (r.get('chargeUah') or 0) > 0 for r in (a, b)):
+            used = a['chargeUah']-b['chargeUah']
+            if used >= 0:
+                period.update(mAh=used/1000, mA=round(3600*S*used/(1000*span), 2))
+        yield period
+
+
+def monitor_report(info, rows, end, motion):
+    """Verify live changes, including initialization and the reset after a sensor gap."""
+    observed = [('depart' if r['change'] == 1 else 'stop', r['readyNs']) for r in rows if 'change' in r]
+    expected = list(alerts(motion, 'adjusted', info['blocks'], info['threshold']))
+    delays = [(m.ready-m.start-STEP)/S for m in motion]
+    samples = sum(r['samples'] for r in rows)
+    result = dict(sensor=info, closed=bool(end), blocks=len(rows), covered_s=len(rows)*STEP/S,
+                  samples_per_s=round(samples*S/(len(rows)*STEP), 2) if rows else None,
+                  median_lag_s=round(median(delays), 3) if rows else None,
+                  max_lag_s=round(max(delays), 3) if rows else None,
+                  score_errors=sum(abs(signals(m)['adjusted']-r['score']) > 1e-8 for m, r in zip(motion, rows)),
+                  changes_match=observed == expected, rolling=sum(k == 'depart' for k, _ in observed),
+                  quiet=sum(k == 'stop' for k, _ in observed))
+    if end:
+        duration = end['untilNs']-info['sinceNs']
+        result.update(summary=end, counts_match=end['blocks'] == len(rows) and
+                      end['samples'] == samples+end['partialSamples'], uncovered_s=round((duration-len(rows)*STEP)/S, 3))
+    return result
+
+
+def inspect(path, windows=(), period=0, length=7, threshold=None, batch=0):
     link, fixes, beats, requests = AssistLog(), {}, [], {}
+    edges, summaries, searches = [], [], []
+    start, sensor, end = {}, {}, {}
 
     def samples():
         with path.open('rb') as f:
             for r in replay_rows(f):
                 kind = r['type']
-                if kind == 'start' and r.get('requestsOnly'):
-                    raise ValueError('Use a continuous GPS recording')
+                if kind == 'start':
+                    start.update(r)
+                    if windows and r.get('requestsOnly'):
+                        raise ValueError('Use a continuous GPS recording for reference windows')
                 if kind == 'start' or kind.startswith('assist'):
                     link.observe(r)
                     if kind == 'assistRequest':
                         requests[r['id']] = r['bootNs']
-                elif kind == 'motion' and r['sensor'] == 'accel':
+                    elif kind == 'assistReply' and 'startNs' in r:
+                        searches.append((r['startNs'], r['endNs']))
+                elif kind == 'power':
+                    edges.append(r)
+                elif kind == 'rollingStart':
+                    sensor.update(r)
+                elif kind == 'rolling':
+                    summaries.append(r)
+                elif kind == 'rollingEnd':
+                    end.update(r)
+                elif windows and kind == 'motion' and r['sensor'] == 'accel':
                     vector = tuple(r.get(k) for k in ('x', 'y', 'z'))
                     if all(x is not None and isfinite(x) for x in vector):
                         yield r['elapsedNs'], r['bootNs'], vector
@@ -235,11 +291,27 @@ def inspect(path, windows, period=0, length=7, threshold=.2):
                 elif kind == 'beat':
                     beats.append(r)
     motion = list(blocks(samples(), period))
+    result = dict(requests_only=link.requests_only, train_motion=start.get('trainMotion', False),
+                  raw_motion=start.get('motionTrial', False), requests=len(requests), gps_replies=len(searches))
+    if sensor:
+        if period or batch:
+            raise ValueError('Use raw acceleration for sample or delivery simulation')
+        motion = [Block(r['startNs'], r['readyNs'], r['vibration'], r['bounce'], r['swing']) for r in summaries]
+        result['monitor'] = monitor_report(sensor, summaries, end, motion)
+    elif batch and motion:
+        # Group callback receipts on a fixed grid. Never move a callback earlier.
+        t = motion[0].start
+        motion = [replace(b, ready=t+((b.ready-t+batch-1)//batch)*batch) for b in motion]
+    result['screen_off'] = list(screen_off(edges, motion, searches))
+    if not windows:
+        return result
+    if threshold is None:
+        threshold = sensor.get('threshold', .2)
     for f in fixes.values():
         if link.shared(f):
             f['shared'] = True
     contacts = sorted(t for key, t in requests.items() if key in link.replies)
-    result = evaluate(fixes.values(), motion, windows, length, threshold, contacts)
+    result.update(evaluate(fixes.values(), motion, windows, length, threshold, contacts))
     result['screen_off_phone'] = discharge(beats)
     return result
 
@@ -247,15 +319,19 @@ def inspect(path, windows, period=0, length=7, threshold=.2):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('phone', type=Path)
-    p.add_argument('--window', type=instant, nargs=2, action='append', required=True, metavar=('FROM', 'UNTIL'))
-    p.add_argument('--period-ms', type=int, choices=(0, 40, 80), default=0, help='keep the first sample in each time bin')
+    p.add_argument('--window', type=instant, nargs=2, action='append', default=[], metavar=('FROM', 'UNTIL'),
+                   help='also score alerts against continuous GPS in this train interval')
+    p.add_argument('--period-ms', type=int, choices=(0, 20, 40, 80), default=0, help='keep the first sample in each time bin')
+    p.add_argument('--batch-s', type=int, default=0, help='simulate fixed delivery intervals for raw samples')
     p.add_argument('--blocks', type=int, default=7, help='number of trailing three-second blocks')
-    p.add_argument('--threshold', type=float, default=.2, help='alert level, between zero and one')
+    p.add_argument('--threshold', type=float, help='alert level (default: recorded setting, .2 for raw)')
     args = p.parse_args()
     windows = args.window
     if any(a >= b for a, b in windows) or any(b > c for (_, b), (c, _) in zip(windows, windows[1:])):
         p.error('Use ordered, disjoint train windows')
-    if args.blocks < 1 or not 0 < args.threshold < 1:
+    if args.blocks < 1 or (args.threshold is not None and not 0 < args.threshold < 1):
         p.error('Use a positive block count and a threshold between zero and one')
-    print(json.dumps(inspect(args.phone, windows, args.period_ms*1_000_000, args.blocks, args.threshold),
+    if args.batch_s < 0 or (not windows and (args.period_ms or args.batch_s)):
+        p.error('Use reference windows and a positive interval for simulation')
+    print(json.dumps(inspect(args.phone, windows, args.period_ms*1_000_000, args.blocks, args.threshold, args.batch_s*S),
                      indent=2, allow_nan=False))
