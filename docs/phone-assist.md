@@ -12,6 +12,14 @@ apply to other service types. Assist uses [location and connected device](https:
 
 See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
 
+## Batched acceleration in version 1.24
+
+Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist).
+Select **Requests only** and **Phone motion → Train motion · batched**.
+This runs the phone accelerometer between GPS searches. It keeps the Assist search budget and radio packets the same.
+The [phone monitor](imu-events.md#train-motion-in-sidecar-124) shows quiet and rolling periods.
+Use **Continuous GPS** with the same motion setting for a reference recording.
+
 ## GPS search sequences in version 1.23
 
 The phone holds one GPS position for the final reply. Each newer measurement moves the preceding one to the dated queue.

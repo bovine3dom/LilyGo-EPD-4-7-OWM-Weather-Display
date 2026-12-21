@@ -3,12 +3,73 @@
 
 **Development replay, 21 December 2026.** The phone accelerometer detected changes in rolling motion.
 It gave useful evidence of a departure. It also responded to the slow approach to a stop.
-Use this signal to change the odds of slow travel, a hold and a restart. Keep GPS for speed, position and direction.
+The phone now shows these changes. The badge uses GPS for speed, position and direction.
 
 This test used [the continuous recording and three train intervals](rail-trial-1221.md#compare-sensors).
 The detector used acceleration alone. GPS supplied the reference events after detection.
 The trial used this journey to select the measurements and settings. Reserve a new complete journey for validation.
 The phone kept the motion data in the recording. The badge ran its existing estimator.
+
+## Train motion in Sidecar 1.24
+
+Tap **Record with Assist → Requests only → Train motion · batched → Record**.
+[The monitor](../android/rail-sidecar/src/org/railbadge/sidecar/TrainMotion.java) starts one non-wake-up accelerometer.
+It requests a 20 ms period and up to 12 s of [batching](https://developer.android.com/reference/android/hardware/SensorManager).
+It uses the phone's existing recording service. It lets the processor sleep. GPS searches keep their usual budget.
+The badge receives its usual packets. The detector runs on the phone and keeps the summaries in the recording.
+
+[The detector](../android/rail-sidecar/src/org/railbadge/sidecar/RollingDetector.java) uses the adjusted signal below.
+It needs seven complete blocks (21 s). A mean above +0.3 gives **Rolling**. A mean below −0.3 gives **Quiet**.
+Intermediate values give **Motion unclear**. A gap over 100 ms starts a new series.
+The first clear result sets the state. Each later change between clear states updates the notification.
+A long quiet approach can start before the train stops. A moving phone can also give a rolling signal.
+
+Each `rolling` row keeps the sensor start time (`startNs`), time available (`readyNs`), sample count,
+largest sample interval, minimum Android accuracy status, the three measurements, score and available mean.
+The direction is +1 for rolling, −1 for quiet and 0 during initialization or uncertainty. `change` gives a transition.
+Use `startNs + 3000000000` for the end of the measurement. Use `readyNs` to test response time.
+The summaries preserve the detector inputs after aggregation. The original vectors, individual sample times
+and motion inside a bin are lost. Use **Whole recording · 25 Hz** to keep raw vectors for other analyses.
+
+### Check the phone with the screen off
+
+1. Unplug the phone. Start Assist. Keep the badge out of range for a first idle test.
+2. Select **Record with Assist → Requests only**. Leave phone motion **Off**. Tap **Record**.
+3. Lock the screen for at least 30 minutes. Unlock it, tap **Stop & save** and export the recording.
+4. Repeat with **Train motion · batched**. Keep the phone position, other apps and radio conditions the same.
+   Repeat both runs in the opposite order. Use longer intervals if the charge counter changes by few steps.
+5. Check each file:
+
+```sh
+python3 tools/ridebook/imu_events.py "$PHONE"
+```
+
+Compare the `screen_off` intervals. Each starts at a screen-off callback and ends at the next screen-on callback.
+A plug or unplug event splits the pair. Compare `mAh`, `mA` for the whole phone, `awake_s` from Android uptime,
+and `covered_s` from complete motion blocks. A missing charge reading or a charging indication gives null.
+`assist_gps_s` counts overlapping search time from recorded replies. Check request counts and interrupted exchanges too.
+Use the difference between matched runs to estimate the extra cost.
+
+Check `monitor.sensor` for registration, FIFO capacity, reserved space and rated current.
+A FIFO with 600 available slots can hold 12 s at 50 Hz. Other apps can change the rate and available space.
+Android can [lose buffered measurements during suspend](https://source.android.com/docs/core/interaction/sensors/suspend-mode).
+The phone can also deliver samples early or in a large group after wake-up.
+Check the actual sample rate, callback lags, gaps, uncovered seconds and final flush.
+A missing sensor leaves the GPS recorder available. A zero FIFO gives **No sensor buffer**.
+Use `counts_match`, `changes_match` and `score_errors` to check the file.
+
+For independent validation, use **Continuous GPS** with **Train motion · batched** for a new journey.
+Add the UTC `--window` pairs below. The replay starts each leg with an empty history.
+The monitor check uses the whole recording, including transfers.
+
+### Android 16 checks
+
+A headless emulator ran the recorder with continuous GPS and the screen off for 46.445 s.
+A second test simulated active Assist with zero requests. The control recorded only the start, power events and stop.
+With train motion active, the app received 3,972 samples. It saved 26 blocks and counted 72 samples in the final partial block.
+The blocks covered all 69.918 screen-off seconds. The score and change checks agreed. The monitor released the sensor
+after a successful flush. Both requests-only files had zero GPS starts and zero raw motion rows.
+The emulator reported zero FIFO capacity. Its processor stayed awake. Use the phone to measure suspend behaviour and charge.
 
 ## Check the changes of state
 
@@ -72,7 +133,8 @@ Each block has twelve bins of 250 ms. Average the magnitudes and the three-axis 
 Use m/s². Limit each log ratio to the range −1 to +1. The raw control uses `log(V / 0.037)`. The second control uses `log(B / 0.032)`.
 For the adjusted signal, use `log(B / (0.15 × (0.1 + H)))`. After limiting, multiply by `1 / (1 + (H / 0.6)²)`.
 These scores express relative evidence. They need calibration before use as likelihoods.
-For the alert test, average the last seven scores. Change to rolling above +0.2 or to quiet below −0.2.
+For the initial replay, average the last seven scores. Change to rolling above +0.2 or to quiet below −0.2.
+The phone uses the stronger ±0.3 thresholds in the comparison below.
 The first state after a break only initializes the detector.
 
 For the block check use the [full GPS brackets](../tools/ridebook/imu_check.py) with gaps up to two seconds.
@@ -89,7 +151,7 @@ AUC measures how often a moving block ranks above a stopped block. A value of 0.
 ### Change the alert settings and the sample rate
 
 The requested period was 40 ms. The 1,790,906 accelerometer observations averaged about 76 per second.
-For a lower-rate check keep the first observation per 40 or 80 ms bin in each block. This simulates thinning the recording.
+For a lower-rate check keep the first observation per 20, 40 or 80 ms bin in each block. This simulates thinning the recording.
 Hardware filtering, sensor response and wake times need a separate phone test.
 
 | Period | History | Threshold | AUC | Stops / departures matched | Extra alerts / uncertain |
@@ -98,8 +160,32 @@ Hardware filtering, sensor response and wake times need a separate phone test.
 | Recorded | 21 s | 0.2 | 0.932 | 16 / 22 | 21 / 3 |
 | Recorded | 30 s | 0.2 | 0.932 | 18 / 21 | 15 / 2 |
 | Recorded | 21 s | 0.3 | 0.932 | 17 / 23 | 11 / 3 |
+| 20 ms | 21 s | 0.3 | 0.929 | 16 / 20 | 14 / 2 |
 | 40 ms | 21 s | 0.2 | 0.891 | 12 / 19 | 19 / 1 |
 | 80 ms | 21 s | 0.2 | 0.783 | 8 / 10 | 5 / 5 |
+
+### Replay the phone implementation
+
+The [Java probe](../android/rail-sidecar/test/RollingProbe.java) processed all 1,790,906 recorded samples.
+It also processed the 990,022 samples after thinning to one per occupied 20 ms bin.
+Both runs reproduced all 7,847 Python blocks, scores and change events. Thinning gave about 42 samples/s.
+The sensor rate on the phone can differ.
+
+For a delivery check, round each callback time up to the next 12 s boundary from the first measurement.
+This simulates a fixed batch schedule. Actual Android delivery depends on the phone and its sleep state.
+Use the same GPS transitions, seven blocks and threshold 0.3 throughout.
+
+| Input | Delivery | Matched stops / 24 | Matched departures / 25 | Extra / uncertain | Median matched lag, stop / departure (s) |
+|---|---|---:|---:|---:|---:|
+| Recorded | Original | 17 | 23 | 11 / 3 | 3.1 / 35.1 |
+| Recorded | 12 s grid | 17 | 16 | 19 / 2 | 9.3 / 38.2 |
+| 20 ms bins | Original | 16 | 20 | 14 / 2 | 4.4 / 28.7 |
+| 20 ms bins | 12 s grid | 18 | 15 | 18 / 1 | 9.8 / 31.2 |
+
+A delay moves some early warnings into the matching window. It also moves some restarts past the 45 s limit.
+At both holds between calls the thinned, batched detector gave an early quiet signal and a late rolling signal.
+The rolling times were 11:28:11 and 12:22:35. At Newport the simulated rolling signal arrived about 45 s after departure.
+The monitor tests a change in motion. Use an available GPS observation for immediate position and speed.
 
 ## Check delivery and power separately
 
@@ -140,6 +226,7 @@ Set `PHONE` and the `windows` array as in [the journey report](rail-trial-1221.m
 ```sh
 python3 tools/ridebook/imu_events.py "$PHONE" "${windows[@]}" > "$WORK/events.json"
 python3 tools/ridebook/imu_events.py "$PHONE" "${windows[@]}" --period-ms 40 > "$WORK/thinned.json"
+python3 tools/ridebook/imu_events.py "$PHONE" "${windows[@]}" --period-ms 20 --threshold .3 --batch-s 12 > "$WORK/batched.json"
 python3 tools/ridebook/imu_events.py "$PHONE" "${windows[@]}" --blocks 10 > "$WORK/longer.json"
 python3 tools/ridebook/imu_events.py "$PHONE" "${windows[@]}" --threshold .3 > "$WORK/stronger.json"
 ```

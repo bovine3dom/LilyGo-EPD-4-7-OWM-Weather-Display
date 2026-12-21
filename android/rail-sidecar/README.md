@@ -72,7 +72,7 @@ Start Assist. Tap **Record with Assist**. Select a mode and any extra data. Tap 
 
 - **Requests only** saves satellite measurements during the GPS searches that Assist starts.
   This mode uses the same search budget, early stop and cache as Assist. It permits receiver duty cycling.
-  The phone releases the listeners between searches. The file name ends in `-requests.jsonl.gz`.
+  The phone releases the GPS listeners between searches. The file name ends in `-requests.jsonl.gz`.
 - **Continuous GPS** requests full tracking once a second. Use this mode for a reference trace along the railway.
   Allow for higher battery use. The recorder can keep the receiver and its position cache ready for Assist.
   You can also start a continuous recording before you start Assist.
@@ -81,6 +81,11 @@ Each recording starts with both extra sources off.
 
 - **Network location** saves Android's last network position at each position request. This can include a position from before the recording.
   During a GPS search, Android also gets one request for a current network position. Android can use mobile data.
+- **Phone motion → Train motion · batched** checks for quiet and rolling periods through the recording.
+  Use **Requests only** for low power. The phone can sleep. The screen gives the age of the last result.
+  After one minute it also gives the fraction of time with complete measurements.
+  The notification gives the time of the last clear change. Quiet periods can include slow travel.
+  See [the screen-off check](../../docs/imu-events.md#check-the-phone-with-the-screen-off).
 - **Phone motion → During Assist searches** samples the gyroscope, gravity sensor and accelerometer during a GPS search.
 - **Phone motion → Whole recording · 25 Hz** keeps these sensors active between searches and in tunnels.
   The app requests 25 samples per second from each sensor. This option keeps the CPU awake and increases battery use.
@@ -288,7 +293,9 @@ Use an independent observation to measure position accuracy.
 
 The app requests location and notification access. The short GPS test also uses the CPU wake permission. For a paired badge, Android uses Internet access, network state and a persistent job to refresh the forecast. Each download uses the same public GitHub URLs for all locations. Each recording stays in private app storage. **Export** saves a copy at the location you select. Use the menu beside **Export** to delete the original. Android removes private files when you uninstall the app.
 
-Each file contains concatenated gzip members with UTF-8 JSON Lines. The app normally closes and syncs a member every ten seconds and at each mark. It reserves 64 MiB of free space. Each event includes `type`, `bootNs` (elapsed time at receipt) and `wallMs` (phone wall time). Keep the nanosecond integers at full precision.
+Each file contains concatenated gzip members with UTF-8 JSON Lines. Continuous GPS closes and syncs a member every ten seconds and at each mark.
+**Requests only** saves at marks and the end of each exchange.
+In this mode, **Train motion** also saves on the first summary or gap after each minute. It reserves 64 MiB of free space. Each event includes `type`, `bootNs` (elapsed time at receipt) and `wallMs` (phone wall time). Keep the nanosecond integers at full precision.
 
 | Event | Contents |
 | --- | --- |
@@ -298,6 +305,9 @@ Each file contains concatenated gzip members with UTF-8 JSON Lines. The app norm
 | `fix` | GPS provider time, elapsed time, coordinates, accuracy and available motion fields |
 | `networkLocation` | Request ID, cache or current lookup, result, provider, position and uncertainty when available |
 | `motionStart`, `motion`, `motionEnd` | Request ID (−1 for the whole recording), registered sensors, raw axes, accuracy and sample time |
+| `rollingStart`, `rollingEnd` | Sensor, buffer size, settings, accepted and partial samples, gaps and flush status |
+| `rolling`, `rollingGap` | Three-second motion summaries, changes of state and timing of breaks |
+| `power` | Screen and power events, charge counter and processor uptime for both test and control |
 | `assistSeen` | Filtered advertisement time, callback time, signal level and phone power state |
 | `assistTransport`, `assistScanFailed` | Connection, service discovery, encrypted read, reply status and Bluetooth errors |
 | `assistHistory`, `assistHistoryAck` | Dated GPS offer and successful write. The `burst` flag identifies an intermediate fix from a search. |
