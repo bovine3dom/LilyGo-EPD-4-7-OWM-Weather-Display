@@ -129,6 +129,18 @@ Each record has a boot ID, device time in milliseconds and a type. GPS coordinat
 | 33 | Route load attempt, retained calls, vertex use and reason for the end of the window. |
 | 34 | Change in conditional route odds. Includes the source, measurement tick and available Assist request ID. |
 | 35 | Third through sixth resident service keys for the next type 31 search summary. |
+| 36 | Assist transport result. Flags 2, 3 and 4 identify GPS, location check and motion check. |
+| 37 | One [phone motion packet](#read-phone-motion), with measurement times and a separate application mask. |
+
+### Read phone motion
+
+Type 37 uses format 1 in `flags`. The request ID is in `receiver_tod_ms`.
+The last block ended at `ms - age_ms` on the badge clock. `date` gives the same end on the phone elapsed clock, modulo 2³² ms.
+`station` gives the age in milliseconds at transmission. Each preceding block ends 3,000 ms earlier.
+Read `listed` signed bytes at byte 28 of the row. Use [the packet scale](phone-assist.md#read-the-motion-packets).
+`systems` gives the number of initial blocks before the boot or trip boundary.
+Bit zero of `candidates` gives the result for the oldest block. A set bit means the estimator accepted that interval.
+Replay reads the measurements and calculates the result again. Type 34 uses source 12 (`rolling`) for route odds.
 
 ### Inspect service decisions
 

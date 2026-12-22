@@ -257,13 +257,14 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `graph-only` | Score the undated railway and walking distribution. Keep the same rider event boundaries. |
 | `turns`, `reverse-turns` | Add recorded turns, or change the sign of each turn as a control. |
 | `accelerometer` | Use [phone vibration and horizontal acceleration](motion-windows.md#use-actual-assist-times). |
+| `no-rolling` | Omit the [accelerometer blocks received on the badge](rolling-delivery.md). |
 | `prior-boarding` | Repeat boarding as in build `15c6901`. The current model [renews service odds, updates the query and loads up to six candidates](boarding-recovery.md). |
 | `bearing`, `reverse-bearing` | Apply course to the service likelihood or reverse that term for a control. |
 
 Use the [boarding recovery tests](boarding-recovery.md) for the Newport trace and the `--field-platforms` procedure.
 
-For motion, first create a delivery file. A turn must finish before use. The delivery file respects wake and leg boundaries.
-The `all` control keeps the installed inputs. The host adds phone motion only to the named tests.
+The `all` control uses the recorded inputs, including type 37 motion. To compare external sensor data, first create a delivery file.
+It respects wake and leg boundaries. Each external sensor test replaces the recorded rolling stream to count each interval once.
 
 ```sh
 python3 tests/fusion_lab.py motion "$WORK/checked.ride" "$PHONE" \

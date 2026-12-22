@@ -12,11 +12,73 @@ apply to other service types. Assist uses [location and connected device](https:
 
 See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
 
+## Share train motion with Sidecar 1.25
+
+1. Start Assist. Select **Record with Assist → Requests only → Train motion · batched → Record**.
+2. Keep the phone in a stable position when possible. Check the motion age on the phone.
+3. After the next GPS search or location check, look for **motion blocks** in the Assist status.
+   This count advances when the badge acknowledges a packet. The phone can sleep between contacts.
+4. Use **Stop & save** to stop the monitor. Assist can continue to answer ordinary requests.
+
+Use **Continuous GPS** with the same motion option for an independent position trace.
+The badge uses the [three-second scores](imu-events.md#train-motion-in-sidecar-124) to adjust the relative probabilities
+of stopping and moving. A quiet interval can also mean slow travel. A change in the phone's orientation reduces the weight.
+The batched option records summaries. Select **Whole recording · 25 Hz** to keep raw vectors on the phone.
+
+### Request motion during a GPS gap
+
+The badge offers motion delivery on ordinary searches and location checks. Bit 1 of the second encrypted read enables this option.
+The phone sends blocks only for a shared recording with at least 15% indicated charge.
+An older badge gets its usual packets. An older phone keeps its usual radio schedule.
+
+A block less than 60 s old at link closure enables [extra contacts](../firmware/atlas_pro/src/phone_rolling.h).
+Allow at least 120 s between closure and the next motion request. Use a timed route with a position gap of at least 15 s.
+The existing battery, radio and interface limits apply. Endurance uses ordinary contacts only.
+A search or cache check takes priority. Leave 20 s before a cooldown ends. Keep the reserved GPS window free.
+
+The extra request is a zero-duration SYNC with profile 21. It uses the same bonded connection and filtered scan.
+Allow 12 s for discovery and up to 16 s total with a connection. The phone sends available scores and a closing clock.
+The badge uses this clock as a receipt. This request leaves the GPS budget and cooldown unchanged.
+It uses only the queued scores and clock.
+An empty successful reply ends extra contacts. After a lost link allow one retry after 240 s.
+The permission for extra contacts expires after ten minutes. The next ordinary request can start the cycle again.
+
+### Read the motion packets
+
+Each encrypted write fits the default ATT payload. Read multi-byte fields in little-endian order.
+
+| Bytes | Field |
+|---|---|
+| 0 | Type `0x14`. |
+| 1–4 | Request ID. |
+| 5–8 | Low 32 bits of the last block end in Android elapsed milliseconds. |
+| 9–10 | Age of that end at the write, rounded up to 4 ms units. |
+| 11–19 | One to nine consecutive signed scores, oldest first. Divide by 127. Code −128 is invalid. |
+
+[The queue](../android/rail-sidecar/src/org/railbadge/sidecar/RollingOutbox.java) keeps up to 54 complete blocks (162 s).
+A contact takes a snapshot at the read and sends up to six packets. A sensor gap starts a new packet.
+The latest groups take priority at capacity. Blocks over 180 s old stay in the phone log.
+Quantization changes a score by at most 1/254. Acknowledgement removes the group.
+A retry can change the packet boundaries, age and request ID. Its original elapsed times identify the same blocks.
+Radio transit adds timing error. The badge records the packet age separately from later processing time.
+
+The badge turns off the radio before scoring. It processes one packet per loop during normal delivery.
+Each score weights the timed motion cells at measurement time. The [likelihood](rolling-replay.md#use-one-measurement-per-interval)
+uses a fractional power for shared errors. The 21 s display average and change alert stay on the phone.
+A different leg, a new position grid or a missing timetable path can prevent an update.
+The [type 37 input](offline-flight.md#read-phone-motion) keeps the measured scores for saved rides.
+
+Check both logs with `python3 tools/ridebook/journey_check.py "$PHONE" "$RIDE"`.
+Compare `rolling.distinct`, `badge.rolling.distinct_saved` and `badge.rolling.applied`.
+Check `score_errors`, `differences`, `acknowledged_without_sd` and `repeated_applications`.
+Use `badge.transport.motion` for the extra links. Expect zero `rolling.gps_starts`.
+See [the wire replay](rolling-delivery.md) for the controls and coverage.
+
 ## Batched acceleration in version 1.24
 
 Use [Record with Assist](../android/rail-sidecar/README.md#record-with-assist).
 Select **Requests only** and **Phone motion → Train motion · batched**.
-This runs the phone accelerometer between GPS searches. It keeps the Assist search budget and radio packets the same.
+Version 1.24 runs the accelerometer between GPS searches and keeps its scores in the phone recording.
 The [phone monitor](imu-events.md#train-motion-in-sidecar-124) shows quiet and rolling periods.
 Use **Continuous GPS** with the same motion setting for a reference recording.
 

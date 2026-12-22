@@ -82,7 +82,10 @@ Each recording starts with both extra sources off.
 - **Network location** saves Android's last network position at each position request. This can include a position from before the recording.
   During a GPS search, Android also gets one request for a current network position. Android can use mobile data.
 - **Phone motion → Train motion · batched** checks for quiet and rolling periods through the recording.
-  Use **Requests only** for low power. The phone can sleep. The screen gives the age of the last result.
+  Use **Requests only** for low power. The phone can sleep. With Assist, version 1.25 shares three-second scores
+  with a [compatible badge](../../docs/phone-assist.md#share-train-motion-with-sidecar-125).
+  During a GPS gap the badge can request motion every two minutes. The Assist notification counts acknowledged blocks.
+  The screen gives the age of the last result.
   After one minute it also gives the fraction of time with complete measurements.
   The notification gives the time of the last clear change. Quiet periods can include slow travel.
   See [the screen-off check](../../docs/imu-events.md#check-the-phone-with-the-screen-off).
@@ -91,14 +94,16 @@ Each recording starts with both extra sources off.
   The app requests 25 samples per second from each sensor. This option keeps the CPU awake and increases battery use.
   It works with either GPS mode. For a separate continuous GPS log, tap **Start recording**, select the motion option and tap **Record**.
 
-For a rail calibration run use **Continuous GPS**, **Network location** and **Whole recording · 25 Hz**.
+For a live motion check use **Continuous GPS**, **Network location** and **Train motion · batched**.
+For a separate study of turns use **Whole recording · 25 Hz**.
 Place the phone on a table for part of the trip. Use it normally for the rest.
 For whole-recording motion, lock the screen for one minute.
 Check that **Gyro + gravity** in the notification increased by about a minute.
 This timer counts the overlap between the two sensor streams. A gap of at least three seconds interrupts the count.
 The notification identifies a paused or unavailable stream. Other sensors and GPS continue to record.
-The app saves the overlap as `motionOverlapMs` at each checkpoint. Motion data stays on the phone until export.
-The recording options control the private phone file. Choose network sharing separately when you start Assist.
+The app saves the overlap as `motionOverlapMs` at each checkpoint. Raw motion stays on the phone until export.
+Start a recording before Assist to keep the batched scores on the phone too.
+Choose network sharing separately when you start Assist.
 You can share network positions with the badge while the phone recorder is off.
 The [phone log reader](../../docs/phone-assist.md#phone-observation-trial-in-version-113) reports the extra samples separately.
 
@@ -311,12 +316,17 @@ In this mode, **Train motion** also saves on the first summary or gap after each
 | `assistSeen` | Filtered advertisement time, callback time, signal level and phone power state |
 | `assistTransport`, `assistScanFailed` | Connection, service discovery, encrypted read, reply status and Bluetooth errors |
 | `assistHistory`, `assistHistoryAck` | Dated GPS offer and successful write. The `burst` flag identifies an intermediate fix from a search. |
+| `assistRolling`, `assistRollingAck` | Motion packet and acknowledgement. Each has the request ID, last block end and block count. |
 | `assistCodes` | Assist receiver time, GPS L1 locks, satellite masks and queue result |
 | `assistCodesAck` | Last successful Bluetooth write for a code group, original and current request IDs, measurement UTC, satellite mask and retry flag |
 | `beat`, `provider`, `engineOn`, `engineOff` | Recording health and receiver activity |
 | `mark`, `stop` | User timing mark or final counters |
 | `windowStart`, `windowEnd` | Short GPS test boundaries, screen state, power and battery readings |
 | `lastKnown`, `otherFix` | Timing and quality only, for the cache and fixes outside the accepted sample |
+
+Version 1.25 records `shareRolling` at the start of the session. In `assistRequest`, check `rolling` for badge support
+and `rollingOnly` for a separate motion request. Use the [motion delivery check](../../docs/phone-assist.md#read-the-motion-packets)
+to compare retries and SD inputs.
 
 Version 1.23 provides a [position delivery check](../../docs/phone-assist.md#gps-search-sequences-in-version-123).
 Compare each GPS sample with the offered positions, acknowledgements and SD records.

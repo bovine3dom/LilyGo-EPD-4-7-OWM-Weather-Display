@@ -16,7 +16,8 @@ Tap **Record with Assist → Requests only → Train motion · batched → Recor
 [The monitor](../android/rail-sidecar/src/org/railbadge/sidecar/TrainMotion.java) starts one non-wake-up accelerometer.
 It requests a 20 ms period and up to 12 s of [batching](https://developer.android.com/reference/android/hardware/SensorManager).
 It uses the phone's existing recording service. It lets the processor sleep. GPS searches keep their usual budget.
-The badge receives its usual packets. The detector runs on the phone and keeps the summaries in the recording.
+Version 1.24 stores the summaries on the phone.
+[Version 1.25](phone-assist.md#share-train-motion-with-sidecar-125) also sends the selected scores to a compatible badge.
 
 [The detector](../android/rail-sidecar/src/org/railbadge/sidecar/RollingDetector.java) uses the adjusted signal below.
 It needs seven complete blocks (21 s). A mean above +0.3 gives **Rolling**. A mean below −0.3 gives **Quiet**.
@@ -197,9 +198,9 @@ The median time from the GPS transition to that request was **176.61 s**. Only f
 The first hold occurred between requests at 11:22:59 and 11:30:00. The second had a request at 12:20:55, near its end.
 These are opportunities to send a summary. Actual transmission adds delay.
 
-The phone can retain timestamped evidence for the next contact. A prompt change on the badge needs a faster contact mechanism.
-Test the cost of this separately. For a future filter, use the three-second measurements once each. Account for correlations over time.
-The overlapping 21 s averages are for the alert test only. Compare full position distributions and coverage on a new journey before deployment.
+The [motion link](rolling-delivery.md) adds short requests in GPS gaps. It uses each three-second measurement once.
+The overlapping 21 s averages control the phone alert. Measure the extra radio cost separately from the sensor cost.
+Compare full position distributions and coverage on a new journey.
 
 During 7,274.638 s of screen-off time the phone used 425 mAh, an average **210.32 mA for the whole phone**.
 Use adjacent heartbeats up to 13 s apart. Both must show a positive charge counter, screen off and charging inactive.

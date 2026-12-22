@@ -10,7 +10,8 @@ The next complete journey is for independent validation.
 Rolling motion alone gave better partial forecasts and better scores after the two restarts.
 The existing Assist schedule missed the first hold. The next contact during the second came 18 s before the restart.
 Keep the [phone monitor](imu-events.md) running in the selected recording mode. Use the host to compare actual batches from the next ride.
-The badge uses its normal radio schedule. All motion comparisons below simulate delivery to the badge.
+The recorded badge used its normal radio schedule. The comparisons below simulate delivery.
+The [Sidecar 1.25 wire replay](rolling-delivery.md) uses the new badge input and scheduler limits.
 
 The [new station calculation](#check-trains-on-the-same-track) uses data already in the GPS packet.
 It let the correct Cardiff train start moving before the rider selected it. The [final comparison](#use-the-phone-course-during-boarding)
