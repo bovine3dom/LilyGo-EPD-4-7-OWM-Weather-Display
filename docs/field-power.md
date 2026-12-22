@@ -3,6 +3,9 @@
 
 For automatic receiver and display naps on a ride, see the [endurance map](endurance.md). The battery test below measures individual loads.
 
+For [overnight motion delivery](overnight-power.md), disconnect both devices.
+The badge uses its battery gauge and sends each reading to Rail Sidecar.
+
 ## Measure battery current with USB connected
 
 Use an `H752_ATLAS_PROFILE` build and leave the cable in place.

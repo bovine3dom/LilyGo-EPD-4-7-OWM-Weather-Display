@@ -12,6 +12,12 @@ apply to other service types. Assist uses [location and connected device](https:
 
 See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
 
+## Measure motion power with Sidecar 1.26
+
+Run the [overnight comparison](overnight-power.md) on the phone first.
+The second test uses the paired badge to measure motion delivery at two intervals.
+The badge sets the schedule, saves each phase and sends the readings to the phone.
+
 ## Share train motion with Sidecar 1.25
 
 1. Start Assist. Select **Record with Assist → Requests only → Train motion · batched → Record**.

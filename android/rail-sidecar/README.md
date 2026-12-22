@@ -131,6 +131,41 @@ You can export as soon as the **Export** button appears. Wait for **Start record
 
 A rising fix count with zero raw epochs means that the phone supplies positions only during that interval. **Receiver time stalled** means that the phone repeats an earlier timestamp. Keep the file for diagnosis. A measurement can have weak or ambiguous timing. The offline reader checks the timing fields.
 
+## Measure battery use overnight
+
+Version 1.26 runs a complete test after one start. Use one test per night.
+Keep Location on and allow recording notifications. Sidecar leaves the phone GPS idle during each test.
+
+### Phone only
+
+1. Charge the phone to at least 30%. Unplug it. Stop Assist and any recording.
+2. Tap **Overnight battery test → Start**. Lock the screen. Leave the phone still.
+3. In the morning, open **Recordings**. Check **Battery** and tap **Export** to save the `-power.jsonl.gz` file.
+
+Allow ten minutes to settle. The phone then measures four periods of about one hour:
+motion off, on, on, off. Android can delay the changes during sleep.
+The result shows the change in phone current and the two separate estimates in brackets.
+Check motion coverage with the current. A low current with many gaps can mean that the sensor paused.
+
+### Phone and badge
+
+Use a paired badge with the [overnight firmware](../../docs/overnight-power.md).
+The badge runs the schedule on battery. It sends its readings to the phone.
+
+1. Charge the badge to at least 70% and the phone to at least 30%. Unplug both devices.
+2. Open **Settings → Bluetooth** on the badge. Leave it on this page.
+3. On the phone, tap **Start Assist**, then **Overnight with badge → Start**.
+4. Tap **Sync clock** on the badge. Check for **Badge ready** on the phone.
+5. Lock the phone. Leave the devices together for about four hours.
+
+The badge compares sends every 120 and 60 seconds with a period of local motion monitoring.
+The phone shows the extra current for each device. The badge goes to sleep and the phone stops Assist.
+In the morning, export the **Battery** recording from the phone.
+
+Use **Stop & save** to end a test early. A charger connection ends the phone test.
+For an early stop on the badge, leave the Bluetooth page or put the badge to sleep.
+Keep partial recordings for the [battery report](../../docs/overnight-power.md#read-the-result).
+
 ## Test short GPS requests
 
 Use the short GPS test to measure GPS acquisition on a locked phone.
