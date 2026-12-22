@@ -421,6 +421,23 @@ static void boarding(){
     assert(n.exposure(0,100,0)<previous && n.exposure(600*600,100,0)>distant);
     field::MotionQuality uncertain{field::MotionQuality::encode(5),0};
     assert(n.exposure(0,5,12,uncertain)>fast && n.exposure(0,5,0,uncertain)<previous);
+    // Doppler resolution controls where we represent the likelihood.
+    // Even an imprecise speed favours plausible motion over a stand.
+    PositionNoise receiver;
+    auto broad=receiver.forMotion(uncertain);
+    assert(receiver.resolvesMotion(4,1) && !receiver.resolvesMotion(4,.1f));
+    assert(!broad.resolvesMotion(4,1) && broad.resolvesMotion(12,1));
+    assert(!receiver.resolvesMotion(NAN,1) && !receiver.resolvesMotion(-4,1));
+    assert(broad.speedLikelihood(4,{4,0})>broad.speedLikelihood(4,{}));
+    // When the rider may still be waiting, an apparent slowdown has
+    // less influence on future interruptions. A later run restores odds.
+    Disruption line{.08f},wait=line,part=line;
+    line.condition(1000,.9f,1,0);
+    part.condition(1000,.9f,1,0,previous);
+    wait.condition(1000,.9f,1,0,1);
+    assert(wait.posterior==wait.base && wait.posterior<part.posterior && part.posterior<line.posterior);
+    part.condition(31000,.01f,1,0,fast);
+    assert(part.posterior>0 && part.posterior<part.base);
     // A weak chance to choose again moves the odds. A subsequent fix
     // can restore a branch that had rounded to zero in the display.
     auto odds=[&](float here,float elapsed){

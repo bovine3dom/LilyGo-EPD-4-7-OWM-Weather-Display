@@ -233,8 +233,11 @@ private:
     }
     // Moving discovery has its own continuation model. A pinned service
     // can only change alignment. Keep the pre-transition odds for the log.
+    bool boardingSearch()const{
+        return distinct && model.boarding.memoryS>0 && !service(0).train.moving;
+    }
     bool boarding(const sd::ReceiverEpoch& fix,float elapsed,Weights& before){
-        if(!distinct || !(model.boarding.memoryS>0) || service(0).train.moving)return false;
+        if(!boardingSearch())return false;
         auto mass=weights();
         bool changed=model.boarding.predict(mass,count,platform,elapsed);
         if(changed)for(unsigned i=1;i<count;++i){
@@ -477,7 +480,7 @@ private:
         float mass=logf(factor.marginal);
         return {NAN,mass,velocity>=0?spatial:mass};
     }
-    Evidence update(unsigned index,const sd::ReceiverEpoch& fix,float power,float gap){
+    Evidence update(unsigned index,const sd::ReceiverEpoch& fix,float power,float gap,float previousPlatform=0){
         auto& b=paths[index];auto n=b.tt.stations;
         // A broad position can leave the old cells in use. Retain the
         // speed for the next re-grid. Keep this epoch out of its own prior.
@@ -542,6 +545,9 @@ private:
         bool scored=prior.valid() && factor.cells(*prior.density,b.trip.selected,average,
                               b.fusion.velocities(),fix.kmh/3.6f,audit && count>=2?&spatial:nullptr);
         float lost=scored?factor.recovery(nearest):0;
+        bool boarding=boardingSearch();
+        auto state=b.fusion.tuning().disruption;
+        bool carry=boarding && state.episodes.enabled();
         if(scored){
             // Integrate the same tempered cell likelihoods for route odds.
             // Temper the residual, without changing the prior on reacquisition.
@@ -549,9 +555,12 @@ private:
             result.logMass=logf(factor.marginal+fallback);
             result.lag=prior.estimate.measuredLag;
             if(model.disruption.base && fix.kmh>=0 && std::isfinite(fix.kmh)){
-                auto state=b.fusion.tuning().disruption;
-                state.condition(fix.ms,factor.disrupted,factor.marginal,fallback);
-                b.fusion.disruption(state);
+                // On an automatic station clock the slow ranks already
+                // contain the wait. Keep those same trajectories until a
+                // new anchor takes over. Feeding their posterior back into
+                // their own prior would amplify the wait at every epoch.
+                state.condition(fix.ms,factor.disrupted,factor.marginal,fallback,carry?previousPlatform:0.f);
+                if(!carry)b.fusion.disruption(state);
             }
             if(audit && count>=2)result.position=logf(spatial+fallback);
             // Keep the distribution on its cells unless a unique measurement
@@ -576,7 +585,10 @@ private:
             const auto& joint=b.trip.joint;
             auto state=joint.fix==a.fix.utc?joint.find(b.trip.selected):nullptr;
             bool retrospective=a.fix.utc && state && state->constrainedAfter(fix.ms);
-            if(!unique || ((retrospective || error>resolution) && lost<=factor.evidence)){
+            // A phone can resolve departure in speed before it resolves
+            // position. A stationary grid has no moving cells to reweight.
+            bool moving=boarding && fix.phone && noise.resolvesMotion(fix.kmh/3.6f,power);
+            if(!unique || ((retrospective || (!moving && error>resolution)) && lost<=factor.evidence)){
                 if(retrospective){
                     auto tuning=b.fusion.tuning();
                     float scatter=std::max(2.f,tuning.fraction*prior.estimate.point.speed);
@@ -603,10 +615,8 @@ private:
             b.trip.traffic=b.pending;
             // Keep the hold clock fixed on retained cells. Only a new
             // spatial anchor can start another clearance trajectory.
-            if(model.disruption.clearance){
-                auto state=b.fusion.tuning().disruption;
-                state.anchored=state.predict(fix.ms);b.fusion.disruption(state);
-            }
+            if(model.disruption.clearance)state.anchored=state.predict(fix.ms);
+            if(model.disruption.clearance || carry)b.fusion.disruption(state);
         }
         else if(scored && b.anchor.fix.utc==previous.fix.utc)factor.apply(b.trip,previous.fix.utc,fix.ms);
         // Re-grid a resolved moving fix. Fuse along the same local track;
@@ -1037,7 +1047,7 @@ public:
         if(!late){last=fix.utc;lastAt=fix.ms;}
         auto apply=[&](unsigned k){
             if(!paths[k].tt.covers(uint32_t(fix.utc)))return Evidence{};
-            return late?delayed(k,fix,power,gap):update(k,fix,power,gap);
+            return late?delayed(k,fix,power,gap):update(k,fix,power,gap,platform);
         };
         Evidence obs[Limit];
         float lateral=NAN,local=localRatio();

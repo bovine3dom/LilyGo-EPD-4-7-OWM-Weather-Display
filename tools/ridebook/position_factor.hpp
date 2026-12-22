@@ -68,6 +68,12 @@ struct PositionNoise {
         return speedPower==1?p:powf(p,speedPower);
     }
 
+    // Can this speed resolve motion away from rest? This compares
+    // resolutions for choosing a grid. Always apply the likelihood.
+    bool resolvesMotion(float v,float power)const{
+        return v>0 && std::isfinite(v) && power*speedPower*v*v>speedMps*speedMps;
+    }
+
     static float android(float r68){
         // Isotropic normal: 68% circle = sqrt(-2 log(.32)) per-axis sigmas.
         // At planetary scale the observation is effectively uniform on a run.

@@ -2433,7 +2433,26 @@ static void live(const std::string& assets){
             checkSnapshot(path,marker);
             std::swap(proposed.trains[0],proposed.trains[1]);
         }
-        assert(mounts==m && journey.select(2,t) && journey.manual && journey.list.total==1);
+        assert(mounts==m);
+        // Replay one platform with coarse phone positions. The weak
+        // speed conditions the current cells. Only the resolved departure
+        // exports their disruption evidence to a new motion grid.
+        auto test=std::make_unique<CardPassage>();
+        test->branchNoise(BranchNoise::clockTrial());
+        atlas.beginFrame();assert(test->prepareCandidates(atlas.rideFiles(),lookup,proposed,false));end();
+        sd::ReceiverEpoch wait{4580900,907230,stamp(10,21,13),t,0,8};wait.phone=true;
+        test->observe(wait,true);
+        auto& clock=test->branch(0);
+        auto atWait=clock.fusion.tuning().disruption.at;
+        auto slow=wait;slow.utc+=2;slow.ms+=2000;slow.sigmaM=75;slow.kmh=3.6f;
+        test->observe(slow);
+        assert(clock.anchor.at==t && clock.trip.joint.at==slow.ms);
+        assert(clock.fusion.tuning().disruption.at==atWait);
+        auto fast=slow;fast.utc+=23;fast.ms+=23000;fast.kmh=43.2f;
+        test->observe(fast);
+        assert(clock.anchor.at==fast.ms && clock.anchor.mps>10);
+        assert(clock.fusion.tuning().disruption.at==fast.ms);
+        assert(journey.select(2,t) && journey.manual && journey.list.total==1);
         atlas.beginFrame();journey.tick(t+11000,atlas.rideFiles());end();
         assert(path.ready() && !path.competing() && path.position(marker,law,t+11000));
         for(unsigned j=0;j<law.n;++j)assert(ridebook::sameRun(law.paths[j].key,first));

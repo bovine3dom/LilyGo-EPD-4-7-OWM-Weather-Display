@@ -19,9 +19,13 @@ struct Disruption {
     float interruption(float seconds)const{
         return seconds>0 && buildS>0?occupation*-expm1f(-seconds/buildS):0;
     }
-    void condition(uint32_t now,float disrupted,float total,float unknown){
+    void condition(uint32_t now,float disrupted,float total,float unknown,float platform=0){
         if(!base || !(total>0) || (at && int32_t(now-at)<=0))return;
-        posterior=std::clamp((disrupted+predict(now)*unknown)/(total+unknown),0.f,1.f);
+        // A slow rank can describe waiting to board. In that case the
+        // new observation says little about an interruption on the line.
+        float prior=predict(now);
+        disrupted=(1-platform)*disrupted+platform*prior*total;
+        posterior=std::clamp((disrupted+prior*unknown)/(total+unknown),0.f,1.f);
         at=now;
     }
 };
