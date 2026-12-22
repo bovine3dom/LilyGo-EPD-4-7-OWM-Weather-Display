@@ -396,14 +396,14 @@ static void rolling(){
     assert(!w.fits(20000,0,0) && !w.fits(0,20000,0) && !w.fits(0,0,40000));
     assert(!w.due(t,90000,true,false));
     w.result(t,true,true);
-    assert(!w.due(t+59999,90000,true,false) && w.due(t+60000,15000,true,false));
-    assert(!w.due(t+60000,14999,true,false) && !w.due(t+60000,90000,false,false));
-    assert(!w.due(t+60000,90000,true,true) && !w.due(t+600000,90000,true,false));
+    assert(!w.due(t+119999,90000,true,false) && w.due(t+120000,15000,true,false));
+    assert(!w.due(t+120000,14999,true,false) && !w.due(t+120000,90000,false,false));
+    assert(!w.due(t+120000,90000,true,true) && !w.due(t+600000,90000,true,false));
     w.result(t,false,false);
-    assert(!w.due(t+60000,90000,true,false) && w.due(t+120000,90000,true,false));
-    w.result(t,false,false);assert(!w.due(t+120000,90000,true,false));
-    w.result(t,false,true);assert(w.due(t+60000,90000,true,false));
-    w.result(t,true,false);assert(!w.due(t+60000,90000,true,false));
+    assert(!w.due(t+239999,90000,true,false) && w.due(t+240000,90000,true,false));
+    w.result(t,false,false);assert(!w.due(t+240000,90000,true,false));
+    w.result(t,false,true);assert(w.due(t+120000,90000,true,false));
+    w.result(t,true,false);assert(!w.due(t+120000,90000,true,false));
 }
 static void rollingWire(){
     badge::history::Inputs decoder;RollingHistory history;

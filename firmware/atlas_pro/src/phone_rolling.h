@@ -72,6 +72,7 @@ struct RollingHistory {
 // Only a recent accelerometer sample can opt in. A clock alone ends polling.
 // A lost link gets one slower retry. Ordinary Assist can always restart it.
 struct RollingWindow {
+    static constexpr uint32_t Interval=120000;
     bool armed=false,retry=false;
     uint32_t since=0;
     void result(uint32_t now,bool delivered,bool fresh){
@@ -87,7 +88,7 @@ struct RollingWindow {
     }
     bool due(uint32_t now,uint32_t loss,bool timed,bool endurance)const{
         uint32_t age=now-since;
-        return armed && timed && !endurance && loss>=15000 && age<600000 && age>=(retry?120000u:60000u);
+        return armed && timed && !endurance && loss>=15000 && age<600000 && age>=Interval*(retry?2u:1u);
     }
 };
 }
