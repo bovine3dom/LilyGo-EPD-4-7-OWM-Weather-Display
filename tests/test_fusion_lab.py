@@ -13,6 +13,7 @@ from fusion_lab import ROW, checked_requests, motion_rows, paired, rest_scores, 
 from service_attribution import choices, outcomes
 from assist_timing import MotionInputs
 from fusion_lab import rolling_intervals, rolling_stream
+from rolling_delivery import schedule
 
 
 def row(kind, utc, flags=0, ms=0):
@@ -24,6 +25,26 @@ def row(kind, utc, flags=0, ms=0):
 
 
 class Recorded(unittest.TestCase):
+    def test_only_poll_for_recent_motion_on_a_timed_gap(self):
+        samples = [(t, t, t, .2) for t in range(3000, 159000, 3000)]
+        check = SimpleNamespace(boot=1, ms=10000, age_ms=5000, kind=36, quality=0, flags=3,
+                                receiver_tod_ms=9, measured_chain_or_unused_m=2000)
+        timed = SimpleNamespace(ms=70000, kind=24, flags=0, line=1, age_ms=15000)
+        def kinds(period=60000, extra=None):
+            rows = [check, timed] + ([extra] if extra else [])
+            return [r[2] for r in schedule(rows, samples, period, Counter())]
+        self.assertEqual(kinds(), [3, 4])
+        self.assertEqual(kinds(0), [3])
+        self.assertEqual(kinds(extra=SimpleNamespace(**dict(vars(check), ms=95000))), [3, 3])
+        timed.flags = 32
+        self.assertEqual(kinds(), [3])
+        timed.flags, timed.line = 0, -1
+        self.assertEqual(kinds(), [3])
+        timed.line, timed.age_ms = 1, 0
+        self.assertEqual(kinds(extra=SimpleNamespace(**dict(vars(check), ms=109000))), [3, 3])
+        with self.assertRaises(ValueError):
+            kinds(extra=SimpleNamespace(kind=37))
+
     def test_forecast_schedules_only_and_late_sharing(self):
         fixes = {u: dict(lat=45, lon=9, accuracyM=3000, shared=u == 3000)
                  for u in (1000, 2000, 3000, 4000, 5000)}

@@ -5,11 +5,12 @@ import argparse
 import base64
 from collections import Counter, defaultdict
 import json
+from math import floor
 import struct
 from pathlib import Path
 from statistics import median
 
-from decode_flight import motion_quality, slots
+from decode_flight import ROW, motion_quality, slots
 from phone_gnss import badge_sessions, read_session
 from phone_link import AssistLog
 import route_audit
@@ -104,11 +105,78 @@ class Positions:
                     differences=dict(errors))
 
 
+class Rolling:
+    """Follow individual accelerometer blocks through regrouped retries and SD replay."""
+    def __init__(self):
+        self.samples, self.offers, self.acks = {}, {}, set()
+        self.polls = set()
+        self.starts = self.dropped = 0
+
+    def observe(self, r):
+        kind = r['type']
+        if kind == 'rolling':
+            end = r['startNs']//1_000_000 + 3000
+            self.samples[end] = floor(127*r['score']+.5)
+        elif kind == 'assistRequest' and r.get('rollingOnly'):
+            self.polls.add(r['id'])
+        elif kind == 'assistReply' and r['id'] in self.polls:
+            self.starts += 'startNs' in r
+        elif kind in ('assistRolling', 'assistRollingAck'):
+            n, end = r['blocks'], r['endMs']
+            key = r['id'], end & 0xffffffff
+            if kind == 'assistRollingAck':
+                self.acks.add(key)
+                return
+            p = base64.b64decode(r['packet'], validate=True)
+            if not 1 <= n <= 9 or len(p) != 11+n or struct.unpack_from('<BII', p) != (20, *key) or 128 in p[11:]:
+                raise ValueError('Invalid rolling packet')
+            self.dropped = max(self.dropped, r['dropped'])
+            self.offers[key] = end, 4*int.from_bytes(p[9:11], 'little'), p[11:]
+
+    def summary(self):
+        offered = [(end-3000*i, score) for end, _, p in self.offers.values()
+                   for i, score in enumerate(reversed(p))]
+        distinct = {t for t, _ in offered}
+        return dict(samples=len(self.samples), packets=len(self.offers), acks=len(self.acks),
+                    distinct=len(distinct), repeated=len(offered)-len(distinct),
+                    unoffered=len(self.samples.keys()-distinct), queue_drops=self.dropped,
+                    score_errors=sum(t not in self.samples or self.samples[t] % 256 != s for t, s in offered),
+                    motion_checks=len(self.polls), gps_starts=self.starts)
+
+    def journal(self, rows):
+        received, saved, applied, ages = set(), set(), Counter(), []
+        differences = 0
+        for r in rows:
+            if not r or r.kind != 37:
+                continue
+            key = r.receiver_tod_ms, r.date
+            if key not in self.offers:
+                continue
+            end, age, scores = self.offers[key]
+            received.add(key)
+            if (r.flags != 1 or r.listed != len(scores) or r.station != age or r.age_ms < age
+                    or r.systems > r.listed or r.candidates >> r.listed or r.candidates & ((1 << r.systems)-1)
+                    or ROW.pack(*r)[28:28+r.listed] != scores):
+                differences += 1
+                continue
+            for i in range(r.listed):
+                stamp = end-3000*(r.listed-1-i)
+                saved.add(stamp)
+                ages.append(r.age_ms+end-stamp)
+                if r.candidates & (1 << i):
+                    applied[stamp] += 1
+        return dict(packets=len(received), acknowledged_without_sd=len(self.acks-received),
+                    sd_without_ack=len(received-self.acks), differences=differences,
+                    distinct_saved=len(saved), applied=len(applied), repeated_applications=sum(applied.values())-len(applied),
+                    median_age_ms=median(ages) if ages else None, maximum_age_ms=max(ages, default=None))
+
+
 class Capture(AssistLog):
     def __init__(self):
         super().__init__()
         self.settings = {}
         self.positions = Positions()
+        self.rolling = Rolling()
         self.beats = []
         self.ids, self.codes, self.ack = set(), set(), set()
         self.wire = Counter()
@@ -117,9 +185,11 @@ class Capture(AssistLog):
     def observe(self, r):
         super().observe(r)
         self.positions.observe(r)
+        self.rolling.observe(r)
         t = r['type']
         if t == 'start':
-            self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion', 'codeAudit', 'transportAudit', 'phaseAudit')}
+            self.settings = {k: r.get(k) for k in ('requestsOnly', 'networkTrial', 'continuousMotion',
+                                                    'trainMotion', 'shareRolling', 'codeAudit', 'transportAudit', 'phaseAudit')}
         if t == 'assistSeen':
             self.sightings[r['callbackNs']] = r
         elif t == 'assistTransport':
@@ -313,9 +383,9 @@ def link_windows(log, rows):
     for r in rows:
         if not r or r.kind != 36:
             continue
-        if r.flags not in (2, 3) or not 0 <= r.quality < len(outcomes):
+        if r.flags not in (2, 3, 4) or not 0 <= r.quality < len(outcomes):
             raise ValueError('Invalid Assist transport result')
-        what = 'search' if r.flags == 2 else 'usb_check' if r.signals == 1 else 'check'
+        what = {2: 'search', 3: 'usb_check' if r.signals == 1 else 'check', 4: 'motion'}[r.flags]
         attempts[what][outcomes[r.quality]] += 1
         if r.quality != 1 and r.receiver_tod_ms in log.ids:
             attempts[what]['matched_phone_request'] += 1
@@ -388,7 +458,7 @@ def badge(log, data):
     if delivery.get('matched_epochs') and codes['recorded'] == 0:
         codes['missing_replay_inputs'] = True
     return dict(link=delivery, transport=link_windows(log, slots(data)), clock_offset=clock,
-                positions=log.positions.journal(slots(data)),
+                positions=log.positions.journal(slots(data)), rolling=log.rolling.journal(slots(data)),
                 matched_model_epochs={k: len(v) for k, v in unique.items()},
                 file_actions=dict(actions), journal=route_audit.report(data)['counts'], codes=codes)
 
@@ -400,7 +470,7 @@ def inspect(phone, rides):
     chunks = report.get('search_sensors', {}).get('motion', [])
     motion = [s for c in chunks for s in c.get('segments', ())]
     result = dict(settings=log.settings, progress=log.continuity(), requests=dict(log.counts),
-                  positions=log.positions.summary(log.requests_only),
+                  positions=log.positions.summary(log.requests_only), rolling=log.rolling.summary(),
                   session={k: report[k] for k in ('duration_s', 'closed', 'incomplete_tail', 'gps_fix_times',
                            'distinct_epochs', 'gps_l1_pair_epochs', 'gps_l1_difference_only_epochs', 'clock_changes')},
                   turns=dict(segments=len(motion), duration_s=round(sum(x['span_s'] for x in motion), 2),

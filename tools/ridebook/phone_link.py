@@ -31,7 +31,9 @@ class AssistLog:
                 # Keep an interrupted burst out of independent labels even
                 # if its final receipt is missing. Tighten this at the reply.
                 self.exposed[row['id']] = (t, t + 70_000_000_000)
-            if row.get('check'):
+            if row.get('rollingOnly'):
+                self.counts['motion_checks'] += 1
+            elif row.get('check'):
                 self.checks.add(row['id'])
                 self.counts['cache_checks'] += 1
             elif row.get('seed'):

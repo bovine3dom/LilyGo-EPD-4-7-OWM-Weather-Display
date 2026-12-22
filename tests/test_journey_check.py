@@ -44,6 +44,35 @@ class Exchange(unittest.TestCase):
         self.assertEqual(t['through_last_window'], {'graph_epochs': 9, 'graph_passes': 100})
         self.assertEqual(link_windows(self.log, slots(self.codes())), {})
 
+    def test_motion_contact_retries_and_measurement_age(self):
+        log = self.log
+        for i, score in enumerate((-.5, 0, .5)):
+            log.observe(dict(type='rolling', bootNs=1, startNs=(2**32-6000+3000*i)*10**6, score=score))
+        log.observe(dict(type='assistRequest', bootNs=2, id=8, kind=1, rollingOnly=True))
+        log.observe(dict(type='assistReply', bootNs=3, id=8, kind=1, utcMs=1700000000000))
+        self.assertEqual(log.counts['motion_checks'], 1)
+        self.assertFalse(log.windows)
+        self.assertNotIn('clock_requests', log.counts)
+        data = bytearray()
+        for nonce, mask in ((7, 7), (8, 0)):
+            packet = struct.pack('<BIIH3b', 0x14, nonce, 3000, 250, -63, 0, 64)
+            fields = dict(bootNs=4, id=nonce, endMs=2**32+3000, blocks=3)
+            log.observe(dict(type='assistRolling', packet=base64.b64encode(packet), dropped=0, **fields))
+            if nonce == 8:
+                log.observe(dict(type='assistRollingAck', **fields))
+            payload = struct.pack('<I3b13xI12xH', 1000, -63, 0, 64, 1200, mask)
+            data += row(nonce, 37, 1, payload, query=3000, listed=3)
+        s = log.rolling.summary()
+        self.assertEqual((s['distinct'], s['repeated'], s['acks'], s['score_errors'], s['gps_starts']), (3, 3, 1, 0, 0))
+        saved = log.rolling.journal(slots(data))
+        self.assertEqual((saved['distinct_saved'], saved['applied'], saved['repeated_applications']), (3, 3, 0))
+        self.assertEqual((saved['maximum_age_ms'], saved['median_age_ms'], saved['sd_without_ack']), (7200, 4200, 1))
+        self.assertEqual(log.rolling.journal(slots(data[:80]))['acknowledged_without_sd'], 1)
+        self.assertEqual(log.rolling.journal(slots(data[:80]*2))['repeated_applications'], 3)
+        bad = row(8, 37, 1, payload, query=3000, listed=2)
+        self.assertEqual(log.rolling.journal(slots(bad))['differences'], 1)
+        self.assertEqual(link_windows(log, slots(row(8, 36, 4, bytes(46))))['motion']['outcomes']['delivered'], 1)
+
     def test_failure_before_request_has_no_nonce(self):
         self.assertEqual(self.log.transport(), {})
         for ms in (120, 420, 820):
