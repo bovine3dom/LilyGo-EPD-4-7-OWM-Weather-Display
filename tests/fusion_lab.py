@@ -120,33 +120,54 @@ def rolling_stream(rows, sensors, monitor, requests):
     return monitor or samples
 
 
-def rolling_intervals(series, origin, windows, batch_ms=0, contacts=None):
+def rolling_intervals(series, origin, windows, batch_ms=0, contacts=None, *,
+                      timer_s=0, on_change=False, backlog_s=None):
     from bisect import bisect_left
-    from imu_events import STEP, signals
+    from dataclasses import replace
+    from imu_events import S, STEP, alerts, signals
     if not series or origin is None or batch_ms < 0:
         raise ValueError('Check the recording, elapsed clock and batch interval')
+    scheduled = timer_s or on_change
+    if (timer_s < 0 or (scheduled and contacts is not None)
+            or (backlog_s is not None and (not scheduled or backlog_s <= 0))):
+        raise ValueError('Check the motion schedule and history length')
+
     epoch = series[0].start
-    batch = batch_ms*1_000_000
+
+    def grid(t, period):
+        return epoch + ((t-epoch+period-1)//period)*period
+
+    if batch_ms:
+        series = [replace(b, ready=grid(b.ready, batch_ms*1_000_000)) for b in series]
+    if scheduled:
+        # Simulate the phone's trailing alert on the full recording. Only
+        # the individual blocks go into the filter, once each, in order.
+        triggers = {t for _, t in alerts(series, 'adjusted', 7, .3)} if on_change else set()
+        if timer_s:
+            triggers.update(grid(b.ready, timer_s*S) for b in series)
+        contacts = sorted(triggers)
+        history = (backlog_s or 600)*S
+
     for row in series:
         start = (origin+row.start)//1_000_000
         end = (origin+row.start+STEP)//1_000_000
         if not any(lo <= start and end < hi for lo, hi in windows):
             continue
         ready = row.ready
-        if batch:
-            ready = epoch+((ready-epoch+batch-1)//batch)*batch
         if contacts is not None:
             i = bisect_left(contacts, ready)
             if i == len(contacts):
                 return
-            ready = contacts[i]+1_000_000_000
+            if scheduled and contacts[i]-row.start >= history:
+                continue
+            ready = contacts[i]+(3 if scheduled else 1)*S
         yield start, end, (origin+ready+999999)//1_000_000, 0, 0, -1, 0, signals(row)['adjusted']
 
 
 def motion(args):
     from assist_timing import MotionInputs
     from phone_gnss import replay_rows
-    if (args.contacts or args.batch_s) and not args.rolling:
+    if (args.contacts or args.batch_s or args.timer_s or args.on_change or args.backlog_s is not None) and not args.rolling:
         raise ValueError('Use --rolling for delivery comparisons')
     if args.in_search and (args.rolling or args.joint):
         raise ValueError('Use whole train intervals for rolling evidence')
@@ -167,7 +188,8 @@ def motion(args):
     offsets = sensors.receipt_offsets() if args.sync_receipts else None
     if args.rolling:
         contacts = sorted(t for k, t in requests.items() if k in sensors.replies) if args.contacts else None
-        turns = rolling_intervals(series, sensors.origin, windows, args.batch_s*1000, contacts)
+        turns = rolling_intervals(series, sensors.origin, windows, args.batch_s*1000, contacts,
+                                  timer_s=args.timer_s, on_change=args.on_change, backlog_s=args.backlog_s)
     else:
         turns = sensors.turns(windows, dynamics=args.activity, searches_only=args.in_search)
     for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts, args.sync_receipts, offsets):
@@ -533,6 +555,9 @@ if __name__ == '__main__':
     signal.add_argument('--joint', action='store_true', help='Pair gyro turns with rolling evidence')
     p.add_argument('--batch-s', type=int, default=0, help='Group raw accelerometer receipts on this grid')
     p.add_argument('--contacts', action='store_true', help='Deliver one second after the next answered Assist request')
+    p.add_argument('--timer-s', type=int, default=0, help='Simulate delivery three seconds after a periodic contact')
+    p.add_argument('--on-change', action='store_true', help='Simulate delivery three seconds after a Sidecar alert')
+    p.add_argument('--backlog-s', type=int, help='History at a simulated contact in seconds (default: 600)')
     p.add_argument('--in-search', action='store_true', help='Batch only samples inside completed phone GPS searches')
     p.set_defaults(fn=motion)
     p = cmd.add_parser('vectors')

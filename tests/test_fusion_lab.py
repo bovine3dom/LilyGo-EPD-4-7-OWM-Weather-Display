@@ -97,6 +97,26 @@ class Recorded(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'rolling'):
                 rolling_stream(bad, inputs, [], {})
 
+    def test_rolling_delivery_uses_callback_and_trailing_state_only(self):
+        from imu_events import Block, STEP, S
+        series = [Block(i*STEP, (i+1)*STEP, .01, .001 if i < 7 else .1, 0) for i in range(14)]
+
+        def plan(**kwargs):
+            return [x[:3] for x in rolling_intervals(series, 0, [(0, 43000)], 12000, **kwargs)]
+
+        # The fifth moving block ends at 36 s. The first seven quiet
+        # blocks only initialise the phone. No later block can travel back.
+        alert = plan(on_change=True)
+        self.assertEqual(len(alert), 12)
+        self.assertEqual({t for a, b, t in alert}, {39000})
+        self.assertEqual(plan(on_change=True, backlog_s=9), [(30000, 33000, 39000), (33000, 36000, 39000)])
+        both = plan(timer_s=15, on_change=True)
+        self.assertEqual([a for a, b, t in both], list(range(0, 42000, 3000)))
+        self.assertEqual([t for a, b, t in both], [18000]*4+[33000]*4+[39000]*4+[63000]*2)
+        for bad in (dict(timer_s=-1), dict(backlog_s=5), dict(on_change=True, contacts=[60*S])):
+            with self.assertRaisesRegex(ValueError, 'schedule'):
+                plan(**bad)
+
     def test_rolling_pairs_and_neutral(self):
         rows = [f'Recorded {arm} 0 4000 3000 0 10 .8' for arm in
                 ('all', 'rolling', 'inverse', 'rolling+turns', 'rolling+reverse-turns', 'motion-neutral')]
