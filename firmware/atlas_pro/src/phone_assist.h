@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cmath>
 #include "pcf_clock.h"
+#include "phone_power.h"
 #include "../../../tools/field_atlas/motion_quality.hpp"
 
 namespace badge::phone {
@@ -31,6 +32,8 @@ inline uint16_t u16(const uint8_t* b){return b[0]|uint16_t(b[1])<<8;}
 inline uint32_t u32(const uint8_t* b){return u16(b)|uint32_t(u16(b+2))<<16;}
 struct Request {
     Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,history=false,forecast=false,network=false,report=false;
+    bool nightReady=false;
+    const NightMark* mark=nullptr;
     // Profile 24 advertises a dated cache pair. Older apps interpret it
     // as a 24 m stop target. The original raw profile uses 25.
     static constexpr uint8_t HistoryProfile=24,ForecastProfile=23,CheckProfile=22,MotionProfile=21;
@@ -72,6 +75,8 @@ struct Request {
     // the read to get capabilities for this nonce, before starting GPS.
     unsigned read(uint8_t* out,bool repeat)const{
         bytes(out);
+        if(kind==Sync && mark)return mark->append(out);
+        if(repeat && kind==Sync && nightReady){out[8]=4;return 9;}
         if(!repeat || (kind!=Locate && kind!=CheckCache))return 8;
         out[8]=1|(rolling()?2:0); // fix uncertainty, then batched accelerometer scores
         return 9;
@@ -85,12 +90,18 @@ struct Reply {
     uint8_t bearing=255;
     field::MotionQuality uncertainty{};
     Reason reason=None;uint16_t detail=0;
-    bool complete=false;
+    bool complete=false,night=false;
     uint8_t checked=0; // 0: legacy clock, 1: GPS cache, 2: network sharing enabled
     // The clock is sampled just before transmission. An optional fix has its
     // own elapsed age relative to this time. Never date a cached fix as new.
     bool take(Request req,const uint8_t* p,unsigned n,uint32_t now){
         if(complete || n<5 || u32(p+1)!=req.id)return false;
+        if(req.mark){
+            if(req.kind!=Sync || n!=5 || *p!=0x15)return false;
+            complete=true;return true;
+        }
+        bool arm=req.kind==Sync && req.nightReady && n==16 && *p==0x10 && p[15]==0x15;
+        if(arm)--n;
         bool quality=req.kind==Locate && p[0]==0x11 && (n==17 || n==20);
         if(quality)n-=2;
         bool status=req.report && !req.manual && req.kind==Locate;
@@ -99,6 +110,7 @@ struct Reply {
         bool check=req.kind==CheckCache && n==16 && p[0]==0x10 && (p[15]==1 || p[15]==2);
         if(!utcMs && (check || report || (n==15 && (p[0]==0x10 || (req.kind==Locate && p[0]==0x11))))){
             if(!PcfClock::valid(u32(p+5)) || u16(p+9)>=1000)return false;
+            night=arm;
             if(check)checked=p[15];
             if(report){
                 if(!p[15] || p[15]>(status?Acquired:TooOld) || (p[15]==Budget && u16(p+16)>=1440) ||

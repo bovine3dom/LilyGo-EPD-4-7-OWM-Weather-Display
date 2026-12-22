@@ -25,9 +25,13 @@ final class Session {
     Session(File dir, long now, boolean trial) throws IOException { this(dir, now, trial, false); }
 
     Session(File dir, long now, boolean trial, boolean bursts) throws IOException {
+        this(dir, now, trial ? "-trial" : bursts ? "-requests" : "");
+    }
+
+    Session(File dir, long now, String suffix) throws IOException {
         if (dir.getUsableSpace() < FREE) throw new IOException("Storage low");
         file = new File(dir, "rail-" + DATE.format(Instant.ofEpochMilli(now))
-                + (trial ? "-trial" : bursts ? "-requests" : "") + EXT + ".part");
+                + suffix + EXT + ".part");
         if (!file.createNewFile()) throw new IOException("Session already exists");
         disk = new FileOutputStream(file);
     }

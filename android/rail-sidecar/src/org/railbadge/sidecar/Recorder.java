@@ -17,13 +17,16 @@ import java.util.concurrent.Executor;
 /** Only an explicit start from the visible activity opens a recording. */
 public final class Recorder extends Service {
     static final String START = "record", TEST = "test", BURSTS = "bursts", STOP = "stop", MARK = "mark", CHANNEL = "ride";
+    static final String NIGHT = "overnight", LINK_TEST = "overnightBadge";
     static final String MONITOR = "trainMotion", SHARE_ROLLING = "shareRolling";
     static final String NETWORK = "networkTrial", MOTION = "motionTrial", CONTINUOUS_MOTION = "continuousMotion";
     // Assist IDs are unsigned 32-bit numbers. This stream belongs to the log.
     private static final long JOURNEY = -1;
     private static final int NOTICE = 1;
     static final class Live {
-        final boolean trial, bursts, network, motion, continuousMotion, monitor;
+        final boolean trial, bursts, network, motion, continuousMotion, monitor, night, linkedTest;
+        volatile long nightId = -1;
+        volatile String nightStatus = "Opening battery log…";
         volatile TrainMotion train;
         final RollingOutbox rolling;
         String monitorStatus(long now) {
@@ -31,8 +34,15 @@ public final class Recorder extends Service {
             return sensor == null ? "Starting motion…" : sensor.status(now);
         }
         Live(Intent command) {
+            linkedTest = LINK_TEST.equals(command.getAction());
+            night = linkedTest || NIGHT.equals(command.getAction());
             trial = TEST.equals(command.getAction());
             bursts = BURSTS.equals(command.getAction());
+            if (night) {
+                network = monitor = continuousMotion = motion = false;
+                rolling = linkedTest ? new RollingOutbox() : null;
+                return;
+            }
             network = !trial && command.getBooleanExtra(NETWORK, false);
             monitor = !trial && command.getBooleanExtra(MONITOR, false);
             rolling = monitor && command.getBooleanExtra(SHARE_ROLLING, false) && Assist.running && !Assist.pairing
@@ -75,7 +85,14 @@ public final class Recorder extends Service {
     }
 
     static boolean isStart(String action) {
-        return START.equals(action) || TEST.equals(action) || BURSTS.equals(action);
+        return START.equals(action) || TEST.equals(action) || BURSTS.equals(action)
+                || NIGHT.equals(action) || LINK_TEST.equals(action);
+    }
+
+    static void nightAck(Live monitor, AssistPacket request) {
+        Recorder r = journal;
+        if (r != null && r.state == monitor && monitor.linkedTest && !monitor.stopping)
+            r.worker.post(() -> r.write(() -> r.night.badge(request)));
     }
 
     // Cache reads also cover a GPS budget pause or an immediate GPS reply.
@@ -167,6 +184,8 @@ public final class Recorder extends Service {
     static void assistStopped() {
         link(Events.at("assistStop"));
         Recorder r = journal;
+        if (r != null && r.state.linkedTest)
+            r.worker.post(() -> r.write(() -> r.night.stop("Assist stopped")));
         if (r != null && r.state.bursts && !r.state.stopping) {
             r.state.stopping = true;
             r.worker.post(r::finishRecording);
@@ -180,6 +199,7 @@ public final class Recorder extends Service {
     private NotificationManager notices;
     private Session session;
     private FixTrial trial;
+    private Overnight night;
     private int generation;
     private boolean closed;
     private int beats, lastDiscontinuity;
@@ -208,8 +228,9 @@ public final class Recorder extends Service {
                 + "  ·  " + state.useful + " of " + state.attempts + " rated 100 m or better";
         if (state.monitor) content = motionNotice + "  ·  " + content;
         if (state.continuousMotion) content = state.coverage.status(now) + "  ·  " + content;
+        if (state.night) content = state.nightStatus;
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.status)
-                .setContentTitle(state.trial ? "Rail Sidecar GPS test" : state.bursts ? "Rail Sidecar · Requests only" : "Rail Sidecar is recording").setContentIntent(open)
+                .setContentTitle(state.night ? "Rail Sidecar · Overnight battery test" : state.trial ? "Rail Sidecar GPS test" : state.bursts ? "Rail Sidecar · Requests only" : "Rail Sidecar is recording").setContentIntent(open)
                 .setContentText(content)
                 .setWhen(state.wall).setUsesChronometer(true).setOnlyAlertOnce(true).setOngoing(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -236,7 +257,13 @@ public final class Recorder extends Service {
             }
             return START_NOT_STICKY;
         }
-        if (!isStart(action) || (BURSTS.equals(action) && (!Assist.running || Assist.pairing))) {
+        if (!isStart(action) || ((BURSTS.equals(action) || LINK_TEST.equals(action)) && (!Assist.running || Assist.pairing))
+                || (NIGHT.equals(action) && Assist.running)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (LINK_TEST.equals(action) && Assist.exchanging) {
+            problem = "Wait for the badge reply, then start the test.";
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -261,14 +288,15 @@ public final class Recorder extends Service {
         return START_NOT_STICKY;
     }
 
-    private interface Operation { void run() throws IOException; }
+    interface Operation { void run() throws IOException; }
 
-    private void write(Operation op) {
+    void write(Operation op) {
         if (closed) return;
         try { op.run(); }
         catch (IOException e) { close("Storage error. Check free space and export the saved portion."); }
         catch (SecurityException e) { close("Recording stopped. Check precise location permission."); }
-        catch (RuntimeException e) { close("Recording stopped. Check GPS and restart recording."); }
+        catch (RuntimeException e) { close(state.night ? "Battery test interrupted. Export the saved portion."
+                : "Recording stopped. Check GPS and restart recording."); }
     }
 
     private void begin() throws IOException {
@@ -277,13 +305,19 @@ public final class Recorder extends Service {
             close("Switch on Location and try again.");
             return;
         }
-        session = new Session(getFilesDir(), state.wall, state.trial, state.bursts);
+        session = state.night ? new Session(getFilesDir(), state.wall, "-power")
+                : new Session(getFilesDir(), state.wall, state.trial, state.bursts);
         state.file = session.file;
         Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
                 .v("linkSchema", 1).v("requestsOnly", state.bursts)
                 .v(NETWORK, state.network).v(MOTION, state.motion).v(CONTINUOUS_MOTION, state.continuousMotion)
                 .v(MONITOR, state.monitor).v(SHARE_ROLLING, state.rolling != null)
                 .v("codeAudit", 1).v("transportAudit", 1).v("phaseAudit", 1);
+        if (state.night) {
+            night = new Overnight(this, state, worker, session);
+            info.v("powerPlan", state.linkedTest ? PowerRun.LINK : PowerRun.PHONE)
+                    .v("phaseMs", state.linkedTest ? 2400000 : PowerRun.HOUR);
+        }
         if (state.trial) {
             trial = new FixTrial(this, state);
             info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);
@@ -294,9 +328,19 @@ public final class Recorder extends Service {
             filter.addAction(Intent.ACTION_SCREEN_ON);
             filter.addAction(Intent.ACTION_POWER_CONNECTED);
             filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            if (state.night) {
+                filter.addAction(Overnight.STEP);
+                filter.addAction(Intent.ACTION_BATTERY_LOW);
+                filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            }
             registerReceiver(power, filter, null, worker, RECEIVER_NOT_EXPORTED);
             powerRegistered = true;
             session.line(totals("power").v("edge", "start").toString());
+        }
+        if (night != null) {
+            state.starting = false;
+            night.start();
+            return;
         }
         if (state.monitor) {
             state.train = new TrainMotion(getSystemService(SensorManager.class), worker, this::rolling, state.rolling);
@@ -335,21 +379,31 @@ public final class Recorder extends Service {
     private boolean powerRegistered;
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            write(() -> session.line(totals("power").v("edge", intent.getAction()).toString()));
+            write(() -> {
+                if (Overnight.STEP.equals(intent.getAction())) { night.tick(); return; }
+                session.line(totals("power").v("edge", intent.getAction()).toString());
+                if (night != null) night.edge(intent.getAction());
+            });
         }
     };
 
     private String motionNotice = "Train motion on";
     private long checkpointAt;
     private int lastDirection;
-    private void rolling(Events.Row row) {
+    void nightUpdate() {
+        if (!notificationsOn()) { night.stop("Enable recording notifications"); return; }
+        notices.notify(NOTICE, notice());
+    }
+    void rolling(Events.Row row) {
         write(() -> {
             session.line(row.toString());
             long now = SystemClock.elapsedRealtime();
-            if (state.bursts && now >= checkpointAt) {
+            if (night != null && row.has("startNs")) night.block(row.optLong("startNs"));
+            if ((state.bursts || state.night) && now >= checkpointAt) {
                 session.checkpoint();
                 checkpointAt = now + 60000;
             }
+            if (state.night) return;
             int direction = row.optInt("direction");
             if (direction != 0 && direction != lastDirection && !state.stopping) {
                 lastDirection = direction;
@@ -531,7 +585,7 @@ public final class Recorder extends Service {
         if (!state.bursts) try { gps.removeUpdates(location); } catch (RuntimeException ignored) {}
     }
 
-    private void finishRecording() {
+    void finishRecording() {
         if (closed) return;
         if (state.train != null) state.train.finish(() -> close(null));
         else close(null);
@@ -541,6 +595,8 @@ public final class Recorder extends Service {
         if (closed) return;
         state.stopping = closed = true;
         if (journal == this) journal = null;
+        if (night != null) night.shutdown();
+        if (state.linkedTest) stopService(new Intent(this, Assist.class));
         worker.removeCallbacks(heartbeat);
         worker.removeCallbacks(endProbe);
         worker.removeCallbacks(expireBurst);
@@ -558,8 +614,12 @@ public final class Recorder extends Service {
                 if (error == null) {
                     if (rollingEnd != null) session.line(rollingEnd.toString());
                     if (motionEnd != null) session.line(motionEnd.toString());
+                    Events.Row result = night == null ? null : night.result();
+                    if (result != null) session.line(result.toString());
                     session.line(totals("stop").toString());
                     session.complete();
+                    if (result != null) getSharedPreferences(Overnight.RESULTS, MODE_PRIVATE).edit()
+                            .putString(session.file.getName().replace(".part", ""), result.optString("summary")).apply();
                 } else session.abort();
             } catch (IOException e) {
                 session.abort();
@@ -568,7 +628,7 @@ public final class Recorder extends Service {
         }
         problem = error;
         state.finalized = true;
-        if (!state.bursts) unlisten();
+        if (!state.bursts && !state.night) unlisten();
         if (trial != null) trial.stop();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();

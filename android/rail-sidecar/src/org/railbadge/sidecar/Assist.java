@@ -25,6 +25,7 @@ public final class Assist extends Service {
     static final int NOTICE = 27;
     static final String SHARE_NETWORK = "shareNetwork";
     static volatile boolean running, pairing;
+    static boolean exchanging; // Main looper. Finish an existing GPS request before starting a test.
     static volatile String status = "";
     private final Handler main = new Handler(Looper.getMainLooper());
     private BluetoothLeScanner scanner;
@@ -124,6 +125,8 @@ public final class Assist extends Service {
             stop("Stopped");return START_NOT_STICKY;
         }
         if (running || stopping) return START_NOT_STICKY;
+        Recorder.Live log = Recorder.live;
+        if (log != null && log.night) { stopSelf(); return START_NOT_STICKY; }
         pairing = PAIR.equals(intent.getAction());
         running = true;
         address = pairing ? intent.getStringExtra("address") : saved(this);
@@ -200,6 +203,7 @@ public final class Assist extends Service {
             int limit = pairing ? 90_000 : 25_000;
             // The request specifies the GPS allowance after service discovery.
             // Release early on every reply, timeout and disconnect.
+            exchanging = true;
             wake.acquire(limit + 2000L);
             main.postDelayed(timeout, limit);
             link = device.connectGatt(this, false, callbacks, BluetoothDevice.TRANSPORT_LE,
@@ -256,8 +260,11 @@ public final class Assist extends Service {
             gattResult = result;
             AssistPacket parsed = result != BluetoothGatt.GATT_SUCCESS ? null : firstRead == null
                     ? AssistPacket.parse(bytes) : AssistPacket.negotiated(firstRead, bytes);
+            Recorder.Live current = Recorder.live;
+            boolean night = current != null && current.linkedTest;
             if (firstRead == null && parsed != null && !pairing
-                    && (parsed.kind == AssistPacket.POSITION || parsed.check)) {
+                    && (parsed.kind == AssistPacket.POSITION || parsed.check ||
+                    (night && parsed.kind == AssistPacket.SYNC && parsed.night == null && !parsed.rollingOnly))) {
                 firstRead = bytes.clone();
                 try {
                     if (g.readCharacteristic(c)) return;
@@ -274,8 +281,14 @@ public final class Assist extends Service {
                 searchStart = searchEnd = 0;
                 acquired = replied = false;
                 reason = detail = 0;
-                if (request.forecast) forecast = OrbitJob.transfer(request.id);
-                monitor = Recorder.live;
+                monitor = current;
+                if (night && (monitor.stopping || !(request.rollingOnly ||
+                        (request.night != null && request.night.run == monitor.nightId) ||
+                        (request.canStartNight && monitor.nightId < 0)))) {
+                    finish("Use Sync clock on a charged, unplugged badge with overnight testing"); return;
+                }
+                if (!night && request.night != null) { finish("Battery test ended"); return; }
+                if (!night && request.forecast) forecast = OrbitJob.transfer(request.id);
                 if (request.rolling && monitor != null && !monitor.stopping && monitor.rolling != null
                         && getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) >= 15)
                     rolling = monitor.rolling.snapshot();
@@ -335,6 +348,8 @@ public final class Assist extends Service {
                 stop("Paired · Clock sent");return;
             }
             replied = true;
+            if (monitor != null && monitor.linkedTest && (request.canStartNight || request.night != null))
+                Recorder.nightAck(monitor, request);
             ++replies;
             if (positions.last != null) ++fixes;
             String message = positions.last == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(positions.last.getAccuracy()) + " m";
@@ -347,6 +362,11 @@ public final class Assist extends Service {
         main.removeCallbacks(mtuTimeout);
         waitingMtu = false;
         if (link == null || request == null || stopping) return;
+        if (monitor != null && monitor.linkedTest && !request.rollingOnly) {
+            deliveryStatus = "Battery test";
+            write(request.nightReply(System.currentTimeMillis(), TimeZone.getDefault().getID()));
+            return;
+        }
         if (request.rollingOnly) { respond(); return; }
         if (request.check) { checkLocations(); return; }
         if (request.kind == AssistPacket.POSITION) { locate(); if (!ending && listener != null) pump(); }
@@ -695,6 +715,7 @@ public final class Assist extends Service {
         } catch (RuntimeException e) { stop("Check Bluetooth access."); }
     }
     private void release() {
+        exchanging = false;
         main.removeCallbacks(timeout);main.removeCallbacks(checkBond);
         releaseGPS();stopScan();
         if (signals != null) {

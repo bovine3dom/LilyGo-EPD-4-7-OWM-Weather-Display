@@ -307,6 +307,7 @@ void linkWindow(Kind kind,LinkEnd result){
     }
     flightAdd(row);
 }
+#include "phone_power_device.inc"
 void launch(Kind kind,bool background,bool diagnostic){
     if(radio::active)return;
     usbCheck=diagnostic && kind==CheckCache;
@@ -324,7 +325,8 @@ void launch(Kind kind,bool background,bool diagnostic){
     }
     if(eligible)startupSync=true;
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
-       !radio::start(kind,false,kind==Locate && !background,signals?&signals->queue:nullptr,need)){
+       !radio::start(kind,false,kind==Locate && !background,signals?&signals->queue:nullptr,need,
+                     kind==Sync && !background && nightReady(70))){
         if(!usbCheck && (kind==Locate || kind==CheckCache))planner.result(kind,millis(),false,false);
         linkWindow(kind,LinkEnd::StartFailed);
         if(kind!=MotionOnly)state(Error);
@@ -351,6 +353,7 @@ void cacheProbe(){
 // Binding, forgetting a device and manual clock sync belong to the phone
 // page. GPS and automatic transfers belong to the running journey.
 void screenChange(){
+    cancelNight();
     if(radio::active && radio::request.followsJourney(automatic))return;
     radio::stop();
     if(view==View::Phone)restore();
@@ -360,6 +363,7 @@ void open(){
 }
 void button(badge::Target target){
     using badge::Tap;
+    if(night.active){cancelNight();restore();return;}
     if(target.i!=panel.edition)return; // A tap on an older frame cannot accept new digits.
     if(radio::active && (target.tap==Tap::PhoneFix || target.tap==Tap::PhoneAuto))return;
     if(target.tap==Tap::PhoneFix){
@@ -460,6 +464,7 @@ void decisionLog(uint32_t now,uint32_t age,const Decision& d,bool retry,SearchWi
     flightAdd(r);
 }
 void tick(uint32_t now){
+    if(night.active){nightTick(now);return;}
     aidReceiver(now);
     if(radio::active){
         if(lowPower || tripped || !rail || testOwns || replay.active() || bench.phase!=badge::Bench::Idle ||
@@ -503,7 +508,10 @@ void tick(uint32_t now){
         const auto& r=radio::reply;
         if(!usbCheck && (kind==Locate || kind==CheckCache))
             planner.result(kind,millis(),ok,newSample,r.checked,r.reason);
-        if(ok){state(Received);receive(r,millis());}
+        if(ok){
+            state(Received);receive(r,millis());
+            if(r.night && nightReady(70))night.start(millis(),radio::request.id);
+        }
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
     }

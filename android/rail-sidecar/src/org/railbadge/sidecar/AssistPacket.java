@@ -18,7 +18,37 @@ final class AssistPacket {
     final int kind, id, duration, target;
     final boolean manual, extended, raw, forecast, history, adaptive, network, check, report, motion, rolling, rollingOnly;
     // A check is a zero-duration SYNC. Earlier apps send only the clock.
-    static final int ROLLING_PROFILE = 21, CHECK_PROFILE = 22;
+    static final int NIGHT_PROFILE = 20, ROLLING_PROFILE = 21, CHECK_PROFILE = 22;
+    final boolean canStartNight;
+    final Night night;
+
+    // Stay below the 22-byte read limit. A full-size read can trigger a read-blob continuation.
+    static final class Night {
+        final long run;
+        final int index, remaining, seconds, polls, replies, withMotion;
+        Night(ByteBuffer p) {
+            index = p.get(8) & 255;
+            run = Integer.toUnsignedLong(p.getInt(9));
+            remaining = p.getShort(13) & 65535;
+            seconds = p.getShort(15) & 65535;
+            polls = p.get(17) & 255;
+            replies = p.get(18) & 255;
+            withMotion = p.get(19) & 255;
+        }
+        boolean valid() {
+            if (index > 6 || remaining == 0 || remaining > 30000 || replies > polls || withMotion > replies) return false;
+            if (index == 0) return seconds == 0 && polls == 0;
+            return seconds >= 2400 && seconds <= 2520 && polls <= 40;
+        }
+    }
+
+    byte[] nightReply(long utc, String zone) {
+        if (night != null) return start(5, 0x15).array();
+        if (!canStartNight) throw new IllegalStateException();
+        byte[] frame = Arrays.copyOf(clock(utc, zone, false), 16);
+        frame[15] = 0x15;
+        return frame;
+    }
     static final int NETWORK_TIME = 0x28, NETWORK_POSITION = 0x29;
     // Raw profile 24 adds separate dated observations. A 1.9 phone
     // interprets this as a 24 m early-stop target and keeps its normal link.
@@ -35,6 +65,9 @@ final class AssistPacket {
         // fix follows. Earlier badges still get the original 15-byte clock.
         report = kind == POSITION && (seconds == (128 | 25) || seconds == (128 | 15));
         if (report) seconds &= 127;
+        canStartNight = kind == SYNC && seconds == 0 && (input.get(3) == FORECAST_PROFILE || input.get(3) == 25)
+                && input.limit() == 9 && (input.get(8) & 4) != 0;
+        night = input.limit() == 20 ? new Night(input) : null;
         check = kind == SYNC && input.get(2) == 0 && input.get(3) == CHECK_PROFILE;
         extended = check || (kind == POSITION && (input.get(3) & 128) != 0);
         raw = kind == POSITION && extended && (input.get(3) & 64) != 0;
@@ -50,15 +83,18 @@ final class AssistPacket {
     }
 
     static AssistPacket parse(byte[] value) {
-        if (value == null || value.length != 8 || value[0] != 1 || value[1] < PAIR || value[1] > POSITION)
-            return null;
-        return new AssistPacket(ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN));
+        if (value == null || (value.length != 8 && value.length != 20) || value[0] != 1
+                || value[1] < PAIR || value[1] > POSITION) return null;
+        boolean mark = value[1] == SYNC && value[2] == 0 && value[3] == NIGHT_PROFILE;
+        if (mark != (value.length == 20)) return null;
+        AssistPacket p = new AssistPacket(ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN));
+        return mark && !p.night.valid() ? null : p;
     }
 
     // The second encrypted read can add a capability byte. An older
     // badge returns the same eight bytes on both reads.
     static AssistPacket negotiated(byte[] first, byte[] again) {
-        if (parse(first) == null || again == null || (again.length != 8 && again.length != 9)
+        if (parse(first) == null || first.length != 8 || again == null || (again.length != 8 && again.length != 9)
                 || !Arrays.equals(first, 0, 8, again, 0, 8)) return null;
         return new AssistPacket(ByteBuffer.wrap(again).order(ByteOrder.LITTLE_ENDIAN));
     }

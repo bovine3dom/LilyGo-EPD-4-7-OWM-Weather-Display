@@ -58,8 +58,8 @@
 #include "assist_window.h"
 #include "phone_cache.h"
 #include "radio_pins.h"
-#ifndef H752_EUROPE
 #include "trial_store.h"
+#ifndef H752_EUROPE
 #include "trial_radios.h"
 #include "trial_map.h"
 #include "trial_schedule.h"
@@ -500,6 +500,7 @@ bool sdSleepSafe(const h752::Sample& s){
 #endif
 #include "next_camera_device.inc"
 badge::CardPower cardPower;
+namespace assist { static badge::phone::NightRun night; }
 void measureCardPower(int remaining){
     if(!ready || testOwns || ecoActive || bench.phase!=badge::Bench::Idle || replay.active() ||
        !rideMedia.room() || h752::supply(battery)!=h752::Supply::Battery){cardPower.gap();return;}
@@ -525,6 +526,7 @@ void powerCheck(){
     usbTest::check(battery,millis());
 #endif
     auto reading=h752::powerReading(battery);
+    if(assist::night.active)assist::night.sample(millis(),int16_t(battery.ma));
     capturePower(battery,reading.clock.remaining);measureCardPower(reading.clock.remaining);batteryTime=batteryClock.update(reading,millis());
     Serial.printf("BAT time flow=%d min=%d approx=%d tte=%d ttf=%d\n",int(batteryTime.flow),batteryTime.minutes,
                   batteryTime.approximate,reading.clock.empty,reading.clock.full);
@@ -547,6 +549,8 @@ void launch(badge::phone::Kind,bool automatic=false,bool diagnostic=false);
 void cacheProbe();
 void tripReset(uint32_t);
 void reportOrbits();
+void reportNight();
+void cancelNight();
 void button(badge::Target);
 }
 void toggleReplay(uint32_t now);
@@ -591,6 +595,7 @@ void peripheralsOn(){
 void sleepNow(bool timerTest,bool testNap,bool resultRest,uint32_t seconds){
     if(!ready || esp_sleep_enable_ext0_wakeup(GPIO_NUM_0,0)!=ESP_OK)return;
     if(saved::tape){toggleReplay(millis());selectView(nav.lastMap);}
+    assist::cancelNight();
     badge::phone::radio::stop();rtc::update(millis());ui.load(true);stopBench();
 #ifndef H752_EUROPE
     leaveTrial("Test paused for sleep.");
@@ -1213,7 +1218,7 @@ void input(uint32_t now){
             Serial.printf("SDUSE atlas=%u atlas_ms=%u bytes=%u hits=%u log=%u log_ms=%u psram_free=%u psram_largest=%u\n",
                 unsigned(sdTerrain.starts),unsigned(sdTerrain.activeMs),unsigned(sdTerrain.readBytes),unsigned(sdTerrain.hits()),
                 rideCard.starts,rideCard.activeMs,ESP.getFreePsram(),ESP.getMaxAllocPsram());
-            rtc::report();assist::reportOrbits();
+            rtc::report();assist::reportOrbits();assist::reportNight();
             Serial.printf("USBINPUT dropped=%u\n",unsigned(usb.dropped));
 #ifdef H752_ATLAS_PROFILE
             usbTest::ecoRun.report();

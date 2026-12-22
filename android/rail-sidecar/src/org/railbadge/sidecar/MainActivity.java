@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
     private LinearLayout files, stats;
     private TextView subtitle, duration, signals, epochs, fixes, message, primary, mark, trial;
     private SkyPlot plot;
-    private TextView assist, badge, forget;
+    private TextView assist, badge, forget, overnight;
     private boolean choosing, resumed;
     private AssociationInfo pendingBadge;
     private boolean wasActive, starting;
@@ -221,10 +221,31 @@ public final class MainActivity extends Activity {
         badge.setGravity(Gravity.CENTER);
         add(main, badge, 8);
         add(main, trial, 10);
+        overnight = action("Overnight battery test", v -> batteryTest());
+        add(main, overnight, 10);
         add(main, text("Recordings", 20, WHITE, true), 26);
         files = box(LinearLayout.VERTICAL);
         add(main, files, 4);
         setContentView(scroll);
+    }
+
+    private void batteryTest() {
+        boolean linked = Assist.running;
+        String note = linked ? "Unplug both devices. Start with at least 70% on the badge. "
+                + "Then tap Settings → Bluetooth → Sync clock on the badge and lock the phone.\n\n"
+                + "Leave the badge on that page. It compares motion on the phone with sends every 120 and 60 seconds. "
+                + "It sleeps after four hours. Use badge firmware with overnight testing."
+                : "Unplug the phone, tap Start and lock the screen. Leave the phone still.\n\n"
+                + "After a settling period, train motion switches off, on, on and off for about an hour each. "
+                + "Android can delay each switch.";
+        new AlertDialog.Builder(this).setTitle(linked ? "Overnight with badge" : "Overnight · Phone only")
+                .setMessage(note + "\n\nSidecar skips GPS and saves the result automatically."
+                        + (linked ? " Assist stops with the test." : ""))
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start", (d, i) -> {
+                    recordMode = linked ? Recorder.LINK_TEST : Recorder.NIGHT;
+                    requestStart();
+                }).show();
     }
 
     private void recordingOptions() {
@@ -316,7 +337,7 @@ public final class MainActivity extends Activity {
     private void requestAssist() {
         Recorder.Live log = Recorder.live;
         if (choosing || Assist.running || starting || (log != null &&
-                (log.stopping || log.trial || Assist.saved(this) == null))) return;
+                (log.stopping || log.trial || log.night || Assist.saved(this) == null))) return;
         String[] permissions = assistPermissions();
         for (String p : permissions) if (!allowed(p)) {
             requestPermissions(permissions, NEARBY);
@@ -380,6 +401,11 @@ public final class MainActivity extends Activity {
         if (starting || Recorder.live != null || choosing || pendingBadge != null ||
                 (Assist.running && (Assist.pairing || Recorder.TEST.equals(recordMode))) ||
                 (Recorder.BURSTS.equals(recordMode) && !Assist.running)) return;
+        if (Recorder.NIGHT.equals(recordMode) || Recorder.LINK_TEST.equals(recordMode)) {
+            if (Recorder.LINK_TEST.equals(recordMode) != Assist.running) return;
+            String warning = Overnight.check(this, true);
+            if (warning != null) { Toast.makeText(this, warning, Toast.LENGTH_LONG).show(); return; }
+        }
         Recorder.problem = null;
         if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION)) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
@@ -459,7 +485,8 @@ public final class MainActivity extends Activity {
         boolean linked = Assist.saved(this) != null, active = Assist.running;
         boolean idle = s == null && !closing && !starting;
         boolean combined = active && !Assist.pairing && s != null && !s.trial;
-        boolean linkVisible = idle || (linked && s != null && !s.trial && !s.stopping);
+        boolean night = s != null && s.night;
+        boolean linkVisible = idle || (linked && s != null && !s.trial && !night && !s.stopping);
         assist.setVisibility(linkVisible ? View.VISIBLE : View.GONE);
         assist.setEnabled(!choosing && pendingBadge == null);
         assist.setText(active ? (Assist.pairing ? "Cancel pairing" : "Stop Assist") : linked ? "Start Assist" : "Pair badge");
@@ -468,9 +495,12 @@ public final class MainActivity extends Activity {
         badge.setText(state.startsWith(" · ") ? state.substring(3) : state);
         badge.setVisibility(linkVisible && !state.isEmpty() ? View.VISIBLE : View.GONE);
         trial.setVisibility(idle && !active && !choosing ? View.VISIBLE : View.GONE);
-        mark.setVisibility(s == null ? View.GONE : View.VISIBLE);
+        overnight.setVisibility(idle && !Assist.pairing && !choosing ? View.VISIBLE : View.GONE);
+        overnight.setText(active ? "Overnight with badge" : "Overnight battery test");
+        mark.setVisibility(s == null || night ? View.GONE : View.VISIBLE);
         primary.setVisibility(Assist.pairing ? View.GONE : View.VISIBLE);
-        stats.setVisibility(active && s == null ? View.GONE : View.VISIBLE);
+        stats.setVisibility(night || (active && s == null) ? View.GONE : View.VISIBLE);
+        plot.setVisibility(night ? View.GONE : View.VISIBLE);
         tint(assist, active ? RED : linked ? MINT : PANEL, active ? BG : linked ? BG : MINT);
         primary.setEnabled(!Assist.pairing && !choosing && pendingBadge == null && !starting && !closing &&
                 (s == null || !s.stopping));
@@ -498,6 +528,12 @@ public final class MainActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         duration.setText(hms((now - s.since) / 1000));
         primary.setText(s.stopping ? "Saving…" : "Stop & save");
+        if (night) {
+            subtitle.setText(s.linkedTest ? "Overnight · Phone + badge" : "Overnight · Phone only");
+            message.setTextColor(MINT);
+            message.setText(s.nightStatus + (s.train == null ? "" : "\n" + s.monitorStatus(now)));
+            return;
+        }
         mark.setText(s.marks > 0 ? "Mark  ·  " + s.marks : "Mark");
         boolean fix = s.fixAt != 0 && now - s.fixAt <= 4000;
         boolean raw = s.dataAt != 0 && now - s.dataAt <= 4000;
@@ -557,12 +593,18 @@ public final class MainActivity extends Activity {
                 seconds = Math.max(0, (file.lastModified() - then.toEpochMilli()) / 1000);
             } catch (RuntimeException ignored) {}
             LinearLayout row = box(LinearLayout.HORIZONTAL), info = box(LinearLayout.VERTICAL);
+            boolean power = name.contains("-power.");
+            if (power) title = "Battery · " + title;
             if (name.contains("-trial.")) title = "GPS test  ·  " + title;
             if (name.contains("-requests.")) title = "Assist  ·  " + title;
             add(info, text(title, 16, WHITE, true), 0);
             boolean partial = name.endsWith(".part");
             add(info, text((partial ? "Interrupted  ·  " : "") + hms(seconds) + "  ·  "
                     + Formatter.formatShortFileSize(this, file.length()), 13, partial ? WARM : SOFT, false), 3);
+            if (power) {
+                String result = getSharedPreferences(Overnight.RESULTS, MODE_PRIVATE).getString(name, null);
+                if (result != null) add(info, text(result, 14, MINT, false), 6);
+            }
             cell(row, info, 1, 0);
             TextView export = action("Export", v -> export(file));
             export.setEnabled(file.length() > 0);
@@ -583,6 +625,8 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Delete recording?").setMessage(log.getName())
                 .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, i) -> {
                     if (!exporting && !log.delete()) Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
+                    else if (!exporting && log.getName().contains("-power."))
+                        getSharedPreferences(Overnight.RESULTS, MODE_PRIVATE).edit().remove(log.getName()).apply();
                     listSessions();
                 }).show();
     }
