@@ -89,7 +89,7 @@ public final class Recorder extends Service {
                 || NIGHT.equals(action) || LINK_TEST.equals(action);
     }
 
-    static void nightAck(Live monitor, AssistPacket request) {
+    static void nightReading(Live monitor, AssistPacket request) {
         Recorder r = journal;
         if (r != null && r.state == monitor && monitor.linkedTest && !monitor.stopping)
             r.worker.post(() -> r.write(() -> r.night.badge(request)));
@@ -311,7 +311,7 @@ public final class Recorder extends Service {
         Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
                 .v("linkSchema", 1).v("requestsOnly", state.bursts)
                 .v(NETWORK, state.network).v(MOTION, state.motion).v(CONTINUOUS_MOTION, state.continuousMotion)
-                .v(MONITOR, state.monitor).v(SHARE_ROLLING, state.rolling != null)
+                .v(MONITOR, state.monitor || state.night).v(SHARE_ROLLING, state.rolling != null)
                 .v("codeAudit", 1).v("transportAudit", 1).v("phaseAudit", 1);
         if (state.night) {
             night = new Overnight(this, state, worker, session);

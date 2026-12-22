@@ -285,6 +285,8 @@ public final class Assist extends Service {
                 if (night && (monitor.stopping || !(request.rollingOnly ||
                         (request.night != null && request.night.run == monitor.nightId) ||
                         (request.canStartNight && monitor.nightId < 0)))) {
+                    if (monitor.nightId < 0 && request.kind == AssistPacket.SYNC && !request.check)
+                        monitor.nightStatus = "Check badge charge and firmware, then retry Sync clock";
                     finish("Use Sync clock on a charged, unplugged badge with overnight testing"); return;
                 }
                 if (!night && request.night != null) { finish("Battery test ended"); return; }
@@ -294,6 +296,7 @@ public final class Assist extends Service {
                     rolling = monitor.rolling.snapshot();
                 Recorder.link(event("assistRequest").v("manual", request.manual)
                         .v("windowMs", request.duration).v("targetM", request.target).v("check", request.check)
+                        .v("boundary", request.night == null ? null : request.night.index)
                         .v("extended", request.extended).v("rawLink", request.raw).v("history", request.history)
                         .v("motionQuality", request.motion).v("rolling", request.rolling).v("rollingOnly", request.rollingOnly)
                         .v("forecast", request.forecast).v("records", forecast == null ? 0 : forecast.count));
@@ -348,8 +351,6 @@ public final class Assist extends Service {
                 stop("Paired · Clock sent");return;
             }
             replied = true;
-            if (monitor != null && monitor.linkedTest && (request.canStartNight || request.night != null))
-                Recorder.nightAck(monitor, request);
             ++replies;
             if (positions.last != null) ++fixes;
             String message = positions.last == null ? deliveryStatus : "Sent · ±" + (int)Math.ceil(positions.last.getAccuracy()) + " m";
@@ -736,6 +737,11 @@ public final class Assist extends Service {
         if (!pairing && request != null)
             Recorder.link(event("assistEnd").v("ack", replied).v("pending", pending.size())
                     .v("dropped", pending.dropped));
+        // Queue the closing transport records first. The last boundary also closes the log.
+        // A gauge reading has arrived even if the receipt failed. Its index absorbs retries.
+        if (request != null && monitor != null && monitor.linkedTest &&
+                (request.night != null || (request.canStartNight && replied)))
+            Recorder.nightReading(monitor, request);
         main.removeCallbacks(mtuTimeout);
         signals = null; forecast = null; mtu = 23;
         rolling = null;monitor = null;

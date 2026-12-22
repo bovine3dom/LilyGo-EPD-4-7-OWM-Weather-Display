@@ -617,7 +617,8 @@ public final class MainActivity extends Activity {
             add(files, row, 12);
         }
         if (files.getChildCount() == 0)
-            add(files, text(live == null ? "Saved trips will appear here." : "Stop to export this recording.", 14, SOFT, false), 6);
+            add(files, text(live == null ? "Saved trips will appear here." : live.night
+                    ? "The battery result will appear here automatically." : "Stop to export this recording.", 14, SOFT, false), 6);
     }
 
     private void remove(File log) {
