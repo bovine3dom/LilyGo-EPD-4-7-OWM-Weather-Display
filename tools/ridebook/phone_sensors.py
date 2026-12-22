@@ -12,7 +12,7 @@ from utc_windows import excluded
 WINDOW_NS = 3_000_000_000
 
 
-def motion_summary(samples, received):
+def motion_summary(samples, received, rolling=None):
     """Integrate on the sensor clock. Keep callback times for causal replay."""
     out = {name: len(samples[name]) for name in ('gyro', 'gravity', 'accel')}
     gravity = samples['gravity']
@@ -92,6 +92,8 @@ def motion_summary(samples, received):
                 part[name] = round(part[name], 4)
             rows = energy[i]
             if rows:
+                if rolling and part['end_ns'] - part['start_ns'] == width:
+                    part['rolling'] = rolling(part['start_ns'], part['ready_ns'], rows)
                 part['acceleration_rms_mps2'] = round(sqrt(fmean(v[1] for v in rows)), 4)
                 part['horizontal_mps2'] = round(hypot(*(fmean(axis) for axis in zip(*(v[4] for v in rows)))), 5)
                 gaps = [rows[0][0]-part['start_ns'], part['end_ns']-rows[-1][0]]
@@ -111,8 +113,9 @@ def motion_summary(samples, received):
 
 
 class SensorLog:
-    def __init__(self, windows):
+    def __init__(self, windows, rolling=None):
         self.windows = windows
+        self.rolling = rolling
         self.network = {}
         self.observations = {}
         self.results = Counter()
@@ -129,7 +132,7 @@ class SensorLog:
     def finish(self, complete, rollover=False):
         if self.current is None:
             return
-        chunk = motion_summary(self.samples, self.received)
+        chunk = motion_summary(self.samples, self.received, self.rolling)
         self.motion.append(dict(id=self.current, complete=complete, **chunk))
         if rollover:
             # Bound memory on long recordings. Keep the final aligned gyro

@@ -11,6 +11,8 @@ import zlib
 from blackouts import BASE, Case, candidates, checked, compare, fit, losses, measurements, report, trial_results, winner
 from fusion_lab import ROW, checked_requests, motion_rows, paired, rest_scores, targets, vector_counts
 from service_attribution import choices, outcomes
+from assist_timing import MotionInputs
+from fusion_lab import rolling_intervals, rolling_stream
 
 
 def row(kind, utc, flags=0, ms=0):
@@ -75,6 +77,46 @@ class Recorded(unittest.TestCase):
         self.assertEqual(counts, dict(clock_spans=1, delivered=2, after_clock=0))
         self.assertEqual(out, [(3, 4600, 2100, 4100, 2.), (7, 7680, 4100, 7080, 4.)])
         self.assertEqual(list(motion_rows(rows, turns, Counter(), True)), [])
+
+    def test_rolling_callback_grid_and_earliest_contact(self):
+        def monitor(start, ready):
+            return dict(type='rolling', startNs=start, readyNs=ready,
+                        vibration=.05, bounce=.009, swing=.02)
+        s = 10**9
+        rows = [monitor(0, 3*s+1), monitor(3*s, 7*s)]
+        inputs = MotionInputs()
+        series = rolling_stream(rows, inputs, [], {})
+        def deliver(batch=0, contacts=None):
+            return list(rolling_intervals(series, s, [(1000, 8500)], batch, contacts))
+        self.assertEqual([x[:3] for x in deliver()], [(1000, 4000, 4001), (4000, 7000, 8000)])
+        self.assertTrue(all(-1 < x[-1] < 0 for x in deliver()))
+        self.assertEqual([x[2] for x in deliver(6000)], [7000, 13000])
+        self.assertEqual([x[2] for x in deliver(6000, [5*s, 7*s])], [9000])
+        self.assertFalse(deliver(6000, []))
+        for bad in ([rows[0]]*2, [monitor(s, 3*s)], [monitor(0, 9*s), rows[1]]):
+            with self.assertRaisesRegex(ValueError, 'rolling'):
+                rolling_stream(bad, inputs, [], {})
+
+    def test_rolling_pairs_and_neutral(self):
+        rows = [f'Recorded {arm} 0 4000 3000 0 10 .8' for arm in
+                ('all', 'rolling', 'inverse', 'rolling+turns', 'rolling+reverse-turns', 'motion-neutral')]
+        groups, _ = paired(rows)
+        self.assertEqual(len(groups['rolling+turns', 'complete', 'all']), 1)
+        with self.assertRaisesRegex(ValueError, 'Neutral'):
+            paired(rows[:-1]+[rows[-1].replace('10 .8', '10 .9')])
+
+    def test_hold_labels_only_partition_scored_times(self):
+        data = [f'Recorded {arm} 0 {t} 15000 {int(t == 71000)} 20 .7'
+                for arm in ('all', 'rolling+turns') for t in (9000, 10000, 70000, 71000, 80000, 85000, 215000)]
+        full, _ = paired(data)
+        split, _ = paired(data, holds=[(70000, 80000), (85000, 95000)])
+        for k, v in full.items():
+            self.assertEqual(split[k], v)
+        def count(label, scope='complete'):
+            return len(split['rolling+turns', scope, label])
+        self.assertEqual([count(k) for k in ('elsewhere', 'approach', 'hold', 'restart')], [2, 1, 2, 1])
+        self.assertEqual(count('hold-2'), 1)
+        self.assertEqual(count('hold-10-59s', 'partial'), 1)
 
     def test_activity_schedule_and_budget(self):
         trials = ['in-search', 'one-burst', 'continuous-imu', 'arrival-order', 'probe-only']
@@ -206,6 +248,10 @@ class Blackouts(unittest.TestCase):
         names, groups, totals = trial_results(rows)
         self.assertEqual(len(groups['phone', 'partial', 'with-turns']), 1)
         self.assertEqual((names[1], totals['used']), ('turn', 1))
+        joint = [s.replace('30 K field turn', '30 R field joint') for s in rows]
+        self.assertEqual(trial_results(joint)[1], groups)
+        with self.assertRaisesRegex(ValueError, 'Inconsistent motion'):
+            trial_results(joint[:4]+[joint[4].replace('58000', '57000')]+joint[5:])
         mixed = rows.copy()
         mixed[0] = mixed[0].replace('neutral', 'mix-neutral')
         self.assertEqual(trial_results(mixed)[1], groups)

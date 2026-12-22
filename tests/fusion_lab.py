@@ -25,7 +25,7 @@ FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-
                       'timed-cycle', 'local-cycle', 'cycle', 'search-cycle', 'split-cycle', 'quality', 'search', 'split',
                       'in-search', 'one-burst', 'continuous-imu',
                       'burst-control', 'arrival-order', 'probe-only', 'accelerometer',
-                      'prior-boarding', 'bearing', 'reverse-bearing')
+                      'prior-boarding', 'bearing', 'reverse-bearing', 'rolling', 'inverse', 'motion-neutral')
 
 
 class ReceiptClock:
@@ -92,21 +92,92 @@ def motion_rows(records, turns, counts, sync=False, adjustments=None):
     counts['after_clock'] += int(pending is not None) + sum(1 for _ in turns)
 
 
+def rolling_stream(rows, sensors, monitor, requests):
+    """Use Sidecar summaries directly, or simulate a 20 ms sensor from the raw stream."""
+    from imu_events import Block, STEP, blocks
+
+    def raw():
+        for r in rows:
+            kind = r['type']
+            if kind != 'motion':
+                sensors.observe(r)
+            if kind == 'rolling':
+                b = Block(r['startNs'], r['readyNs'], r['vibration'], r['bounce'], r['swing'])
+                if (b.ready < b.start+STEP or not isfinite(b.bounce+b.swing) or min(b.bounce, b.swing) < 0
+                        or (monitor and (b.start < monitor[-1].start+STEP or b.ready < monitor[-1].ready))):
+                    raise ValueError('Check the rolling intervals and their callback times')
+                monitor.append(b)
+            elif kind == 'assistRequest':
+                requests[r['id']] = r['bootNs']
+            elif kind == 'motion' and r['sensor'] == 'accel':
+                vector = tuple(r.get(k) for k in ('x', 'y', 'z'))
+                if all(v is not None and isfinite(v) for v in vector):
+                    yield r['elapsedNs'], r['bootNs'], vector
+
+    samples = list(blocks(raw(), 20_000_000))
+    if samples and monitor:
+        raise ValueError('Use one source of rolling measurements')
+    return monitor or samples
+
+
+def rolling_intervals(series, origin, windows, batch_ms=0, contacts=None):
+    from bisect import bisect_left
+    from imu_events import STEP, signals
+    if not series or origin is None or batch_ms < 0:
+        raise ValueError('Check the recording, elapsed clock and batch interval')
+    epoch = series[0].start
+    batch = batch_ms*1_000_000
+    for row in series:
+        start = (origin+row.start)//1_000_000
+        end = (origin+row.start+STEP)//1_000_000
+        if not any(lo <= start and end < hi for lo, hi in windows):
+            continue
+        ready = row.ready
+        if batch:
+            ready = epoch+((ready-epoch+batch-1)//batch)*batch
+        if contacts is not None:
+            i = bisect_left(contacts, ready)
+            if i == len(contacts):
+                return
+            ready = contacts[i]+1_000_000_000
+        yield start, end, (origin+ready+999999)//1_000_000, 0, 0, -1, 0, signals(row)['adjusted']
+
+
 def motion(args):
     from assist_timing import MotionInputs
     from phone_gnss import replay_rows
-    sensors = MotionInputs()
-    with args.phone.open('rb') as stream:
-        for row in replay_rows(stream):
-            sensors.observe(row)
+    if (args.contacts or args.batch_s) and not args.rolling:
+        raise ValueError('Use --rolling for delivery comparisons')
+    if args.in_search and (args.rolling or args.joint):
+        raise ValueError('Use whole train intervals for rolling evidence')
+    sensors = MotionInputs(args.joint)
+    windows = intervals(args)
     counts = Counter()
+    with args.phone.open('rb') as stream:
+        if args.rolling:
+            monitor, requests = [], {}
+            series = rolling_stream(replay_rows(stream), sensors, monitor, requests)
+            if monitor and args.batch_s:
+                raise ValueError('Use the recorded monitor callback times')
+            contacts = sorted(t for k, t in requests.items() if k in sensors.replies) if args.contacts else None
+            turns = rolling_intervals(series, sensors.origin, windows, args.batch_s*1000, contacts)
+        else:
+            for row in replay_rows(stream):
+                sensors.observe(row)
+            turns = sensors.turns(windows, dynamics=args.activity, searches_only=args.in_search)
     offsets = sensors.receipt_offsets() if args.sync_receipts else None
-    turns = sensors.turns(intervals(args), dynamics=args.activity, searches_only=args.in_search)
     for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts, args.sync_receipts, offsets):
-        print(*sample)
+        if args.rolling or args.joint:
+            print(sample[0], 'R' if args.joint else 'S', sample[-1], *sample[1:-1])
+        else:
+            print(*sample)
+    if args.joint:
+        counts['rolling_blocks'] = sensors.scored
+        if not sensors.scored:
+            raise ValueError('Supply complete accelerometer intervals for --joint')
     print(dict(counts), file=sys.stderr)
     if not counts['delivered']:
-        raise ValueError('No paired phone turns')
+        raise ValueError('No paired phone motion')
 
 
 def targets(data, fixes, windows, counts, sync=False):
@@ -224,7 +295,17 @@ def metrics(values):
     return [fmean(s for s, _ in values), *(100*fmean(r <= p for _, r in values) for p in (.5, .8, .9, .95))]
 
 
-def paired(lines, baseline='all'):
+def phase_at(utc, holds):
+    # Labels enter only after scoring. A nearby restart takes priority
+    # over the approach to a second stop. Count each forecast once.
+    for name, before, after in (('hold', 0, 0), ('restart', 0, 120000), ('approach', 60000, 0)):
+        for i, (start, end) in enumerate(holds):
+            if start-before <= utc < end+after:
+                return name, f'{name}-{i+1}'
+    return ('elsewhere',)
+
+
+def paired(lines, baseline='all', holds=()):
     arms, rows, counts = [], defaultdict(dict), Counter()
     states, samples = defaultdict(dict), defaultdict(list)
     for line in lines:
@@ -269,7 +350,7 @@ def paired(lines, baseline='all'):
             raise ValueError('Different rider choices in the search trials')
         if set(row) != set(arms):
             raise ValueError('Unpaired observations')
-        for control in ('neutral', 'burst-control'):
+        for control in ('neutral', 'burst-control', 'motion-neutral'):
             if control in row and row['all'] != row[control]:
                 raise ValueError('Neutral control changed the GPS forecast')
         # A receiver ablation can remove nearly all predictions. Keep the
@@ -281,6 +362,10 @@ def paired(lines, baseline='all'):
                 continue
             scope = 'partial' if a[1] or b[1] else 'complete'
             keys = ['all', group(a[0]), f'leg-{leg}']
+            if holds:
+                phases = phase_at(utc, holds)
+                keys.extend(phases)
+                keys.append(phases[0]+'-'+group(a[0]))
             # The scheduler can shift the whole train of requests. A
             # fresh control fix can coincide with a stale trial fix.
             if 'junction' in arms or 'window' in arms:
@@ -350,9 +435,10 @@ def report(args):
                 yield from stream
     groups, missing, costs = defaultdict(list), Counter(), defaultdict(Counter)
     activity = defaultdict(Counter)
+    holds = intervals(args)
     runs = [[path] for path in args.outputs] if args.pool else [args.outputs]
     for run in runs:
-        part, counts = paired(checked_requests(lines(run), costs, activity), args.baseline)
+        part, counts = paired(checked_requests(lines(run), costs, activity), args.baseline, holds)
         missing.update(counts)
         for key, values in part.items():
             groups[key].extend(values)
@@ -437,7 +523,12 @@ if __name__ == '__main__':
     p.add_argument('phone', type=Path)
     p.add_argument('--window', nargs=2, action='append', required=True)
     p.add_argument('--sync-receipts', action='store_true')
-    p.add_argument('--activity', action='store_true', help='Add vibration and horizontal acceleration')
+    signal = p.add_mutually_exclusive_group()
+    signal.add_argument('--activity', action='store_true', help='Add vibration and horizontal acceleration')
+    signal.add_argument('--rolling', action='store_true', help='Use Sidecar rolling evidence')
+    signal.add_argument('--joint', action='store_true', help='Pair gyro turns with rolling evidence')
+    p.add_argument('--batch-s', type=int, default=0, help='Group raw accelerometer receipts on this grid')
+    p.add_argument('--contacts', action='store_true', help='Deliver one second after the next answered Assist request')
     p.add_argument('--in-search', action='store_true', help='Batch only samples inside completed phone GPS searches')
     p.set_defaults(fn=motion)
     p = cmd.add_parser('vectors')
@@ -454,6 +545,8 @@ if __name__ == '__main__':
     p.set_defaults(fn=rest)
     p = cmd.add_parser('report')
     p.add_argument('outputs', nargs='+', type=Path)
+    p.add_argument('--hold', nargs=2, dest='window', action='append', default=[], metavar=('STOP', 'RESTART'),
+                   help='Report the minute before a stop, the hold and the next two minutes in UTC')
     p.add_argument('--pool', action='store_true', help='Pair each request offset separately, then pool the scores')
     p.add_argument('--baseline', default='all', help='Use this arm for pair availability and fix age')
     p.set_defaults(fn=report)

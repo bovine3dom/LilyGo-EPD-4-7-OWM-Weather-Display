@@ -110,6 +110,24 @@ class Timing(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(MotionInputs().turns([(0, 3000)]))
 
+    def test_joint_motion_aligns_blocks_and_retains_partial_turns(self):
+        data = MotionInputs(joint=True)
+        data.observe(dict(type='fix', elapsedNs=0, utcMs=1000))
+        data.observe(dict(type='motionStart', id=-1))
+        for i in range(151):
+            t = i*25_000_000
+            for sensor, z in [('accel', 9.81), ('gravity', 9.81), ('gyro', -.1)]:
+                if i < 120 or sensor != 'accel':
+                    data.observe(dict(type='motion', sensor=sensor, id=-1, elapsedNs=t,
+                                      bootNs=4_000_000_001 if i == 119 and sensor == 'accel' else t,
+                                      wallMs=t//10**6, x=0, y=0, z=z))
+        first, second = data.turns([(0, 6000)])
+        self.assertEqual(first[:3], (1000, 4000, 5001))
+        self.assertEqual(first[-1], -1)
+        self.assertEqual(second[:3], (4000, 4750, 5001))
+        self.assertGreater(second[3], 0)
+        self.assertEqual((second[-1], data.scored), (0, 1))
+
     def test_clock_sources_and_incomplete_searches(self):
         data = MotionInputs()
         reply = dict(type='assistReply', kind=2, id=1, bootNs=9_000_000_000, utcMs=13000,

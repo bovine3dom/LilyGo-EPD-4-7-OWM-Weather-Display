@@ -45,13 +45,37 @@ def observations(stream, sensors=None, quality=False):
         yield fix
 
 
+def rolling_block(start, ready, rows, period):
+    """Match the accelerometer to one complete gyro interval. Each bin gets its first sample."""
+    from imu_events import STEP, S, measure, signals
+    samples = []
+    previous = start
+    for t, _, _, vector, *_ in rows:
+        if t >= start+STEP:
+            break
+        if t-previous > S//10:
+            return None
+        previous = t
+        if not period or not samples or (t-start)//period != (samples[-1][0]-start)//period:
+            samples.append((t, vector))
+    if start+STEP-previous <= S//10 and (block := measure(start, ready, samples)):
+        return signals(block)['adjusted']
+    return None
+
+
 class MotionInputs:
     """Align the monotonic sensor clock to the first non-reference GPS timestamp."""
-    def __init__(self):
-        self.log = SensorLog([])
+    def __init__(self, joint=False):
+        self.log = SensorLog([], self.rolling if joint else None)
+        self.joint = joint
+        self.scored = 0
         self.origin = None
         self.searches = []
         self.replies = {}
+
+    @staticmethod
+    def rolling(start, ready, rows):
+        return rolling_block(start, ready, rows, 20_000_000)
 
     def observe(self, r):
         if (r['type'] == 'fix' and not r.get('mock') and self.origin is None
@@ -81,6 +105,7 @@ class MotionInputs:
             raise ValueError('Missing phone clock anchor')
         searches = iter(sorted(self.searches))
         current = next(searches, None)
+        last = 0
         for burst in self.log.motion:
             for s in burst.get('segments', ()):
                 a, b = ((self.origin+s[k])//1_000_000 for k in ('start_ns', 'end_ns'))
@@ -95,7 +120,14 @@ class MotionInputs:
                 if b <= a or not any(lo <= a and ready < hi for lo, hi, *_ in windows):
                     continue
                 gap = max(s['gyro_max_gap_s'], s['gravity_max_gap_s'])
-                if dynamics:
+                if self.joint:
+                    last = max(last, ready)
+                    score = s.get('rolling')
+                    self.scored += score is not None
+                    # A partial final interval can retain its turn alone.
+                    yield (a, b, last, s['right_deg'], s['transverse_deg'], s.get('acceleration_rms_mps2', -1),
+                           gap, 0. if score is None else score)
+                elif dynamics:
                     yield (a, b, ready, s['right_deg'], s['transverse_deg'], s.get('acceleration_rms_mps2', -1),
                            max(gap, s.get('accel_max_gap_s', 0)), s.get('vibration_mps2', -1),
                            s.get('horizontal_mps2', -1))
@@ -104,8 +136,10 @@ class MotionInputs:
 
 
 def extract(args):
-    if args.motion_quality and args.automatic is None:
-        raise ValueError('Use --motion-quality with --automatic')
+    if args.joint and args.gap_stride is None:
+        raise ValueError('Use --joint with --gap-stride')
+    if args.motion_quality and args.automatic is None and not args.joint:
+        raise ValueError('Use --motion-quality with --automatic or --joint')
     windows = []
     choices = []
     if args.pinned_offset is not None and (not 0 <= args.pinned_offset < 600 or args.budget
@@ -139,8 +173,8 @@ def extract(args):
     if (args.handling or args.gyro_seed is not None) and not args.course_proxy:
         raise ValueError('Use simulated handling and noise with --course-proxy')
     if args.gap_stride is not None:
-        if not (args.motion or args.course_proxy) or args.order_test:
-            raise ValueError('Choose --motion or --course-proxy for controlled gaps')
+        if not (args.motion or args.course_proxy or args.joint) or args.order_test:
+            raise ValueError('Choose --joint, --motion or --course-proxy for controlled gaps')
         if not 30 <= args.gap_stride <= 86400 or args.gap_stride % 15:
             raise ValueError('Use a stride of 30 to 86400 seconds in steps of 15')
         print('I', args.gap_stride, end=' ')
@@ -151,10 +185,10 @@ def extract(args):
         if args.budget or args.live or not args.reference:
             raise ValueError('Use --reference for badge inputs and omit the phone search schedule')
         print('R' if args.receiver_memory else 'V' if args.gps_vectors else 'L', end=' ')
-    elif args.departure or args.policy or args.dwell or args.platforms or args.gps_noise or args.gps_vectors or args.motion or args.course_proxy:
+    elif args.departure or args.policy or args.dwell or args.platforms or args.gps_noise or args.gps_vectors or args.motion or args.course_proxy or args.joint:
         if not args.budget and not args.gap_stride:
             raise ValueError('Select the first opportunity with --budget')
-        design = ('H' if args.departure else 'J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
+        design = ('R' if args.joint else 'H' if args.departure else 'J' if args.handling else 'K' if args.course_proxy else 'M' if args.motion else
                   'C' if args.gps_vectors else 'G' if args.gps_noise else 'P' if args.policy else 'F' if args.platforms else 'D')
         print(('B' if args.order_test else '')+design, end=' ')
     if args.automatic is not None:
@@ -169,7 +203,7 @@ def extract(args):
     def inside(t):
         return any(lo <= t < hi for lo, hi, *_ in windows)
 
-    motion = CourseProxy(args.handling, args.gyro_seed) if args.course_proxy else MotionInputs() if args.motion else None
+    motion = CourseProxy(args.handling, args.gyro_seed) if args.course_proxy else MotionInputs(args.joint) if args.motion or args.joint else None
     with args.phone.open('rb') as stream:
         for obs in observations(stream, motion, args.motion_quality):
             if inside(obs[0]) and not (args.course_proxy and motion.reserved(obs[0])):
@@ -178,8 +212,10 @@ def extract(args):
         turns = list(motion.turns(windows))
         if not turns:
             raise ValueError('Missing course pairs' if args.course_proxy else 'This interval needs gyroscope and gravity samples')
+        if args.joint and not motion.scored:
+            raise ValueError('Supply complete accelerometer intervals for --joint')
         for turn in turns:
-            print('K' if args.course_proxy else 'M', *turn)
+            print('R' if args.joint else 'K' if args.course_proxy else 'M', *turn)
     # A second receiver gives independent references on the validation ride.
     used = set()
     for path in args.reference:
@@ -446,6 +482,7 @@ if __name__ == '__main__':
                         help='Vary phone GPS noise at fixed --budget times, or use local --reference inputs only')
     design.add_argument('--gps-vectors', choices=('phone', 'badge'),
                         help='Use course conditional on speed from the same GPS measurements')
+    design.add_argument('--joint', action='store_true', help='Compare rolling and turn evidence on the same gaps')
     design.add_argument('--motion', action='store_true',
                         help='Compare GPS alone, turns during searches, all turns and reversed turns with fixed --budget')
     design.add_argument('--course-proxy', action='store_true', help='Use separate GPS courses as proxy turn measurements')

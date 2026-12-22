@@ -271,7 +271,7 @@ def trial_results(lines):
         if any(row[i] != row[0] for i, name in enumerate(names) if name.endswith('neutral')):
             raise ValueError('Neutral control changed a forecast')
         extra = []
-        if source in ('M', 'J', 'K'):
+        if source in ('M', 'J', 'K', 'R'):
             entries = [dose.get((c.leg, c.cut, c.horizon, i)) for i in range(len(names))]
             if (None in entries or entries[0] != (0, 0, 0) or
                     len({(n+s, t) for n, s, t in entries[1:]}) != 1):
