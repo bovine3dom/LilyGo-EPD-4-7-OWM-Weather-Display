@@ -2,6 +2,7 @@
 // Exercise the live observation laws without a timetable, SD image or GPS log.
 #include "../tools/ridebook/position_factor.hpp"
 #include "../tools/ridebook/rail_clock.hpp"
+#include "../tools/ridebook/rail_activity.hpp"
 #include "../tools/ridebook/discovery_noise.hpp"
 #include "../tools/ridebook/portal_factor.hpp"
 #include "../tools/ridebook/phone_orbits.hpp"
@@ -148,6 +149,29 @@ static void motionAccuracy(){
     assert(walk+mobility.evidence(NAN,5,30,q)>0);
     base.motion={0,0};
     assert(base.forMotion(q).speedMps==base.speedMps && base.forMotion(q).course.weight==base.course.weight);
+}
+static void rolling(){
+    RollingNoise noise;
+    assert(noise.ratio(0,0)==1 && noise.ratio(0,30)==1);
+    auto support=[&](float score){
+        PhaseLikelihood row;
+        for(int i=0;i<MotionLaw::Cells;++i){
+            row.phase[0][i]=noise.ratio(score,0);
+            row.phase[1][i]=noise.ratio(score,20);
+        }
+        return row;
+    };
+    PhasePosterior state;state.prior(.5f);
+    state.condition(support(.1f));
+    float weak=state.probability(true);
+    assert(.5f<weak && weak<.51f);
+    for(int i=0;i<40;++i)state.condition(support(-1));
+    float quiet=state.probability(true);
+    assert(quiet>0 && quiet<.001f);
+    for(int i=0;i<42;++i)state.condition(support(1));
+    assert(state.probability(true)>weak);
+    assert(noise.ratio(1,0)<noise.ratio(1,3) && noise.ratio(1,3)<noise.ratio(1,10));
+    noise.power=0;assert(noise.ratio(1,30)==1);
 }
 static void disruption(){
     // One track, two speeds. The same interruption hypothesis contributes
@@ -535,7 +559,7 @@ static void partialCodes(){
 }
 int main(){
     partialCodes();motionAccuracy();
-    course();mobility();discovery();disruption();sharedPace();
+    course();mobility();discovery();disruption();rolling();sharedPace();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));

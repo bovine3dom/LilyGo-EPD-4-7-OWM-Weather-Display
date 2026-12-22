@@ -3,6 +3,16 @@
 #include "rail_turn.hpp"
 
 namespace ridebook {
+// One signed Sidecar rolling score, after handling attenuation. Adjacent
+// blocks share carriage and handset noise. Use a fractional log likelihood
+// per three seconds. The score is a contrast, never a measured speed.
+struct RollingNoise {
+    float power=.35f,scaleMps=4;
+    float ratio(float score,float speed)const{
+        float v2=speed*speed;
+        return expf(power*score*(v2/(v2+scaleMps*scaleMps)-.5f));
+    }
+};
 // Three seconds of high-pass vibration and the norm of the mean horizontal
 // acceleration. The handset's forward direction is unknown. A single sample
 // measures a change of speed, not its sign or an absolute displacement.

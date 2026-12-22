@@ -6,13 +6,14 @@ namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
            Track=512,Motion=1024,Mirror=2048,GraphCodes=4096,WideGPS=8192,Accel=16384,
-           PriorBoarding=32768,Bearing=131072,ReverseBearing=262144};
-struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;float vibration=NAN,horizontal=NAN;};
+           PriorBoarding=32768,Rolling=65536,Bearing=131072,ReverseBearing=262144,Flip=524288,Neutral=1048576};
+struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;float vibration=NAN,horizontal=NAN,rolling=0;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
 static constexpr Test options[]={{"no-velocity",Velocity},{"no-queue",Queue},{"graph-only",Track},
-    {"turns",Motion},{"reverse-turns",Motion|Mirror},{"no-graph-ranges",GraphCodes},{"wide-gps",WideGPS}};
+    {"turns",Motion},{"reverse-turns",Motion|Mirror},{"no-graph-ranges",GraphCodes},{"wide-gps",WideGPS},
+    {"rolling",Rolling},{"inverse",Rolling|Flip},{"motion-neutral",Rolling|Neutral}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
 // This sink reads the same queue as the SD writer. Only input rows
 // from the original ride can reach history::Inputs.
@@ -204,7 +205,9 @@ struct Replay {
                     ++turns[result];
                     if(result==CardTurn::Applied)++trackSamples;
                 }else{
-                    auto result=omit&Accel?filter.activity(j.passage,{d.turn,d.vibration,d.horizontal}):
+                    float score=omit&Neutral?0.f:omit&Flip?-d.rolling:d.rolling;
+                    auto result=omit&Rolling?filter.motion(j.passage,d.turn,score,omit&Motion):
+                        omit&Accel?filter.activity(j.passage,{d.turn,d.vibration,d.horizontal}):
                         filter.observe(j.passage,d.turn);
                     ++turns[result];
                     if(result==CardTurn::Applied)j.refreshWinner();
@@ -242,8 +245,8 @@ struct Replay {
         if(journal)journal->log.drain(*journal);
         if(motion){
             assert(sent==motion->size());
-            fprintf(stderr,"%s: turns=%u applied=%u no_path=%u anchor=%u overlap=%u invalid=%u transfer=%u graph_applied=%u\n",
-                    test.name,sent,turns[0],turns[1],turns[2],turns[3],turns[4],turns[5],trackSamples);
+            fprintf(stderr,"%s: %s=%u applied=%u no_path=%u anchor=%u overlap=%u invalid=%u transfer=%u graph_applied=%u\n",
+                    test.name,omit&Rolling?"blocks":"turns",sent,turns[0],turns[1],turns[2],turns[3],turns[4],turns[5],trackSamples);
         }
         assert(label==refs.end());
         if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",
@@ -327,11 +330,18 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
     if(campaign==Campaign::FieldReplay){
         std::vector<Delivery> motion;
         auto activity=std::getenv("LILY_FIELD_ACTIVITY");
-        if(activity && std::getenv("LILY_FIELD_MOTION"))return 2;
-        if(auto file=activity?activity:std::getenv("LILY_FIELD_MOTION")){
+        auto turns=std::getenv("LILY_FIELD_MOTION"),rolling=std::getenv("LILY_FIELD_ROLLING");
+        if(bool(activity)+bool(turns)+bool(rolling)>1)return 2;
+        if(auto file=activity?activity:rolling?rolling:turns){
             std::ifstream in(file);assert(in);
             Delivery d{};auto& m=d.turn;
+            char source=0;
             while(in>>d.row){
+                if(rolling){
+                    char kind;assert((in>>kind) && (kind=='R' || kind=='S') && (!source || kind==source));
+                    source=kind;
+                    assert((in>>d.rolling) && fabsf(d.rolling)<=1);
+                }
                 assert(in>>d.at>>m.start>>m.end>>m.rightDeg>>m.tiltDeg>>m.accelRms>>m.gapS);
                 if(m.accelRms<0)m.accelRms=NAN;
                 if(activity){
@@ -345,7 +355,9 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
                 motion.push_back(d);
             }
             assert(in.eof() && !motion.empty());
-            present|=activity?Accel:Motion|Mirror;
+            if(rolling)present|=Rolling|Flip|Neutral;
+            if(activity)present|=Accel;
+            else if(source!='S')present|=Motion|Mirror;
         }
         present|=Queue|Track|PriorBoarding;
         if(present&Velocity)present|=Bearing|ReverseBearing;
@@ -372,6 +384,9 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             for(auto t:cases)add(t);
             for(auto t:options)if(t.omit!=WideGPS)add(t);
             if(activity)arms.emplace_back("accelerometer");
+            if(rolling && (present&Motion)){
+                arms.emplace_back("rolling+turns");arms.emplace_back("rolling+reverse-turns");
+            }
         }
         for(auto& arm:arms){
             unsigned bits=0;
@@ -385,7 +400,8 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             auto trial=assist_timing::production(arm.c_str());
             if(bits&Queue){trial.disruption={};trial.pace={};}
             Replay replay{bits};replay.discovery=&trial;
-            if(bits&(Motion|Accel))replay.motion=&motion;
+            if((bits&Neutral) && bits!=(Rolling|Neutral))return 2;
+            if(bits&(Motion|Accel|Rolling))replay.motion=&motion;
             if((bits&(Bearing|ReverseBearing)) && ((bits&Velocity) || (bits&Bearing && bits&ReverseBearing)))return 2;
             unsigned direction=bits&Bearing?velocity_trial::Course:bits&ReverseBearing?velocity_trial::Opposite:velocity_trial::Field;
             replay.run({trial.name,bits,direction},rows,refs);

@@ -24,6 +24,7 @@ struct Target {Time utc;field::V xy;float sigma;bool badge;float speed=-1;};
 struct Turn {
     Time start,end,ready;
     ridebook::TurnObservation measurement;
+    float rolling=0;
 };
 struct Activity {
     Time start,end,ready;
@@ -34,7 +35,7 @@ struct Data {
     std::vector<Fix> phone,local;
     std::vector<Turn> turns;
     std::vector<Target> targets;
-    void read(bool activity=false){
+    void read(bool activity=false,bool rolling=false){
         char kind;
         while(std::cin>>kind){
             if(kind=='D'){
@@ -49,10 +50,12 @@ struct Data {
                 if(m.horizontal<0)m.horizontal=NAN;
                 if(!motion.empty())a.ready=std::max(a.ready,motion.back().ready);
                 motion.push_back(a);
-            }else if(kind=='M' || kind=='K'){
+            }else if(kind=='M' || kind=='K' || kind=='R'){
+                assert((kind=='R')==rolling);
                 Turn t{};auto& m=t.measurement;
                 assert(std::cin>>t.start>>t.end>>t.ready>>m.rightDeg>>m.tiltDeg>>m.accelRms>>m.gapS);
                 if(kind=='K')assert(std::cin>>m.extraSigmaDeg);
+                if(kind=='R')assert((std::cin>>t.rolling) && fabsf(t.rolling)<=1);
                 assert(t.start<t.end && t.end<=t.ready);
                 if(m.accelRms<0)m.accelRms=NAN;
                 m.start=uint32_t(t.start);m.end=uint32_t(t.end);

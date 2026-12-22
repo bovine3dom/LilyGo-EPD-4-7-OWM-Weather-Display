@@ -155,17 +155,21 @@ def motion(args):
     counts = Counter()
     with args.phone.open('rb') as stream:
         if args.rolling:
-            monitor, requests = [], {}
+            monitor = []
+            requests = {}
             series = rolling_stream(replay_rows(stream), sensors, monitor, requests)
             if monitor and args.batch_s:
                 raise ValueError('Use the recorded monitor callback times')
-            contacts = sorted(t for k, t in requests.items() if k in sensors.replies) if args.contacts else None
-            turns = rolling_intervals(series, sensors.origin, windows, args.batch_s*1000, contacts)
         else:
             for row in replay_rows(stream):
                 sensors.observe(row)
-            turns = sensors.turns(windows, dynamics=args.activity, searches_only=args.in_search)
+    # Requests-only recordings can use the clock in a reply.
     offsets = sensors.receipt_offsets() if args.sync_receipts else None
+    if args.rolling:
+        contacts = sorted(t for k, t in requests.items() if k in sensors.replies) if args.contacts else None
+        turns = rolling_intervals(series, sensors.origin, windows, args.batch_s*1000, contacts)
+    else:
+        turns = sensors.turns(windows, dynamics=args.activity, searches_only=args.in_search)
     for sample in motion_rows(slots(badge_sessions([args.ride])), turns, counts, args.sync_receipts, offsets):
         if args.rolling or args.joint:
             print(sample[0], 'R' if args.joint else 'S', sample[-1], *sample[1:-1])

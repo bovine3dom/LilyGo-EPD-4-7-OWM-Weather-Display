@@ -1396,6 +1396,14 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     phone::PhoneFusion other;phone::Sky sky;sky.at=last;
                     assert(other.survey(j.passage,sky,j.phoneRadio));
                 }
+                if(mode==4){
+                    // An uninformative late block must preserve the radio
+                    // history BEFORE it. The next GPS fix needs that history.
+                    auto revision=b.trip.revision;
+                    CardTurn quiet;
+                    assert(quiet.motion(j.passage,{tick+17000,tick+20000},0,false)==CardTurn::Applied);
+                    assert(b.trip.revision==revision);
+                }
                 if(!onTime)deliver();
                 auto state=b.trip.joint.find(b.trip.selected);
                 assert(state && state->lastRf==last && j.radio.surface().looks==learned);
@@ -1745,6 +1753,13 @@ static void railContext(CardPassage& path,const CardTrain& service,uint32_t t){
     assert(fabsf(posterior.estimate.positionSpread-beforeSpread)>.001f);
     printf("Curvature: both turn signs; synthetic straight changed spread %.2f -> %.2f m with zero SD mounts\n",
            beforeSpread,posterior.estimate.positionSpread);
+    auto next=turn;next.start=turn.end;next.end+=3000;
+    assert(turns.motion(path,next,NAN,true)==CardTurn::Invalid);
+    assert(turns.motion(path,next,1.01f,false)==CardTurn::Invalid);
+    auto mark=b.trip.revision;
+    assert(turns.motion(path,next,-.4f,true)==CardTurn::Applied);
+    assert(turns.motion(path,next,-.4f,false)==CardTurn::Overlap);
+    assert(b.trip.revision==mark+1 && b.trip.joint.at==next.end);
     assert(mounts==m && !b.anchor.fix.utc);
 }
 #ifdef H752_SD_FAST
