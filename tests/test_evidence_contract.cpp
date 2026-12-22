@@ -3,6 +3,7 @@
 #include "../tools/ridebook/position_factor.hpp"
 #include "../tools/ridebook/rail_clock.hpp"
 #include "../tools/ridebook/rail_activity.hpp"
+#include "../firmware/atlas_pro/src/phone_rolling.h"
 #include "../tools/ridebook/discovery_noise.hpp"
 #include "../tools/ridebook/portal_factor.hpp"
 #include "../tools/ridebook/phone_orbits.hpp"
@@ -171,6 +172,23 @@ static void rolling(){
     for(int i=0;i<42;++i)state.condition(support(1));
     assert(state.probability(true)>weak);
     assert(noise.ratio(1,0)<noise.ratio(1,3) && noise.ratio(1,3)<noise.ratio(1,10));
+    // Retry an acknowledged quiet interval in a later, larger packet.
+    // The duplicate keeps its phone time, even with a different BLE delay.
+    badge::phone::RollingHistory seen;
+    badge::phone::RollingBatch batch;
+    batch.count=1;batch.end=6000;batch.phoneEnd=4000;batch.scores[0]=-12;
+    state.prior(.5f);
+    auto apply=[&](uint32_t start,uint32_t end,float score){
+        assert(end-start==3000);
+        state.condition(support(score));return true;
+    };
+    assert(seen.each(batch,apply)==1);
+    float stopped=state.probability(true);
+    assert(stopped<.5f && stopped>.49f);
+    batch.end+=123;
+    assert(!seen.each(batch,apply) && state.probability(true)==stopped);
+    batch.count=2;batch.end+=3000;batch.phoneEnd+=3000;batch.scores[1]=19;
+    assert(seen.each(batch,apply)==2 && state.probability(true)>.5f);
     noise.power=0;assert(noise.ratio(1,30)==1);
 }
 static void disruption(){

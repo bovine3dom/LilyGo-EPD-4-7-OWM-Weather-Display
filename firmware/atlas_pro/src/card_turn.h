@@ -4,7 +4,7 @@
 #include "../../../tools/ridebook/rail_activity.hpp"
 
 namespace badge::card {
-// Replay-only adapter. Use the same SD curves, branches, clock and position
+// Live rolling scores and replayed turns use the same branches, clock and position
 // cells as live GPS. A motion observation never creates a new position fix.
 class CardTurn {
     uint32_t last=0;
@@ -35,12 +35,27 @@ public:
             return end.valid() && start.score(*end.density,s,law,Chord{path,k},factor);
         });
     }
+    // The accelerometer observes speed at the end of the interval. Keep
+    // the two-query turn buffers off the badge stack.
+    Result rolling(CardPassage& path,const ridebook::TurnObservation& s,float value,
+                   const ridebook::RollingNoise& noise={},uint32_t request=0){
+        if(!std::isfinite(value) || fabsf(value)>1)return Invalid;
+        return condition(path,s,false,[&](auto& b,unsigned,ridebook::PositionFactor& factor,uint32_t){
+            auto end=b.query(s.end);
+            auto speeds=b.fusion.velocities();
+            if(!end.valid() || !speeds)return false;
+            return factor.cells(*end.density,b.trip.selected,[&](float,float,unsigned phase,int cell){
+                return noise.ratio(value,speeds->moment(phase,cell).mean);
+            }) && factor.score.valid();
+        },RouteAudit::Rolling,request);
+    }
     // Joint replay. Use each three-second score once. Match the turn and
     // release evidence on the same trajectory BEFORE computing route odds.
     Result motion(CardPassage& path,const ridebook::TurnObservation& s,float rolling,bool gyro,
                   const ridebook::RollingNoise& noise={}){
         if(!std::isfinite(rolling) || fabsf(rolling)>1)return Invalid;
-        if(!rolling && gyro)return observe(path,s);
+        if(!gyro)return this->rolling(path,s,rolling,noise);
+        if(!rolling)return observe(path,s);
         return condition(path,s,false,[&](auto& b,unsigned k,ridebook::PositionFactor& factor,uint32_t){
             ridebook::TurnStart start;
             auto q=b.query(s.start);
@@ -49,7 +64,7 @@ public:
             auto speeds=b.fusion.velocities();
             if(!end.valid() || !speeds)return false;
             ridebook::PositionFactor yaw(0);
-            if(gyro && !start.score(*end.density,s,model,Chord{path,k},yaw))return false;
+            if(!start.score(*end.density,s,model,Chord{path,k},yaw))return false;
             return factor.cells(*end.density,b.trip.selected,[&](float,float,unsigned phase,int cell){
                 float v=speeds->moment(phase,cell).mean;
                 return yaw.score.phase[phase][cell]*noise.ratio(rolling,v);
@@ -83,7 +98,8 @@ public:
         });
     }
 private:
-    template<class Score> Result condition(CardPassage& path,const ridebook::TurnObservation& s,bool partial,Score score){
+    template<class Score> Result condition(CardPassage& path,const ridebook::TurnObservation& s,bool partial,Score score,
+                                           RouteAudit::Source source=RouteAudit::Turn,uint32_t request=0){
         if(!s.valid())return Invalid;
         if(started && int32_t(s.start-last)<0)return Overlap;
         // A rewind trims the history a later GPS fix can replay, and a
@@ -118,7 +134,7 @@ private:
                 gain[k]=factor.apply(b.trip,anchor.fix.utc,s.end);
                 changed=true;
             }
-            if(changed)path.signalGain(gain,RouteAudit::Turn,{s.end});
+            if(changed)path.signalGain(gain,source,{s.end,0,request});
             return changed;
         };
         bool late=path.currentReception() && int32_t(path.lag.reports[path.lag.n-1].at-s.end)>0;

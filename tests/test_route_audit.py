@@ -114,7 +114,8 @@ class ServiceJournal(unittest.TestCase):
         for field in ('damaged_or_boundary', 'incomplete_lists', 'missing_rows', 'unfinished_queries'):
             self.assertEqual(result['counts'][field], 1)
         self.assertEqual(decode(row(1, 1, 0, b''))[0]['counts']['boots'], 0)
-        for bad in (gain(1)+gain(1), gain(1)[:-1], row(1, 32, 1, b'', listed=4), gain(1, source=12)):
+        self.assertEqual(decode(gain(1, source=12))[1][0]['source'], 'rolling')
+        for bad in (gain(1)+gain(1), gain(1)[:-1], row(1, 32, 1, b'', listed=4), gain(1, source=13)):
             with self.assertRaises(ValueError):
                 report(bad)
 

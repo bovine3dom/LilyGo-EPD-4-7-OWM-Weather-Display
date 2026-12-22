@@ -366,8 +366,74 @@ static void recordedLocks(){
     printf("Single %u, pairs at receipt %u, after later page %u, pending %u, expired %u; "
            "pairs needing phase %u, wall time only %u\n",single,immediate,later,count,expired,phase,wall);
 }
+static void rolling(){
+    Request motion{MotionOnly,q.id};uint8_t header[9]{};
+    assert(motion.read(header,false)==8 && motion.read(header,true)==8 && header[1]==Sync &&
+           !header[2] && header[3]==21 && !motion.seconds() && motion.followsJourney(true));
+    assert(motion.timeout(0,0,0,false)==12000 && motion.timeout(0,0,0,true)==16000);
+    Request check{CheckCache,q.id,false,false,true};
+    assert(check.read(header,true)==9 && header[8]==3 && header[3]==22 && !header[2]);
+    auto f=frame(RollingBatch::Type);auto p=f.bytes;
+    assert(!SignalFrame::valid(motion,p,12));
+    SignalQueue queue;auto& box=queue.rolling;
+    assert(!box.push(q,p,12,2000) && !box.push({Sync,q.id},p,12,2000));
+    assert(!box.push(motion,p,11,2000) && !box.push(motion,p,21,2000));
+    p[1]^=1;assert(!box.push(check,p,12,2000));p[1]^=1;
+    p[10]=255;assert(!box.push(motion,p,12,2000));p[10]=0;
+    p[11]=128;assert(!box.push(motion,p,12,2000));p[11]=0;
+    for(int i=0;i<6;++i)assert(box.push(motion,p,20,2000));
+    assert(!box.push(motion,p,12,2000) && !queue.losses);
+    queue.reset();assert(!box.count);
+    auto& b=box.frames[0];b.trim(2010,UINT32_MAX-4000);
+    assert(b.first==7);
+    auto row=b.record(7,2010,0x100);RollingBatch stored;
+    assert(stored.decode(row) && stored.first==7 && stored.end==2000);
+    row.listed=10;assert(!stored.decode(row));row.listed=9;
+    row.groups=10;assert(!stored.decode(row));row.groups=7;
+    row.age=120001;assert(!stored.decode(row));
+    RollingWindow w;uint32_t t=UINT32_MAX-20000;
+    assert(w.fits(0,20001,0) && w.fits(60000,0,0) && w.fits(0,0,0));
+    assert(!w.fits(20000,0,0) && !w.fits(0,20000,0) && !w.fits(0,0,40000));
+    assert(!w.due(t,90000,true,false));
+    w.result(t,true,true);
+    assert(!w.due(t+59999,90000,true,false) && w.due(t+60000,15000,true,false));
+    assert(!w.due(t+60000,14999,true,false) && !w.due(t+60000,90000,false,false));
+    assert(!w.due(t+60000,90000,true,true) && !w.due(t+600000,90000,true,false));
+    w.result(t,false,false);
+    assert(!w.due(t+60000,90000,true,false) && w.due(t+120000,90000,true,false));
+    w.result(t,false,false);assert(!w.due(t+120000,90000,true,false));
+    w.result(t,false,true);assert(w.due(t+60000,90000,true,false));
+    w.result(t,true,false);assert(!w.due(t+60000,90000,true,false));
+}
+static void rollingWire(){
+    badge::history::Inputs decoder;RollingHistory history;
+    uint32_t fields[5];
+    while(fread(fields,1,sizeof fields,stdin)==sizeof fields){
+        auto [boot,id,kind,at,now]=fields;
+        Request req{Kind(kind),id,false,kind==Locate,kind!=MotionOnly};
+        RollingInbox box;
+        for(int n;(n=getchar())!=0;){
+            uint8_t bytes[20];
+            assert(n>0 && n<=20 && fread(bytes,1,n,stdin)==unsigned(n));
+            assert(box.push(req,bytes,n,at));
+        }
+        for(unsigned j=0;j<box.count;++j){
+            auto& b=box.frames[j];
+            auto used=history.each(b,[](uint32_t,uint32_t,float){return true;});
+            auto row=b.record(boot,now,used);
+            row.crc=ridebook::record_crc((const uint8_t*)&row,76);
+            badge::history::Input e;
+            assert(decoder.read(row,e) && e.kind==badge::history::Input::Rolling && !e.utc);
+            assert(e.rolling.end==b.end && e.rolling.phoneEnd==b.phoneEnd && e.rolling.count==b.count);
+            assert(!memcmp(e.rolling.scores,b.scores,b.count));
+            assert(fwrite(&row,1,sizeof row,stdout)==sizeof row);
+        }
+    }
+    assert(feof(stdin));
+}
 int main(int argc,char** argv){
-    test();nearby();
+    test();nearby();rolling();
+    if(argc==2 && !strcmp(argv[1],"rolling")){rollingWire();return 0;}
     if(argc==2 && !strcmp(argv[1],"locks")){recordedLocks();return 0;}
     if(argc==1)return 0;
     if(!strcmp(argv[1],"bursts")){
@@ -400,7 +466,7 @@ int main(int argc,char** argv){
     if(!strcmp(argv[1],"quality")){
         Request live=q;live.history=live.report=true;
         uint8_t bytes[20]{},header[9]{};
-        assert(live.read(bytes,false)==8 && live.read(header,true)==9 && header[8]==1 && !memcmp(bytes,header,8));
+        assert(live.read(bytes,false)==8 && live.read(header,true)==9 && header[8]==3 && !memcmp(bytes,header,8));
         auto get=[&](unsigned n){assert(fread(bytes,1,n,stdin)==n);return bytes;};
         Reply r;
         assert(r.take(live,get(20),20,1000) && !r.complete && r.reason==Acquired);

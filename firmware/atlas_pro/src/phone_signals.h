@@ -3,6 +3,7 @@
 #include "phone_assist.h"
 #include "phone_forecast.h"
 #include "phone_survey.h"
+#include "phone_rolling.h"
 #include "../../../tools/ridebook/phone_orbits.hpp"
 #include <atomic>
 
@@ -51,7 +52,8 @@ class SignalQueue {
 public:
     std::atomic<unsigned> losses{0};
     ForecastInbox forecast;
-    void reset(){head=tail=losses=0;forecast.reset();}
+    RollingInbox rolling;
+    void reset(){head=tail=losses=0;forecast.reset();rolling.count=0;}
     bool push(const uint8_t* p,unsigned n,uint32_t now){
         auto t=tail.load();
         // Reject the write so a lost fragment stays in the phone outbox.

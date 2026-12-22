@@ -16,7 +16,7 @@ public:
         Open, Identity, Header, Missing, Uncertain, Invalid, OutsideLeg, Seam, Retain,
         SecondFork, Alternative, AltRetain, TooShort, Clock, Profile, Bind, CallLimit, Lookup, VertexLimit, Memory };
     enum Source : uint8_t { Launch=1, BadgeFix, PhoneFix, Network, Satellites, Terrain,
-        Ranges, PhoneSky, PhoneTerrain, Turn, Rollback };
+        Ranges, PhoneSky, PhoneTerrain, Turn, Rollback, Rolling };
     enum Flag : uint8_t { Bootstrap=4, Late=8, Replay=16, Cold=32, Competing=64, Partial=128 };
     struct Stamp {
         uint32_t tick=0,utc=0,request=0;

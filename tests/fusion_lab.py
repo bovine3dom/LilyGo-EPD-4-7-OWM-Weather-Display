@@ -25,7 +25,7 @@ FIELD = MASKS[1:] + ('no-velocity', 'no-queue', 'graph-only', 'turns', 'reverse-
                       'timed-cycle', 'local-cycle', 'cycle', 'search-cycle', 'split-cycle', 'quality', 'search', 'split',
                       'in-search', 'one-burst', 'continuous-imu',
                       'burst-control', 'arrival-order', 'probe-only', 'accelerometer',
-                      'prior-boarding', 'bearing', 'reverse-bearing', 'rolling', 'inverse', 'motion-neutral')
+                      'prior-boarding', 'bearing', 'reverse-bearing', 'no-rolling', 'rolling', 'inverse', 'motion-neutral')
 
 
 class ReceiptClock:

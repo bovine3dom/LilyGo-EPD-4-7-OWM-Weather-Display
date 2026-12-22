@@ -163,6 +163,7 @@ void pump(uint32_t real){
             if(cardRide && cardRide->currentLeg(e.channel.at) &&
                cardRide->ranges.take(e.channel))cardRide->useRange();
             return;
+        case Input::Rolling:if(cardRide)cardRide->roll(e.rolling);return;
         case Input::Provider:cardProvider(e.provider,e.when);return;
         case Input::Directions:directions(e);return;
         case Input::Survey:

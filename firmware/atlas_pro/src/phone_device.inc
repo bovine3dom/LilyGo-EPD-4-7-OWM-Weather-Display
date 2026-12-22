@@ -5,13 +5,29 @@ using namespace badge::phone;
 static Requests planner;
 static SearchWindow window=SearchWindow::field();
 static PhoneHistory history;
+static RollingWindow motionWindow;
 static bool newSample=false;
-void tripReset(uint32_t now){history.resetTrip(now);ecoPolicy.shock=0;window.pending=false;}
+void tripReset(uint32_t now){history.resetTrip(now);motionWindow={};ecoPolicy.shock=0;window.pending=false;}
 void receive(const Reply&,uint32_t,bool historical=false);
 // PSRAM survives controller teardown and light sleep. New orbits can
 // complete raw epochs from an earlier request on the same leg.
 struct Assistance {
     SignalQueue queue;
+    // Defer estimation until the radio is off. Yield to the UART, display
+    // and journal between packets, including on a full retry queue.
+    unsigned nextRolling=0;
+    bool roll(){
+        if(nextRolling>=queue.rolling.count)return false;
+        auto& b=queue.rolling.frames[nextRolling++];
+        if(replay.active())return true;
+        uint32_t now=millis();
+        b.trim(now,history.start);
+        uint16_t used=cardRide?cardRide->roll(b):0;
+        if(rideMedia.room(1,badge::RawFlight::Reserve))flightAdd(b.record(bootId,now,used));
+        Serial.printf("PHONE rolling samples=%u used=%u age_ms=%u elapsed_ms=%u\n",
+                      b.count,__builtin_popcount(used),now-b.end,millis()-now);
+        return true;
+    }
     SignalStream stream;
     PhoneFusion fusion;
     CodeHistory codes;
@@ -266,8 +282,14 @@ bool save(unsigned pref){
 // Keep transport results separate from GPS outcomes in the reply log.
 static bool usbCheck=false;
 void linkWindow(Kind kind,LinkEnd result){
-    if((kind!=Locate && kind!=CheckCache) || replay.active())return;
+    if((kind!=Locate && kind!=CheckCache && kind!=MotionOnly) || replay.active())return;
     uint32_t now=millis();
+    bool fresh=false;
+    if(result!=LinkEnd::StartFailed && radio::queue){
+        auto& box=radio::queue->rolling;
+        for(unsigned i=0;i<box.count;++i)fresh|=now-box.frames[i].end<60000;
+    }
+    motionWindow.result(now,result==LinkEnd::Delivered,fresh);
     bool opened=result!=LinkEnd::StartFailed;
     auto delayMs=[&](uint32_t t){return opened && t?int32_t(t-radio::started):-1;};
     badge::FlightRow row;
@@ -292,20 +314,26 @@ void launch(Kind kind,bool background,bool diagnostic){
     if(!usbCheck && (kind==Locate || kind==CheckCache))planner.start(kind,millis());
     const bool eligible=sdOnly && kind!=Pair;
     if(eligible){loadCache();allocate();}
-    bool need=eligible && kind!=CheckCache && aid && (kind==Sync || !gpsClock.known ||
+    bool need=eligible && kind!=CheckCache && kind!=MotionOnly && aid && (kind==Sync || !gpsClock.known ||
         !aid->stream.nav.forecast.covers(time(nullptr)+3000));
-    auto signals=eligible && aid && (kind==Locate || kind==CheckCache || need)?aid.get():nullptr;
-    if(signals)signals->begin();
+    auto signals=eligible && aid && (kind==Locate || kind==CheckCache || kind==MotionOnly || need)?aid.get():nullptr;
+    if(signals){
+        while(signals->roll()){} // A manual request can interrupt a delivery.
+        signals->nextRolling=signals->queue.rolling.count=0;
+        if(kind!=MotionOnly)signals->begin();
+    }
     if(eligible)startupSync=true;
     if(testOwns || tripped || lowPower || replay.active() || bench.phase!=badge::Bench::Idle ||
        !radio::start(kind,false,kind==Locate && !background,signals?&signals->queue:nullptr,need)){
         if(!usbCheck && (kind==Locate || kind==CheckCache))planner.result(kind,millis(),false,false);
         linkWindow(kind,LinkEnd::StartFailed);
-        state(Error);return;
+        if(kind!=MotionOnly)state(Error);
+        return;
     }
-    if(kind==Locate || kind==CheckCache)
+    if(kind==Locate || kind==CheckCache || kind==MotionOnly)
         radio::onStop=[](LinkEnd result){linkWindow(radio::request.kind,result);};
-    automatic=background;advertised=false;replyAt=0;state(Search);
+    automatic=background;advertised=false;replyAt=0;
+    if(kind!=MotionOnly)state(Search);
 }
 #ifdef H752_WIDE_TRIAL
 // Exercise discovery, encryption and the cache reply without requesting GPS
@@ -466,6 +494,7 @@ void tick(uint32_t now){
         bool ok=complete && !radio::failed && panel.linked;
         radio::stop(ok?LinkEnd::Delivered:radio::failed?LinkEnd::RadioError:
                     radio::gone?LinkEnd::Disconnected:expired?LinkEnd::Expired:LinkEnd::Cancelled);
+        if(kind==MotionOnly)return; // The closing clock is a receipt, not a GPS or time update.
         if(radio::request.forecast)aid->forecasts();
         if(kind==CheckCache && radio::request.history)aid->drain();
         if(radio::request.raw){aid->finish();saveCache();}
@@ -478,6 +507,7 @@ void tick(uint32_t now){
         else state(kind==Pair && panel.linked?Ready:expired?Timeout:Error);
         return;
     }
+    if(aid && aid->roll())return;
     if(!loaded)loadCache();
     if(aid && aid->dirty && gpsClock.known && !replay.active()){
         static uint32_t retry=0;
@@ -501,7 +531,8 @@ void tick(uint32_t now){
     // Reuse a single real map query. Skip expensive geometry while
     // both links cool down, except for the periodic diagnostic sample.
     static uint32_t reviewed=0;
-    if(planner.gps.remaining(now) && planner.checkWait(now) && now-reviewed<60000)return;
+    bool rolling=view!=View::Phone && motionWindow.due(now,loss,timedPath() && !cardRide->connection.active,ecoActive);
+    if(!rolling && planner.gps.remaining(now) && planner.checkWait(now) && now-reviewed<60000)return;
     reviewed=now;
     auto estimate=positionAt(now);
     auto scene=ecoScene(now,estimate);
@@ -513,5 +544,7 @@ void tick(uint32_t now){
     decisionLog(now,loss,d,retry,offer);
     if(d.action==Decision::Search)launch(Locate,true);
     else if(d.action==Decision::Check)launch(CheckCache,true);
+    else if(rolling && !estimate.train.pastEnd && RollingWindow::fits(d.gpsWait,d.cheapWait,offer.wait))
+        launch(MotionOnly,true);
 }
 }

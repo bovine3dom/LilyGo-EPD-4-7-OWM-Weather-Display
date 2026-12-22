@@ -16,9 +16,9 @@ final class AssistPacket {
     static final int CACHED = 8, ACQUIRED = 9;
     static final int SLOT = 15_000;
     final int kind, id, duration, target;
-    final boolean manual, extended, raw, forecast, history, adaptive, network, check, report, motion;
+    final boolean manual, extended, raw, forecast, history, adaptive, network, check, report, motion, rolling, rollingOnly;
     // A check is a zero-duration SYNC. Earlier apps send only the clock.
-    static final int CHECK_PROFILE = 22;
+    static final int ROLLING_PROFILE = 21, CHECK_PROFILE = 22;
     static final int NETWORK_TIME = 0x28, NETWORK_POSITION = 0x29;
     // Raw profile 24 adds separate dated observations. A 1.9 phone
     // interprets this as a 24 m early-stop target and keeps its normal link.
@@ -41,6 +41,8 @@ final class AssistPacket {
         int profile = input.get(3) & (raw ? 31 : 127);
         forecast = (raw || kind == SYNC) && profile == FORECAST_PROFILE;
         history = check || (raw && (profile == HISTORY_PROFILE || forecast));
+        rollingOnly = kind == SYNC && seconds == 0 && profile == ROLLING_PROFILE;
+        rolling = rollingOnly || (history && input.limit() == 9 && (input.get(8) & 2) != 0);
         adaptive = history && seconds == 25;
         network = check || (history && (input.get(3) & 32) != 0);
         duration = manual ? 45_000 : adaptive ? 25_000 : Math.min(seconds, 15) * 1000;

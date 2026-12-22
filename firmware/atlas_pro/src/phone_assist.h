@@ -12,7 +12,7 @@ namespace badge::phone {
 // Each transfer fits a default ATT MTU. The request id belongs to one radio window.
 // CheckCache is local. On the wire it is a zero-duration SYNC. An older
 // phone sends a clock, so even a mixed installation cannot trigger GPS.
-enum Kind : uint8_t {Pair=0, Sync=1, Locate=2, CheckCache=3};
+enum Kind : uint8_t {Pair=0, Sync=1, Locate=2, CheckCache=3, MotionOnly=4};
 enum class LinkEnd : uint8_t {Delivered,StartFailed,Expired,RadioError,Disconnected,Cancelled};
 enum Screen : uint8_t {Idle, Search, Compare, Bonding, Ready, Off, Forget, Timeout, Error, Forgotten, Located, ClockOnly, SearchingGPS, Miss, Coarse, Limited, Reserve, Disabled, Unavailable, Stale, Local, Received};
 // Keep radio availability, acquisition and position delivery distinct.
@@ -33,14 +33,16 @@ struct Request {
     Kind kind=Pair;uint32_t id=0;bool manual=false,raw=false,history=false,forecast=false,network=false,report=false;
     // Profile 24 advertises a dated cache pair. Older apps interpret it
     // as a 24 m stop target. The original raw profile uses 25.
-    static constexpr uint8_t HistoryProfile=24,ForecastProfile=23,CheckProfile=22;
+    static constexpr uint8_t HistoryProfile=24,ForecastProfile=23,CheckProfile=22,MotionProfile=21;
     // The automatic duration byte also negotiates long-age code frames.
     // Older phones clamp it to 15 seconds and keep the original encoding.
-    bool followsJourney(bool automatic)const{return kind==Locate || kind==CheckCache || (automatic && kind==Sync);}
+    bool followsJourney(bool automatic)const{return kind==Locate || kind==CheckCache || kind==MotionOnly || (automatic && kind==Sync);}
+    bool rolling()const{return kind==MotionOnly || (history && (kind==Locate || kind==CheckCache));}
     bool adaptive()const{return kind==Locate && raw && history && !manual;}
     unsigned seconds()const{return kind!=Locate?0:manual?45:adaptive()?25:15;}
     uint32_t timeout(uint32_t now,uint32_t start,uint32_t readAt,bool connected)const{
         if(kind==Pair)return 100000;
+        if(kind==MotionOnly)return connected?16000:12000;
         if(kind==CheckCache){
             // Give the locked phone the same discovery time as Locate.
             // A late encrypted read still needs the provider's 3 s window
@@ -57,10 +59,10 @@ struct Request {
         return std::min(95000u,uint32_t(readAt-start)+55000u);
     }
     void bytes(uint8_t* out)const{
-        out[0]=1;out[1]=kind==CheckCache?Sync:kind;
+        out[0]=1;out[1]=kind==CheckCache || kind==MotionOnly?Sync:kind;
         // Pre-1.16 phones clamp the unsigned duration to a 15 s search.
         out[2]=seconds()|(report && kind==Locate && !manual?128:0);
-        out[3]=kind==CheckCache?CheckProfile:forecast?ForecastProfile:raw && history?HistoryProfile:25;
+        out[3]=kind==MotionOnly?MotionProfile:kind==CheckCache?CheckProfile:forecast?ForecastProfile:raw && history?HistoryProfile:25;
         // Sidecar 1.13 masks the raw profile to five bits. Bit 5 adds
         // a distinct provider source and leaves both search budgets intact.
         if(kind==Locate)out[3]|=128|(raw?64:0)|(network && raw && history?32:0);
@@ -71,7 +73,7 @@ struct Request {
     unsigned read(uint8_t* out,bool repeat)const{
         bytes(out);
         if(!repeat || (kind!=Locate && kind!=CheckCache))return 8;
-        out[8]=1; // motion uncertainty on fix headers
+        out[8]=1|(rolling()?2:0); // fix uncertainty, then batched accelerometer scores
         return 9;
     }
 };

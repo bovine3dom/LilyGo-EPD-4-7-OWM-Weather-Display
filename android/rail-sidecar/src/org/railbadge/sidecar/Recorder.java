@@ -17,7 +17,7 @@ import java.util.concurrent.Executor;
 /** Only an explicit start from the visible activity opens a recording. */
 public final class Recorder extends Service {
     static final String START = "record", TEST = "test", BURSTS = "bursts", STOP = "stop", MARK = "mark", CHANNEL = "ride";
-    static final String MONITOR = "trainMotion";
+    static final String MONITOR = "trainMotion", SHARE_ROLLING = "shareRolling";
     static final String NETWORK = "networkTrial", MOTION = "motionTrial", CONTINUOUS_MOTION = "continuousMotion";
     // Assist IDs are unsigned 32-bit numbers. This stream belongs to the log.
     private static final long JOURNEY = -1;
@@ -25,6 +25,7 @@ public final class Recorder extends Service {
     static final class Live {
         final boolean trial, bursts, network, motion, continuousMotion, monitor;
         volatile TrainMotion train;
+        final RollingOutbox rolling;
         String monitorStatus(long now) {
             TrainMotion sensor = train;
             return sensor == null ? "Starting motion…" : sensor.status(now);
@@ -34,6 +35,8 @@ public final class Recorder extends Service {
             bursts = BURSTS.equals(command.getAction());
             network = !trial && command.getBooleanExtra(NETWORK, false);
             monitor = !trial && command.getBooleanExtra(MONITOR, false);
+            rolling = monitor && command.getBooleanExtra(SHARE_ROLLING, false) && Assist.running && !Assist.pairing
+                    ? new RollingOutbox() : null;
             continuousMotion = !trial && !monitor && command.getBooleanExtra(CONTINUOUS_MOTION, false);
             motion = continuousMotion || (!trial && !monitor && command.getBooleanExtra(MOTION, false));
         }
@@ -279,7 +282,8 @@ public final class Recorder extends Service {
         Events.Row info = Events.start(gps).v("assist", Assist.running && !Assist.pairing)
                 .v("linkSchema", 1).v("requestsOnly", state.bursts)
                 .v(NETWORK, state.network).v(MOTION, state.motion).v(CONTINUOUS_MOTION, state.continuousMotion)
-                .v(MONITOR, state.monitor).v("codeAudit", 1).v("transportAudit", 1).v("phaseAudit", 1);
+                .v(MONITOR, state.monitor).v(SHARE_ROLLING, state.rolling != null)
+                .v("codeAudit", 1).v("transportAudit", 1).v("phaseAudit", 1);
         if (state.trial) {
             trial = new FixTrial(this, state);
             info.v("windowMs", FixTrial.WINDOW_MS).v("spacingMs", FixTrial.SPACING_MS);
@@ -295,7 +299,7 @@ public final class Recorder extends Service {
             session.line(totals("power").v("edge", "start").toString());
         }
         if (state.monitor) {
-            state.train = new TrainMotion(getSystemService(SensorManager.class), worker, this::rolling);
+            state.train = new TrainMotion(getSystemService(SensorManager.class), worker, this::rolling, state.rolling);
             Events.Row sensor = state.train.start();
             session.line(sensor.toString());
             if (!sensor.optBoolean("listening")) {

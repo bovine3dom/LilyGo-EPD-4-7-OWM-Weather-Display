@@ -12,6 +12,7 @@ final class TrainMotion implements SensorEventListener2 {
     private final SensorManager manager;
     private final Consumer<Events.Row> output;
     private final Handler worker;
+    private final RollingOutbox outbox;
     private final RollingDetector detector = new RollingDetector(SystemClock.elapsedRealtimeNanos());
     private boolean listening;
     private long until = Long.MAX_VALUE;
@@ -21,7 +22,8 @@ final class TrainMotion implements SensorEventListener2 {
     private volatile long measuredMs, coveredMs;
     private volatile boolean unbuffered;
 
-    TrainMotion(SensorManager manager, Handler worker, Consumer<Events.Row> output) {
+    TrainMotion(SensorManager manager, Handler worker, Consumer<Events.Row> output, RollingOutbox outbox) {
+        this.outbox = outbox;
         this.manager = manager;
         this.worker = worker;
         this.output = output;
@@ -73,6 +75,7 @@ final class TrainMotion implements SensorEventListener2 {
         status = b.label();
         coveredMs = detector.blocks * (RollingDetector.STEP / 1_000_000);
         measuredMs = (b.start + RollingDetector.STEP) / 1_000_000;
+        if (outbox != null) outbox.offer(measuredMs, b.score);
         output.accept(Events.at("rolling").v("startNs", b.start).v("readyNs", b.ready)
                 .v("samples", b.samples).v("maxGapNs", b.maxGap).v("accuracy", b.accuracy)
                 .v("vibration", b.vibration).v("bounce", b.bounce).v("swing", b.swing)

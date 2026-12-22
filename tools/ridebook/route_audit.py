@@ -22,7 +22,7 @@ WINDOW = ('complete', 'chronology', 'no_layer', 'terminal', 'call_read', 'unmapp
           'alternative', 'alt_retain', 'too_short', 'clock', 'profile', 'bind', 'call_limit', 'lookup',
           'vertex_limit', 'memory')
 SOURCE = ('', 'launch', 'badge_fix', 'phone_fix', 'network', 'satellites', 'terrain', 'ranges',
-          'phone_sky', 'phone_terrain', 'turn', 'rollback')
+          'phone_sky', 'phone_terrain', 'turn', 'rollback', 'rolling')
 KEY = struct.Struct('<Ii')
 OFFER = struct.Struct('<IiiHB')
 CHANGE = struct.Struct('<III8fH')

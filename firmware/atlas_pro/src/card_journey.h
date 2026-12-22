@@ -3,6 +3,8 @@
 #include "card_times.h"
 #include "card_provider.h"
 #include "card_ranges.h"
+#include "card_turn.h"
+#include "phone_rolling.h"
 #include "connection.h"
 #include "card_motion.h"
 #include "card_boarding.h"
@@ -26,6 +28,7 @@ class CardJourney {
     char edition[65]{};
     bool retry=false,more=false,loadLeg=false;
     uint32_t legAt=0;
+    phone::RollingHistory rolling;
     // A pick can come after the receiver went dark. Replay the original
     // measurements with their original ticks, including the boarding stop.
     sd::ReceiverEpoch recent[Slots];
@@ -198,6 +201,16 @@ public:
     Connection connection;
     ProviderBank providers;
     RangeBank ranges;
+    uint16_t roll(const phone::RollingBatch& batch){
+        // The phone clock tests overlap across packets. Adjacent packets
+        // can have different transmission times on the badge clock.
+        CardTurn filter;
+        return rolling.each(batch,[&](uint32_t start,uint32_t end,float score){
+            if(connection.active || !currentLeg(start) || !passage.ready())return false;
+            if(filter.rolling(passage,{start,end},score,{},batch.request)!=CardTurn::Applied)return false;
+            refreshWinner();return true;
+        });
+    }
     bool useRange(){
         if(!ranges.condition(passage,connection,manual))return false;
         refreshWinner();return true;
@@ -271,7 +284,7 @@ private:
     }
 public:
     void reset(){
-        connection={};edition[0]=0;first=kept=stops.n=stops.excess=0;stops.transferred=false;stops.measured={};
+        rolling={};connection={};edition[0]=0;first=kept=stops.n=stops.excess=0;stops.transferred=false;stops.measured={};
         stretch=beforeStretch=0;ride.reset();clearService();
     }
     void bind(const char* id){

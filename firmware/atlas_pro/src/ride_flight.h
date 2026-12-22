@@ -8,7 +8,7 @@ struct FlightRow {
     // Reserve a wide forecast and a full receiver survey at the flush threshold.
     static constexpr unsigned BatchRows=464;
     static constexpr uint8_t Forecast=24,Points=25,Provider=26,Codes=27,Channel=28,AssistDecision=29,PhoneSky=30;
-    static constexpr uint8_t Search=31,Offers=32,Window=33,Odds=34,Roster=35,PhoneWindow=36;
+    static constexpr uint8_t Search=31,Offers=32,Window=33,Odds=34,Roster=35,PhoneWindow=36,Rolling=37;
     bool audit()const{return kind>=Search && kind<=Roster;}
     bool derived()const{return kind==Forecast || kind==Points || audit();}
     uint32_t tag=0x31474c52,boot=0,ms=0,utc=0,tod=UINT32_MAX,date=0,station=0;

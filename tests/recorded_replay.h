@@ -6,14 +6,14 @@ namespace recorded_replay {
 using history::Input;
 enum Omit {Local=1,Phone=2,Provider=4,Range=8,Rate=16,Sky=32,Count=64,Velocity=128,Queue=256,
            Track=512,Motion=1024,Mirror=2048,GraphCodes=4096,WideGPS=8192,Accel=16384,
-           PriorBoarding=32768,Rolling=65536,Bearing=131072,ReverseBearing=262144,Flip=524288,Neutral=1048576};
+           PriorBoarding=32768,Rolling=65536,Bearing=131072,ReverseBearing=262144,Flip=524288,Neutral=1048576,NoRolling=2097152};
 struct Delivery {unsigned row;uint32_t at;ridebook::TurnObservation turn;float vibration=NAN,horizontal=NAN,rolling=0;};
 struct Test {const char* name;unsigned omit,vectorArm=0;const ridebook::DarwinPrior* prior=nullptr;};
 static constexpr Test cases[]={{"all",0},{"no-badge",Local},{"no-phone",Phone},{"no-network",Provider},
     {"no-ranges",Range},{"no-rate",Rate},{"no-shadows",Sky},{"no-counts",Count},{"no-rf",Sky|Count}};
 static constexpr Test options[]={{"no-velocity",Velocity},{"no-queue",Queue},{"graph-only",Track},
     {"turns",Motion},{"reverse-turns",Motion|Mirror},{"no-graph-ranges",GraphCodes},{"wide-gps",WideGPS},
-    {"rolling",Rolling},{"inverse",Rolling|Flip},{"motion-neutral",Rolling|Neutral}};
+    {"no-rolling",NoRolling},{"rolling",Rolling},{"inverse",Rolling|Flip},{"motion-neutral",Rolling|Neutral}};
 struct Reference {unsigned row,leg;assist_timing::Target label;};
 // This sink reads the same queue as the SD writer. Only input rows
 // from the original ride can reach history::Inputs.
@@ -114,6 +114,10 @@ struct Replay {
             }
             work(e.when);break;
         case Input::Wake:if(e.age<INT32_MAX)j.gap();break;
+        case Input::Rolling:
+            // An external sensor replay replaces the recorded delivery.
+            if(!(omit&(NoRolling|Rolling|Motion|Accel)))j.roll(e.rolling);
+            break;
         case Input::Provider:if(!(omit&Provider))network+=cardProvider(e.provider,e.when);break;
         case Input::Channel:
             if(!(omit&Range) && j.currentLeg(e.channel.at) && j.ranges.take(e.channel)){
@@ -271,6 +275,7 @@ static int run(const char* path,bool vectors=false,bool darwin=false,bool discov
             if(r.speed>=0 || r.course>=0)present|=Velocity;
         }
         if(r.kind==FlightRow::Provider)present|=Provider;
+        if(r.kind==FlightRow::Rolling)present|=NoRolling;
         if(r.kind==FlightRow::Codes && r.flags==1)present|=Range|Rate|GraphCodes;
         if(r.kind==2)present|=Count;
         if(r.kind==16)present|=Sky;

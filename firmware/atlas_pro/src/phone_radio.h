@@ -121,7 +121,9 @@ inline void gatt(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
         auto& w=p->write;
         bool ok=w.need_rsp && !w.is_prep && !w.offset && w.conn_id==connection && w.handle==handle &&
             connected && !failed && (request.kind!=Pair || bonded);
-        if(ok && queue && requestedAt && !reply.utcMs && w.len && w.value[0]>=0x2c)
+        if(ok && queue && requestedAt && !reply.utcMs && w.len && w.value[0]==RollingBatch::Type)
+            ok=queue->rolling.push(request,w.value,w.len,millis());
+        else if(ok && queue && requestedAt && !reply.utcMs && w.len && w.value[0]>=0x2c)
             ok=queue->forecast.write(request,w.value,w.len);
         else if(ok && queue && requestedAt && !reply.utcMs && SignalFrame::valid(request,w.value,w.len))
             ok=queue->push(w.value,w.len,millis());
@@ -141,7 +143,6 @@ inline void stop(LinkEnd result=LinkEnd::Cancelled){
     if(!active)return;
     if(number>=0)confirm(false);
     closing=true;
-    if(onStop){onStop(result);onStop=nullptr;}
     if(connected)esp_ble_gatts_close(server,connection);
     if(advertising)esp_ble_gap_stop_advertising();
     for(unsigned i=0;i<50 && (connected || advertising);++i)delay(10);
@@ -150,6 +151,9 @@ inline void stop(LinkEnd result=LinkEnd::Cancelled){
     if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED)esp_bt_controller_disable();
     if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_INITED)esp_bt_controller_deinit();
     active=false;
+    // The controller has released the queue. The app can now drain every
+    // acknowledged motion frame, including a final write before a disconnect.
+    if(onStop){onStop(result);onStop=nullptr;}
     Serial.printf("PHONE radio off ms=%u heap=%u controller=%d\n",millis()-started,ESP.getFreeHeap(),int(esp_bt_controller_get_status()));
 }
 inline bool start(Kind kind,bool forget=false,bool manual=false,SignalQueue* signals=nullptr,bool forecast=false){

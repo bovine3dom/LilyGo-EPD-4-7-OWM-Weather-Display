@@ -26,8 +26,50 @@ def encoder(directory):
     subprocess.run(['javac', '--release', '11', '-d', directory,
                     java / 'src/org/railbadge/sidecar/AssistPacket.java',
                     java / 'src/org/railbadge/sidecar/SignalOutbox.java',
+                    java / 'src/org/railbadge/sidecar/RollingOutbox.java', java / 'test/RollingWireProbe.java',
                     java / 'test/OutboxProbe.java', java / 'test/AssistProbe.java'], check=True)
     return ['java', '-ea', '-cp', directory, 'org.railbadge.sidecar.AssistProbe', 'wire']
+
+
+def rolling_wire(bridge, reader, contacts):
+    """Return SD rows. Use the accepted sample mask for the transport test."""
+    inputs = bytearray()
+    for boot, nonce, kind, now, at, delivered, acks, blocks in contacts:
+        inputs.extend(struct.pack('>IqII', nonce, now, len(blocks), acks))
+        for end, score in blocks:
+            inputs.extend(struct.pack('>qd', end, score))
+    wire = subprocess.run([*bridge[:-2], 'org.railbadge.sidecar.RollingWireProbe'], input=inputs,
+                          check=True, stdout=subprocess.PIPE).stdout
+    framed = bytearray()
+    i = 0
+    for boot, nonce, kind, now, at, delivered, acks, blocks in contacts:
+        framed.extend(struct.pack('<5I', boot, nonce, kind, at, delivered))
+        start = i
+        while wire[i]:
+            i += 1+wire[i]
+        i += 1
+        framed.extend(wire[start:i])
+    assert i == len(wire)
+    return subprocess.run([reader, 'rolling'], input=framed, check=True, stdout=subprocess.PIPE).stdout
+
+
+def check_rolling(bridge, reader):
+    t = 2**32-4000
+    # The first write reached the badge. Its ACK went missing. Two new
+    # blocks then join those original three under a different request ID.
+    data = rolling_wire(bridge, reader, [
+        (7, 4, 2, t+1000, 100000, 104500, 0, [(t-6000, -.5), (t-3000, 0), (t, .5)]),
+        (7, 5, 3, t+7001, 106401, 107000, 6, [(t, .5), (t+3000, -1), (t+6000, 1)]),
+        (7, 6, 4, t+23000, 122000, 122900, 6, [(t+9000, .1), (t+19000, -.1)]),
+        (7, 7, 4, t+90000, 189000, 189900, 6, [])])
+    rows = list(slots(data))
+    assert all(r.kind == 37 and r.boot == 7 for r in rows)
+    assert [r.receiver_tod_ms for r in rows] == [4, 5, 6, 6]
+    assert [r.candidates for r in rows] == [7, 24, 1, 1]
+    assert [r.ms-r.age_ms for r in rows] == [99000, 105397, 108000, 118000]
+    assert [r.date for r in rows] == [t, 2000, 5000, 15000]
+    assert struct.unpack_from('5b', data, 80+28) == (-63, 0, 64, -127, 127)
+    print('Rolling: seven distinct scores, three retries, clock wrap, sensor gap and SD replay passed')
 
 
 def check_bursts(path, bridge, reader):
@@ -77,6 +119,7 @@ def compare(paths, directory):
     subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
                     str(ROOT / 'tests/test_phone_orbits.cpp'), '-o', reader], check=True)
     bridge = encoder(directory)
+    check_rolling(bridge, reader)
     retry = subprocess.run([*bridge[:-2], 'org.railbadge.sidecar.OutboxProbe'], check=True, stdout=subprocess.PIPE)
     subprocess.run([reader, 'retry'], input=retry.stdout, check=True)
     for kind in ('history', 'check', 'outcomes', 'phase', 'quality'):

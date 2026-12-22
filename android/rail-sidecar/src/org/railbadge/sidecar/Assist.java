@@ -44,6 +44,9 @@ public final class Assist extends Service {
     private byte[] firstRead;
     private byte[] second;
     private AssistSignals signals;
+    private Recorder.Live monitor;
+    private RollingOutbox.Transfer rolling;
+    private int blocksSent;
     private final SignalOutbox.Pending pending = new SignalOutbox.Pending();
     private boolean signalWrite, ending, waitingMtu;
     private OrbitForecast.Transfer forecast;
@@ -110,7 +113,8 @@ public final class Assist extends Service {
         status = text;
         if (!pairing) status += " · " + replies + " replies · " + fixes + " fixes"
                 + (cachedSent == 0 ? "" : " · " + cachedSent + " historical")
-                + (networkSent == 0 ? "" : " · " + networkSent + " network") + " · " + windows
+                + (networkSent == 0 ? "" : " · " + networkSent + " network")
+                + (blocksSent == 0 ? "" : " · " + blocksSent + " motion blocks") + " · " + windows
                 + " GPS starts · " + ((gpsMs + 500) / 1000) + " s";
         if (!stopping) getSystemService(NotificationManager.class).notify(NOTICE, notice());
     }
@@ -271,10 +275,14 @@ public final class Assist extends Service {
                 acquired = replied = false;
                 reason = detail = 0;
                 if (request.forecast) forecast = OrbitJob.transfer(request.id);
+                monitor = Recorder.live;
+                if (request.rolling && monitor != null && !monitor.stopping && monitor.rolling != null
+                        && getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) >= 15)
+                    rolling = monitor.rolling.snapshot();
                 Recorder.link(event("assistRequest").v("manual", request.manual)
                         .v("windowMs", request.duration).v("targetM", request.target).v("check", request.check)
                         .v("extended", request.extended).v("rawLink", request.raw).v("history", request.history)
-                        .v("motionQuality", request.motion)
+                        .v("motionQuality", request.motion).v("rolling", request.rolling).v("rollingOnly", request.rollingOnly)
                         .v("forecast", request.forecast).v("records", forecast == null ? 0 : forecast.count));
             }
             if (forecast != null) {
@@ -297,6 +305,11 @@ public final class Assist extends Service {
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int result) {
             if (link != g || c != data || stopping) return;
             if (result != BluetoothGatt.GATT_SUCCESS) { gattResult = result;finish("Badge rejected reply");return; }
+            if (rolling != null && rolling.count != 0) {
+                blocksSent += rolling.count;
+                Recorder.link(event("assistRollingAck").v("endMs", rolling.end).v("blocks", rolling.count));
+                rolling.ack();pump();return;
+            }
             if (signalWrite) {
                 if (cacheWrite) {
                     boolean burst = signals.outbox.burstFix();
@@ -334,6 +347,7 @@ public final class Assist extends Service {
         main.removeCallbacks(mtuTimeout);
         waitingMtu = false;
         if (link == null || request == null || stopping) return;
+        if (request.rollingOnly) { respond(); return; }
         if (request.check) { checkLocations(); return; }
         if (request.kind == AssistPacket.POSITION) { locate(); if (!ending && listener != null) pump(); }
         else respond();
@@ -573,7 +587,7 @@ public final class Assist extends Service {
         pump();
     }
     private void pump() {
-        if (signalWrite || link == null || stopping) return;
+        if (signalWrite || (rolling != null && rolling.count != 0) || link == null || stopping) return;
         long now = SystemClock.elapsedRealtime();
         SignalOutbox out = signals == null ? null : signals.outbox;
         // If a slow link ages the last sample out of the short reply,
@@ -584,6 +598,17 @@ public final class Assist extends Service {
             if (acquired) { acquired = false;reason = AssistPacket.STALE; }
         }
         byte[] p = out == null ? null : out.take(now, false);
+        // Finish each position or satellite group first. Keep a margin for the
+        // final reply. An interrupted or late batch stays on the sensor queue.
+        if (p == null && rolling != null && monitor == Recorder.live && !monitor.stopping
+                && now - readNs / 1_000_000 < request.duration + 4200L) {
+            byte[] frame = rolling.take(request.id, now);
+            if (frame != null) {
+                Recorder.link(event("assistRolling").v("endMs", rolling.end).v("blocks", rolling.count)
+                        .v("dropped", rolling.dropped).v("packet", Base64.encodeToString(frame, Base64.NO_WRAP)));
+                write(frame);return;
+            }
+        }
         // Keep measured observations ahead of the optional forecast. A slow
         // default-MTU connection must leave time for the final position.
         if (p == null && forecast != null) {
@@ -632,7 +657,7 @@ public final class Assist extends Service {
             deliveryStatus = missed();
             clock = request.miss(utc, zone, reason, detail);
         } else {
-            deliveryStatus = request.check ? "Checked locations" : "Clock sent";
+            deliveryStatus = request.rollingOnly ? "Motion check" : request.check ? "Checked locations" : "Clock sent";
             clock = request.check ? request.checked(utc, zone, shareNetwork) :
                     request.outcome(utc, zone, second != null, acquired ? AssistPacket.ACQUIRED : reason, detail);
             if (second != null) clock = withMotion(clock, fix);
@@ -692,6 +717,7 @@ public final class Assist extends Service {
                     .v("dropped", pending.dropped));
         main.removeCallbacks(mtuTimeout);
         signals = null; forecast = null; mtu = 23;
+        rolling = null;monitor = null;
         ending = signalWrite = cacheWrite = networkWrite = waitingMtu = false;
         lastNetwork = -1;
         BluetoothGatt old = link;link = null;request = null;firstRead = null;positions = null;second = null;data = null;

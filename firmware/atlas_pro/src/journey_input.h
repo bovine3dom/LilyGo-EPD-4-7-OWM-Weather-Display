@@ -4,6 +4,7 @@
 #include "provider_location.h"
 #include "range_record.h"
 #include "phone_survey.h"
+#include "phone_rolling.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -12,7 +13,7 @@ namespace badge::history {
 // Sanitize at the recorder boundary. Never copy a predicted position,
 // snapped chainage, service guess or posterior into the replay queue.
 struct Input {
-    enum Kind {Fix, Radio, Rider, Wake, Clock, Directions, Provider, Channel, Survey, Kinds} kind;
+    enum Kind {Fix, Radio, Rider, Wake, Clock, Directions, Provider, Channel, Survey, Rolling, Kinds} kind;
     uint32_t when=0,utc=0,age=0,tod=0;
     int32_t x=0,y=0;
     int16_t speed=-1,course=-1;
@@ -22,6 +23,7 @@ struct Input {
     ProviderLocation provider;
     phone::RangePiece channel;
     phone::SurveyPart survey;
+    phone::RollingBatch rolling;
     struct Reception {uint8_t systems=0,listed=0,glo=0;int8_t signal=-1,good=-1,quality=-1,used=-1;} rf;
     struct Channels {
         uint32_t words[39]{};
@@ -65,6 +67,9 @@ public:
     bool read(const FlightRow& r,Input& e){
         e={};e.when=r.ms;e.utc=r.utc;
         switch(r.kind){
+        case FlightRow::Rolling:
+            if(!e.rolling.decode(r))return false;
+            e.kind=Input::Rolling;e.utc=0;break;
         case FlightRow::PhoneSky:
             if(!e.survey.decode(r))return false;
             e.kind=Input::Survey;e.utc=0;break;
