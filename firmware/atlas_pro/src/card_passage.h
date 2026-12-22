@@ -534,7 +534,10 @@ private:
         bool dated=a.fix.utc?int32_t(fix.ms-a.at)>=0 &&
             std::abs(fix.utc-a.fix.utc-int64_t((fix.ms-a.at)/1000))<=3:b.trip.fromCall();
         auto prior=dated?b.query(fix.ms):ridebook::RailQuery{};
-        auto noise=positionNoise(fix.phone).forGap(gap).forMotion(fix.uncertainty);
+        bool boarding=boardingSearch();
+        auto noise=positionNoise(fix.phone).forGap(gap);
+        if(boarding && fix.phone)noise.course.weight=model.boarding.courseWeight;
+        noise=noise.forMotion(fix.uncertainty);
         ridebook::PositionFactor factor(fix.sigmaM,power,noise);
         float east=cosf(fix.lat*1.745329252e-7f)/.680720869f;
         auto course=noise.course.observe(fix.courseEast,fix.courseNorth,fix.kmh/3.6f);
@@ -545,9 +548,8 @@ private:
         bool scored=prior.valid() && factor.cells(*prior.density,b.trip.selected,average,
                               b.fusion.velocities(),fix.kmh/3.6f,audit && count>=2?&spatial:nullptr);
         float lost=scored?factor.recovery(nearest):0;
-        bool boarding=boardingSearch();
-        auto state=b.fusion.tuning().disruption;
-        bool carry=boarding && state.episodes.enabled();
+        auto disruption=b.fusion.tuning().disruption;
+        bool carry=boarding && disruption.episodes.enabled();
         if(scored){
             // Integrate the same tempered cell likelihoods for route odds.
             // Temper the residual, without changing the prior on reacquisition.
@@ -559,8 +561,8 @@ private:
                 // contain the wait. Keep those same trajectories until a
                 // new anchor takes over. Feeding their posterior back into
                 // their own prior would amplify the wait at every epoch.
-                state.condition(fix.ms,factor.disrupted,factor.marginal,fallback,carry?previousPlatform:0.f);
-                if(!carry)b.fusion.disruption(state);
+                disruption.condition(fix.ms,factor.disrupted,factor.marginal,fallback,carry?previousPlatform:0.f);
+                if(!carry)b.fusion.disruption(disruption);
             }
             if(audit && count>=2)result.position=logf(spatial+fallback);
             // Keep the distribution on its cells unless a unique measurement
@@ -587,7 +589,15 @@ private:
             bool retrospective=a.fix.utc && state && state->constrainedAfter(fix.ms);
             // A phone can resolve departure in speed before it resolves
             // position. A stationary grid has no moving cells to reweight.
-            bool moving=boarding && fix.phone && noise.resolvesMotion(fix.kmh/3.6f,power);
+            bool moving=false;
+            if(unique && !retrospective && error>resolution && boarding && fix.phone &&
+               noise.resolvesMotion(fix.kmh/3.6f,power)){
+                auto d=trace({int(index),1,0},hits[best].chain).d;
+                d.x*=east;
+                float dot=d.x*fix.courseEast+d.y*fix.courseNorth;
+                float forward=model.boarding.forward(dot,field::norm(d),noise.motion.alignment(fix.uncertainty));
+                moving=noise.resolvesMotion(fix.kmh/3.6f,power*forward);
+            }
             if(!unique || ((retrospective || (!moving && error>resolution)) && lost<=factor.evidence)){
                 if(retrospective){
                     auto tuning=b.fusion.tuning();
@@ -615,8 +625,8 @@ private:
             b.trip.traffic=b.pending;
             // Keep the hold clock fixed on retained cells. Only a new
             // spatial anchor can start another clearance trajectory.
-            if(model.disruption.clearance)state.anchored=state.predict(fix.ms);
-            if(model.disruption.clearance || carry)b.fusion.disruption(state);
+            if(model.disruption.clearance)disruption.anchored=disruption.predict(fix.ms);
+            if(model.disruption.clearance || carry)b.fusion.disruption(disruption);
         }
         else if(scored && b.anchor.fix.utc==previous.fix.utc)factor.apply(b.trip,previous.fix.utc,fix.ms);
         // Re-grid a resolved moving fix. Fuse along the same local track;

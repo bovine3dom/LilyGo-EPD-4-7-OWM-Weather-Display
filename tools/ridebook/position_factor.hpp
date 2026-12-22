@@ -36,7 +36,7 @@ struct PositionNoise {
     float recoveryM=1500;     // length scale of that hypothesis
     float speedPower=1,speedMps=2;
     float phonePower=1,lagAcceleration=.55f;
-    CourseNoise course; // Off until the same-epoch direction trial passes.
+    CourseNoise course; // Automatic boarding has its own phone course weight.
     float speedMemoryS=0; // Zero shares the horizontal correlation time.
     field::MotionCalibration motion{};
     PositionNoise forMotion(field::MotionQuality q)const{
@@ -211,6 +211,14 @@ struct SharedPace {
 struct BoardingNoise {
     float memoryS=600,radiusM=150,speedMps=2;
     bool refresh=true,wide=true;
+    float courseWeight=.8f;
+    // The measured course is a unit vector, or zero when absent.
+    // Average cos²(half angle) over bearing uncertainty. This controls
+    // resolution along the new track, never a second likelihood.
+    static float forward(float dot,float length,float alignment){
+        if(!(length>0) || !std::isfinite(dot))return .5f;
+        return .5f+.5f*std::clamp(dot/length,-1.f,1.f)*alignment;
+    }
     float exposure(float distance2,float sigma,float speed,field::MotionQuality quality={})const{
         if(!(radiusM>0 && speedMps>0 && distance2>=0 && sigma>=0 && speed>=0))return 0;
         // Mean of Gaussian platform and slow-motion kernels under the

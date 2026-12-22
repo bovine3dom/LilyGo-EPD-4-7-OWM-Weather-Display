@@ -428,6 +428,17 @@ static void boarding(){
     assert(receiver.resolvesMotion(4,1) && !receiver.resolvesMotion(4,.1f));
     assert(!broad.resolvesMotion(4,1) && broad.resolvesMotion(12,1));
     assert(!receiver.resolvesMotion(NAN,1) && !receiver.resolvesMotion(-4,1));
+    float against=n.forward(-2,2,1),along=n.forward(2,2,1);
+    assert(against==0 && along==1 && n.forward(0,0,1)==.5f && n.forward(0,1,1)==.5f);
+    assert(receiver.resolvesMotion(12,.5f) && !receiver.resolvesMotion(12,against));
+    field::MotionQuality wideBearing{0,field::MotionQuality::encode(90)};
+    float confidence=receiver.motion.alignment(wideBearing);
+    assert(n.forward(-2,2,confidence)>against && n.forward(2,2,confidence)<along);
+    receiver.course.weight=n.courseWeight;
+    auto exact=receiver.course.observe(1,0,12);
+    auto uncertainCourse=receiver.forMotion(wideBearing).course.observe(1,0,12);
+    assert(exact.ratio(-1,0,1)>0 && exact.ratio(-1,0,1)<uncertainCourse.ratio(-1,0,1));
+    assert(uncertainCourse.ratio(-1,0,1)<1 && uncertainCourse.ratio(1,0,1)>1);
     assert(broad.speedLikelihood(4,{4,0})>broad.speedLikelihood(4,{}));
     // When the rider may still be waiting, an apparent slowdown has
     // less influence on future interruptions. A later run restores odds.

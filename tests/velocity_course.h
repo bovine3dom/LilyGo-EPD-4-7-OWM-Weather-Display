@@ -8,6 +8,13 @@ using Direction=ridebook::TurnModel::Direction;
 enum Arm {Field,Course,Strong,Opposite,Bends,Mirror,Neutral,Count};
 static constexpr ridebook::CourseNoise courses[Bends]={{},{.35f},{.8f},{.35f,-.8f}};
 static void setCourse(CardPassage& path,bool phone,unsigned arm){
+    // Use the bearing likelihood once, either as an absolute course
+    // or in a pair. A neutral pair preserves the field estimator.
+    if(phone && arm!=Field && arm!=Neutral){
+        auto tuning=path.branchNoise();
+        tuning.boarding.courseWeight=arm<Bends?courses[arm].weight:0;
+        path.branchNoise(tuning);
+    }
     if(arm>=Bends)return;
     auto n=path.positionNoise(phone);n.course=courses[arm];path.positionNoise(phone,n);
 }
