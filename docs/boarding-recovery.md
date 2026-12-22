@@ -6,6 +6,8 @@ It kept two trains. Small differences in how well their routes fit the positions
 The phone then gave strong evidence for the other direction. Even that evidence left the wrong train in front.
 
 The combined trial recovered the direction. It still gave too much probability to one of two trains on the same track.
+The [later station calculation](rolling-replay.md#check-trains-on-the-same-track) uses the reported phone speed and course
+to resolve a departure. It also accounts for time spent waiting on the platform.
 The combined settings now run in the badge code and the host replay. The recorded badge used build `15c6901`.
 Reserve a new complete journey for validation. Check the station read time and the receiver queue on the next badge run.
 
@@ -195,7 +197,8 @@ Use [the field replay procedure](field-twin.md#replay-the-installed-model) with 
 For 21 December, use [the three rail windows](rail-trial-1221.md) and `--sync-receipts`.
 Check `choices=2 unresolved=0`. Both train choices occur after the relevant automatic searches.
 
-Use the current code for the two settings:
+Use revision `5f55ecf` for the two settings in these tables. At `da56591` the same command compares the
+installed version with the [new station model](rolling-replay.md#use-the-phone-course-during-boarding):
 
 ```sh
 replay --field-replay "$WORK/checked.ride" prior-boarding < "$WORK/refs" > "$WORK/boarding"

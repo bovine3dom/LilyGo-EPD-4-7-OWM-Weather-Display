@@ -353,6 +353,8 @@ Test the value of phone motion in existing searches and in short extra requests.
 
 ## Test long gaps
 
+[Replay rolling motion and turns together](rolling-replay.md). Compare identical motion intervals. Check the control with zero motion contrast first.
+
 Set `PRIORS` to the [Darwin table directory](darwin-progress.md) with `arrival-1.dp01` and `pass-1.dp01`.
 Run the test with an actual recording and with each simulated request offset.
 

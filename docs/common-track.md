@@ -12,6 +12,8 @@ Use that revision for the source links and commands below.
 
 ## Share part of the timing evidence
 
+See the [later check of the two Cardiff trains](rolling-replay.md#check-trains-on-the-same-track). It traces how a speed measurement can change the motion grid of only one train.
+
 `CommonTrack` in `tools/ridebook/common_track.hpp` at that revision acts on the likelihood of each new GPS measurement.
 [CardPassage](../firmware/atlas_pro/src/card_passage.h) keeps the full position and motion update within each train.
 Use a forward measurement with a resolved location on each route. Keep the existing rules for late measurements,

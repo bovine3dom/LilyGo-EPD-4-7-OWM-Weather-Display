@@ -189,6 +189,9 @@ The monitor tests a change in motion. Use an available GPS observation for immed
 
 ## Check delivery and power separately
 
+The [delivery replay](rolling-replay.md#check-the-delivery-time) compares prompt batches, timed contacts, state changes and the actual Assist schedule.
+It scores the position distributions during each hold and restart.
+
 There were 68 Assist requests with a reply. For each of the 38 matched alerts, find the next such request in the same leg.
 The median time from the GPS transition to that request was **176.61 s**. Only five requests came within 60 s.
 The first hold occurred between requests at 11:22:59 and 11:30:00. The second had a request at 12:20:55, near its end.

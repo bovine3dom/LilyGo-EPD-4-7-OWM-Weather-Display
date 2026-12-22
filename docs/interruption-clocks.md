@@ -6,6 +6,9 @@ Build with `H752_DEPARTURE_TRIAL`, `H752_WIDE_TRIAL`, `H752_DUAL_CLOCKS` and `H7
 Use [Sidecar 1.22](phone-assist.md#motion-uncertainty-in-version-122) for the two motion error fields.
 Earlier recordings retain the receiver noise floors.
 
+See the [station clock update](rolling-replay.md#keep-the-wait-and-a-running-interruption-separate) for automatic boarding.
+It keeps a platform wait separate from an interruption on the line. The tables here describe the earlier clock comparison.
+
 ## Predict a gap
 
 * **During search**, give each moving trajectory a possible brake onset. The mean onset time is 900 s.

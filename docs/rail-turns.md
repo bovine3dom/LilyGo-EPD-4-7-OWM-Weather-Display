@@ -8,6 +8,9 @@ See the [21 December field results](rail-trial-1221.md) for measured turns, trai
 
 ## Record a trial
 
+The [paired replay](rolling-replay.md#check-long-gps-outages) uses the recorded gyro and accelerometer on the same intervals.
+It includes a 30-minute test with the train stopped between calls.
+
 1. Install Rail Sidecar 1.18 or later. Start Assist. Tap **Record with Assist**.
 2. Select **Continuous GPS** and **Network location**.
 3. Under **Phone motion**, select **Whole recording · 25 Hz**. Tap **Record**.
