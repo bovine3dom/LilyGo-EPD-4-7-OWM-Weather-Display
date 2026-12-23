@@ -34,6 +34,9 @@ and motion inside a bin are lost. Use **Whole recording · 25 Hz** to keep raw v
 
 ### Check the phone with the screen off
 
+Use the [automatic overnight test](overnight-power.md) in Sidecar 1.26 to measure motion monitoring alone.
+Use the manual steps below to keep Assist scanning during both measurements.
+
 1. Unplug the phone. Start Assist. Keep the badge out of range for a first idle test.
 2. Select **Record with Assist → Requests only**. Leave phone motion **Off**. Tap **Record**.
 3. Lock the screen for at least 30 minutes. Unlock it, tap **Stop & save** and export the recording.

@@ -25,6 +25,40 @@ Sidecar limits the processor hold at a change to five seconds. The phone can sle
 The log includes actual elapsed time, delay, uptime, screen activity, battery saver state and charge at each boundary.
 The phone ends the test if a change is more than one hour late.
 
+### Pixel 10a, 22–23 December 2026
+
+Sidecar 1.26 completed the four phases in 5 h 30 min 25 s after settling.
+The screen stayed off. The phone stayed on battery with the same power saver setting.
+Sidecar made zero location requests and zero badge contacts. The charge counter decreased by 230 mAh during measurement.
+
+| Start UTC | Motion | Elapsed min | Charge used, mAh | Mean phone current, mA | Time awake |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 23:15:03 | Off | 66.51 | 52.5 | 47.36 | 9.23% |
+| 00:21:33 | On | 66.00 | 42.5 | 38.64 | 8.74% |
+| 01:27:33 | On | 92.91 | 77.5 | 50.05 | 13.41% |
+| 03:00:28 | Off | 105.00 | 57.5 | 32.86 | 7.43% |
+
+The two on-minus-off comparisons gave **−8.73 and +17.19 mA**. Their mean was **+4.23 mA**.
+The second motion phase also had the most time awake. Android uptime includes all apps.
+As a sensitivity check, divide total charge by total time for each mode.
+This gives 45.31 mA on and 38.48 mA off, a difference of +6.83 mA.
+The two methods fall on opposite sides of the 5 mA target. Repeat the test to estimate the extra current.
+
+The processor slept for 88.5% of the two motion phases.
+The ICM45631 accelerometer supplied 477,043 samples at 50.03 Hz. Its buffer held up to 3,000 samples.
+The detector completed **3,178 consecutive three-second blocks** in 9,534.39 s of motion monitoring.
+The two ends account for the remaining 0.39 s. The detector counted zero gaps over 100 ms.
+The first six blocks filled the history. All 3,172 subsequent decisions were **Quiet**.
+Nine individual blocks had positive scores. The seven-block average kept the quiet state through these disturbances.
+
+For each block, subtract the end of measurement from `readyNs`.
+The median delay was 5.01 s. The 95th percentile was 12.21 s and the maximum was 16.46 s.
+At most 46 blocks became available in any 120 s interval. These fit in the 54-block [motion queue](phone-assist.md#read-the-motion-packets).
+Use the paired test to measure actual Bluetooth delivery and extra current on both devices.
+
+Use `overnight_power.py` for the four battery intervals and the `monitor` section of `imu_events.py` for the detector checks.
+The brief screen unlock before measurement belongs to the settling period.
+
 ## Phone and badge
 
 The badge sets the schedule. It waits five minutes after the start exchange.

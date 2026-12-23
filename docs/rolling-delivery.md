@@ -8,7 +8,8 @@ During a GPS gap the badge can ask for more scores every two minutes. Endurance 
 **Why two minutes?** In the 21 December development replay, this interval kept 87% of the one-minute gain on complete forecasts.
 The extra radio time fell from 14.3 to 7.0 minutes. The average score during two unexpected stops changed from 310 to 313 m.
 The one-minute schedule gave earlier updates and better complete forecasts. Both schedules still gave too little coverage at several levels.
-The phone and badge need a field test for battery use, discovery time and sensor coverage during sleep.
+The [Pixel 10a overnight test](overnight-power.md#pixel-10a-2223-december-2026) recorded continuous motion data during sleep.
+Use the paired test to measure battery use and discovery time during delivery.
 
 ## Check the link
 
