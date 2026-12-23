@@ -16,13 +16,16 @@ struct Assistance {
     // Defer estimation until the radio is off. Yield to the UART, display
     // and journal between packets, including on a full retry queue.
     unsigned nextRolling=0;
+    bool motionChanged=false;
     bool roll(){
         if(nextRolling>=queue.rolling.count)return false;
         auto& b=queue.rolling.frames[nextRolling++];
         if(replay.active())return true;
         uint32_t now=millis();
         b.trim(now,history.start);
-        uint16_t used=cardRide?cardRide->roll(b):0;
+        uint16_t used=cardRolling(b);
+        motionChanged|=used!=0;
+        if(nextRolling==queue.rolling.count && motionChanged && !detached && badge::mapView(view))redraw=true;
         if(rideMedia.room(1,badge::RawFlight::Reserve))flightAdd(b.record(bootId,now,used));
         Serial.printf("PHONE rolling samples=%u used=%u age_ms=%u elapsed_ms=%u\n",
                       b.count,__builtin_popcount(used),now-b.end,millis()-now);
@@ -321,6 +324,7 @@ void launch(Kind kind,bool background,bool diagnostic){
     if(signals){
         while(signals->roll()){} // A manual request can interrupt a delivery.
         signals->nextRolling=signals->queue.rolling.count=0;
+        signals->motionChanged=false;
         if(kind!=MotionOnly)signals->begin();
     }
     if(eligible)startupSync=true;

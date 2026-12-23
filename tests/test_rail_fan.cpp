@@ -275,6 +275,53 @@ void episodes(){
     assert(j.query(240) && j.pose.p.x==held && j.pose.v<1);
     assert(observe(18)>prior && j.pose.v>24);
 }
+void rolling(){
+    Journey j;
+    j.filter.reset();j.filter.update({1,{250,0},{0,0},3});
+    j.fan.departure=departureTrial();j.fan.episodes=searchCycle;
+    RollingTrace trace;
+    auto apply=[&](){return j.fan.roll(j.filter,1,trace);};
+    // Sum both travel directions. At rest the digitisation direction of
+    // the track can put the leading marker on either side of the fix.
+    auto progress=[&](){
+        assert(j.query(120));float away=0;
+        for(unsigned i=0;i<j.law.n;++i){
+            auto& p=j.law.paths[i];away+=p.mass*(1-p.below(100-j.axes[i].s));
+        }
+        return away/j.law.total;
+    };
+    auto prior=progress();
+    trace.add(1000,1,1);
+    assert(!apply() && progress()==prior);
+    for(unsigned i=1;i<=20;++i)trace.add(1000+3000*i,2,-1);
+    assert(apply());
+    auto quiet=progress();
+    assert(quiet<prior && !apply() && progress()==quiet);
+    for(unsigned i=21;i<=40;++i)trace.add(1000+3000*i,3,1);
+    assert(apply());
+    auto running=progress();
+    assert(running>prior && running>.5f);
+    // A redraw, an earlier forecast and a new graph use the same samples.
+    assert(j.query(60) && progress()==running);
+    j.fan.clear();assert(apply() && progress()==running);
+    trace.clear();assert(!apply() && progress()==prior);
+    // Use a moving train with brake, stand and restart trajectories.
+    Journey train;train.fan.episodes=searchCycle;
+    auto update=[&](){return train.fan.roll(train.filter,1,trace);};
+    auto locate=[&](){assert(train.query(120));return train.pose.p.x;};
+    float cruise=locate();
+    for(unsigned i=20;i<=40;++i)trace.add(1000+3000*i,6,-1);
+    assert(update());
+    float held=locate();
+    assert(held<cruise && train.pose.v<1);
+    // Older range evidence still enters its own grid. Its arrival order
+    // relative to the motion packet must leave the joint result unchanged.
+    auto radio=[&](){return train.fan.condition(train.filter,91,train.law,
+        [](auto,float,float,float v,const auto&){return 1+v/25;});};
+    assert(radio());float joint=locate();
+    assert(joint>held);
+    train.fan.clear();assert(radio() && update() && locate()==joint);
+}
 void frontier(){
     Journey j;j.graph.cut=1;
     assert(j.query(10) && j.fan.pending()==1 && !j.law.partial);
@@ -285,4 +332,4 @@ void frontier(){
     assert(j.query(160) && j.pose.p.x>4100 && !j.law.partial);
 }
 }
-int main(){rangeEvidence();motion();evidence();rejoin();departure();episodes();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}
+int main(){rangeEvidence();motion();evidence();rejoin();departure();episodes();rolling();frontier();std::puts("Rail fan: fork, merge, time, coverage, receiver and branch budgets passed.");}

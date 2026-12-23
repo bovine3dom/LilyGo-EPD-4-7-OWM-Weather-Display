@@ -250,6 +250,11 @@ public:
         }
     }
     bool canScore()const{return count && !dirty && !codes.waiting;}
+    bool roll(const ridebook::RollingTrace& trace){
+        if(!count || dirty)return false;
+        fan.observedStand=fan.departure.publicShare>0?observedStand():0;
+        return fan.roll(positionBank(),entry(anchor()).fix.t,trace);
+    }
     template<class Vote> bool condition(uint32_t tick,Vote vote,int64_t stamp=0){
         if(!canScore())return false;
         float start=entry(anchor()).fix.t;
@@ -275,8 +280,9 @@ public:
     }
     void episodeNoise(ridebook::EpisodeNoise model){
         auto& e=fan.episodes;
-        if(codes.used && (e.onsetS!=model.onsetS || e.holdS!=model.holdS || e.brake!=model.brake)){
-            codes=closed;fan.forgetEvidence();
+        if(e.onsetS!=model.onsetS || e.holdS!=model.holdS || e.brake!=model.brake){
+            if(codes.used)codes=closed;
+            fan.forgetEvidence();
         }
         e=model;
     }
@@ -288,10 +294,11 @@ public:
         // The distances associated with the quantiles change when the
         // service clock takes over from the unidentified departure clock.
         auto& d=fan.departure;
-        if(codes.used && (d.probability!=model.probability || d.waitSeconds!=model.waitSeconds ||
+        if(d.probability!=model.probability || d.waitSeconds!=model.waitSeconds ||
            d.cruise!=model.cruise || d.slowMps!=model.slowMps ||
-           d.directionSeconds!=model.directionSeconds || d.publicShare!=model.publicShare)){
-            codes=closed;fan.forgetEvidence();
+           d.directionSeconds!=model.directionSeconds || d.publicShare!=model.publicShare){
+            if(codes.used)codes=closed;
+            fan.forgetEvidence();
         }
         d=model;
     }

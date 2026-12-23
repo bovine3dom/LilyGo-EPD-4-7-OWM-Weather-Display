@@ -63,6 +63,7 @@ struct Replay {
         }
     }
     unsigned local=0,phoneFix=0,network=0,reports=0,directions=0,groups=0,used=0,choices=0,unresolved=0;
+    unsigned timedBlocks=0,graphBlocks=0,received=0;
     void work(uint32_t now){
         if(binding::cardRide->connection.active)return;
         // A raw burst can arrive before the first forecast. Configure
@@ -116,7 +117,12 @@ struct Replay {
         case Input::Wake:if(e.age<INT32_MAX)j.gap();break;
         case Input::Rolling:
             // An external sensor replay replaces the recorded delivery.
-            if(!(omit&(NoRolling|Rolling|Motion|Accel)))j.roll(e.rolling);
+            if(!(omit&(NoRolling|Rolling|Motion|Accel))){
+                if(discovery)discovery->configureFan();
+                received+=e.rolling.count-e.rolling.first;
+                unsigned n=__builtin_popcount(cardRolling(e.rolling));
+                (timedPath()?timedBlocks:graphBlocks)+=n;
+            }
             break;
         case Input::Provider:if(!(omit&Provider))network+=cardProvider(e.provider,e.when);break;
         case Input::Channel:
@@ -192,6 +198,8 @@ struct Replay {
             // retaining choice boundaries and every receiver update.
             if(cardNet){
                 cardNet->departureNoise(discovery->departure);
+                cardNet->episodeNoise(discovery->episodes);
+                j.rollGraph(*cardNet);
                 e.network(law,*cardNet,now*.001f,"card-track");
             }
             j.connection.position(e,law,now,cardNet?cardNet->modeMass(false):1,cardNet?cardNet->modeMass(true):0);
@@ -252,6 +260,8 @@ struct Replay {
             fprintf(stderr,"%s: %s=%u applied=%u no_path=%u anchor=%u overlap=%u invalid=%u transfer=%u graph_applied=%u\n",
                     test.name,omit&Rolling?"blocks":"turns",sent,turns[0],turns[1],turns[2],turns[3],turns[4],turns[5],trackSamples);
         }
+        if(received)fprintf(stderr,"%s: motion blocks=%u immediate_timed=%u immediate_graph=%u\n",
+                            test.name,received,timedBlocks,graphBlocks);
         assert(label==refs.end());
         if(vectorArm==velocity_trial::Bends)fprintf(stderr,"Bend pairs: badge=%u (unavailable %u), phone=%u (unavailable %u)\n",
                                 pairs[0].applied,pairs[0].unavailable,pairs[1].applied,pairs[1].unavailable);

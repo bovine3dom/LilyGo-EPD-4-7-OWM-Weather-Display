@@ -38,16 +38,19 @@ public:
     // The accelerometer observes speed at the end of the interval. Keep
     // the two-query turn buffers off the badge stack.
     Result rolling(CardPassage& path,const ridebook::TurnObservation& s,float value,
-                   const ridebook::RollingNoise& noise={},uint32_t request=0){
+                   const ridebook::RollingNoise& noise={},uint32_t request=0,unsigned first=0){
         if(!std::isfinite(value) || fabsf(value)>1)return Invalid;
-        return condition(path,s,false,[&](auto& b,unsigned,ridebook::PositionFactor& factor,uint32_t){
+        return condition(path,s,true,[&](auto& b,unsigned,ridebook::PositionFactor& factor,uint32_t start){
+            // A fix inside a block replaces the earlier grid. Only the
+            // fraction after that fix can distinguish the new trajectories.
+            float observed=value*(float(s.end-start)/(s.end-s.start));
             auto end=b.query(s.end);
             auto speeds=b.fusion.velocities();
             if(!end.valid() || !speeds)return false;
             return factor.cells(*end.density,b.trip.selected,[&](float,float,unsigned phase,int cell){
-                return noise.ratio(value,speeds->moment(phase,cell).mean);
+                return noise.ratio(observed,speeds->moment(phase,cell).mean);
             }) && factor.score.valid();
-        },RouteAudit::Rolling,request);
+        },RouteAudit::Rolling,request,first);
     }
     // Joint replay. Use each three-second score once. Match the turn and
     // release evidence on the same trajectory BEFORE computing route odds.
@@ -99,7 +102,7 @@ public:
     }
 private:
     template<class Score> Result condition(CardPassage& path,const ridebook::TurnObservation& s,bool partial,Score score,
-                                           RouteAudit::Source source=RouteAudit::Turn,uint32_t request=0){
+                                           RouteAudit::Source source=RouteAudit::Turn,uint32_t request=0,unsigned first=0){
         if(!s.valid())return Invalid;
         if(started && int32_t(s.start-last)<0)return Overlap;
         // A rewind trims the history a later GPS fix can replay, and a
@@ -111,7 +114,7 @@ private:
             result=NoPath;
             bool changed=false;
             float gain[CardPassage::Limit]{};
-            for(unsigned k=0;k<path.branches();++k){
+            for(unsigned k=first;k<path.branches();++k){
                 auto& b=path.branch(k);
                 auto anchor=ridebook::measuredAnchor(b.tt,b.trip,b.anchor,s.end);
                 if(!anchor.fix.utc && !b.trip.fromCall())continue;

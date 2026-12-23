@@ -788,6 +788,22 @@ static void singlePhoneFix(){
             assert(!e.axes.onFoot && e.axes.trace && law.n>1);
             assert(!timedPath() && !e.train.point.ok && law.paths[0].key.run<0);
             assert(field::norm(e.pose.p-receiverCentre)<65 && e.density()==&law);
+            // A packet straddles the anchor: one old block, half of the
+            // second and all of the third. Delivery and a retry are RAM-only.
+            cardNet->searchMotion(true);
+            phone::RollingBatch block;block.count=3;block.end=64500;block.phoneEnd=15000;
+            block.request=37;std::fill_n(block.scores,3,100);
+            auto opened=mounts;auto rail=automaticRailMass();
+            assert(cardRolling(block)==6 && !cardRide->rollGraph(*cardNet));
+            block.end+=90;++block.request;
+            assert(!cardRolling(block) && mounts==opened && !cardRide->visits() && rail==automaticRailMass());
+            cardNet->searchMotion(false);cardNet->searchMotion(true);
+            assert(cardRide->rollGraph(*cardNet) && !cardRide->rollGraph(*cardNet));
+            cardRide->changeMode(68000);
+            block.phoneEnd+=15000;block.end+=15000;
+            assert(!cardRolling(block));
+            cardRide->changeMode(81000);
+            assert(!cardRide->rollGraph(*cardNet));
             // A selected train with an unreadable route may never acquire
             // an unrelated marker or a camera prediction from the graph.
             cardRide->manual=true;field::Pose ahead;
@@ -1190,6 +1206,24 @@ static void inferredPassage(const CardTrain& t,unsigned lowKm,unsigned highKm,
                     auto &a=law.paths[k],&b=expected.paths[k];assert(a.mass==b.mass);
                     for(int i=0;i<=law.N;++i)assert(a.x[i]==b.x[i] && a.law.at(i)==b.law.at(i));
                 }
+            }
+            // Compare a block that crosses the receiver fix with half
+            // power on the part after it. The previous block stays on SD.
+            float gain=0;
+            for(bool split:{false,true}){
+                j.reset();j.manual=true;
+                atlas.beginFrame();j.passage.prepare(atlas.rideFiles(),lookup,t,true);end();starts=mounts;
+                auto& b=j.passage.active();b.anchor=measured;b.trip.started=true;
+                auto at=measured.at;
+                if(split){
+                    phone::RollingBatch batch;batch.count=2;batch.phoneEnd=5000;batch.end=at+1500;
+                    batch.scores[0]=-127;batch.scores[1]=127;
+                    assert(j.roll(batch,nullptr)==2 && !j.roll(batch,nullptr));
+                }else assert(CardTurn{}.rolling(j.passage,{at,at+1500},.5f)==CardTurn::Applied);
+                auto state=b.trip.joint.find(b.trip.selected);
+                assert(state && b.anchor.at==at && !j.visits());
+                if(!split)gain=state->logGain();
+                assert(gain && gain==state->logGain());
             }
             // An SD session owns both receivers. A radio gap preserves
             // the learned rates. The next train gets two fresh priors.
@@ -2070,6 +2104,33 @@ static void boardingWithoutFix(){
         }
         assert(mounts==m);
         if(relation==R::Here)railContext(journey.passage,journey.choice,t);
+        if(relation==R::Here && !strcmp(train,"9015")){
+            // A choice can reconstruct a timetable after a motion delivery.
+            // Compare both orders across tick wrap and retry on the new clock.
+            phone::RollingBatch batch;batch.count=3;batch.request=41;batch.phoneEnd=6000;batch.end=t+201000;
+            std::fill_n(batch.scores,3,100);
+            ridebook::PositionDensity expected;
+            for(bool before:{false,true}){
+                journey.reset();journey.bind(atlas.timetableId());
+                if(before)assert(!journey.roll(batch,nullptr));
+                atlas.beginFrame();assert(journey.fromStation(atlas.rideFiles(),p,utc*1000+210000,t+210000));end();
+                if(!before)assert(journey.roll(batch,nullptr)==7);
+                else for(unsigned i=0;i<batch.count;++i)assert(journey.motionPending() && journey.resumeMotion());
+                assert(!journey.motionPending() && !journey.resumeMotion());
+                auto& path=journey.passage;auto& b=path.active();
+                auto state=b.trip.joint.find(b.trip.selected);
+                assert(state && state->logGain()!=0 && !state->reports && b.trip.joint.at==batch.end);
+                assert(!b.anchor.fix.utc && !journey.visits());
+                auto revision=path.revision();assert(!journey.roll(batch,nullptr) && path.revision()==revision);
+                assert(path.position(marker,law,t+240000));
+                if(!before)expected=law;
+                assert(law.n && law.n==expected.n);
+                for(unsigned k=0;k<law.n;++k){
+                    auto &a=law.paths[k],&b=expected.paths[k];assert(a.mass==b.mass);
+                    for(int i=0;i<=law.N;++i)assert(a.x[i]==b.x[i] && a.law.at(i)==b.law.at(i));
+                }
+            }
+        }
         assert(journey.select(1,t) && !journey.manual && !journey.passage.ready() && !journey.list.n);
         // Delivery after the millis wrap must use the measurement side of the change.
         sd::ReceiverEpoch late{4888030,235500,utc-30,t-30000,45,11,true,0,true};

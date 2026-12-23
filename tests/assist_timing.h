@@ -162,7 +162,7 @@ static void settle(uint32_t when){
     for(int k=0;k<256;++k){
         binding::cardWork(when,true);assert(!binding::cardRide->error);
         auto& j=*binding::cardRide;
-        if(!j.hasWork() && !(binding::cardNet && binding::europeanTrack() && binding::cardNet->due(when)) &&
+        if(!j.hasWork() && !j.motionPending() && !(binding::cardNet && binding::europeanTrack() && binding::cardNet->due(when)) &&
            !(binding::cardNet && !j.manual && !j.connection.active && !binding::timedPath() &&
              (binding::hasFix || j.providers.available()) && j.ranges.graphPending(*binding::cardNet)))return;
     }

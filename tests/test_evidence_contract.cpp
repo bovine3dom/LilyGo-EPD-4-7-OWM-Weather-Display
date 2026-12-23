@@ -191,6 +191,60 @@ static void rolling(){
     assert(seen.each(batch,apply)==2 && state.probability(true)>.5f);
     noise.power=0;assert(noise.ratio(1,30)==1);
 }
+// The search clock can receive several packets after the latest satellite
+// burst. Reconstruct the same history on replacement geometry, once.
+static void rollingSearch(){
+    RollingTrace trace;
+    RollingRanks<1> ranks;
+    auto read=[&](){
+        return trace.drain(ranks.cursor,[&](uint32_t end,uint32_t request,float score){
+            assert(request==1 || request==2);
+            return ranks.add(end/1000.f,score,[](unsigned root,auto vote){
+                assert(!root);vote(0,0);vote(1,20);
+            });
+        });
+    };
+    auto odds=[&](float t){return expf(ranks.weight(t)*(ranks.log(0,1)-ranks.log(0,0)));};
+    trace.add(3000,1,.05f);
+    assert(read() && odds(2)==1 && odds(3)>1 && odds(3)<1.02f);
+    for(unsigned i=2;i<=41;++i)trace.add(i*3000,1,-1);
+    assert(read());
+    float quiet=odds(123);
+    assert(quiet>0 && quiet<.01f && odds(243)>quiet && odds(243)<1);
+    assert(!read() && odds(123)==quiet);
+    for(unsigned i=42;i<=81;++i)trace.add(i*3000,2,1);
+    assert(read() && odds(243)>1);
+    float recovered=odds(243);
+    ranks.clear();
+    assert(read() && odds(243)==recovered);
+    trace.clear();
+    assert(!trace.current(ranks.cursor));
+    for(unsigned i=1;i<=220;++i)trace.add(i*3000,i,.125f);
+    unsigned last=20;
+    assert(trace.drain(ranks.cursor,[&](uint32_t t,uint32_t r,float s){
+        assert(++last==r && t==r*3000 && s==.125f);return true;
+    }) && last==220);
+    // Expand the service bank midway through a rebuild. A live packet
+    // can arrive while a different clock still needs older intervals.
+    trace.clear();trace.add(3000,1,.25f);trace.add(6000,2,.5f);
+    trace.prepare(true);
+    unsigned applications[3]{};
+    auto apply=[&](unsigned width){
+        return trace.resume(width,[&](uint32_t t,uint32_t r,float,unsigned first){
+            assert(r*3000==t && r<=3 && first<width);
+            for(unsigned k=first;k<width;++k){
+                assert(!(applications[r-1]&(1u<<k)));
+                applications[r-1]|=1u<<k;
+            }
+            return true;
+        });
+    };
+    assert(apply(2) && trace.pending() && applications[0]==3);
+    trace.add(9000,3,-.25f,2);applications[2]=3;
+    trace.prepare(false);
+    assert(apply(4) && apply(4) && apply(4) && !apply(4) && !trace.pending());
+    for(unsigned mask:applications)assert(mask==15);
+}
 static void disruption(){
     // One track, two speeds. The same interruption hypothesis contributes
     // to the phase likelihood and to the marginal for the next measurement.
@@ -605,7 +659,7 @@ static void partialCodes(){
 }
 int main(){
     partialCodes();motionAccuracy();
-    course();mobility();discovery();disruption();rolling();sharedPace();
+    course();mobility();discovery();disruption();rolling();rollingSearch();sharedPace();
     pixel::RangeNoise ranges;
     assert(!ranges.weight(-1,0) && ranges.weight(-1,1)>0);
     assert(ranges.weight(-1,400)<ranges.weight(-1,750) && ranges.weight(-1,750)<ranges.weight(-1,2000));

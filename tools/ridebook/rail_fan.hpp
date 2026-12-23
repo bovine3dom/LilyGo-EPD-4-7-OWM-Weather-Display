@@ -3,6 +3,7 @@
 #include "../field_atlas/tracker.hpp"
 #include "rail_density.hpp"
 #include "rail_departure.hpp"
+#include "rail_rolling.hpp"
 
 namespace ridebook {
 // Ground metres in the local graph. A dated train can have an uncertain
@@ -92,7 +93,8 @@ template<class Graph> class RailFan {
         float rho=cov.after(std::max(0.f,c.age-gap),sigma).correlation(gap,sigma);
         return std::min(1.f,noise.rangeDiffusion*(1-rho));
     }
-    void posterior(PositionDensity& d,field::Axis* origin,float t){
+    RollingRanks<2*K> rolling;
+    void posterior(PositionDensity& d,field::Axis* origin,float t,float motionWeight=0){
         // Recreate the conditional CDF from the untouched kinematic law.
         // Scale all paths together. Keep the known missing fraction.
         float peak=-INFINITY,logs[K][N];
@@ -100,7 +102,8 @@ template<class Graph> class RailFan {
             auto& p=d.paths[j];
             for(int i=0;i<N;++i){
                 float w=p.law.mass(i);
-                float l=w>0?logf(w)+logf(p.mass)+previous(lanes[j].road,i):-INFINITY;
+                float factor=motionWeight?motionWeight*rolling.log(lanes[j].root,i):previous(lanes[j].road,i);
+                float l=w>0?logf(w)+logf(p.mass)+factor:-INFINITY;
                 peak=std::max(peak,l);logs[j][i]=l;
             }
         }
@@ -108,7 +111,7 @@ template<class Graph> class RailFan {
         float total=0;
         for(unsigned j=0;j<d.n;++j){
             auto& p=d.paths[j];float sum=0;
-            float fresh=diffusion(lanes[j].root,t);
+            float fresh=motionWeight?0:diffusion(lanes[j].root,t);
             auto prior=p.law;
             for(int i=0;i<N;++i)p.law.cdf[i+1]=sum+=expf(logs[j][i]-peak);
             total+=sum;p.mass=sum;
@@ -272,7 +275,35 @@ public:
         return extra+c.speed*(episodes.enabled()?running(c,u).rate:1);
     }
     explicit RailFan(const Graph& graph,TurnNoise model={}):g(graph),noise(model){}
-    void forgetEvidence(){evidence.n=0;}
+    void forgetEvidence(){evidence.n=0;rolling.clear();}
+    // A block observes the speed on each possible departure or interruption
+    // clock. The speed at a fixed rank is the same on every exit of a fork.
+    // Avoid a graph projection for every sample in a delayed packet.
+    template<class Bank> bool roll(const Bank& bank,float start,const RollingTrace& trace){
+        if(!trace.current(rolling.cursor))rolling.clear();
+        if(!(departure.probability>0 || episodes.enabled()))return false;
+        uint32_t ms=uint32_t(std::llround(double(start)*1000.));
+        return trace.drain(rolling.cursor,[&](uint32_t end,uint32_t,float score){
+            int32_t elapsed=end-ms;
+            if(elapsed<=0)return false;
+            if(uint32_t(elapsed)<RollingTrace::Step)score*=float(elapsed)/RollingTrace::Step;
+            float t=start+elapsed/1000.f;
+            if(departure.probability>0)clock.prepare(departure,observedStand);
+            return rolling.add(t,score,[&](unsigned root,auto vote){
+                field::Component c;
+                if(!bank.component(t,root%K,c,{},true))return;
+                if(root>=K){
+                    if(!departure.probability)return;
+                    c.speed=0;
+                }
+                for(int i=0;i<N;++i)vote(i,cellSpeed(c,i));
+            });
+        });
+    }
+    float cellSpeed(const field::Component& c,int i)const{
+        float wait=departure.probability>0?.5f*(clock.wait[i]+clock.wait[i+1]):INFINITY;
+        return rankSpeed(c,.5f*(MotionLaw::normal(i)+MotionLaw::normal(i+1)),wait);
+    }
     void clear(){forgetEvidence();used=n=0;request=0;boundary=-1;std::fill_n(roots,2*K,0);}
     int pending()const{return boundary;}
     static bool routed(field::Axis a){return a.id< -1;}
@@ -312,11 +343,7 @@ public:
             auto point=[&](float x){return trace(bank,axes[j],x,nullptr);};
             for(int i=0;i<N;++i)if(p.law.mass(i)>0){
                 float x=p.x[i],y=p.x[i+1];
-                float speed=lane.motion.speed;
-                if(lane.motion.extra){
-                    float wait=.5f*(clock.wait[i]+clock.wait[i+1]);
-                    speed=rankSpeed(anchor,.5f*(MotionLaw::normal(i)+MotionLaw::normal(i+1)),wait);
-                }
+                float speed=lane.motion.extra?cellSpeed(anchor,i):lane.motion.speed;
                 float v=vote(point,x,y,speed,anchor);
                 if(!(v>0 && std::isfinite(v)))return false;
                 row.prefix[i]=uint16_t(prefix(lane.road,axes[j].s+.5f*(x+y)));
@@ -443,7 +470,13 @@ public:
         law.omittedMass=prior>0?std::clamp(1-law.total/prior,0.f,1.f):1;
         law.partial=law.omittedMass>.0001f;
         if(!count)return false;
-        if(conditioned && evidence.n && t>=evidence.at){posterior(law,origin,t);count=law.n;}
+        bool radio=conditioned && evidence.n && t>=evidence.at;
+        if(radio)posterior(law,origin,t);
+        // The range posterior already includes its own age diffusion.
+        // Condition those same cells on motion, with its separate memory.
+        float motion=conditioned && !goal.known && !(goal.cruise>0)?rolling.weight(t):0;
+        if(motion)posterior(law,origin,t,motion);
+        count=law.n;
         // Splitting the upper tail at a future turnout must not pull the
         // median backwards. All exits from this anchor measure progress
         // on the same distance clock. Project it onto a supported point.
@@ -456,7 +489,7 @@ public:
         if(marker)*marker=centre;
         pose=trace(bank,origin[0],centre);
         pose.v=m.speed;pose.state=anchor.mean.state;
-        if(conditioned && evidence.n && t>=evidence.at && m.extra && episodes.enabled() &&
+        if((radio || motion) && m.extra && (episodes.enabled() || motion) &&
            !goal.known && !(goal.cruise>0)){
             float u=retained(m,centre+m.centre);
             pose.v=rankSpeed(anchor,u,waiting?departure.wait(u,observedStand):INFINITY);

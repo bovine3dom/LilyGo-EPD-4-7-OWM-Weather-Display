@@ -90,7 +90,8 @@ void pump(uint32_t real){
     auto& t=*tape;auto& c=t.clock;
     if(c.error || c.finished)return;
     // Do not outrun the receiver epoch queue or read RID with the atlas mounted.
-    bool busy=ui.occupied() || touchMap || (cardRide->hasWork() && !cardRide->error && sdTerrain.timetableId()
+    bool busy=ui.occupied() || touchMap || cardRide->motionPending() ||
+              (cardRide->hasWork() && !cardRide->error && sdTerrain.timetableId()
                       && (hasFix || cardRide->manual) && !cardRide->connection.active);
     c.advance(real,busy);
     if(busy || c.paused || lowPower || tripped)return;
@@ -163,7 +164,7 @@ void pump(uint32_t real){
             if(cardRide && cardRide->currentLeg(e.channel.at) &&
                cardRide->ranges.take(e.channel))cardRide->useRange();
             return;
-        case Input::Rolling:if(cardRide)cardRide->roll(e.rolling);return;
+        case Input::Rolling:cardRolling(e.rolling);return;
         case Input::Provider:cardProvider(e.provider,e.when);return;
         case Input::Directions:directions(e);return;
         case Input::Survey:

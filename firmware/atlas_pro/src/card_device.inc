@@ -84,6 +84,16 @@ void configureDeparture(){
 #ifdef H752_DEPARTURE_TRIAL
     if(sdOnly && cardNet)cardNet->searchMotion(!timedPath());
 #endif
+    if(!cardNet || !cardRide)return;
+    // A revised range solution can rebuild the graph. Restore the motion
+    // cells on the resulting anchors before a map or camera query.
+    cardRide->ranges.sync(*cardNet);
+    if(sdOnly && !cardRide->manual && !cardRide->connection.active && !timedPath())
+        cardRide->rollGraph(*cardNet);
+}
+uint16_t cardRolling(const badge::phone::RollingBatch& batch){
+    configureDeparture();
+    return cardRide?cardRide->roll(batch,cardNet.get()):0;
 }
 float automaticRailMass(){
     if(!sdOnly || !cardRide || cardRide->manual || !cardRide->connection.located)return 1;
@@ -92,7 +102,6 @@ float automaticRailMass(){
 bool cardPosition(badge::MapEstimate& e,ridebook::PositionDensity& d,uint32_t now){
     if(cardRide && cardRide->connection.active)return cardRide->connection.position(e,d,now);
     configureDeparture();
-    if(cardRide && cardNet)cardRide->ranges.sync(*cardNet);
     e={};
     bool dated=timedPath() && cardRide->passage.position(e,d,now,cardNet.get(),cardRide->manual);
     if(europeanTimes() && cardRide->manual){
@@ -230,7 +239,10 @@ bool previewZoom(badge::Page& page,unsigned i){
 bool serviceTimetable();
 bool serviceReceiver();
 void cardWork(uint32_t now,bool savedReplay=false){
-    if((!hasFix && !(cardRide && (cardRide->manual || cardRide->providers.available()))) || touchMap || ui.occupied())return;
+    if(touchMap || ui.occupied())return;
+    if(cardRide && cardRide->resumeMotion() && !cardRide->motionPending() &&
+       !detached && badge::mapView(view))redraw=true;
+    if(!hasFix && !(cardRide && (cardRide->manual || cardRide->providers.available())))return;
     if(cardRide && cardRide->useRange())
         Serial.printf("PHONE range resumed generation=%u evicted=%u\n",cardRide->passage.generation(),cardRide->ranges.evicted);
     if(cardRide && cardRide->connection.active)return;

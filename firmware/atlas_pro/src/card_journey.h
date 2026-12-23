@@ -29,6 +29,7 @@ class CardJourney {
     bool retry=false,more=false,loadLeg=false;
     uint32_t legAt=0;
     phone::RollingHistory rolling;
+    ridebook::RollingTrace motion;
     // A pick can come after the receiver went dark. Replay the original
     // measurements with their original ticks, including the boarding stop.
     sd::ReceiverEpoch recent[Slots];
@@ -121,7 +122,12 @@ class CardJourney {
             int64_t previous[2]{};
             for(unsigned j=0;j<kept;++j)passage.extend(before,recent[(first+j)%Slots],previous);
         }else for(unsigned j=0;j<kept;++j)passage.observe(recent[(first+j)%Slots],bootstrap);
-        providers.condition(passage);refreshWinner();
+        providers.condition(passage);
+        // Only new clocks need the buffered intervals. A list refresh or
+        // a wider search preserves the posterior on each retained clock.
+        unsigned fresh=generation==passage.generation()?before:0;
+        if(fresh<passage.branches())motion.prepare(!fresh);
+        refreshWinner();
     }
     uint32_t retryAt=0;
     int64_t stretch=0;
@@ -201,12 +207,26 @@ public:
     Connection connection;
     ProviderBank providers;
     RangeBank ranges;
-    uint16_t roll(const phone::RollingBatch& batch){
+    bool rollGraph(Network& net)const{return net.roll(motion);}
+    bool motionPending()const{return !connection.active && passage.ready() && motion.pending();}
+    bool resumeMotion(){
+        if(!motionPending())return false;
+        bool applied=motion.resume(passage.branches(),[&](uint32_t end,uint32_t request,float score,unsigned first){
+            CardTurn filter;
+            return filter.rolling(passage,{end-ridebook::RollingTrace::Step,end},score,{},request,first)==CardTurn::Applied;
+        });
+        if(applied)refreshWinner();
+        return applied;
+    }
+    uint16_t roll(const phone::RollingBatch& batch,Network* net){
         // The phone clock tests overlap across packets. Adjacent packets
         // can have different transmission times on the badge clock.
+        static_assert(phone::RollingBatch::Step==ridebook::RollingTrace::Step);
         CardTurn filter;
         return rolling.each(batch,[&](uint32_t start,uint32_t end,float score){
-            if(connection.active || !currentLeg(start) || !passage.ready())return false;
+            if(connection.active || !currentLeg(start))return false;
+            motion.add(end,batch.request,score,passage.branches());
+            if(!passage.ready())return !manual && net && rollGraph(*net);
             if(filter.rolling(passage,{start,end},score,{},batch.request)!=CardTurn::Applied)return false;
             refreshWinner();return true;
         });
@@ -264,7 +284,8 @@ private:
         if(passage.audit)passage.audit->newLeg();
         attempted=0;courseOnly=false;moving.reset();presence={};
         head=count=0;resumeSearch=loadLeg=retry=manual=error=false;more=ride.size()!=0;
-        radio.clear();phoneRadio.clear();providers.clear();ranges.clear();passage.clear();choice={};staging={};publish();
+        radio.clear();phoneRadio.clear();providers.clear();ranges.clear();motion.clear();
+        passage.clear();choice={};staging={};publish();
     }
     void changeTrains(uint32_t now){
         // The graph tracker, GPS recorder and whole-trip meter keep running.
