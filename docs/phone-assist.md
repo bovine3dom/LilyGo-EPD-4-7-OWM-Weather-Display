@@ -69,9 +69,12 @@ A retry can change the packet boundaries, age and request ID. Its original elaps
 Radio transit adds timing error. The badge records the packet age separately from later processing time.
 
 The badge turns off the radio before scoring. It processes one packet per loop during normal delivery.
-Each score weights the timed motion cells at measurement time. The [likelihood](rolling-replay.md#use-one-measurement-per-interval)
-uses a fractional power for shared errors. The 21 s display average and change alert stay on the phone.
-A different leg, a new position grid or a missing timetable path can prevent an update.
+Each score changes the probabilities of the possible speeds at measurement time.
+During search the badge uses [local tracks](rolling-delivery.md#use-motion-before-train-selection).
+After identification it uses the timetable of each candidate train.
+A fix inside a block reduces the weight to the fraction after the fix.
+The [likelihood](rolling-replay.md#use-one-measurement-per-interval) uses a fractional power for shared errors.
+The 21 s display average and change alert stay on the phone.
 The [type 37 input](offline-flight.md#read-phone-motion) keeps the measured scores for saved rides.
 
 Check both logs with `python3 tools/ridebook/journey_check.py "$PHONE" "$RIDE"`.

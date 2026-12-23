@@ -2,7 +2,7 @@
 # Check the effect of possible stops
 
 The [Europe trial build](clock-and-assist-trial.md#repeat-the-trial) uses one interruption clock at a time.
-Build with `H752_DEPARTURE_TRIAL`, `H752_WIDE_TRIAL`, `H752_DUAL_CLOCKS` and `H752_JOINT_TRIAL`.
+The standard build includes `H752_DEPARTURE_TRIAL`, `H752_WIDE_TRIAL`, `H752_DUAL_CLOCKS` and `H752_JOINT_TRIAL`.
 Use [Sidecar 1.22](phone-assist.md#motion-uncertainty-in-version-122) for the two motion error fields.
 Earlier recordings retain the receiver noise floors.
 

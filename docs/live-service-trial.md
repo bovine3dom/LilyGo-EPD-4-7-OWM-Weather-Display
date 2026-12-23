@@ -8,8 +8,9 @@ The timed 13 December test shows a small loss. Both tests still show overconfide
 
 ## Badge configuration
 
-Set `PLATFORMIO_BUILD_FLAGS="-DH752_DEPARTURE_TRIAL -DH752_WIDE_TRIAL"` for the Europe SD build.
-Use `-DH752_DEPARTURE_TRIAL` alone for the two-clock control.
+The current [Europe SD build](europe-badge.md) includes the wider filter and the joint clock model.
+For the original trial, use the trial revision with `PLATFORMIO_BUILD_FLAGS="-DH752_DEPARTURE_TRIAL -DH752_WIDE_TRIAL"`.
+At that revision, use `-DH752_DEPARTURE_TRIAL` alone for the two-clock control.
 The same SD edition and phone protocol serve both builds.
 
 * During automatic motion, use the [effective count](route-odds.md#choose-a-service-budget) of the first six distinct departures.

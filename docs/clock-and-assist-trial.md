@@ -143,7 +143,7 @@ and three sparse inputs at a 420-second offset.
 
 ## Repeat the trial
 
-For the Europe SD build, add `-DH752_DUAL_CLOCKS -DH752_JOINT_TRIAL` to the [wide flags](live-service-trial.md#badge-configuration).
+The Europe SD build includes `H752_DUAL_CLOCKS`, `H752_JOINT_TRIAL` and the [wide flags](live-service-trial.md#badge-configuration).
 Send `l` over USB. Check `budget=6`, `dual=1` and `pace_pct=40`.
 The USB benchmark gives the actual worker stack headroom. Zero indicates the serial fallback.
 

@@ -42,6 +42,10 @@ python tests/check_europe_badge.py "$STAGE" --cache "$LILY_FAST_ATLAS"
 python tests/check_battery_image.py --env h752_europe
 ```
 
+The standard `h752_europe` build includes the local departure clock, up to six service clocks and the two-core worker.
+Use [Train motion · batched](phone-assist.md#share-train-motion-with-sidecar-125) to share accelerometer scores.
+The badge uses them [during search and on timed routes](rolling-delivery.md#use-motion-before-train-selection).
+
 The compact edition 19 cache uses 3,861,485 bytes for names and maps.
 The [time masks](atlas-accelerators.md#motion-page-time-masks) add 156,130 bytes. The total is 4,017,615 bytes.
 The `h752_europe` travel image at `94185df` uses 6,326,512 bytes with this cache, both clock cores and the joint trial.

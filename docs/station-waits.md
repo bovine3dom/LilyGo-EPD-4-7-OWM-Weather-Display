@@ -14,7 +14,7 @@ The [departure trial](../tools/ridebook/rail_departure.hpp) applies to the local
 It uses the same coefficients for every railway. A timed route uses the scheduled stop model below.
 The [running-time experiment](darwin-progress.md) has its own switch.
 
-Set `PLATFORMIO_BUILD_FLAGS=-DH752_DEPARTURE_TRIAL` for the Europe SD build.
+The [Europe SD build](europe-badge.md) includes the departure clock.
 The badge uses 14 survival values in flash. It can run offline with any timetable edition.
 The source of the first fit is Darwin, which reports British train movements.
 Other sources can supply actual stop durations. Keep forecast times separate from actual events.

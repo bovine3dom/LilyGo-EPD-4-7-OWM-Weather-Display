@@ -139,7 +139,9 @@ The last block ended at `ms - age_ms` on the badge clock. `date` gives the same 
 `station` gives the age in milliseconds at transmission. Each preceding block ends 3,000 ms earlier.
 Read `listed` signed bytes at byte 28 of the row. Use [the packet scale](phone-assist.md#read-the-motion-packets).
 `systems` gives the number of initial blocks before the boot or trip boundary.
-Bit zero of `candidates` gives the result for the oldest block. A set bit means the estimator accepted that interval.
+Bit zero of `candidates` gives the result for the oldest block.
+A set bit means the service or local track model accepted the interval at delivery.
+A later graph load or service choice can use a buffered interval. The row keeps the initial result.
 Replay reads the measurements and calculates the result again. Type 34 uses source 12 (`rolling`) for route odds.
 
 ### Inspect service decisions

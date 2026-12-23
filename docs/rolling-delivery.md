@@ -1,9 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Send accelerometer evidence during GPS gaps
 
-**Sidecar 1.25 and the Europe badge at `4b07d01`.** Select [Train motion · batched](phone-assist.md#share-train-motion-with-sidecar-125)
+**Sidecar 1.25 or 1.26 and the Europe badge.** Select [Train motion · batched](phone-assist.md#share-train-motion-with-sidecar-125)
 with **Requests only**. The first regular Assist contact can deliver the scores.
 During a GPS gap the badge can ask for more scores every two minutes. Endurance uses the regular contacts only.
+
+The [current build](#use-motion-before-train-selection) also uses the scores while it identifies the train.
+The original contact comparison below used `4b07d01`.
 
 **Why two minutes?** In the 21 December development replay, this interval kept 87% of the one-minute gain on complete forecasts.
 The extra radio time fell from 14.3 to 7.0 minutes. The average score during two unexpected stops changed from 310 to 313 m.
@@ -117,6 +120,93 @@ The 50% region covered two, down from five. The first restart score rose slightl
 A short stop can finish before the next contact. These positions share observations and errors.
 Keep the next complete journey for independent validation.
 
+## Use motion before train selection
+
+The standard `h752_europe` build at `218ca30` includes the departure and interruption clocks.
+The [phone](phone-assist.md#read-the-motion-packets) sends one score for each three seconds of acceleration.
+The badge uses a quiet block to increase the probability of a wait or stop.
+A later rolling block can move probability back to departure or restart.
+GPS supplies the absolute heading. The rider's transfer choice ends the current train history.
+The measured station visits, distance and GPS age still come from the position measurements.
+
+* During search, use the [local rail model](../tools/ridebook/rail_fan.hpp).
+  Evaluate the speed on each possible departure and interruption at the end of the block.
+  Tracks that split at a switch share the same speed evidence on their common approach.
+  Use the [same likelihood](../tools/ridebook/rail_rolling.hpp) as the timetable model.
+  On local tracks, reduce the log weight exponentially with a 120 s time constant.
+  Combine it with the satellite evidence on the same position cells. Each source keeps its own time.
+* On a timed service, apply each block to the possible train, route, departure time and speed together.
+  For a block across a GPS fix, scale its log weight by the fraction after the fix.
+  Earlier blocks stay in the journal. Only intervals that reach the current position grid can update it.
+* Keep the last 200 distinct intervals in RAM with their request ID, measurement time and signed score.
+  This covers ten minutes of continuous samples. A graph reload or replacement service can use this history.
+  Older intervals can still affect a retained clock. A full rebuild loses their contribution.
+  The [type 37 rows](offline-flight.md#read-phone-motion) keep the original packets and the result at delivery.
+* When the search adds trains, apply earlier blocks only to the new clocks.
+  Process one successful buffered clock update per application loop. This leaves time for receiver input and touch events.
+  Live delivery and saved rides use the same filter. A retry uses the original phone clock for duplicate detection.
+
+### Check the current firmware
+
+Use the [same contact simulation](#compare-the-contact-schedules), withheld positions and receiver uncertainty.
+The phone recorded acceleration during the 21 December journey. The test simulated packet delivery.
+Both service choices resolved. Of 1,218 forecast times, 87 lacked a reference and 15 shared an input.
+All 1,116 remaining times had paired forecasts. With the motion packets removed, both builds gave identical scores at each time.
+
+At the two-minute setting the estimator accepted 4,823 of 5,932 blocks immediately, all on timed routes.
+With ordinary contacts alone it accepted 579 of 3,106 immediately.
+The old timed implementation already supplied most of the benefit. The complete mean changed from 399.19 to 398.28 m.
+The two partial means both round to 435.83 m. The [earlier table](#score-the-forecasts) gives the previous results by age.
+
+Each entry gives **mean energy score in map metres · observed coverage in percent at 50/80/90/95%**.
+Age is time since the last position fix. Partial forecasts condition on the retained geometry.
+
+| Forecasts | Pairs | Motion omitted | Two-minute setting |
+|---|---:|---|---|
+| Complete | 930 | 521.67 · 48.2/71.1/77.3/84.2 | 398.28 · 45.1/69.9/77.6/84.7 |
+| Complete, under 10 s | 42 | 30.20 · 50.0/71.4/76.2/85.7 | 31.20 · 50.0/73.8/78.6/88.1 |
+| Complete, 10–59 s | 165 | 104.44 · 49.1/72.1/77.0/87.3 | 106.63 · 47.3/73.3/77.0/87.9 |
+| Complete, 60–299 s | 552 | 509.41 · 48.4/69.9/75.2/81.0 | 416.47 · 44.6/66.5/76.1/82.6 |
+| Complete, 300–599 s | 171 | 1084.57 · 46.2/73.7/84.8/91.2 | 711.15 · 43.3/76.6/83.0/87.7 |
+| Partial | 186 | 482.55 · 43.0/67.7/73.1/78.0 | 435.83 · 40.9/64.5/71.5/75.3 |
+| Partial, under 10 s | 27 | 49.35 · 55.6/70.4/74.1/74.1 | 49.34 · 55.6/70.4/74.1/74.1 |
+| Partial, 10–59 s | 24 | 51.43 · 50.0/79.2/87.5/91.7 | 49.96 · 50.0/79.2/87.5/91.7 |
+| Partial, 60–299 s | 79 | 246.54 · 58.2/78.5/82.3/86.1 | 221.03 · 55.7/70.9/79.7/86.1 |
+| Partial, 300–599 s | 55 | 1178.13 · 12.7/47.3/54.5/63.6 | 1057.42 · 9.1/47.3/52.7/54.5 |
+| Partial, 600 s or more | 1 | 2913.40 · 0/0/0/0 | 2913.40 · 0/0/0/0 |
+| Complete, both unexpected stops | 15 | 584.03 · 33.3/46.7/60.0/60.0 | 313.19 · 13.3/33.3/73.3/80.0 |
+| Complete, both restarts | 16 | 162.67 · 12.5/50.0/68.8/75.0 | 154.15 · 25.0/62.5/68.8/75.0 |
+
+The largest score decrease came after five minutes. Coverage remains low, particularly on partial forecasts.
+For the 55 partial pairs at 300–599 s, only 30 fell inside the 95% region.
+Keep the next complete journey for independent validation. Check real packet ages and both stops and restarts.
+
+### Isolate local tracks
+
+The normal replay had zero immediate updates on local tracks. To check this part separately, score the parallel local rail and walking distribution.
+Keep the same rider choices, GPS inputs and recorded contact opportunities.
+For the final column, give this distribution the packets from the timed contact schedule as well.
+Only a timed route can request those extra contacts in the firmware. The ordinary column shows the available delivery during search.
+All methods supplied all 1,116 forecasts. Group each pair by the local geometry available at that time.
+
+| Local forecasts | Pairs | Motion omitted | Ordinary | Timed packets available |
+|---|---:|---|---|---|
+| Complete | 305 | 316.05 · 30.8/48.2/62.6/73.8 | 316.05 · 30.8/48.2/62.6/73.8 | 293.07 · 30.8/48.5/66.6/76.7 |
+| Complete, under 10 s | 52 | 38.01 · 46.2/57.7/59.6/65.4 | 38.01 · 46.2/57.7/59.6/65.4 | 38.01 · 46.2/57.7/59.6/65.4 |
+| Complete, 10–59 s | 109 | 95.65 · 42.2/62.4/80.7/87.2 | 95.65 · 42.2/62.4/80.7/87.2 | 95.65 · 42.2/62.4/80.7/87.2 |
+| Complete, 60–299 s | 137 | 561.35 · 14.6/30.7/47.4/65.0 | 561.35 · 14.6/30.7/47.4/65.0 | 513.34 · 14.6/31.4/56.2/71.5 |
+| Complete, 300–599 s | 7 | 1012.45 · 57.1/100/100/100 | 1012.45 · 57.1/100/100/100 | 950.87 · 57.1/100/100/100 |
+| Partial | 811 | 1881.47 · 22.7/47.8/60.7/67.4 | 1880.81 · 22.7/47.8/60.7/67.4 | 1751.98 · 21.3/47.6/63.0/70.4 |
+| Partial, under 10 s | 17 | 40.61 · 76.5/82.4/82.4/82.4 | 40.61 · 76.5/82.4/82.4/82.4 | 40.61 · 76.5/82.4/82.4/82.4 |
+| Partial, 10–59 s | 80 | 74.27 · 63.7/76.2/81.2/90.0 | 74.27 · 63.7/76.2/81.2/90.0 | 74.27 · 63.7/76.2/81.2/90.0 |
+| Partial, 60–299 s | 494 | 1292.84 · 19.6/49.2/64.2/71.5 | 1292.31 · 19.6/49.2/64.2/71.5 | 1205.40 · 17.0/46.6/64.6/73.5 |
+| Partial, 300–599 s | 219 | 4012.36 · 10.5/31.5/43.4/48.9 | 4011.07 · 10.5/31.5/43.4/48.9 | 3730.06 · 11.4/36.5/51.1/55.3 |
+| Partial, 600 s or more | 1 | 1876.28 · 0/100/100/100 | 1876.28 · 0/100/100/100 | 1876.28 · 0/100/100/100 |
+
+Ordinary contacts changed only 22 local forecasts. Timely packets changed 603.
+The [graph tests](../tests/test_rail_fan.cpp) cover a departure, a hold, graph replacement and reversed arrival order with satellite evidence.
+The [badge tests](../tests/test_europe_badge.cpp) check a partial block, a retry, a change of train and delivery before service selection.
+
 ## Repeat the test
 
 Use the [host setup](fusion-lab.md#prepare-a-private-work-directory) and the [installed card generation](rail-trial-1221.md#add-imu-data-to-the-recorded-inputs).
@@ -131,8 +221,10 @@ for seconds in 0 60 120; do
     out="$WORK/links-$seconds"
     python3 tests/rolling_delivery.py "$WORK/checked.ride" "$WORK/batched.in" "$WORK/refs" \
         "$out" --interval "$seconds"
-    replay --field-replay "$out/wire.ride" no-rolling < "$out/wire.refs" > "$out/positions"
+    replay --field-replay "$out/wire.ride" no-rolling,graph-only,graph-only+no-rolling \
+        < "$out/wire.refs" > "$out/positions"
     python3 tests/fusion_lab.py report "$out/positions" "${holds[@]}"
+    python3 tests/fusion_lab.py report "$out/positions" --baseline graph-only+no-rolling "${holds[@]}"
 done
 ```
 

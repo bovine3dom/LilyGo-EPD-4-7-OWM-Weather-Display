@@ -254,7 +254,7 @@ python3 tests/fusion_lab.py report "$WORK/interactions"
 | `no-graph-ranges` | Remove code and rate updates on the local railway. Keep the service and walking updates. |
 | `no-counts`, `no-shadows`, `no-rf` | Remove reception counts, directional terrain evidence, or both. |
 | `no-queue` | Turn off shared running time and persistent disruption. Keep the other timetable and traffic terms. |
-| `graph-only` | Score the undated railway and walking distribution. Keep the same rider event boundaries. |
+| `graph-only` | Score the local rail and walking distribution with departure and interruption clocks. Keep the same rider event boundaries. Pair with `graph-only+no-rolling` to [check motion](rolling-delivery.md#use-motion-before-train-selection). |
 | `turns`, `reverse-turns` | Add recorded turns, or change the sign of each turn as a control. |
 | `accelerometer` | Use [phone vibration and horizontal acceleration](motion-windows.md#use-actual-assist-times). |
 | `no-rolling` | Omit the [accelerometer blocks received on the badge](rolling-delivery.md). |
