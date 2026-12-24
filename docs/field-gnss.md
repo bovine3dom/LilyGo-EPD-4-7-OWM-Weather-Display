@@ -235,7 +235,7 @@ Repeat the receiver test if a different firmware or a new enable command becomes
 
 ### Test the satellite residuals
 
-Use `python3 tools/ridebook/ride_brief.py trip.ride --channels` from the project root. This report separates numeric distances, channel status and residuals. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.7.7 and 2.9.1, identifies these fields. A set measurement flag describes the internal receiver state. The channel report supplies a residual in metres. The separate `RXM-MEASX` packet can supply the actual pseudorange.
+Run `python3 tools/ridebook/ride_brief.py trip.ride --channels` from the project root to separate numeric distances, channel status and residuals. The [CASIC family manual](https://wiki.wirenboard.com/wiki/images/5/53/AT6558-protocol-en.pdf), §§2.7.7 and 2.9.1, identifies these fields. A set measurement flag describes the internal receiver state. The channel report supplies a residual in metres. The separate `RXM-MEASX` packet can supply the actual pseudorange.
 
 The [comparison](../tools/ridebook/channel_residuals.py) pairs each channel list with a solution at the same receiver tick. It selects distinct satellites with a signal, a measurement flag and orbit data. It subtracts the two residuals in satellite ID order. A common receiver clock term cancels. It compares each pair with its previous observation within 900 seconds, with the same held position to 5 cm. A new measured solution, a clock step or a break in the log ends the comparison.
 

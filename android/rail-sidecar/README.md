@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Rail Sidecar
 
-Use an Android phone as a second receiver on a train. Use **Assist** to send a fix to a paired badge. Use **Start recording** for a separate log.
-The app supports Android 14 or later. Assist and recording work offline.
+Rail Sidecar shares time, GPS fixes and satellite measurements with your badge over Bluetooth. It works offline on **Android 14 or later**. You can also [record a journey on the phone](#record-the-train-journey).
+
+Install [`rail-sidecar.apk`](#build-and-test) on the phone. For everyday use, [pair the badge](#pair-a-badge) and [start Assist](#start-assist). To help the badge detect stops and departures in tunnels, [share train motion](#record-with-assist).
 
 ## Pair a badge
 
@@ -14,109 +15,40 @@ The app supports Android 14 or later. Assist and recording work offline.
 
 ## Start Assist
 
-1. Tap **Start Assist** on the phone. Allow precise location while you use the app.
-   With version 1.14, select **Share network location with the badge** to include Wi-Fi and cell tower positions.
-   This option starts clear. Assist keeps your choice for the next start. **Forget** clears it.
-   The phone can send an older position from its cache. A current lookup can use mobile data.
-2. To check the link, tap **Sync clock** on the badge. Check the reply count on the phone.
-3. To test reception, tap **Request GPS fix** on the badge. Use a place with a view of the sky.
-4. You can lock the phone. The notification has a **Stop** button.
+1. Tap **Start Assist**. Allow precise location while you use the app.
+2. On the badge, select **Settings → Bluetooth → Sync clock**. Check that **Replies** increases on the phone.
+3. To test reception, select **Request GPS fix** where the phone has a clear view of the sky.
+4. Lock the phone. Assist stays active until you tap **Stop Assist** or stop it from the notification.
 
-With version 1.16 and the updated badge, Assist works while you use the menus.
-The phone tells the badge when it saves battery by skipping a search.
-The badge uses completed searches to estimate the chance of a GPS fix.
+After a restart, app update or Bluetooth interruption, check the notification. If it has gone, start Assist again.
 
-Assist listens for the paired badge until you tap **Stop**. The badge switches Bluetooth off between requests.
-Check the Assist notification after a phone restart, an app update or a Bluetooth interruption.
-If Android stopped the service, open Rail Sidecar and tap **Start Assist** again.
-Each position request checks the phone GPS cache.
-Version 1.10 sends older cached positions with their measurement times to a compatible badge.
-This includes the last GPS position from before you started Assist.
-A cached observation can help the badge during a GPS pause. The notification counts these transfers as **historical**.
-For daily use, start **Assist** alone. GPS runs only during a search. Automatic searches start at least ten minutes apart.
-Each search normally lasts up to 15 seconds. A good fix ends it early.
-With version 1.12 and a compatible badge, saved time can give a developing satellite pair up to ten extra seconds.
-**Request GPS fix** can start immediately. It uses up to 45 seconds.
-Both modes share a limit of 90 seconds per rolling hour. The phone measures the search time in milliseconds. Each start costs at least one second.
-
-Sidecar 1.23 sends each distinct valid GPS position from an Assist search to a badge that supports dated positions.
-It sends the newest sample in the final reply. The earlier samples keep their measurement times and uncertainties.
-The GPS budget stays the same. A separate continuous recording stays on the phone.
-
-If Bluetooth stops during a transfer, Assist keeps up to 128 unsent positions or groups of simultaneous GPS measurements in memory.
-It can send them during the next automatic search. The badge uses the original measurement time.
-Stopping Assist clears the queue. Use **Requests only** to keep a separate file for analysis.
-
-Version 1.11 downloads a worldwide [GPS forecast](https://github.com/badriram/open-extended-ephemeris) after pairing.
-Android schedules a daily refresh over Wi-Fi or mobile data. The two files total about 222 kB.
-Check **GPS forecast to** for the end of the cached week in local time.
-To send the current satellite orbits immediately, use **Sync clock** on the badge.
-The reply shows the number of orbits sent. The phone keeps the week across restarts.
-
-Each ordinary GPS search also listens for live satellite broadcasts.
-GPS stops at the usual position target or time limit. A clock sync uses the saved forecast alone.
-The badge calculates satellite position and clock corrections and supplies startup data to its receiver.
-
-**Replies** includes clock replies. **GPS starts** counts searches. **Fixes** counts positions sent.
-The time counter measures GPS request duration. After a search the phone releases GPS.
-If the search limit applies, the screen shows the next available minute in phone time.
-For a first fix, keep the phone in a place with a view of the sky throughout the search.
-Use **Stop Assist** before you start a short GPS test.
-
-To clear the link, select **Forget** on both devices. In Android Bluetooth settings, forget **Rail S3**.
-Then repeat the pairing steps. See [phone assistance](../../docs/phone-assist.md) for the packet and power checks.
+**Network location** is optional. To send Wi-Fi and cell tower positions, select **Share network location with the badge** when you start Assist. The phone remembers your choice. Positions can come from the cache. A new lookup can use mobile data.
 
 ## Record with Assist
 
-Start Assist. Tap **Record with Assist**. Select a mode and any extra data. Tap **Record**.
+For low-power motion sharing, tap **Record with Assist → Requests only → Phone motion → Train motion · batched → Record**. The phone can sleep between readings. Check **motion blocks** in the notification after the next badge request. The count increases when the badge receives the data.
 
-- **Requests only** saves satellite measurements during the GPS searches that Assist starts.
-  This mode uses the same search budget, early stop and cache as Assist. It permits receiver duty cycling.
-  The phone releases the GPS listeners between searches. The file name ends in `-requests.jsonl.gz`.
-- **Continuous GPS** requests full tracking once a second. Use this mode for a reference trace along the railway.
-  Allow for higher battery use. The recorder can keep the receiver and its position cache ready for Assist.
-  You can also start a continuous recording before you start Assist.
+| Recording | Option |
+| --- | --- |
+| GPS only when the badge asks | **Requests only**. The file name ends in `-requests.jsonl.gz`. |
+| A reference position every second | **Continuous GPS**. Allow for higher battery use. |
+| Quiet and rolling periods | **Train motion · batched** with either GPS mode. The badge can [request motion every two minutes](../../docs/rolling-delivery.md) during a GPS gap. |
+| Raw motion during GPS searches | **During Assist searches**. |
+| Turns throughout a trip | **Whole recording · 25 Hz**. This keeps the processor awake. [Check sensor coverage](../../docs/imu-events.md#check-the-phone-with-the-screen-off) with the screen locked. |
 
-Each recording starts with both extra sources off.
+Select the extra sources for each recording. **Network location** saves positions in the file. The sharing option in **Start Assist** controls what the badge receives. To keep motion summaries on the phone only, start the recording before Assist.
 
-- **Network location** saves Android's last network position at each position request. This can include a position from before the recording.
-  During a GPS search, Android also gets one request for a current network position. Android can use mobile data.
-- **Phone motion → Train motion · batched** checks for quiet and rolling periods through the recording.
-  Use **Requests only** for low power. The phone can sleep. With Assist, version 1.25 shares three-second scores
-  with a [compatible badge](../../docs/phone-assist.md#share-train-motion-with-sidecar-125).
-  During a GPS gap the badge can request motion every two minutes. The Assist notification counts acknowledged blocks.
-  The screen gives the age of the last result.
-  After one minute it also gives the fraction of time with complete measurements.
-  The notification gives the time of the last clear change. Quiet periods can include slow travel.
-  See [the screen-off check](../../docs/imu-events.md#check-the-phone-with-the-screen-off).
-- **Phone motion → During Assist searches** samples the gyroscope, gravity sensor and accelerometer during a GPS search.
-- **Phone motion → Whole recording · 25 Hz** keeps these sensors active between searches and in tunnels.
-  The app requests 25 samples per second from each sensor. This option keeps the CPU awake and increases battery use.
-  It works with either GPS mode. For a separate continuous GPS log, tap **Start recording**, select the motion option and tap **Record**.
+Tap **Stop & save** to close the file and keep Assist active. **Stop Assist** also saves a requests-only log. Stop a continuous recording separately. Tap **Export** beside the saved file. Keep the [matching badge logs](../../docs/offline-flight.md#export-after-the-ride) with it. Both contain private journey data.
 
-For a live motion check use **Continuous GPS**, **Network location** and **Train motion · batched**.
-For a separate study of turns use **Whole recording · 25 Hz**.
-Place the phone on a table for part of the trip. Use it normally for the rest.
-For whole-recording motion, lock the screen for one minute.
-Check that **Gyro + gravity** in the notification increased by about a minute.
-This timer counts the overlap between the two sensor streams. A gap of at least three seconds interrupts the count.
-The notification identifies a paused or unavailable stream. Other sensors and GPS continue to record.
-The app saves the overlap as `motionOverlapMs` at each checkpoint. Raw motion stays on the phone until export.
-Start a recording before Assist to keep the batched scores on the phone too.
-Choose network sharing separately when you start Assist.
-You can share network positions with the badge while the phone recorder is off.
-The [phone log reader](../../docs/phone-assist.md#phone-observation-trial-in-version-113) reports the extra samples separately.
+### Check the connection
 
-Lock the screen. Tap **Stop & save** to close the file and keep Assist active.
-**Stop Assist** also saves a requests-only log. A continuous recording uses its own stop control.
-Tap **Export** beside the saved file. Keep the corresponding badge logs.
+- **GPS starts** counts searches. **Fixes** counts positions sent. **Historical** includes [cached positions](../../docs/phone-assist.md#use-a-cached-position) from before you started Assist. The badge uses the original measurement time.
+- The time beside **GPS starts** counts seconds of GPS use. Automatic searches start at least ten minutes apart. They usually last up to 15 seconds and can [extend to 25 seconds](../../docs/phone-assist.md#automatic-searches-in-version-112). Manual searches can start immediately and last up to 45 seconds. Both share 90 seconds per rolling hour.
+- **GPS forecast to** shows when the [satellite forecast](https://github.com/badriram/open-extended-ephemeris) expires. After pairing, Android schedules a daily download of about 222 kB over Wi-Fi or mobile data. Use **Sync clock** to send the cached orbits to the badge.
+- If Bluetooth disconnects, Assist holds up to 128 unsent positions or measurement groups for the next search. Stopping Assist clears the queue. Use a [recording](#read-the-files) to keep a copy.
+- To pair again, select **Forget** on both devices. Forget **Rail S3** in Android Bluetooth settings, then [repeat pairing](#pair-a-badge).
 
-Both modes save the request ID, phone times, reply bytes and Bluetooth write result.
-During a search the phone sends GPS L1 code times, range rates, broadcast words and satellite directions to a compatible badge.
-The badge calculates the orbits and tests the measurements on the railway.
-The complete recording stays on the phone until export.
-With ride recording enabled, the badge can save the GPS broadcast bytes in its [own log](../../docs/offline-flight.md#use-the-observations).
-The [field test](../../docs/phone-assist.md#measure-an-assist-search) explains how to compare the logs.
+For a [field comparison](../../docs/phone-assist.md#measure-an-assist-search), keep the request IDs, timestamps, reply bytes and Bluetooth results from both devices. The [badge log](../../docs/offline-flight.md#use-the-observations) can include GPS broadcast data.
 
 ## Check the phone before a trip
 
@@ -133,7 +65,7 @@ A rising fix count with zero raw epochs means that the phone supplies positions 
 
 ## Measure battery use overnight
 
-Version 1.26 runs a complete test after one start. Use one test per night.
+Use one test per night.
 Keep Location on and allow recording notifications. Sidecar leaves the phone GPS idle during each test.
 
 ### Phone only
@@ -153,7 +85,7 @@ Use a paired badge with the [overnight firmware](../../docs/overnight-power.md).
 The badge runs the schedule on battery. It sends its readings to the phone.
 
 1. Charge the badge to at least 70% and the phone to at least 30%. Unplug both devices.
-2. Open **Settings → Bluetooth** on the badge. Leave it on this page.
+2. Leave **Settings → Bluetooth** open on the badge.
 3. On the phone, tap **Start Assist**, then **Overnight with badge → Start**.
 4. Tap **Sync clock** on the badge. Check for **Badge ready** on the phone.
 5. Lock the phone. Leave the devices together for about four hours.
@@ -238,11 +170,10 @@ See the [Pixel orbit cache check](../../docs/phone-assist.md#pixel-orbit-cache-c
 
 ## Record the train journey
 
-- Start outside before boarding. Give both receivers a few minutes of open sky to set their clocks. Use the normal live map on the badge.
-- Put the two devices side by side near the same window. Keep their antennas clear. Leave a small gap between the devices.
-- Start one recording for the trip. Lock the phone. Keep the badge awake during the comparison.
+- Go outside before boarding. Tap **Start recording → Record**. With Assist active, use **Record with Assist → Continuous GPS → Record**.
+- Lock the phone. For a comparison with the badge, keep both devices near the same window. Leave a small gap and keep the live map awake.
 - Optional: tap **Mark** at an identifiable event, such as the train starting to move. Keep a note of the event and mark number.
-- After arrival, give the receivers another minute of open sky. Stop and export the recording. Keep the matching [badge files](../../docs/offline-flight.md#record-to-the-sd-card).
+- After arrival, give the receiver another minute of open sky. Tap **Stop & save**, then **Export**. Keep any [badge files](../../docs/offline-flight.md#record-to-the-sd-card) with the recording.
 
 The phone requests full tracking once a second. This uses more battery than standard location tracking. Check free space and charge before a long trip. For a storage estimate, multiply the file size from a ten-minute outdoor test by six for each hour. Allow space for the original and the export.
 

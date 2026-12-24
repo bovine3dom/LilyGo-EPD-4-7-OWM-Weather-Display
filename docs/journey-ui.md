@@ -1,23 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
-# Journey history and Trip details: UI refresh plan
+# Trip details and journey history
 
-For the installed controls, use the [recording checklist](offline-flight.md#collect-a-paired-train-recording).
+Keep one trip open from your first train to your destination. Use **Change trains** for a direct connection. For a walk or ferry, choose **Between trains** and then **Resume matching** when you board.
+
+[Check station times](#show-the-same-call-on-the-map-and-in-trip-details) · [Save a trip](offline-rides.md#save-a-whole-trip) · [Replay a journey](offline-rides.md#replay-a-ride) · [Record with a phone](offline-flight.md#collect-a-paired-train-recording)
 
 ## Delivery checklist
-
-Update this table with each change. Record the test and the installed build separately.
-
-Installed Europe build: `40f2d88`. The first visible frame was at Nice-Ville at 19:00 local time on 16 December.
-Playback stopped at the scheduled Shanklin arrival at 18:31 local time on 17 December. Elapsed time was 24 h 31 min.
-The badge processed 234 position inputs, 6,847 sky reports, 645 sets of satellite directions and 10 rider actions.
-It restored all five train selections and returned to live GPS. These counts include observations before the first frame.
-The final Calls page showed Shanklin, scheduled at 18:31 and estimated at 18:30. Trip details reported zero measured moving time.
-The overnight **Next train** search took 127 seconds in this test. The controls showed progress throughout the search.
-
-For comparison, build `1bd258c` replayed the full recording. It processed 7,617 sky reports and 771 sets of satellite directions.
-The Eurostar calls showed the local UTC offsets for Paris and London.
-USB command `X` reads the settled panel image. Use `tools/field_atlas/read_panel.py --port PORT FILE.png`.
-Treat panel images as private journey data.
 
 | Feature | Implementation | Verification |
 | --- | --- | --- |
@@ -31,17 +19,23 @@ Treat panel images as private journey data.
 | Replay a saved journey | [Replay](offline-rides.md#replay-a-ride) feeds historical inputs to the regular journey engine. | Badge: SD import, pause, maps, evidence, calls, Next train through all five services, end and return to live GPS. |
 | Station names and replay limits | The [station lookup](../firmware/atlas_pro/src/journey_stations.h) uses the first and last rail legs. | Host: five rates, clock wrap, changes, transfers, a late phone observation and a sleep across arrival. Badge: Nice-Ville to Shanklin, 24 h 31 min. |
 | Network location | [Sidecar 1.14](phone-assist.md#network-sharing-in-version-114) can share network positions. The badge uses a separate likelihood for these observations. | [Home test](phone-assist.md#first-home-trial-18-december-2026): four distinct measurement times. Check calibration on a train. |
-| Phone motion | Sidecar 1.17 records during searches or for the whole journey. The [turn experiment](rail-turns.md) runs in host replay. | Android emulator: screen lock and search boundaries. Host: real route geometry and synthetic turns. Check handling and turns on a train. |
+| Phone motion | [Batched motion](rolling-delivery.md) helps identify stops and departures. Raw recordings support [turn tests](rail-turns.md). | Host: recorded motion with simulated delivery. Check delivery on a paired journey. |
 | Between trains | Suspend matching. Keep the journey open. Save connection time separately. | Badge: start and resume during replay. Host: walk beside a railway, gap, resume, start on foot and save. Check a real crossing. |
 | Journey timeline and Träwelling | Planned: leg boundaries, review and optional private drafts. | Test offline edits and duplicate prevention. |
 
+### Nice-Ville to Shanklin replay
+
+Build `40f2d88` replayed 24 h 31 min, from 19:00 local time on 16 December to 18:31 on 17 December. It processed 234 position inputs, 6,847 sky reports, 645 sets of satellite directions and 10 rider actions. It restored all five train selections and returned to live GPS.
+
+The final call showed Shanklin at 18:31, with an estimate of 18:30. Trip details reported zero measured moving time. The overnight **Next train** search took 127 seconds and showed progress throughout.
+
+Build `1bd258c` processed the full recording, including 7,617 sky reports and 771 sets of satellite directions. The Eurostar calls showed the local UTC offsets for Paris and London.
+
+Use `tools/field_atlas/read_panel.py --port PORT FILE.png` (USB command `X`) to capture the settled image. Keep journey images private.
+
 ## One journey, many legs
 
-A journey runs from the rider's start point to their final destination. A leg is a train ride or a connection.
-A connection can include a walk or ferry before, between or after trains.
-Keep the journey open across midnight, time zones, changes of station and changes of travel mode.
-
-Use this example to test the design:
+Check that the journey stays open across midnight, time zones, station changes and transfers:
 
 1. Start a journey in Nice. Take the sleeper to Paris.
 2. Transfer from Paris Austerlitz to Gare du Nord. Take Eurostar to London.
@@ -75,7 +69,7 @@ Count the visit once, even when the rider changes trains at the same platform.
 
 Open the calls for the active leg from **Trip details**. Also offer the calls from the current service in the picker.
 Keep the whole footer as one touch target. **Back** returns to the previous screen. **Home** returns to the last map.
-Keep **Probability** in the main menu.
+Keep **Position evidence** in the main menu.
 Use [optional phone observations](phone-assist.md#phone-observation-trial-in-version-113) in the same estimate as the badge receiver.
 
 [Station calls sketch](../examples/field-atlas/europe/plan-calls.png) · [Endurance sketch](../examples/field-atlas/europe/plan-endurance.png)

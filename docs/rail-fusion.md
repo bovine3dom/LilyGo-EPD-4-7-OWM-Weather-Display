@@ -1,15 +1,21 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Estimate where the train is now
 
-Start with the [European model audit](rail-model-audit.md) for the active paths, limits and paired reference scores.
+The badge compares your movement and stops with the tracks and timetable. In a tunnel, it estimates how far the train can travel before the next GPS fix. Open [Position evidence](#inspect-a-forecast-on-the-badge) to see where the train could be. The map band gets wider at more likely positions.
 
-In the Gotthard capture through 13:24 CET, the earlier image logged 642 route-only predictions at 22.5 m/s (81 km/h). The oldest used a measurement from 3,211 seconds earlier. The receiver speed expired after three seconds. The old `COAST` diagnostic always printed the route-only prediction. It could also print while the screen used a timetable. That capture cannot identify the cause of an individual slow exit. The train picker could already show IR26 2319 while the map followed a different rule. The touch log shows a tap on the first train at 12:36:18. The old automatic-matcher diagnostic omitted the manual selection. The new `RIDE display` diagnostic identifies the rider's choice, the automatic match, or the guess.
+The [European model audit](rail-model-audit.md) traces a measurement from the receiver to the map and compares forecasts with recorded journeys.
 
 ## Use the same estimate with flash and SD data
 
 The flash reader decodes packed call times. The [SD reader](route-geometry.md) loads a window of dated calls and directed tracks. Both supply a `RunPlan`. The ride session uses measured epochs with their original timestamps. `RailFusion::query` returns the forecast and its probability cells together. The display projects those cells onto the active track. A predicted position can move the camera. Only a measured position can update the ride history.
 
 The [IR26 replay](../tests/test_route_estimate.cpp) decodes the field run into a second table of dated calls. It gives each reader the same measured positions, speeds and receiver reports. The test compares every cell boundary and probability through a station stop and a device timer wrap. The [card replay](../tests/test_europe_badge.cpp) checks the real station and track files, including two possible routes and the Channel Tunnel.
+
+### Check the position source
+
+Use `RIDE display` to distinguish a rider selection, an automatic match and a guess. In the Gotthard capture through 13:24 CET, the earlier `COAST` diagnostic logged 642 route-only predictions at 22.5 m/s (81 km/h). The oldest used a measurement from 3,211 seconds earlier. The receiver speed expired after three seconds.
+
+`COAST` also ran when the screen used a timetable. The touch log recorded a selection at 12:36:18, which the automatic matcher omitted. The picker could show IR26 2319 while the map used another rule. The cause of the slow exit remains unknown.
 
 ## See tunnels on the position band
 
@@ -333,10 +339,9 @@ The [timing check](../examples/field-atlas/switzerland/meet-timing.json) found 9
 
 The hourly trial uses one byte per leg. The timed trial adds seven bytes. It stores 13 four-bit samples at five-minute intervals and their maximum. Each sample covers 150 seconds on each side of its time. For each path, interpolate at the predicted delay. Give the hourly value and the local value equal weight. This allows for uncertainty in the opposing train's time. Beyond the last sample, return to the hourly value over five minutes.
 
-The badge now uses these exposures in the [station wait distribution](station-waits.md#opposing-traffic).
-The following sections describe the earlier crossing trial.
+The badge uses these exposures in the [station wait distribution](station-waits.md#opposing-traffic).
 
-The [trial model](../tools/ridebook/rail_traffic.hpp) applies only to future passenger departures. It preserves the initial measured leg and the rider's boarding interval. For positive delay `d` in seconds, the trial gives each train equal priority. With exposure `L` and peak exposure `P`, the extra wait at motion percentile `u` is:
+The earlier [crossing model](../tools/ridebook/rail_traffic.hpp) applies only to future passenger departures. It preserves the initial measured leg and the rider's boarding interval. For positive delay `d` in seconds, the trial gives each train equal priority. With exposure `L` and peak exposure `P`, the extra wait at motion percentile `u` is:
 
 ```text
 180 × d / (d + 300) × max(0, L − 2u) / P   seconds
@@ -369,7 +374,7 @@ sogotf --cpu shared --threads 1 --approx-execution-time 850 -- sh -ec '
 ```
 
 - `field.sig` (FSG1) has 423 directed approaches in 918 bytes. Each 16-bit word stores a distance in 10 m units and a direction bit. The checks cover the field book and pilot path. Add `--signals "$OUT/field.sig"` to the offline energy test.
-- `europe.sig` (SIG1) has 111,893 directed approaches in 447,648 bytes. Each 32-bit word stores the spool edge index and a reverse bit. The header includes both source hashes, the word count and a CRC. This file is an input for future route builds.
+- `europe.sig` (SIG1) has 111,893 directed approaches in 447,648 bytes. Each 32-bit word stores the spool edge index and a reverse bit. The header includes both source hashes, the word count and a CRC. Keep `europe.sig` for future route builds.
 
 The directional test changed the probability of a hold for a synthetic signal ahead. The opposite direction gave the original result. On ten recorded GPS returns the signal trial and the control had the same scores. Keep this trial on the host until recorded approaches support a weight.
 
@@ -411,7 +416,7 @@ For example, IC1 704 on 12 December has 1,560 seconds from Olten to Bern. The fa
 
 ### Replay a full service date
 
-Use [replay_rail_day.cpp](../tests/replay_rail_day.cpp) for a host check of the field timetable. The host uses the same service decoder, directional speed strips, station tracks and position distribution as the map. One run in this report is one dated entry on one railway section. A train can appear on several sections.
+Use [replay_rail_day.cpp](../tests/replay_rail_day.cpp) for a host check of the field timetable. The host uses the same service decoder, directional speed strips, station tracks and position distribution as the map. Each run represents one dated entry on one railway section. A train can appear on several sections.
 
 ```sh
 sogotf --wait --cpu shared --threads 1 --approx-execution-time 100 -- sh -ec '

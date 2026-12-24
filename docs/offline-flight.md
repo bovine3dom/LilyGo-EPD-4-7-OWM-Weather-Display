@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Record a day on the railway
 
-Use the live GPS source. Wake the badge with BOOT at the start of the ride. Leave it awake for the sections you want to measure. A train selection records the rider’s stated service. For a direct train connection, tap the map footer and select **Change trains**. The trip clock continues. BOOT sleep pauses sampling. The next wake continues the log. The badge can record without USB, a network connection or an SD card.
+Wake the badge with **BOOT** and open the live map. Keep it awake while you record. At a connection, tap the map footer and select **Change trains**. The trip clock continues. Sleep pauses recording until you wake the badge.
+
+[Save a trip](offline-rides.md#save-a-whole-trip) · [Export the logs](#export-after-the-ride) · [Replay a ride](offline-rides.md#replay-a-ride)
 
 ## Collect a paired train recording
 
-Use [the recording check](field-twin.md#check-a-recording) after a rehearsal or a journey.
-Rail Sidecar 1.19 adds a receipt for each complete Bluetooth code group.
+For everyday use, [share batched train motion](../android/rail-sidecar/README.md#record-with-assist). For a detailed comparison, record continuous GPS and raw motion. [Check both recordings](field-twin.md#check-a-recording) after the journey.
 
 1. On the phone, use Rail Sidecar 1.18 or later. Tap **Stop & save** if an earlier recording is open.
    In **Start Assist**, select **Share network location with the badge**. Keep Assist running if this option is already active.
@@ -704,7 +705,7 @@ sogotf --cpu shared --threads 1 --approx-execution-time 75 -- sh -ec '
 - Repeat `--phone` for more recordings. The reader checks the length and CRC of each gzip block.
 - Repeat `--exclude-utc` to remove other intervals. The tool starts a new history at each break.
 - Repeat `--score-utc` to compare sections in input order. Each section includes only complete pairs. Earlier evidence stays in the history.
-- Use `--pairs /private/pairs.json` for individual results. This file contains private timestamps for all pairs outside the exclusions. Each trial gives the energy score, predictive spread and marker error in metres.
+- Use `--pairs /private/pairs.json` to save individual results. Keep the timestamps of each included pair private. Each trial gives the energy score, predictive spread and marker error in metres.
 
 The replay uses the dated service available at the start of each interval. A selection, loss of confirmation, clock step or reset ends the section.
 The model receives the earlier observations and the logged signal counts before the target.
@@ -729,7 +730,7 @@ Each block groups starts in the same ten minutes of UTC. Reserve another journey
 
 ### Return journey on 13 December 2026
 
-This section gives the first comparison. See the [subsequent model audit](rail-model-audit.md#check-the-changes-against-the-13-december-recordings) for the field settings and the results for badge starts.
+The [model audit](rail-model-audit.md#check-the-changes-against-the-13-december-recordings) compares the field settings and the results for badge starts.
 
 Ten verified badge boots supplied the service history. The primary check covers 15:04–19:07 UTC.
 The train had already accumulated about 30 minutes of delay. At Voghera the live badge showed a delay of 29 min 54 s.

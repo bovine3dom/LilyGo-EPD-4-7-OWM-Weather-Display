@@ -7,8 +7,7 @@ A delay on the line could affect both clocks.
 
 **Decision: remove shared timing and the zero count-weight switch.** The extra timing mixture increased the Newport position score.
 A zero direct weight also removed the distinction between two different routes. The badge still uses satellite counts.
-This report records the [combined boarding control](boarding-recovery.md#test-three-changes-separately) and the results at revision `4f59053`.
-Use that revision for the source links and commands below.
+Use revision `4f59053` to reproduce the [combined boarding control](boarding-recovery.md#test-three-changes-separately).
 
 ## Share part of the timing evidence
 

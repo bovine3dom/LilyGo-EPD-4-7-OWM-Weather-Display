@@ -100,7 +100,7 @@ Missing forecasts per model: 679.
 
 ## Simulated phone motion
 
-All models in this section reserve the same GPS speed samples for the simulation.
+Each motion model uses the same reserved GPS speed samples.
 **Search** uses the GPS windows. **Extra** also enables motion requests between windows.
 **Continuous** uses each available simulated sample. Its source requires GPS speed.
 The controls here use fewer GPS inputs than the controls in the clock test.

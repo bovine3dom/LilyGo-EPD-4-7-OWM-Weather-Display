@@ -5,8 +5,7 @@
 with **Requests only**. The first regular Assist contact can deliver the scores.
 During a GPS gap the badge can ask for more scores every two minutes. Endurance uses the regular contacts only.
 
-The [current build](#use-motion-before-train-selection) also uses the scores while it identifies the train.
-The original contact comparison below used `4b07d01`.
+The badge [uses motion during train identification](#use-motion-before-train-selection). The contact interval tests used build `4b07d01`.
 
 **Why two minutes?** In the 21 December development replay, this interval kept 87% of the one-minute gain on complete forecasts.
 The extra radio time fell from 14.3 to 7.0 minutes. The average score during two unexpected stops changed from 310 to 313 m.

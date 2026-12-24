@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
-# Short GPS requests from the badge
+# GPS and motion from a paired phone
+
+[Pair an Android phone](../android/rail-sidecar/README.md#pair-a-badge) and [start Assist](../android/rail-sidecar/README.md#start-assist) for occasional GPS fixes. To help identify stops and departures during GPS gaps, [share train motion](../android/rail-sidecar/README.md#record-with-assist).
 
 ## Assist on long journeys
 
-Rail Sidecar 1.5 and later keep the filtered scan active until the rider stops Assist.
-GPS and Bluetooth connections still have separate deadlines for each request.
-The phone keeps the rolling GPS budget across midnight. The separate recording test still ends after 72 samples.
-Android can stop the service. Check the notification after a restart or an update.
+Rail Sidecar listens for the paired badge until you stop Assist.
+Each request has separate time limits for GPS and Bluetooth. The hourly GPS limit continues across midnight. Check the notification after a restart or an update.
 The [Android service time limits](https://developer.android.com/develop/background-work/services/fgs/timeout)
 apply to other service types. Assist uses [location and connected device](https://developer.android.com/develop/background-work/services/fgs/service-types).
 
-See the [station timing tests](assist-timing.md) for the effect of the ten-minute cooldown on a full journey.
+The [station timing tests](assist-timing.md) measure the effect of the ten-minute wait between searches.
 
 ## Measure motion power with Sidecar 1.26
 
