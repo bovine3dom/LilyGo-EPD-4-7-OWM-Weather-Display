@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Rail Atlas
 
-Follow your train across Europe on an e-paper map. See the hills outside your window and when you’ll reach the next station. The **LilyGO T5 4.7″ S3 Pro GPS (H752-01)** badge reads maps and timetables from a microSD card. It works offline.
+Follow your train across Europe on an offline e-paper map. Check when you’ll reach the next station or find the name of a peak outside your window. The **LilyGO T5 4.7″ S3 Pro GPS (H752-01)** badge reads maps and timetables from a microSD card.
 
 <p align="center">
   <a href="examples/field-atlas/switzerland/density-map.png"><img src="examples/field-atlas/switzerland/density-map.png" width="31%" alt="Train position and probability band beside Walensee, near Murg"></a>

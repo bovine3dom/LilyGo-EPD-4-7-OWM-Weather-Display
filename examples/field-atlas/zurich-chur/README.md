@@ -22,7 +22,11 @@ Use `trip.atlas` for the [desktop replay](../../../tools/field_atlas/README.md#r
 
 The simulated train accelerates to 120 km/h, stops at two stations and loses GPS in mapped tunnels. The simulator adds position noise (7 m per axis) to one fix per second. Use the operator's timetable for journey times.
 
-Two replays use identical fixes and the local rail graph. One gives the matcher just the graph. The other also identifies the planned route, as on the badge. A separate scorer has the true position at each second. The display model samples the position at 10 Hz. The [36-second clip](walensee.gif) shows every second sample at real time. The original [tunnel frame](tunnel.png) shows the hollow marker after a three-second prediction limit. The current rail build keeps moving at the last filtered speed along connected track. It waits at an unresolved junction or at the end of the line. Panel speed, ghosting and battery life require a test on the Pro.
+The [36-second clip](walensee.gif) shows the [desktop replay](../../../tools/field_atlas/README.md#replay-the-supplied-pack) at Murg. The marker follows the track through a GPS gap. It waits at an unresolved junction or at the end of the line.
+
+### Original route comparison
+
+Both runs used the same fixes and rail graph. The second run also had the planned route. The scorer checked the position once per second. The [tunnel frame](tunnel.png) shows the hollow marker after three seconds.
 
 | Host replay measurement | Graph only | Graph and planned route |
 | --- | ---: | ---: |
