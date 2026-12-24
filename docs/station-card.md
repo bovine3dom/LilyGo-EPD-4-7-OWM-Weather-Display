@@ -1,11 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Find a train from recorded stops on an offline card
 
-For the badge installation and the current reader, see [Europe edition 12](europe-badge.md).
+At Como San Giovanni, an arrival at **10:21 UTC** matched five trains. A stop at **Chiasso at 10:13 UTC** narrowed the choice to one: **S10 25117** to Como Camerlata. The replay used the 13 December 2026 timetable and a simulated delay of seven minutes.
 
-At Como San Giovanni, a single stop can fit several trains. In a replay of Sunday, 13 December 2026, an arrival at **10:21 UTC** fit five trains. A measured arrival at **Chiasso at 10:13 UTC** reduced the set to one: **S10 25117**, seven minutes late at Como. The next passenger stop in this edition was **Como Camerlata**. The test added seven minutes to a real timetable. The seven minutes are simulated.
-
-The search uses the position and clock stored **at each stop**. A tunnel can be hours long: the map can still show the last result or open the picker. A position predicted from the timetable contributes zero evidence. The station index still recognizes measured visits after the timetable expires. The ride recorder keeps its own measured dwell times.
+The search uses the position and clock stored **at each stop**. In a tunnel, tap the map footer to review the last matches. A position predicted from the timetable contributes zero evidence. The station index still recognizes measured visits after the timetable expires. The [European badge](europe-badge.md) records the time spent at each measured stop.
 
 ## What fits on the card
 

@@ -1,19 +1,18 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Use the European atlas on the H752-01
 
-The December build uses the 13 December 2026 [Transitous export](planet-rail.md#refresh-the-source-from-transitous).
-**Edition 19** contains 120 objects. They use **4,413,543,175 bytes (4.11 GiB)**.
-The European window includes Britain and Ireland. The badge uses the files offline.
+Tap the round **Home** key to switch between the map and the main menu. The back arrow goes up one level.
 
-The round Home key opens the main menu from a map. From a menu or a settings page it returns to the last map.
-The header arrow goes back one level. On battery, [Endurance](endurance.md) powers down touch. Use BOOT to resume live terrain.
-Open **Settings** for [Bluetooth](phone-assist.md), [Date & time](world-clock.md), Walensee replay, Sources and [USB drive](#usb-drive).
-Use the [battery fixture](field-power.md#run-the-overnight-test) for a full power test.
-**Position evidence** stays on the main menu.
+- **Try a journey at home:** Open **Settings → Walensee replay**. Select it again to return to live GPS.
+- **Find your train:** Tap the map footer. Choose a match or [search by station](#start-a-trip-before-the-first-fix).
+- **Check your arrival:** Open **Trip details → Calls**. Each station uses its [local time](#read-cross-border-times). A `~` marks an estimate.
+- **Save battery:** Select [Endurance map](endurance.md). Press **BOOT** to return to live terrain.
+
+[Install the atlas](#install-the-atlas) · [Pair a phone](../android/rail-sidecar/README.md#pair-a-badge) · [Save and replay a ride](offline-rides.md#save-a-whole-trip) · [Copy ride logs](#usb-drive)
 
 ## Overview and faster station lookup
 
-Select **Overview** to see the full atlas. At rest, north is at the top.
+Select **Overview map** to see the full atlas, including Britain and Ireland. At rest, north is at the top.
 Above 2 m/s, the badge uses the direction of travel if the estimate is current.
 The map keeps its angle through small changes of direction (up to 15°).
 Drag with one finger. Use two fingers to turn or scale the map.
@@ -78,13 +77,13 @@ See the [speed checks](europe-performance.md) for measurements and test commands
 
 ## What the badge can use
 
-- Build `h752_europe` for the SD card. This image has the display resources, the zone tree and the Walensee GPS trace in flash. The trace and a live ride use the same maps and [train estimator](rail-fusion.md).
+The [Europe firmware](../firmware/atlas_pro/README.md#build-and-installation) uses the same maps and [position estimates](rail-fusion.md) for replays and live journeys.
+
 - For all regions, including Switzerland and the Riviera, the card supplies [railways](europe-rail-map.md), [terrain](europe-terrain.md), [water and names](europe-scenery.md) and [station times](station-card.md). The reader loads a small rail graph around each part of the journey. During a GPS gap it [splits the forecast at junctions](rail-model-audit.md#propagate-the-train-through-a-junction).
   The SD task can load up to 24 extra track windows ahead of the forecast.
 - The automatic station search uses dated GPS measurements. The badge retains measured stops in RAM. After eight seconds of stillness, it looks for stations within 450 m. It distinguishes an observed arrival from a first fix on the platform. Slow departures require [measured displacement](station-card.md#how-a-lookup-works). **Trip details** shows measured dwell. A plus sign identifies a partial observation. Sleep and GPS gaps add zero measured dwell.
 - The matcher keeps the first and the three most recent visits on the current train. It checks trains from five minutes early to one hour late. At the first platform, it updates the search every two minutes while the receiver measures a standstill. The list stays steady while the picker is open. The delay appears after a measured arrival, departure or passage. Tap the map footer to review the matches. Use **More matches** for the next group. A GPS gap preserves the results.
-- At a connection, tap the map footer and select **Change trains**. The badge starts automatic matching for the next train. The GPS tracker, trip clock, speed statistics and measured stop list continue. A measured stop on the platform can help identify the next train.
-- At the end of the journey, use **Reset trip → Save and reset**. The summary can identify the last train. The detailed card stop list stays in RAM until the reset.
+- At a connection, tap the footer and select **Change trains**. The badge keeps the trip open. A measured stop on the platform can help identify the next train.
 - A single match or a rider selection can load a [directed path](route-geometry.md) from the dated planet table. The December table has geometry for 15,664,560 of 15,837,971 legs (98.91%). For inferred paths the router checks the approach and the exit at a station. The reader keeps up to 48 calls and 80 recent receiver measurements. A break in the geometry, a second fork or the vertex limit can shorten the route. A later measured station can start a new section. You can select a train during a GPS gap.
 - Both timetable formats feed the same `RailFusion` estimator. For [eligible intermediate calls](planet-rail.md#check-the-13-december-2026-import) with equal times, the importer sets the arrival up to 30 seconds earlier. The published departure stays fixed. The first usable measurement can locate the train on its route. The marker, probability band, speed, next call and estimated delay use that result. The `~` sign identifies a forecast. Each path includes the running profile, braking and station waits. The marker can pass several stations during a GPS gap.
 - All five timetables have route and moving-search indexes. A single moving fix with speed and course can suggest services between stations. A pair of positions can also supply direction. At a station, it uses the stop observations. Only a measured visit adds to the dwell log.
@@ -113,12 +112,6 @@ The [card audit](planet-rail.md#check-the-13-december-2026-import) compares ever
 
 The badge first checks the planet table. The rank score adds the absolute time differences and twice the changes in those differences, in seconds. A score above 900 or an empty result starts a check of the regional timetables. The best table supplies the list. This policy can hide a regional option while another planet service still fits. The **From / To** search checks all five tables together.
 
-### Retirement checks
-
-Keep the `h752_gnss` rollback image until the badge passes the physical checks.
-Check the card reader, map, train search, trip replay, logging and sleep on the badge.
-Use the same train estimator for both images.
-
 ## USB drive
 
 Use a trusted computer. It can read the entire SD card, including location records.
@@ -127,7 +120,7 @@ Use the USB drive between journeys. A transfer ends the current ride.
 1. Connect the badge with a USB data cable. Stop any replay.
 2. Open **Settings → USB drive**. Select the access type:
    * **Read only**: copy [ride logs](offline-flight.md#export-after-the-ride) to the computer.
-   * **Read & write**: [install an atlas](#install-after-the-unmetered-transfer) from the computer.
+   * **Read & write**: [install an atlas](#install-the-atlas) from the computer.
 3. Wait for the computer to show **Rail Atlas SD**. The volume can show its original FAT32 label.
    The badge saves the ride and pauses recording. The drive replaces the USB serial port.
    If a save fails, the ride stays open. Check the card and open **USB drive** again.
@@ -152,13 +145,15 @@ The remote session required local permission to mount and eject the drive.
 A 90-second read-only test ended automatically. The serial port returned and the badge verified a new ride log.
 The ordinary firmware keeps the session open until ejection or cable removal.
 
-## Install after the unmetered transfer
+## Install the atlas
 
-1. Use [USB drive](#usb-drive) with **Read & write**. For a large transfer, you can also use a separate reader.
-   To use a reader, save the trip and put the badge to sleep before you remove the card.
-   Copy `FIELDLOG` to private storage. Keep the original FAT32 filesystem. Allow **5 GiB free** for a first install.
-2. Use the complete edition directory on the computer. The laptop copy is `~/.cache/lily-field-atlas/europe-20261213-19/`. It includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. Keep the source files on disk until you verify the card.
-3. Go to the local edition directory. Set `CARD` to the actual mount point. Use Python 3.11 or later. Check the files and plan the copy.
+Start with a [complete atlas edition](offline-card.md#build-the-european-edition-on-the-host) on your computer. It includes `card.py`, `SHA256SUMS` and `FIELDATLAS/`. Use Python 3.11 or later.
+
+**Edition 19** uses the [13 December 2026 Transitous export](planet-rail.md#refresh-the-source-from-transitous). Its 120 objects use 4,413,543,175 bytes (4.11 GiB). Allow **5 GiB free** on a FAT32 card. For another edition, replace `19` in both commands with its source generation.
+
+1. Open [USB drive](#usb-drive) and select **Read & write**. For a separate reader, save the trip and put the badge to sleep before you remove the card.
+2. Copy `FIELDLOG` and `RAILTRIP` to private storage. Keep the FAT32 filesystem.
+3. Open a terminal in the edition directory. Set `CARD` to the card's mount point. Verify the files and preview the copy.
 
    ```sh
    CARD=/media/card
@@ -173,14 +168,10 @@ The ordinary firmware keeps the session open until ejection or cable removal.
    python3 card.py verify "$CARD"
    ```
 
-   The installer verifies the objects, compressed timetable files and credit files before it publishes the new manifest.
-   It copies the matching `FIELDATLAS/fast/*.lz4` files listed in `SHA256SUMS`.
-   Each installer run reads an unchanged atlas object once across both manifest slots and the copy plan.
-   The next run checks the objects again. A second installation can restore a missing compressed file and keep the same card generation.
-   The destination assigns its own generation. An empty destination starts at 1. The installer preserves previous objects and ride logs. Source notices are under `FIELDATLAS/credits/`.
-5. Eject the drive through the operating system. If you used a separate reader, insert the card in the sleeping badge.
-   If the edition needs a new `h752_europe` image, use the guarded application-only update after the serial port returns.
-   Keep the partition table, internal ride records and settings in place.
+   The installer checks the maps, timetable indexes, compressed files and credits before it publishes the new manifest. It keeps existing rides and previous atlas files. The first generation on a blank card is 1. Run the installer again to restore missing compressed files. Credits are in `FIELDATLAS/credits/`.
+
+5. Eject the drive. If you used a reader, insert the card in the sleeping badge and wake it with **BOOT**.
+6. If the edition needs a [firmware update](../firmware/atlas_pro/README.md#build-and-installation), wait for the serial port to return. Keep the rollback image until you check the map, train search, replay, recording and sleep.
 
 ## Check the badge at a desk
 

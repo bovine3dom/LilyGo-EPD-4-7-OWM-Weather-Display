@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Field map plan: Train, Hike, Badge
 
-Build the first release around one offline rail corridor. On a train, the map should look like a small printed railway atlas. The train moves on the page. The page stays still long enough to read the next station and see the shape of the valley.
+On a train, keep the map still long enough to read the next station and see the shape of the valley. Move the marker along the track. The [European badge](europe-badge.md) supports rail travel. Hike and Badge are proposed modes.
 
 | Mode | What the user sees | Power policy |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ Build the first release around one offline rail corridor. On a train, the map sh
 | Hike | Trails, relief, place names and a free GPS marker. A walker on a station platform stays at their measured position. | Use a close scale and a slower position update. Measure the effect of receiver duty cycling. |
 | Badge | A large name and an optional contact QR code. The user selects what to share. | Draw once, turn off GNSS and radios, and enter deep sleep. |
 
-Use explicit mode selection. Make the map and badge work from cold boot with a local pack and profile. Scope Wi-Fi credentials and network requests to the existing online pages.
+Let the rider select a mode. Load the map and profile from local storage at startup.
 
 ## Make the power state visible
 
@@ -17,20 +17,20 @@ Tap and release BOOT to enter light sleep. The [portrait map](../firmware/atlas_
 
 For the bench check, leave the last map visible through a sleep and wake cycle. Check both power states on the glass. Use an external meter on battery power to confirm the reduction in current. Check a second time with USB connected. The e-paper keeps its last image after an unexpected loss of power; a retained map alone gives no record of overnight activity.
 
-## First hardware gate
+## H752-01 hardware
 
-`handoff.md` identifies the **LilyGO T5-4.7 E-Paper S3 Pro, H752-01 GPS**. [LilyGO's board table and pin map][board] specify a 960 × 540 panel, 16 MB flash, 8 MB PSRAM, a microSD slot and a TPS65185 panel supply. Keep the existing weather target working:
+The **LilyGO T5-4.7 E-Paper S3 Pro GPS** has a [960 × 540 panel, 16 MB flash, 8 MB PSRAM, a microSD slot and a TPS65185 panel supply][board].
 
-- Add a separate Pro PlatformIO environment and board adapter. [The current default](../platformio.ini) selects `T5_4_7Inc_Plus_V2` and the H716 display preset. Select `EPD1B_PRESET_LILYGO_T5_S3_GPS` from the [pinned presets][presets] for the Pro. Isolate the H716 shift-register, battery ADC, button and sleep code. For example, the sketch uses GPIO21 as a button; the Pro uses it for SD MISO.
+- Use the [`h752_europe` environment](../firmware/atlas_pro/platformio.ini) and the [GPS panel preset][presets] `EPD1B_PRESET_LILYGO_T5_S3_GPS`. Reserve GPIO21 for SD MISO.
 - Share control of the I²C expander between the panel, button and GNSS power. The [pinned power code][power] configures expander pins 8–13 as outputs; the [Pro schematic pin map][pins] assigns pin 10 (IO1_2) to the function button **as an input**. Correct that mask before panel bring-up. Preserve unrelated bits on each register write. Check that a panel power cycle preserves GNSS reception.
 - Keep diagnostics on native USB Serial/JTAG with hardware CDC enabled. GNSS has a separate UART connection (ESP RX 44, TX 43) and shares its supply with LoRa. Probe for valid receiver messages at 9600 and 38400 baud. LilyGO ships both L76K and MIA-M10Q modules. Measure the fix period and latency on the fitted unit.
 
 ## Build the map once on the VM
 
-1. **Track and topology.** Use a dated [Geofabrik OSM PBF][extracts] and the [OpenRailwayMap tagging guide][tags]. This gives us the track geometry behind the map; the [public tile service][tiles] restricts bulk requests. Clip to a corridor with room for nearby branches and the viewport at the largest scale. Keep active rail, light rail and tram ways, station points, names and line references. Split edges at real junctions. Connect ways through shared rail nodes; a bridge crossing another line stays on its own level. Give both travel directions a representation. Keep stable node IDs across tile borders, edge lengths and cumulative distances along curves. Simplify the *drawing* at each scale. Keep switch topology and detailed geometry for the matcher.
+1. **Track and topology.** Use a dated [Geofabrik OSM PBF][extracts] and the [OpenRailwayMap tagging guide][tags]. Read track geometry from the extract. The [public tile service][tiles] restricts bulk requests. Clip to a corridor with room for nearby branches and the viewport at the largest scale. Keep active rail, light rail and tram ways, station points, names and line references. Split edges at real junctions. Connect ways through shared rail nodes; a bridge crossing another line stays on its own level. Give both travel directions a representation. Keep stable node IDs across tile borders, edge lengths and cumulative distances along curves. Simplify the *drawing* at each scale. Keep switch topology and detailed geometry for the matcher.
 2. **Relief.** Reproject [Copernicus GLO-30][dem] to a metre grid. Smooth the elevations at each detail level, then compute [hillshade][hillshade] with northwest light. Process a border around each tile before cropping it. Quantize brightness into four classes: white, sparse diagonal strokes, closer strokes, and crossed strokes. Store the **2-bit class**, then generate the strokes when drawing a page. Anchor their phase to map coordinates at that scale so lines meet at tile boundaries. Give rails a solid line and white casing. Reserve clear space around text and station dots.
 3. **Names.** Clip the [GeoNames country dump][names] to the same bounds. Rank populated places by administrative role and population. Use OSM station names at actual stations. Store each string once. At page draw, place stations and major towns first; use glyph bounds and a collision grid for the rest. Use the GeoNames ASCII name when the local font lacks a glyph. Keep label positions fixed until the next page.
-4. **Pack.** Write one seekable, versioned file. Include bounds, metric origin, units, source dates, credits, and an index of tile offsets, lengths and checksums. Store tile-local integer coordinate deltas, graph adjacency, label records and terrain blocks. For each terrain block choose the smaller of packed bytes and run-length encoding. Cache visible blocks and the next blocks along the route in PSRAM. Put trip packs on microSD; budget any internal-flash demo against the actual partition table. Keep settings and weather history separate. A missing pack should still leave a working GNSS and badge page.
+4. **Pack.** Write one seekable, versioned file. Include bounds, metric origin, units, source dates, credits, and an index of tile offsets, lengths and checksums. Store tile-local integer coordinate deltas, graph adjacency, label records and terrain blocks. For each terrain block choose the smaller of packed bytes and run-length encoding. Cache visible blocks and the next blocks along the route in PSRAM. Put trip packs on microSD; budget any internal-flash demo against the actual partition table. Keep settings separate. If the pack is missing, keep GNSS and the badge page available.
 
 **Size check:** a 100 × 10 km rectangle at 32 m per terrain cell takes about 238 KiB at two bits per cell, before tile padding, index, coarser levels, track and names. A single 256 × 256 pre-rendered 1-bit tile takes 8 KiB before compression and covers just one zoom. Use 1-bit PNGs for host previews and as a comparison: measure *PNG tiles plus the required snap graph* against the hybrid pack on the same corridor and zooms. Aim for a first 100 km pack under 2 MiB; record bytes per layer before expanding coverage.
 
@@ -57,11 +57,11 @@ target_m_per_px = 30 * max(abs(ve) / bx, abs(vn) / by)
 
 Clamp to the available scales and round to a nearby zoom step. Start with a 20% band around the current scale and a 5 s dwell for a change. Apply the pending zoom on the next pan. On a full 960 × 540 map, `bx = 240`, `by = 135`. At 120 km/h due east the train covers 1 km in 30 s: about **4.2 m/px**, or **8 distinct horizontal pixels/s**. Due north the same trip needs **7.4 m/px**. Use the actual map dimensions after reserving any status area. Bends and acceleration can produce earlier or later pans.
 
-[The weather refresh path](../partial_display.cpp) converts a 4-bit canvas, paints synchronously, updates SPIFFS/NVS and clears after five partial updates. Give the live map its own display session:
+Keep the live map in memory between display updates:
 
 - Keep a clean 1-bit basemap and a composed frame in RAM. Each costs 64,800 bytes (MSB first, set bit = black). Budget another two planes, a 4-bit pixel-state buffer and the driver's wire/DMA buffers separately. On a marker move, restore the old footprint from the base, then draw the new marker with a white outline. Include both outlines in the damage bounds. A re-used track or letter reappears intact.
 - Sample the predicted pose at the measured panel cadence. Submit the newest changed pixel position or heading bucket with [`paintLater(frame)`][paint]. Use one pending pose and discard superseded poses. Dirty rectangles save **application drawing**; the pinned driver still compares a full plane and drives panel passes. A drive frame, a submitted bitmap and a settled ink transition have different durations. Count `framesCompleted()`, time convergence with `isIdle()`, and measure visible trails before setting the rate. Skip identical poses and keep disk I/O out of the marker loop.
-- Start with complete pixel transitions. Count black/white changes in small screen regions. Use the highest count to schedule a clear and repaint at a page or mode change. Calibrate this ghosting threshold with a repeating marker test on the glass. Invalidate the old display snapshot once on entry. On clean exit, let the panel settle, then checkpoint once or mark the screen for a full restore. An interrupted session starts with a known clear. Preserve the separate saved weather page.
+- Start with complete pixel transitions. Count black/white changes in small screen regions. Use the highest count to schedule a clear and repaint at a page or mode change. Calibrate this ghosting threshold with a repeating marker test on the glass. Invalidate the old display snapshot once on entry. On clean exit, let the panel settle, then checkpoint once or mark the screen for a full restore. Clear the panel after an interrupted session.
 
 ## Offline train service and trip measurements
 

@@ -6,11 +6,11 @@
 
 ![The rail line and shaded terrain at Murg on Walensee](walensee.png)
 
-The reference path follows 116.2 km of connected rail through the Zimmerberg base tunnel, Thalwil, Pfäffikon SZ, Ziegelbrücke, Unterterzen, Sargans and Landquart. It ends at Chur. These points select the path. Each train service has its own stops and platform assignments. The GPX contains the reference geometry. You can open it in a GPX map viewer for the trip.
+Follow the 116.2 km route through the Zimmerberg base tunnel, Thalwil, Pfäffikon SZ, Ziegelbrücke, Unterterzen, Sargans and Landquart to Chur. Open the GPX track in a map viewer. Stops and platforms vary by train.
 
 ## What the pack contains
 
-`trip.atlas` is the input for host replay and the [GPS Pro map firmware](../../../firmware/atlas_pro/README.md). The weather firmware continues to use its original display path. The file is 1,581,481 bytes (1.51 MiB). Its SHA-256 is `ca05663b2d636f5198f2c54ec1de51f65c6be102b1983badac69d6a49681e362`.
+Use `trip.atlas` for the [desktop replay](../../../tools/field_atlas/README.md#replay-the-supplied-pack) or the [Swiss firmware](../../../firmware/atlas_pro/README.md#swiss-example). The file is 1,581,481 bytes (1.51 MiB). Its SHA-256 is `ca05663b2d636f5198f2c54ec1de51f65c6be102b1983badac69d6a49681e362`.
 
 - 57,494 rail segments, including branches, switches, tunnels, sidings and nearby tram lines. A spatial index selects the segments near a fix or a viewport.
 - 344 relief tiles with 32 m cells. The renderer turns four levels of hillshade into map-aligned hatching. Lake shores and stippled water distinguish Walensee and Zürichsee from the valley floor.
@@ -20,7 +20,7 @@ The reference path follows 116.2 km of connected rail through the Zimmerberg bas
 
 ## The simulated ride
 
-The host generates one GPS fix per second with seeded position noise (7 m per axis). The train accelerates, cruises at 120 km/h, stops at two stations and loses fixes in mapped tunnels. This is a synthetic ride on real map data. Use the operator's timetable for journey times.
+The simulated train accelerates to 120 km/h, stops at two stations and loses GPS in mapped tunnels. The simulator adds position noise (7 m per axis) to one fix per second. Use the operator's timetable for journey times.
 
 Two replays use identical fixes and the local rail graph. One gives the matcher just the graph. The other also identifies the planned route, as on the badge. A separate scorer has the true position at each second. The display model samples the position at 10 Hz. The [36-second clip](walensee.gif) shows every second sample at real time. The original [tunnel frame](tunnel.png) shows the hollow marker after a three-second prediction limit. The current rail build keeps moving at the last filtered speed along connected track. It waits at an unresolved junction or at the end of the line. Panel speed, ghosting and battery life require a test on the Pro.
 
@@ -52,4 +52,4 @@ The [offline ride recorder and timetable](../../../docs/offline-rides.md) uses S
 - **Clock zones:** © OpenStreetMap contributors, timezone-boundary-builder 2026f (ODbL 1.0), and IANA tzdb. [Dataset, source archive and build steps](../../../docs/world-clock.md).
 - **Spleen** by Frederic Cambus. [Font licence](../../../fonts/Spleen.LICENSE).
 
-The interactive map shows the [source card](map-sources.png) at startup for at least 5.5 seconds unless the user dismisses it. Tap S3 and select **Sources** to open the card again. Exported map images carry a credit line. See the [OSMF attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines).
+Open **Settings → Sources** to see the [map credits](map-sources.png). Exported map images carry a credit line. See the [OSMF attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines).

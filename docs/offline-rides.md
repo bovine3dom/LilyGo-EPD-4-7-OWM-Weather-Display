@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Which train am I on?
 
-Keep two records. The **ride** contains what the badge measures: trip time, speeds and stops. A **service match** attaches a likely train and a schedule difference to that ride. The badge can record a complete station stop while the train number is still unknown.
+Tap the map footer to see which trains fit your journey. Select your train or let the badge keep looking. [Choose a train by station](europe-badge.md#start-a-trip-before-the-first-fix) if you board before GPS finds your position.
 
-The [installed map firmware](../firmware/atlas_pro/README.md#installed-build) includes the recorder, a Zürich HB–Chur timetable and a live comparison at the train’s GPS position. Host tests use the same matcher, archive and card renderer as the badge. The badge acquired live GPS fixes after installation. The next field check is to compare its automatic train identification with the actual service.
+**Trip details** shows your measured speeds and stops, even while the train number is unknown. A timetable match adds the scheduled times and estimated delay.
+
+[Save a trip](#save-a-whole-trip) · [Replay a ride](#replay-a-ride) · [Check a delay](#read-the-delay-where-you-are-now)
 
 ## The NLnet project
 
@@ -25,7 +27,7 @@ These are measured **data bytes** with the upstream encoder at revision `7889950
 | Total with zstd blocks instead | 25,554 B | 31,418 B |
 | Largest raw route block | 1,171 B | 1,514 B |
 
-The two raw-block packs with their indexes use **65,561 bytes** on the host. The host converts them into [one 40,058-byte table](../examples/field-atlas/zurich-chur/rides/corridor.rdt) for direct access in flash. Runs share 120 patterns of timed calls. The table keeps active service days, station geometry, arrival and departure seconds, call flags and public train labels. The [source comparison](../tests/test_ride_table.py) checks every selected call and active day. The live comparison reads this same table from the [map application slot](../firmware/atlas_pro/README.md#storage). Regional raw GTBs and a larger ride archive can go on a future SD card.
+The two raw-block packs with their indexes use **65,561 bytes** on the host. The host converts them into [one 40,058-byte table](../examples/field-atlas/zurich-chur/rides/corridor.rdt) for direct access in flash. Runs share 120 patterns of timed calls. The table keeps active service days, station geometry, arrival and departure seconds, call flags and public train labels. The [source comparison](../tests/test_ride_table.py) checks every selected call and active day. The Zürich–Chur example reads the table from flash. The [European badge](../firmware/atlas_pro/README.md#storage) uses the SD card.
 
 The Swiss timetable year changes on **13 December 2026**. Keep the two editions separately. Include the preceding service day for trips with times above 24:00. At the change of year, the older edition supplies the previous evening. Combine candidates from the applicable editions before choosing a service. Each index contains resolved day masks from `calendar.txt` and its holiday and construction exceptions. The pilot selects scheduled rail routes. It excludes frequency-based trips; zero active frequency trips touched these station anchors in either sample.
 
@@ -150,7 +152,7 @@ The [sensor replay](../examples/field-atlas/zurich-chur/rides/observed-2026.json
 
 ## Save a whole trip
 
-Tap S3 to open the [main menu](../examples/field-atlas/zurich-chur/rides/main-menu.png). Select **Trip details** to inspect live readings. Select **Reset trip** at the end of the whole trip. The confirmation shows the ride and its stop count. Touch **Save and reset**, or hold S3 again and release it, to save. Touch **Reset only** to start a new trip and skip the summary. Both choices keep the GPS position and the recorder settings. Use the back arrow, tap S3 or wait 15 seconds to keep the current ride.
+At your destination, open **Home → Reset trip** and check the stop count. Tap **Save and reset** to save the trip. **Reset only** starts a new trip and discards the summary. To keep the current trip open, tap the back arrow or wait 15 seconds.
 
 For a walk or ferry, tap the map footer. Select **Between trains**.
 The badge keeps the trip clock and GPS recorder running. The position can move away from the railway.

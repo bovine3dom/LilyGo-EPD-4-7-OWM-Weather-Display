@@ -1,13 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
-# An offline rail map for Europe, including the UK
+# A rail map of Europe, Britain and Ireland
 
-Use [edition 12 and its matching firmware](europe-badge.md) for the combined map, station search and picker. The measurements below describe the earlier rail layers.
+[Explore Britain and Ireland on the badge](../examples/field-atlas/europe/britain-ireland-map.png). The lower map follows the railway from Newry in Northern Ireland to Dundalk in the Republic of Ireland.
 
-The [Mapterhorn edition](europe-terrain.md) adds continental terrain to the December rail data. Its 14 verified objects total **1.34 GiB**. The host has the H752 build for drawing the relief and track from the card. The physical transfer and badge test are pending.
-
-The [December rail edition](../examples/field-atlas/europe/december-card.json) remains available on the build host. Its ten objects total **1,315,884,341 bytes (1.23 GiB)**. The rider’s FAT32 card has **29.15 GiB total capacity**. Its [read-only check](offline-card.md#check-a-card-already-in-the-badge) confirmed access to the root. The [ride writer](offline-flight.md#record-to-the-sd-card) subsequently reported 29,837 MiB free. The installed badge uses the flash map and its 23 field timetables. See the [installation and reader plan](#from-host-edition-to-working-badge).
-
-[View the 540 × 960 one-bit map of Britain and Ireland](../examples/field-atlas/europe/britain-ireland-map.png). The lower panel follows the railway from Newry in Northern Ireland to Dundalk in the Republic of Ireland. Both panels use the ESP32-S3 map reader on the host. The field firmware still uses internal flash.
+[Install the European atlas](europe-badge.md#install-the-atlas) for tracks, relief, place names and train times. The [December rail layer](../examples/field-atlas/europe/december-card.json) uses 1.23 GiB for ten objects. The [first terrain edition](europe-terrain.md) uses 1.34 GiB for 14 objects.
 
 ## What fits
 
@@ -27,8 +23,8 @@ The [December coverage check](../examples/field-atlas/europe/december-coverage.j
 
 ## From host edition to working badge
 
-1. **Keep the field data in flash.** The app retains the Swiss and Riviera routes, terrain, water and names.
-2. **Prepare the card** with the [local installer](europe-badge.md#install-after-the-unmetered-transfer). The current directory includes the detailed terrain, scenery and stop directory.
+1. [Build the Europe firmware](../firmware/atlas_pro/README.md#build-and-installation).
+2. [Install the atlas](europe-badge.md#install-the-atlas) on the card. Include the timetable indexes and compressed files.
 3. **Check a fixed journey.** Use the [USB test](europe-badge.md#check-the-badge-at-a-desk). Compare the station results and the Glenfinnan map with the host replay.
 4. **Check a real ride.** Compare train selection, the last measured delay and the position after a tunnel. Compare a boot with the card installed and a boot with the card removed.
 5. **Choose speed by measurement.** First measure the current 4 KiB pages as stored. On the prepared card, time cold and warm station searches, selected train details, and the same pan twice. Log pages, sectors, cache hits, read time, decode time and time to the finished display. Compare raw, LZ4 and DEFLATE on the same scenes. Use median and 95th-percentile latency and verify identical page contents and results. The [codec and sector comparison](field-codecs.md#plan-sd-read-speed) gives a starting point.

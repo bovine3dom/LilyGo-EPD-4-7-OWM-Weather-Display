@@ -112,7 +112,7 @@ sogotf --wait --cpu shared --threads 1 --memory-mib 2400 --approx-execution-time
   "$PY" tools/ridebook/route_holdout.py "$W/edition9-ready" "$E/spool" "$W/rail.rsp" "$W/fill" --every 1 --waypoints
 ```
 
-The builder writes the per-pair audit next to the new directory. Keep that file on the build host. The manifest, installer and checksums are inside the directory. Use source generation 13 for the [card installation](europe-badge.md#install-after-the-unmetered-transfer).
+The builder writes the per-pair audit next to the new directory. Keep that file on the build host. The manifest, installer and checksums are inside the directory. Use source generation 13 for the [card installation](europe-badge.md#install-the-atlas).
 
 ## Publisher geometry in edition 9
 

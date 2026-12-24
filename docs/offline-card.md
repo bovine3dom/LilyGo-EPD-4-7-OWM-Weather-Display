@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # A railway atlas for an offline card
 
-Load the card once. Start the badge on a train with its radio off. A GNSS fix supplies position and UTC. Between fixes the badge can use its clock, measured motion and the local rail graph. Browsing the map leaves the recorder running. Charging supplies power. It starts no update.
+Load the [European atlas](europe-badge.md#install-the-atlas) on a FAT32 card. A GPS fix gives the badge your position and the time. Between fixes, it uses the clock, your measured motion and the local rail network. You can browse the map while the badge records the ride.
 
 ## Check a card already in the badge
 
-Leave the card in the socket and boot the field image on USB. After 25 seconds, the badge checks the socket once while the map and live GPS are active. Send lowercase `s` on the serial console to repeat the check. Wait at least 15 seconds between checks. The battery benchmark has priority over the card check. On the installed field image, the map uses internal flash. The [ride recorder](offline-flight.md#record-to-the-sd-card) writes to the FAT32 card and keeps an internal fallback on battery and USB. The [staged terrain build](europe-terrain.md) can read a prepared card during a map redraw on battery or USB.
+Start the badge on USB. Send lowercase `s` on the serial console to check the card. Allow at least 15 seconds between checks. The Europe firmware reads maps and timetables from the card. The [ride recorder](offline-flight.md#record-to-the-sd-card) also keeps an internal fallback.
 
 Read the results in order:
 
@@ -80,9 +80,9 @@ The [regional card experiment](station-card.md) stores about 71 MiB of passenger
 
 ## Optional physical updates
 
-Travel needs no account, phone, network or update deadline. The normal workflow is a complete card prepared before travel. Years later, a friend can supply a replacement pack on a USB stick. Use a card reader to copy it. A future USB-cable command can use the same local objects and release manifest. Firmware and atlas editions have separate lifecycles.
+Prepare the card before travel. Use a reader or the badge’s [USB drive](europe-badge.md#usb-drive). You can update the atlas separately from the firmware.
 
-The [host installer](../tools/field_atlas/card.py) accepts local files. These commands plan, install and verify a card **that is already mounted**:
+For the Swiss example, mount the card at `/media/card`. Use the [host installer](../tools/field_atlas/card.py) to preview, install and verify the two files:
 
 ```sh
 python3 tools/field_atlas/card.py install /media/card --dry-run ch-map=firmware/atlas_pro/swiss.bin ch-times=firmware/atlas_pro/year.bin
@@ -90,7 +90,7 @@ python3 tools/field_atlas/card.py install /media/card ch-map=firmware/atlas_pro/
 python3 tools/field_atlas/card.py verify /media/card
 ```
 
-For a complete local edition, use [`from-edition`](europe-terrain.md#prepare-a-card-after-the-unmetered-transfer). The default command plans the copy. `--apply` starts it. Both installer paths show the extra space required. Installation copies changed objects, verifies SHA-256, syncs them, and publishes the inactive manifest slot last. On the next inspection, the highest complete edition wins. The preceding edition and user files stay on the card. Use one writer at a time and eject the mounted volume after copying. A hash checks transfer integrity; authenticated releases need a publisher signature that can be verified offline. The host tests cover a failed copy, failure before manifest publication, corruption, and a full card. The present badge reads its Swiss data from **internal flash**. The next steps are a physical test of the regional SD reader and a USB installer. This atlas installation experiment used a host directory. The physical ride recorder writes its own files under `FIELDLOG`.
+For a complete local edition, use [`from-edition`](europe-badge.md#install-the-atlas). The default command plans the copy. `--apply` starts it. Both installer paths show the extra space required. Installation copies changed objects, verifies SHA-256, syncs them, and publishes the inactive manifest slot last. On the next inspection, the highest complete edition wins. The preceding edition and user files stay on the card. Use one writer at a time and eject the mounted volume after copying. A hash checks transfer integrity; authenticated releases need a publisher signature that can be verified offline. The host tests cover a failed copy, failure before manifest publication, corruption, and a full card. Ride logs and saved journeys stay in `FIELDLOG` and `RAILTRIP`.
 
 **Acceptance test for the European reader:** prepare one card, disable Wi-Fi, cross Switzerland into France or Germany including an overnight service, cold-boot from battery, and repeat with dates five years later. Verify the map, the source of each timetable comparison and the independent ride log. Then interrupt a physical update and boot the preceding complete edition. Record the largest block, peak PSRAM and the time to the first local lookup.
 

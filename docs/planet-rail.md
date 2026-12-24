@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Build badge timetables from a Nigiri planet export
 
-Filter the planet **once on the host**. Use the resulting passenger-rail GTFS to build any number of regional station files. The ESP32-S3 card reader uses 4 KiB pages. The large text files stay on the host. A timetable lookup uses the local file, the recorded positions and the recorded times. The current field firmware uses its internal flash timetable; this build prepares data for the SD reader.
+Filter the worldwide timetable once on the host. Use the resulting passenger-rail GTFS to build regional station files and train indexes. The [European badge](europe-badge.md) reads 4 KiB pages from the card and compares train times with your recorded stops.
 
 ## Refresh the source from Transitous
 

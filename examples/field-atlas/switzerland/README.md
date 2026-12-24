@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Switzerland and the Riviera by rail
 
-The [H752-01 field firmware](../../../firmware/atlas_pro/README.md) keeps the map and timetables in internal flash. **The rail map covers Switzerland. Train identification and delay estimates use the routes and dates in the [field timetable](#field-timetable-915-december-2026) and the separate Zürich–Chur annual timetable.** The badge works offline. Drag the map to pan. Use two fingers to zoom or rotate. Tap the crosshair to follow the train again.
+The [Swiss firmware](../../../firmware/atlas_pro/README.md#swiss-example) keeps the maps and timetables in flash. It matches trains on the [field routes](#field-timetable-915-december-2026) and the Zürich–Chur annual timetable. For wider coverage, use the [European atlas](../../../docs/europe-badge.md).
+
+Drag the map to pan. Use two fingers to zoom or rotate. Tap the crosshair to follow the train again.
 
 | Data on the badge | Bytes |
 | --- | ---: |
@@ -83,7 +85,7 @@ b1c9f1bf75795b37f869af43312b1c25757a3b07b7f4c237f63e6fca4122b106  lakes.bin
 8bf2192d1b7b61be036a0ded38d9acf7586846ac8392741b8d39b2b205ca7da9  endpoints.bin
 ```
 
-For a firmware build, use the [route data and build instructions](../../../firmware/atlas_pro/README.md#build-and-installation). To rebuild the field data on a host:
+For a firmware build, use the [route data and build instructions](../../../firmware/atlas_pro/README.md#swiss-example). To rebuild the field data on a host:
 
 1. Prepare the simplified [Swiss graph and relief](../../../tools/field_atlas/national.py), GeoNames country ZIPs for CH, IT and FR, and a rail extract for the southern corridor. The [PBF clipper](../../../tools/field_atlas/rail_box.cpp) keeps the node references of each complete rail way.
 2. Run [field_map.py](../../../tools/ridebook/field_map.py) to extend the Swiss data. It writes the map and caches the same connected graph for timetable routing.

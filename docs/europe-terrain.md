@@ -3,7 +3,7 @@
 
 [See one-bit views of Glenfinnan, Liguria and Flåm](../examples/field-atlas/europe/mapterhorn-rail.png). The host drew each 540 × 920 map with the badge's slope, contour and track code. The captions identify the test sites. [See the same views with the track layer off](../examples/field-atlas/europe/mapterhorn-relief.png).
 
-**Host edition 5 is the 192 m baseline.** Its 14 objects total **1,435,564,513 bytes (1.34 GiB)**. The relief grid uses **119,540,095 bytes (114.0 MiB)**. The other objects include the [December tracks and timetables](europe-rail-map.md), build records and source credits. The transfer to the rider and the physical badge test are pending. The [edition record](../examples/field-atlas/europe/terrain-edition.json) gives the checksums and test results.
+**Host edition 5 is the 192 m baseline.** Its 14 objects total **1,435,564,513 bytes (1.34 GiB)**. The relief grid uses **119,540,095 bytes (114.0 MiB)**. The other objects include the [December tracks and timetables](europe-rail-map.md), build records and source credits. The [edition record](../examples/field-atlas/europe/terrain-edition.json) gives the checksums and test results.
 
 ## What the rider gets
 
@@ -59,7 +59,7 @@ Use `tests/check_terrain_detail.py` with the build Python for a local fixture ch
 
 ## Prepare a card after the unmetered transfer
 
-For the current atlas with names, water, railways and the train picker, use [edition 8](europe-badge.md#install-after-the-unmetered-transfer). The examples below apply to earlier terrain builds.
+For maps and train times, [install the complete European atlas](europe-badge.md#install-the-atlas). Use the terrain builds for tests of the relief layer.
 
 The 2 GiB free-space allowance in the example applies to baseline edition 5. For the detailed build, select `mapterhorn-detail-z11/card-ready/`, pass `--generation 6`, and use the measured size from `edition-reader-check.json`. Select the matching application in `mapterhorn-detail-z11/firmware/` and verify `SHA256SUMS`. The physical badge keeps its present firmware until a separate flash operation.
 

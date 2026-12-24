@@ -96,7 +96,7 @@ sogotf --wait --cpu shared --threads 1 --approx-execution-time 3 -- sh -ec '
   "$D/meter-test"'
 ```
 
-After you [bake the portrait book](../../firmware/atlas_pro/README.md#build-and-installation), run the menu and archive checks:
+After you [bake the portrait book](../../firmware/atlas_pro/README.md#swiss-example), run the menu and archive checks:
 
 ```sh
 sogotf --wait --cpu shared --threads 1 --approx-execution-time 8 -- sh -ec '

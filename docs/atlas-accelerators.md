@@ -29,7 +29,7 @@ The packer checks the SHA-256 of each input file. It writes one optional
 `FIELDATLAS/fast/<sha256>.lz4` file per timetable object.
 The [atlas publisher](../tools/field_atlas/host_edition.py) builds station tables
 and spatial indexes for moving trains on the host. It includes their LZ4 files
-in `SHA256SUMS`. Use the supplied [card installer](europe-badge.md#install-after-the-unmetered-transfer)
+in `SHA256SUMS`. Use the supplied [card installer](europe-badge.md#install-the-atlas)
 to copy both sets. The separate packer commands above are for local trials.
 For an existing card with station files, use `pack_times.py "$STAGE" "$OUT" --motion`.
 Use `--stations` for the station tables alone.
